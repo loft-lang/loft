@@ -4681,6 +4681,16 @@ pub fn lift_view_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
 }
 
+/// `LOFT_NO_VIEWED_LIFT_HANDOFF=1` — a captured local bound a second time to a place read through
+/// `!` or `??` (`k = b.o!`) leaves the store with the compiler temp that holds it, where the
+/// closure record has an owner slot for it: the temp frees it at the frame's end, under a
+/// closure that leaves (`scopes::capture_adoption::viewed_temp_holders`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn viewed_lift_handoff() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_LIFT_HANDOFF"))
+}
+
 /// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` — a literal's work-ref whose store a captured local adopted
 /// outside a join (`r = { …; S { … } }`, `r = id(S { … })`) keeps its plain free, as before
 /// loft#2766: the closure record's cascade and the work-ref both release the store

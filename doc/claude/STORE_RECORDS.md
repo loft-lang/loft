@@ -684,7 +684,10 @@ before the walk and filled there, a keyed collection's made there), else at walk
 local of the walk's block.  The records read the switch (`walk switch`, guarded by the walk's
 `__walk_rep_N` flag) as the walk moving onto its copy on every path past the guard, since the
 guard skips it only where an earlier pass made it; the copy's fill inside the switch replaces
-no collection a walk is on.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+no collection a walk is on.  The round's item still names the store the replace releases: a body that
+gives a new value to a local that may hold the walked collection splits the item
+(`Parser::disturbance_in`), which then takes its copy; without the split the records report its next
+read as `store-use-after-end`.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
 `n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
 (inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
 An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
@@ -746,6 +749,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_CONFINED_RECORD_STAND_DOWN` — a pass-scoped fn-ref frees the confined record the frame frees.
 - `LOFT_NO_CALL_BUFFER_REBIND_DETACH` — a call rebind refills the buffer a record captured (a wrong value).
 - `LOFT_NO_ROTATED_CAPTURE_LEFT_TO_BUFFERS` — a rebuild frees a rotated capture a buffer still holds.
+- `LOFT_NO_VIEWED_LIFT_HANDOFF` — a temp frees the record a leaving closure captured through a second bind.
 - `LOFT_NO_PLAIN_REBIND_KEEP` — a record displaced by a plain lambda is released by nobody.
 - `LOFT_NO_RECORD_RELEASE_DETACH` — a record's release leaves a local naming its capture's store.
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
