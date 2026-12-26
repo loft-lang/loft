@@ -623,6 +623,15 @@ closures that both change one number are refused, as they are outside a loop.
 `for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
 All of them now run, once, also for a list with no name of its own (`for x in made()`).
 
+**A record a function returns into a tuple inside a tuple is released.**  `t = ((mk(5), 2), 1)` never
+freed what `mk` returned and never ran its `drop`, and neither did `t.0 = (mk(7), 3)`.  Returning
+such a tuple built from a record written in place (`t = ((K { n: 5 }, 2), 1); t`) freed it twice.
+So did a record chosen inside any tuple, `t = (if c { K { n: 4 } } else { mk(5) }, 2)`.
+
+**A tuple copies what a function hands back.**  With `fn id(x: K) -> K { x }`, `t = (id(k), 2);
+k.n = 9` changed `t.0` as well, for a record, a `hash` and a `sorted`.  The tuple now holds a copy,
+as `u = id(k)` does.
+
 **A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
 what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
 record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.

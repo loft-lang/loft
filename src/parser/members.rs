@@ -1402,6 +1402,13 @@ impl Parser {
                 } else {
                     Self::unboxed_member_types(&val_code, &elems_vec)
                 });
+                // `@FR-O-Borrow` — a member read out of a tuple is a view of that tuple, whose
+                // records stay its own: held as their owner, the temporary freed them a second
+                // time where `t` of `t = ((K { … }, 2), 1)` is returned (loft#3086).
+                let tup_tp = match crate::scopes::tuple_projection_of(&val_code) {
+                    Some((of, _)) => tup_tp.depending(of),
+                    None => tup_tp,
+                };
                 let tmp = self.vars.work_refs(&tup_tp, &mut self.lexer);
                 if !self.first_pass {
                     self.change_var_type(tmp, &tup_tp);

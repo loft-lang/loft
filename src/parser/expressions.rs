@@ -12846,6 +12846,7 @@ use a separate collection or add after the loop"
                 fill = Some(pre.clone());
                 rhs = Value::Var(*w);
             }
+            self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
             let write = build_nested_tuple_assign(code, &lhs, rhs);
             let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
             ops.extend(fill);

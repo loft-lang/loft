@@ -4508,7 +4508,9 @@ fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, ti
   if wc == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  put_w = ir::NdTuplePut { var: tvar, idx: tix, inner: wc! };
+  written = ex(wc!, tx.tp);
+  written = el_ex_tuple::hold_unowned_members(e, vars, written, false) ?? written;
+  put_w = ir::NdTuplePut { var: tvar, idx: tix, inner: written.code };
   ex(if len(pre_ops) == 0 { put_w } else { ir::NdInsert { items: pre_ops + [put_w] } }, ir::TyVoid)
 }
 
@@ -4533,6 +4535,10 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
     if rc != null {
       val = rc!.code;
     }
+  }
+  kept = el_ex_tuple::hold_unowned_members(e, vars, ex(val, tx.tp), false);
+  if kept != null {
+    val = kept!.code;
   }
   put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: val };
   ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid)

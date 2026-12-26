@@ -447,10 +447,8 @@ fn member_mint(b: ir::Bundle, m: ir::Node, f: ir::Function) -> integer {
   }
   hb = binds::hidden_return_buffer_attr(def);
   if hb != null {
-    // `@FR-O-Borrow`: a callee that may answer a view of its argument proves no mint.
-    if binds::may_return_a_borrow(b, own::ops_of(b), fn_nr) && env_variable("LOFT_NO_VIEW_MEMBER_UNCLAIMED") == null {
-      return -3;
-    }
+    // `@FR-O-Borrow`: a callee that may answer a view of its argument never stands here as the
+    // member: `hold_unowned_members` bound what it answers to a local first.
     a = args[hb!];
     if a != null {
       match scope_fn::unspan(a!) {
@@ -490,7 +488,7 @@ pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
 }
 
 // `(var * 65536 + idx)` or -1.
-fn tuple_projection_of(v: ir::Node) -> integer {
+pub fn tuple_projection_of(v: ir::Node) -> integer {
   cur = scope_fn::unspan(v);
   #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {

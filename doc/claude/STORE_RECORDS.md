@@ -462,8 +462,9 @@ reads the witness as naming nothing).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where it
 still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
-(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  A call that may answer a view of its
-argument claims no member (`may_return_a_borrow`; `LOFT_NO_VIEW_MEMBER_UNCLAIMED=1` claims it).
+(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  What a call answers in a tuple INSIDE a
+tuple, and what it may only hand back in any tuple, belongs to the work ref that holds it, never
+to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
