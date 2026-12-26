@@ -2203,6 +2203,9 @@ impl Parser {
     /// at the other whatever the steps — the safe direction.  [`ReplacePlace::replaces`] is
     /// left alone: the replacement analysis reads it, and rebinding a parameter's NAME writes
     /// nothing a sibling reaches.
+    ///
+    /// `@FR-L-CapHeap` — a record a lambda captured is the caller's as an argument is, so each
+    /// capture counts as one more parameter ([`Self::shares_a_captured_store`]).
     fn shares_a_param_store(
         &self,
         d_nr: u32,
@@ -2211,6 +2214,63 @@ impl Parser {
     ) -> bool {
         let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
         !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
+            || src_places
+                .iter()
+                .any(|sp| self.shares_a_captured_store(d_nr, p, sp))
+    }
+
+    /// May `a` and `b`, one of them at least in a lambda's capture, name one store: two
+    /// captures, or a capture and an argument, whose types overlap?  Two places of the SAME
+    /// capture are compared by their steps.
+    fn shares_a_captured_store(&self, d_nr: u32, a: &ReplacePlace, b: &ReplacePlace) -> bool {
+        let captured = |p: &ReplacePlace| self.vars.label(p.root) == "__closure";
+        if !captured(a) && !captured(b) || a.root == b.root && a.steps.first() == b.steps.first() {
+            return false;
+        }
+        // What the program calls the value: a capture by its slot, an argument by itself.  A
+        // buffer the compiler adds is neither (`@FR-F-Ret`).
+        let named = |p: &ReplacePlace| -> Option<Vec<Type>> {
+            if captured(p) {
+                return Some(vec![self.captured_at(p).unwrap_or(Type::Unknown(0))]);
+            }
+            let given = self.vars.is_argument(p.root)
+                && !self
+                    .data
+                    .def(d_nr)
+                    .attributes()
+                    .iter()
+                    .any(|at| at.hidden && at.name == self.vars.name(p.root));
+            given.then(|| vec![self.vars.tp(p.root).clone()])
+        };
+        let (Some(ta), Some(tb)) = (named(a), named(b)) else {
+            return false;
+        };
+        let holds = |x: &Type, y: &Type| {
+            crate::data::type_may_hold(
+                &self.data,
+                x.peel_link(),
+                std::slice::from_ref(y.peel_link()),
+            )
+        };
+        ta.iter()
+            .any(|x| tb.iter().any(|y| holds(x, y) || holds(y, x)))
+    }
+
+    /// The type of the capture the place `p` of a closure record reads.
+    fn captured_at(&self, p: &ReplacePlace) -> Option<Type> {
+        let Type::Reference(rec, _) = self.vars.tp(p.root).base() else {
+            return None;
+        };
+        let Some(PlaceStep::Field { offset, .. }) = p.steps.first() else {
+            return None;
+        };
+        let known = usize::from(self.data.def(*rec).known_type());
+        let Parts::Struct(fields) = &self.database.types.get(known)?.parts else {
+            return None;
+        };
+        let name = &fields.iter().find(|f| f.position == *offset)?.name;
+        let at = self.data.attr(*rec, name);
+        (at != usize::MAX).then(|| crate::data::capture_type(&self.data, *rec, at))
     }
 
     /// The declared types the place `p` may have, read off its root variable and its steps:
@@ -2351,14 +2411,18 @@ impl Parser {
         );
         // @PLN241 P1a — does some call fail to show a mover's parameter apart from a walked
         // one?  Asked of the calls alone: it needs no type.
+        // A capture is no argument, so no call shows it apart.
         let seen_shared = movers.iter().any(|mp| {
-            crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+            src_places
                 .iter()
-                .filter(|o| src_places.iter().any(|sp| sp.root == **o))
-                .any(|o| {
-                    let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
-                    env.shared_at_calls.contains_key(&key)
-                })
+                .any(|sp| self.shares_a_captured_store(env.d_nr, mp, sp))
+                || crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+                    .iter()
+                    .filter(|o| src_places.iter().any(|sp| sp.root == **o))
+                    .any(|o| {
+                        let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
+                        env.shared_at_calls.contains_key(&key)
+                    })
         });
         if let Ok(f) = std::env::var("LOFT_TRACE_WALK_MOVE")
             && env.def_name.contains(&f)

@@ -2240,17 +2240,74 @@ fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_rec::ReplacePlace, src_pla
 // Does a write at `p` reach a walk over `src_places` through a parameter store they share?  Two
 // heap parameters may name one store (@FR-F-ParamHeap), and where in the other it sits is not
 // known, so a write rooted at one reaches a walk rooted at the other whatever the steps.
+// `@FR-L-CapHeap`: a record a lambda captured is the caller's as an argument is, so each capture
+// counts as one more parameter (`shares_a_captured_store`).
 fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
   others = el_walk_places::store_sharing_params(e, d_nr, p.root);
-  if len(others) == 0 {
-    return false;
-  }
   for sp in src_places {
-    if others.contains(sp.root) {
+    if others.contains(sp.root) || shares_a_captured_store(e, d_nr, p, sp) {
       return true;
     }
   }
   false
+}
+
+fn in_closure(f: ir::Function, p: el_walk_rec::ReplacePlace) -> boolean {
+  own::var_label(f, p.root) == "__closure"
+}
+
+// May `a` and `b`, one of them at least in a lambda's capture, name one store: two captures, or
+// a capture and an argument, whose types overlap?  Two places of the SAME capture are compared by
+// their steps.
+fn shares_a_captured_store(e: el::El, d_nr: integer, a: el_walk_rec::ReplacePlace, b: el_walk_rec::ReplacePlace) -> boolean {
+  f = el::def(e, d_nr).variables;
+  if !in_closure(f, a) && !in_closure(f, b) {
+    return false;
+  }
+  if a.root == b.root && (len(a.steps) == 0 && len(b.steps) == 0 || len(a.steps) > 0 && len(b.steps) > 0 && a.steps[0]! == b.steps[0]!) {
+    return false;
+  }
+  ta = named_type(e, d_nr, f, a);
+  tb = named_type(e, d_nr, f, b);
+  len(ta) > 0 && len(tb) > 0 && (el_ex_walk::type_may_hold(e, ta[0]!, tb) || el_ex_walk::type_may_hold(e, tb[0]!, ta))
+}
+
+// The type of what the program calls the value: a capture by its slot, an argument by itself;
+// none for a buffer the compiler adds (`@FR-F-Ret`) or a local.
+fn named_type(e: el::El, d_nr: integer, f: ir::Function, p: el_walk_rec::ReplacePlace) -> vector<ir::TypeT> {
+  tp = el_walk_places::fn_var_tp(f, p.root);
+  if in_closure(f, p) {
+    return [captured_at(e, tp, p)];
+  }
+  if !el_walk_places::fn_is_arg(f, p.root) {
+    return [];
+  }
+  for at in el::def(e, d_nr).attributes {
+    if at.hidden && at.name == own::var_name(f, p.root) {
+      return [];
+    }
+  }
+  [el_types::peel_link(tp)]
+}
+
+// The type of the capture the place `p` of a closure record of type `tp` reads: a shared vector
+// is spelled by its element in the record (`e.shared_vecs`).
+fn captured_at(e: el::El, tp: ir::TypeT, p: el_walk_rec::ReplacePlace) -> ir::TypeT {
+  rec = match el_types::base(tp) { TyReference { n } => n, _ => -1 };
+  if rec < 0 || rec >= len(e.b.data.definitions) || len(p.steps) == 0 || p.steps[0]!.kind != el_walk_places::STEP_FIELD {
+    return ir::TyUnknown { n: 0 };
+  }
+  for at in el::def(e, rec).attributes {
+    if el_schema::field_position(e, el::def(e, rec).known_type, at.name) == p.steps[0]!.offset {
+      for sv in e.shared_vecs {
+        if sv.rec == rec && sv.name == at.name {
+          return el_types::peel_link(sv.tp);
+        }
+      }
+      return el_types::peel_link(at.typedef[0] ?? ir::TyVoid);
+    }
+  }
+  ir::TyUnknown { n: 0 }
 }
 
 fn stmt_exits_walk(stmt: ir::Node, loop_depth: integer) -> boolean {
@@ -2785,8 +2842,16 @@ fn param_move_reason(
     moved_ok = false;
   }
 
+  // Does some call fail to show a mover's parameter apart from a walked one?  A capture is no
+  // argument, so no call shows it apart.
   seen_shared = false;
   for mp in movers {
+    for sp in src_places {
+      if shares_a_captured_store(e, env.d_nr, mp, sp) {
+        seen_shared = true;
+        break;
+      }
+    }
     for o in el_walk_places::store_sharing_params(e, env.d_nr, mp.root) {
       in_src = false;
       for sp in src_places {

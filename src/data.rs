@@ -7413,6 +7413,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         .collect()
 }
 
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between

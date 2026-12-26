@@ -829,6 +829,8 @@ pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> v
   if cp < 0 || d < 0 || d >= len(b.data.definitions) {
     return scope_fn::store_sharing_params(b, d, v);
   }
+  // Two captures that may be one record stand in one variable: it is its own alias.
+  own: vector<integer> = if v == cp && captures_may_share(b, f, cp) { [cp] } else { [] };
   at = -1;
   for a in b.data.definitions[d]!.attributes {
     if a.name == "__closure" && a.name_made {
@@ -842,7 +844,34 @@ pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> v
   if v != cp && (v >= at || v >= cp) {
     return [];
   }
-  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }]
+  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }] + own
+}
+
+// `@FR-L-CapHeap` — may two captures of the closure record `cp` holds name one store?  A lambda
+// captures whatever names its frame has, and two of them may be one record (two parameters, a
+// value and a link to it), as two arguments may (`store_sharing_params`).
+fn captures_may_share(b: ir::Bundle, f: ir::Function, cp: integer) -> boolean {
+  rec = match scope_fn::base(scope_fn::tp(f, cp)) { TyReference { n } => n, _ => -1 };
+  if rec < 0 || rec >= len(b.data.definitions) {
+    return false;
+  }
+  held: vector<ir::TypeT> = [];
+  for a in b.data.definitions[rec]!.attributes {
+    tp = peel_link_type(a.typedef[0] ?? ir::TyVoid);
+    if scope_fn::holds_dbref(tp) {
+      for h in held {
+        if scope_fn::type_may_hold(b, h, [tp]) || scope_fn::type_may_hold(b, tp, [h]) {
+          return true;
+        }
+      }
+      held += [tp];
+    }
+  }
+  false
+}
+
+fn peel_link_type(tp: ir::TypeT) -> ir::TypeT {
+  match scope_fn::base(tp) { TyRefVar { inner } => inner, _ => tp }
 }
 
 // What the frame writes through as a whole, for the one bind whose copy is decided apart from the

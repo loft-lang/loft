@@ -846,6 +846,11 @@ pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Ve
         Some((var, at)) if v >= at.min(var) => None,
         _ => Some(v),
     };
+    // Two captures that may be one record stand in one variable: it is its own alias.
+    let captures_share = |v: u16| {
+        matches!(function.tp(v).base(), Type::Reference(rec, _)
+            if crate::data::captures_may_share(data, *rec))
+    };
     (0..function.count())
         .filter(|&v| function.is_argument(v))
         .filter_map(|v| {
@@ -855,6 +860,11 @@ pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Ve
                     Some((var, at)) if at == p => var,
                     _ => p,
                 })
+                .chain(
+                    closure
+                        .filter(|&(var, _)| var == v && captures_share(var))
+                        .map(|(var, _)| var),
+                )
                 .collect();
             (!others.is_empty()).then_some((v, others))
         })
