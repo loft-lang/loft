@@ -38,6 +38,25 @@ What stays untested through this: a stored `reference<T>` in one file puts the p
 in a record of its own in every file (`@FR-L-Total`).  `program_layouts::given_ref_targets` hands
 that to a library job, but no program with a `vector<r::Row?>` reaches it.
 
+The same refusal with a hook the program's own file declares on a library's type:
+
+```loft
+// lib/q.loft
+use r;
+pub struct Pair { pub a: r::Row, pub b: r::Row }
+pub fn twice(e: r::Row) -> Pair { Pair { a: e, b: e } }
+
+// main.loft
+use r;
+use q;
+operator copy(self: r::Row) { println("copied {self.n}"); }
+fn main() { e = r::Row { key: "a", n: 7 }; p = q::twice(e); println("{p.a.n + p.b.n}"); }
+```
+
+Answer: `copied 7` twice, then `14`; and the same after a line is added to `lib/q.loft`, where the
+job of `q` says `cannot place r: missing stub main::t_3Row_#copy`, because the header of `r`
+names the program's hook.
+
 ## 5f: a local keyed collection in a library alone
 
 ```loft
