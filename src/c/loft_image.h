@@ -1416,6 +1416,9 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;
+        /* The slot's removed records are the held buffer's; an image has none (`@FR-S-Side`). */
+        loft_bits held_removed = t->removed;
+        memset(&t->removed, 0, sizeof t->removed);
         t->buf = bytes;
         t->size = words;
         loft_ref root = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
@@ -1427,6 +1430,7 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         cx->vc_own = LOFT_VC_LIVE;
         t->buf = held_buf;
         t->size = held_size;
+        t->removed = held_removed;
         if (!sound) {
             fprintf(stderr, "%s: refusing %s \xe2\x80\x94 a number inside it does not hold (the lines above say which).\n", who, what);
             free(bytes);
@@ -2350,7 +2354,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         uint32_t to = loft_u32(cx, s, r.rec, r.pos + 4);
         uint32_t at_byte = loft_u32(cx, s, r.rec, r.pos + 8);
         int here = loft_vc_here(cx, sn, r.store_nr);
-        if (to == 0) return;
+        /* Null, or reads null: the record it named was removed (`@FR-H-Removed`). */
+        if (to == 0 || (here && loft_st_is_removed(cx, s, to))) return;
         if (here) {
             uint32_t words = loft_vc_block(cx, s, to);
             if (!words) LOFT_VC_BAD("stored reference names record %u, which is not a record", to);
