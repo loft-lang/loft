@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
 // The types a per-file build's units name that the program's own parse did not make (@PLN249).
 //
 // A library function may hold a type no declaration names, such as a local `hash`.  A program that
