@@ -2291,7 +2291,10 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     if !scope_scan::list_has_key(s.closure_keep.targets, r) && scope_fn::has(built_here, r) {
       has_reassigned = false;
       for ci in 0..len(s.closure_keep.capture_records) {
-        if s.closure_keep.capture_records[ci]! == r && scope_fn::has(reassigned, s.closure_keep.capture_locals[ci]!) {
+        // (A build's own snapshot is the frame's as well, `record_adopts_capture`: the record
+        // borrows it, so a frame that lets go of it here leaves its store to nobody.)
+        cl = s.closure_keep.capture_locals[ci]!;
+        if s.closure_keep.capture_records[ci]! == r && (scope_fn::has(reassigned, cl) || scope_capture_builds::is_build_snapshot(f, cl)) {
           has_reassigned = true;
         }
       }

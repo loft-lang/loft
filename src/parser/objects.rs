@@ -5303,6 +5303,7 @@ impl Parser {
             // walked the HASH as if it were a snapshot and read a record number out of its
             // table header: a store panic on both backends.  The scope-exit release frees the
             // scratch, as it does for a comprehension's.
+            let named_source = self.name_loop_source(&id, &mut expr, &mut in_type);
             let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
@@ -5371,6 +5372,9 @@ impl Parser {
                 && fill != Value::Null
             {
                 create_iter = Value::Insert(vec![fill, create_iter]);
+            }
+            if let Some(bind) = named_source {
+                create_iter = Value::Insert(vec![bind, create_iter]);
             }
             let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);

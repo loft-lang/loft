@@ -5163,6 +5163,35 @@ use #count instead"
         ))
     }
 
+    /// `@FR-L-CapOne` — `for x in made()` as `v = made(); for x in v`: where the walked vector's
+    /// elements have drop hooks and it is no place in a value that has a name, it is bound to a
+    /// local beside the loop's other companions (`x#source`).  A closure over `x` then captures
+    /// the vector as it does `v` ([`Function::viewed_values`], loft#3055), and the record that
+    /// keeps `x` releases every element's hook.  Answers the bind, to run before the loop, and
+    /// leaves `expr` naming the local.
+    pub(crate) fn name_loop_source(
+        &mut self,
+        id: &str,
+        expr: &mut Value,
+        in_type: &mut Type,
+    ) -> Option<Value> {
+        if !crate::keys::viewed_value_capture()
+            || !matches!(in_type.base(), Type::Vector(..))
+            || Self::is_source_place(expr, &self.data)
+            || !self.data.type_owns_droppable_anywhere(in_type)
+        {
+            return None;
+        }
+        let name = format!("{id}#source");
+        let var = self.create_var(crate::variables::VarName::written(&name), in_type);
+        if !self.first_pass {
+            self.vars.set_type(var, in_type.clone());
+        }
+        self.vars.defined(var);
+        *in_type = in_type.without_deps().depending(var);
+        Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks
     /// it: a `for` statement, a comprehension, a loop inside a format string.  The source is set
     /// into a temp the loop then iterates — its deps on the temp, so the store's own owner frees
@@ -5808,6 +5837,11 @@ use #count instead"
                 snapshot_tp = Self::snapshot_source_tp(&snapshot);
                 fill = snapshot;
             }
+            let named_source = if is_par {
+                None
+            } else {
+                self.name_loop_source(&id, &mut expr, &mut in_type)
+            };
             if matches!(in_type, Type::Vector(_, _)) {
                 let vec_var = self.create_unique("vector", &in_type);
                 // The loop iterates THIS temp — see `Function::iteration_source`.
@@ -6374,6 +6408,10 @@ use #count instead"
                 for_steps.extend(self.release_scratch(hash_scratch_var));
             }
             *code = v_block(for_steps, Type::Void, "For block");
+            if let Some(bind) = named_source {
+                let walk = std::mem::replace(code, Value::Null);
+                *code = v_block(vec![bind, walk], Type::Void, "block");
+            }
         } else {
             diagnostic!(self.lexer, Level::Error, "Expect variable after for");
         }
