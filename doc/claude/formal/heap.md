@@ -528,6 +528,11 @@ through calls: what it cannot see, no `deps` can.
   choice, a staged temp, a hidden view), through the reference another holder carries (`h.r`, in
   the caller too: `ParamPair::carried`), and from a call's answer or a view of a holder into the
   local or place that takes it (`Walk::view_bind`, `Walk::copy`).
+- *A refilled temporary.* The record `xs[i]?` or `xs[i] ?? mk(i)` makes is refilled by the next
+  pass.  A holder outside the loop keeps it only where that same statement writes the reference
+  anew and nothing reads the old one after the refill (`Walk::refilled_with`,
+  `Walk::reads_values`); its hold then ends in no block, so every other name it is copied to is
+  refused.
 - A name of a place holds no record of its own (a loop variable, a `&` link, the temporary of
   `xs[i]!`: `Walk::viewed`): what it names lasts as long as the variable that owns the place, of
   several the one that ends first (`Walk::home_life`).  A plain `s = xs[i]!` is a copy (`(B-Copy)`),
