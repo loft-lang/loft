@@ -3681,6 +3681,9 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
       w.read_from += [ReadFrom { v: var, c: p.v }];
     }
   }
+  roots: vector<integer> = [for p in places { p.v }];
+  match scope_fn::unspan(rhs) { NdVar { n } => { roots += [n]; }, _ => {} }
+  note_walk_copy(w, var, roots);
   for p in places {
     named = if in_range(w, p.v) { w.tuple_names[p.v]! } else { -1 };
     r = if named >= 0 { resolve(w, named, ANY) } else { resolve(w, p.v, p.f) };
@@ -3726,26 +3729,76 @@ fn note_tuple_name(w: VW, v: integer, rhs: ir::Node) {
   }
 }
 
+// Is `v` a walk's own copy of what it walks (`@FR-I-Replace`)?  Its store is released where the
+// walk's block ends.
+pub fn is_walk_copy_var(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && scope_fn::fn_label(f, v).starts_with("__walk_cp_")
+}
+
+// Variable `v` is bound to a place in, or to the variable of, each of `roots`: note the walk's own
+// copy its value lies in, as what it was read from.
+fn note_walk_copy(w: VW, v: integer, roots: vector<integer>) {
+  copies: vector<integer> = [];
+  for r in roots {
+    if !in_range(w, r) {
+      continue;
+    }
+    cands = [r];
+    for d in own::tp_depend(w.f, r) { cands += [d]; }
+    for x in w.read_from {
+      if x.v == r { cands += [x.c]; }
+    }
+    for c in cands {
+      if c != v && is_walk_copy_var(w.f, c) && !scope_fn::has(copies, c) {
+        copies += [c];
+      }
+    }
+  }
+  for c in copies {
+    w.read_from += [ReadFrom { v: v, c: c }];
+  }
+}
+
+// The walk's own copy that `v` was read from and that ends with the block being closed, else -1.
+fn walk_copy_ending(w: VW, v: integer, closing: integer) -> integer {
+  for x in w.read_from {
+    if x.v == v && is_walk_copy_var(w.f, x.c) && in_range(w, x.c) && w.bound_at[x.c]! >= closing {
+      return x.c;
+    }
+  }
+  -1
+}
+
 // `@FR-B-Copy`, `@FR-H-ShortRef` — the innermost block closes: a plain bind of a variable declared
 // outside it, read out of a store that ends with it (`x = k.sub[0]` for the item `k` of a list a
-// call built), names nothing afterwards.  Its next use takes the copy at the bind.
+// call built), names nothing afterwards.  Its next use takes the copy at the bind.  A `&` link
+// into a walk's own copy (`@FR-I-Replace`) ends the same way, and has no copy to take: its next
+// use is refused (`@FR-B-Ref-Reshape`, `scope_reshape_refusals`).
 fn end_inner_stores(w: VW) {
   if len(w.read_from) == 0 || env_variable("LOFT_NO_INNER_STORE_COPY") != null {
     return;
   }
   closing = len_open(w);
   ended: vector<integer> = [];
+  ended_of: vector<integer> = [];
   for e in w.open {
-    if e.frame >= closing - 1 || !in_range(w, e.view) || !w.plain_binds[e.view]! || w.shaken[e.view]! >= 0 || scope_fn::has(ended, e.view) {
+    if e.frame >= closing - 1 || !in_range(w, e.view) || w.shaken[e.view]! >= 0 || scope_fn::has(ended, e.view) {
       continue;
     }
-    if inner_store_of(w, e.view, closing, 0) >= 0 {
+    link = w.f.variables[e.view]!.amp_link || scope_fn::is_place_link(w.f, e.view);
+    if !link && !w.plain_binds[e.view]! {
+      continue;
+    }
+    from = if link { walk_copy_ending(w, e.view, closing) } else { inner_store_of(w, e.view, closing, 0) };
+    if from >= 0 {
       ended += [e.view];
+      ended_of += [from];
     }
   }
+  // A link's place is gone, as under a new value of its container; a plain bind copies.
   for v in ended {
     w.shaken[v] = w.loop_edge;
-    w.shaken_by[v] = copy_dist(w, WRITTEN, inner_store_of(w, v, closing, 0));
+    w.shaken_by[v] = copy_dist(w, if is_walk_copy_var(w.f, ended_of[v#index]!) { REASSIGNED } else { WRITTEN }, ended_of[v#index]!);
   }
 }
 

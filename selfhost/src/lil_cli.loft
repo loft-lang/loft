@@ -1191,7 +1191,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if has_native_wasm {
-    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir);
+    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir, false);
   }
   if has_html {
     return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, denied, rt_dir);

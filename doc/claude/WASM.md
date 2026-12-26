@@ -98,6 +98,14 @@ engine's stack is its only bound.  [@PLN177](plans/177-growable-stack.md) moves 
 recursive calls into the module's own memory, where they grow on use; that is the route by
 which a wasm program stops depending on the host's stack.
 
+**A document read has a bound of its own on wasm.**  `T.parse` goes deeper into the stack with
+the data it reads, and a module has only the one stack its host gave it, so on `--native-wasm`
+and `--html` a document nested more than 512 deep is refused: every `[` and `{` counts from the
+top of the document, as `json_parse` counts them on every target.  The parse answers the type's
+defaults, as any refused document does, and `#errors` says `nested more than 512 deep`.
+`--interpret` and `--native` go on over a fresh stack and read data of any depth
+(`(F-Render-Child)`, formal/formatting.md; `loft_jp_too_deep` in `src/c/loft_json.h`).
+
 On `--html` loft owns the JS that calls in, so the trap is caught and reported to
 the page and the console rather than lost — see
 [HTML_EXPORT.md § When a page faults](HTML_EXPORT.md).

@@ -967,6 +967,11 @@ fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line:
       out += [ReshapeRefusal { file: cx.file, line: d.line, message: "`{nm}` {event}, so its plain bind gives it its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Bind it with `&` to work on the value in `{container}`" }];
       continue;
     }
+    // `@FR-I-Replace` — the walk's own copy has no name the author wrote.
+    if amp && scope_view_walk::is_walk_copy_var(f, d.container) {
+      out += [ReshapeRefusal { file: cx.file, line: d.line, message: "cannot use `{nm}` after the loop — the loop's body replaces what the loop walks, so it walks a copy of its own that ends with it, and `{nm}` names a place inside that copy. Move the last use of `{nm}` into the loop, or bind without `&` to keep a copy" }];
+      continue;
+    }
     ct = opt_vr_fnvalue::peeled(f.variables[d.container]!.type_def[0] ?? ir::TyVoid);
     record_per_element = match scope_fn::base(ct) { TyHash => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
     cause = if d.rebuilt || (record_without_collection(b, ct) && d.cause == scope_view_walk::RESHAPED) { scope_view_walk::OVERWRITTEN } else { d.cause };
