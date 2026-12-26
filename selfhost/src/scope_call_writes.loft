@@ -480,9 +480,9 @@ fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
 
 // The parameters of `func` a call through a function value in `n` takes, as bits.
 fn value_call_params(b: ir::Bundle, func: ir::Function, n: ir::Node) -> integer {
-  mask = 0;
   match n {
     NdCallRef { args } => {
+      mask = value_call_params_in(b, func, args);
       for arg in args {
         for v in arg_roots(b, arg) {
           if v < 60 && scope_fn::is_argument(func, v) {
@@ -490,12 +490,29 @@ fn value_call_params(b: ir::Bundle, func: ir::Function, n: ir::Node) -> integer 
           }
         }
       }
+      mask
     },
-    _ => {}
+    NdSpan { inner } => value_call_params(b, func, inner),
+    NdCall { args } => value_call_params_in(b, func, args),
+    NdBlock { block } => if len(block) > 0 { value_call_params_in(b, func, block[0]!.operators) } else { 0 },
+    NdLoop { block } => if len(block) > 0 { value_call_params_in(b, func, block[0]!.operators) } else { 0 },
+    NdInsert { items } => value_call_params_in(b, func, items),
+    NdTuple { items } => value_call_params_in(b, func, items),
+    NdParallel { arms } => value_call_params_in(b, func, arms),
+    NdSet { inner } => value_call_params(b, func, inner),
+    NdReturn { inner } => value_call_params(b, func, inner),
+    NdDrop { inner } => value_call_params(b, func, inner),
+    NdYield { inner } => value_call_params(b, func, inner),
+    NdTuplePut { inner } => value_call_params(b, func, inner),
+    NdIf { cond, t, f } => value_call_params(b, func, cond) | value_call_params(b, func, t) | value_call_params(b, func, f),
+    NdIter { create, next, init } => value_call_params(b, func, create) | value_call_params(b, func, next) | value_call_params(b, func, init),
+    _ => 0
   }
-  for c in scope_fn::children(n) {
-    mask = mask | value_call_params(b, func, c);
-  }
+}
+
+fn value_call_params_in(b: ir::Bundle, func: ir::Function, nodes: vector<ir::Node>) -> integer {
+  mask = 0;
+  for n in nodes { mask = mask | value_call_params(b, func, n); }
   mask
 }
 
