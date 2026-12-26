@@ -48,6 +48,7 @@ selfhost_files! {
     the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
@@ -84,6 +85,8 @@ fn selfhost_file_passes(file: &str) {
     // file one of `selfhost/src` that needs one more: it compiles that alone, not the package.
     let module_dirs: Vec<&str> = if file == "cgen_wide_ledger_test.loft" {
         vec!["lib/loft_ir/src", "lib/loft_cgen/src"]
+    } else if file == "lifetime_report_test.loft" {
+        vec!["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
     } else if file.starts_with("cgen_") {
         vec!["lib/loft_cgen/src"]
     } else if file == "backslash_path_test.loft" {
