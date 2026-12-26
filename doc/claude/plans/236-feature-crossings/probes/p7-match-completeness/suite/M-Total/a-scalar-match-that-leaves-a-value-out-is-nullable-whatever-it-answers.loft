@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-M-Total over an integer, a character and a text: no list of values names them all, so a
+// match without a `_` arm answers null for the rest and its type is `T?`.  A scalar or text
+// answer was typed so; a record, a vector and an enum were typed `T`, and a `-> T` function
+// handed null to its caller with nothing said.
+//
+// @EXPECT_WARNING: a nullable `S?` is stored into the return value of the non-null type `S`
+// @EXPECT_WARNING: a nullable `vector<integer>?` is stored into the return value
+// @EXPECT_WARNING: a nullable `K?` is stored into the return value of the non-null type `K`
+// @EXPECT_WARNING: a nullable `E?` is stored into the return value of the non-null type `E`
+
+struct S { a: integer }
+enum K { P, Q }
+enum E { A { x: integer }, B { y: text } }
+
+fn bare_record(n: integer) -> S { match n { 1 => S { a: 1 }, 2 => S { a: 2 } } }
+fn bare_vector(n: integer) -> vector<integer> { match n { 1 => [1], 2 => [2, 2] } }
+fn bare_enum(n: integer) -> K { match n { 1 => P, 2 => Q } }
+fn bare_variants(n: integer) -> E { match n { 1 => A { x: 1 }, 2 => B { y: "b" } } }
+
+fn a_record(n: integer) -> S? { match n { 1 => S { a: 1 }, 2 => S { a: 2 } } }
+fn a_vector(n: integer) -> vector<integer>? { match n { 1 => [1], 2 => [2, 2] } }
+fn an_enum(n: integer) -> K? { match n { 1 => P, 2 => Q } }
+fn variants(n: integer) -> E? { match n { 1 => A { x: 1 }, 2 => B { y: "b" } } }
+fn by_text(c: text) -> S? { match c { "a" => S { a: 7 } } }
+fn by_letter(c: character) -> vector<text>? { match c { 'a'..'f' => ["low"] } }
+
+// A `_` arm, and both values of a boolean, leave nothing out: no `?`, no warning.
+fn total(n: integer) -> S { match n { 1 => S { a: 1 }, _ => S { a: 9 } } }
+fn both(b: boolean) -> vector<integer> { match b { true => [1], false => [0] } }
+
+fn main() {
+  assert("{a_record(2)} {a_vector(2)} {an_enum(2)} {variants(2)}" == "{{a:2}} [2,2] Q B {{y:\"b\"}}", "named: {a_record(2)} {a_vector(2)} {an_enum(2)} {variants(2)}");
+  assert(a_record(5) == null and a_vector(5) == null and an_enum(5) == null and variants(5) == null, "left out");
+  assert("{by_text("a")} {by_letter('c')}" == "{{a:7}} [\"low\"]", "text and character: {by_text("a")} {by_letter('c')}");
+  assert(by_text("z") == null and by_letter('z') == null, "text and character, left out");
+  assert("{total(5)} {both(true)} {both(false)}" == "{{a:9}} [1] [0]", "total: {total(5)} {both(true)} {both(false)}");
+  held = match 5 { 1 => S { a: 3 } };
+  assert(held == null and (held ?? S { a: 4 }).a == 4, "bound: {held}");
+  for i in 0..3 { row = a_record(i); assert((row?.a) == (if i == 0 { 0 } else { i }), "round {i}: {row}"); }
+}

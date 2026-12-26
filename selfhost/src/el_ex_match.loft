@@ -1225,7 +1225,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
   if scalar_subject {
     // `dn1_widen_branch_null`: a non-null scalar result that a branch answers as null is `τ?`;
-    // the block keeps the type the arms settled on.
+    // the block keeps the type the arms settled on.  A record, collection or enum result is
+    // `τ?` where an arm is `null` or a value may meet no arm (`@FR-M-Total`).
+    if (null_arm || !ends_wild) && !(el_convert::plain_scalar(result) || result is TyText) && match_null_widens(e, result) {
+      result = ir::TyOptional { inner: result };
+    }
     blk = el_ir::v_block([el_ir::v_set(v, x.code), chain], result, "scalar_match");
     if (el_convert::plain_scalar(result) || result is TyText) && el_ex_pattern::branch_yields_null(e, chain) {
       return ex(blk, ir::TyOptional { inner: result });

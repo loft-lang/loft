@@ -1185,9 +1185,11 @@ impl Parser {
             &mut result_type,
             arms,
         );
-        // A struct, collection or enum result with a literal `null` arm; the scalar result is
-        // widened by the caller (`dn1_widen_branch_null`), as it always was.
-        let result_type = if has_null_arm
+        // A struct, collection or enum result with a literal `null` arm, or with a value no arm
+        // takes (`@FR-M-Total`); the scalar result is widened by the caller
+        // (`dn1_widen_branch_null`).
+        let hole = !has_wildcard && !bool_exhaustive;
+        let result_type = if (has_null_arm || hole)
             && crate::keys::pln25_dn1_enabled()
             && !Self::is_non_null_scalar(&result_type)
             && Self::null_arm_widens(&result_type)
