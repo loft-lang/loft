@@ -1241,11 +1241,19 @@ pub fn build_program_per_file_c(
   if prep.status == 1 {
     return PerFileResult { status: 1, err_code: 0, cwd: false, msg: prep.msg };
   }
+  if prep.status != 0 && prep.code != 0 {
+    // A library file its job refused: the whole build says it, in the program's own words and with
+    // its exit code (`@FR-F-Order`).
+    if trace_on() {
+      eprintln("per-file: a library file is refused, the whole build answers: {prep.msg}");
+    }
+    return PerFileResult { status: 1, err_code: 0, cwd: false, msg: prep.msg };
+  }
   if prep.status != 0 {
     if prep.msg != "" {
       eprintln(prep.msg);
     }
-    return PerFileResult { status: 2, err_code: if prep.code != 0 { prep.code } else { 1 }, cwd: false, msg: prep.msg };
+    return PerFileResult { status: 2, err_code: 1, cwd: false, msg: prep.msg };
   }
 
   hdr_dir = "{state}/hdr";
