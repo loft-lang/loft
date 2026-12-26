@@ -1106,7 +1106,7 @@ fn divides(b: ir::Bundle, f: integer) -> boolean {
 // `nn_twin_bits`: `@FR-R-NonSentinelParam`'s twin clause — the bit set of `d`'s parameters
 // this call's arguments prove non-sentinel that the program-wide fact does not, only for a callee where the seed can buy a plain
 // operator: one that divides or takes a remainder by a literal, itself or in a function it
-// calls directly.
+// calls directly — of `d`'s own file in a split build, whose unit sees no other file's body.
 fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
   if (env_variable("LOFT_NO_NN_TWINS") ?? "0") != "0" {
     return 0;
@@ -1125,7 +1125,7 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
     opt_non_sentinel::walk(x.b.data.definitions[d]!.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.definitions[def_nr]!) {
+          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.definitions[def_nr]!) && cgen::body_seen(x, d, def_nr) {
             callees += [def_nr];
           }
         },
@@ -1167,7 +1167,7 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   if w.gen_elem != "" || len(args) > 63 || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return false;
   }
-  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
+  if !(cgen_names::is_loft_defined(x.b, d) || x.placed.bodied_elsewhere.contains(d)) || !cgen::body_seen(x, w.index, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
     return false;
   }
   facts = if len(w.over) > 0 { w.over[len(w.over) - 1]! } else { w.rv };
@@ -1640,8 +1640,13 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   t.places = places;
   // `@FR-R-Header`'s kept-twin clause: a callee handed a vector this body holds a grown
   // header for takes that header by pointer and keeps it current; no refresh follows.
+  // A transient twin takes no other twin's arguments.  In a split build a callee of another
+  // file takes none either: what a twin assumes is read off the callee's body, which a unit
+  // compiled apart from that file does not see (`cgen::body_seen`).
   tr_named = trc.name != "";
-  if places == 0 && native == "" && len(args) < 64 && !tr_named {
+  foreign = !cgen::body_seen(x, w.index, d);
+  no_twin = tr_named || foreign;
+  if places == 0 && native == "" && len(args) < 64 && !no_twin {
     kh = cgen_hoist::kept_header_arg(x, w, d, args);
     if kh != "" {
       xs += ["&{kh}"];
@@ -1653,8 +1658,8 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-Inputs`: a callee whose every header input this body holds takes them.
   // `@FR-R-Apart` instance 4: an apart value handed over goes to the callee's `__apr` twin, which
   // takes it as its buffers (`expr` answered them at that argument).
-  apr_call = !tr_named && cgen_apart::twin_call(x, w, d, args);
-  if !t.kh && native == "" && len(args) < 64 && !apr_call && !tr_named {
+  apr_call = !no_twin && cgen_apart::twin_call(x, w, d, args);
+  if !t.kh && native == "" && len(args) < 64 && !apr_call && !no_twin {
     taken = false;
     inputs = cgen_inputs::twin_inputs(x, w, d, args, ind, taken);
     if w.why != "" {
@@ -1675,17 +1680,17 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if w.nk_call == d && !tr_named {
+  if w.nk_call == d && !no_twin {
     w.nk_call = -1;
     t.nk = true;
   }
-  if !tr_named && (ap_here || cgen_append::handed(x, w, d, args)) {
+  if !no_twin && (ap_here || cgen_append::handed(x, w, d, args)) {
     t.ap = true;
   }
-  if ds_here && !tr_named {
+  if ds_here && !no_twin {
     t.ds = true;
   }
-  if native == "" && !tr_named {
+  if native == "" && !no_twin {
     if len(args) <= 23 && !apr_call {
       t.nn = nn_twin_bits(x, w, d, args);
     }
@@ -1696,7 +1701,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   }
   // `@FR-R-DecodeView`: a region function called from a twin or a root is its `__dv` twin, with
   // whatever other variant this call takes.
-  if !tr_named && cgen_decode_view::dv_call(x, w, d) {
+  if !no_twin && cgen_decode_view::dv_call(x, w, d) {
     t.dv = true;
   }
   name = if native != "" { native } else { cgen_names::c_name(x.b, x.dups, d) };
@@ -1707,7 +1712,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     name = cgen_names::twin_name(x.b, x.dups, t);
   }
   // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-  wr = wr_here && cgen_names::is_plain(t) && !tr_named;
+  wr = wr_here && cgen_names::is_plain(t) && !tr_named && !foreign;
   if wr {
     w.wr_call = -1;
     number_pending(x, w);
@@ -1760,7 +1765,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   }
   // `@FR-R-BufferReturn`: a callee that answers its caller's `&text` work buffer fills it
   // through its `__wr` twin, and the call's value is a view of that buffer.
-  if ret == "text" && cgen_names::is_plain(t) && !tr_named && native == "" && (env_variable("LOFT_NO_BUFFER_RETURN") ?? "0") == "0" {
+  if ret == "text" && cgen_names::is_plain(t) && !tr_named && !foreign && native == "" && (env_variable("LOFT_NO_BUFFER_RETURN") ?? "0") == "0" {
     at = answers_work(x.b, d, true);
     if at >= 0 && at < len(xs) && plain_place(xs[at]!) {
       number_pending(x, w);

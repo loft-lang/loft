@@ -132,6 +132,12 @@ pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: int
   if site.first < 0 {
     return -1;
   }
+  // Every level's callee answers through its `__d` twin, which reads its body.
+  for lv in site.levels {
+    if !cgen::body_seen(x, w.index, lv.callee) {
+      return -1;
+    }
+  }
   for m in site.mint {
     cgen_fn::stmt(x, w, m, ind);
   }

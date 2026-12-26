@@ -433,6 +433,14 @@ pub fn type_ident(x: Cx, tp: integer) -> text {
   x.tids[tp] ?? "{tp}"
 }
 
+// Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
+// a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
+// a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
+// text never depends on another file's bodies (`@PLN249` B8).
+pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
+  !x.split_units || x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file
+}
+
 // `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the
 // shared unit so a file's cached object is independent of other files' type numbers.
 pub fn type_number(x: Cx, tp: integer) -> text {
