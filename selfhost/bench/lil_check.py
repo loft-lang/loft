@@ -74,6 +74,13 @@ import verdict_cache  # noqa: E402
 FAILS = os.path.join(HERE, "loft_in_loft.fails.tsv")
 ATTIC_FAILS = os.path.join(HERE, "loft_in_loft.attic.fails.tsv")
 RUNTIME_DIR = os.path.join(ROOT, "src", "c")
+# This run's check tools and standard-library image, by the names `lil_loft.py` and the C build
+# read.  A checked program that runs `lil_loft.py` takes them instead of building the compiler
+# inside its own test, and a program that links the runner's shim (`selfhost/crt`) gets that
+# shim made from them: it includes `loft_bodies.c`, which no checkout holds
+# (`scratch._ensure_port_crt_archive`).  No part of a kept verdict's key: a run hands over the
+# tools that key already names.
+RUN_TOOLS = {}
 DIAGNOSTIC_ANN = re.compile(r"^\s*//\s*(?:@EXPECT_ERROR:|@EXPECT_WARNING:|#warn\s)", re.M)
 SCRIPT_ANN = re.compile(r"^\s*//\s*@SCRIPT\b", re.M)
 IGNORE_HEADER_RE = re.compile(r"^\s*//\s*@IGNORE\b")
@@ -328,7 +335,7 @@ def _proc_untimed(cmd, env, timeout, cwd=None):
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
-        env=env,
+        env={**env, **RUN_TOOLS},
         cwd=cwd,
         start_new_session=(os.name != "nt"),
     ) as p:
@@ -374,7 +381,8 @@ def _parse_test_meta(src):
             nm = m_fn.group(1)
             if not raw[:len(raw) - len(raw.lstrip())]:
                 src_fns.append(nm)
-                if re.match(r"^(?:pub\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)", tr):
+                # (One that answers a text has a hidden buffer, so it is no test: `Data::program_tests`.)
+                if re.match(r"^(?:pub\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)(?!\s*->\s*text\b)", tr):
                     zero_arg_fns.append(nm)
                 if p_test:
                     marked_fns.append(nm)
@@ -711,7 +719,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             return cached_v
 
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, {**cenv, **RUN_TOOLS}, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     no_cache = bool(cenv.get("LOFT_NO_CACHE") or cenv.get("LOFT_NATIVE_NO_CACHE"))
     check_leak = bool(cenv.get("LOFT_NATIVE_LEAK_CHECK") or cenv.get("LOFT_LEAK_CHECK"))
@@ -1268,7 +1276,7 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, {**cenv, **RUN_TOOLS}, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     if rc_cc != 0 or not exe:
         return front_err, f"armed-fail nobuild {err_cc[:40]}"
@@ -2319,6 +2327,9 @@ def main():
             sys.exit("the empty program wrote no image")
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
+        RUN_TOOLS.update(LOFT_LIL_CGEN=cgen, LOFT_LIL_STD_STORE=std)
+        if not given:
+            RUN_TOOLS["LOFT_LIL_RUNNER"] = pre_runner or build_runner(o.loft, None, env)
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None

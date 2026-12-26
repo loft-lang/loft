@@ -22,14 +22,16 @@ fn test_library_superseded_function_steers_entry_caller() {
   assert(exists(driver), "missing {driver}");
   assert(exists(main_src), "missing {main_src}");
 
-  c1: process::Command = "python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  // The runner of this test may have warnings off; what is asked here is whether one is given.
+  py_steer = "import os, subprocess, sys; os.environ.pop('LOFT_NO_WARNINGS', None); sys.exit(subprocess.call(sys.argv[1:]))";
+  c1: process::Command = "python3 -c {py_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
   r1 = c1.run(timeout: 120000);
   combined = "{r1.stdout}\n{r1.stderr}";
   assert(r1.code == 0, "expected exit 0, got {r1.code}: {combined}");
   assert(combined.contains("superseded-call"), "expected superseded-call advice, got: {combined}");
   assert(combined.contains("`stale` is superseded — use `fresh`"), "expected successor `fresh` in message, got: {combined}");
 
-  py_no_steer = "import os, subprocess, sys; os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
+  py_no_steer = "import os, subprocess, sys; os.environ.pop('LOFT_NO_WARNINGS', None); os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
   c2: process::Command = "python3 -c {py_no_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
   r2 = c2.run(timeout: 120000);
   combined2 = "{r2.stdout}\n{r2.stderr}";
