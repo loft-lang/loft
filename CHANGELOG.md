@@ -16,6 +16,10 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A function declared without a body is refused unless it says where its code is.**
+`fn twice(a: integer) -> integer;` was accepted and a call of it printed a wrong number.  Write
+its body, or bind it to C code with `#c`.  A method declared in an `interface` is as it was.
+
 **One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
 with the last value winning, and read as a test for equality.  They are refused now: give each
 value a name of its own, and compare them in a guard, `(a, b) if a == b`.  No library or game

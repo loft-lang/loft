@@ -1946,8 +1946,27 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     e.context = -1;
     return "";
   }
+  if body == null {
+    check_has_code(e, e.context, name, annots, at);
+  }
   e.context = -1;
   key
+}
+
+// `@FR-F-Code` — a function of a program or a library has a body, or an annotation that says
+// where its code is (`#c`, `#native`); one that has neither is refused (`Parser::check_has_code`).
+// A standard-library declaration the runner has no code for is the runner's to refuse, by name.
+fn check_has_code(e: el::El, d: integer, name: text, annots: vector<integer>, at: integer) {
+  if e.first_pass || e.default || el::def(e, d).native != "" || el::def(e, d).c_symbol != "" {
+    return;
+  }
+  // (A template written outside the standard library is refused already, by its own name.)
+  for a in annots {
+    if match e.p.nodes[a] { SAnnot { name: an } => an == "rust" || an == "iterator", _ => false } {
+      return;
+    }
+  }
+  el::diag_error(e, at, "`{name}` has no body, and nothing says where its code is — write its body, or bind it to C code with `#c`");
 }
 
 // `Parser::parse_function`'s annotation loop, on the definition the declaration above made:

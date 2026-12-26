@@ -4450,7 +4450,11 @@ impl Parser {
             self.lexer.to(warn_pos);
         }
         self.lexer.has_token(";");
+        let errors = self.lexer.diagnostics().error_count();
         self.parse_rust();
+        if !self.fn_has_body && self.lexer.diagnostics().error_count() == errors {
+            self.check_has_code(&as_written, &name_at);
+        }
         self.check_drop_signature();
         self.data.op_code(self.context);
         self.body_end(self.context);
@@ -4462,6 +4466,42 @@ impl Parser {
         // follows is never depth-guarded.
         self.in_sandbox = false;
         true
+    }
+
+    /// `@FR-F-Code` — a function has a body, or an annotation that says where its code is
+    /// (`#c`, `#native`).  One that has neither is refused here, for every route: a call of it
+    /// ran whatever stood at position 0 and answered a wrong number.  A standard-library
+    /// declaration may also be a template (`#rust`), a form the compiler lowers (`#builtin`) or a
+    /// native this binary carries under its name; one it does not carry is another tree's.
+    /// (An interface's method declaration is read by `parse_interface`, not here.)
+    fn check_has_code(&mut self, written: &str, at: &Position) {
+        if self.first_pass {
+            return;
+        }
+        let def = self.data.def(self.context);
+        if !def.native().is_empty() || !def.c_symbol.is_empty() || !def.rust().is_empty() {
+            return;
+        }
+        if !self.default {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and nothing says where its code is — write its body, or \
+                 bind it to C code with `#c`"
+            );
+        } else if !def.is_operator()
+            && !def.builtin
+            && !crate::compile::has_builtin_native(def.name())
+        {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and this loft binary has no native code for it — \
+                 rebuild loft from the tree that owns this standard library"
+            );
+        }
     }
 
     /// @PLN24 arc A — `#c "<symbol>" "<c-signature>"`.
