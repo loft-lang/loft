@@ -74,6 +74,8 @@ BY_NAME = {
     "fixtures-pinned": "scripts/sync-fixtures.sh --check",
     "registry-coverage": "scripts/check_registry_coverage.sh",
     "contract-goldens": "BASE_REF={base} make check-contract-goldens",
+    # What no loft program sees of `src/c`, asked in C (@PLN254 R17): needs a C compiler alone.
+    "c-runtime": "python3 src/c/tests/run.py",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 

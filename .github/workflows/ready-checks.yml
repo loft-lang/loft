@@ -86,7 +86,7 @@ jobs:
         with:
           components: rustfmt
       - name: Every check that reads the text alone
-        run: python3 scripts/pr_checks.py
+        run: python3 scripts/pr_checks.py && python3 scripts/pr_checks.py c-runtime
 
   what-to-test:
     # @windows-exempt: reads the change, the same on every platform
