@@ -30,7 +30,7 @@ pub(super) fn unwritten_union_slots(
     w_var: u16,
 ) -> Vec<i32> {
     let record = p.data.def(lambda_d).closure_record();
-    if record == u32::MAX || !p.data.def(record).label().starts_with("__closure_u_") {
+    if record == u32::MAX || !p.data.def(record).is_union_record() {
         return Vec::new();
     }
     let set_dbref = p.data.def_nr("OpSetDbRef");
@@ -1174,7 +1174,7 @@ impl Parser {
 
     /// loft#1874 — point lambda `b` at the closure record lambda `a` already shares with any
     /// other lambda written into the same fn field, growing that union record by `b`'s captures
-    /// (by name).  The first union gets a record of its own, `__closure_u_<a's record>`, so
+    /// (by name).  The first union gets a record of its own, `__closure_0u_<a's record>`, so
     /// neither lambda's own record changes shape.  A captured name the two type differently
     /// gets a slot per lambda ([`Self::capture_alias`]).
     pub(super) fn unite_field_closure_records(&mut self, a: u32, b: u32) {
@@ -1183,10 +1183,10 @@ impl Parser {
         if ra == u32::MAX || rb == u32::MAX || ra == rb {
             return;
         }
-        let union = if self.data.def(ra).label().starts_with("__closure_u_") {
+        let union = if self.data.def(ra).is_union_record() {
             ra
         } else {
-            let name = format!("__closure_u_{}", self.data.def(ra).name);
+            let name = format!("{}{}", crate::data::UNION_RECORD, self.data.def(ra).name);
             let pos = *self.data.def(ra).position();
             let u = self.data.add_made_def(&name, &pos, DefType::Struct);
             self.merge_closure_attrs(u, ra, a);
@@ -1202,7 +1202,7 @@ impl Parser {
     }
 
     /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
-    /// EXIT slot beside it, `<slot>__exit`, hidden and owning.
+    /// EXIT slot beside it, `<slot>#exit`, hidden and owning.
     ///
     /// A frame that hands the struct holding the field to a call cannot know which record the
     /// field holds when the struct leaves: the callee may write the field again and release the
@@ -1243,7 +1243,7 @@ impl Parser {
                     !at.hidden
                         && !at.name.starts_with("__")
                         && !at.name.ends_with("__own")
-                        && !at.name.ends_with("__exit")
+                        && !at.name.ends_with(crate::data::EXIT_SLOT)
                         && !at.name.ends_with("__clos")
                         && matches!(at.typedef.base(), Type::Reference(held, deps)
                             if !deps.is_empty()
@@ -1253,7 +1253,7 @@ impl Parser {
                 .map(|at| (at.name.clone(), at.typedef.clone()))
                 .collect();
             for (slot, tp) in slots {
-                let exit = format!("{slot}__exit");
+                let exit = format!("{slot}{}", crate::data::EXIT_SLOT);
                 if self.data.attr(rec, &exit) != usize::MAX {
                     continue;
                 }

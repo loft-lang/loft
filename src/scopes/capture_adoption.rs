@@ -187,7 +187,7 @@ fn relayed_union_slots(
     }
     for &(w, pos) in &builds.relayed {
         if let Type::Reference(record, _) = function.tp(w).base()
-            && data.def(*record).label().starts_with("__closure_u_")
+            && data.def(*record).is_union_record()
         {
             let known = data.def(*record).known_type();
             borrowed.extend(
@@ -1561,7 +1561,7 @@ pub(super) fn capture_store_adopters(
         }
         // loft#1874 — a fn field's UNION record carries every lambda's captures; this local's
         // build writes only its own, and an attribute it does not write is not its question.
-        let united = data.def(record).label().starts_with("__closure_u_");
+        let united = data.def(record).is_union_record();
         for a in 0..data.attributes(record) {
             if !capture_attr_is_cascade_relevant(data, record, a) {
                 continue;
@@ -1578,7 +1578,7 @@ pub(super) fn capture_store_adopters(
             }
             // loft#2889 — an EXIT slot is always the record's: only the frame's release writes
             // it (`exit_handover`), and a slot nobody wrote is null.
-            if data.attr_name(record, a).ends_with("__exit") {
+            if data.attr_name(record, a).ends_with(crate::data::EXIT_SLOT) {
                 continue;
             }
             // loft#2131, `@FR-L-CapOwn` — an OWNER slot is the record's when its capture is
@@ -1966,7 +1966,7 @@ pub(super) fn owning_record_locals(
 
 /// `@FR-L-CapOwn` (loft#2764) — does another member of an adopting group share the owner's
 /// record TYPE and capture slot?  Two closures written into one fn field share its union record
-/// (`__closure_u_…`), so their records are two instances of one type, and the borrow marker
+/// (`__closure_0u_…`), so their records are two instances of one type, and the borrow marker
 /// ([`Data::mark_capture_borrowed`]) is the type's: demoting one demotes the owner as well.
 /// Such a group cannot be split between an owner and borrowers; none of it can leave the frame
 /// either, since a struct holding a capturing closure is not returned (#318).

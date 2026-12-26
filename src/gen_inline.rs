@@ -1456,11 +1456,13 @@ fn import_vars(
             continue;
         }
         let name = callee.name(v);
-        let prefix = if pass.early {
-            // The walk decision and the hoist know a walk's variables by how their names
-            // begin (`_vector_`), so the generator's name leads.
-            format!("{}_ig", name.trim_start_matches('_'))
-        } else if callee.label(v).starts_with("__") {
+        let made_name = callee.label(v);
+        let prefix = if pass.early && !made_name.is_empty() {
+            // The walk decision, the hoist and the buffer rules know a compiler's variable by
+            // how its name begins (`_vector_`, `__ref_p2_`), so the name leads whole:
+            // `add_unique` puts one `_` before it.
+            format!("{}_ig", made_name.strip_prefix('_').unwrap_or(made_name))
+        } else if made_name.starts_with("__") {
             format!("_ig{name}")
         } else {
             format!("ig_{name}")

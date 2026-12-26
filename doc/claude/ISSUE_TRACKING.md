@@ -345,6 +345,9 @@ issue, `[ci] Red steps`, that lists every step red right now.
   findings a merge had already settled.
 - **It is `make work`** — one item, `ci-advisory`.
 - **The PR sees it.** One comment on the PR, one section per workflow, updated in place.
+- **A job that did not finish is a row too**, marked `not finished`: no machine took it, or it
+  was stopped at its time limit.  GitHub calls both `cancelled`, so a run without a red step is
+  no proof for that system.  A run that a newer push stopped as a whole is left out.
 - **Runner failures are rows too**, marked `runner`: a download timeout, a lost runner, a
   full disk.  A run whose failures were all of that kind is retried once.
 
