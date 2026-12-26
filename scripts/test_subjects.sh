@@ -341,12 +341,7 @@ changed_filter() {
   d="${BASH_SOURCE[0]%/*}"
   [[ "$d" == "${BASH_SOURCE[0]}" ]] && d=.
   # Keep the per-change exclusions `curated_filter` and `ci_test_filter.py` share:
-  # nightly-only `mod rust_writer` tests and the two dedicated-leg whole-stdlib round-trips
-  # (each ~136 s isolated; the cheap `tests_scripts_round_trip` canary still runs whenever
-  # `ir_schema_roundtrip` is selected).
+  # the nightly-only `mod rust_writer` tests.
   local extra="and $(python3 "$d/ci_test_filter.py" nightly)"
-  if [[ "$seen" != *" ir_schema_roundtrip "* ]]; then
-    extra="$extra and not test(stdlib_load_compares_equal_to_fresh) and not test(stdlib_whole_data_round_trip)"
-  fi
   echo "( ${joined//+/ + } ) $extra"
 }

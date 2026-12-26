@@ -28,8 +28,8 @@ on:
   #
   # This is the macOS twin of `windows-probe.yml`, whose own comment gives the
   # reason: a 24-hour loop for a question you can usually answer in minutes.
-  # A dispatch takes the same path as push-to-main, so it runs the non-PR
-  # extras (stdlib round-trip, differential oracle) too — narrow it with `os`
+  # A dispatch takes the same path as push-to-main, except for the differential
+  # oracle, which a push, the night and `ready-checks.yml` run — narrow it with `os`
   # when you only need one platform's answer.
   workflow_dispatch:
     inputs:
@@ -793,8 +793,7 @@ jobs:
       # The limit is a hang guard, and a healthy test that reaches half of it is one noisy
       # runner from a false kill — so the cure is to make it cheaper (split, parallelise,
       # cache), never to raise the limit.  A GATE, not a report: a report of these numbers
-      # is read by nobody.  It reads the JUnit report of the step above, which the later
-      # nextest steps overwrite, so it must stay directly after it.
+      # is read by nobody.  It reads the JUnit report of the step above.
       - name: Test duration gate
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         shell: bash
@@ -815,8 +814,7 @@ jobs:
       # Where this leg's time went: wall against summed test time, how many ran at once, the
       # tail with at most two left, and the slowest tests — on the job's summary page.  The
       # junit is also kept, so the PR's timing report (`advisory-failures.yml`) can set the
-      # legs side by side and against the default branch's last run.  Read here, before the
-      # later nextest steps overwrite it.
+      # legs side by side and against the default branch's last run.
       - name: Test timing summary
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         shell: bash
@@ -861,84 +859,27 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # Browser-render cross-check (Chrome + SwiftShader): the GPU/headless-browser
-      # tests demoted off the per-PR path just above.  Runs on the DAILY schedule +
-      # push-to-main ONLY, Linux-only, retry-tolerant (the `ci` profile's retries=1),
-      # so a real WebGL/asyncify regression is visible within a day without the flaky
-      # browser render ever blocking a PR.  Self-skips cleanly when the runner has no
-      # chrome/node (recorded in the skip ledger surfaced below).
-      # The exhaustive stdlib round-trips, excluded from the suite filter above.  Runs
-      # on push-to-main + the daily schedule, on EVERY platform in the matrix (the
-      # serialiser is layout-sensitive, so an ARM/x86 difference is exactly the kind
-      # of thing this pair exists to catch).  ~6m on macOS, ~5m on ubuntu, in
-      # parallel with nothing else — it is the last thing this job does.
-      #
-      # `!cancelled()` rather than a bare event check, because this is the ONLY leg
-      # that runs the pair: `ci_test_filter.py` excludes them everywhere else, so a
-      # skip here means format stability went unverified on that push.  A step with
-      # no `if:` is skipped when an earlier one fails, which is precisely what
-      # happened while the Test step was red — three consecutive pushes reported
-      # nothing about the round-trips at all.  A failure that is invisible is worse
-      # than one that is loud, so this reports even when the suite above is already
-      # failing.
-      - name: Stdlib round-trip (the exhaustive pair, off the PR path)
-        # `!= 'pull_request'` used to include a workflow_dispatch, which is the INTERACTIVE
-        # path CLAUDE.md sends every agent down — so the nightly extras ran on the runs a
-        # person waits for.  Measured on the corpus leg: this plus the two below were 5.7
-        # of its 20.0 minutes, against 4.25 minutes of actual tests.  A dispatch is not a
-        # nightly; schedule and push are.
-        #
-        # It runs on the ONE leg that built `ir_schema_roundtrip` (or an unsharded leg), and
-        # names that binary.  A bare `cargo nextest run` builds every test binary, so on the
-        # corpus leg (which builds only `native`) it filled the runner's disk on five main
-        # runs in a row, and every other leg paid the same full build.
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') }}
-        shell: bash
-        run: |
-          case " ${{ steps.shard.outputs.args }} " in
-            *" --all-targets "*|*" --test ir_schema_roundtrip "*) ;;
-            *) echo "ir_schema_roundtrip runs on another leg"; exit 0 ;;
-          esac
-          cargo nextest run --profile ci --no-fail-fast --test ir_schema_roundtrip \
-            -E 'test(stdlib_load_compares_equal_to_fresh) or test(stdlib_whole_data_round_trip)'
+      # The browser tests a pull request leaves out (`ci_test_filter.py`) run elsewhere on a push
+      # to main and at night: `html_asyncify` in the Test step above, on the leg that built it,
+      # and `html_render` in the `gallery` job, right after `make game` made the page it reads.
 
-      # `html_render` is NOT run here: it gates the committed
-      # `doc/brick-buster.html`, and this job never rebuilds it, so the artefact is
-      # always stale here and the test always self-skips.
-      # It ran in the `gallery` job instead, right after `make game` produces a fresh
-      # bundle (and where binaryen supplies the `wasm-opt` that build needs).
-      # `html_asyncify` builds its own artefact, so it belongs here.
-      - name: Browser asyncify (nightly — off the flaky PR path)
-        if: (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: cargo nextest run --profile ci --test html_asyncify
-
-      # @PLN89 differential oracle (formal/operational.md D-op-1/2): the full
-      # cross-backend agreement sweep — every `tests/oracle/*.loft` run on BOTH
-      # backends, asserting value / halt / leak AND accept-vs-reject (driver)
-      # agreement across `--dump` / `--interpret` / `--native`.  It is `#[ignore]`
-      # in the default suite (rustc per program is too heavy for the per-PR path),
-      # so it runs HERE on the DAILY schedule + push-to-main ONLY — never on a PR, whose commit
-      # had it on `integration-ready` (`ready-checks.yml`, job `oracle`) —
-      # and Linux-only (the comparison is platform-independent, no value 3×).  A
-      # caught divergence fails the nightly, visible within a day and off the PR
-      # critical path.  This is the automatic gate for the oracle that the manual
-      # `-- --ignored` run was standing in for.
-      # Headless-WASM toolchain for the oracle's THIRD backend (wasm32-wasip2 / wasmtime).
-      # The oracle's wasm leg self-skips without these, so installing them is what makes
-      # interp == native == WASM an actual nightly gate (the lib-tested-on-3-backends gap).
-      # Nightly + push-to-main only, Linux only — mirrors the oracle step below.
-      - name: Install wasip2 target (oracle wasm leg)
-        if: (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest'
-        run: rustup target add wasm32-wasip2
+      # @PLN89 differential oracle (formal/operational.md D-op-1/2): every `tests/oracle/*.loft`
+      # run on the interpreter, compiled and as WebAssembly, asserting value / halt / leak AND
+      # accept-vs-reject agreement.  `#[ignore]` in the default suite, so it runs HERE on the
+      # daily schedule and a push to main, and before a pull request is cut on
+      # `integration-ready` (`ready-checks.yml`, job `oracle`).  Linux only: the comparison is
+      # the same on every platform.  One leg runs it, the one that built the binary: the sweep
+      # is the same work on each.
+      # It runs after a red Test step too, since no other leg would show it.
+      # Without wasmtime the oracle skips its WebAssembly runs, so it is installed first.
       - name: Install wasmtime (oracle wasm leg)
-        if: (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest'
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
         uses: taiki-e/install-action@v2
         with:
           tool: wasmtime
 
-      - name: Differential oracle (nightly cross-backend sweep)
-        if: (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest'
+      - name: Differential oracle (cross-backend sweep)
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push') && matrix.os == 'ubuntu-latest' && (contains(steps.shard.outputs.args, '--all-targets') || contains(steps.shard.outputs.args, '--test differential_oracle')) }}
         shell: bash
         run: cargo test --release --test differential_oracle -- --ignored --nocapture
 

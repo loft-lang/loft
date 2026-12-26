@@ -416,8 +416,7 @@ workflow's concurrency group cancels an in-progress run on the same ref (every r
 `main`), so a second dispatch after a follow-up commit CANCELS the first — which is the
 right outcome (the newer commit supersedes), but a cancelled run is no verdict for the
 older one.  A dispatch takes the push-to-main
-path rather than the PR path, so it also runs the non-PR extras (the stdlib round-trip, the
-differential oracle) — strictly more than `make ci`, in ~20 min.  `os=all` adds macOS and
+path rather than the PR path, without the differential oracle — strictly more than `make ci`, in ~20 min.  `os=all` adds macOS and
 the ~30-min Windows leg; reach for it when the change touches a platform seam.  `make
 release-gate` is the heavier sibling (every nightly against one commit, 60–90 min) and is
 release evidence, not a branch gate.
@@ -740,7 +739,7 @@ them, down to the weekly ones.
 | **weekly, Sundays 05:30** | `registry-validation` (scope `contract`) — from the contract boundary on (`CONTRACT_FLOOR` in `scripts/registry_matrix_versions.py`), the newest release of each API line: under the soft freeze loft does not break a release that works, so one release per API checks the promise.  Older releases are held (a pin or a lock resolves them) but not tested; `full`, every published version, is by hand (`workflow_dispatch`) | `schedule` |
 | **weekly, Mondays 06:00** | `repro-build` — reproducible-build check | `schedule` |
 | **weekly, Thursdays 05:00** | `codeql` over `main`, beside its run on every PR | `schedule` |
-| **weekly, Mondays 16:20, and on demand — the release evidence** | `release-gate` — every row above that is a nightly (`ci.yml` full matrix incl. Windows + round-trip + oracle, `miri.yml` all gates, `revalidate-libs`, `browser-threads`, `repro-build`; `registry-validation` is deliberately not a leg, since the registry is never release-coupled and a package's own defect turned the gate red twice) called as reusable workflows against ONE commit, ending in one `verdict` job that is red if any leg is not `success` — advisory PR jobs included, and a leg red for a reason outside the candidate WAIVED on the record (`make release-checklist ARGS="--waive <leg> --note '…'"`). `make release-gate` dispatches and waits; `make release-checklist` reads the run for HEAD's sha. Never on a PR, never tags (§ The schedule is not a clock) | `schedule`, `workflow_dispatch`, or push to the `release-gate-probe` branch |
+| **weekly, Mondays 16:20, and on demand — the release evidence** | `release-gate` — every row above that is a nightly (`ci.yml` full matrix incl. Windows, + the oracle when it runs on its schedule, `miri.yml` all gates, `revalidate-libs`, `browser-threads`, `repro-build`; `registry-validation` is deliberately not a leg, since the registry is never release-coupled and a package's own defect turned the gate red twice) called as reusable workflows against ONE commit, ending in one `verdict` job that is red if any leg is not `success` — advisory PR jobs included, and a leg red for a reason outside the candidate WAIVED on the record (`make release-checklist ARGS="--waive <leg> --note '…'"`). `make release-gate` dispatches and waits; `make release-checklist` reads the run for HEAD's sha. Never on a PR, never tags (§ The schedule is not a clock) | `schedule`, `workflow_dispatch`, or push to the `release-gate-probe` branch |
 | **library repos** | one `library-ci` per repo, all callers of `library-ci-reusable.yml`, and **`ci / <package>` is a REQUIRED check on every repo's `main`** (41 contexts, one per package; `strict` off, so a PR need not be rebased onto a moved `main`, and `enforce_admins` off, so the owner's direct pushes to `main` still land — the way every library fix reaches it today): the per-package test matrix, plus a repo-level **`unreleased work`** job — a branch ahead of the default branch with no PR, a PR nobody has touched, or a `loft.toml` version the registry has never seen, each red after 14 days without activity (`scripts/unreleased-work.py`, `stale-days` to tune) | `push: main`, `pull_request` |
 | **on demand only** | `ci-probe` (where CI time goes) and `gate-probe` (re-runs the debug-assertions sweep and the browser UI gate on a real 4-vCPU runner, each beside a cell proving it can still FAIL). Measurement, never gates, never on a PR; and the focused probes — `linux-probe`, `windows-probe`, `win-cdylib`, `macos-probe` — which answer a few tests on one platform (§ When the local gate is unreliable) | `workflow_dispatch`, or push to the `ci-probe` / `gate-probe` branch |
 
@@ -907,7 +906,7 @@ when a leg pulls away from the others: `scripts/ci_shards.py measure <junit>…`
 run's `nextest-junit-*` artifacts rewrites the table, `pack` shows the result.
 
 ## What to optimise and split
-A–E (moving the stdlib round-trip pair to nightly, the sharding attempts, macOS leaving the PR matrix, the cheap nightly gates on the PR, the build floor) are implemented, dropped or superseded; their record is in the history companion.
+A–E (the sharding attempts, macOS leaving the PR matrix, the cheap nightly gates on the PR, the build floor) are implemented, dropped or superseded; their record is in the history companion.
 
 ### F. The cache budget — a cache that is never restored is a cost, not a cache (2026-09-28)
 
