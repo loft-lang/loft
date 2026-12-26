@@ -1291,8 +1291,10 @@ pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
     for line in lines.lines() {
         let (name, answer) = line.split_once(' ').unwrap_or((line, ""));
         if name == WRITES {
-            data.written_elsewhere
-                .insert(d, answer.split(' ').filter_map(|p| p.parse().ok()).collect());
+            data.written_elsewhere.insert(
+                d,
+                answer.split(' ').filter_map(|p| p.parse().ok()).collect(),
+            );
             continue;
         }
         put_fact(data, d, name, answer.to_string());
