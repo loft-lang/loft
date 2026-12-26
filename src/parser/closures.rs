@@ -1202,7 +1202,7 @@ impl Parser {
     }
 
     /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
-    /// EXIT slot beside it, `<slot>__exit`, hidden and owning.
+    /// EXIT slot beside it, `<slot>#exit`, hidden and owning.
     ///
     /// A frame that hands the struct holding the field to a call cannot know which record the
     /// field holds when the struct leaves: the callee may write the field again and release the
@@ -1243,7 +1243,7 @@ impl Parser {
                     !at.hidden
                         && !at.name.starts_with("__")
                         && !at.name.ends_with("__own")
-                        && !at.name.ends_with("__exit")
+                        && !at.name.ends_with(crate::data::EXIT_SLOT)
                         && !at.name.ends_with("__clos")
                         && matches!(at.typedef.base(), Type::Reference(held, deps)
                             if !deps.is_empty()
@@ -1253,7 +1253,7 @@ impl Parser {
                 .map(|at| (at.name.clone(), at.typedef.clone()))
                 .collect();
             for (slot, tp) in slots {
-                let exit = format!("{slot}__exit");
+                let exit = format!("{slot}{}", crate::data::EXIT_SLOT);
                 if self.data.attr(rec, &exit) != usize::MAX {
                     continue;
                 }

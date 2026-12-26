@@ -4823,6 +4823,11 @@ impl Attribute {
 /// also the start of every closure record of a function called `u`.
 pub const UNION_RECORD: &str = "__closure_0u_";
 
+/// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
+/// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
+/// in no name a program writes, so no captured variable is taken for one.
+pub const EXIT_SLOT: &str = "#exit";
+
 impl Debug for Attribute {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format!("{}:{}", self.name, self.typedef))
