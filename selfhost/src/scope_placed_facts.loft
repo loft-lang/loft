@@ -273,6 +273,10 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_APPENDS_ONLY, answer: "" }];
   }
   add_answer(out, FACT_DISTURBS, program.disturbs, d);
+  rp = opt_vr_disturb::return_places_fact(b, d);
+  if rp != null {
+    out += [FactPair { name: FACT_RETURN_PLACES, answer: rp! }];
+  }
   add_answer(out, FACT_COMPOUND, program.compound, d);
   frames = [for f in scope_capture_takeover::frame_records(b, d) { "#{f}" }].join(" ");
   if frames != "" {
