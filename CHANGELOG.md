@@ -51,6 +51,14 @@ left the record filed under 1, where `h[9]` does not find it, and it put a `sort
 It is now refused, as it was through a `&` link, and so is the write through a function that
 answers the looked-up record (`fn at(h: hash<K[n]>) -> &K { h[1]! }`, `at(h).n = 9`).  Remove the record and add one with the new key.
 
+**A function declared without a body is refused unless it says where its code is.**
+`fn twice(a: integer) -> integer;` was accepted and a call of it printed a wrong number.  Write
+its body, or bind it to C code with `#c`.  A method declared in an `interface` is as it was.
+
+**One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
+with the last value winning, and read as a test for equality.  They are refused now: give each
+value a name of its own, and compare them in a guard, `(a, b) if a == b`.
+
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
@@ -87,6 +95,12 @@ The standard library answers those calls, as it does `filter` on a vector, which
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program
 that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
 `lazy_filter`.  No library or game we checked declares one.
+
+**A `match` over a tuple or a struct says which value its arms leave out.**
+`match (x, y) { (A, A) => 1, (B, B) => 2 }` answered null for `(A, B)` from a function declared
+`-> integer`, with nothing said.  Its type is `integer?` now, so storing it in an `integer` warns,
+and advice at the match names the value.  Add the missing arm or a `_ =>`.  Arms that together
+name every value, such as `(A, _)` with `(B, _)`, need no `_` and answer as they did.
 
 **A chain of `map` and `filter` over a vector is one walk, and never changes its source.**
 `for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)`
@@ -513,6 +527,14 @@ followed by the next one on a new line, was reported as `Expect token ,` and the
 The message now says that the arms of a `match` are separated by a comma, once per arm, and that
 an arm with a `{ … }` body needs none.
 
+**A `match` pattern reads the same wherever it stands.**  A slice pattern and a tuple pattern can
+be written in a field, a tuple and another slice (`Order { lines: [first, ..] }`, `([], _)`,
+`((1, b), c)`).  A name before a test (`n: 1..=9`), a group (`(A | B)`) and a qualified variant
+(`State::Paid`) work in a field, in a tuple and on both sides of a slice's `..`, and an
+alternative can test its own fields (`A | C { x: 2 }`).  `w: A | B` in a field names the value
+whichever of the two it is; it was null for `B`.  Reading a field through such a `w` in an arm
+now warns, as it does for any value whose variant is not checked.
+
 **An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
 to compile each library to C before the program ran: 48 seconds for a guide over seven map
 libraries that itself takes four.  It now runs a library's compiled form when there is one, and
@@ -654,6 +676,13 @@ Each is now kept until its last reader is done.
 for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
 that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
 moves or is written, as `v[0]!.inner` always was.
+
+**A `match` inside a guard no longer ends the names of the arm around it.**
+`(x, y) if (match x { 3 => true, _ => false }) => x + y` was refused with *Unknown variable 'x'*.
+
+**A nullable value built up in a loop and returned no longer stops the program.**
+`g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
+it is given, stopped with *a store was freed twice* on both backends.
 
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk

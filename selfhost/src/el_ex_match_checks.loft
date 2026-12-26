@@ -13,6 +13,18 @@ use el_types;
 use scope_par_writes;
 use el_ex_place_write;
 
+pub fn record_guard(e: el::El, guard_node: integer, guard_code: ir::Node) {
+  if !e.first_pass && e.context >= 0 && len(e.match_subject_roots) > 0 && e.match_subject_roots[-1]! >= 0 {
+    e.guard_checks += [el::GuardCheck { def_nr: e.context, root: e.match_subject_roots[-1]!, guard: guard_code, at: leftmost(e, guard_node) }];
+  }
+}
+
+pub fn record_subrule_edge(e: el::El, pat_node: integer, callee: integer, consuming: boolean) {
+  if !e.first_pass && e.context >= 0 && callee >= 0 {
+    e.subrule_edges += [el::SubruleEdge { from_def: e.context, callee: callee, at: e.p.nodes[pat_node].at, consuming: consuming }];
+  }
+}
+
 fn guard_op_writes_first(nm: text) -> boolean {
   nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear")
     || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashRemove" || nm == "OpHashAdd"

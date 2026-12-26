@@ -507,6 +507,21 @@ pub(crate) fn is_native_not_loaded(msg: &str) -> bool {
     msg.starts_with("native function ") && msg.contains(" not loaded. Either")
 }
 
+/// Does the interpreter carry code of its own for the function stored as `name` (`n_now`,
+/// `t_9JsonValue_field`)?  What `register_natives` registers, asked by name; one that answers a
+/// text may be there only as the form writing into the caller's buffer, `<name>_dest`.
+pub(crate) fn has_builtin_native(name: &str) -> bool {
+    let natives = native::FUNCTIONS
+        .iter()
+        .chain(crate::parallel_natives::FUNCTIONS);
+    #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+    let natives = natives
+        .chain(native::WEB_FUNCTIONS_WASM)
+        .chain(native::KERNEL_FUNCTIONS_WASM);
+    let mut natives = natives;
+    natives.any(|(n, _)| *n == name || n.strip_suffix("_dest") == Some(name))
+}
+
 /// Register the built-in natives into the interpreter's static-call table: the stdlib's
 /// (`native`), the `par` natives, and in the browser the web and kernel bridges.
 fn register_natives(state: &mut State) {

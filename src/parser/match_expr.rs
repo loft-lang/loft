@@ -10,6 +10,7 @@ use super::control::{
     yields_only_null,
 };
 use super::match_arms::{EnumArm, guarded_arm, set_arm_null_typed};
+use super::match_cover::StructRow;
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
@@ -414,6 +415,7 @@ impl Parser {
                     &subject_type,
                     tuple_place,
                     capture_key,
+                    &match_pos,
                     code,
                 );
             }
@@ -459,6 +461,10 @@ impl Parser {
         let mut arms: Vec<EnumArm> = Vec::new();
         let mut covered: HashSet<u32> = HashSet::new();
         let mut has_wildcard = false;
+        // `@FR-M-Total` over a plain struct: the unguarded patterns' fields, and whether one of
+        // them takes every record.
+        let mut open_rows: Vec<StructRow> = Vec::new();
+        let mut total = false;
         // A `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
         let mut null_pattern_arm = false;
         // An arm read as a catch-all only to recover from a bare lowercase name: it covers the
@@ -624,6 +630,9 @@ impl Parser {
             // beside the pattern's own names; `other: _ => …` is the catch-all that binds it.
             let root_capture =
                 self.root_capture(&subject_val, &subject_type, &mut hoisted_bindings);
+            let arm_names = self.pattern_names.clone();
+            // `@FR-G-Pat-Group` — `(A | B) =>`: the parentheses group the arm's alternatives.
+            let grouped = self.lexer.has_token("(");
             let Some(first_ident) = self.lexer.has_identifier() else {
                 if !self.first_pass {
                     diagnostic!(
@@ -813,7 +822,9 @@ impl Parser {
                     &subject_val,
                     &mut result_type,
                     &mut hoisted_bindings,
+                    &mut open_rows,
                 );
+                total |= exhaustive;
                 // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A pattern with no
                 // literal field takes every `R`, and over an `R?` the absent one is no `R`: each
                 // arm first asks that the subject is there, and none is total, so the `null` or
@@ -963,6 +974,7 @@ impl Parser {
                 if !self.lexer.has_token("|") {
                     break;
                 }
+                self.refuse_later_alternative_name(&subject_type);
                 let Some(first_or) = self.lexer.has_identifier() else {
                     if !self.first_pass {
                         diagnostic!(self.lexer, Level::Error, "expect variant name after '|'");
@@ -1081,6 +1093,7 @@ impl Parser {
                     if self.lexer.peek_token("=>") || self.lexer.peek_token("}") {
                         break; // dangling comma / trailing arm separator
                     }
+                    self.refuse_later_alternative_name(&subject_type);
                     let Some(vid) = self.lexer.has_identifier() else {
                         if !self.first_pass {
                             diagnostic!(
@@ -1112,6 +1125,7 @@ impl Parser {
                         continue;
                     }
                     let disc = self.variant_disc(e_nr, is_struct, ev, &vname);
+                    self.pattern_names.clone_from(&arm_names);
                     let mut stmts_i: Vec<Value> = Vec::new();
                     let mut conds_i: Vec<Value> = Vec::new();
                     let names_i = if self.lexer.peek_token("{") {
@@ -1164,6 +1178,16 @@ impl Parser {
                         }
                     }
                 }
+            }
+
+            if grouped {
+                self.lexer.token(")");
+            }
+            // `w: A | B` names whichever variant matched, so it is proven to hold neither.
+            if all_discs.len() + multi_branches.len() > 1
+                && let Some(v) = root_capture
+            {
+                self.capture_variant.remove(&v);
             }
 
             // parse optional guard clause after pattern + field bindings.
@@ -1577,10 +1601,19 @@ impl Parser {
         if absent_unmatched && !self.absent_subject_matches.contains(&match_pos) {
             self.absent_subject_matches.push(match_pos);
         }
+        let hole = if is_plain_struct && !has_wildcard && !total && !recovered_catch_all {
+            self.struct_hole(&open_rows, e_nr)
+        } else {
+            None
+        };
+        if let Some(value) = &hole {
+            self.advise_hole(&match_pos, value, &result_type);
+        }
         if crate::keys::pln25_dn1_enabled()
             && Self::null_arm_widens(&result_type)
             && (has_null_arm
                 || absent_unmatched
+                || hole.is_some()
                 || arms.iter().any(|a| {
                     matches!(a.tp.base(), Type::Null) || self.arm_yields_direct_null(&a.code)
                 }))
@@ -2080,19 +2113,23 @@ impl Parser {
                     let field_val = self.get_field(s_nr, attr_idx, subject.clone());
                     let field_type = self.data.attr_type(s_nr, attr_idx);
                     if self.lexer.has_token(":") {
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             let v = self.pattern_binding(&bind_name, &field_type);
                             self.vars.defined(v);
                             let bound = self.pattern_field_value(s_nr, attr_idx, subject.clone());
                             arm_stmts.push(v_set(v, bound));
                             self.mark_field_capture_view(v, &field_type, subject);
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_val,
-                            &field_type,
-                            arm_stmts,
-                            field_conditions,
-                            name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_val,
+                                &field_type,
+                                arm_stmts,
+                                field_conditions,
+                                name_aliases,
+                            )
+                        {
                             field_conditions.push(cond);
                         }
                     } else {
@@ -2205,20 +2242,24 @@ impl Parser {
                         // `@FR-P-Point` — a bare lowercase NAME is a binding under that name
                         // (`P { y: v }`), as the variant arm reads it; read as a value it
                         // compared against an outer `v` (loft#1885).
-                        if let Some(bind_name) = self.field_pattern_rename() {
+                        let (bind_name, whole) = self.field_pattern_name(&field_type);
+                        if let Some(bind_name) = bind_name {
                             let v = self.pattern_binding(&bind_name, &field_type);
                             self.vars.defined(v);
                             let bound =
                                 self.pattern_field_value(e_nr, attr_idx, subject_val.clone());
                             binds.push(v_set(v, bound));
                             self.mark_field_capture_view(v, &field_type, subject_val);
-                        } else if let Some(cond) = self.parse_field_sub_pattern(
-                            field_val,
-                            &field_type,
-                            binds,
-                            conds,
-                            &mut name_aliases,
-                        ) {
+                        }
+                        if !whole
+                            && let Some(cond) = self.parse_field_sub_pattern(
+                                field_val,
+                                &field_type,
+                                binds,
+                                conds,
+                                &mut name_aliases,
+                            )
+                        {
                             conds.push(cond);
                         }
                         // The names a sub-pattern bound belong to this arm; its end
@@ -2259,10 +2300,12 @@ impl Parser {
         subject_val: &Value,
         result_type: &mut Type,
         hoisted_bindings: &mut Vec<Value>,
+        open_rows: &mut Vec<StructRow>,
     ) -> (Vec<EnumArm>, bool) {
         let mut field_conditions: Vec<Value> = Vec::new();
         let first_names = self.pattern_binds_pending.len();
         let mut first_binds: Vec<Value> = Vec::new();
+        let mut rows = vec![self.peek_struct_row(e_nr)];
         self.parse_struct_pattern_fields(
             e_nr,
             subject_val,
@@ -2281,12 +2324,18 @@ impl Parser {
                 }
                 named
             },
-            |p, binds, conds| p.parse_struct_pattern_fields(e_nr, subject_val, binds, conds),
+            |p, binds, conds| {
+                rows.push(p.peek_struct_row(e_nr));
+                p.parse_struct_pattern_fields(e_nr, subject_val, binds, conds);
+            },
         );
         // @FR-P-Guard — `S { x } if x > 0 =>`: the guard reads the pattern's bindings and is
         // ANDed onto the pattern's own tests below, so a false guard fails the arm and
         // selection moves on, exactly as on an enum arm.
         let user_guard = self.parse_optional_guard();
+        if user_guard.is_none() {
+            open_rows.append(&mut rows);
+        }
         self.expect_match_arm_arrow();
         let mut arm_code = Value::Null;
         let arm_expected = self.match_arm_expected(result_type);
@@ -2549,6 +2598,7 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
+        self.note_pattern_name(name);
         let before = self.vars.var(crate::variables::VarName::written(name));
         // The variable's OWN name must differ from the spelling (`e#1`, never `e`): the arm's
         // end re-points the spelling, and a lookup by the variable's own name — the return
