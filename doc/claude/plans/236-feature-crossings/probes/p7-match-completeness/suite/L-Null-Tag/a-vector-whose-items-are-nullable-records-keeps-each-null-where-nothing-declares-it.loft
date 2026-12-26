@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-Null-Tag — a record laid into a vector has no value to spend on absence, so an element
+// that may be absent is the tagged slot.  A vector nothing declares takes its element from its
+// items: an `S?` item makes it a `vector<S?>`, exactly as the written type does, for a literal, a
+// comprehension and `map`.  Laid in as a bare `S`, a null became a record of nulls.
+// @FR-I-Comp: a comprehension appends what its body answers, so a declared `vector<S?>` takes an
+// `S?`, an `S` or a null from the body.
+// @FR-N-Join: a block that ends in an `S?` local answers `S?`.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+struct R { a: integer }
+
+struct W { t: text, rs: vector<integer> }
+
+fn pick(n: integer) -> R? { if n > 0 { R { a: n } } else { null } }
+
+fn wide(n: integer) -> W? { if n == 1 { return null; } W { t: "t{n}", rs: [n, n] } }
+
+#test
+fn test_a_literal() {
+  x = pick(0);
+  assert("{[x, x]}" == "[null,null]", "a local twice: {[x, x]}");
+  v = [pick(0), pick(2)];
+  assert("{v} {len(v)} {v[0] == null} {v[1]?.a}" == "[null,{{a:2}}] 2 true 2", "two calls: {v}");
+  v += [R { a: 5 }, null];
+  v[0] = R { a: 8 };
+  assert("{v}" == "[{{a:8}},{{a:2}},{{a:5}},null]", "appended to, and written: {v}");
+  w = v;
+  w[1] = null;
+  assert("{v[1]} {w[1]}" == "{{a:2}} null", "a copy is its own: {v} {w}");
+  n = [[pick(0)], [pick(3)]];
+  assert("{n}" == "[[null],[{{a:3}}]]", "nested: {n}");
+  s = 0;
+  for e in [pick(0), pick(4)] { if e == null { s += 10; } else { s += e.a; } }
+  assert(s == 14, "walked in place: {s}");
+  k = below();
+  assert("{k}" == "[null,{{a:7}}]", "a callee declared below: {k}");
+}
+
+fn below() -> vector<R?> { v = [later(0), later(7)]; v }
+
+fn later(n: integer) -> R? { if n > 0 { R { a: n } } else { null } }
+
+#test
+fn test_a_comprehension_nothing_declares() {
+  m = [for i in 0..3 { wide(i) }];
+  assert("{m}" == "[{{t:\"t0\",rs:[0,0]}},null,{{t:\"t2\",rs:[2,2]}}]", "a call: {m}");
+  c = [for e in m { e }];
+  m[0] = null;
+  assert("{c}" == "[{{t:\"t0\",rs:[0,0]}},null,{{t:\"t2\",rs:[2,2]}}]", "over nullable elements, copied: {c}");
+  assert("{m[0]} {m[2]?.t}" == "null t2", "and its source: {m}");
+  l = [for i in 0..3 { v = pick(i); v }];
+  assert("{l}" == "[null,{{a:1}},{{a:2}}]", "a local of the body: {l}");
+  d = [for i in 0..3 { pick(i) ?? R { a: 9 } }];
+  assert("{d}" == "[{{a:9}},{{a:1}},{{a:2}}]", "discharged, so not nullable: {d}");
+}
+
+#test
+fn test_a_comprehension_into_a_declared_vector() {
+  n: vector<W?> = [wide(0), wide(1), wide(2)];
+  m: vector<W?> = [for i in 0..3 { if i == 2 { null } else if i == 1 { wide(3) } else { W { t: "z", rs: [] } } }];
+  assert("{m}" == "[{{t:\"z\",rs:[]}},{{t:\"t3\",rs:[3,3]}},null]", "a null, an answer, a literal: {m}");
+  e: vector<W?> = [for i in 0..3 { n[2 - i] }];
+  n[0] = null;
+  assert("{e}" == "[{{t:\"t2\",rs:[2,2]}},null,{{t:\"t0\",rs:[0,0]}}]", "elements read back: {e}");
+  // `loft#3078`: the body is the call alone.
+  c: vector<W?> = [for i in 0..3 { wide(i) }];
+  assert("{c}" == "[{{t:\"t0\",rs:[0,0]}},null,{{t:\"t2\",rs:[2,2]}}]", "a call alone: {c}");
+  z: vector<W?> = [for _ in 0..3 { null }];
+  z[1] = W { t: "one", rs: [1] };
+  assert("{z}" == "[null,{{t:\"one\",rs:[1]}},null]", "a null alone, then written: {z}");
+}
+
+#test
+fn test_map() {
+  a = map([0, 2], pick);
+  assert("{a}" == "[null,{{a:2}}]", "a function by name: {a}");
+  b = map([0, 1, 2], |i| { wide(i) });
+  assert("{b}" == "[{{t:\"t0\",rs:[0,0]}},null,{{t:\"t2\",rs:[2,2]}}]", "a lambda: {b}");
+}
+
+#test
+fn test_a_block_that_ends_in_a_nullable_local() {
+  x = { v = pick(0); v };
+  y = { v = pick(6); v };
+  assert(x == null && y?.a == 6, "x is {x}, y is {y}");
+}

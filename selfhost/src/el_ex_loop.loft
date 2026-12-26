@@ -2092,6 +2092,22 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     in_t = ir::TyEnum { n: pe_c, is_ref: true, dep: [] };
   }
   conv_body = b.code;
+  // `@FR-L-Null-Tag`: a body that answers `S?` — or, into a declared `vector<S?>`, an `S` or a
+  // null — is laid into the tagged slot, tag and payload.
+  tag_syn = -1;
+  if el_types::is_unknown(declared) || (declared is TyVoid) {
+    slot_t = el_types::inferred_element(e, in_t);
+    if is_nullable_wrapper(e, slot_t) && !is_nullable_wrapper(e, in_t) {
+      in_t = slot_t;
+      tag_syn = el_types::struct_enum_def(slot_t);
+    }
+  } else if is_nullable_wrapper(e, declared) && !is_nullable_wrapper(e, in_t) {
+    dsyn = el_types::struct_enum_def(declared);
+    if b.tp is TyNull || struct_ref(e, el_types::base(in_t)) == el_ex_into::nullable_payload(e, dsyn) {
+      in_t = declared;
+      tag_syn = dsyn;
+    }
+  }
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
@@ -2139,7 +2155,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made_narrow = push == "" && el_types::base(in_t) is TyInteger;
-  made = (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
+  made = tag_syn >= 0 || (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
   // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
@@ -2232,7 +2248,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
-  comp_slot_tp = if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
+  comp_slot_tp = if tag_syn >= 0 {
+    ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, tag_syn), dep: el_types::deps(b.tp) } }
+  } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
   comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
@@ -2307,7 +2325,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     ek = ir::NdInt { n: r.vec_known };
-    wr = if in_t is TyText {
+    wr = if tag_syn >= 0 {
+      ir::NdInsert { items: el_ex_into::nullable_slot_write(e, vars, tag_syn, ir::NdVar { n: celm }, ir::NdVar { n: comp }, fresh: true) }
+    } else if in_t is TyText {
       el::cl(e, "OpSetText", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdVar { n: comp }])
     } else if made_narrow {
       el_ex_literal::elem_write(e, in_t, ir::NdVar { n: celm }, ir::NdVar { n: comp })

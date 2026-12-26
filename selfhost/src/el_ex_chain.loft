@@ -191,7 +191,7 @@ fn map_element(e: el::El, ret: ir::TypeT) -> ir::TypeT {
     TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && starts_with(el::def(e, n).name, "__tuple<") { ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } } else { ret },
     _ => ret
   };
-  el_types::normalize_stored_tuple_type(boxed)
+  el_types::inferred_element(e, el_types::normalize_stored_tuple_type(boxed))
 }
 
 // `Parser::parse_map`: `map(src, f)` over a vector or a keyed collection.  The first pass

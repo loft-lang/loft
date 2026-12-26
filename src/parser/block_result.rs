@@ -166,17 +166,26 @@ impl Parser {
             && ls.iter().any(|&v| Self::block_defines_var(l, v))
         {
             let td = *td;
+            // `@FR-N-Join` — the copy is of a value that may be absent: `{ v = f(); v }` over an
+            // `S?` answers `S?`.
+            let answered = |owned: Type| {
+                if t.peel_optional().1 {
+                    Type::optional(owned)
+                } else {
+                    owned
+                }
+            };
             // loft#2188 — pass 1 reports what pass 2 lowers this to: an owned copy, not a borrow
             // of the block's local.  The binding takes its type from pass 1, and a branch
             // `r = if s == 0 { mk(q) } else { t = mk(w); t }` read as a borrow of `t` there,
             // so `r` was never freed and the other arm's fresh store leaked on every run that
             // took it — on both backends.
             if self.first_pass {
-                return Type::Reference(td, Deps::none());
+                return answered(Type::Reference(td, Deps::none()));
             }
             let last = l.len() - 1;
             let w = self.materialize_view_value(td, &mut l[last]);
-            return self.vars.tp(w).clone();
+            return answered(self.vars.tp(w).clone());
         }
         // loft#1494 — the COLLECTION half of the arm above, and the same rule: a block used
         // as a VALUE whose tail reads a collection OUT OF a local defined inside it

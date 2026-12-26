@@ -1017,16 +1017,20 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     td = heap_def(el_types::base(t));
     if defined && td >= 0 {
       rt = ir::TyReference { n: td, dep: [] };
+      // The copy is of a value that may be absent: `{ v = f(); v }` over an `S?` answers `S?`
+      // (`@FR-N-Join`).
+      absent = t is TyOptional;
       // The first pass types it as the owned copy the second lowers it to, so a bind takes no
       // borrow of the block's local (loft#2188).
       if e.first_pass {
-        t = rt;
+        t = if absent { ir::TyOptional { inner: rt } } else { rt };
       } else {
         w = el_vars::work_ref_p2(vars, rt);
         copy = if tv >= 0 { el_ex_return::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
         if copy != null {
           l[-1] = copy!;
-          t = el_vars::tp(vars, w);
+          wt = el_vars::tp(vars, w);
+          t = if absent { ir::TyOptional { inner: wt } } else { wt };
         } else {
           el::refuse(e, "a value block answering a record it builds from something other than a local");
         }

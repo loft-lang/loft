@@ -671,6 +671,12 @@ element.  Inside a block or an arm (`h += if c { [K { … }] } else { [] }`) the
 replaced everything `h` held, and could stop the program.  It adds now.  `h += f()!`, with `f`
 answering a whole `hash`, is refused as `h += f()` is: it replaced `h` too.
 
+**A vector of records that may be absent keeps which ones are.**  With `pick` answering an `R?`,
+`v = [pick(0), pick(1)]`, `[for i in 0..3 { pick(i) }]` and `v.map(pick)` made a `vector<R>`: an
+absent record became one with every field at its zero, and nothing said so.  The vector is a
+`vector<R?>` now, and `v[i]` answers null where `pick` did.  Storing it in a `vector<R>` warns; use
+`pick(i)!` or `pick(i) ?? …` for a vector without absent records.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
