@@ -8464,6 +8464,15 @@ impl Parser {
                     let is_null = self.cl("OpRefIsNull", &[Value::Var(*v_nr)]);
                     let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(*v_nr)]);
                     let offered = v_if(is_null, Value::Boolean(false), has_rec);
+                    // loft#3076 — a later bind finds the value the earlier one left there.
+                    let starts = self.vars.loop_depth() == 0
+                        && self
+                            .binding_starts
+                            .iter()
+                            .any(|(c, v, ended)| (*c, *v) == (self.context, *v_nr) && !ended);
+                    if !starts && let Some(reset) = self.held_variant_reset(*v_nr, tp) {
+                        list.push(v_if(offered.clone(), reset, Value::Null));
+                    }
                     list.push(v_if(offered, Value::Null, alloc));
                 } else {
                     list.push(alloc);

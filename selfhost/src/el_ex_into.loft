@@ -845,7 +845,16 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
-    guarded: vector<ir::Node> = [el_ir::v_if(live, ir::NdNull, ops[1] ?? ir::NdNull)];
+    mint = ops[1] ?? ir::NdNull;
+    guarded: vector<ir::Node> = [];
+    // (A later bind finds the value the earlier one left there, loft#3076.)
+    if len(vars.active_loops) > 0 || vars.whiles > 0 || vars.buffer_bound.contains(v) {
+      hvr = el_ex_link::held_variant_reset(e, vars, v, mint);
+      if hvr != null {
+        guarded += [el_ir::v_if(live, hvr!, ir::NdNull)];
+      }
+    }
+    guarded += [el_ir::v_if(live, ir::NdNull, mint)];
     for op in ops {
       if op#index >= 2 {
         guarded += [op];

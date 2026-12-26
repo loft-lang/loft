@@ -1115,6 +1115,11 @@ program ("a store was freed twice") or leaked one value.  Any other name was rig
 record, an interpreted program read the element after it was gone: it answered the new value, or
 stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
 
+**A returned value bound again to another variant holds that variant's fields.**  A function that
+built `x = V { n: 1 }`, then `x = I { c: …, t: …, f: … }` or `x = make()`, and returned `x`, could
+answer `null` or a wrong child for fields it had just written, or stop.  It is how a tree is built
+over several steps (#3076).
+
 **A write into a nullable field of a loop variable reaches the element, whatever is written.**  In
 `for k in x.m { k.o = f(1); }` the value was lost when it came from a call or was `null`; a literal
 arrived (#3070).
