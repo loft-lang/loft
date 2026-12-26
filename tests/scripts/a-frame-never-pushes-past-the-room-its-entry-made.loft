@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_HEADROOM_VERIFY=1
 //
 // A frame's operators never push past the room its entry made.  `@FR-R-FrameHeadroom`.
 //

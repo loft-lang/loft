@@ -1662,6 +1662,36 @@ fn opaque_call_destination(
             && !crate::keys::buffer_opaque_call_off())
 }
 
+/// `@FR-B-Copy` — the local and the record a rebind of the CAPTURED local `v` from another whole
+/// local copies.  A captured local owns nothing by the proxy, so the owner's copy arm declines
+/// it, yet its value is no less its own: a loop's element bound plainly
+/// (`for e in v { if c { r = e; return fn() { r.n }; } }`) left `r` naming the vector's store,
+/// which the closure then released a second time (loft#3010).  `None` for a view (deps) and
+/// for a local the frame does not free.  `LOFT_NO_CAPTURED_LOCAL_COPY=1` answers `None`.
+fn captured_whole_copy(
+    data: &Data,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> Option<(u16, u32)> {
+    let Value::Var(src) = value.unspan() else {
+        return None;
+    };
+    let tp = function.tp(v);
+    if *src == v
+        || !function.is_captured(v)
+        || function.is_argument(v)
+        || function.is_skip_free(v)
+        || !tp.depend().is_empty()
+        || crate::keys::captured_local_copy_off()
+    {
+        return None;
+    }
+    let rec = tp.base().heap_def_nr()?;
+    let src_d = function.record_copy_source(data, v, *src)?;
+    data.copies_as(rec, src_d).then_some((*src, rec))
+}
+
 /// The arm of a reassignment, given its facts: the tests in the order the old chain took them.
 #[expect(
     clippy::too_many_lines,
@@ -1744,6 +1774,13 @@ fn re_arm(
         && crate::use_analysis::is_copyable_projection(data, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
+    }
+    if !rb.owned_ref
+        && !rb.buffer_kept
+        && !rb.witnessed
+        && let Some((src, rec)) = captured_whole_copy(data, function, v, value)
+    {
+        return ReArm::VarCopy { src, d_nr: rec };
     }
     if !((rb.owned_ref || rb.witnessed || rb.buffer_kept) && !rb.s1_substituted) {
         return ReArm::Plain;

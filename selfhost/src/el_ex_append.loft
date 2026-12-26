@@ -185,7 +185,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
           if evy.tp is TyNull || el_ir::unspan(evy.code) is NdNull {
             ops_v += [el::cl(e, "OpSetInt4", [evat_v, ir::NdInt { n: 0 }, ir::NdInt { n: if ev_inner is TyOptional { -1 } else { 0 } }])];
           } else {
-            ev_give = (el_ir::unspan(evy.code) is NdCall && el_ex_link::gives_away_its_store(e, evy.code)) || match el_ir::unspan(evy.code) { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector", _ => false };
+            ev_give = (el_ir::unspan(evy.code) is NdCall && el_ex_link::gives_away_its_store(e, evy.code, vars: vars)) || match el_ir::unspan(evy.code) { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector", _ => false };
             ev_cop = el::cl(e, "OpCopyRecord", [evy.code, evat_v, ir::NdInt { n: ivt_v + 16384 + (if ev_give { 32768 } else { 0 }) }]);
             ops_v += [if ev_inner is TyOptional && evy.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [evy.code]), el::cl(e, "OpSetInt4", [evat_v, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ev_cop) } else { ev_cop }];
             ops_v += el_ex_link::disarm_copied_work_ref(e, vars, evy.code, ev_give);
@@ -958,7 +958,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if inner is TyOptional { -1 } else { 0 } }])];
       } else {
-        vcop = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }]);
+        vgive = el_ex_link::gives_away_its_store(e, x.code, vars: vars);
+        vcop = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 + (if vgive { 32768 } else { 0 }) }]);
         ls += [if inner is TyOptional && x.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [x.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcop) } else { vcop }];
       }
       ls += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];

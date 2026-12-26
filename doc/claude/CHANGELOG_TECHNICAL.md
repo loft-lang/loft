@@ -24,6 +24,18 @@ The interpreter reads a changed config, as the C runtime did; the C runtime sees
 second it last read, and on Windows sees one at all.  The report of a discarded locked write is
 counted with no other.
 
+### A closure kept from a loop owns a copy of what it captured outside the pass (loft#3010)
+
+`for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }` released `v` twice, once from the frame
+and once from `f`.  Each pass now gives its closure a copy of `v` (`loop_captures::own_copy_per_build`,
+`@FR-L-CapOwn`).  Where a program could tell the copy (`v` is written after the closure is made, its
+release runs a `drop`, or it is a keyed collection) the closure is refused, and the message names
+what to write.  Every refused shape that was measured stopped with `a store was freed twice` in 2026.12.0; no
+program of the suite, the libraries or the consumer projects that this compiler accepts is refused.
+Two causes beside it: a captured local bound again from another local copies it
+(`captured_whole_copy`, `@FR-B-Copy`), and an exit no longer releases the closure its own value builds
+(`built_records`, `@FR-L-CapKeep`).
+
 ### Loft in loft appends a comprehension to a linked parameter
 
 `q += [for … { … }]` on a `&vector` parameter was refused by `el_ex_loop::comprehension_into`; it

@@ -294,7 +294,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
     // `@F97`: an end at its own text's `len` keeps that
     // lint's message; any other bound that counts characters is named by its end.
-    if b#index == 1 && !e.first_pass && same_text_len(e, vars, x.code, y.code) {
+    if b#index == 1 && !e.first_pass && el_length::text_index_units_lint_on() && same_text_len(e, vars, x.code, y.code) {
       el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
     } else {
       el_length::warn_char_count_bound(e, vars, e.p.nodes[b[0]!].at, y.code, if b#index == 0 { "a text slice's start" } else { "a text slice's end" });
@@ -1146,6 +1146,18 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
     el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
+    if !e.first_pass && el_length::text_index_units_lint_on() {
+      match el_ir::unspan(i.code) {
+        NdVar { n: tiv } => {
+          tbk = el_vars::loop_len_bound(vars, tiv);
+          if tbk != "" && el_length::vec_key(e, x.code) == tbk {
+            tinm = el_vars::written_name_of(vars, tiv);
+            el::diag_warn(e, "text-index-char-bound", e.p.nodes[keys[0]].at, "index `{tinm}` walks `0..len(text)` (a character count) but `text[{tinm}]` is byte-indexed — this under-runs / misreads multi-byte text");
+          }
+        },
+        _ => {}
+      }
+    }
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
       code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
@@ -1231,7 +1243,21 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return ex(el_ir::v_block([el::cl(e, "OpGetInt4", [el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: 4 }, i.code]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], fnt, "fn_ref_field_read"), el_types::with_deps(fnt, fdeps));
   }
   // An index not provably in range (or a nullable receiver, `@FR-N-Domain` loft#1450) reads the element as `τ?` (`@FR-N-Index`).
-  may_miss = (x.tp is TyOptional) || (i.tp is TyOptional) || !fits(e, vars, i.code, x.code, false);
+  idx_fit = fits(e, vars, i.code, x.code, false);
+  if idx_fit && !e.first_pass && el_length::strict_index_lint_on() {
+    match el_ir::unspan(i.code) {
+      NdVar { n: siv } => {
+        sbk = el_vars::loop_len_bound(vars, siv);
+        sik = el_length::vec_key(e, x.code);
+        if sbk != "" && sik != "" && sbk != sik {
+          sinm = el_vars::written_name_of(vars, siv);
+          el::diag_warn(e, "index-bounds-other-vector", e.p.nodes[keys[0]].at, "index `{sinm}` is bounded by `len(...)` of a different vector than the one indexed here — the index is typed non-null but reads null on overrun");
+        }
+      },
+      _ => {}
+    }
+  }
+  may_miss = (x.tp is TyOptional) || (i.tp is TyOptional) || !idx_fit;
   // `@C182`, `@FR-L-OutOfLine`: a `vector<S?>` of a recursive struct `S` stores 4-byte link words.
   lw_sd = match inner {
     TyOptional { inner: lwi } => match lwi {
@@ -1963,7 +1989,7 @@ pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: b
 
 // `Parser::is_len_call`: the free `len` or a collection's `len` method.
 pub fn is_len(nm: text) -> boolean {
-  nm == "n_len" || (nm.starts_with("t_") && nm.ends_with("_len"))
+  nm == "n_len" || nm == "OpLengthVector" || nm == "OpLengthText" || (nm.starts_with("t_") && nm.ends_with("_len"))
 }
 
 // `length_locals::is_element_read`: `OpGetVector(…)`, or a plain element's read of one.

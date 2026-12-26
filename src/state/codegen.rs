@@ -2914,12 +2914,12 @@ impl State {
                 }
                 return;
             }
-            // A captured local's copy (`bind_lowering::captured_arm`, and `re_arm`'s projection
-            // copy) is decided outside the owner gate, which a captured local never passes
-            // (`@FR-L-CapHeap`).
+            // A captured local's copy (`bind_lowering::captured_arm`, and `re_arm`'s copy of a
+            // projection or of another whole local) is decided outside the owner gate, which a
+            // captured local never passes (`@FR-L-CapHeap`).
             if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
                 || rb.captured_bind
-                || matches!(rb.arm, ReArm::ElementCopy { .. })
+                || matches!(rb.arm, ReArm::ElementCopy { .. } | ReArm::VarCopy { .. })
             {
                 // when the value is a call whose return is tied to a passed
                 // buffer/param, the callee returns via a hidden __ref_N that is

@@ -56,7 +56,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   for v in vars {
     t = scope_fn::tp(f, v);
     gated_record = env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null && s.closure_keep.plain_rebound && scope_fn::has(s.closure_keep.records, v);
-    if v == ret_var || scope_fn::has(s.moved_join_vars, v) {
+    if v == ret_var || scope_fn::has(delivered.built, v) || scope_fn::has(s.moved_join_vars, v) {
       continue;
     }
     // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
@@ -252,6 +252,17 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   readers_before_their_witnesses(s, ls);
   for r in pass_records {
     ls += [scope_fn::v_set(r, ir::NdNull)];
+  }
+  // `@FR-O-Complete`, loft#3054 — a `par` loop's results, after every release that may still read
+  // a row, the innermost loop's first: the buffers stand on a stack, and the body of a loop
+  // around this one reads the topmost.
+  // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
+  every_exit = env_variable("LOFT_NO_PAR_EXIT_DROP") == null;
+  for v in vars {
+    drop = scope_scan::get(s.par_rows, v);
+    if drop >= 0 && (every_exit || scope_scan::get(s.var_scope, v) == to_scope) {
+      ls += [ir::NdCall { def_nr: drop, args: [] }];
+    }
   }
   ls
 }

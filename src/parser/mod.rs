@@ -2566,7 +2566,7 @@ mod call_args;
 mod calls;
 mod closure_flow;
 pub(crate) use closure_flow::closure_keeps_fact;
-mod closures;
+pub(crate) mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 pub(crate) use closures::{ParamWalk, callee_param_whole_writes};
 mod binder_assign;
