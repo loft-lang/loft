@@ -1308,7 +1308,7 @@ fn ncc_chain_flat_off() -> bool {
 /// join or copy arm and nothing frees it, so an inline read lifts it.  A callee answering a fresh
 /// record has its temporary owned and freed by the scope already, and a lift beside it freed it
 /// twice (`mint(5)!.size`).
-pub(super) fn discharges_a_view(bl: &Block, data: &Data) -> bool {
+fn discharges_a_view(bl: &Block, data: &Data) -> bool {
     bl.name == "ncr"
         && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, rhs))
             if matches!(rhs.unspan(), Value::Call(f, _)

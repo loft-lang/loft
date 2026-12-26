@@ -1087,7 +1087,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
 // answer a VIEW of an argument?  Its temporary is then bound inside the block by the join or copy
 // arm and nothing frees it, so an inline read lifts it; one of a callee answering a fresh record
 // is owned and freed by the scope already (`inline_returns::discharges_a_view`).
-pub fn discharges_a_view(b: ir::Bundle, name: text, ops: vector<ir::Node>) -> boolean {
+fn discharges_a_view(b: ir::Bundle, name: text, ops: vector<ir::Node>) -> boolean {
   if name != "ncr" || len(ops) == 0 {
     return false;
   }

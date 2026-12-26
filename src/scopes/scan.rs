@@ -848,11 +848,12 @@ impl Scopes<'_> {
                 // `@FR-H-FreeTwice`: a `match` arm that answers `mk(i)!` hands out the record its
                 // discharge temp owns, and that temp is the match block's own: null-inited at
                 // the block's head, so an arm not taken leaves nothing to release.  It goes to
-                // the enclosing scope as a lift does.  A discharge that is lifted itself is left
-                // to its lift.
+                // the enclosing scope as a lift does.  Not from the discharge's OWN block
+                // (`x = mk(i)!`): nothing reads the temp behind it, the bind takes the record
+                // over and releases it, and a lift of it has its own release.
                 // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves its release at the block's end, before
                 // the value is read.
-                let discharged: Vec<u16> = if !super::inline_returns::discharges_a_view(bl, data)
+                let discharged: Vec<u16> = if bl.name != "ncr"
                     && matches!(
                         bl.result.base(),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
