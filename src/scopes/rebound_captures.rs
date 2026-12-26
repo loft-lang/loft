@@ -858,12 +858,11 @@ fn rebind_in_place_after_call(
     data: &Data,
 ) {
     let (init, is_null) = (data.def_nr("OpInitRefSentinel"), data.def_nr("OpRefIsNull"));
+    let ended_record = |w: u16| matches!(vars.tp(w).base(), crate::data::Type::Reference(rec, _) if ended.contains(rec));
     let is_ended = |test: &Value| {
         matches!(test.unspan(), Value::If(c, _, _)
             if matches!(c.unspan(), Value::Call(d, a) if *d == is_null
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(w))
-                    if matches!(vars.tp(*w).base(),
-                        crate::data::Type::Reference(rec, _) if ended.contains(rec)))))
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if ended_record(*w))))
     };
     if let Value::If(test, mint, _) = code.unspan_mut()
         && matches!(mint.unspan(), Value::Insert(ops)
