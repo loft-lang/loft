@@ -2593,6 +2593,72 @@ int main(int argc, char **argv) {
     );
 }
 
+/// The step a store grows by, on both runtimes: 7/3 of what it has or the request, inside the
+/// word limit, and refused where a target of 32-bit addresses cannot hold the bytes — asked by
+/// number, since no test machine has the memory to grow a store that far.
+#[test]
+fn a_store_grows_by_the_same_step_on_both_runtimes() {
+    use loft::store::{MAX_STORE_WORDS, growth_step};
+    let (wide, narrow) = (i64::MAX as u64, u64::from(u32::MAX / 2));
+    // The most words whose bytes a 32-bit target can address.
+    let fits = (u32::MAX / 2) / 8;
+    let cells: [(u32, u32, u64, Option<u32>); 10] = [
+        (100, 101, wide, Some(233)),
+        (100, 500, wide, Some(500)),
+        // 7/3 of the store passes the word limit, then passes a `u32`.
+        (1_000_000_000, 1_000_000_001, wide, Some(1_431_655_765)),
+        (2_000_000_000, 2_000_000_001, wide, Some(2_000_000_001)),
+        (900_000_000, MAX_STORE_WORDS, wide, Some(MAX_STORE_WORDS)),
+        (600_000_000, 600_000_001, wide, Some(1_400_000_000)),
+        (100, fits, narrow, Some(fits)),
+        (100, fits + 1, narrow, None),
+        // 2^29 words are 2^32 bytes: a 32-bit byte count reads 0.
+        (100, 1 << 29, narrow, None),
+        // The request fits and the step does not.
+        (200_000_000, 200_000_001, narrow, None),
+    ];
+    let mut c = String::from(
+        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
+    );
+    c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_store.h"));
+    c.push_str("int main(void) {\n");
+    let mut want = String::new();
+    for (size, to, most, words) in cells {
+        assert_eq!(
+            growth_step(size, to, most),
+            words,
+            "{size} words asked for {to} with {most} bytes to address"
+        );
+        let _ = writeln!(
+            c,
+            "    printf(\"%u\\n\", loft_growth_step({size}u, {to}u, UINT64_C({most})));"
+        );
+        let _ = writeln!(want, "{}", words.unwrap_or(0));
+    }
+    c.push_str("    return 0;\n}\n");
+    let dir = scratch("growth_step");
+    let (src, exe) = (dir.join("step.c"), dir.join("step"));
+    fa::write(&src, &c).expect("write C");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2", "-pedantic", "-Werror"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "cc rejected loft_store.h:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run the growth program");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+}
+
 /// A seeded LCG, the same sequence on every run and every machine.  Only the mapped-store
 /// sequences draw from it, so it is built where they are.
 #[cfg(feature = "mmap")]
