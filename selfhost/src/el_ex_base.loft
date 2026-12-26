@@ -3555,7 +3555,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
       if vr < 0 || !vars.vars[vr].caller_hidden_buf {
         return null;
       }
-      foreign = el_buffer_exits::callee_buffer_exits(e, def_nr, []);
+      foreign = el_buffer_exits::callee_buffer_exits(e.b, e, def_nr, []);
       if foreign == null || has_null_ref_sentinel(e, to) {
         return null;
       }

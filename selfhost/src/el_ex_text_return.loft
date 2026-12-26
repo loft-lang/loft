@@ -259,6 +259,11 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   if !starts_with(def.name, "n_") && !starts_with(def.name, "t_") {
     return false;
   }
+  // A callee placed from its header (@PLN249 B10) answers what its body answered.
+  fact = own::placed_fact(e.b, d, "forwards_foreign");
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
   code = def.code[0] ?? ir::NdNull;
   if code is NdNull {
     return true;
