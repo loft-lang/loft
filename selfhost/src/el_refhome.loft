@@ -1975,24 +1975,35 @@ fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
   res
 }
 
-fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
-  match n { NdSpan { inner } => { copy_aliases(e, inner, from); return; }, _ => {} }
+// The variables of `fn_nr` that carry what a variable in `from` carries, added to it: a name of a
+// place in one (`k = b.h`, a loop's element), and the buffer a call answers in when the callee
+// puts one's references there (`bagged(h)`).
+fn copy_aliases(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, from: vector<integer>, depth: integer, seen: vector<integer>) {
+  for c in el_ir::children(n) {
+    copy_aliases(e, memo, fn_nr, c, from, depth, seen);
+  }
+  f = e.b.data.definitions[fn_nr]!.variables;
   match n {
     NdSet { var: k, inner } => {
-      // A name of a place in it (`k = b.h`, a loop's element) carries what it carries.
-      whole = copy_src_in(e, inner, from);
-      if whole && !from.contains(k) {
+      // (A value with no reference in it carries none.)
+      if !from.contains(k) && copy_src_in(e, f, inner, from) && own::type_holds_stored_ref(e.b, f.variables[k]!.type_def[0] ?? ir::TyVoid) {
         from += [k];
       }
-      copy_aliases(e, inner, from);
     },
-    NdReturn { inner } => copy_aliases(e, inner, from), NdDrop { inner } => copy_aliases(e, inner, from),
-    NdYield { inner } => copy_aliases(e, inner, from), NdTuplePut { inner } => copy_aliases(e, inner, from),
-    NdIf { cond, t, f } => { copy_aliases(e, cond, from); copy_aliases(e, t, from); copy_aliases(e, f, from); },
-    NdIter { create, next, init } => { copy_aliases(e, create, from); copy_aliases(e, next, from); copy_aliases(e, init, from); },
-    NdCall { args } => { for c in args { copy_aliases(e, c, from); } }, NdCallRef { args } => { for c in args { copy_aliases(e, c, from); } },
-    NdInsert { items } => { for c in items { copy_aliases(e, c, from); } }, NdTuple { items } => { for c in items { copy_aliases(e, c, from); } }, NdParallel { arms } => { for c in arms { copy_aliases(e, c, from); } },
-    NdBlock { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } }, NdLoop { block } => { for c in block[0]!.operators { copy_aliases(e, c, from); } },
+    NdCall { def_nr, args } => {
+      for a in args {
+        buf = walk_root(e, a);
+        if buf < 0 || from.contains(buf) || !starts_with(own::var_label(f, buf), "__ref") {
+          continue;
+        }
+        for b in args {
+          if a#index != b#index && from.contains(walk_root(e, b)) && carries_into_seen(e, memo, def_nr, b#index, a#index, depth + 1, seen) {
+            from += [buf];
+            break;
+          }
+        }
+      }
+    },
     _ => {}
   }
 }
@@ -2049,17 +2060,18 @@ fn answer_rooted(e: el::El, fn_nr: integer, value: ir::Node, v: integer) -> ir::
   null
 }
 
-fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
+// Does a copy of `n` bring what a variable in `from` carries?
+fn copy_src_in(e: el::El, f: ir::Function, n: ir::Node, from: vector<integer>) -> boolean {
   ans = answered_args(e, n);
   if len(ans) > 0 {
     for a in ans {
-      if copy_src_in(e, a, from) {
+      if copy_src_in(e, f, a, from) {
         return true;
       }
     }
     return false;
   }
-  from.contains(walk_root(e, n))
+  from.contains(copy_source(e, f, n))
 }
 
 // Is `place` in the record or list parameter `dv` names?  The element a list literal fills
@@ -2080,10 +2092,11 @@ fn copies_into(e: el::El, memo: RefMemo, fn_nr: integer, n: ir::Node, from: vect
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 3 {
-        if (nm == "OpCopyRecord" || nm == "OpReplaceKeyed") && copy_src_in(e, args[0]!, from) && lands_in(e, memo, fn_nr, args[1]!, dv) {
+        f = e.b.data.definitions[fn_nr]!.variables;
+        if (nm == "OpCopyRecord" || nm == "OpReplaceKeyed") && copy_src_in(e, f, args[0]!, from) && !tree_no_stored_refs(e, place_record_kt(e, f, args[1]!), []) && lands_in(e, memo, fn_nr, args[1]!, dv) {
           return true;
         }
-        if (nm == "OpAppendVector" || nm == "OpReplaceVector") && copy_src_in(e, args[1]!, from) && lands_in(e, memo, fn_nr, args[0]!, dv) {
+        if (nm == "OpAppendVector" || nm == "OpReplaceVector") && copy_src_in(e, f, args[1]!, from) && lands_in(e, memo, fn_nr, args[0]!, dv) {
           return true;
         }
         // `k.r = h.r`: the reference `h` carries, stored in `k`.
@@ -2142,8 +2155,8 @@ fn carries_into(e: el::El, memo: RefMemo, f: integer, src_idx: integer, dst_idx:
   }
   seen: vector<integer> = [];
   ans = carries_into_seen(e, memo, f, src_idx, dst_idx, depth, seen);
-  if depth == 0 && src_idx >= 0 && src_idx < 256 && dst_idx >= 0 && dst_idx < 256 {
-    memo.ci_cache[f] += [(src_idx * 256 + dst_idx) * 2 + (if ans { 1 } else { 0 })];
+  if depth == 0 && !ans && src_idx >= 0 && src_idx < 256 && dst_idx >= 0 && dst_idx < 256 {
+    memo.ci_cache[f] += [(src_idx * 256 + dst_idx) * 2];
   }
   ans
 }
@@ -2172,8 +2185,13 @@ fn carries_into_seen(e: el::El, memo: RefMemo, f: integer, src_idx: integer, dst
     return false;
   }
   from: vector<integer> = [sv];
-  copy_aliases(e, e.b.data.definitions[f]!.code[0]!, from);
-  copies_into(e, memo, f, e.b.data.definitions[f]!.code[0]!, from, dv, depth, seen)
+  copy_aliases(e, memo, f, e.b.data.definitions[f]!.code[0]!, from, depth, seen);
+  ans = copies_into(e, memo, f, e.b.data.definitions[f]!.code[0]!, from, dv, depth, seen);
+  // (Found at any depth, it holds for every caller; `seen` alone would answer a second call no.)
+  if ans && src_idx < 256 && dst_idx < 256 {
+    memo.ci_cache[f] += [(src_idx * 256 + dst_idx) * 2 + 1];
+  }
+  ans
 }
 
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
