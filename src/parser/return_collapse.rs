@@ -283,16 +283,16 @@ impl Parser {
     /// Set/Var pair is left in place — the codegen treats a same-store
     /// `OpCopyRecord` as a no-op, so the IR shape stays uniform with the
     /// direct-return path.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "numbered steps that all hold or leave the body as it was, over one pair of tail and call"
-    )]
     pub(crate) fn nrvo_collapse_tail_set(&mut self, l: &mut [Value], ls: &[u16]) {
         self.nrvo_collapse_tail_set_held(l, ls, false);
     }
 
     /// [`Self::nrvo_collapse_tail_set`] over the statements `l`, `held` saying whether a
     /// statement before them already mentions a local of `ls`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "numbered steps that all hold or leave the body as it was, over one pair of tail and call"
+    )]
     fn nrvo_collapse_tail_set_held(&mut self, l: &mut [Value], ls: &[u16], held: bool) {
         if self.first_pass || l.is_empty() || ls.is_empty() {
             return;
