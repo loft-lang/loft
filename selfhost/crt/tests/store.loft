@@ -11,8 +11,10 @@ struct Held { n: integer, label: text }
 // P1: a 24-byte record (an integer at 0, an integer at 8, a text at 16) of type 100.
 #test
 fn test_a_record_is_claimed_written_read_and_freed() {
-  before = crt::live_stores();
+  // (Counted with the reference made: loft's own interpreter keeps a program's stores in this same
+  // runtime, and the reference's vector is one of them.)
   r = crt::null_ref();
+  before = crt::live_stores();
   crt::database(r, 24, 100);
   s = r[0] ?? -1;
   rec = r[1] ?? -1;

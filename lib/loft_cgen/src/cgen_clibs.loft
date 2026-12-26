@@ -6,10 +6,9 @@
 // `c_binding_result`, `bound_by` and `c_libraries`; the signature itself is `c_signature`'s.
 // What the Rust writer asks the file system and the toolchain while it writes — the library a
 // package ships, a shim's archive, the link lines, the package's identity — the host resolved
-// into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is not
-// carried: its C routine replaces a loft body the reach still walks.  Part of the CDylib
-// extension loader's surface (@I74): the tables tell a program where to open an optional
-// library.
+// into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is a binding
+// here (`bind_twins`).  Part of the CDylib extension loader's surface (@I74): the tables tell a
+// program where to open an optional library.
 
 use ir;
 use binds;
@@ -74,15 +73,25 @@ fn bound_by(b: ir::Bundle, file: text) -> text {
   if shim { "LOFT_BIND_SHIMS" } else { "" }
 }
 
+// `Data::with_c_twins_bound`: the C backend calls a `#c_twin`'s C routine and never compiles its loft
+// body, so the body is taken out before any pass of the backend reads it — no reach through it, no
+// variant of it, no hoisted input.
+pub fn bind_twins(b: ir::Bundle) {
+  for def in b.data.definitions {
+    if def.c_sig != "" && len(def.code) > 0 && def.code[0]! != NdNull {
+      b.data.definitions[def#index].code = [ir::NdNull];
+    }
+  }
+}
+
 // `binding`: a `#c` binding's signature and body, or why not.
 pub fn binding(x: Cx, d: integer) -> Written {
   def = x.b.data.definitions[d]!;
   why = "";
-  if (len(def.code) > 0 && def.code[0]! != NdNull) || x.placed.bodied_elsewhere.contains(d) {
-    return Written { text: "", refused: "a #c_twin" };
-  }
   sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return Written { text: "", refused: "a C binding whose signature does not parse" };
-  shapes = [for a in def.attributes { c_signature::shape_of(a.typedef[0] ?? ir::TyVoid, false) }];
+  // (Every binding is called through its prototype here, so a float crosses as itself; a `#c` binding
+  // that takes one was refused where it is declared, and only a twin's reaches this.)
+  shapes = [for a in def.attributes { c_signature::shape_of(a.typedef[0] ?? ir::TyVoid, true) }];
   picks = c_signature::plan(shapes, sig) ?? return Written { text: "", refused: "a C binding whose arguments do not fit" };
   ret = if len(def.returned) == 0 { "void" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
   if ret == "" || held(ret) == "" {
