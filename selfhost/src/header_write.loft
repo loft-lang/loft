@@ -542,7 +542,7 @@ pub fn write_header_for_source(
   for bu in st.bare_uses {
     if bu.into_source == source {
       lbl = per_file::get_source_label(st, b, bu.lib_source);
-      if bu.qual != lbl && !lbl.ends_with("::{bu.qual}") {
+      if bu.qual != lbl {
         klines += ["@alias {bu.qual}\t{lbl}"];
       }
     }
