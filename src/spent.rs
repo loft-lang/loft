@@ -18,7 +18,7 @@
 //! that spent it is refused: the compiler cannot know which path runs, so the read may be of a
 //! value whose release has already moved elsewhere.  A reassignment refills the name.
 
-use crate::data::{Data, DefType, Value};
+use crate::data::{Block, Data, DefType, Value};
 use crate::lease::{Frame, Placement};
 use crate::lexer::Position;
 use std::collections::{HashMap, HashSet};
@@ -223,7 +223,7 @@ impl Flow<'_> {
                     | Value::Break(_)
                     | Value::Continue(_)
                     | Value::Return(_)
-            ) || matches!(op.unspan(), Value::Block(b) if holds_statements(&b.operators));
+            ) || matches!(op.unspan(), Value::Block(b) if holds_statements(b));
             if starts_statement || control {
                 st = group.apply(st);
             }
@@ -498,20 +498,22 @@ impl Flow<'_> {
 }
 
 /// A block the walk follows statement by statement: one holding the author's statements (a line
-/// marker) or control flow of its own — a `{ }` block, an arm, a `for` loop's wrapper.  A block
-/// that only computes a value (a formatted string, a literal) is part of its statement.
-fn holds_statements(ops: &[Value]) -> bool {
-    ops.iter().any(|o| {
-        matches!(
-            o.unspan(),
-            Value::Line(_)
-                | Value::If(..)
-                | Value::Loop(_)
-                | Value::Break(_)
-                | Value::Continue(_)
-                | Value::Return(_)
-        )
-    })
+/// marker) or control flow of its own — a `{ }` block, an arm, a `for` loop's wrapper.  A `{ }`
+/// block on one line has no marker inside; its name says whose it is.  A block that only
+/// computes a value (a formatted string, a literal) is part of its statement.
+fn holds_statements(b: &Block) -> bool {
+    b.name == "block"
+        || b.operators.iter().any(|o| {
+            matches!(
+                o.unspan(),
+                Value::Line(_)
+                    | Value::If(..)
+                    | Value::Loop(_)
+                    | Value::Break(_)
+                    | Value::Continue(_)
+                    | Value::Return(_)
+            )
+        })
 }
 
 /// One author statement being read: the state it started from, and what it moves (`Some(line)`)
