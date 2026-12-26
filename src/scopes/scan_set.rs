@@ -1749,6 +1749,9 @@ impl Scopes<'_> {
                 let tp = function.tp(v).without_deps();
                 let tmp = self.materialise_buffer(function, &tp, v);
                 function.set_skip_free(v);
+                if crate::keys::captured_copy_backing() {
+                    function.depend(v, tmp);
+                }
                 keyed_copy = Some((tmp, i32::from(ktp)));
             }
             if let Type::Vector(inner, _) = function.tp(v).base().clone() {
@@ -1766,6 +1769,12 @@ impl Scopes<'_> {
                     // witness takes, for the same reason (@FR-O-Borrow: naming a store is not
                     // owning it).
                     function.set_skip_free(v);
+                    // …and its type says so.  A closure that captures the local takes the store
+                    // over from the buffer it depends on (`backs_an_adopted_capture`); read as
+                    // owning, the record released the copy and the frame released the buffer.
+                    if crate::keys::captured_copy_backing() {
+                        function.depend(v, tmp);
+                    }
                     collection_copy = Some((tmp, i32::from(elem)));
                 }
             }

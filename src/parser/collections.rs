@@ -6613,9 +6613,10 @@ use #count instead"
                     mapped.push(w_attr);
                 }
             }
+            // The wrapper's own parameters, as every definition's return names them.
             raw_ret_type
                 .without_deps()
-                .with_deps(&crate::data::Deps::frame(mapped))
+                .with_deps(&crate::data::Deps::attrs(mapped))
         };
         if self.first_pass {
             let mut extra_vals = Vec::new();
