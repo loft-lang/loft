@@ -1824,6 +1824,11 @@ typedef struct {
     /* The unit's walk table joins the context's peers, at its first walk (`walks::add_peer`). */
     void (*walk_peer)(void *stores, void *unit, const uint32_t *live,
                       loft_word (*apply)(void *unit, const void *call));
+    /* `log_info` and its kin (`loft_log_put`), and the level test of `@FR-R-QuietLog`: the
+     * program has one logger, the interpreter's. */
+    void (*log)(void *stores, uint32_t sev, const char *msg, size_t msg_len, const char *file,
+                size_t file_len, uint32_t line);
+    uint32_t (*log_on)(void *stores, uint32_t sev, const char *file, size_t file_len);
 } loft_hosted_table;
 LOFT_STATE const loft_hosted_table *loft_hosted LOFT_INIT(0);
 /* The depth of the routine a bridge call called, less one: set by the bridge, restored after. */

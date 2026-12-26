@@ -3293,6 +3293,7 @@ impl Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: self.logger.clone(),
+            log: self.log.for_worker(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,

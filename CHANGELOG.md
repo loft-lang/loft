@@ -551,6 +551,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
+table in a compiled program, and records could be lost or mixed.  Each thread now counts
+and writes on its own, and its counts are added to its starter's when it ends.
+The limit of `per_site` holds per thread while threads run side by side, so a loop with four
+workers may write four times as many records of one line, on both backends.  Logging from
+workers is also several times faster.  `loft` now reads a changed `log.conf` within about five
+seconds under the interpreter too, as the documentation says.
+
 **A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
 `--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
 end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0

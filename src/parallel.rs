@@ -1513,6 +1513,8 @@ pub(crate) struct WorkerEnd<R> {
     halt: Option<Box<crate::runtime_error::RuntimeError>>,
     /// The worker logged a fault a production run continues past: the run exits 1.
     had_fatal: bool,
+    /// What the worker logged, for the rate limit of each site.
+    log: crate::logger::LogContext,
 }
 
 impl WorkerState {
@@ -1527,6 +1529,7 @@ impl WorkerState {
         WorkerEnd {
             halt: stores.runtime_error.take(),
             had_fatal: stores.had_fatal,
+            log: std::mem::take(&mut stores.log),
             result: (result, stores),
         }
     }
@@ -1538,6 +1541,7 @@ impl<R> WorkerEnd<R> {
             result: f(self.result),
             halt: self.halt,
             had_fatal: self.had_fatal,
+            log: self.log,
         }
     }
 
@@ -1553,6 +1557,7 @@ impl<R> WorkerEnd<R> {
             stores.raise_runtime_error(halt);
         }
         stores.had_fatal |= self.had_fatal;
+        stores.log.join(self.log, stores.logger.as_deref());
         self.result
     }
 }

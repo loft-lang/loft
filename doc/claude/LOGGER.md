@@ -195,6 +195,10 @@ Given `file = log.txt`:
 
 On rotation: `log.(N-1).txt → log.N.txt`, …, `log.txt → log.1.txt`, new `log.txt` opened.  Files beyond `max_files` are deleted.
 
+One thread rotates; the others go on writing through the handle they have until they see the new
+file.  So no record is lost or written twice, and a file may pass `max_size_mb` by what the other
+threads wrote while one was rotating.
+
 ---
 
 ## Rate Limiting
@@ -203,14 +207,30 @@ The rate limit is per **call site** (loft source file + line number), not per me
 - The call site is injected at compile time (see §6).
 - Text content varies with interpolated variables; the "same message" semantic is correctly captured by same source location.
 
-Each call site has a `RateEntry { count: u32, window_start: Instant, suppressed: u32 }`.
+Each context — the main thread's, each `par` worker's and each `parallel` arm's — counts in a
+table of its own (`LogContext`; `cx->log_counts` in the C runtime).  No thread reads another's.
 
-Algorithm (checked before writing each record):
-1. If `rate_per_minute == 0`, skip (unlimited).
-2. If `now − window_start > 60s`, reset `count = 0, suppressed = 0, window_start = now`.
-3. If `count < rate_per_minute`, write the record, increment `count`.
-4. Else increment `suppressed`, skip writing.
-5. On window reset in step 2, if `suppressed > 0` write the suppression notice first.
+Before each record of a site:
+1. With `per_site = 0` there is no limit and nothing is counted.
+2. When the site's window of 60 s is over, it starts again at a count of 0; if records were held
+   back, the notice that says how many is written first.
+3. Below the limit the record is written and counted; at the limit it is counted as held back.
+
+**The limit holds per site and per thread while threads run side by side.**  A worker starts with
+a copy of its starter's counts; at the join the starter adds what the worker wrote and held back.
+So `N` workers at one fresh site write at most `N × per_site` records, a later `par` or the main
+thread finds the site used up, and the notice counts the lines every worker held back.
+
+- A site whose window is over leaves the table when the table would grow, its notice written
+  first; a program that logs from ever new places keeps no more of them than one window saw.
+- What was held back is said at the site's next record, or when the site leaves the table.  A
+  program that ends first says nothing of it, and one that halts in a worker loses that worker's
+  counts.
+- The report that a production run discarded a write to a locked store is not counted with the
+  others: it is written at the first discard and at every doubling of their number.
+
+A library compiled for the interpreter logs through the interpreter's logger
+(`HostedTable::log`), so its sites are counted with the program's.
 
 ---
 
@@ -297,12 +317,6 @@ The loft declarations remain one-argument (`pub fn log_info(message: text)`) bec
 ```rust
 pub enum Severity { Info, Warn, Error, Fatal }
 
-struct RateEntry {
-    count: u32,
-    window_start: std::time::Instant,
-    suppressed: u32,
-}
-
 pub struct RuntimeLogConfig {
     pub log_path: std::path::PathBuf,
     pub default_level: Severity,
@@ -314,79 +328,35 @@ pub struct RuntimeLogConfig {
     pub file_levels: std::collections::HashMap<String, Severity>,
 }
 
-pub struct Logger {
-    config: RuntimeLogConfig,
-    config_path: std::path::PathBuf,
-    config_mtime: Option<std::time::SystemTime>,
-    last_config_check: std::time::Instant,
-    file: Option<std::io::BufWriter<std::fs::File>>,
-    current_size: u64,
-    current_ymd: (u32, u32, u32),  // UTC (year, month, day) for daily rotation
-    rate_map: std::collections::HashMap<(String, u32), RateEntry>,
-}
+/// Shared by every thread through an `Arc`, without a lock.
+pub struct Logger { … }      // settings (a value that never changes, then the next), atomics
+/// One context's counts and its own handle on the log, a field of its `Stores`.
+pub struct LogContext { … }
 
 impl Logger {
     pub fn from_config_file(path: &std::path::Path, main_file: &str) -> Self { … }
-    pub fn log(&mut self, sev: Severity, loft_file: &str, line: u32, msg: &str) { … }
-    pub fn check_reload(&mut self) { … }  // called at most every 5s, checks mtime
-    fn rotate(&mut self) { … }
-    fn open_file(&mut self) { … }
-    fn effective_level(&self, loft_file: &str) -> Severity { … }
+    pub fn log(&self, at: &mut LogContext, sev: Severity, loft_file: &str, line: u32, msg: &str) { … }
+    pub fn check_reload(&self, now: Instant) { … }  // looks at most every 5s, checks mtime
 }
 ```
+
+Each context opens the log for appending at its first record, and a record is one write, so
+records of two threads never mix.  A thread that rotates, or reads a changed config, publishes
+what it made and never changes it afterwards.
 
 No external time crate is required: use `std::time::SystemTime::now()` for timestamps (format manually as ISO 8601) and `std::time::Instant` for rate-limit windows.
 
 ### Changes to `src/database/mod.rs` → `Stores`
 
-Add a field:
-
-```rust
-pub logger: Option<Arc<Mutex<Logger>>>,
-```
-
-`Stores::new` initialises to `None`.  `main.rs` creates the `Logger` and sets `stores.logger`.  Workers created by `clone_for_worker` share the same logger handle — use `Arc<Mutex<Logger>>` so all threads can log.
+Two fields: `logger: Option<Arc<Logger>>`, the run's, and `log: LogContext`, this context's own.
+`Stores::log`, `log_on` and `log_fault` are the routes to them.  A worker's `Stores` is made with
+`LogContext::for_worker`, and `WorkerEnd::join` gives its counts back (`src/parallel.rs`).
 
 ### Changes to `src/native.rs`
 
-Replace the current `n_panic`/`n_assert` bodies:
-
-```rust
-fn n_panic(stores: &mut Stores, stack: &mut DbRef) {
-    let v_line    = *stores.get::<i32>(stack);
-    let v_file    = *stores.get::<Str>(stack);
-    let v_message = *stores.get::<Str>(stack);
-    if let Some(logger) = &mut stores.logger {
-        let mut lg = logger.lock().unwrap();
-        if lg.config.production {
-            lg.log(Severity::Fatal, v_file.str(), v_line as u32, v_message.str());
-            return;
-        }
-    }
-    panic!("{} ({}:{})", v_message.str(), v_file.str(), v_line);
-}
-
-fn n_assert(stores: &mut Stores, stack: &mut DbRef) {
-    let v_line    = *stores.get::<i32>(stack);
-    let v_file    = *stores.get::<Str>(stack);
-    let v_message = *stores.get::<Str>(stack);
-    let v_test    = *stores.get::<bool>(stack);
-    if v_test { return; }
-    if let Some(logger) = &mut stores.logger {
-        let mut lg = logger.lock().unwrap();
-        if lg.config.production {
-            lg.log(Severity::Error, v_file.str(), v_line as u32, v_message.str());
-            return;
-        }
-    }
-    panic!("{} ({}:{})", v_message.str(), v_file.str(), v_line);
-}
-
-fn n_log_info(stores: &mut Stores, stack: &mut DbRef) { … }  // same pattern
-fn n_log_warn(stores: &mut Stores, stack: &mut DbRef) { … }
-fn n_log_error(stores: &mut Stores, stack: &mut DbRef) { … }
-fn n_log_fatal(stores: &mut Stores, stack: &mut DbRef) { … }
-```
+`n_panic` and `n_assert` ask `runtime_error::logged_in_production`, which logs through
+`Stores::log_fault`; `n_log_info`, `n_log_warn`, `n_log_error` and `n_log_fatal` call
+`Stores::log`.
 
 ### Changes to `src/parser/call_forms.rs` → `parse_call`
 
@@ -497,7 +467,8 @@ The following pieces from the Architecture section are **implemented**:
   `tests/panic_halts_both_backends.rs`
 - `n_log_info/warn/error/fatal` (native.rs)
 - Source-location injection for all six functions (parser/control.rs)
-- `check_reload()` defined in logger.rs (but not yet called — see A2.1 below)
+- the config read again when it changes, on both backends (`check_reload()`, called by `log` and by
+  the level test before it)
 - `production = true/false` in log.conf (logger.rs)
 
 ## Remaining Work (A2)
@@ -543,26 +514,7 @@ pub run_mode: RunMode,
 
 `main.rs` sets `state.database.run_mode` after parsing flags.
 `Logger.config.production` is set when `run_mode` is `Production` or `Release`.
-All runtime checks read `stores.run_mode` instead of locking the logger to check the flag
-(cheaper: no mutex, just an enum comparison).
-
----
-
-### A2.1 — Wire hot-reload (trivial)
-
-Call `lg.check_reload()` at the top of each `n_log_*`, `n_panic`, and `n_assert` body in
-`native.rs`, before the main logic.  The throttle in `check_reload()` ensures a `stat()`
-syscall happens at most once per 5 s.
-
-```rust
-// In n_log_info (and the other five functions):
-if let Ok(mut lg) = logger.lock() {
-    lg.check_reload();   // ← add this line
-    lg.log(Severity::Info, v_file.str(), v_line as u32, v_message.str());
-}
-```
-
-Files: `src/native.rs` (6 lines added).
+All runtime checks read `stores.run_mode` instead of asking the logger.
 
 ---
 
@@ -673,7 +625,7 @@ Files: `src/fill.rs` (wrappers for overflow/null paths), `src/native.rs` (helper
 
 ## Deferred
 
-- **Async / non-blocking writes**: the current design writes synchronously in the worker thread holding the mutex.  For high-throughput use a channel-based background writer thread.
+- **Async / non-blocking writes**: the current design writes synchronously, each thread through its own handle.  For high-throughput use a channel-based background writer thread.
 - **Structured (JSON) output**: the plain-text format is sufficient for now.  JSON is a future option for log-aggregation pipelines.
 - **Syslog / journald**: forward to system log daemons on Linux (future).
 - **`log_warn(msg)` call-site-free form**: a version without the parse special-case (no injected location) could be useful for library code that builds messages dynamically and doesn't want source pinning.
@@ -684,7 +636,7 @@ Files: `src/fill.rs` (wrappers for overflow/null paths), `src/native.rs` (helper
 
 1. **`chrono` vs `std::time`** — uses `std::time` only. ISO 8601 timestamps are formatted using the Hinnant calendar algorithm (`days_to_ymd` in `logger.rs`) with no external crate dependency.
 2. **Config file name** — `log.conf` (beside the main `.loft` file by default).
-3. **Config hot-reload** — `check_reload()` does a `stat()` syscall at most once every 5 s (last-check `Instant` tracked on `Logger`). Acceptable since logging is already I/O-bound.
+3. **Config hot-reload** — `check_reload()` does a `stat()` syscall at most once every 5 s (one thread of those that ask). Acceptable since logging is already I/O-bound.
 4. **`log_fatal` in non-production mode** — only writes to the log file at severity `Fatal`. It does not abort. Use `panic()` to abort unconditionally.
 
 ---
