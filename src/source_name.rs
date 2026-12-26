@@ -13,11 +13,15 @@
 //!   directory above the nearest `loft.toml`), and by its file name when it has none;
 //! - a name that is already relative is kept: a built program's names arrive named.
 //!
+//! A file has ONE name, by whatever path it was reached: a dependency's `../lib/p` and a link
+//! to it are resolved first ([`resolved`]).  The name is part of a function's C name and of a
+//! stored header, which the next build looks up by the resolved path.
+//!
 //! The name is for PRINTING.  A source line shown under a fault is read from the file itself:
 //! [`locate`] finds it again from a name.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The two roots a program's files are named from: the main file's directory and the
 /// standard library's directory.  Either may be empty when unknown.
@@ -32,8 +36,8 @@ pub struct Roots {
     pub found: Found,
 }
 
-/// The files [`absolute`] found by a relative name, held per name since a build asks once per
-/// function.  The clones of one [`Roots`] share it, and it says nothing about which roots they
+/// The files [`absolute`] and [`resolved`] found by a path, held per path since a build asks once
+/// per function.  The clones of one [`Roots`] share it, and it says nothing about which roots they
 /// are, so any two are equal.
 #[derive(Clone, Default, Debug)]
 pub struct Found(std::sync::Arc<std::sync::Mutex<HashMap<String, Option<String>>>>);
@@ -150,10 +154,12 @@ pub fn name(file: &str, roots: &Roots) -> String {
             None => portable,
         };
     }
-    if let Some(rest) = beneath(file, &roots.std_dir) {
+    let there = resolved(file, &roots.found);
+    let file = there.as_str();
+    if let Some(rest) = beneath(file, &resolved(&roots.std_dir, &roots.found)) {
         return format!("default/{rest}");
     }
-    if let Some(rest) = beneath(file, &roots.main_dir) {
+    if let Some(rest) = beneath(file, &resolved(&roots.main_dir, &roots.found)) {
         return rest.to_string();
     }
     let path = Path::new(file);
@@ -170,7 +176,7 @@ pub fn name(file: &str, roots: &Roots) -> String {
     crate::file_access::file_name(path).unwrap_or_else(|| file.to_string())
 }
 
-/// The file a relative name reads from the working directory, by its absolute path; `None` when
+/// The file `file` reads, a relative name from the working directory, by its canonical path; `None` when
 /// there is none.
 fn absolute(file: &str, found: &Found) -> Option<String> {
     found
@@ -184,6 +190,30 @@ fn absolute(file: &str, found: &Found) -> Option<String> {
                 .map(|p| p.to_string_lossy().into_owned())
         })
         .clone()
+}
+
+/// The absolute `path` without `.`, `..` or a link in it, in its `/` spelling; as given where it
+/// is empty or relative, and with its `..` steps taken where nothing lies there.
+fn resolved(path: &str, found: &Found) -> String {
+    if path.is_empty() || !Path::new(path).is_absolute() {
+        return path.to_string();
+    }
+    absolute(path, found).map_or_else(
+        || {
+            let mut out = PathBuf::new();
+            for part in Path::new(path).components() {
+                match part {
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        out.pop();
+                    }
+                    _ => out.push(part),
+                }
+            }
+            crate::file_access::portable_str(&out.to_string_lossy())
+        },
+        |p| crate::file_access::portable_str(&p),
+    )
 }
 
 /// The file a printed `name` stands for, to show its source line: the name itself when it can
@@ -423,6 +453,35 @@ mod tests {
             name(&abs("/work/app/lib/shapes.loft"), &roots()),
             "lib/shapes.loft"
         );
+    }
+
+    /// @falsified-at e055b490ed — `../lib/p/src/p.loft` and `q/src/p.loft`
+    #[test]
+    fn a_file_has_one_name_by_whatever_path_it_was_reached() {
+        let top = std::env::temp_dir().join(format!("loft_one_name_{}", std::process::id()));
+        let _ = crate::file_access::remove_dir_all(&top);
+        for d in ["app/bench", "lib/p/src"] {
+            crate::file_access::create_dir_all(top.join(d)).expect("scratch dir");
+        }
+        for f in ["app/loft.toml", "lib/p/loft.toml", "lib/p/src/p.loft"] {
+            crate::file_access::write(top.join(f), "").expect("a file");
+        }
+        let at = |p: &str| top.join(p).to_string_lossy().into_owned();
+        let roots = Roots {
+            main_dir: at("app"),
+            ..Roots::default()
+        };
+        for path in ["lib/p/src/p.loft", "app/../lib/p/src/p.loft"] {
+            assert_eq!(name(&at(path), &roots), "p/src/p.loft", "by {path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(top.join("lib/p"), top.join("app/q")).expect("a link");
+            assert_eq!(name(&at("app/q/src/p.loft"), &roots), "p/src/p.loft");
+        }
+        // Where nothing lies there, the steps are taken by the text alone.
+        assert_eq!(name(&at("app/x/../gone.loft"), &roots), "gone.loft");
+        let _ = crate::file_access::remove_dir_all(&top);
     }
 
     #[test]

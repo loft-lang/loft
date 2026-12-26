@@ -23,6 +23,10 @@ source file is named from its root, in everything a build writes and in every ru
 | any other file (a library found elsewhere) | its path from its package's parent (the directory above its `loft.toml`), else its file name |
 | a name already relative | itself |
 
+A file has one name by whatever path it was reached: the file and the roots are resolved first, so
+a dependency's `../lib/p` and a link to it name the same file.  A per-file build depends on this: a
+stored header whose name is not the one the next build gives its file makes the whole state old.
+
 The sites that apply it: the C writer (`Cx::source_name`), the parser where it makes a call site's `file` argument for an
 `assert`, a `panic` or a field check (`Parser::site_file`), and the interpreter's fault
 rendering (`RuntimeError::render`).  Compile-time diagnostics keep the absolute path: they
