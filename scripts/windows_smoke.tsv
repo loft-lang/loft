@@ -324,6 +324,7 @@ selfhost/bench/passes_survey.py	--help
 selfhost/bench/run_image_bytecode.py	--help
 selfhost/bench/run_image_libtests.py	--help
 selfhost/bench/run_image_survey.py	--help
+selfhost/bench/run_selfhost_tests.py	--help
 selfhost/bench/scope_survey.py	--help
 selfhost/bench/scratch.py	--help
 selfhost/bench/slowest.py	--help

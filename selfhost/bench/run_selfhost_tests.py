@@ -11,7 +11,6 @@ file on the self-hosted runner (or `--native-c` when `LOFT_SELFHOST_BACKEND=--na
 """
 import argparse
 import concurrent.futures
-import fcntl
 import hashlib
 import os
 import re
@@ -20,6 +19,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows has none: two runs at once may both build.
+    fcntl = None
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -111,7 +115,8 @@ def _built_once(cache_dir: Path, build_fn) -> Path:
     cache_dir.parent.mkdir(parents=True, exist_ok=True)
     lock_path = cache_dir.with_suffix(".lock")
     with open(lock_path, "w", encoding="utf-8") as lf:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         try:
             ready = cache_dir / "READY"
             if not ready.is_file():
@@ -121,7 +126,8 @@ def _built_once(cache_dir: Path, build_fn) -> Path:
                 build_fn(cache_dir)
                 ready.write_bytes(b"")
         finally:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
     return cache_dir
 
 
