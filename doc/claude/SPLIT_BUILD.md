@@ -43,12 +43,18 @@ unit, whatever the switch says.
 - **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
   compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
   by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
-  program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
+  program.  On Linux that report includes what the process that started the compiler held, so
+  under `LOFT_BUILD_TIMES` each compile is started by a small process of its own
+  (`platform::process::measured`); without the switch the memory column of a large build stays
+  empty.  The switch also fills the front end's time per file, with a deadline armed
+  (`LOFT_TIMEOUT`): every 5 ms the file whose function the compiler is at is counted, in the parse,
+  the scope pass, the lints and the writing of the C (`timeout::file_samples`).  A pass over the
+  whole program counts for no file, and that front end's memory is one figure, in the build's
+  last line.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_ms` lists the costliest files (`src/unit_times.rs`),
   and `--against <table>` what moved since another build.  The builds of the check tools made on
-  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`), without the memory columns: on Linux the
-  recorded peak includes that of the loft process that started the compiler.
+  GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's front end, the headers it writes,
   the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
@@ -70,7 +76,9 @@ unit, whatever the switch says.
 A native program is built file by file (@PLN249): `--native` builds so by default, and
 `LOFT_PER_FILE=0` builds the program whole.  `--production` and `--ship` build whole: a unit
 compiled apart cannot inline across into another, and the benches run slower per file
-(median routine 1.17x; a text search over the runtime's functions 5.6x).  The program's directory
+(median routine 1.17x; a text search over the runtime's functions 5.6x).  A program or a test
+file under a `[sandbox]` policy builds whole too: admission judges the body of each designated
+function (`@FR-Cap-Deny`), and a library placed from its header has none.  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
 file uses).  A build then runs:
@@ -107,6 +115,9 @@ places keep a path of this machine: the directory of a job that failed (`jobs/<n
 `rerun.sh`), which no build reads, and a unit whose C calls a component where this loft keeps
 it, which is built again where the component lies elsewhere.
 
+The finished program is served without a parse to the loft and the kind of build that made it
+alone: `LOFT_PER_FILE=0` never answers with a per-file binary (`native_source_key_fingerprint`).
+
 A fresh state, or one written by another loft, is a whole build that writes every header and
 unit.  Another loft is one built from other sources, whatever commit it was built at
 (`cache::header_signature`).  So is a state built with other library directories (`--lib`,
@@ -136,6 +147,29 @@ edit of the program's file costs its unit's compile.  A library process names ev
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
 
+- **A type has one layout in every unit** (`@FR-L-Total`, `src/program_layouts.rs`).  Some of a
+  type's layout is decided by files its readers never see, so the program's process stores what
+  it found (`hdr/program.links`), each library process lays its types out from that, and each
+  header keeps beside it the layouts its unit was generated with (`<header>.layouts`).  The
+  program's process compares every placed file's layouts with its own before it writes C.
+  Where one differs, the units of the files whose uses lead to the type's file are removed and
+  the same command builds those again (`per_file_build::layouts_moved`; a test file is built
+  whole, and its next run builds them).  Where that settles nothing, as with a hook in the
+  program's own file after an edit of the type's file, the state is removed and every file is
+  built again.  `LOFT_TRACE_PER_FILE` names
+  the file, the type and both layouts.
+
+  | Fact of the whole program | Decided by | How a unit holds it |
+  |---|---|---|
+  | a type's records are named by id, so its vectors hold ids | a keyed collection, a linked group or a stored reference over it, or over a type inside it, in any file | handed to the job, compared |
+  | a `T?` slot keeps its payload in a record of its own | a stored `reference<T>` in any file | handed to the job, compared |
+  | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
+  | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
+  | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
+  | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
+
+  Guards: `tests/per_file_layouts.rs`.
 - **Why a file built apart equals its cut:** a placed function answers every question a
   caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
   the answer its body gave where it was compiled.  The whole build asks the same answer of a

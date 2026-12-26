@@ -7014,6 +7014,67 @@ pub fn emit_tests_of(
     emit_tests_shaped(data, stores, tests, expected, &UnitShape::default())
 }
 
+/// The releases of the closures the tuple `at` holds, written after it: a test that answers one
+/// hands it to nobody.  A tuple with a text, a record or a collection is written into the caller's
+/// buffers, hidden parameters, so its function is no test.
+fn drop_closure_members(elems: &[Type], at: &str, out: &mut String) {
+    for (i, e) in elems.iter().enumerate() {
+        match e.base() {
+            Type::Function(..) => {
+                let _ = write!(
+                    out,
+                    " loft_drop_closure(cx, {at}.f{i}); loft_free_var(cx, &{at}.f{i}.clos);"
+                );
+            }
+            Type::Tuple(inner) => drop_closure_members(inner, &format!("{at}.f{i}"), out),
+            _ => {}
+        }
+    }
+}
+
+/// The C that runs test `d` and releases what it answers: a test hands its answer to nobody, the
+/// interpreter drops it, and the store it built would outlive the run.  A function that takes the
+/// file's `@ARGS` is handed what follows the selector, as a program's `main` is.
+fn test_run_call(data: &Data, d: u32) -> String {
+    let (pre, given, post) = if data.def(d).attributes().is_empty() {
+        ("", "cx", "")
+    } else {
+        (
+            "loft_ref loft_args = loft_arguments(cx); ",
+            "cx, loft_args",
+            " loft_free_ref(cx, loft_args);",
+        )
+    };
+    let call = format!("{}({given})", c_name(data, d));
+    let run = match data.def(d).returned().base() {
+        Type::Reference(..)
+        | Type::Vector(..)
+        | Type::Hash(..)
+        | Type::Sorted(..)
+        | Type::Index(..)
+        | Type::Radix(..)
+        | Type::Trie(..)
+        | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call});"),
+        Type::Text(_) => format!("loft_text loft_r = {call}; loft_text_free(cx, &loft_r);"),
+        Type::Function(..) => {
+            format!(
+                "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
+            )
+        }
+        Type::Tuple(elems) => {
+            let mut ends = String::new();
+            drop_closure_members(elems, "loft_r", &mut ends);
+            if ends.is_empty() {
+                format!("{call};")
+            } else {
+                format!("__typeof__({call}) loft_r = {call};{ends}")
+            }
+        }
+        _ => format!("{call};"),
+    };
+    format!("{pre}{run}{post}")
+}
+
 /// [`emit_tests_of`] written for `shape`.
 fn emit_tests_shaped(
     data: &Data,
@@ -7075,29 +7136,10 @@ fn emit_tests_shaped(
             "    if (!loft_only || !strcmp(loft_only, {})) {{",
             body::c_string(&name)
         );
-        // A test that answers a value hands it back to nobody: the interpreter drops it, so the
-        // C releases it here, or the store it built outlives the run.
-        let call = c_name(data, d);
-        let run = match data.def(d).returned().base() {
-            Type::Reference(..)
-            | Type::Vector(..)
-            | Type::Hash(..)
-            | Type::Sorted(..)
-            | Type::Index(..)
-            | Type::Radix(..)
-            | Type::Trie(..)
-            | Type::Enum(_, true, _) => format!("loft_free_ref(cx, {call}(cx));"),
-            Type::Text(_) => format!("loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);"),
-            Type::Function(..) => {
-                format!(
-                    "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);"
-                )
-            }
-            _ => format!("{call}(cx);"),
-        };
+        let call = test_run_call(data, d);
         let _ = writeln!(
             wrappers,
-            "static void loft_test_run{i}(loft_cx *cx) {{ {run} }}"
+            "static void loft_test_run{i}(loft_cx *cx) {{ {call} }}"
         );
         let run =
             format!("{{ void (*volatile loft_f)(loft_cx *) = loft_test_run{i}; loft_f(cx); }}");

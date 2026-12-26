@@ -50,6 +50,9 @@ sys.path.insert(0, HERE)
 import scratch  # noqa: E402
 
 CACHE_VERSION = "v2"
+# What a compiled half's verdict stands for.  Move it when `lil_check` runs more, or other, units
+# of a program: a verdict recorded before says nothing about them.
+COMPILED_RUN = "main+functions"
 MAX_ORACLE_EPOCHS = 2
 _MEMO_LOCK = threading.Lock()
 _CLOSURES_MEMO = {}
@@ -849,7 +852,7 @@ def lil_def_digests(cl, osig=""):
     """The keys of a program's final verdicts: the front's, and the compiler half's.  Under
     `keep_stages()` both carry `osig`, the digest of the Rust output they were judged against."""
     tail = f"|{osig}" if cl.get("keep") else ""
-    return f"{cl['front']}{tail}", f"{cl['front']}:{cl['cgen']}{tail}"
+    return f"{cl['front']}{tail}", f"{cl['front']}:{cl['cgen']}:{COMPILED_RUN}{tail}"
 
 
 def lil_def_why(rec, want):

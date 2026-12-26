@@ -553,15 +553,21 @@ fn print_help() {
     println!("    --affected <range>");
     println!("    --fixed-in <ver>");
     println!("  registry <subcommand>         manage the local package registry");
+    println!("                                sync             — fetch the signed package index");
     println!(
-        "                                sync             — pull latest registry from source URL"
+        "                                check            — hold what is installed against it:"
     );
-    println!("                                                   (--allow-unsigned: no signature)");
+    println!("                                                   newer, deprecated and yanked");
     println!(
-        "                                check            — report updates, deprecations, yanks"
+        "                                                   versions; exit 1 for a yanked one"
     );
-    println!("                                list             — browse all packages in registry");
-    println!("                                list --installed — show only installed packages");
+    println!(
+        "                                list             — every package, its newest version"
+    );
+    println!("                                                   and what is installed of it");
+    println!("                                list --installed — the installed ones alone");
+    println!("                                (--offline: the cached index; --allow-unsigned: an");
+    println!("                                index no key of the registry signed)");
     println!("  cache <subcommand>            the on-disk build caches (~/.loft)");
     println!(
         "                                status           — footprint, and what is reclaimable"
@@ -1112,8 +1118,7 @@ fn manifest_for_new_package(dir: &std::path::Path, manifest: &std::path::Path) -
 ///
 /// The `loft install <name>` entry point in `main` calls this with the parsed flag bag.  Every
 /// install goes through the signed index and the hash it publishes for each version: there is
-/// no second, unverified route (the flat `registry.txt` serves `loft registry list` and
-/// `check`, never an install).
+/// no second, unverified route.
 #[cfg(feature = "registry")]
 fn install_from_registry_with_opts(args: &[String], opts: &loft::install::InstallOptions) {
     use loft::install::{format_report, install_one};
@@ -1390,6 +1395,7 @@ fn package_info(name: &str) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let loaded = match loft::install::load_index_reporting(&opts) {
         Ok(l) => l,
@@ -1597,6 +1603,7 @@ fn api_registry_catalog(refresh: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     match loft::install::load_index(&opts) {
         Ok(index) => print!("{}", loft::registry_index::render_catalog(&index)),
@@ -1657,6 +1664,7 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     if let Ok(index) = loft::install::load_index(&opts) {
         let _ = fa::write(
@@ -2221,6 +2229,7 @@ fn list_installed() {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = loft::install::load_index(&opts).ok();
 
@@ -2375,6 +2384,7 @@ fn update_packages(opts: &UpdateOpts) -> i32 {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: Some(lock_path.clone()),
+        ..Default::default()
     };
     let index = match loft::install::load_index(&install_opts) {
         Ok(i) => i,
@@ -2583,6 +2593,7 @@ fn bundle_export(
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = match loft::install::load_index(&opts) {
         Ok(i) => i,
@@ -3988,6 +3999,7 @@ fn pin_script(script: &str, allow_unsigned: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: None,
+        ..Default::default()
     };
     let index = match loft::install::load_index(&opts_for_index) {
         Ok(i) => i,
@@ -4005,6 +4017,7 @@ fn pin_script(script: &str, allow_unsigned: bool) {
         allow_stale: false,
         skip_lockfile: false,
         lock_path: Some(sidecar.clone()),
+        ..Default::default()
     };
 
     let mut pinned: Vec<(String, String)> = Vec::new();
@@ -4105,6 +4118,9 @@ fn native_source_key_fingerprint(
         c_driver::cc_program().hash(&mut h);
         c_driver::cc_identity(&c_driver::cc_program()).hash(&mut h);
     }
+    // A program built file by file and one built whole are two builds: `LOFT_PER_FILE=0` never
+    // answers with the per-file binary (loft#3041).
+    loft::per_file::asked().hash(&mut h);
     ship_build.hash(&mut h);
     // @C167 — a shipped binary was held against one advisory feed; another feed is another
     // build, so the parse (where the advisories are read) runs again.
@@ -4699,57 +4715,37 @@ fn cache_report(areas: &[loft::cache_gc::Area], remove: bool, all: bool) {
     }
 }
 
-/// REG.3/REG.4: Handle `loft registry <subcommand>`.
-fn handle_registry(argv: &[String], i: &mut usize) {
-    let sub = if argv.get(*i).is_some_and(|s| !s.starts_with('-')) {
-        *i += 1;
-        argv[*i - 1].as_str()
-    } else {
-        ""
-    };
-
-    match sub {
-        "sync" => registry_sync(argv[*i..].iter().any(|a| a == "--allow-unsigned")),
-        "check" => registry_check(),
-        "list" => {
-            let installed_only = argv.get(*i).is_some_and(|s| s == "--installed");
-            registry_list(installed_only);
-        }
-        _ => {
-            eprintln!("usage: loft registry <sync|check|list>");
-            std::process::exit(1);
-        }
-    }
-}
-
-/// Refresh the local registry so the next `install` / `search` sees published releases
-/// (loft#1137).
-///
-/// Calls `install::load_index` with `refresh = true` — the same signature-verified
-/// `index.json` loader behind `loft install` and `loft search`.
-///
-/// When an explicit flat-text source is configured (`LOFT_REGISTRY_URL` or a `source:`
-/// header in a local `registry.txt`), delegates to [`registry_sync_flat_file`] instead.
+/// `loft registry sync|list|check`: the signed index, fetched, shown, and held against what is
+/// installed.  All three take it from the loader behind `loft install`.
 #[cfg(feature = "registry")]
-fn registry_sync(allow_unsigned: bool) {
+fn handle_registry(argv: &[String], i: &mut usize) {
     use loft::registry;
 
-    let existing_source = registry::registry_path().and_then(|p| {
-        let (_, src) = registry::read_registry(p.to_str().unwrap_or(""));
-        src
-    });
-    let custom = std::env::var("LOFT_REGISTRY_URL").is_ok_and(|u| !u.is_empty())
-        || existing_source.as_deref().is_some_and(|u| !u.is_empty());
-    if !custom {
-        let opts = loft::install::InstallOptions {
-            allow_unsigned,
-            refresh: true,
-            offline: false,
-            allow_prerelease: false,
-            allow_stale: false,
-            skip_lockfile: false,
-            lock_path: None,
-        };
+    let verb = argv.get(*i).map_or("", String::as_str);
+    let known: &[&str] = match verb {
+        "sync" => &["--allow-unsigned"],
+        "check" => &["--allow-unsigned", "--offline"],
+        "list" => &["--installed", "--allow-unsigned", "--offline"],
+        _ => &[],
+    };
+    let flags = argv.get(*i + 1..).unwrap_or_default();
+    if known.is_empty() || flags.iter().any(|f| !known.contains(&f.as_str())) {
+        eprintln!(
+            "usage: loft registry sync [--allow-unsigned]\n       \
+             loft registry list [--installed] [--offline] [--allow-unsigned]\n       \
+             loft registry check [--offline] [--allow-unsigned]"
+        );
+        std::process::exit(1);
+    }
+    *i = argv.len();
+    let has = |flag: &str| flags.iter().any(|f| f == flag);
+    let opts = loft::install::InstallOptions {
+        allow_unsigned: has("--allow-unsigned"),
+        refresh: verb == "sync",
+        offline: verb != "sync" && (has("--offline") || std::env::var_os("LOFT_OFFLINE").is_some()),
+        ..Default::default()
+    };
+    if verb == "sync" {
         match loft::install::load_index(&opts) {
             Ok(index) => {
                 let pkgs = index.packages.len();
@@ -4763,282 +4759,40 @@ fn registry_sync(allow_unsigned: bool) {
         }
         return;
     }
-    registry_sync_flat_file(existing_source.as_deref());
+    let loaded = loft::install::load_index_reporting(&opts).unwrap_or_else(|e| {
+        eprintln!("loft registry {verb}: {e}");
+        std::process::exit(1);
+    });
+    if loaded.stale_fallback {
+        eprintln!("loft registry {verb}: registry unreachable — using the cached index");
+    }
+    if let Some((age, since)) = loft::registry_cache::current_age(
+        &loft::registry_index::index_paths().0,
+        loft::registry_signing::Purpose::Index,
+    ) && let loft::registry_cache::Age::Old(note) =
+        loft::registry_cache::age_verdict("registry index", age, since, true)
+    {
+        eprintln!("{note}");
+    }
+    let installed = registry::installed();
+    if verb == "list" {
+        print!(
+            "{}",
+            registry::list(&loaded.index, &installed, has("--installed"))
+        );
+        return;
+    }
+    let (said, yanked) = registry::check(&loaded.index, &installed);
+    print!("{said}");
+    if yanked {
+        std::process::exit(1);
+    }
 }
 
 #[cfg(not(feature = "registry"))]
-fn registry_sync(_allow_unsigned: bool) {
-    eprintln!("loft registry sync: registry feature not compiled in.");
+fn handle_registry(_argv: &[String], _i: &mut usize) {
+    eprintln!("loft registry: this binary was built without the `registry` feature.");
     std::process::exit(1);
-}
-
-/// Sync a flat-text `registry.txt` from an explicitly configured source URL.
-#[cfg(feature = "registry")]
-fn registry_sync_flat_file(existing_source: Option<&str>) {
-    use loft::registry;
-
-    let url = registry::source_url(existing_source);
-
-    eprintln!("syncing registry from {url} ...");
-
-    // Download to a temp file first, then validate and move.
-    let dst = registry::default_registry_path();
-    if let Some(parent) = dst.parent() {
-        let _ = fa::create_dir_all(parent);
-    }
-    let tmp = fa::with_extension(&dst, "tmp");
-
-    #[cfg(feature = "registry")]
-    {
-        if let Err(e) = registry::download_file(&url, &tmp) {
-            eprintln!("loft registry sync: {e}\n  local registry is unchanged.");
-            std::process::exit(1);
-        }
-    }
-    #[cfg(not(feature = "registry"))]
-    {
-        let _ = url;
-        let _ = tmp;
-        eprintln!("loft registry sync: registry feature not compiled in.");
-        std::process::exit(1);
-    }
-
-    // Validate content. (Cfg-gated: under `--no-default-features` the block
-    // above exits; gating the rest keeps clippy's `unreachable_code` /
-    // `dead_code` quiet without a blanket `#[allow]`.)
-    #[cfg(feature = "registry")]
-    {
-        let content = match fa::read_to_string(&tmp) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("loft registry sync: cannot read downloaded file: {e}");
-                let _ = fa::remove_file(&tmp);
-                std::process::exit(1);
-            }
-        };
-        if let Err(e) = registry::validate_registry_content(&content) {
-            eprintln!(
-                "loft registry sync: invalid registry content: {e}\n  local registry is unchanged."
-            );
-            let _ = fa::remove_file(&tmp);
-            std::process::exit(1);
-        }
-
-        // Move into place.
-        if let Err(e) = fa::rename(&tmp, &dst) {
-            eprintln!("loft registry sync: cannot write {e}");
-            let _ = fa::remove_file(&tmp);
-            std::process::exit(1);
-        }
-
-        let (entries, _) = registry::parse_registry(&content);
-        let (pkgs, versions) = registry::registry_stats(&entries);
-        let today = chrono_date();
-        println!("registry synced: {pkgs} packages, {versions} versions  ({today})");
-    }
-}
-
-/// REG.4: Compare installed packages against the registry.
-fn registry_check() {
-    use loft::registry;
-
-    let Some(reg_path) = registry::registry_path() else {
-        eprintln!(
-            "loft registry check: no registry file found.\n  \
-             Run 'loft registry sync' to download the package registry."
-        );
-        std::process::exit(1);
-    };
-    let (entries, _) = registry::read_registry(reg_path.to_str().unwrap_or(""));
-    let (pkgs, versions) = registry::registry_stats(&entries);
-
-    // Staleness warning.
-    if let Some(warning) = registry::staleness_warning(&reg_path) {
-        eprintln!("{warning}");
-    }
-    let age_str = registry_age_str(&reg_path);
-    println!("registry: {pkgs} packages, {versions} versions  ({age_str})");
-    println!();
-
-    let lib = registry::lib_dir();
-    let installed = registry::installed_packages(&lib);
-
-    if installed.is_empty() {
-        println!("no packages installed.");
-        println!("\nnew packages in registry: {pkgs}");
-        println!("  run 'loft registry list' to browse");
-        return;
-    }
-
-    println!("installed packages ({}):", installed.len());
-    let mut yanked_count = 0;
-    for (name, version) in &installed {
-        let status = registry::classify(&entries, name, version);
-        match status {
-            registry::PackageStatus::Yanked { entry } => {
-                println!(
-                    "  {name:<12} {version:<8} YANKED      {} — run: loft install {name}",
-                    entry.status_slug()
-                );
-                yanked_count += 1;
-            }
-            registry::PackageStatus::Deprecated { entry, .. } => {
-                println!(
-                    "  {name:<12} {version:<8} deprecated  {} — run: loft install {name}",
-                    entry.status_slug()
-                );
-            }
-            registry::PackageStatus::Outdated { latest } => {
-                println!(
-                    "  {name:<12} {version:<8} outdated    → {} — run: loft install {name}",
-                    latest.version
-                );
-            }
-            registry::PackageStatus::Current => {
-                println!("  {name:<12} {version:<8} current");
-            }
-            registry::PackageStatus::Unknown => {
-                println!("  {name:<12} {version:<8} (not in registry)");
-            }
-        }
-    }
-
-    let not_installed = pkgs.saturating_sub(installed.len());
-    if not_installed > 0 {
-        println!("\nnew packages in registry not installed: {not_installed}");
-        println!("  run 'loft registry list' to browse");
-    }
-
-    if yanked_count > 0 {
-        println!(
-            "\n{yanked_count} security issue{} — yanked packages must be updated.",
-            if yanked_count == 1 { "" } else { "s" }
-        );
-        std::process::exit(1);
-    } else if installed.iter().all(|(name, version)| {
-        matches!(
-            registry::classify(&entries, name, version),
-            registry::PackageStatus::Current
-        )
-    }) {
-        println!("\nall installed packages are up to date.");
-    }
-}
-
-/// `loft registry list [--installed]`
-fn registry_list(installed_only: bool) {
-    use loft::registry;
-
-    let Some(reg_path) = registry::registry_path() else {
-        eprintln!(
-            "loft registry list: no registry file found.\n  \
-             Run 'loft registry sync' to download the package registry."
-        );
-        std::process::exit(1);
-    };
-    let (entries, _) = registry::read_registry(reg_path.to_str().unwrap_or(""));
-    let lib = registry::lib_dir();
-    let installed = registry::installed_packages(&lib);
-
-    let names = registry::package_names(&entries);
-
-    println!(
-        "{:<12} {:<28} {:<12} status",
-        "name", "versions", "installed"
-    );
-    println!("{:-<12} {:-<28} {:-<12} {:-<20}", "", "", "", "");
-
-    for name in &names {
-        let versions = registry::package_versions(&entries, name);
-        let inst_ver = installed
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or("\u{2014}", |(_, v)| v.as_str());
-        if installed_only && inst_ver == "\u{2014}" {
-            continue;
-        }
-        let ver_str: Vec<&str> = versions.iter().map(|e| e.version.as_str()).collect();
-        // Determine status column.
-        let status = if inst_ver == "\u{2014}" {
-            String::new()
-        } else if let Some(e) = versions.iter().find(|e| e.version == inst_ver) {
-            if e.is_yanked() {
-                format!("YANKED ({inst_ver})")
-            } else if e.is_deprecated() {
-                "deprecated".to_string()
-            } else {
-                let latest = registry::find_package(&entries, name, None);
-                if latest.is_some_and(|l| l.version != inst_ver) {
-                    "outdated".to_string()
-                } else {
-                    String::new()
-                }
-            }
-        } else {
-            String::new()
-        };
-        println!(
-            "{:<12} {:<28} {:<12} {}",
-            name,
-            ver_str.join("  "),
-            inst_ver,
-            status
-        );
-    }
-}
-
-/// Get a simple date string without pulling in the chrono crate.
-#[cfg(feature = "registry")]
-fn chrono_date() -> String {
-    // Use file modification time of a temp file as a proxy for "now".
-    let tmp = loft::platform::scratch_dir().join(".loft_date_probe");
-    let _ = fa::write(&tmp, "");
-    let date = fa::metadata(&tmp)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| {
-            let dur = t.duration_since(std::time::UNIX_EPOCH).ok()?;
-            let secs = dur.as_secs();
-            // Simple date calculation from unix timestamp.
-            let days = secs / 86400;
-            let (year, month, day) = days_to_ymd(days);
-            Some(format!("{year}-{month:02}-{day:02}"))
-        })
-        .unwrap_or_else(|| "unknown date".to_string());
-    let _ = fa::remove_file(&tmp);
-    date
-}
-
-/// Convert days since Unix epoch to (year, month, day).
-#[cfg(feature = "registry")]
-fn days_to_ymd(days: u64) -> (u64, u64, u64) {
-    // Algorithm from http://howardhinnant.github.io/date_algorithms.html
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d)
-}
-
-/// Human-readable age of the registry file.
-fn registry_age_str(path: &std::path::Path) -> String {
-    let age = fa::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| std::time::SystemTime::now().duration_since(t).ok())
-        .map(|d| d.as_secs() / 86400);
-    match age {
-        Some(0) => "synced today".to_string(),
-        Some(1) => "synced 1 day ago".to_string(),
-        Some(d) => format!("synced {d} days ago"),
-        None => "sync date unknown".to_string(),
-    }
 }
 
 // `rlibs_in_dir` + `add_native_extern_flags` moved to `native_utils.rs` so the
@@ -7116,18 +6870,22 @@ fn run_whole(why: &str) -> i32 {
     if per_file_build::trace() {
         eprintln!("per-file: refused ({why}); the whole build answers");
     }
+    run_again(true)
+}
+
+/// The same command in a process of its own: as a whole build, or per file once more.
+fn run_again(whole: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
-        .env("LOFT_PER_FILE", "0")
         .args(std::env::args_os().skip(1));
+    if whole {
+        cmd = cmd.env("LOFT_PER_FILE", "0");
+    }
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
-            eprintln!(
-                "loft: cannot run {} again as a whole build: {e}",
-                exe.display()
-            );
+            eprintln!("loft: cannot run {} again: {e}", exe.display());
             1
         }
     }
@@ -7434,6 +7192,15 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    // `--measure`: the middle process of a run whose peak memory is asked for
+    // (`platform::process::measured`), started by a build under `LOFT_BUILD_TIMES`.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == loft::platform::process::MEASURE)
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
+        std::process::exit(loft::platform::process::measure(&args));
     }
     // `--lib-server`: serves one library over a socket so a consumer elsewhere can
     // declare `placement = "remote"` and reach it.
@@ -8384,6 +8151,7 @@ fn main() {
                 allow_stale: false,
                 skip_lockfile: false,
                 lock_path: None,
+                ..Default::default()
             };
             let mut positional: Vec<String> = Vec::new();
             while i < argv.len() {
@@ -9645,6 +9413,21 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
+    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
+    // BEFORE the per-file and warm-load decisions.  A whole-program warm load restores the IR
+    // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
+    // form and admission — AND the force-interpret guard — would be silently
+    // skipped on every warm run; worse, the cache is keyed by program content, not
+    // policy, so a TIGHTENED policy would be ignored.  A sandboxed program must
+    // therefore always parse fresh: disable the warm-load when a policy is active.
+    // A per-file build is the same case: a library placed from its header has no bodies for
+    // admission to judge (`@FR-Cap-Deny`), so a sandboxed program is built whole.
+    // The host owns this policy — a script cannot designate itself.
+    if let Some(dir) = std::path::Path::new(&abs_file).parent()
+        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
+    {
+        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
+    }
     // @PLN249 — the semantics build of a native program is per file (the default;
     // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
     // apart lose the inlining across them, and a hot loop that calls into the runtime or a
@@ -9667,6 +9450,7 @@ fn main() {
     let per_file_wanted = loft::per_file::asked()
         && std::env::var_os("LOFT_CGEN").is_none()
         && !headers_by_hand
+        && !p.sandbox_is_active()
         && native_mode
         && (!check_only || native_requested)
         && !ship_build
@@ -9698,19 +9482,6 @@ fn main() {
     // @PLN11 G2/M6 — on a warm hit with LOFT_CODEGEN_STORE, the cache is loaded
     // as a SKELETON (def table only) and the mmap'd bundle store is returned
     // here so codegen reads bodies straight from it (no read_data body rebuild).
-    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
-    // BEFORE the warm-load decision.  A whole-program warm load restores the IR
-    // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
-    // form and admission — AND the force-interpret guard — would be silently
-    // skipped on every warm run; worse, the cache is keyed by program content, not
-    // policy, so a TIGHTENED policy would be ignored.  A sandboxed program must
-    // therefore always parse fresh: disable the warm-load when a policy is active.
-    // The host owns this policy — a script cannot designate itself.
-    if let Some(dir) = std::path::Path::new(&abs_file).parent()
-        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
-    {
-        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
-    }
     // @PLN166 B3 — the source-keyed native fast path.  The binary cache is keyed by the
     // GENERATED Rust, which only a parse and a codegen can produce, so on its own it makes
     // every native run of an unchanged program pay the whole front end first.  The
@@ -10136,6 +9907,22 @@ fn main() {
             );
         }
     }
+    // A unit generated with another layout of a type than this program gives it is not linked:
+    // its file is built again, and the program with it (loft#3041).  The second time removes the
+    // whole state; one that cannot be removed would answer the same again, so the whole build
+    // answers then.
+    if let Some(prepared) = &per_file {
+        let layouts = per_file_build::layouts_moved(prepared, &p.data, &p.database);
+        if layouts != per_file_build::Layouts::Agree {
+            // The next build takes the state's lock.
+            drop(per_file);
+            std::process::exit(if layouts == per_file_build::Layouts::Moved {
+                run_again(false)
+            } else {
+                run_whole("the state of a moved layout cannot be removed")
+            });
+        }
+    }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
     // checks its examples and guides this way, and a deny that only the test runner honoured
@@ -10222,9 +10009,7 @@ fn main() {
     // fallbacks are unchanged.  Enforced at two points (the only places native can
     // degrade to interpretation): the auto-native library loop just below, and the
     // main-program chokepoint past the `'native` block.
-    let native_required = std::env::var("LOFT_REQUIRE_NATIVE")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
+    let native_required = loft::native_artifact::requires_units();
     // A browser build compiles every library into the page's wasm, and a C build links each
     // package's `[c] shim`: a default-native host cdylib would be built and never linked
     // (`extensions::browser_target`, `extensions::c_target`).

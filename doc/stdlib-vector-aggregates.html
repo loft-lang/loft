@@ -72,14 +72,6 @@
 <p>The sum of a key over the elements: <code>v.sum_by(fn(o: Order) -&gt; float { o.price })</code>.  The key is any <code>Addable</code> value; <code>init</code> is the identity to start from, and left out it is the key type's own zero (0, 0.0), so an empty vector sums to it.</p>
 </div>
 <div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter &lt; <span class="en">T</span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;</code></pre>
-<p>Keep the elements <code>f</code> answers true for, in order: <code>filter(v, f)</code> or <code>v.filter(f)</code>.</p>
-</div>
-<div class="item">
-<pre><code><span class="kw">pub</span> <span class="kw">fn</span> map &lt; <span class="en">T</span>, <span class="en">U</span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">U</span>&gt;</code></pre>
-<p>What <code>f</code> answers for each element, in order: <code>map(v, f)</code> or <code>v.map(f)</code> — the result's element is what <code>f</code> returns, so a map can change the element type.</p>
-</div>
-<div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> reduce &lt; <span class="en">T</span>, <span class="en">U</span> &gt; (self: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">T</span>&gt;, init: <span class="en">U</span>, f: <span class="kw">fn</span>(<span class="en">U</span>, <span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; <span class="en">U</span></code></pre>
 <p>Fold the elements into one value, left to right, from <code>init</code>: <code>reduce(v, init, f)</code> or <code>v.reduce(init, f)</code>.  Any accumulator: a number, a <code>text</code>, a struct, any collection.</p>
 </div>

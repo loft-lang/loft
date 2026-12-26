@@ -1953,7 +1953,7 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 
 // warn_dead_stores
 pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
-  dmap = opt_vr_disturb::params_map(b);
+  dmap = opt_vr_disturb::params_map(b, std_end);
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];

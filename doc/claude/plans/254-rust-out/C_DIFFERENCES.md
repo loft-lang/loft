@@ -2,7 +2,7 @@
 
 The goal is the same C, byte for byte, from the Rust compiler and from loft in loft, for a
 whole program and for a file compiled alone, in every form ([README § The switch](README.md)).
-This page holds the causes still open.  Remove a cause in the commit that ends it.
+The order they are taken in is [PORT_WORK.md](PORT_WORK.md).  This page holds the causes still open.  Remove a cause in the commit that ends it.
 
 **State:** of 89 programs of the corpus 55 are the same, 31 differ and 3 are written by one side
 only; of 3550 functions 3428 are the same.  Form `emit-c`, sources 7cac6b8cb6.
@@ -34,8 +34,6 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
    `n_test_a_removal_through_a_field_is_a_disturbance`.
 6. **`d += e + [len(d)]` on a return buffer**: one nested "Append Vector" block, where Rust has a
    `___trail_tmp` and two appends.
-7. **The `--ship` tier**: loft in loft does not have it.  Rust's is
-   `src/parser/ship_assertions.rs` with its four switches.  The switch needs it (S2b).
 
 ## The table of type names
 
@@ -66,16 +64,3 @@ to become the same.
     `a-disturbance-ends-every-place-a-view-can-name`,
     `n_test_a_remove_loop_over_a_group_member_terminates`.  Not tried: nested walks, `rev`, the
     removal of another element than the current one.
-
-## Refused by loft in loft
-
-14. Two calls of one `S?` parameter in one function, one with a call's result and one with an
-    element: `cgen` says "a reference expected, a Void found".  Either call alone is written.
-    `1993-a-nullable-record-parameter-crosses-as-its-fields` (N-Road); smallest:
-
-```loft
-struct S { a: integer }
-fn g(n: integer) -> S { S { a: n } }
-fn q5(p: S?) -> integer { if p == null { -5 } else { p.a ?? -9 } }
-fn main() { v: vector<S> = [S { a: 7 }]; a = q5(g(5)); b = q5(v[9]); println("{a} {b}"); }
-```

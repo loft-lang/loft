@@ -1882,7 +1882,7 @@ fn content_of(b: ir::Bundle, tp: integer) -> integer {
 }
 
 // The variable `OpCreateStack(v)` names, -1 for any other node (`stack_var`).
-fn stack_var(b: ir::Bundle, v: ir::Node) -> integer {
+pub fn stack_var(b: ir::Bundle, v: ir::Node) -> integer {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args } => if cgen_fn::def_name(b, def_nr) == "OpCreateStack" && len(args) == 1 { loop_shape::var_of(args[0]) } else { -1 },
     _ => -1,

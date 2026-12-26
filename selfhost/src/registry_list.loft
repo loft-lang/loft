@@ -1,0 +1,220 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what is installed, held against the registry's index: the texts of `loft registry
+// list` and `loft registry check`, byte for byte those of the registry module of the Rust compiler.
+
+use semver;
+
+// An installed copy of a package.
+pub struct Copy {
+  pub name: text,
+  pub version: text
+}
+
+// The answer of `loft registry check`; `yanked` fails the command.
+pub struct Checked {
+  pub said: text,
+  pub yanked: boolean
+}
+
+// How an installed copy stands in the index; `about` is why it is deprecated, or the newer
+// version.
+pub enum Stands {
+  Yanked,
+  Deprecated,
+  Outdated,
+  Current,
+  NoSuchVersion,
+  Unknown
+}
+
+pub struct Standing {
+  pub stands: Stands,
+  pub about: text
+}
+
+// The packages of the index text `raw`, or null when it is not an index.
+pub fn index_packages(raw: text) -> JsonValue? {
+  parsed = json_parse(raw);
+  if !parsed.has_field("packages") {
+    return null;
+  }
+  parsed.field("packages")
+}
+
+// Whether `version` stands in the `yanked` list of the package row `pkg`.
+fn is_yanked(pkg: const JsonValue, version: text) -> boolean {
+  rows = pkg.field("yanked");
+  for i in 0..rows.len() {
+    if (rows.item(i).as_text() ?? "") == version {
+      return true;
+    }
+  }
+  false
+}
+
+// The version `loft install <name>` takes on the loft `running`, or "": never a yanked,
+// deprecated or prerelease one.
+fn newest_version(name: text, pkg: const JsonValue, running: text) -> text {
+  best = "";
+  versions = pkg.field("versions");
+  for v in versions.keys() {
+    row = versions.field(v);
+    if is_yanked(pkg, v) || row.has_field("deprecated") || (row.field("prerelease").as_bool() ?? false) {
+      continue;
+    }
+    // A toolchain row's floor names the loft it needs, not one that may fetch it.
+    if name != "loft" && !semver::satisfies(running, row.field("loft").as_text() ?? "") {
+      continue;
+    }
+    if best == "" || semver::semver_cmp(v, best) > 0 {
+      best = v;
+    }
+  }
+  best
+}
+
+pub fn standing(packages: const JsonValue, name: text, version: text, running: text) -> Standing {
+  if !packages.has_field(name) {
+    return Standing { stands: Unknown, about: "" };
+  }
+  pkg = packages.field(name);
+  if is_yanked(pkg, version) {
+    return Standing { stands: Yanked, about: "" };
+  }
+  if !pkg.field("versions").has_field(version) {
+    return Standing { stands: NoSuchVersion, about: "" };
+  }
+  row = pkg.field("versions").field(version);
+  if row.has_field("deprecated") {
+    return Standing { stands: Deprecated, about: row.field("deprecated").as_text() ?? "" };
+  }
+  newest = newest_version(name, pkg, running);
+  if newest != "" && semver::semver_cmp(newest, version) > 0 {
+    return Standing { stands: Outdated, about: newest };
+  }
+  Standing { stands: Current, about: "" }
+}
+
+// `versions` in version order on a line after `what`, or "" when there is none.
+fn versions_line(what: text, versions: const vector<text>) -> text {
+  if len(versions) == 0 {
+    return "";
+  }
+  ordered: vector<text> = [];
+  for v in versions {
+    at = len(ordered);
+    for i in 0..len(ordered) {
+      if at == len(ordered) && semver::semver_cmp(v, ordered[i] ?? "") < 0 {
+        at = i;
+      }
+    }
+    ordered = ordered[..at] + [v] + ordered[at..];
+  }
+  "  {what}: {ordered.join(" ")}\n"
+}
+
+// `loft registry list [--installed]`: each package with the version that installs here, the
+// `copies` of it, and the versions the registry yanked or deprecated.
+pub fn list(packages: const JsonValue, copies: const vector<Copy>, only_installed: boolean, running: text) -> text {
+  out = "{"name":<20} {"newest":<12} installed\n";
+  names = packages.keys();
+  names.sort();
+  for name in names {
+    pkg = packages.field(name);
+    mine: vector<text> = [];
+    for c in copies {
+      if c.name == name {
+        mark = match standing(packages, name, c.version, running).stands {
+          Yanked => " (YANKED)",
+          Deprecated => " (deprecated)",
+          Outdated => " (outdated)",
+          NoSuchVersion => " (not in the registry)",
+          _ => ""
+        };
+        mine += ["{c.version}{mark}"];
+      }
+    }
+    if len(mine) == 0 && only_installed {
+      continue;
+    }
+    newest = newest_version(name, pkg, running);
+    shown = if newest == "" { "—" } else { newest };
+    row = "{name:<20} {shown:<12} {mine.join(", ")}";
+    out += "{row.trim_end()}\n";
+    withdrawn: vector<text> = [];
+    yanked = pkg.field("yanked");
+    for i in 0..yanked.len() {
+      withdrawn += [yanked.item(i).as_text() ?? ""];
+    }
+    out += versions_line("yanked", withdrawn);
+    held: vector<text> = [];
+    versions = pkg.field("versions");
+    for v in versions.keys() {
+      if versions.field(v).has_field("deprecated") && !is_yanked(pkg, v) {
+        held += [v];
+      }
+    }
+    out += versions_line("deprecated", held);
+  }
+  if only_installed {
+    for c in copies {
+      if !packages.has_field(c.name) {
+        out += "{c.name:<20} {"—":<12} {c.version} (not in the registry)\n";
+      }
+    }
+  }
+  out
+}
+
+fn have(copies: const vector<Copy>, name: text, version: text) -> boolean {
+  for c in copies {
+    if c.name == name && c.version == version {
+      return true;
+    }
+  }
+  false
+}
+
+// `loft registry check`: how each of `copies` stands.
+pub fn check(packages: const JsonValue, copies: const vector<Copy>, running: text) -> Checked {
+  if len(copies) == 0 {
+    return Checked { said: "no packages installed.\n", yanked: false };
+  }
+  out = "";
+  yanked = 0;
+  all_current = true;
+  for c in copies {
+    s = standing(packages, c.name, c.version, running);
+    start = "{c.name:<20} {c.version:<12}";
+    if s.stands == Outdated && have(copies, c.name, s.about) {
+      out += "{start} older copy  {s.about} is installed too\n";
+      continue;
+    }
+    if s.stands == Current {
+      out += "{start} current\n";
+      continue;
+    }
+    all_current = false;
+    if s.stands == Yanked {
+      yanked += 1;
+    }
+    said = match s.stands {
+      Yanked => "YANKED      withdrawn by the registry — run: loft install {c.name}",
+      Deprecated => "deprecated  {s.about}",
+      Outdated => "outdated    {s.about} is out — run: loft install {c.name}",
+      NoSuchVersion => "this version is not in the registry",
+      _ => "not in the registry"
+    };
+    out += "{start} {said}\n";
+  }
+  if yanked == 1 {
+    out += "\n1 yanked copy is installed: replace it.\n";
+  } else if yanked > 1 {
+    out += "\n{yanked} yanked copies are installed: replace them.\n";
+  } else if all_current {
+    out += "\nall installed packages are up to date.\n";
+  }
+  Checked { said: out, yanked: yanked > 0 }
+}

@@ -3125,6 +3125,11 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     let mut cx = crate::scopes::FactCx::new(data, stores, hooks);
     let written = written_sources(data);
     let std_dir = data.source_roots(None).std_dir;
+    let layouts_text = if write_dir.is_some() && !written.is_empty() {
+        crate::program_layouts::layouts_text(data, stores)
+    } else {
+        String::new()
+    };
     // A header is compared with each file named as this program's parse spelled it.
     let spelled: HashMap<String, String> = if check_dir.is_some() {
         files_of(data)
@@ -3143,7 +3148,13 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
             && written.contains(&source)
         {
             let path = format!("{dir}/{file}.hdr");
-            if let Err(e) = save_in_place(write_with(&mut cx, source), &path, &std_dir) {
+            let layouts = format!("{path}.{}", crate::program_layouts::LAYOUTS);
+            let saved = save_in_place(write_with(&mut cx, source), &path, &std_dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| {
+                    crate::file_access::write(&layouts, &layouts_text).map_err(|e| e.to_string())
+                });
+            if let Err(e) = saved {
                 out.push(format!("header {label}: not written: {e}"));
             }
         }
@@ -3166,6 +3177,13 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
                 },
             });
         }
+    }
+    // A library process knows its own files alone: the program's process says what is linked.
+    if let Some(dir) = &write_dir
+        && crate::per_file::unit_ids().is_empty()
+        && let Err(e) = crate::program_layouts::store_links(dir, data, stores)
+    {
+        out.push(format!("the program's linked types: not written: {e}"));
     }
     out
 }

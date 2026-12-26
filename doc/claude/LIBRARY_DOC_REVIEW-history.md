@@ -105,3 +105,51 @@ release is the owner's step.
 | `pluginabi` | 2026-11 | `66fabda1` | 0.1.10: `request` decodes each payload once; catalogue matches (12 fns) |
 | `html` | 2026-11 | `defa6704` | @HTM-001..002 written: escaping is one pass but not idempotent (escape once, at the output), and the apostrophe keeps a single-quoted attribute closed. "`&` is escaped first" described a replace chain the function is not (0.1.2) |
 | `markdown` | 2026-11 | `dd260f04` | @MKD-001..003 written: a non-empty `base_dir` routes relative links through `/file/` (undocumented until now), a heading's text is raw with `render`'s slug, `html_escape` leaves `'`. Only `@P<n>` / `@PLAN<n>` mentions are linked (0.2.4) |
+
+## Watermark notes carried by LIBRARY_DOC_REVIEW.md until 2026-12-25
+
+The rows whose notes the halfway pass of 2027-01 rewrote, as they stood:
+
+| library | reviewed through | at commit | notes |
+|---|---|---|---|
+| `default` | 2026-12 | `5a1cfc86` | `path_inside(root, path)` confines untrusted relative paths (`@FR-Path-Inside`); `store_load_url` pins `.dschema` with `schema_sha256`; refused paths return `FileResult.Other` (`@FR-Path-Refuse`); `exp` calls libm; all `///` prose verified on both backends |
+| `lib/lexer.loft` | 2026-12 | `5a1cfc86` | `@LEX-001..002` cite `lib/parser.loft` (`16-parser.loft`); 26 `pub fn`s and token/escape docs match their bodies |
+| `lib/parser.loft` | 2026-12 | `5a1cfc86` | `parse` (`@PAR-001` -> `tests/docs/16-parser.loft`) documents the supported grammar and matches `16-parser.loft` |
+| `lib/code.loft` | 2026-12 | `5a1cfc86` | `type_name` and `def_type` guard out-of-range indices; `Code` and `Structure` documented; `deferred` in `examples-exempt.tsv` pending an emitter caller |
+| `lib/docs.loft` | 2026-11 | `a8cc8a38` | `exempt` in `examples-exempt.tsv` — one unfinished function writing heading-only pages. Comments restated as rules instead of the loft#1339 story; its gating nullable warnings (and two in `lib/lexer.loft`) discharged |
+| `lib/process` | 2026-12 | `5a1cfc86` | 20 `pub` items match `src/process_run.rs` and `loft.toml` carries `description`; `deferred` in `examples-exempt.tsv` pending an external caller |
+| `lib/audience_crystal` | 2026-12 | `5a1cfc86` | `@ACR-001..003` cite `01-editor-helpers.loft`; `crystal_mesh_to_lines` documents `graphics` line upload and `loft.toml` carries `description` |
+| `script` | 2026-12 | `276986c2` | 0.4.0: all 11 `pub` items documented, `set(words)` builder trigger and `use script;` import rule documented in README/source, `@SCP-001..002` tagged; owes `docs/*.loft` guide |
+| `glb` | 2026-12 | `52556752` | 0.1.9: `save_glb` and `save_scene_glb` surface, manifest metadata, and guide match |
+| `drawing` | 2026-12 | `0cb67ffb` | 0.5.4: `width32 = true`, `i64` colour fields for 32-bit parity, and `--ship` benchmark docs match API and guide |
+| `gpu` | 2026-12 | `30b80cb9` | 0.4.3: all 73 `pub` items carry `///` docs (`pointer_y`, `present_into`, `capture`, `into`, `close`), README and new `docs/01-getting-started.loft` guide compile and run on both backends, `@GPU-001..002` tagged |
+| `gpu_gl` | 2026-12 | `1a283f6d` | 0.3.6: all 6 `pub fn`s (`table`, `renderer`, `checked`, `check`, `faults`, `check_catches`) documented for the OpenGL 3.3 / GLES3 / WebGL2 backend; owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `gpu_host` | 2026-12 | `0cb67ffb` | 0.1.1: all 4 `pub fn`s (`backends`, `open`, `open_fullscreen`, `open_on`) documented (`Metal -> OpenGL -> Vulkan` order and `GPU_HOST` override); owes worked-example verdict and `docs/*.loft` guide |
+| `gpu_metal` | 2026-12 | `5a3e66c3` | 0.2.3: all 5 `pub fn`s (`table`, `checked`, `check`, `faults`, `check_catches`) documented for the macOS Metal backend (`msl` + `gpu_position`); owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `gpu_paint` | 2026-12 | `30b80cb9` | 0.2.1: all 9 `pub` items, `p.resize` table row, C-backend target prose, and `@GPP-001` match README and tests; owes `docs/*.loft` guide |
+| `gpu_record` | 2026-12 | `f2f1dd23` | 0.3.1: all 5 `pub fn`s (`table`, `log`, `reset`, `live`, `refuse_source`) documented for headless GPU call logging (exercised by `gpu/docs/01-getting-started.loft`); owes worked-example verdict |
+| `gpu_vulkan` | 2026-12 | `1a283f6d` | 0.2.4: all 5 `pub fn`s (`table`, `checked`, `check`, `faults`, `check_catches`) documented for the Linux Vulkan 1.3 backend (`spirv` via `spirv.py`); owes `examples-exempt.tsv` verdict and README Rust-backend cleanup |
+| `graphics` | 2026-12 | `30b80cb9` | 0.14.5: all 123 `pub` items carry `///` docs (including `blend_pixel`, `save_png`, `load_png`, `load_png_bytes`, `rgba`) over `gpu`, `width32 = true`, README and guide match |
+| `gridmesh` | 2026-12 | `0cb67ffb` | 0.2.9: `width32 = true` and `loft.toml` metadata; 32-item surface and docs match |
+| `imaging` | 2026-12 | `1cca065f` | 0.5.6: lodepng `[c] shim`, `width32 = true`, `Pixel.rgba() -> i64`, and `File.png(max_pixels = 67108864)` (`@IMG-006`) match README, guide, and manifest |
+| `scene3d` | 2026-12 | `0cb67ffb` | 0.6.2: all 23 `pub` items (`Scene`, tiles, cell light, 64-torch reach/flicker, billboard cards, hero cut-away, fixed/free cameras) carry `///` docs matching README; owes `@S3D` citation and `docs/*.loft` guide |
+| `stage` | 2026-12 | `30b80cb9` | 0.21.3: `gl_stage(w)` / `gl_render(g, w, ...)`, `i64` `opaque`, `width32 = true`, and the 6 place-returning `node`/`layer`/`view` (`_ref`) accessors match README and guide |
+| `text2d` | 2026-12 | `0cb67ffb` | 0.4.9: `width32 = true` and `graphics >=0.14.3` floor; vector-glyph surface and docs match |
+| `tiles` | 2026-12 | `30b80cb9` | 0.7.2: all 30 `pub` items carry `///` docs (`colour_count`, `free_sheet`, `free_surface`, `free_layer`, `get_cell`), `use tiles;` README example and `test_rgb565` verified, `@TIL-001` tagged; owes `docs/*.loft` guide |
+| `time` | 2026-12 | `64596af1` | 0.4.2: `categories = ["time", "game"]` in `loft.toml`; operator and proleptic-Gregorian docs and `@TIM-001..002` match |
+| `server` | 2026-12 | `ab1806d1` | 0.8.0: `net` component works on both `--interpret` and `--native`, `srv.allow_origins` and `WsEvent.headers` / `ev.header(name)` documented in README and `src/server.loft` |
+| `hex_body` | 2026-12 | `9e5a1910` | 0.3.x: `width32 = true` and `loft.toml` metadata; guide and surface docs match |
+| `hex_draw` | 2026-12 | `9e5a1910` | 0.1.10+: straight cell walls, openings, and rooms (`cellwalls`, `cellopen`, `cellrooms`) documented in `USAGE.md` and `docs/02-walls-from-cells.loft`; `width32 = true` and `[dependencies]` match |
+| `hex_edge` | 2026-12 | `9e5a1910` | 0.2.7+: `loft.toml` metadata and explicit `[dependencies]`; guide and `passable` surface docs match |
+| `hex_field` | 2026-12 | `9e5a1910` | 0.1.12: `trace_edges` (`EdgeMap`), stencil queries, `const` `height_get`/`label_get`, and `width32 = true` match README and guide |
+| `hex_ground` | 2026-12 | `9e5a1910` | 0.1.4: all 23 `pub` items (`Ground`, terraces, hill, seat, dig, `ground_cliffs`, `ground_sharpen`, `ground_height_on`), `USAGE.md`, and `docs/01-getting-started.loft` match; owes `@HGR` citation |
+| `hex_roof` | 2026-12 | `9e5a1910` | 0.1.10+: `width32 = true`, explicit `[dependencies]`, and guide/surface docs match |
+| `hex_shape` | 2026-12 | `9e5a1910` | 0.1.11: multi-rectangle `box_part` / `parts_fill` / `parts_reach` documented in `USAGE.md`; `[dependencies]` and `loft.toml` metadata match |
+| `hex_way` | 2026-12 | `9e5a1910` | 0.1.7+: `width32 = true` and explicit `[dependencies]`; guide and README match |
+| `hex_world` | 2026-12 | `9e5a1910` | 0.2.x: `width32 = true`; guide and README match (unreached `src/overland.loft` and `src/wall.loft` remain for owner removal) |
+| `tile_world` | 2026-12 | `da81b94a` | 0.14.2: all 60 `pub` items carry `///` docs (`changed_since` monotonic-counter contract, `shades`, `copy`, `walkable_kind`, `thing_height`, `VOID`), all 7 `tests/*.loft` run `test_*` functions, `@TLW-001..002` tagged; owes `docs/*.loft` guide |
+
+The pass read each library's README against its `pub` surface and the changes since the
+row's commit.  A library with no change to its surface or documents keeps its note under the
+new commit.  The in-tree `lib/loft_*` packages (the compiler's own parts) have no row: they were not
+read.  `lavition_ui` has none either: every published version of it is withdrawn.

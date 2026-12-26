@@ -6467,7 +6467,8 @@ impl Parser {
             self.count_type()
         } else {
             start_at = Some(*self.lexer.peek_pos());
-            self.expression(expr)
+            self.chain_stage_source(expr)
+                .unwrap_or_else(|| self.expression(expr))
         };
         self.iterable_context = prev_iterable_context;
         if !self.lexer.has_token("..") {

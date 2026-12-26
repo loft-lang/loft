@@ -3179,6 +3179,71 @@ fn a_strict_store_c_build_names_the_free_that_killed_a_store_and_the_census_its_
     );
 }
 
+/// `@FR-F-Test` — a file with a `main` and no marked test runs EVERY function of its own on the C,
+/// each with its own verdict, as on the interpreter.  The C ran the program once and gave its
+/// outcome to every function, so a failing one beside a `main` that passes read as passed.
+/// The other three of the file's shapes that differed: a function that takes the file's `@ARGS`,
+/// a `main` that does, and the marker of a `par` body, which is no function to run.
+///
+/// Falsified: on main (f5688e67f3) the first file passes and the second fails natively.
+#[test]
+fn every_function_beside_a_main_has_its_own_verdict_on_the_c() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("test-main");
+    let run = |name: &str, code: &str, native: bool| {
+        let file = dir.join(name);
+        fa::write(&file, code).expect("write program");
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--tests");
+        if native {
+            cmd.arg("--native");
+        }
+        let out = cmd.arg(&file).output().expect("run loft --tests");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+        )
+    };
+    for native in [false, true] {
+        let (code, said) = run(
+            "beside.loft",
+            "fn wrong() { assert(1 == 2, \"must fail\"); }\n\
+             fn right() { assert(1 == 1, \"fine\"); }\n\
+             fn main() { println(\"main\"); }\n",
+            native,
+        );
+        assert!(
+            code == Some(1) && said.contains("::wrong") && said.contains("1 failed; 2 passed"),
+            "native {native}: `wrong` fails, and only it: {code:?}\n{said}"
+        );
+        let (code, said) = run(
+            "args.loft",
+            "// @ARGS: one two\n\
+             fn takes(v: vector<text>) { assert(len(v) == 2, \"the file's arguments\"); }\n\
+             fn main(v: vector<text>) { assert(v[1] == \"two\", \"main's arguments\"); }\n",
+            native,
+        );
+        assert!(
+            code == Some(0) && said.contains("2 passed"),
+            "native {native}: both are handed `@ARGS`: {code:?}\n{said}"
+        );
+        let (code, said) = run(
+            "par.loft",
+            "fn twice(a: integer) -> integer { a * 2 }\n\
+             fn main() { t = 0; for a in [1, 2, 3] par(b = twice(a), 2) { t += b; } \
+             assert(t == 12, \"the sum\"); }\n",
+            native,
+        );
+        assert!(
+            code == Some(0) && said.contains("1 passed"),
+            "native {native}: `main` is the one function: {code:?}\n{said}"
+        );
+    }
+}
+
 /// @PLN206 D31 — a test run leaves no store behind on the C, as on the interpreter, whose tests
 /// each run in a fork of their own.  Three ways it did not, each a cell here:
 /// - a default lowered into a function of its own (`__dflt_f_b`, loft#699) has no parameter,

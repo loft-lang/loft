@@ -33,9 +33,18 @@ fn add_expect_fail(expected: &vector<cgen::ExpectedFail>, spec: text) {
   expected += [cgen::ExpectedFail { fn_name: fn_nm, subs: [sub] }];
 }
 
-fn main(args: vector<text>) {
+fn main(raw_args: vector<text>) {
+  ship = false;
+  args: vector<text> = [];
+  for a in raw_args {
+    if a == "--ship" {
+      ship = true;
+    } else {
+      args += [a];
+    }
+  }
   if len(args) < 3 {
-    eprintln("usage: cgen <image> <out.c> <src/c dir>");
+    eprintln("usage: cgen [--ship] <image> <out.c> <src/c dir>");
     exit(2);
   }
   b = load::load(args[0]!);
@@ -88,7 +97,7 @@ fn main(args: vector<text>) {
     }
     cgen::emit_tests_of_placed(b, st, runtime, fns, expected)
   } else {
-    cgen::emit_program_placed(b, st, runtime)
+    cgen::emit_program_placed(b, st, runtime, ship: ship)
   };
   if unit.refused != "" {
     if st.per_file {

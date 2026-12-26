@@ -802,6 +802,12 @@ pub struct State {
   // The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written, on
   // every path here: a hook run on `v` again walks nothing (loft#2983).
   pub emptied: vector<integer>,
+  // The `&` variables whose record was copied out, or released by its hook, on some path here since a
+  // whole value was last written over it (loft#3004).
+  pub set_aside: vector<integer>,
+  // The `&` variables a record was just installed behind, on every path here (`param_install`, the
+  // place held null): it holds no value yet, so the write into it replaces none.
+  pub installed: vector<integer>,
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,

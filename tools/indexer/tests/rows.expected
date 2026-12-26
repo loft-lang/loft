@@ -1,0 +1,7 @@
+{"tag":"@PLN254","file":"page.md","line":1,"context":"See [the program](rows.loft) and [nothing](gone.md), and the plan @PLN254.","valid":true}
+{"tag":"@FR-B-Copy","file":"rows.loft","line":4,"context":"// a rule, @FR-B-Copy, a plan, @PLN255, and an issue, @GH7, twice on a line: @GH7.","valid":true}
+{"tag":"@PLN255","file":"rows.loft","line":4,"context":"// a rule, @FR-B-Copy, a plan, @PLN255, and an issue, @GH7, twice on a line: @GH7.","valid":true}
+{"tag":"@GH7","file":"rows.loft","line":4,"context":"// a rule, @FR-B-Copy, a plan, @PLN255, and an issue, @GH7, twice on a line: @GH7.","valid":true}
+{"tag":"@GH7","file":"rows.loft","line":4,"context":"// a rule, @FR-B-Copy, a plan, @PLN255, and an issue, @GH7, twice on a line: @GH7.","valid":true}
+{"tag":"@F7","file":"rows.loft","line":6,"context":"fn main() { println(\"@F7 in a text counts as well\"); }","valid":true}
+{"link":"gone.md","file":"page.md","line":1,"anchor":"","context":"See [the program](rows.loft) and [nothing](gone.md), and the plan @PLN254.","valid":false}

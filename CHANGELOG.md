@@ -14,7 +14,20 @@ invariants, internal phase numbers)?  See
 
 ## 2027-01
 
+### May need a change in your setup
+
+**The text list of packages is gone.**  `~/.loft/registry.txt` and the setting `LOFT_REGISTRY`,
+which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` that names a `.txt`
+file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
+For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
+
 ### May need a change in your code
+
+**A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
+`f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
+It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
+count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
+collections write through as before.
 
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
@@ -22,6 +35,28 @@ already.  A library with such a method on the path changed what `g.filter(p)` di
 that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
 `lazy_filter`.  No library or game we checked declares one.
 
+**A chain of `map` and `filter` over a vector is one walk, and never changes its source.**
+`for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)`
+now run item by item — `p` of the first element, `f` of it, then the second — as the same
+chain over a cursor already did, build no vector between the stages, and stop where a `for`
+is left.  Four things can need a change.  A program whose `p` and `f` both print or count sees
+their calls in the new order.  A callback that writes through its record parameter
+(`map(rows, bump)` with `fn bump(r: Row) -> Row { r.n = 99; r }`) is refused: it used to change
+`rows`; build the changed record from a copy (`c = r; c.n = 99; c`) or change the elements in
+a `for` loop.  In a `for` directly over a `map` or `filter` call, `x#index`, `x#last` and
+`x#remove` are refused; `x#count` numbers the items, or bind the result first
+(`w = map(v, f); for x in w { … }`).  And such a loop follows an append to the collection it
+walks.  A result that is stored, passed to a function or walked with `rev` is built whole, as
+before.  A callback that captures a number or a text (`v.map(|x| { x * 2 + k })`) costs what
+one that captures nothing costs; one that captures a record, a vector or a variable it
+changes is still called as a function value, which is several times slower per item.
+
+**`map` and `filter` over a generator answer a cursor.**  `map(g, f)` and `filter(g, p)` with
+`g` a generator or any other cursor (`v as iterator<T>`) used to walk it to the end and answer
+a vector; they now answer a cursor that takes one item from `g` for each item asked of it,
+so a `for` that is left stops the generator.  Where a vector is wanted — to index it, take
+its length, or print it (a cursor in a format hole prints as `iterator`) — collect it:
+`[for y in map(g, f) { y }]`.  `reduce` over a generator is unchanged.
 **A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
 where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
 any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
@@ -421,6 +456,14 @@ definition to the end of its block.
 `a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
 content, as they do everywhere: two values that your `operator compare` ranks alike can still be
 different.  When a generic lacks the bound an operator needs, the error names that bound.
+**A chain of `map` and `filter` over records copies only what its result keeps.**
+`k = rows.filter(p)`, `names = rows.map(|r| { r.name })`, `rows.filter(p).map(f)` and a `for`
+over any of them run as one loop that reads every record where the vector holds it; a chain
+used to build a vector of copies between its stages.  On `--ship`, a million records, against
+the last release: `rows.filter(p).map(f)` kept 0.090 s → 0.058 s, a `for` over `rows.map(f)`
+0.084 s → 0.058 s, `rows.filter(p)` kept 0.085 s → 0.078 s, `rows.map(f)` kept unchanged.
+The same holds for a function that answers such a chain (`fn odd(v: vector<Row>) ->
+vector<Row> { v.filter(p) }`): 0.080 s → 0.077 s.
 
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
@@ -508,10 +551,32 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value keeps its type as well.
+
+**A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
+`hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
+`hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
+
+**A vector built by a loop and used on the spot runs each drop hook once.**  In
+`len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop
+already and a second time when the vector ended.  The same held for a `for` over such a vector, an
+arm of an `if` and an operand of `+`.  Now each hook runs once, when the vector ends.
+
+**`loft registry list` and `loft registry check` find the registry again.**  Both answered "no
+registry file found", also right after `loft registry sync` (loft#3038).  They now read the signed
+index that `loft install` uses, also offline.  `list` names the yanked and deprecated versions of
+each package, and `check` fails when a yanked version is installed.
+
 **A `return` that is a whole match arm no longer stops the interpreter.**  With
 `Stop => return if found { E { a: 1 } } else { null },` beside an arm that goes on, the
 interpreter could stop a correct program with "a store was freed twice" (loft#3020).  A compiled
 program was right already.
+
+**`loft test --native` judges every function of a file that has a `main`.**  It ran the program
+once and gave that outcome to each of them, so a failing one was reported as passed.  A compiled
+`main` that takes the file's `@ARGS` now receives them too.
 
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
@@ -533,6 +598,29 @@ fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, 
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a
 captured value, and for one closure captured under two names.
 
+**A whole value written through a `&` variable releases the one it replaces.**  With
+`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
+never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
+end of the write, and the new one once, by the variable that holds it.  The same holds for an
+enum, a value that may be null and a vector.
+
+**A choice written through a link to a variable.**  After `q = &v`, `q = if c { Res { id: 2 } }
+else { mk() }` stopped the program with "a store was freed twice", as `match` and `??` did, and a
+drop hook of the new value ran twice.  The value is now copied into what the link names, once.
+Where that may be null, an arm of `null` empties it.  A native build that refused such a program
+with a C error compiles it.
+
+**A choice whose condition reads the record it replaces.**  With an `operator drop` on `Res`,
+`b.r = if b.r.id == 1 { mk() } else { Res { id: 3 } }` ran the hook of the literal twice, and left
+the record `mk` made behind.  Each is now released once.
+
+**An element replaced by a record from inside itself.**  `a[0] = a[0]!.left[0]!` stored a stale
+value without its children; `a[0] = a[0].left[0]!` was right.  Both now store the record read.
+
+**Two records made in one function, each captured by a closure, compile.**  Where their elements
+had a drop hook and each record was handed to a function with its closure, the compiler never
+finished.
+
 **A closure that captures a part of a value runs every drop hook of the value.**  `q = &o.i;
 fn() { q.n }` captures `o` too, so the hooks in the rest of `o` run, and `o` is freed once.  Two
 programs that compiled before are now refused, as they were where the closure names `o` itself: a
@@ -542,16 +630,6 @@ to a part of `o`.
 **A closure keeps its own copy of what a plain bind holds.**  `c = o.i; d = o.j` captured by two
 closure fields of one struct read freed memory once one of them was replaced, and a closure in a
 field that changed `c` changed `o.i` as well.
-
-**A whole value written through a `&` variable releases the one it replaces.**  With
-`fn swap(q: &Res) { q = Res { id: 2 }; }` and an `operator drop` on `Res`, the old value's hook
-never ran and the new value's ran twice, once inside `swap`.  Now the old value is released at the
-end of the write, and the new one once, by the variable that holds it.  The same holds for an
-enum, a value that may be null and a vector.
-
-**Two records made in one function, each captured by a closure, compile.**  Where their elements
-had a drop hook and each record was handed to a function with its closure, the compiler never
-finished.
 
 **A closure called straight from a call that may hand back its argument is released.**  In
 `f = made(4); either(c, f)()`, where `either` answers `f` or a closure of its own, the one it made
@@ -643,6 +721,26 @@ now loads, and converts when its type has changed.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.
+**A bind from a branch in a loop no longer empties its vector.**
+`for … { v = if c { f(v) } else { v }; }` answered an empty vector from the second pass on,
+with nothing said, where `f` builds its result as a vector — also with a `match`, or a block,
+as the value.  The call was handed the storage `v` itself lived in, and `f` clears its result
+before it reads its argument.  The bind now takes storage of its own, as the plain
+`v = f(v)` in a loop always did, also where the function goes on to answer `v`.
+(loft#2988)
+
+**Cursor fixes.**  A walk over a cursor keeps the collection it started with when the write
+that replaces it stands in a callback the walk is handed
+(`map(h as iterator<P>, |p| { h = other(); … })` read the released collection).
+`v = [for y in v as iterator<integer> { y + 1 }]` inside a loop no longer answers `[]` from
+its second turn.  `v[1..3].map(f)` and `v[1..3].filter(p)` answer a vector, as `map(v[1..3], f)`
+does.  A cursor over a vector of functions (`fs as iterator<fn(integer) -> integer>`)
+and any generic function over one read the function; the interpreter crashed and `--native`
+refused the program.  A cursor over a keyed collection inside an interface's default method
+compiles.  In a sandbox, a function that reaches an ungated standard-library generic
+(`map` over a generator) is admitted without `allow_libs = ["coroutine"]`, and an instance of
+a gated generic function is held to the gate.
+
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer
@@ -835,6 +933,10 @@ now works either way, on both backends.
 now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
+
+**A closure can keep a struct whose field is a closure over an outer value.**  With
+`g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
+inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
 
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,

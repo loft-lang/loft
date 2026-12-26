@@ -49,8 +49,9 @@ cannot report is a row closed on nothing.
 | `strict_index_lint.rs` default-off ×2 | `doc/claude/plans/102-stability-contract/strict-index-corpus.loft` | warnings denied; the corpus is under `doc/`, where no runner looks |
 | `strict_index_text_lint.rs` opt-out ×2 | `doc/claude/plans/110-len-size-semantics/strict-index-text-corpus.loft` | `LOFT_NO_STRICT_INDEX_TEXT=1` and warnings denied; cannot share a file with the default-on run |
 
-The default-on text lint printed nothing on the port build probed, where the Rust prints
-three warnings for that corpus; the opt-out rows pass there for that reason alone.
+The default-on text lint prints nothing on the port (a build of `tuxedo-merger` @ `61df71c2`),
+where the Rust prints three warnings for that corpus; the opt-out rows pass there for that
+reason alone.
 
 ## 2 — A leak guard that counts text buffers
 
@@ -76,8 +77,7 @@ Made part of the runner's default guard, this needs no header and covers every o
 
 None of the four `LOFT_NO_*` keyed switches is in the port's loft source; `LOFT_KEYED_VERIFY`
 is in the C runtime only.  The keyed file has no `main`: it runs under `--tests`.  The port
-build probed refuses `tests/c_tail/exits.loft` ("a `return` of a record that is not a literal:
-an owned local"), and the directory is outside the swept ones.  The `c_tail` test also reads
+runs `tests/c_tail/exits.loft`; the directory is outside the swept ones.  The `c_tail` test also reads
 a trace to show the rewrite fired; that half is an output test.
 
 A header form that repeats `@ARMED`, one line a run, would say it.
@@ -125,9 +125,10 @@ the port's runner starts one process per file, this row closes as it stands.
 
 ## How these were found, and what they rest on
 
-- Each test was read whole and its `.loft` file run once on a build of the port from the pull
-  request head, which is older than this branch's tree.  A refusal or a missing warning seen
-  there is run again on a fresh build before it is believed.
+- Each test was read whole and its `.loft` file run once on a build of the port older than this
+  tree.  The two things that build showed beside the tests — a refusal of the `c_tail` program
+  and a text lint that stays silent — were run again on `tuxedo-merger` @ `61df71c2`: the
+  refusal is gone, the lint is still silent.
 - "Not in the port's source" is a search for the switch's name in `selfhost/src` and
   `lib/loft_*/src`, and in `src/c` for the runtime.  A switch read under another name is missed.
 - No row was closed by showing the `.loft` file fails on the defect.  That is `make falsify`

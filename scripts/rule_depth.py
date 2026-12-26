@@ -92,7 +92,8 @@ def chapter_of(files):
 
 def read(path):
     try:
-        return open(path, encoding="utf-8", errors="replace").read()
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
     except OSError:
         return ""
 

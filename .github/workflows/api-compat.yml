@@ -82,4 +82,4 @@ jobs:
       - name: Fetch base
         run: git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1
       - name: Golden-vs-contract drift gate
-        run: BASE_REF="origin/${{ github.event.pull_request.base.ref }}" make check-contract-goldens
+        run: python3 scripts/pr_checks.py contract-goldens --base "origin/${{ github.event.pull_request.base.ref }}"

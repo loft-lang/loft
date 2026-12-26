@@ -211,7 +211,7 @@ Inside the loop body two positional attributes are available:
 | `c#index` | `integer` | Byte offset of the **start** of the current character in the string. |
 | `c#after` | `integer` | Byte offset immediately **after** the current character (= start of next char). |
 
-These satisfy: `c#next == c#index + len(c)`.
+These satisfy: `c#after == c#index + len(c)`, except at a NUL, which has `len(c) == 0` and is one byte.
 
 Example — split on a separator character without using `split()`:
 ```
@@ -243,20 +243,10 @@ routes between the two views.
 
 ⚠ **A code point that names no character gives `""`, not an error** (@C80): a
 surrogate (`D800`–`DFFF`), anything past `U+10FFFF`, a negative number — and `0`,
-because `character` uses 0 as its null and text ITERATION STOPS at a NUL, so a
-NUL built by `chr` could not be read back by the loop it is the inverse of. The
+because `character` uses 0 as its null, so `0 as character` is no character. The
 byte route still carries one inside a text: `text_from_bytes([65, 0, 66])` has `len` 3 and
 `size` 3.  A lone NUL, `text_from_bytes([0])`, is a one-character text like any other (`size` 1);
 the null text is no text at all (`@FR-L-Null-Text`).
-
-⚠ **`char_slice` was missing for longer than that, and three trees paid for it.**
-`text2d` hand-rolled `take_chars` only after `fit_text` had shipped cutting a
-character count as a byte range; `stage`'s text field needed the same walk twice;
-and moros's `lavition_ui/src/font.loft` still carries it across **seven** call
-sites — every button label, every hotkey, every list entry, the status line, the
-subject line and both verb slots, green the whole time because every one of its
-tests is ASCII. Two independent hand-rolls is this project's admission test for a
-primitive belonging one level down; three is late.
 
 ### Character Classification
 
@@ -351,6 +341,13 @@ with a message that says so.
 |----------|-------------|
 | `sum<T: Addable>(v: vector<T>, init: T? = null) -> T` | Sum of all elements. `init` is the identity to start from; leave it out and the element type's own zero is used (`0`, `0.0`) — `text` is not `Addable`. |
 | `sum_of(v: vector<integer>) -> integer` | Superseded by `sum` — kept working. Sum of all elements; returns 0 for an empty vector. |
+| `contains<T: Equatable>(self: vector<T>, value: T) -> boolean` | Does the vector hold `value`?  Compared by content, as `==` compares every type (@C91); `changed.contains(path)` or `contains(changed, path)`; the empty vector holds nothing; `null` matches a null element, as `==` does (a nullable argument is warned about).  A vector only: a keyed collection answers `h[k] != null`. |
+| `min_of<T: Ordered>(v: vector<T>) -> T?` | Smallest element, or **null** when the vector is empty (the type is honest about the empty case — @PLN102). |
+| `max_of<T: Ordered>(v: vector<T>) -> T?` | Largest element, or **null** when the vector is empty (@PLN102). |
+| `v.sort_by(key: fn(T) -> K)` | Sort in place by a key, ascending and stable; `K` is any `Ordered` value — a number, a `text`, or a type with an `operator compare` — so a struct sorts by whatever key one call names. |
+| `v.min_by(key) -> T?` / `v.max_by(key) -> T?` | The element with the smallest / largest key, the FIRST of tied keys, or **null** when the vector is empty. |
+| `v.sum_by(key: fn(T) -> K, init: K? = null) -> K` | The sum of an `Addable` key over the elements, from `init` or the key type's zero, so an empty vector sums to it. |
+
 **A bound declares the MINIMUM, and the rest derives.** `Ordered` declares
 `compare` alone and extends `Equatable`, which declares nothing because `==` compares the content
 of every type.  A user type meets `Ordered` by defining that one method, and inside a generic
@@ -365,13 +362,6 @@ bounded by it all six comparisons work:
 
 Each derivation evaluates every operand exactly once, and each agrees with the concrete
 operator on every value the bound's types can hold.
-
-| `contains<T: Equatable>(self: vector<T>, value: T) -> boolean` | Does the vector hold `value`?  Compared by content, as `==` compares every type (@C91); `changed.contains(path)` or `contains(changed, path)`; the empty vector holds nothing; `null` matches a null element, as `==` does (a nullable argument is warned about).  A vector only: a keyed collection answers `h[k] != null`. |
-| `min_of<T: Ordered>(v: vector<T>) -> T?` | Smallest element, or **null** when the vector is empty (the type is honest about the empty case — @PLN102). |
-| `max_of<T: Ordered>(v: vector<T>) -> T?` | Largest element, or **null** when the vector is empty (@PLN102). |
-| `v.sort_by(key: fn(T) -> K)` | Sort in place by a key, ascending and stable; `K` is any `Ordered` value — a number, a `text`, or a type with an `operator compare` — so a struct sorts by whatever key one call names. |
-| `v.min_by(key) -> T?` / `v.max_by(key) -> T?` | The element with the smallest / largest key, the FIRST of tied keys, or **null** when the vector is empty. |
-| `v.sum_by(key: fn(T) -> K, init: K? = null) -> K` | The sum of an `Addable` key over the elements, from `init` or the key type's zero, so an empty vector sums to it. |
 
 ### Tree traversal — `tree_walk` and the `Walkable` interface
 
@@ -444,6 +434,7 @@ fn firsts<C: Steps>(c: C) -> iterator<C.Item> { for x in c { yield x; } }
 
 What a cursor keeps is in its type — `iterator<T[#count]>`, `#break` on a parameter
 (LOFT_CONTROL.md § cursors, `formal/iteration.md` `(I-Cursor)`, `(I-Keep)`).
+
 ### `spatial<T[x,y]>` / `spatial<T[x,y,z]>` — spatial keyed collection
 
 A keyed collection backed by a Morton/Z-order radix tree, with 1–3
@@ -459,7 +450,7 @@ coordinate key fields (@PLN48):
 | `xs[x, y] = mob` | Insert-or-replace a copy of `mob` at that point: the subscript names the place, and the copy's coordinate fields are set to it, as for `hash`/`sorted`/`index` (`Col-Assign`). |
 | `xs[x, y] = null` | Remove the record at that point; a no-op when the point is empty. |
 | `xs[(x,y)..]` | Walk OUTWARD from that point, nearest first; caller `break`s to stop. Approximate — ordered by Morton distance, so a truly-near point can arrive a little late. |
-| `xs[(x,y)..:n]` | Same, capped at `n` records. Answers `n` from any origin (guard `tests/scripts/48b-spatial-slice.loft`). |
+| `xs[(x,y)..:n]` | Same, capped at `n` records. Answers `n` from any origin (guard `loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-form-names-from-every-origin.loft`). |
 | `xs[(x1,y1)..(x2,y2)]` | Bounding-box range — exactly what is inside the box. |
 
 There are no `.near`/`.within`/`.nearest` methods — proximity is ordinary
@@ -527,8 +518,7 @@ implementation.
 **`assert_eq` says what `assert` cannot.** `assert(got == want, "…")` puts the expected value
 in the CONDITION, so a failure reports what was got and leaves the reader to recover what was
 wanted by reading the expression back. `assert_eq` reports both, on any type that is
-`Equatable` (defines `op ==`) and `Printable` (defines `to_text`) — every built-in scalar, and
-a user type defining the two:
+`Equatable` and `Printable` — every scalar, struct, enum and collection is both:
 
 ```grammar
 assert_eq(total, 42, "the running total");
@@ -654,7 +644,7 @@ and `JNull` when the key is missing or spelled `null`, in both `T.parse(text)` a
 `T.parse(json_parse(text))`; a literal that leaves the field out gives it `JNull` too.  A
 `null` element of a `vector<JsonValue>` is `JNull`.  Declare the field `JsonValue?` to tell
 a missing value apart: it then holds `null` (`info == null`).  Guard:
-`loft-suite/rules/types/D-Json/a-jsonvalue-given-no-value-is-jnull.loft`.
+`loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft`.
 
 | Function | Description |
 |---|---|
@@ -740,7 +730,7 @@ to report precisely what was wrong.  Both are supported.
 
 ## Higher-order functions
 
-`map`, `filter`, and `reduce` are compiler special-cases (like `parallel_for`) — they take a function by its bare name (or a lambda) and a source, and produce an eager `vector` (`map`, `filter`) or folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
+`map`, `filter`, and `reduce` take a function by its bare name (or a lambda) and a source, and give a `vector` or a cursor (`map`, `filter`) or a folded accumulator (`reduce`).  The source is anything a `for` walks except a `text`: a `vector`, a keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial` — its records, in the order a `for` visits them), or an `iterator<T>` generator (its items), spelled `map(src, f)` or `src.map(f)`.  A `text` maps through the comprehension, `[for c in t { … }]`.  `reduce` folds any of those sources into a scalar, `text`, tuple, struct, enum or collection accumulator.
 
 | Signature | Description |
 |---|---|
@@ -748,9 +738,9 @@ to report precisely what was wrong.  Both are supported.
 | `filter(src, pred: fn(T) -> boolean) -> vector<T>` | Keeps only the elements of a vector or keyed collection for which `pred` returns `true`, in a fresh `vector<T>` |
 | `map(cur: iterator<T>, f: fn(T) -> U) -> iterator<U>` | Over a cursor: a cursor that gives `f(x)` for each item, one per step |
 | `filter(cur: iterator<T>, pred: fn(T) -> boolean) -> iterator<T>` | Over a cursor: a cursor that gives the items `pred` returns `true` for, one per step |
-
-`map` and `filter` give back the kind they were given (@C212): a vector or a keyed collection in, a vector out at once; a cursor in, a cursor out, where `f` runs for an item only when a step takes it.  `[for x in cur.map(f) { x }]` collects a cursor into a vector, and `v as iterator<T>` walks a vector as a cursor.
 | `reduce(src, init: U, f: fn(U, T) -> U) -> U` | Left-folds `src` starting from `init`, applying `f(acc, elm)` at each step. `U` may be a scalar, `text`, tuple, struct, enum or collection; when `init` is `[]`, `U` is read off `f`'s first parameter |
+
+`map` and `filter` give back the kind they were given (@C212): a vector or a keyed collection in, a vector out; a cursor in, a cursor out, where `f` runs for an item only when a step takes it.  A chain is one walk whatever it is over: in `for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)` each item passes every stage before the next is read, no vector is built between the stages, and a `for` that is left stops them.  A stage stored in a variable (`s = filter(v, p);`) is built there, whole; a `for` directly over a chain has `x#count` and `x#first` and no `x#index`, `x#last` or `x#remove`.  Neither changes its source: the callback gets what a cursor yields, and a function or lambda written at the call that writes through its record parameter is refused — build the changed record from a copy (`|r| { c = r; c.n = 9; c }`), or change the elements in a `for` loop.  `[for x in cur.map(f) { x }]` collects a cursor into a vector, and `v as iterator<T>` walks a vector as a cursor.
 
 <!-- from tests/reference/higher-order.loft -->
 ```loft
@@ -806,7 +796,7 @@ factor = 3;
 scaled = map(nums, fn(x: integer) -> integer { x * factor });
 ```
 
-Capture is by value at definition time — later changes to `factor` do not
+A scalar is captured by value at definition time — later changes to `factor` do not
 affect the lambda.  See [LOFT_LITERALS.md § Closures](LOFT_LITERALS.md) for details.
 
 ---
@@ -817,20 +807,8 @@ affect the lambda.  See [LOFT_LITERALS.md § Closures](LOFT_LITERALS.md) for det
 
 ## Open work
 
-Stdlib gaps surfaced by dogfood usage (the @PLAN35 viewer,
-@PLN42 tag indexer, lib/markdown extraction).  Each row
-names where it bit, the proposed shape, and rough effort.
-XS = single-line/single-fn change; S = focused half-day fix.
-
-| Item | Where it bit | Shape | Effort |
-|---|---|---|---|
-| `vector.sort()` (text elements too); `vector.sort_by(key)` | scan.loft (3 sites), viewer's plan-bucket sort, activity feed date sort | Pre-existing `sort(v)` builtin extended to dispatch on text element type via `vector::sort_text_vector` (lexicographic, sorts u32 string offsets by what they point at).  A user type sorts by its own `operator compare` (`sort<T: Ordered>`, stable), and by any other key with `sort_by(key)` (@PLN182 Q11).  Replaces the `sorted<T[K]>` set-as-sort-proxy pattern for text. | **`sort()` text-element shipped (@PLN42 phase 10.8)**; `sort_by(key)` shipped (@PLN182 Q11). |
-| JSON emission helpers | scan.loft has 80+ lines of manual `json_escape` + per-row format-string emission + comma management.  viewer reads via `value.field("x").as_text()` — no symmetric write API. | `to_json(value) -> text` for primitives + `JsonBuilder` for nested structures.  Mirror of the existing `json_parse` + `JsonValue` read API. | S–M |
-| `args() -> vector<text>` builtin | scan.loft uses env var `LOFT_INDEX_BUCKETED` as a CLI-arg workaround; viewer doesn't support args at all | Add the builtin that returns the program's invocation args. | XS |
-
-Driver doc: see the "Loft gaps surfaced" section in
-[`plans/42-tracker-index/07-loft-native-scanner.md`](plans/42-tracker-index/07-loft-native-scanner.md)
-for the consumer-side narrative.
+No open rows.  A gap that fits this surface is a row here: where it bit, the proposed shape, the
+effort.  Closed rows are in [STDLIB-history.md](STDLIB-history.md).
 
 ## See also
 - [LOFT.md](LOFT.md) — Loft language reference (syntax, types, operators, control flow)

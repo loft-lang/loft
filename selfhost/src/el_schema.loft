@@ -16,6 +16,7 @@ use el_types;
 use el_diag;
 use el_dispatch;
 use diagnostics;
+use program_layouts;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -191,6 +192,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       e.b.types[lkt].linked = true;
     }
   }
+  e.given_homes = program_layouts::given_homes(e.b, e.placed);
   finish(e);
 }
 
@@ -472,8 +474,11 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   // frame's deps, which in another frame would name nothing or an unrelated local (loft#666).
   t = el_types::without_deps(elm);
   vt = ir::TyVector { inner: t, dep: [] };
+  // (`collect_stage` reads `[for __chain_item in __chain_stage { __chain_item }]` as a text of
+  // its own: a type first made there stands at that text's end, line 1 column 53.)
+  at = if e.chain_collecting { ir::Position { file: pos.file, line: 1, pos: 53 } } else { pos };
   if el::def_nr(e, "vector<{nm}>") < 0 {
-    vd = el::add_def(e, "vector<{nm}>", pos, el::DT_VECTOR);
+    vd = el::add_def(e, "vector<{nm}>", at, el::DT_VECTOR);
     e.b.data.definitions[vd].returned = [vt];
     e.b.data.definitions[vd].parent = match t {
       TyReference { n } => n,
@@ -515,7 +520,7 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   if store && !typed && !starts_with(nm, "__nullable<") && el_types::struct_enum_def(t) < 0 {
     vector_store_type(e, t, nm);
   }
-  md = el::add_def(e, wnm, pos, el::DT_STRUCT);
+  md = el::add_def(e, wnm, at, el::DT_STRUCT);
   // (Global, as Rust's `vector_def` makes it: source 0 and bound there, so a program's
   // `vector<lib::Pair>` finds the wrapper its library made.)
   el::make_global(e, md);
@@ -596,7 +601,8 @@ fn register_enum(e: el::El, d: integer) {
 // `@FR-H-Removed`, `@C145`: record structs named by
 // any non-closure stored `reference<T>` field.
 pub fn note_stored_ref_targets(e: el::El) {
-  targets: vector<integer> = [];
+  // A record a stored reference of another file names (`@FR-L-Total`, loft#3041).
+  targets = program_layouts::given_ref_targets(e.b, e.placed);
   for d in e.b.data.definitions {
     if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(ir::def_label(d), "__closure_") {
       continue;
@@ -613,6 +619,7 @@ pub fn note_stored_ref_targets(e: el::El) {
     }
   }
   e.stored_ref_targets = targets;
+  e.placed.ref_targets = targets;
 }
 
 pub fn payload_has_home(e: el::El, sd: integer) -> boolean {
@@ -682,7 +689,7 @@ fn synth_nullable_struct_fields(e: el::El) {
 pub fn nullable_record_of(e: el::El, t: ir::TypeT) -> integer { el_types::nullable_record_of(e, t) }
 
 pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
-  el_types::nullable_enum_for(e, sd, el::pos_at(e, len(e.p.src) - 1))
+  el_types::nullable_enum_for(e, sd)
 }
 
 // `vector_def` for a TUPLE element (`vector_wrapper_name` of a tuple, `ensure_tuple_defs`): the
@@ -2321,7 +2328,18 @@ fn finish(e: el::El) {
   for lt in record_backed {
     e.b.types[lt].linked = true;
   }
+  // `@FR-L-Total` — a library file built apart sees none of the other files' collections: the
+  // types they link are handed to it (loft#3041).
+  for gh in e.given_homes {
+    if !linked.contains(gh.tp) {
+      linked += [gh.tp];
+    }
+    if gh.by_id {
+      e.b.types[gh.tp].linked = true;
+    }
+  }
   link_inline_holders(e, linked);
+  e.placed.link_homes = linked;
   for rt in e.b.types {
     if rt.linked && (rt.parts[0] ?? ir::PtBase) is PtStruct && !linked.contains(rt#index) {
       linked += [rt#index];

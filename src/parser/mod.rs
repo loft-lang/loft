@@ -733,6 +733,9 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// A choice being written arm by arm binds a local to something inside the place it is
+    /// written to (`write_into_link`): an arm ending in one is copied out first.
+    pub(crate) choice_binds_inside: bool,
     /// `@C192` — set while `slot#remove` on a link to a list node parses as the unlink
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
@@ -1570,6 +1573,17 @@ pub struct Parser {
     pub(crate) last_slice_subject: Option<Value>,
     pub(crate) last_slice_bounds: Option<RawSliceBounds>,
     pub(crate) rev_cursor_pending: bool,
+    /// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the vector the last `map` or `filter` over a vector
+    /// collected, beside the cursor it collected: `(vector, cursor, cursor type)`.  The stage
+    /// or the `for` that walks that vector takes the cursor in its place.
+    pub(crate) collected_chain: Option<(Value, Value, Type)>,
+    /// The cursor a stage's collecting comprehension walks, while that comprehension is
+    /// parsed from its own text: the source it names (`__chain_stage`) is this value.
+    pub(crate) chain_snippet: Option<(Value, Type)>,
+    /// `@FR-I-Map`, `@FR-I-Filter` — the callback of each `map` and `filter` call, with where
+    /// it stands and which of the two took it: read once every body is parsed
+    /// (`report_chain_callback_writes`), because a callback may be declared below its use.
+    pub(crate) chain_callbacks: Vec<(crate::lexer::Position, &'static str, Value)>,
     loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
@@ -2572,6 +2586,7 @@ mod hints;
 mod if_expr;
 mod imports;
 pub(crate) mod length_locals;
+mod link_write;
 mod list_unlink;
 mod match_arms;
 mod match_captures;
@@ -2808,6 +2823,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            choice_binds_inside: false,
             unlink_word: false,
             amp_present: None,
             first_bind_targets: Vec::new(),
@@ -2940,6 +2956,9 @@ impl Parser {
             last_slice_subject: None,
             last_slice_bounds: None,
             rev_cursor_pending: false,
+            collected_chain: None,
+            chain_snippet: None,
+            chain_callbacks: Vec::new(),
             loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_buffer_tested_absent: false,
@@ -4393,6 +4412,7 @@ impl Parser {
     /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
     /// type that contains itself, finish the record shapes and validate them.
     pub(super) fn lay_out_types(&mut self, start_def: u32) {
+        self.take_program_ref_targets();
         let cyclic_type = typedef::fill_all(
             &mut self.data,
             &mut self.database,
@@ -4411,6 +4431,7 @@ impl Parser {
                     self.database.link_record(kt);
                 }
             }
+            self.take_program_links();
             self.database.finish();
         }
         // Validate layouts of all registered types — catches late-

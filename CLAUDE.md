@@ -66,11 +66,18 @@ make falsify GUARD=<guard.loft>          # does the guard FAIL on the build it c
 make lil-diff P=prog.loft                # loft in loft against Rust: every debug output, earliest difference first
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
+scripts/integration.py update            # merge integration-ready, fetch its built loft and check tools
+scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
 The rest — the release gate, the censuses, the perf portal and trend tools, `stats.py`, the
 profiler, disk and scratch housekeeping, `derive-ci.sh`, the viewer — and the longer form of
 each line above: [COMMANDS.md](doc/claude/COMMANDS.md).
+
+**Start from a ready build, in a cloud container above all**: `integration-ready` is the branch whose
+loft and check tools can be downloaded, without a login — the commands, what they fit and when a
+build is still needed: [DEVELOPMENT.md § Ready
+executables](doc/claude/DEVELOPMENT.md#ready-executables-also-in-a-cloud-container).
 
 **Never wait on a process by NAME** — a `pgrep -f` loop matches its own command line, and `pkill -f`
 by name has killed a sibling checkout's run.  Wait on the PID or the output file:

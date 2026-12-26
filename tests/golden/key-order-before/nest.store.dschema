@@ -1,17 +1,17 @@
-LOFT-DSCHEMA v2
-hash=13794235730566680961
+LOFT-DSCHEMA v3
+hash=460330752615943783
 root=World
-slot=3
+slot=1
 --
 @endian	little
 Box	size=16	struct{id@0:integer, s@8:ordered<KT[k]>}
 KT	size=16	struct{k@8:text, v@0:integer}
 Row	size=12	struct{name@0:text, by@4:ordered<KT[k]>, ix@8:index<KT[k]>}
 World	size=12	struct{rows@0:vector<Row>, top@4:ordered<KT[k]>, h@8:hash<Box[id]>}
-hash<Box[id]>	size=4	hash<Box>(keys=[0],elem_size=16,placement=3)
-index<KT[k]>	size=4	index<KT>(keys=[(0, true)],elem_size=16,placement=2)
+hash<Box[id]>	size=4	hash<Box>(keys=[0],elem_size=16,placement=5)
+index<KT[k]>	size=4	index<KT>(keys=[(0, true)],elem_size=16,placement=2,order=1)
 integer	size=8	base
-ordered<KT[k]>	size=4	ordered<KT>(keys=[(0, true)],elem_size=16)
+ordered<KT[k]>	size=4	ordered<KT>(keys=[(0, true)],elem_size=16,order=1)
 text	size=4	base
 vector<Row>	size=4	vector<Row>(elem_size=12)
 --facts--

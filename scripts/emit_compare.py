@@ -12,8 +12,11 @@ For each program: does each side write C, is it the same text, which functions d
 what each step cost in processor time and peak memory.  Only the same text is equal.  Loft in loft works in three steps, `lil_elab`
 (source to IR), `lil_middle` (the scope pass) and `cgen` (C); Rust does it in one process.  `--form
 emit-c` compares the C of `loft --emit-c`, a program closed for changes; `--form run` that of
-`loft --native`, which can be reloaded while it runs and so keeps calls that the other puts inline.
-Loft in loft learns the form from the standard library's image.  Rust starts without its caches, so
+`loft --native`, which can be reloaded while it runs and so keeps calls that the other puts inline;
+`--form ship` that of `loft --ship`, which has no assertions and no checks of a development build.
+Loft in loft learns the form `run` from the standard library's image, and `ship` from LOFT_SHIP.
+The programs in `selfhost/compare/ship` hold every way an assertion stays or goes.  `--merge` tells
+each form apart.  Rust starts without its caches, so
 its figures hold the standard library's parse, which loft in loft takes prepared: they flatter
 loft in loft a little, and are the same each time.  Programs run one at a time, so a step's
 figures are its own.  The runtime both copy into the C (`src/c`) is not counted.
@@ -47,12 +50,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "bench"))
 import scratch  # noqa: E402
 STEPS = ("rust", "elab", "middle", "cgen")
+# How Rust is asked for each form of the C.
+RUST = {"emit-c": ["--emit-c"], "run": ["--native", "--native-emit"], "ship": ["--ship", "--native-emit"]}
+# `--ship` as the later steps are told it: loft in loft's switch, and Rust's own where it writes an image.
+SHIPS = {"LOFT_SHIP": "1", "LOFT_RELEASE_PASS_PROBE": "1"}
 # The tool behind each of loft in loft's steps.
 TOOL_OF = {s: t for s in STEPS for t in scratch.tools() if t.split("_")[-1] == s}
-COLS = ["program", "lines", "tier", "answer", "functions", "differ", "only_rust", "only_loft", "lines_rust", "lines_loft", "lines_moved"]
+COLS = ["program", "form", "lines", "tier", "answer", "functions", "differ", "only_rust", "only_loft", "lines_rust", "lines_loft", "lines_moved"]
 COLS += [f"{s}_{k}" for s in STEPS for k in ("ms", "kib")] + ["why"]
 # A function's first line in the emitted C: at the margin, a name and its parameters, no `;`.
-FN_COLS = ["program", "lines", "function", "step", "cause", "rust", "loft in loft"]
+FN_COLS = ["program", "form", "lines", "function", "step", "cause", "rust", "loft in loft"]
 FOLLOWS = "other numbers alone, which follow from a function that one side has more"
 SAME, NUMBERS, DIFFERS = "same", "differs in numbers or order only", "differs"
 HEAD = re.compile(r"^(?!#|typedef|//|/\*)[A-Za-z_][^;={]*?\b(\w+)\([^;]*\)\s*\{?\s*$")
@@ -245,12 +252,13 @@ def why(said):
 
 def compare(nr, prog, tools, env, timeout, out, runtime, found):
     row = dict.fromkeys(COLS, "")
-    row["program"], row["tier"] = os.path.relpath(prog, ROOT), tools["tier"]
+    row["program"], row["form"], row["tier"] = os.path.relpath(prog, ROOT), tools["form"], tools["tier"]
+    env, plain = {**env, **(SHIPS if tools["form"] == "ship" else {})}, env
     with open(prog, encoding="utf-8", errors="replace") as f:
         row["lines"] = sum(1 for _ in f)
     with tempfile.TemporaryDirectory(prefix="emit-") as t:
         r, raw, closed, c = (os.path.join(t, n) for n in ("rust.c", "raw", "closed", "loft.c"))
-        cmds = {"rust": [tools["loft"], *(["--native", "--native-emit"] if tools["form"] == "run" else ["--emit-c"]), r, prog],
+        cmds = {"rust": [tools["loft"], *RUST[tools["form"]], r, prog],
                 "elab": [tools["lil_elab"], "--emit-raw", raw, prog, tools["std"]],
                 "middle": [tools["lil_middle"], "--close", raw, closed, tools["std"]],
                 "cgen": [tools["cgen"], closed, c, os.path.join(ROOT, "src", "c")]}
@@ -259,7 +267,7 @@ def compare(nr, prog, tools, env, timeout, out, runtime, found):
         for s in STEPS:
             if s in ("middle", "cgen") and "loft" in failed:
                 continue
-            code, ms, kib, said = step(cmds[s], env, timeout)
+            code, ms, kib, said = step(cmds[s], plain if s == "rust" else env, timeout)
             row[f"{s}_ms"], row[f"{s}_kib"] = ms, kib
             if code != 0 or not os.path.exists(wrote[s]):
                 failed["rust" if s == "rust" else "loft"] = f"{s}: {why(said)}"
@@ -275,7 +283,7 @@ def compare(nr, prog, tools, env, timeout, out, runtime, found):
         fa, fb = ({n: x for n, x in functions(x).items() if n not in runtime} for x in (a, b))
         if a != b:
             rows = why_functions({**fa, **tables(a)}, {**fb, **tables(b)}, later_steps(prog, tools, env, timeout, t, runtime))
-            found += [dict(zip(FN_COLS, (row["program"], row["lines"], *(re.sub(r"\s+", " ", v)[:300] for v in x)))) for x in rows]
+            found += [dict(zip(FN_COLS, (row["program"], row["form"], row["lines"], *(re.sub(r"\s+", " ", v)[:300] for v in x)))) for x in rows]
     row["functions"] = len(set(fa) | set(fb))
     row["differ"] = sum(fa[n] != fb[n] for n in set(fa) & set(fb))
     row["only_rust"], row["only_loft"] = len(set(fa) - set(fb)), len(set(fb) - set(fa))
@@ -315,9 +323,15 @@ def causes(found, limit=40):
 
 
 def report(rows, found):
+    """The report, a part of it per form."""
+    forms = [f for f in RUST if any(r["form"] == f for r in rows)]
+    return "\n".join(report_form(f, [r for r in rows if r["form"] == f], [x for x in found if x["form"] == f]) for f in forms)
+
+
+def report_form(form, rows, found):
     both = [r for r in rows if r["answer"] in (SAME, NUMBERS, DIFFERS)]
     n = {a: sum(r["answer"] == a for r in rows) for a in sorted({r["answer"] for r in rows})}
-    out = ["## The C that Rust and loft in loft write for the same programs", "",
+    out = [f"## The C that Rust and loft in loft write for the same programs: `{form}`", "",
            f"{len(rows)} programs: " + ", ".join(f"{v} {k}" for k, v in n.items()) + "."]
     if both:
         fn, fd = (sum(int(r[k]) for r in both) for k in ("functions", "differ"))
@@ -363,11 +377,18 @@ def write_tables(rows, found, out, part="0/1"):
         return
     table(os.path.join(out, "emit.tsv"), COLS, rows)
     table(os.path.join(out, "functions.tsv"), FN_COLS, found)
-    total = sum(int(r["functions"] or 0) for r in rows)
-    apart = sum(int(r[k] or 0) for r in rows for k in ("differ", "only_rust", "only_loft"))
-    table(os.path.join(out, "ready.tsv"), ["subject", "count", "of", "part"],
-          [{"subject": "functions", "count": total - apart, "of": total, "part": part},
-           {"subject": "same-c", "count": sum(r["answer"] == SAME for r in rows), "of": sum(r["answer"] != "neither writes C" for r in rows), "part": part}])
+    ready = []
+    for form in RUST:
+        mine = [r for r in rows if r["form"] == form]
+        if not mine:
+            continue
+        name = "" if form == "emit-c" else f"{form}-"
+        total = sum(int(r["functions"] or 0) for r in mine)
+        apart = sum(int(r[k] or 0) for r in mine for k in ("differ", "only_rust", "only_loft"))
+        ready += [{"subject": f"{name}functions", "count": total - apart, "of": total, "part": part},
+                  {"subject": f"{name}same-c", "count": sum(r["answer"] == SAME for r in mine),
+                   "of": sum(r["answer"] != "neither writes C" for r in mine), "part": part}]
+    table(os.path.join(out, "ready.tsv"), ["subject", "count", "of", "part"], ready)
 
 
 def write(rows, found, out, part="0/1"):
@@ -420,9 +441,9 @@ def main():
     ap.add_argument("programs", nargs="*")
     ap.add_argument("--sample", type=int, default=0, metavar="N", help="N programs spread over the corpus, the same ones each time")
     ap.add_argument("--largest", type=int, default=0, metavar="N", help="the N corpus programs with the most lines")
-    ap.add_argument("--shard", default="0/1", metavar="K/N", help="part K of N of those")
+    ap.add_argument("--shard", default="0/1", metavar="K/N", help="part K of N of all of them")
     ap.add_argument("--merge", metavar="DIR", help="report on every emit.tsv below DIR")
-    ap.add_argument("--form", choices=("emit-c", "run"), default="emit-c", help="which C (default: %(default)s)")
+    ap.add_argument("--form", choices=tuple(RUST), default="emit-c", help="which C (default: %(default)s)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--timeout", type=int, default=300, help="seconds for one step")
     ap.add_argument("--out", metavar="DIR", help="keep the table, the report and the differences here")
@@ -438,7 +459,7 @@ def main():
     programs = [os.path.realpath(p) for p in o.programs]
     if o.sample or o.largest:
         k, n = (int(x) for x in o.shard.split("/", 1))
-        programs += pick(corpus(), o.sample, o.largest)[k::n]
+        programs = (programs + pick(corpus(), o.sample, o.largest))[k::n]
     if not programs:
         ap.error("name a program, or --sample N or --largest N")
     import verdict_cache

@@ -244,6 +244,14 @@ than the lock keeps: `gpu_host` 0.1.2 needs `gpu >=0.5.0`, and a lock that keeps
 disagree.  The install names each one held back this way; ask for both by version to take
 them.
 
+**A package a run adds joins the versions the project holds.**  A `use` of a package the
+lock does not hold installs the newest release whose dependencies accept the pins that are
+there: with `gpu` 0.5.0 in the lock, `use gpu_gl` takes 0.3.7 (`gpu >=0.5.0`) and not 0.3.10
+(`gpu >=0.6.0`), which would bring a second `gpu`.  Where no release accepts them it takes the
+newest and says which dependency that moves.  `loft install gpu_gl` is a choice: it takes the
+newest and moves `gpu`.  A published library tested as its own project has no lock; what its
+declared ranges resolve to together stands in for one.
+
 **A library's range stays in the API line it was built against** (@C166).  A range a
 *published* library declares — `graphics = ">=0.9.0"` in a package from the registry —
 resolves to the newest release that is still a drop-in for its floor, never one whose

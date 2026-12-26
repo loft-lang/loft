@@ -35,6 +35,7 @@ use el_definitions;
 use el_diag;
 use per_file;
 use el_headers;
+use semver;
 
 fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
   if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
@@ -1064,7 +1065,7 @@ fn lock_pin_in_force(e: el::El, id: text) -> text {
   }
   root_range = declared_range(if e.entry != "" { e.entry } else { e.file }, id);
   here_range = declared_range(e.file, id);
-  if (root_range == "" || satisfies(pinned, root_range)) && (here_range == "" || satisfies(pinned, here_range)) { pinned } else { "" }
+  if (root_range == "" || semver::satisfies(pinned, root_range)) && (here_range == "" || semver::satisfies(pinned, here_range)) { pinned } else { "" }
 }
 
 // `Parser::probe_governing_lock` + `resolve_registry_installed`: the entry of the registry install
@@ -1077,89 +1078,6 @@ fn pinned_entry(e: el::El, id: text) -> text {
     return "";
   }
   package_entry("{home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
-}
-
-// `registry_index::compare_semver`'s parts: major, minor and patch (a patch's `-…` suffix
-// dropped), an unparseable part read as 0.
-fn semver_parts(v: text) -> vector<integer> {
-  out: vector<integer> = [];
-  i = 0;
-  for p in v.split('.') {
-    if i < 3 {
-      t = if i == 2 && p.find("-") != null { p[..p.find("-")!] } else { p };
-      out += [(t as integer?) ?? 0];
-    }
-    i += 1;
-  }
-  #decreases 3 - len(out)
-  while len(out) < 3 {
-    out += [0];
-  }
-  out
-}
-
-// `registry_index::compare_semver`: -1, 0 or 1.
-fn semver_cmp(a: text, b: text) -> integer {
-  pa = semver_parts(a);
-  pb = semver_parts(b);
-  for i in 0..3 {
-    if pa[i] < pb[i] {
-      return -1;
-    }
-    if pa[i] > pb[i] {
-      return 1;
-    }
-  }
-  0
-}
-
-// `registry_index::satisfies`: whether `version` meets `constraint` — empty or `*`, a comma list
-// (every part), `^x.y[.z]` and `~x.y[.z]` (both `[x.y.z, x.(y+1).0)`), `>=`, `>`, `<=`, `<`,
-// `=`, and a bare version (exact).
-fn satisfies(version: text, constraint: text) -> boolean {
-  c = constraint.trim();
-  if c == "" || c == "*" {
-    return true;
-  }
-  if c.find(",") != null {
-    for part in c.split(',') {
-      if !satisfies(version, part.trim()) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if starts_with(c, "^") || starts_with(c, "~") {
-    ps: vector<integer> = [];
-    for p in c[1..].split('.') {
-      n = p as integer?;
-      if n != null {
-        ps += [n!];
-      }
-    }
-    if len(ps) < 2 {
-      return false;
-    }
-    lo = "{ps[0]}.{ps[1]}.{if len(ps) > 2 { ps[2] } else { 0 }}";
-    hi = "{ps[0]}.{ps[1] + 1}.0";
-    return semver_cmp(version, lo) >= 0 && semver_cmp(version, hi) < 0;
-  }
-  if starts_with(c, ">=") {
-    return semver_cmp(version, c[2..].trim()) >= 0;
-  }
-  if starts_with(c, ">") {
-    return semver_cmp(version, c[1..].trim()) > 0;
-  }
-  if starts_with(c, "<=") {
-    return semver_cmp(version, c[2..].trim()) <= 0;
-  }
-  if starts_with(c, "<") {
-    return semver_cmp(version, c[1..].trim()) < 0;
-  }
-  if starts_with(c, "=") {
-    return version == c[1..].trim();
-  }
-  version == c
 }
 
 // The directory holding a `loft.toml` at or above `f`'s, or "".

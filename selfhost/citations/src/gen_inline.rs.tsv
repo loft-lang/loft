@@ -1,6 +1,3 @@
 uncarried	0
 port	selfhost/src/ir_gen_inline.loft
-registered	@FR-B-View	the port owes it: an item viewed where the walked vector holds it, instead of a copy
-registered	@FR-G-Own	the port owes it: an item viewed where the walked vector holds it, instead of a copy
-registered	@FR-R-CopyView	the port owes it: an item viewed where the walked vector holds it, instead of a copy
-registered	@FR-R-TextBorrow	the port owes it: an item viewed where the walked vector holds it, instead of a copy
+port	selfhost/src/el_chain_settle.loft

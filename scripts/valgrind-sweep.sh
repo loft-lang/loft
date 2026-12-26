@@ -10,6 +10,7 @@
 #   scripts/valgrind-sweep.sh tests/docs      # one tree, or any list of .loft files
 #   VG_JOBS=8 scripts/valgrind-sweep.sh       # fewer parallel memchecks (each takes ~200 MB)
 #   VG_OUT=target/vg-probe …                  # keep the logs apart from another sweep's
+#   VG_PART=0/3 …                             # part 0 of 3: every third file of the list
 #
 # What counts, and why:
 #   * an INVALID ACCESS of any kind (read, write, uninitialised use, bad free, a syscall
@@ -71,6 +72,12 @@ else
   # tests/scripts, tests/docs and every program of the language suite beside the tree (@PLN193).
   scripts/corpus_files.sh
 fi > "$OUT/list.txt"
+if [ -n "${VG_PART:-}" ]; then
+  k=${VG_PART%/*}; n=${VG_PART#*/}
+  case "$k/$n" in *[!0-9/]*|/*|*/|*/*/*) echo "VG_PART=$VG_PART: want K/N, as 0/3"; exit 2;; esac
+  [ "$k" -lt "$n" ] || { echo "VG_PART=$VG_PART: the parts of $n are 0 to $((n - 1))"; exit 2; }
+  awk -v k="$k" -v n="$n" 'NR % n == k' "$OUT/list.txt" > "$OUT/part.txt" && mv "$OUT/part.txt" "$OUT/list.txt"
+fi
 
 # One line per run: kind, unit, exit, invalid-access count, definitely-lost bytes, seconds.
 # A UNIT is a file, or `file::test_fn` for one test function of a heavy tests/scripts file.

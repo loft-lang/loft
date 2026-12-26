@@ -107,6 +107,16 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                     );
                 }
             }
+            // `@FR-R-TailSelf` — the one body hands a self-call the store of an earlier result,
+            // which the jump the parser promised would drop with the hidden argument.
+            Ok(_) if !static_bodies() && data.tail_self_admitted.contains(&d_nr) => {
+                if trace {
+                    eprintln!(
+                        "[host-store] result clause: {} declined — its tail self-call is a jump",
+                        data.def(d_nr).name()
+                    );
+                }
+            }
             Ok(shape) => {
                 if trace {
                     eprintln!(
@@ -798,6 +808,11 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
     let mut code = std::mem::replace(&mut data.definitions[hs as usize].code, Value::Null);
     store_body(&mut code, d_nr, hs, shape, ops, free_in);
     data.definitions[hs as usize].code = code;
+    // `@FR-R-TailSelf` — the calls to itself are the store body's now, and each is handed the
+    // buffer that body holds, which is what a jump keeps: the parser's promise goes with them.
+    if data.tail_self_admitted.remove(&d_nr) {
+        data.tail_self_admitted.insert(hs);
+    }
     // The entry body.
     let def = &mut data.definitions[d_nr as usize];
     let (scope, result) = match def.code.unspan() {

@@ -1,149 +1,189 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I64, @PLN91 — `@FR-R-GenInline` transcribed: a generator that one `for` makes and walks, and that
-// nothing else names, is not made: its body runs where the loop stood, and the loop's body runs
-// at the `yield`, its element bound to the yielded value.  Decided in the IR phase for both
-// backends.
 //
-// The shape, in one statement list: `G = gen(args)`, later the loop whose first statements are
-// `x = OpCoroutineNext(G)` and the exhausted test, and `OpFreeRef(G)` where the scope pass
-// released it.  `G` is named nowhere else, so nothing can step, peek or count it.
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-GenInline`: a generator that one `for` makes and walks, and that nothing else
+// names, is not made: its body runs where the loop stood, and the loop's body runs at the
+// `yield`, its element bound to the yielded value.
+//
+// The shape, in one statement list: `G = gen(args)`, later the loop whose first statements
+// are `x = OpCoroutineNext(G)` and the exhausted test, and `OpFreeRef(G)` where the scope
+// pass released it.  `G` is named nowhere else, so nothing can step, peek or count it.
 //
 // The callee is admitted when what it holds needs no release: its parameters are numbers,
-// functions and cursors, it yields a number at ONE statement, and it frees nothing but a cursor
-// parameter.  A cursor parameter whose argument is itself an admitted generator call, and which
-// the callee walks in one loop outside every other loop, is inlined the same way, so a chain
-// becomes one loop.  Any other cursor argument stays a cursor, and then the consuming body may
-// not leave the loop early: the callee's own release would be skipped.
+// functions and cursors, it yields a number at ONE statement, and it frees nothing but a
+// cursor parameter.  A cursor parameter whose argument is itself an admitted generator call,
+// and which the callee walks in one loop outside every other loop, is inlined the same way,
+// so a chain becomes one loop.  Any other cursor argument stays a cursor, and then the
+// consuming body may not leave the loop early: the callee's own release would be skipped.
 //
-// A function parameter whose argument is a function by number is called directly.  The
-// arguments are evaluated where the generator was made, in their order.
+// A function parameter whose argument is a function by number is called directly, and so is
+// one whose argument is a closure made in place that captured values alone (the CAPTURE
+// clause): it is bound where the generator was made and every call hands its record to its
+// function.  The arguments are evaluated where the generator was
+// made, in their order.
 //
-// Two clauses: the VECTOR clause (`rewrite_program_early`) takes, before the walk decision and
-// the scope pass, the sites whose generator reads a caller's vector in place; the rest
-// (`rewrite_program`) run after the scope pass, before the leaf inliner.
+// Before the scope pass (the VECTOR clause, which `@FR-R-WalkPlain` then judges as a walk the
+// program wrote) a vector parameter given as a place of the caller is read there, so the
+// generator's walk is the caller's.  Its item may then be a record or a text (the VIEW
+// clause): the consumer's element variable IS the element the walk reads, where no program
+// can tell that from the copy a `yield` places (`@FR-G-Own`, `@FR-B-View`) — asked with
+// `@FR-R-CopyView`'s reach of types and `@FR-R-TextBorrow`'s text-value read.  Copying the
+// item out reads it, and a write into a store of another owner of the frame is no write of
+// the walked vector, so a chain collected into a vector reads each element in place.  A text
+// that is no element read in place is bound at the `yield`.
 //
-// `LOFT_NO_GEN_INLINE=1` keeps every generator; `LOFT_TRACE_GEN_INLINE=1` names each site
-// inlined or declined, and why.
+// `LOFT_NO_GEN_INLINE=1` keeps every generator; `LOFT_NO_GEN_CAPTURE=1` keeps every closure a
+// function value; `LOFT_TRACE_GEN_INLINE=1` names each site inlined or declined, and why.
 
 use ir;
-use lower;
-use scope;
 use scope_fn;
+use binds;
+use own;
+use lower;
 use ir_pass_tree;
+use scope;
+use walk_view;
+use opt_text_borrow;
+use scope_call_writes;
 
 // The deepest chain of generators one site may inline.
 MAX_CHAIN = 8;
 
-// Added to a variable number while a type's deps are renamed, so a number that is both the
-// generator's and the caller's is not renamed twice.
-HELD = 32768;
+// The verdict of a site whose item is no number and cannot be read in place.
+KEPT_COPY = "the item is a record or a text the loop cannot read where the vector holds it";
+WHY_TEXT = "the loop does more with a text item than read its value";
+WHY_KEEPS = "the loop writes, keeps or hands on a record item";
+WHY_WRITES = "the turn can write a record of the item's type";
+WHY_CALLS = "the turn calls a function value while the item is held";
+WHY_FORKS = "the turn suspends or forks while the item is held";
 
-fn env_on(name: text) -> boolean {
-  (env_variable(name) ?? "0") != "0"
-}
+// What a parameter of an admitted callee becomes.
+// Bound to a fresh local where the generator was made.
+P_BOUND = 0;
+// A function by number: every call through the parameter calls it directly.
+P_DIRECT = 1;
+// A cursor whose generator is inlined into the callee's loop over it.
+P_INLINE = 2;
+// A vector the generator only reads: the caller's variable, read where it lies.
+P_IN_PLACE = 3;
+// A vector the generator reads at one place: the caller's field, read there.
+P_PLACE = 4;
+// A vector a call answers: bound to a fresh local of the caller, and read there.
+P_HELD = 5;
+// A closure made in place that captured values alone: bound where the generator was made, as
+// any function value is, so its record lives as the scope pass has every closure's live;
+// every call through the parameter calls its function by number with that record.
+P_CAPTURED = 6;
+
+// Where a statement holds the loop that steps a cursor: not at all, as the statement itself,
+// or (0 and up) as that statement of the block it is.
+HELD_NONE = -2;
+HELD_HERE = -1;
 
 fn off() -> boolean {
-  env_on("LOFT_NO_GEN_INLINE")
+  (env_variable("LOFT_NO_GEN_INLINE") ?? "0") != "0"
 }
 
 fn trace() -> boolean {
-  env_on("LOFT_TRACE_GEN_INLINE")
+  (env_variable("LOFT_TRACE_GEN_INLINE") ?? "0") != "0"
 }
 
-struct Ops {
+// `LOFT_NO_GEN_CAPTURE=1` keeps every closure a function value (the CAPTURE clause off).
+fn capture_off() -> boolean {
+  (env_variable("LOFT_NO_GEN_CAPTURE") ?? "0") != "0"
+}
+
+// The reasons the VIEW clause keeps an item's copy, and with it the generator.
+fn view_why(why: text) -> boolean {
+  why == KEPT_COPY || why == WHY_TEXT || why == WHY_KEEPS || why == WHY_WRITES || why == WHY_CALLS || why == WHY_FORKS
+}
+
+// A function parameter called directly: the function, and the variable that holds the
+// closure record it is handed (-1 for a function that captures nothing).
+struct Direct { p: integer, d: integer, clos: integer }
+
+// Who takes a generator's items: the code that runs at its `yield` (the consuming loop's
+// statements after its header) and the variable bound there, in the variables of definition
+// `d`.  A generator that is itself walked by another receiver names it in `outer` (its place
+// among the pass's receivers, -1 for the consuming loop), and its function parameters that
+// are called directly in `directs`.
+struct Recv {
+  d: integer,
+  x: integer,
+  body: vector<ir::Node>,
+  directs: vector<Direct>,
+  outer: integer
+}
+
+struct Pass {
   next: integer,
   exhausted: integer,
   free_ref: integer,
   // `OpCursorSetPos`: the position a collection cursor notes for whoever holds it.
   set_pos: integer,
-}
-
-struct Pass {
-  b: ir::Bundle,
-  ops: Ops,
+  // The function whose sites are rewritten.
+  cur: integer,
   fname: text,
   // The pass before the walk decision and the scope pass (the VECTOR clause).
   early: boolean,
-  // The definitions below it were laid out by an earlier run of the scope pass.
-  done_below: integer,
+  // The definitions before this one have their walks decided.
+  upto: integer,
+  // The parameter that is the function's hidden VECTOR result buffer, -1 for none.
+  result_buffer: integer,
+  recvs: vector<Recv>,
+  // What each function writes through its parameters, asked once a function.
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>
 }
 
-// What a parameter of an admitted callee becomes.
-enum Param {
-  // Bound to a fresh local where the generator was made.
-  Bound,
-  // A function by number: every call through the parameter calls it directly.
-  Direct { d: integer },
-  // A cursor whose generator is inlined into the callee's loop over it (a box of one).
-  Inline { plan: vector<Plan> },
-  // A vector the generator only reads: the caller's variable, read where it lies.
-  InPlace { a: integer },
+struct Param {
+  kind: integer,
+  // Why the site is kept, "" for an admitted parameter.
+  why: text,
+  // P_DIRECT, P_CAPTURED: the function called.
+  d: integer,
+  // P_IN_PLACE, P_PLACE: the caller's variable.  P_CAPTURED: the closure record.
+  a: integer,
+  // P_PLACE: the field read.
+  read: ir::Node,
+  // P_HELD: the type of the local, a box of one.
+  tp: vector<ir::TypeT>,
+  // P_INLINE: the generator's plan, a box of one.
+  inner: vector<Plan>
 }
 
 struct Plan {
+  // Why the generator call cannot run as its consumer's loop, "" for a plan.
+  why: text,
+  // The early pass leaves the site to the pass after the scope pass.
+  skip: boolean,
   f: integer,
   args: vector<ir::Node>,
   params: vector<Param>,
   // The callee leaves by a `return` before its last statement.
   returns: boolean,
-  // Why the call cannot run as its consumer's loop; "" when it can.
-  why: text,
+  // The VIEW clause: the generator's variable whose value its `yield` hands over, which the
+  // consumer's element variable then IS; -1 for a number, bound by value at the yield.
+  item: integer
 }
 
-// How the statements of a consuming body leave it: `out` for a `break` of the consuming loop,
-// `again` for its `continue`, `far` for a `return` or a jump to a loop around it.
-struct Leaves {
-  out: boolean,
-  again: boolean,
-  far: boolean,
+struct Count { n: integer }
+
+fn kind(k: integer) -> Param {
+  Param { kind: k, why: "", d: -1, a: -1, read: ir::NdNull, tp: [], inner: [] }
 }
 
-// What `param_kind` reads of the generator: its body, its statements, and whether the loop can
-// be left before the generator's end (by the consuming body or the generator itself).
-struct Shape {
-  body: ir::Node,
-  stmts: vector<ir::Node>,
-  leaves_early: boolean,
+fn kept(why: text) -> Param {
+  Param { kind: P_BOUND, why: why, d: -1, a: -1, read: ir::NdNull, tp: [], inner: [] }
 }
 
-// The caller's variable for each of the generator's (-1 for none), and the function each
-// directly called parameter stands for (-1 for none).
-struct Rename {
-  map: vector<integer>,
-  direct: vector<integer>,
-  scope: integer,
-  note: integer,
+fn refused(why: text) -> Plan {
+  Plan { why: why, skip: false, f: -1, args: [], params: [], returns: false, item: -1 }
 }
 
-// The yield's replacement, built once: the consuming body, its element, and the loops its jumps
-// now cross.
-struct Slot {
-  x: integer,
-  body: vector<ir::Node>,
-  taken: boolean,
-  once: integer,
-  wrap: integer,
-  scope: integer,
-}
-
-fn unspan(v: ir::Node) -> ir::Node {
-  match v {
-    NdSpan { inner } => unspan(inner),
-    _ => v,
-  }
-}
-
-// `v` with the node under its spans replaced by `n`: the spans stay where they were.
-fn respan(v: ir::Node, n: ir::Node) -> ir::Node {
-  match v {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: respan(inner, n) },
-    _ => n,
-  }
-}
-
-// A value that needs no release and is copied by its bytes; a nullable one has the same shape
-// (`@FR-N-Shape`).
+// A value that needs no release and is copied by its bytes; a nullable one has the same
+// shape (`@FR-N-Shape`).
 fn scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,
@@ -152,160 +192,233 @@ fn scalar(t: ir::TypeT) -> boolean {
     TySingle => true,
     TyCharacter => true,
     TyEnum { is_ref } => !is_ref,
-    _ => false,
+    _ => false
   }
 }
 
-fn var_nr(v: ir::Node) -> integer {
-  match unspan(v) {
+fn vr(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
     NdVar { n } => n,
-    _ => -1,
+    _ => -1
   }
 }
 
-fn tp(f: ir::Function, v: integer) -> ir::TypeT {
-  f.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 }
+fn arguments(f: ir::Function) -> vector<integer> {
+  [for v in f.variables if v.argument { v#index }]
 }
 
-fn params_of(f: ir::Function) -> vector<integer> {
-  [for x in f.variables if x.argument { x#index }]
-}
-
-fn has(xs: vector<integer>, x: integer) -> boolean {
-  for e in xs {
-    if e == x {
-      return true;
-    }
-  }
-  false
-}
-
-// Does node `v` itself carry variable `x`, in any of the spellings that carry a variable?
-fn names_var(v: ir::Node, x: integer) -> boolean {
-  match v {
-    NdVar { n } => n == x,
-    NdSet { var } => var == x,
-    NdTupleGet { var } => var == x,
-    NdTuplePut { var } => var == x,
-    NdFnRefDnr { n } => n == x,
-    NdCallRef { var } => var == x,
-    NdIter { var } => var == x,
-    NdFnRef { var } => var == x,
-    _ => false,
+// The variable node `n` itself names, in any of the spellings that carry one; -1 for none.
+fn named_here(n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdSet { var } => var,
+    NdTupleGet { var } => var,
+    NdTuplePut { var } => var,
+    NdFnRefDnr { n: v } => v,
+    NdCallRef { var } => var,
+    NdIter { var } => var,
+    NdFnRef { var } => var,
+    _ => -1
   }
 }
 
-// How many nodes of `code` name variable `x`.
+// How many nodes of `code` name variable `x`.  A span is seen through, never counted.
 fn mentions(code: ir::Node, x: integer) -> integer {
-  u = unspan(code);
-  n = if names_var(u, x) { 1 } else { 0 };
+  u = scope_fn::unspan(code);
+  k = if named_here(u) == x { 1 } else { 0 };
   for c in scope_fn::children(u) {
-    n += mentions(c, x);
+    k += mentions(c, x);
   }
-  n
+  k
 }
 
-// How many nodes of `code` set variable `x`.
-fn sets_of(code: ir::Node, x: integer) -> integer {
-  u = unspan(code);
-  n = match u { NdSet { var } if var == x => 1, _ => 0 };
-  for c in scope_fn::children(u) {
-    n += sets_of(c, x);
+fn mentions_in(list: vector<ir::Node>, x: integer) -> integer {
+  k = 0;
+  for s in list {
+    k += mentions(s, x);
   }
-  n
+  k
+}
+
+// How many nodes of `code` bind variable `x`.
+fn sets_of(code: ir::Node, x: integer) -> integer {
+  u = scope_fn::unspan(code);
+  k = match u {
+    NdSet { var } => if var == x { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(u) {
+    k += sets_of(c, x);
+  }
+  k
 }
 
 // How many nodes of `code` call through variable `x`.
-fn calls_of(code: ir::Node, x: integer) -> integer {
-  u = unspan(code);
-  n = match u { NdCallRef { var } if var == x => 1, _ => 0 };
+fn call_refs_of(code: ir::Node, x: integer) -> integer {
+  u = scope_fn::unspan(code);
+  k = match u {
+    NdCallRef { var } => if var == x { 1 } else { 0 },
+    _ => 0
+  };
   for c in scope_fn::children(u) {
-    n += calls_of(c, x);
+    k += call_refs_of(c, x);
   }
-  n
+  k
 }
 
 // Is the node `v` itself (a span around it does not count) the release of variable `x`?
-fn is_free_of(ops: Ops, v: ir::Node, x: integer) -> boolean {
+fn is_free_of(p: Pass, v: ir::Node, x: integer) -> boolean {
   match v {
-    NdCall { def_nr, args } => def_nr == ops.free_ref && len(args) == 1 && var_nr(args[0]!) == x,
-    _ => false,
+    NdCall { def_nr, args } => def_nr == p.free_ref && len(args) == 1 && vr(args[0]!) == x,
+    _ => false
   }
 }
 
-fn frees_of(ops: Ops, code: ir::Node, x: integer) -> integer {
-  u = unspan(code);
-  n = if is_free_of(ops, u, x) { 1 } else { 0 };
+fn frees_of(p: Pass, code: ir::Node, x: integer) -> integer {
+  u = scope_fn::unspan(code);
+  k = if is_free_of(p, u, x) { 1 } else { 0 };
   for c in scope_fn::children(u) {
-    n += frees_of(ops, c, x);
+    k += frees_of(p, c, x);
   }
-  n
+  k
 }
 
-fn calls_op(code: ir::Node, op: integer) -> boolean {
-  u = unspan(code);
-  if match u { NdCall { def_nr } if def_nr == op => true, _ => false } {
+fn calls(code: ir::Node, op: integer) -> boolean {
+  u = scope_fn::unspan(code);
+  if ir_pass_tree::call_def(u) == op {
     return true;
   }
   for c in scope_fn::children(u) {
-    if calls_op(c, op) {
+    if calls(c, op) {
       return true;
     }
   }
   false
 }
 
-fn tail(ops: vector<ir::Node>, from: integer) -> vector<ir::Node> {
-  [for k in from..len(ops) { ops[k]! }]
-}
-
-// The element variable of the loop `lp` and where its body starts, when its first statements
-// step cursor `g` and leave at its end; empty otherwise.
-fn header(ops: Ops, lp: ir::Block, g: integer) -> vector<integer> {
-  at: vector<integer> = [for o in lp.operators if !(o is NdLine) { o#index }];
-  if len(at) < 2 {
-    return [];
-  }
-  elem = -1;
-  if unspan(lp.operators[at[0]!]!) is NdSet { var, inner } {
-    if unspan(inner) is NdCall { def_nr, args } {
-      if def_nr == ops.next && len(args) == 2 && var_nr(args[0]!) == g {
-        elem = var;
-      }
+// The statements of `list` from position `from` on.
+fn tail_from(list: vector<ir::Node>, from: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in list {
+    if s#index >= from {
+      out += [s];
     }
   }
-  if elem < 0 {
-    return [];
-  }
-  if unspan(lp.operators[at[1]!]!) is not NdIf { cond, t, f } {
-    return [];
-  }
-  test_op = match unspan(cond) { NdCall { def_nr } => def_nr, _ => -1 };
-  test_args = match unspan(cond) { NdCall { args } => args, _ => [] };
-  if test_op != ops.exhausted || len(test_args) != 1 || var_nr(test_args[0]!) != g {
-    return [];
-  }
-  if !(unspan(f) is NdNull) {
-    return [];
-  }
-  if unspan(t) is not NdBlock { block } {
-    return [];
-  }
-  leave: vector<ir::Node> = [for o in block[0]!.operators if !(o is NdLine) { o }];
-  if len(leave) != 1 {
-    return [];
-  }
-  if unspan(leave[0]!) is not NdBreak { n } {
-    return [];
-  }
-  if n != 0 {
-    return [];
-  }
-  [elem, at[1]! + 1]
+  out
 }
 
+// The first `k` statements of `list`.
+fn head_of(list: vector<ir::Node>, k: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in list {
+    if s#index < k {
+      out += [s];
+    }
+  }
+  out
+}
+
+// `inner` under the spans `orig` wears.
+fn respan(orig: ir::Node, inner: ir::Node) -> ir::Node {
+  match orig {
+    NdSpan { pos, inner: below } => ir::NdSpan { pos: pos, inner: respan(below, inner) },
+    _ => inner
+  }
+}
+
+// The element variable of a loop and where its body starts; `elem` is -1 for a loop whose
+// first statements do not step the cursor asked about.
+struct Head { elem: integer, from: integer }
+
+// The element variable of the loop `lp` and where its body starts, when its first statements
+// step cursor `g` and leave at its end.
+fn header(p: Pass, lp: ir::Block, g: integer) -> Head {
+  at: vector<integer> = [];
+  for o in lp.operators {
+    if !(o is NdLine) {
+      at += [o#index];
+    }
+  }
+  if len(at) < 2 {
+    return Head { elem: -1, from: 0 };
+  }
+  elem = -1;
+  match scope_fn::unspan(lp.operators[at[0]!]!) {
+    NdSet { var, inner } => {
+      step = ir_pass_tree::args_of(inner);
+      if ir_pass_tree::call_def(inner) == p.next && len(step) == 2 && vr(step[0]!) == g {
+        elem = var;
+      }
+    },
+    _ => {}
+  }
+  if elem < 0 {
+    return Head { elem: -1, from: 0 };
+  }
+  leaves = false;
+  match scope_fn::unspan(lp.operators[at[1]!]!) {
+    NdIf { cond, t, f } => {
+      test = ir_pass_tree::args_of(cond);
+      if ir_pass_tree::call_def(cond) == p.exhausted && len(test) == 1 && vr(test[0]!) == g && scope_fn::unspan(f) is NdNull {
+        leaves = only_breaks(t);
+      }
+    },
+    _ => {}
+  }
+  if !leaves {
+    return Head { elem: -1, from: 0 };
+  }
+  Head { elem: elem, from: at[1]! + 1 }
+}
+
+// Is `then` a block of the one statement `break` of its own loop?
+fn only_breaks(then: ir::Node) -> boolean {
+  match scope_fn::unspan(then) {
+    NdBlock { block } => {
+      k = 0;
+      ok = false;
+      for o in block[0]!.operators {
+        if o is NdLine {
+          continue;
+        }
+        k += 1;
+        ok = match scope_fn::unspan(o) {
+          NdBreak { n } => n == 0,
+          _ => false
+        };
+      }
+      k == 1 && ok
+    },
+    _ => false
+  }
+}
+
+// Where statement `v` holds the loop that steps cursor `g`.
+fn site_loop(p: Pass, v: ir::Node, g: integer) -> integer {
+  match scope_fn::unspan(v) {
+    NdLoop { block } => if header(p, block[0]!, g).elem >= 0 { HELD_HERE } else { HELD_NONE },
+    NdBlock { block } => {
+      for o in block[0]!.operators {
+        hit = match scope_fn::unspan(o) {
+          NdLoop { block: lp } => header(p, lp[0]!, g).elem >= 0,
+          _ => false
+        };
+        if hit {
+          return o#index;
+        }
+      }
+      HELD_NONE
+    },
+    _ => HELD_NONE
+  }
+}
+
+// How the statements of a consuming body leave it: `out` for a `break` of the consuming loop,
+// `again` for its `continue`, `far` for a `return` or a jump to a loop around it.
+struct Leaves { out: boolean, again: boolean, far: boolean }
+
 fn leaves_walk(v: ir::Node, depth: integer, l: Leaves) {
-  u = unspan(v);
+  u = scope_fn::unspan(v);
   match u {
     NdBreak { n } => {
       if n == depth {
@@ -313,6 +426,7 @@ fn leaves_walk(v: ir::Node, depth: integer, l: Leaves) {
       } else if n > depth {
         l.far = true;
       }
+      return;
     },
     NdContinue { n } => {
       if n == depth {
@@ -320,20 +434,22 @@ fn leaves_walk(v: ir::Node, depth: integer, l: Leaves) {
       } else if n > depth {
         l.far = true;
       }
+      return;
     },
     NdReturn => {
       l.far = true;
+      return;
     },
     NdLoop { block } => {
       for c in block[0]!.operators {
         leaves_walk(c, depth + 1, l);
       }
+      return;
     },
-    _ => {
-      for c in scope_fn::children(u) {
-        leaves_walk(c, depth, l);
-      }
-    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    leaves_walk(c, depth, l);
   }
 }
 
@@ -345,400 +461,1302 @@ fn leaves(body: vector<ir::Node>) -> Leaves {
   l
 }
 
-// The caller's vectors the plan reads in place, through every generator of its chain.
-fn in_place(pl: Plan, out: &vector<integer>) {
-  for p in pl.params {
-    match p {
-      InPlace { a } => {
-        out += [a];
-      },
-      Inline { plan } => in_place(plan[0]!, out),
-      _ => {},
-    }
+// The type of a local bound to the vector the call `f(args)` answers, as in `t = f(..)`: a
+// view of the buffer of the caller the answer is delivered into (a return's dependencies are
+// the callee's attributes, and the buffer's argument is that variable).  Fallback none: an
+// answer that may be null, one that views a parameter the program wrote, or one no buffer of
+// the caller holds keeps its cursor.
+fn held_vector(b: ir::Bundle, f: integer, args: vector<ir::Node>) -> vector<ir::TypeT> {
+  def = b.data.definitions[f]!;
+  ret = def.returned[0] ?? ir::TyVoid;
+  if def.def_type != 1 {
+    return [];
   }
-}
-
-// Is the generator's stored code a block?
-fn body_is_block(d: ir::Definition) -> boolean {
-  unspan(d.code[0] ?? ir::NdNull) is NdBlock
-}
-
-// The callee's statements, its last `return e` read as `e` and a closing `return null` dropped:
-// what is left of a `return` is an early one.
-fn callee_statements(d: ir::Definition) -> vector<ir::Node> {
-  ops = match unspan(d.code[0] ?? ir::NdNull) {
-    NdBlock { block } => block[0]!.operators,
-    _ => [],
-  };
-  stmts: vector<ir::Node> = [for o in ops if !(o is NdLine) { o }];
-  if len(stmts) > 0 {
-    last = len(stmts) - 1;
-    if unspan(stmts[last]!) is NdReturn { inner } {
-      if unspan(inner) is NdNull {
-        stmts.remove(last);
-      } else {
-        stmts[last] = inner;
-      }
-    }
-  }
-  if len(stmts) > 0 {
-    last = len(stmts) - 1;
-    if unspan(stmts[last]!) is NdBlock { block } {
-      bops = block[0]!.operators;
-      #ends "each round removes one statement"
-      while len(bops) > 0 && bops[len(bops) - 1]! is NdLine {
-        bops.remove(len(bops) - 1);
-      }
-      if len(bops) > 0 {
-        if unspan(bops[len(bops) - 1]!) is NdReturn { inner } {
-          if unspan(inner) is NdNull {
-            bops.remove(len(bops) - 1);
-          }
+  match ret {
+    TyVector { inner, dep } => {
+      buffers: vector<integer> = [];
+      for at in dep {
+        a = def.attributes[at];
+        if a == null || !a!.hidden || at >= len(args) {
+          return [];
         }
+        v = vr(args[at]!);
+        if v < 0 {
+          return [];
+        }
+        buffers += [v];
       }
-      stmts[last] = respan(stmts[last]!, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, bops)] });
+      if len(buffers) == 0 {
+        return [];
+      }
+      [ir::TyVector { inner: inner, dep: buffers }]
+    },
+    _ => []
+  }
+}
+
+// The variable a chain of field reads starts at (`d.a.items`), when `v` is one; -1 otherwise.
+// Fallback none: an element read evaluates an index and a call answers a value somebody must
+// hold, so neither is a place that reading later leaves the same.
+fn field_root(b: ir::Bundle, v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => {
+      if ir_pass_tree::def_name(b, def_nr) != "OpGetField" || len(args) != 3 {
+        return -1;
+      }
+      if !(scope_fn::unspan(args[1]!) is NdInt) || !(scope_fn::unspan(args[2]!) is NdInt) {
+        return -1;
+      }
+      root = vr(args[0]!);
+      if root >= 0 { root } else { field_root(b, args[0]!) }
+    },
+    _ => -1
+  }
+}
+
+// The closures' functions the plan calls by number, in any generator of its chain.
+fn captured(pl: Plan, out: vector<integer>) {
+  for k in pl.params {
+    if k.kind == P_CAPTURED {
+      out += [k.d];
+    } else if k.kind == P_INLINE {
+      captured(k.inner[0]!, out);
     }
   }
-  stmts
 }
 
-// The `yield` statements among the statement positions of `v`: a block's statements, a loop's,
-// both arms of an `if`.
-fn placed_yields(v: ir::Node) -> integer {
-  match unspan(v) {
-    NdBlock { block } => {
-      n = 0;
-      for o in block[0]!.operators {
-        n += placed_yields(o);
-      }
-      n
-    },
-    NdLoop { block } => {
-      n = 0;
-      for o in block[0]!.operators {
-        n += placed_yields(o);
-      }
-      n
-    },
-    NdIf { t, f } => placed_yields(t) + placed_yields(f),
-    NdYield => 1,
-    _ => 0,
-  }
-}
-
-// Is a loop that steps cursor `p` among `stmts`, outside every loop and `if`?
-fn top_walk(ops: Ops, stmts: vector<ir::Node>, p: integer) -> boolean {
-  for s in stmts {
-    match unspan(s) {
-      NdLoop { block } => if len(header(ops, block[0]!, p)) > 0 {
-        return true;
-      },
-      NdBlock { block } => if top_walk(ops, block[0]!.operators, p) {
-        return true;
-      },
-      _ => {},
+// Does the plan read a vector in place, in any generator of its chain?
+fn in_place(pl: Plan) -> boolean {
+  for k in pl.params {
+    if k.kind == P_IN_PLACE || k.kind == P_PLACE || k.kind == P_HELD {
+      return true;
+    }
+    if k.kind == P_INLINE && in_place(k.inner[0]!) {
+      return true;
     }
   }
   false
 }
 
-fn refused(why: text) -> Plan {
-  Plan { f: -1, args: [], params: [], returns: false, why: why }
+// An item the VIEW clause can hand over in place: a plain record or a text, never a nullable
+// one (`@FR-N-Shape` asks that on its own).
+fn viewable(t: ir::TypeT) -> boolean {
+  t is TyReference || t is TyText
 }
 
-// The refusals of the generator's body, the last found in pre-order kept (as the walk that
-// assigns them); `early` and `yields` collected on the way.
-struct BodyScan {
-  yields: integer,
-  early: boolean,
-  refused: text,
+// The variable whose EXISTING value `yield e` hands over: `yield v`, or the copy of `v` that
+// `@FR-G-Own` places — `{ t = null; { OpDatabase(t, τ); OpCopyRecord(v, t, τ) }; t }`.
+// -1 for a value the generator computes.
+fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
+  match scope_fn::unspan(yielded) {
+    NdVar { n } => n,
+    NdBlock { block } => {
+      if block[0]!.name != "yield_copy" || len(block[0]!.operators) != 3 {
+        return -1;
+      }
+      made = -1;
+      match scope_fn::unspan(block[0]!.operators[0]!) {
+        NdSet { var, inner } => {
+          if scope_fn::unspan(inner) is NdNull {
+            made = var;
+          }
+        },
+        _ => {}
+      }
+      if made < 0 || vr(block[0]!.operators[2]!) != made {
+        return -1;
+      }
+      match scope_fn::unspan(block[0]!.operators[1]!) {
+        NdBlock { block: fill } => {
+          if len(fill[0]!.operators) != 2 {
+            return -1;
+          }
+          copied = fill[0]!.operators[1]!;
+          a = ir_pass_tree::args_of(copied);
+          op = ir_pass_tree::call_def(copied);
+          if op >= 0 && ir_pass_tree::def_name(b, op) == "OpCopyRecord" && len(a) == 3 && vr(a[1]!) == made {
+            return vr(a[0]!);
+          }
+          -1
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
 }
 
-fn scan_body(ps: Pass, callee: ir::Function, params: vector<integer>, v: ir::Node, s: BodyScan) {
-  u = unspan(v);
+// Does loft function `f` only READ the heap value it is handed at position `i`?  It, and what
+// it calls, write nothing through that parameter, and it is no `&` link.  A function without
+// a loft body is taken to write: every fallback here keeps the copy.
+fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
+  def = b.data.definitions[f]!;
+  if def.name.starts_with("Op") || !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+    return false;
+  }
+  params = arguments(def.variables);
+  if i >= len(params) {
+    return false;
+  }
+  pv = params[i]!;
+  if scope_fn::base(scope_fn::tp(def.variables, pv)) is TyRefVar {
+    return false;
+  }
+  // A parameter past the mask's width is taken to be written.
+  pv < 60 && ((scope_call_writes::callee_written_mask(b, f, p.cw_done, p.cw_mask, []) >> pv) & 1) == 0
+}
+
+// The variable whose value expression `e` is: itself, or a block of that one expression (a
+// comprehension's body, `{ x }`); -1 for any other expression.
+fn value_var(e: ir::Node) -> integer {
+  match scope_fn::unspan(e) {
+    NdVar { n } => n,
+    NdBlock { block } => {
+      k = 0;
+      one = ir::NdNull;
+      for o in block[0]!.operators {
+        if !(o is NdLine) {
+          k += 1;
+          one = o;
+        }
+      }
+      if k == 1 { value_var(one) } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+// The first bind under `n` of a local that is one more name of the item: bound once in
+// `code`, to the value of a name.
+fn next_name(code: ir::Node, n: ir::Node, names: vector<integer>) -> integer {
+  u = scope_fn::unspan(n);
   match u {
-    NdYield => {
-      s.yields += 1;
+    NdSet { var, inner } => {
+      w = value_var(inner);
+      if !names.contains(var) && w >= 0 && names.contains(w) && sets_of(code, var) == 1 {
+        return var;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    y = next_name(code, c, names);
+    if y >= 0 {
+      return y;
+    }
+  }
+  -1
+}
+
+// The receiver's NAMES for its item `x`: `x`, and each local the code binds once, to the
+// value of a name (`_comp = { x }`).  Such a local is a second name of the same record, so
+// what is asked of `x` is asked of it.  A local bound twice is no name: its bind keeps the
+// item, and `reads_only` says so.
+fn item_names(code: ir::Node, x: integer) -> vector<integer> {
+  names: vector<integer> = [x];
+  y = next_name(code, code, names);
+  #ends "each round adds a variable the code binds once, and the code binds finitely many"
+  while y >= 0 {
+    names += [y];
+    y = next_name(code, code, names);
+  }
+  names
+}
+
+// A text a function answers as its own value: nothing of it is the record it read.
+fn own_text(t: ir::TypeT) -> boolean {
+  scope_fn::base(t) is TyText && len(scope_fn::depend(t)) == 0
+}
+
+// Is `y` one of the names after the first?
+fn second_name(names: vector<integer>, y: integer) -> boolean {
+  for n in names {
+    if n#index > 0 && n == y {
+      return true;
+    }
+  }
+  false
+}
+
+// Is every mention of record variable `x` under `node` a READ: the first operand of a field
+// getter, through field projections, the source of a copy (`OpCopyRecord`'s first operand),
+// the bind of another of the item's `names`, or an argument a loft function only reads and
+// cannot answer (its result is a number, a text or nothing: a text is at most the value of a
+// text field, which a getter reads too)?  A bind of anything else, a store, a return, a
+// capture and a hand-off to anything else are not: each could keep the record past the turn
+// or write it, and the fallback for every shape not named here is that it does.
+fn reads_only(b: ir::Bundle, p: Pass, node: ir::Node, x: integer, under: boolean, names: vector<integer>) -> boolean {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      w = value_var(inner);
+      if second_name(names, var) && w >= 0 && names.contains(w) {
+        return true;
+      }
+      if var == x {
+        return false;
+      }
+    },
+    NdVar { n } => {
+      if n == x {
+        return under;
+      }
+    },
+    NdTupleGet { var } => {
+      if var == x {
+        return false;
+      }
+    },
+    NdTuplePut { var } => {
+      if var == x {
+        return false;
+      }
+    },
+    NdFnRefDnr { n } => {
+      if n == x {
+        return false;
+      }
+    },
+    NdCallRef { var } => {
+      if var == x {
+        return false;
+      }
+    },
+    NdIter { var } => {
+      if var == x {
+        return false;
+      }
+    },
+    NdFnRef { var } => {
+      if var == x {
+        return false;
+      }
+    },
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      nm = def.name;
+      ret = def.returned[0] ?? ir::TyVoid;
+      getter = nm == "OpGetText" || (walk_view::is_scalar_accessor(nm) && nm.starts_with("OpGet"));
+      projection = nm == "OpGetField";
+      reader = !nm.starts_with("Op") && (scalar(ret) || scope_fn::base(ret) is TyVoid || scope_fn::base(ret) is TyText);
+      copier = nm == "OpCopyRecord";
+      for a in args {
+        i = a#index;
+        if reader && vr(a) == x {
+          if !reads_argument(b, p, def_nr, i) {
+            return false;
+          }
+          continue;
+        }
+        if copier && i == 0 && vr(a) == x {
+          continue;
+        }
+        if !reads_only(b, p, a, x, i == 0 && (getter || (projection && under)), names) {
+          return false;
+        }
+      }
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !reads_only(b, p, c, x, false, names) {
+      return false;
+    }
+  }
+  true
+}
+
+fn direct_at(directs: vector<Direct>, pv: integer) -> integer {
+  for dr in directs {
+    if dr.p == pv {
+      return dr#index;
+    }
+  }
+  -1
+}
+
+// The call through a function parameter, made to function `dr.d` by number.  A call through a
+// function value hands over the text buffers the widest function of its signature could
+// want, and the call trims them to what its target declares; a call by number hands over
+// what the function declares: its visible parameters and its buffers, and `clos` where it
+// takes the record of what it captured.
+fn direct_call(b: ir::Bundle, dr: Direct, args: vector<ir::Node>, clos: ir::Node) -> ir::Node {
+  def = b.data.definitions[dr.d]!;
+  out: vector<ir::Node> = [];
+  given = 0;
+  for a in def.attributes {
+    if own::attr_label(a) == "__closure" {
+      if dr.clos >= 0 {
+        out += [clos];
+      }
+      continue;
+    }
+    if (!a.hidden || is_text_buffer(a)) && given < len(args) {
+      out += [args[given]!];
+      given += 1;
+    }
+  }
+  ir::NdCall { def_nr: dr.d, args: out }
+}
+
+// The receiver's code as it runs once every generator of the chain is inlined: a function
+// parameter called directly is that call, and a receiving generator's own `yield` is the
+// value it computes — nothing at all when it hands on the item it was given.  The record a
+// captured function is handed stands as the parameter that held the function.
+fn received_in(b: ir::Bundle, r: Recv, v: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: received_in(b, r, inner) },
+    NdYield { inner } => {
+      if r.outer >= 0 {
+        if yielded_var(b, inner) == r.x {
+          return ir::NdNull;
+        }
+        return received_in(b, r, inner);
+      }
+    },
+    NdCallRef { var, args } => {
+      di = direct_at(r.directs, var);
+      if di >= 0 {
+        return direct_call(b, r.directs[di]!, [for a in args { received_in(b, r, a) }], ir::NdVar { n: var });
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  ir_pass_tree::with_children(v, [for c in kids { received_in(b, r, c) }])
+}
+
+fn received(b: ir::Bundle, r: Recv) -> ir::Node {
+  ir::NdInsert { items: [for s in r.body { received_in(b, r, s) }] }
+}
+
+// The consumer's places that hold a store the walked vector is not in: its owner locals
+// (`@FR-R-CopyView`'s walk clause: two owners an activation holds never share a store), and
+// its hidden result buffer (`@FR-O-Buffer`, `@FR-R-AppendTwin`: a caller never hands a buffer
+// one of its other arguments reaches).  `barred` holds the walk's sources with everything
+// they depend on, and the item's names; `on` is false where the question is not asked.
+struct Apart {
+  on: boolean,
+  d: integer,
+  barred: vector<integer>,
+  result_buffer: integer
+}
+
+fn apart_of(b: ir::Bundle, d: integer, sources: vector<integer>, names: vector<integer>, result_buffer: integer) -> Apart {
+  barred: vector<integer> = [for n in names { n }];
+  stack: vector<integer> = [for s in sources { s }];
+  i = 0;
+  #ends "a variable is barred once, and only a newly barred one adds what it depends on"
+  while i < len(stack) {
+    x = stack[i]!;
+    i += 1;
+    if !barred.contains(x) {
+      barred += [x];
+      for dep in scope_fn::deps(b.data.definitions[d]!.variables, x) {
+        stack += [dep];
+      }
+    }
+  }
+  Apart { on: true, d: d, barred: barred, result_buffer: result_buffer }
+}
+
+// The local an operand names a record through: itself, or the root of a field read, a child
+// read or a linked tagged child's payload read (`@C182`) rooted at it; -1 for anything else.
+fn operand_root(b: ir::Bundle, a: ir::Node) -> integer {
+  match scope_fn::unspan(a) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => {
+      nm = ir_pass_tree::def_name(b, def_nr);
+      if (nm == "OpGetField" || nm == "OpRefFromChildRec") && len(args) > 0 { operand_root(b, args[0]!) } else { -1 }
+    },
+    NdIf { cond, t, f } => if binds::tag_read_payload(b, cond, t, f) { operand_root(b, t) } else { -1 },
+    _ => -1
+  }
+}
+
+// Is operand `a` a place in a store the walked vector is not in: a local, or a field read
+// rooted at one, whose every chain of dependencies ends at an owner local of this frame or
+// at its result buffer, none at a source, the item or any other parameter?  The fallback is
+// no: an operand that names no local, and a local one of whose roots this cannot place, is
+// judged by its type.
+fn holds(b: ir::Bundle, ap: Apart, a: ir::Node) -> boolean {
+  v = operand_root(b, a);
+  if v < 0 {
+    return false;
+  }
+  seen: vector<integer> = [];
+  stack: vector<integer> = [v];
+  i = 0;
+  #ends "a variable is seen once, and only a newly seen one adds what it depends on"
+  while i < len(stack) {
+    x = stack[i]!;
+    i += 1;
+    if ap.barred.contains(x) || (scope_fn::is_argument(b.data.definitions[ap.d]!.variables, x) && ap.result_buffer != x) {
+      return false;
+    }
+    if !seen.contains(x) {
+      seen += [x];
+      for dep in scope_fn::deps(b.data.definitions[ap.d]!.variables, x) {
+        stack += [dep];
+      }
+    }
+  }
+  true
+}
+
+// An operation that reads the heap value it is handed and writes none: a getter, a length, a
+// size, a test.  Every other operation is taken to write what its operands can reach.
+fn reads_store(nm: text) -> boolean {
+  nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
+}
+
+// Can operand `a` name a record of type `rd`?  A computed heap operand's precise type is not
+// known here, so a call answering one counts; a choice reaches what either arm reaches.
+fn operand_reaches(b: ir::Bundle, f: ir::Function, a: ir::Node, rd: integer) -> boolean {
+  match scope_fn::unspan(a) {
+    NdVar { n } => walk_view::reaches(b, scope_fn::tp(f, n), rd, []),
+    NdCall { def_nr } => walk_view::returns_heap(b, def_nr),
+    NdIf { t, f: other } => operand_reaches(b, f, t, rd) || operand_reaches(b, f, other, rd),
+    _ => false
+  }
+}
+
+// Why node `n`, or one under it, can change, move or free a record of type `rd`; "" for none.
+fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap: Apart) -> text {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr]!;
+      nm = def.name;
+      if !reads_store(nm) {
+        operation = !binds::is_loft_defined(def) || nm.starts_with("Op");
+        for a in args {
+          i = a#index;
+          if (nm == "OpCopyRecord" && i == 0) || (operation && ap.on && holds(b, ap, a)) {
+            continue;
+          }
+          reaches = match scope_fn::unspan(a) {
+            NdBlock { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
+            NdLoop { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
+            NdInsert => true,
+            NdSet => true,
+            _ => operand_reaches(b, b.data.definitions[d]!.variables, a, rd)
+          };
+          if reaches && !reads_argument(b, p, def_nr, i) {
+            return WHY_WRITES;
+          }
+        }
+      }
+    },
+    NdCallRef => return WHY_CALLS,
+    NdYield => return WHY_FORKS,
+    NdParallel => return WHY_FORKS,
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    why = disturbed_in(b, p, d, c, rd, ap);
+    if why != "" {
+      return why;
+    }
+  }
+  ""
+}
+
+// Why something a turn runs can change, move or free a record of type `rd` — the receiver's
+// code and that of every receiver around it — or "".  Asked of TYPES, as `@FR-R-CopyView`
+// asks it: an operation reaches only the records its operands' types can hold, and an operand
+// whose type is not known here (a block's result aside) is taken to reach.  Two operands are
+// not judged by their type: the source of a copy, which is read, and — in the consumer's own
+// frame, where `sources` are the vectors the chain walks when `known` — a place an operation
+// writes in a store of another owner.
+fn undisturbed(b: ir::Bundle, p: Pass, rd: integer, ri: integer, sources: vector<integer>, known: boolean) -> text {
+  at = ri;
+  #ends "each round moves to the receiver around this one, and the chain of receivers ends"
+  while at >= 0 {
+    code = received(b, p.recvs[at]!);
+    ap = Apart { on: false, d: p.recvs[at]!.d, barred: [], result_buffer: -1 };
+    if p.recvs[at]!.outer < 0 && known {
+      ap = apart_of(b, p.recvs[at]!.d, sources, item_names(code, p.recvs[at]!.x), p.result_buffer);
+    }
+    why = disturbed_in(b, p, p.recvs[at]!.d, code, rd, ap);
+    if why != "" {
+      return why;
+    }
+    at = p.recvs[at]!.outer;
+  }
+  ""
+}
+
+// Every bind of a variable's value through a block (`_comp = { x }`) under `n`, written as
+// the plain bind it is (`_comp = x`), for a reader that knows only that spelling.
+fn plain_binds(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: plain_binds(inner) },
+    NdSet { var, inner } => {
+      w = value_var(inner);
+      if w >= 0 {
+        return ir::NdSet { var: var, inner: ir::NdVar { n: w } };
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { plain_binds(c) }])
+}
+
+// The VIEW clause's question of one receiver: may its element variable BE the item where the
+// walked vector holds it?  "" for yes.  A text is the value the walk read at its step, as in
+// a `for` the program wrote, so its variable need only be read as a text value
+// (`@FR-R-TextBorrow`'s question).  A record there is a view, where the generator's `yield`
+// placed a copy (`@FR-G-Own`): no program can tell the two apart when the receiver only reads
+// it and nothing the turn runs can disturb a record of its type.
+fn views_item(b: ir::Bundle, p: Pass, item: ir::TypeT, ri: integer, sources: vector<integer>, known: boolean) -> text {
+  code = received(b, p.recvs[ri]!);
+  names = item_names(code, p.recvs[ri]!.x);
+  match item {
+    TyText => {
+      // A second name's bind (`_comp = { x }`) reads the item as `_comp = x` does.
+      plain = plain_binds(code);
+      for n in names {
+        if opt_text_borrow::text_escapes(b, plain, n) {
+          return WHY_TEXT;
+        }
+      }
+      ""
+    },
+    TyReference { n: rd } => {
+      for n in names {
+        if !reads_only(b, p, code, n, false, names) {
+          return WHY_KEEPS;
+        }
+      }
+      undisturbed(b, p, rd, ri, sources, known)
+    },
+    _ => KEPT_COPY
+  }
+}
+
+// Is generator variable `v` a view of a vector the caller gave in place: every chain of what
+// it depends on ends at such a parameter, none at a store the generator owns?
+fn views_given_vector(callee: ir::Function, params: vector<integer>, kinds: vector<Param>, v: integer) -> boolean {
+  seen: vector<integer> = [];
+  stack: vector<integer> = [v];
+  given = false;
+  i = 0;
+  #ends "a variable is seen once, and only a newly seen one adds what it depends on"
+  while i < len(stack) {
+    x = stack[i]!;
+    i += 1;
+    if seen.contains(x) {
+      continue;
+    }
+    seen += [x];
+    at = -1;
+    for pv in params {
+      if pv == x {
+        at = pv#index;
+      }
+    }
+    if at >= 0 {
+      k = kinds[at]!.kind;
+      if k != P_IN_PLACE && k != P_PLACE && k != P_HELD {
+        return false;
+      }
+      given = true;
+      continue;
+    }
+    deps = scope_fn::deps(callee, x);
+    if len(deps) == 0 {
+      return false;
+    }
+    for dep in deps {
+      stack += [dep];
+    }
+  }
+  given
+}
+
+// The loop that steps a cursor among a generator's statements: its element variable (-1 for
+// no such loop) and its statements after the header.
+struct Walked { x: integer, body: vector<ir::Node> }
+
+// The loop that steps cursor `g` among `stmts`, outside every loop and `if`.
+fn walk_of(p: Pass, stmts: vector<ir::Node>, g: integer) -> Walked {
+  for s in stmts {
+    match scope_fn::unspan(s) {
+      NdLoop { block } => {
+        h = header(p, block[0]!, g);
+        if h.elem >= 0 {
+          return Walked { x: h.elem, body: tail_from(block[0]!.operators, h.from) };
+        }
+      },
+      NdBlock { block } => {
+        w = walk_of(p, block[0]!.operators, g);
+        if w.x >= 0 {
+          return w;
+        }
+      },
+      _ => {}
+    }
+  }
+  Walked { x: -1, body: [] }
+}
+
+// A block without its trailing line marks and its closing `return null`.
+fn open_tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: open_tail(inner) },
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      while k > 0 {
+        o = block[0]!.operators[k - 1]!;
+        if !(o is NdLine) {
+          break;
+        }
+        k -= 1;
+      }
+      if k > 0 {
+        match scope_fn::unspan(block[0]!.operators[k - 1]!) {
+          NdReturn { inner } => {
+            if scope_fn::unspan(inner) is NdNull {
+              k -= 1;
+            }
+          },
+          _ => {}
+        }
+      }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, head_of(block[0]!.operators, k))] }
+    },
+    _ => n
+  }
+}
+
+// A callee's statements; `ok` is false for a body that is no block.
+struct Stmts { ok: boolean, list: vector<ir::Node> }
+
+// The callee's statements, its last `return e` read as `e` and a closing `return null`
+// dropped: what is left of a `return` is an early one.
+fn callee_statements(def: ir::Definition) -> Stmts {
+  match scope_fn::unspan(def.code[0] ?? ir::NdNull) {
+    NdBlock { block } => {
+      stmts: vector<ir::Node> = [for o in block[0]!.operators if !(o is NdLine) { o }];
+      n = len(stmts);
+      if n > 0 {
+        match scope_fn::unspan(stmts[n - 1]!) {
+          NdReturn { inner } => {
+            if scope_fn::unspan(inner) is NdNull {
+              stmts = head_of(stmts, n - 1);
+            } else {
+              stmts = head_of(stmts, n - 1) + [inner];
+            }
+          },
+          _ => {}
+        }
+      }
+      n = len(stmts);
+      if n > 0 {
+        stmts = head_of(stmts, n - 1) + [open_tail(stmts[n - 1]!)];
+      }
+      Stmts { ok: true, list: stmts }
+    },
+    _ => Stmts { ok: false, list: [] }
+  }
+}
+
+// How many `yield`s stand at a statement position of `v`: a block's statements, a loop's,
+// both arms of an `if`.
+fn placed_yields(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      k = 0;
+      for o in block[0]!.operators {
+        k += placed_yields(o);
+      }
+      k
+    },
+    NdLoop { block } => {
+      k = 0;
+      for o in block[0]!.operators {
+        k += placed_yields(o);
+      }
+      k
+    },
+    NdIf { t, f } => placed_yields(t) + placed_yields(f),
+    NdYield => 1,
+    _ => 0
+  }
+}
+
+// What a generator's statements say of it: why it cannot run as a loop ("" when it can),
+// whether it leaves by an early `return`, how often it yields and the variable its `yield`
+// hands over (-1 for a computed value).
+struct Shape {
+  why: text,
+  early: boolean,
+  yields: integer,
+  yielded: integer
+}
+
+fn shape_walk(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<integer>, v: ir::Node, sh: Shape) {
+  u = scope_fn::unspan(v);
+  match u {
+    NdYield { inner } => {
+      sh.yields += 1;
+      sh.yielded = yielded_var(b, inner);
     },
     NdReturn { inner } => {
-      if unspan(inner) is NdNull {
-        s.early = true;
+      if scope_fn::unspan(inner) is NdNull {
+        sh.early = true;
       } else {
-        s.refused = "the generator returns a value before its end";
+        sh.why = "the generator returns a value before its end";
       }
     },
     NdParallel => {
-      s.refused = "the generator holds a parallel or a raw statement";
+      sh.why = "the generator holds a parallel or a raw statement";
     },
     NdRawExpr => {
-      s.refused = "the generator holds a parallel or a raw statement";
+      sh.why = "the generator holds a parallel or a raw statement";
     },
-    NdCall { def_nr: op, args: a } => {
-      name = ps.b.data.definitions[op]!.name;
-      x = if len(a) == 1 { var_nr(a[0]!) } else { -1 };
-      cursor_free = op == ps.ops.free_ref && x >= 0 && has(params, x) && (scope_fn::base(tp(callee, x)) is TyIterator);
-      if name.starts_with("OpFree") && !cursor_free {
-        s.refused = "the generator releases a value of its own";
-      } else if (name.starts_with("OpCursor") && !(ps.early && op == ps.ops.set_pos)) || name.starts_with("OpYield") {
-        s.refused = "the generator sets its cursor position or delegates";
+    NdCall { def_nr, args } => {
+      nm = ir_pass_tree::def_name(b, def_nr);
+      x = if len(args) == 1 { vr(args[0]!) } else { -1 };
+      cursor_free = def_nr == p.free_ref && x >= 0 && params.contains(x) && scope_fn::base(scope_fn::tp(callee, x)) is TyIterator;
+      if nm.starts_with("OpFree") && !cursor_free {
+        sh.why = "the generator releases a value of its own";
+      } else if (nm.starts_with("OpCursor") && !(p.early && def_nr == p.set_pos)) || nm.starts_with("OpYield") {
+        sh.why = "the generator sets its cursor position or delegates";
       }
     },
-    _ => {},
+    _ => {}
   }
   for c in scope_fn::children(u) {
-    scan_body(ps, callee, params, c, s);
+    shape_walk(b, p, callee, params, c, sh);
   }
 }
 
-// Why the generator call `f(args)` cannot run as its consumer's loop, or its plan.
-fn plan(ps: Pass, f: integer, args: vector<ir::Node>, exits: boolean, stack: &vector<integer>) -> Plan {
-  def = ps.b.data.definitions[f]!;
-  if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+// What the generator's statements must be for it to run as a loop: one `yield`, at one
+// statement, no release of a value of its own and no cursor bookkeeping.
+fn body_shape(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<integer>, stmts: vector<ir::Node>) -> Shape {
+  sh = Shape { why: "", early: false, yields: 0, yielded: -1 };
+  placed = 0;
+  for s in stmts {
+    shape_walk(b, p, callee, params, s, sh);
+    placed += placed_yields(s);
+  }
+  if sh.why == "" && (sh.yields != 1 || placed != 1) {
+    sh.why = "the generator does not yield at exactly one statement";
+  }
+  sh
+}
+
+// A closure an argument makes in place: its function (-1 for any other argument) and the
+// variable of its record.
+struct Closure { d: integer, clos: integer }
+
+// The closure the argument `arg` makes in place: the block the parser writes for a lambda
+// that captures — the statements that fill its record, then the function with that record.
+fn closure_made(arg: ir::Node) -> Closure {
+  none = Closure { d: -1, clos: -1 };
+  match scope_fn::unspan(arg) {
+    NdBlock { block } => {
+      if block[0]!.name != "fn_ref_with_closure" {
+        return none;
+      }
+      last = -1;
+      for o in block[0]!.operators {
+        if !(o is NdLine) {
+          last = o#index;
+        }
+      }
+      if last < 0 {
+        return none;
+      }
+      match scope_fn::unspan(block[0]!.operators[last]!) {
+        NdFnRef { def_nr, var } => Closure { d: def_nr, clos: var },
+        _ => none
+      }
+    },
+    _ => none
+  }
+}
+
+// The CAPTURE clause's question of a closure's function `d`: can every call through the
+// parameter be a call of `d` with the record?  It takes that record as its one made parameter
+// beside its text buffers, and the record holds VALUES alone — numbers and texts, each a copy
+// the function reads.  Such a call can reach no vector the loop walks and no record it
+// reads.  A record, a vector or a variable the callback changes is captured as a reference:
+// what a write through one reaches is no fact of the call, and the fallback keeps the
+// function value, whose every call the turn's questions take to write.
+fn calls_with_record(b: ir::Bundle, p: Pass, d: integer) -> boolean {
+  def = b.data.definitions[d];
+  if capture_off() || def == null || d == p.cur || !ir_pass_tree::has_body(def!) {
+    return false;
+  }
+  record = -1;
+  for a in def!.attributes {
+    if own::attr_label(a) == "__closure" {
+      if record >= 0 {
+        return false;
+      }
+      record = match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+        TyReference { n } => n,
+        _ => -1
+      };
+      if record < 0 {
+        return false;
+      }
+      continue;
+    }
+    if a.hidden && !is_text_buffer(a) {
+      return false;
+    }
+  }
+  if record < 0 {
+    return false;
+  }
+  for a in b.data.definitions[record]!.attributes {
+    t = a.typedef[0] ?? ir::TyVoid;
+    if !scalar(t) && !(scope_fn::base(t) is TyText) {
+      return false;
+    }
+  }
+  true
+}
+
+// A hidden parameter that is a text buffer the function writes its text into.
+fn is_text_buffer(a: ir::Attribute) -> boolean {
+  a.hidden && match scope_fn::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => scope_fn::base(inner) is TyText, _ => false }
+}
+
+// The function parameters called directly, known before any cursor parameter is judged: what
+// the generator does with an item it is handed is read through them.
+fn direct_params(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<integer>, args: vector<ir::Node>, body: ir::Node) -> vector<Direct> {
+  directs: vector<Direct> = [];
+  for pv in params {
+    i = pv#index;
+    if i >= len(args) || !(scope_fn::base(scope_fn::tp(callee, pv)) is TyFunction) || call_refs_of(body, pv) != mentions(body, pv) {
+      continue;
+    }
+    match scope_fn::unspan(args[i]!) {
+      NdInt { n } => {
+        directs += [Direct { p: pv, d: n, clos: -1 }];
+      },
+      _ => {
+        cl = closure_made(args[i]!);
+        if cl.d >= 0 && calls_with_record(b, p, cl.d) {
+          directs += [Direct { p: pv, d: cl.d, clos: cl.clos }];
+        }
+      }
+    }
+  }
+  directs
+}
+
+// The consumer's variables the chain's generators walk a vector of, each read in place: the
+// variable, or the record a field is read from.  `false` when one walks a vector no variable
+// of the consumer names (a call's answer).
+fn walked_vectors(kinds: vector<Param>, out: vector<integer>) -> boolean {
+  all = true;
+  for k in kinds {
+    if k.kind == P_IN_PLACE || k.kind == P_PLACE {
+      out += [k.a];
+    } else if k.kind == P_INLINE {
+      if !walked_vectors(k.inner[0]!.params, out) {
+        all = false;
+      }
+    } else if k.kind == P_HELD {
+      all = false;
+    }
+    if !all {
+      break;
+    }
+  }
+  all
+}
+
+// The VIEW clause's variable: the one the generator's `yield` hands over, when it is the item
+// of a cursor the generator walks in place or the element of its own walk of a vector the
+// caller gave, and its receiver may read it there (`views_item`).  `why` is "" with the
+// variable, and says otherwise why the item keeps its copy.
+struct Item { why: text, v: integer }
+
+fn item_in_place(b: ir::Bundle, p: Pass, callee: ir::Function, params: vector<integer>, kinds: vector<Param>, stmts: vector<ir::Node>, yielded: integer, item: ir::TypeT, ri: integer) -> Item {
+  if yielded < 0 {
+    return Item { why: KEPT_COPY, v: -1 };
+  }
+  handed_on = false;
+  for pv in params {
+    k = kinds[pv#index]!;
+    if k.kind == P_INLINE && k.inner[0]!.item >= 0 && walk_of(p, stmts, pv).x == yielded {
+      handed_on = true;
+    }
+  }
+  sets = 0;
+  for s in stmts {
+    sets += sets_of(s, yielded);
+  }
+  if params.contains(yielded) || sets != 1 || !(handed_on || views_given_vector(callee, params, kinds, yielded)) {
+    return Item { why: KEPT_COPY, v: -1 };
+  }
+  sources: vector<integer> = [];
+  known = walked_vectors(kinds, sources);
+  why = views_item(b, p, item, ri, sources, known);
+  Item { why: why, v: if why == "" { yielded } else { -1 } }
+}
+
+// Why the generator call `f(args)` cannot run as its consumer's loop, or its plan.  `ri` is
+// the receiver of its items among the pass's receivers, `depth` the generators around it.
+fn plan(b: ir::Bundle, p: Pass, f: integer, args: vector<ir::Node>, exits: boolean, depth: integer, ri: integer) -> Plan {
+  def = b.data.definitions[f]!;
+  if !ir_pass_tree::has_body(def) {
     return refused("the generator is no loft function");
   }
-  if ps.early && f < ps.done_below {
+  // Its own statements are being rewritten: a copy of them would hold this very site.
+  if f == p.cur {
+    return refused("the generator walks itself");
+  }
+  if p.early && f < p.upto {
     return refused("the generator's walks are decided already");
   }
-  item = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
+  ret = scope_fn::base(def.returned[0] ?? ir::TyVoid);
+  item = match ret {
     TyIterator { step } => step,
-    _ => return refused("the call makes no generator"),
+    _ => ir::TyNull
   };
-  if !scalar(item) {
-    return refused("the generator yields a value that is not a number");
+  if !(ret is TyIterator) {
+    return refused("the call makes no generator");
   }
-  if has(stack, f) || len(stack) >= MAX_CHAIN {
-    return refused("the generator is reached through itself, or the chain is too long");
+  viewed = !scalar(item);
+  if viewed && !(p.early && viewable(item)) {
+    return refused(KEPT_COPY);
   }
-  if !body_is_block(def) {
+  // A chain may name one generator twice (`filter(filter(c, f), g)`): each is inlined with
+  // locals of its own, and an argument is always a smaller expression than its call.
+  if depth >= MAX_CHAIN {
+    return refused("the chain of generators is too long");
+  }
+  st = callee_statements(def);
+  if !st.ok {
     return refused("the generator's body is no block");
   }
-  stmts = callee_statements(def);
-  body = ir::NdInsert { items: stmts };
-  callee = def.variables;
-  params = params_of(callee);
+  body = ir::NdInsert { items: st.list };
+  params = arguments(def.variables);
   if len(params) != len(args) {
     return refused("the call does not give every parameter");
   }
-  s = BodyScan { yields: 0, early: false, refused: "" };
-  scan_body(ps, callee, params, body, s);
-  if s.refused != "" {
-    return refused(s.refused);
+  sh = body_shape(b, p, def.variables, params, st.list);
+  if sh.why != "" {
+    return refused(sh.why);
   }
-  placed = 0;
-  for st in stmts {
-    placed += placed_yields(st);
-  }
-  if s.yields != 1 || placed != 1 {
-    return refused("the generator does not yield at exactly one statement");
-  }
-  stack += [f];
+  directs = direct_params(b, p, def.variables, params, args, body);
   out: vector<Param> = [];
-  shape = Shape { body: body, stmts: stmts, leaves_early: exits || s.early };
-  for p in params {
-    k = param_kind(ps, tp(callee, p), p, args[p#index]!, shape, stack);
+  for pv in params {
+    k = param_kind(b, p, f, pv, args[pv#index]!, body, st.list, exits || sh.early, directs, ri, depth + 1);
     if k.why != "" {
-      stack.remove(len(stack) - 1);
       return refused(k.why);
     }
-    out += [k.param];
+    out += [k];
   }
-  stack.remove(len(stack) - 1);
-  Plan { f: f, args: args, params: out, returns: s.early, why: "" }
+  found = -1;
+  if viewed {
+    it = item_in_place(b, p, def.variables, params, out, st.list, sh.yielded, item, ri);
+    if it.why == "" {
+      found = it.v;
+    } else if !own_text(item) {
+      // A text that is no element read in place — one the generator builds (`yield f(x)`),
+      // or one the receiver does more with than read — is bound at the `yield` as a number
+      // is: the receiver's variable owns the copy `@FR-G-Own` places.
+      return refused(it.why);
+    }
+  }
+  Plan { why: "", skip: false, f: f, args: args, params: out, returns: sh.early, item: found }
 }
 
-struct Kind {
-  param: Param,
-  why: text,
+// How vector parameter `pv` of generator `f`, whose elements are `inner`, is given its argument
+// `arg`: read where the caller holds it, or bound to a local a call's answer is delivered into.
+fn vector_kind(b: ir::Bundle, p: Pass, pv: integer, arg: ir::Node, body: ir::Node, inner: ir::TypeT, ri: integer) -> Param {
+  if !p.early || !(scalar(inner) || viewable(inner)) || sets_of(body, pv) != 0 {
+    return kept("a parameter is no number, function or cursor");
+  }
+  a = vr(arg);
+  root = field_root(b, arg);
+  // The generator's walk of a vector of records views each element: what its consumers run
+  // at the `yield` may not disturb one (`@FR-R-CopyView`'s question).
+  match inner {
+    TyReference { n: rd } => {
+      source: vector<integer> = [];
+      if a >= 0 {
+        source = [a];
+      } else if root >= 0 {
+        source = [root];
+      }
+      why = undisturbed(b, p, rd, ri, source, len(source) > 0);
+      if why != "" {
+        return kept(why);
+      }
+    },
+    _ => {}
+  }
+  if a >= 0 {
+    k = kind(P_IN_PLACE);
+    k.a = a;
+    return k;
+  }
+  // Read where the generator read its parameter, which is where its walk starts: the one
+  // read keeps the field read once.
+  if root >= 0 && mentions(body, pv) == 1 {
+    k = kind(P_PLACE);
+    k.a = root;
+    k.read = arg;
+    return k;
+  }
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr, args } => {
+      held = held_vector(b, def_nr, args);
+      if len(held) == 0 {
+        return kept("a vector argument is a call whose answer no local can hold");
+      }
+      k = kind(P_HELD);
+      k.tp = held;
+      k
+    },
+    _ => kept("a vector argument is no variable, no field and no call")
+  }
 }
 
-fn kind(p: Param) -> Kind {
-  Kind { param: p, why: "" }
+// How function parameter `pv` is given its argument `arg`: called by number, called with the
+// record of what a closure made in place captured, or bound as a value.
+fn function_kind(b: ir::Bundle, p: Pass, pv: integer, arg: ir::Node, body: ir::Node) -> Param {
+  only_called = call_refs_of(body, pv) == mentions(body, pv);
+  match scope_fn::unspan(arg) {
+    NdInt { n } => {
+      if !only_called {
+        return kept("a function parameter is used as a value");
+      }
+      k = kind(P_DIRECT);
+      k.d = n;
+      return k;
+    },
+    _ => {}
+  }
+  cl = closure_made(arg);
+  if only_called && cl.d >= 0 && calls_with_record(b, p, cl.d) {
+    k = kind(P_CAPTURED);
+    k.d = cl.d;
+    k.a = cl.clos;
+    return k;
+  }
+  if p.early {
+    return kept("a function argument is a value");
+  }
+  kind(P_BOUND)
 }
 
-fn no_kind(why: text) -> Kind {
-  Kind { param: Bound, why: why }
-}
-
-// How parameter `p` of type `t` is given its argument `arg`, or why the site is kept.
-fn param_kind(ps: Pass, t: ir::TypeT, p: integer, arg: ir::Node, shape: Shape, stack: &vector<integer>) -> Kind {
+// How parameter `pv` of generator `f` is given its argument `arg`, or why the site is kept.
+// `body` and `stmts` are the generator's statements, `leaves_early` whether the loop can be
+// left before the generator's end (by the consuming body or the generator itself), `directs`
+// its directly called parameters and `ri` who takes its items.
+fn param_kind(b: ir::Bundle, p: Pass, f: integer, pv: integer, arg: ir::Node, body: ir::Node, stmts: vector<ir::Node>, leaves_early: boolean, directs: vector<Direct>, ri: integer, depth: integer) -> Param {
+  callee = b.data.definitions[f]!.variables;
   // A nullable parameter has its type's own shape (`@FR-N-Shape`).
-  bt = scope_fn::base(t);
-  a = unspan(arg);
-  if a is NdNull {
-    return no_kind("a null argument");
+  tp = scope_fn::base(scope_fn::tp(callee, pv));
+  if scope_fn::unspan(arg) is NdNull {
+    return kept("a null argument");
   }
-  if scalar(bt) {
-    return kind(Bound);
+  if scalar(tp) {
+    return kind(P_BOUND);
   }
-  if bt is TyVector { inner } {
-    if ps.early && scalar(inner) && sets_of(shape.body, p) == 0 {
-      if a is NdVar { n } {
-        return kind(InPlace { a: n });
+  match tp {
+    TyVector { inner } => return vector_kind(b, p, pv, arg, body, inner, ri),
+    TyFunction => return function_kind(b, p, pv, arg, body),
+    TyIterator => {},
+    _ => return kept("a parameter is no number, function or cursor")
+  }
+  frees = frees_of(p, body, pv);
+  w = walk_of(p, stmts, pv);
+  walked = w.x >= 0 && mentions(body, pv) == 2 + frees;
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr, args } => {
+      if walked {
+        p.recvs += [Recv { d: f, x: w.x, body: w.body, directs: directs, outer: ri }];
+        inner = plan(b, p, def_nr, args, true, depth, len(p.recvs) - 1);
+        // A cursor whose item is kept as a copy stays a cursor, and says why.
+        if view_why(inner.why) {
+          return kept(inner.why);
+        }
+        if inner.why == "" {
+          k = kind(P_INLINE);
+          k.inner = [inner];
+          return k;
+        }
       }
-    }
-    return no_kind("a parameter is no number, function or cursor");
-  }
-  if bt is TyFunction {
-    if a is NdInt { n } {
-      if calls_of(shape.body, p) == mentions(shape.body, p) {
-        return kind(Direct { d: n });
+      if !leaves_early && !p.early {
+        return kind(P_BOUND);
       }
-      return no_kind("a function parameter is used as a value");
-    }
-    if ps.early {
-      return no_kind("a function argument is a value");
-    }
-    return kind(Bound);
-  }
-  if !(bt is TyIterator) {
-    return no_kind("a parameter is no number, function or cursor");
-  }
-  frees = frees_of(ps.ops, shape.body, p);
-  walked = top_walk(ps.ops, shape.stmts, p) && mentions(shape.body, p) == 2 + frees;
-  if walked {
-    if a is NdCall { def_nr, args } {
-      inner = plan(ps, def_nr, args, true, stack);
-      if inner.why == "" {
-        return kind(Inline { plan: [inner] });
-      }
-    }
-  }
-  if (a is NdCall) && !shape.leaves_early && !ps.early {
-    return kind(Bound);
-  }
-  no_kind("a cursor argument stays a cursor, and the loop can be left early or the cursor is shared")
-}
-
-// `t` with the generator's variables in its deps renamed to the caller's.  Two steps, so that a
-// caller's number that is also a generator's is not renamed twice.
-fn redep(t: ir::TypeT, map: vector<integer>) -> ir::TypeT {
-  if len(scope_fn::depend(t)) == 0 {
-    return t;
-  }
-  r = t;
-  for from in 0..len(map) {
-    if map[from]! >= 0 {
-      r = ir_pass_tree::renumber_type(r, from, HELD + from);
-    }
-  }
-  for from in 0..len(map) {
-    if map[from]! >= 0 {
-      r = ir_pass_tree::renumber_type(r, HELD + from, map[from]!);
-    }
-  }
-  r
-}
-
-// `u`, which names variable `x`, naming `to` instead.
-fn with_var(u: ir::Node, to: integer) -> ir::Node {
-  match u {
-    NdVar => ir::NdVar { n: to },
-    NdSet { inner } => ir::NdSet { var: to, inner: inner },
-    NdTupleGet { idx } => ir::NdTupleGet { var: to, idx: idx },
-    NdTuplePut { idx, inner } => ir::NdTuplePut { var: to, idx: idx, inner: inner },
-    NdFnRefDnr => ir::NdFnRefDnr { n: to },
-    NdCallRef { args } => ir::NdCallRef { var: to, args: args },
-    NdIter { create, next, init } => ir::NdIter { var: to, create: create, next: next, init: init },
-    NdFnRef { def_nr, t } => ir::NdFnRef { def_nr: def_nr, var: to, t: t },
-    _ => u,
-  }
-}
-
-fn var_named(u: ir::Node) -> integer {
-  match u {
-    NdVar { n } => n,
-    NdSet { var } => var,
-    NdTupleGet { var } => var,
-    NdTuplePut { var } => var,
-    NdFnRefDnr { n } => n,
-    NdCallRef { var } => var,
-    NdIter { var } => var,
-    NdFnRef { var } => var,
-    _ => -1,
-  }
-}
-
-// The callee's variables in `v` renamed to the caller's fresh ones, its blocks given the
-// caller's scope and its line marks dropped; a call through a `Direct` parameter calls the
-// function itself.
-fn renamed(v: ir::Node, r: Rename) -> ir::Node {
-  u = unspan(v);
-  if u is NdCallRef { var, args } {
-    if var < len(r.direct) && r.direct[var]! >= 0 {
-      u = ir::NdCall { def_nr: r.direct[var]!, args: args };
-    }
-  }
-  x = var_named(u);
-  if x >= 0 && x < len(r.map) && r.map[x]! >= 0 {
-    u = with_var(u, r.map[x]!);
-  }
-  match u {
-    NdBlock { block } => {
-      u = ir::NdBlock { block: [scoped(block[0]!, r)] };
     },
-    NdLoop { block } => {
-      u = ir::NdLoop { block: [scoped(block[0]!, r)] };
-    },
-    _ => {},
+    _ => {}
   }
-  respan(v, ir_pass_tree::with_children(u, [for c in scope_fn::children(u) { renamed(c, r) }]))
+  kept("a cursor argument stays a cursor, and the loop can be left early or the cursor is shared")
 }
 
-// The block in the caller's scope, its line marks and (the cursor not being made, so nobody can
-// ask where it stands) its cursor position notes dropped.
-fn scoped(bl: ir::Block, r: Rename) -> ir::Block {
+// What a generator's variables are in the caller: `map` holds the caller's variable for each
+// (-1 for one that gets none), `direct` the parameters that are called by number.
+struct Renames { map: vector<integer>, direct: vector<Direct> }
+
+// `tp` with the generator's variables in its deps renamed to the caller's.  Two steps, so
+// that a caller's number that is also a generator's is not renamed twice.
+fn redep(tp: ir::TypeT, map: vector<integer>) -> ir::TypeT {
+  held = 32768;
+  if len(scope_fn::depend(tp)) == 0 {
+    return tp;
+  }
+  t = tp;
+  for to in map {
+    if to >= 0 {
+      t = ir_pass_tree::renumber_type(t, to#index, held + to#index);
+    }
+  }
+  for to in map {
+    if to >= 0 {
+      t = ir_pass_tree::renumber_type(t, held + to#index, to);
+    }
+  }
+  t
+}
+
+// Rename the callee's variables in `v` to the caller's fresh ones, give its blocks the
+// caller's scope, drop its line marks and its notes of a cursor position (`note`, -1 for
+// none), and make every call through a directly called parameter that call.
+fn renamed(b: ir::Bundle, v: ir::Node, m: Renames, scope: integer, note: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renamed(b, inner, m, scope, note) },
+    NdVar { n } => ir::NdVar { n: to_caller(m, n) },
+    NdSet { var, inner } => ir::NdSet { var: to_caller(m, var), inner: renamed(b, inner, m, scope, note) },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: to_caller(m, var), idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: to_caller(m, var), idx: idx, inner: renamed(b, inner, m, scope, note) },
+    NdFnRefDnr { n } => ir::NdFnRefDnr { n: to_caller(m, n) },
+    NdCallRef { var, args } => {
+      given: vector<ir::Node> = [for a in args { renamed(b, a, m, scope, note) }];
+      di = direct_at(m.direct, var);
+      if di >= 0 {
+        // The record is the caller's own variable: it is not a name of the generator's.
+        return direct_call(b, m.direct[di]!, given, ir::NdVar { n: m.direct[di]!.clos });
+      }
+      ir::NdCallRef { var: to_caller(m, var), args: given }
+    },
+    NdIter { var, create, next, init } => ir::NdIter { var: to_caller(m, var), create: renamed(b, create, m, scope, note), next: renamed(b, next, m, scope, note), init: renamed(b, init, m, scope, note) },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: to_caller(m, var), t: t },
+    NdBlock { block } => ir::NdBlock { block: [renamed_block(b, block[0]!, m, scope, note)] },
+    NdLoop { block } => ir::NdLoop { block: [renamed_block(b, block[0]!, m, scope, note)] },
+    _ => {
+      kids = scope_fn::children(v);
+      if len(kids) == 0 {
+        return v;
+      }
+      ir_pass_tree::with_children(v, [for c in kids { renamed(b, c, m, scope, note) }])
+    }
+  }
+}
+
+fn to_caller(m: Renames, v: integer) -> integer {
+  to = m.map[v] ?? -1;
+  if to >= 0 { to } else { v }
+}
+
+fn renamed_block(b: ir::Bundle, bl: ir::Block, m: Renames, scope: integer, note: integer) -> ir::Block {
   ops: vector<ir::Node> = [];
   for o in bl.operators {
-    if o is NdLine {
+    // The cursor is not made, so nobody can ask where it stands.
+    if o is NdLine || (note >= 0 && ir_pass_tree::call_def(o) == note) {
       continue;
     }
-    if match unspan(o) { NdCall { def_nr } if def_nr == r.note => true, _ => false } {
-      continue;
-    }
-    ops += [o];
+    ops += [renamed(b, o, m, scope, note)];
   }
-  ir::Block { name: bl.name, operators: ops, result: [for t in bl.result { redep(t, r.map) }], scope: r.scope, var_size: bl.var_size }
+  ir::Block { name: bl.name, operators: ops, result: [for t in bl.result { redep(t, m.map) }], scope: scope, var_size: 0 }
+}
+
+// Put the field read `read` where the generator's statements name its record `root`: the one
+// place the generator read the parameter (`param_kind` counted it).
+fn put_read(v: ir::Node, root: integer, read: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => {
+      if vr(inner) == root {
+        return ir::NdSpan { pos: pos, inner: put_read(inner, root, read) };
+      }
+    },
+    NdVar { n } => {
+      if n == root {
+        return read;
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  ir_pass_tree::with_children(v, [for c in kids { put_read(c, root, read) }])
 }
 
 // Move the consuming body's jumps to where its loops now are: `once` loops stand between the
 // body and the generator's `d` loops (one when the body continues), and `wrap` around the
 // generator (one when something leaves it).
 fn rejump(v: ir::Node, depth: integer, d: integer, once: integer, wrap: integer) -> ir::Node {
-  u = unspan(v);
-  match u {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rejump(inner, depth, d, once, wrap) },
     NdContinue { n } => {
       if n == depth {
-        return respan(v, ir::NdBreak { n: depth });
+        return ir::NdBreak { n: depth };
       }
-      if n > depth {
-        return respan(v, ir::NdContinue { n: n - 1 + once + d + wrap });
-      }
-      v
+      if n > depth { ir::NdContinue { n: n - 1 + once + d + wrap } } else { v }
     },
     NdBreak { n } => {
       if n == depth {
-        return respan(v, ir::NdBreak { n: depth + once + d });
+        return ir::NdBreak { n: depth + once + d };
       }
-      if n > depth {
-        return respan(v, ir::NdBreak { n: n - 1 + once + d + wrap });
-      }
-      v
+      if n > depth { ir::NdBreak { n: n - 1 + once + d + wrap } } else { v }
     },
-    NdLoop { block } => respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for c in block[0]!.operators { rejump(c, depth + 1, d, once, wrap) }])] }),
-    _ => respan(v, ir_pass_tree::with_children(u, [for c in scope_fn::children(u) { rejump(c, depth, d, once, wrap) }])),
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for c in block[0]!.operators { rejump(c, depth + 1, d, once, wrap) }])] },
+    _ => {
+      kids = scope_fn::children(v);
+      if len(kids) == 0 {
+        return v;
+      }
+      ir_pass_tree::with_children(v, [for c in kids { rejump(c, depth, d, once, wrap) }])
+    }
   }
 }
 
-fn strip_frees(ops: Ops, list: vector<ir::Node>, g: integer) -> vector<ir::Node> {
-  [for o in list if !is_free_of(ops, unspan(o), g) { strip_frees_in(ops, o, g) }]
+// `list` without the releases of cursor `g`, at any depth.
+fn strip_frees(p: Pass, list: vector<ir::Node>, g: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for o in list {
+    if !is_free_of(p, scope_fn::unspan(o), g) {
+      out += [strip_frees_in(p, o, g)];
+    }
+  }
+  out
 }
 
-fn strip_frees_in(ops: Ops, v: ir::Node, g: integer) -> ir::Node {
-  u = unspan(v);
-  match u {
-    NdBlock { block } => respan(v, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, strip_frees(ops, block[0]!.operators, g))] }),
-    NdLoop { block } => respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, strip_frees(ops, block[0]!.operators, g))] }),
-    _ => respan(v, ir_pass_tree::with_children(u, [for c in scope_fn::children(u) { strip_frees_in(ops, c, g) }])),
+fn strip_frees_in(p: Pass, v: ir::Node, g: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: strip_frees_in(p, inner, g) },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, strip_frees(p, block[0]!.operators, g))] },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, strip_frees(p, block[0]!.operators, g))] },
+    _ => {
+      kids = scope_fn::children(v);
+      if len(kids) == 0 {
+        return v;
+      }
+      ir_pass_tree::with_children(v, [for c in kids { strip_frees_in(p, c, g) }])
+    }
   }
 }
 
@@ -746,7 +1764,8 @@ fn once_loop(operators: vector<ir::Node>, scope: integer) -> ir::Node {
   ir::NdLoop { block: [ir_pass_tree::block("Inline generator", operators, ir::TyVoid, scope)] }
 }
 
-fn trimmed(name: text) -> text {
+// A name without the underscores it starts with.
+fn bare(name: text) -> text {
   at = 0;
   for c in name {
     if c != '_' {
@@ -757,102 +1776,195 @@ fn trimmed(name: text) -> text {
   name[at..]
 }
 
-// The caller's variables for generator `pl`'s own: a fresh local each, but a parameter read in
-// place (the caller's vector itself) and one called directly (no variable).
-fn import_vars(ps: Pass, f: ir::Function, scope: integer, pl: Plan) -> Rename {
-  callee = ps.b.data.definitions[pl.f]!.variables;
-  params = params_of(callee);
-  count = len(callee.variables);
-  map: vector<integer> = [for _ in 0..count { -1 }];
-  direct: vector<integer> = [for _ in 0..count { -1 }];
-  for p in params {
-    if pl.params[p#index]! is Direct { d } {
-      direct[p] = d;
+// The caller's variables for generator `pl`'s own: a fresh local each, but a parameter read
+// in place (the caller's vector itself) and one called directly (no variable).  `item_v` is
+// the generator's yielded variable under the VIEW clause (-1 for none) and `item_x` the
+// receiver's element variable it then is; under it a variable `named` does not name gets no
+// local.
+fn import_vars(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan, item_v: integer, item_x: integer, named: vector<ir::Node>) -> Renames {
+  callee = b.data.definitions[pl.f]!.variables;
+  params = arguments(callee);
+  m = Renames { map: [for _v in callee.variables { -1 }], direct: [] };
+  for pv in params {
+    k = pl.params[pv#index]!;
+    if k.kind == P_DIRECT {
+      m.direct += [Direct { p: pv, d: k.d, clos: -1 }];
+    } else if k.kind == P_CAPTURED {
+      m.direct += [Direct { p: pv, d: k.d, clos: k.a }];
     }
   }
-  for p in params {
-    if pl.params[p#index]! is InPlace { a } {
-      map[p] = a;
+  for pv in params {
+    // A field's parameter is named as its record until `expand` puts the read there: what
+    // the generator's variables depend on is then the record, as for a `for` over the field.
+    k = pl.params[pv#index]!;
+    if k.kind == P_IN_PLACE || k.kind == P_PLACE {
+      m.map[pv] = k.a;
     }
+  }
+  // The VIEW clause: the generator's yielded variable is the receiver's element variable.
+  if item_v >= 0 {
+    m.map[item_v] = item_x;
   }
   made: vector<integer> = [];
-  for v in 0..count {
-    if direct[v]! >= 0 || map[v]! >= 0 {
+  for cv in callee.variables {
+    v = cv#index;
+    // A function by number has no variable; a closure keeps the one it is bound to.
+    di = direct_at(m.direct, v);
+    if (di >= 0 && m.direct[di]!.clos < 0) || m.map[v]! >= 0 {
       continue;
     }
-    cv = callee.variables[v]!;
-    prefix = if ps.early {
-      // The walk decision and the hoist know a walk's variables by how their names begin
-      // (`_vector_`), so the generator's name leads.
-      "{trimmed(cv.name)}_ig"
-    } else if cv.made && cv.name.starts_with("__") {
-      "_ig{cv.name}"
-    } else {
-      "ig_{cv.name}"
-    };
-    to = ir_pass_tree::add_unique(f, prefix, tp(callee, v), scope);
-    map[v] = to;
+    // A variable the statements do not name (the yield's copy, under the view clause) gets
+    // no local: one nothing binds would be released unbound.
+    if item_v >= 0 && mentions_in(named, v) == 0 {
+      continue;
+    }
+    name = scope_fn::name(callee, v);
+    short = bare(name);
+    // Before the scope pass the walk decision and the hoist know a walk's variables by how
+    // their names begin (`_vector_`), so the generator's name leads.
+    prefix = if p.early { "{short}_ig" } else if scope_fn::fn_label(callee, v).starts_with("__") { "_ig{name}" } else { "ig_{name}" };
+    to = ir_pass_tree::add_unique(f, prefix, scope_fn::tp(callee, v), scope);
+    m.map[v] = to;
     made += [to];
   }
   for to in made {
-    f.variables[to].type_def = [redep(tp(f, to), map)];
+    f.variables[to].type_def = [redep(scope_fn::tp(f, to), m.map)];
   }
-  Rename { map: map, direct: direct, scope: scope, note: -2 }
+  // A vector a call answers: its local is typed as `t = f(..)` types `t`.  A closure's is
+  // typed as its block is: a function that depends on the record the block fills, which the
+  // frame owns — the local is a second name of it and releases nothing.
+  for pv in params {
+    k = pl.params[pv#index]!;
+    if k.kind == P_HELD {
+      f.variables[m.map[pv]!].type_def = [k.tp[0]!];
+    } else if k.kind == P_CAPTURED {
+      match scope_fn::unspan(pl.args[pv#index]!) {
+        NdBlock { block } => {
+          f.variables[m.map[pv]!].type_def = [block[0]!.result[0] ?? ir::TyVoid];
+        },
+        _ => {}
+      }
+    }
+  }
+  // The element variable takes the type the generator's own has: a view of the vector the
+  // walk reads, which the scope pass then releases nothing for.
+  if item_v >= 0 {
+    f.variables[item_x].type_def = [redep(scope_fn::tp(callee, item_v), m.map)];
+  }
+  m
 }
 
-// The statement at a statement position of the generator: the yield becomes the consuming
-// body, its element bound to the yielded value; an early `return` leaves the loops around it.
-fn place(v: ir::Node, depth: integer, s: Slot) -> ir::Node {
-  u = unspan(v);
-  match u {
-    NdBlock { block } => respan(v, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { place(o, depth, s) }])] }),
-    NdLoop { block } => respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { place(o, depth + 1, s) }])] }),
-    NdIf { cond, t, f } => respan(v, ir::NdIf { cond: cond, t: place(t, depth, s), f: place(f, depth, s) }),
+fn yield_var_in(b: ir::Bundle, s: ir::Node, v: integer) -> ir::Node {
+  match s {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: yield_var_in(b, inner, v) },
     NdYield { inner } => {
-      s.taken = true;
-      ops: vector<ir::Node> = [ir::NdSet { var: s.x, inner: inner }];
-      for st in s.body {
-        ops += [rejump(st, 0, depth, s.once, s.wrap)];
+      if yielded_var(b, inner) == v {
+        return ir::NdYield { inner: ir::NdVar { n: v } };
       }
-      if s.once == 1 {
-        ops += [ir::NdBreak { n: 0 }];
-        return once_loop(ops, s.scope);
-      }
-      ir::NdBlock { block: [ir_pass_tree::block("Inline yield", ops, ir::TyVoid, s.scope)] }
     },
-    NdReturn => ir::NdBreak { n: depth },
-    _ => v,
+    _ => {}
+  }
+  kids = scope_fn::children(s);
+  if len(kids) == 0 {
+    return s;
+  }
+  ir_pass_tree::with_children(s, [for c in kids { yield_var_in(b, c, v) }])
+}
+
+// The VIEW clause's statements: the `yield` hands over its variable as it is — the copy
+// `@FR-G-Own` placed is not made — and the null inits of the variables only that copy named
+// go with it.
+fn yield_in_place(b: ir::Bundle, stmts: vector<ir::Node>, v: integer) -> vector<ir::Node> {
+  handed: vector<ir::Node> = [for s in stmts { yield_var_in(b, s, v) }];
+  out: vector<ir::Node> = [];
+  for s in handed {
+    dead = match scope_fn::unspan(s) {
+      NdSet { var, inner } => scope_fn::unspan(inner) is NdNull && mentions_in(handed, var) == 1,
+      _ => false
+    };
+    if !dead {
+      out += [s];
+    }
+  }
+  out
+}
+
+// Where the consuming body goes: the receiver's element variable `x` (bound to the yielded
+// value unless it IS the generator's variable, `item`), the body's statements, and the loops
+// that stand between and around (`rejump`).  `scope` is the consumed loop's own
+// (`@FR-B-Scope`): the body's locals were declared in it, and the block that holds the body
+// once for each item is the block they end with, as the loop's round was.
+struct Yielded {
+  x: integer,
+  item: boolean,
+  body: vector<ir::Node>,
+  once: integer,
+  wrap: integer,
+  scope: integer
+}
+
+// The generator's statement `v` at loop depth `d` with the consuming body at its `yield` and
+// its own early `return` leaving the generator.  A statement position is a block's
+// statements, a loop's one level deeper, and both arms of an `if`.
+fn at_yield(v: ir::Node, d: integer, y: Yielded) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => respan(v, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { at_yield(o, d, y) }])] }),
+    NdLoop { block } => respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { at_yield(o, d + 1, y) }])] }),
+    NdIf { cond, t, f } => respan(v, ir::NdIf { cond: cond, t: at_yield(t, d, y), f: at_yield(f, d, y) }),
+    NdYield { inner } => {
+      // A number is bound by value; an item read in place IS the generator's variable.
+      ops: vector<ir::Node> = [];
+      if !y.item {
+        ops += [ir::NdSet { var: y.x, inner: inner }];
+      }
+      for st in y.body {
+        ops += [rejump(st, 0, d, y.once, y.wrap)];
+      }
+      if y.once == 1 {
+        ops += [ir::NdBreak { n: 0 }];
+        return once_loop(ops, y.scope);
+      }
+      ir::NdBlock { block: [ir_pass_tree::block("Inline yield", ops, ir::TyVoid, y.scope)] }
+    },
+    NdReturn => ir::NdBreak { n: d },
+    _ => v
   }
 }
 
-// The statement that replaces the consuming loop: the generator `pl` as code, with `body` (the
-// loop's statements after its header) at the yield and `x` bound to the yielded value.  The
-// arguments' bindings go to `prologue`.
-fn expand(ps: Pass, f: ir::Function, scope: integer, pl: Plan, x: integer, body: vector<ir::Node>, prologue: &vector<ir::Node>) -> ir::Node {
-  def = ps.b.data.definitions[pl.f]!;
-  params = params_of(def.variables);
-  r = import_vars(ps, f, scope, pl);
-  if ps.early {
-    r.note = ps.ops.set_pos;
+// The statement that replaces the consuming loop: the generator `pl` as code, with `body`
+// (the loop's statements after its header) at the yield and `x` bound to the yielded value.
+// The arguments' bindings go to `prologue`.
+fn expand(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, body_scope: integer, pl: Plan, x: integer, body: vector<ir::Node>, prologue: vector<ir::Node>) -> ir::Node {
+  def = b.data.definitions[pl.f]!;
+  params = arguments(def.variables);
+  stmts = callee_statements(def).list;
+  if pl.item >= 0 {
+    stmts = yield_in_place(b, stmts, pl.item);
   }
-  stmts: vector<ir::Node> = [for s in callee_statements(def) { renamed(s, r) }];
+  m = import_vars(b, p, f, scope, pl, pl.item, x, stmts);
+  note = if p.early { p.set_pos } else { -1 };
+  stmts = [for s in stmts { renamed(b, s, m, scope, note) }];
+  for k in pl.params {
+    if k.kind == P_PLACE {
+      stmts = [for s in stmts { put_read(s, k.a, k.read) }];
+    }
+  }
   l = leaves(body);
   once = if l.again { 1 } else { 0 };
   wrap = if l.out || pl.returns { 1 } else { 0 };
-  slot = Slot { x: x, body: body, taken: false, once: once, wrap: wrap, scope: scope };
-  stmts = [for s in stmts { place(s, 0, slot) }];
+  // The body at the yield, then the generator's own early returns.
+  y = Yielded { x: x, item: pl.item >= 0, body: body, once: once, wrap: wrap, scope: body_scope };
+  stmts = [for s in stmts { at_yield(s, 0, y) }];
   // The arguments, in their order; a cursor that is inlined puts its own in between.
-  for p in params {
-    match pl.params[p#index]! {
-      Bound => {
-        prologue += [ir::NdSet { var: r.map[p]!, inner: pl.args[p#index]! }];
-      },
-      Inline { plan } => {
-        g = r.map[p]!;
-        stmts = strip_frees(ps.ops, stmts, g);
-        _ = inline_walk(ps, f, scope, plan[0]!, g, stmts, prologue);
-      },
-      _ => {},
+  for pv in params {
+    k = pl.params[pv#index]!;
+    if k.kind == P_BOUND || k.kind == P_HELD || k.kind == P_CAPTURED {
+      prologue += [ir::NdSet { var: m.map[pv]!, inner: pl.args[pv#index]! }];
+    } else if k.kind == P_INLINE {
+      g = m.map[pv]!;
+      stmts = strip_frees(p, stmts, g);
+      c = Count { n: 0 };
+      stmts = inline_walk(b, p, f, scope, k.inner[0]!, g, stmts, prologue, c);
     }
   }
   if wrap == 1 {
@@ -862,259 +1974,280 @@ fn expand(ps: Pass, f: ir::Function, scope: integer, pl: Plan, x: integer, body:
   ir::NdBlock { block: [ir_pass_tree::block("Inline generator", stmts, ir::TyVoid, scope)] }
 }
 
-// Replace the loop over cursor `g` in `list`, outside every other loop, by generator `pl`.
-fn inline_walk(ps: Pass, f: ir::Function, scope: integer, pl: Plan, g: integer, list: &vector<ir::Node>, prologue: &vector<ir::Node>) -> boolean {
-  for i in 0..len(list) {
-    s = list[i]!;
-    match unspan(s) {
+// Replace the loop over cursor `g` in `list`, outside every other loop, by generator `pl`;
+// `c` counts it once it is found.
+fn inline_walk(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan, g: integer, list: vector<ir::Node>, prologue: vector<ir::Node>, c: Count) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in list {
+    if c.n > 0 {
+      out += [s];
+      continue;
+    }
+    match scope_fn::unspan(s) {
       NdLoop { block } => {
-        h = header(ps.ops, block[0]!, g);
-        if len(h) > 0 {
-          list[i] = expand(ps, f, scope, pl, h[0]!, tail(block[0]!.operators, h[1]!), prologue);
-          return true;
+        h = header(p, block[0]!, g);
+        if h.elem >= 0 {
+          c.n += 1;
+          out += [expand(b, p, f, scope, block[0]!.scope, pl, h.elem, tail_from(block[0]!.operators, h.from), prologue)];
+        } else {
+          out += [s];
         }
       },
       NdBlock { block } => {
-        ops = block[0]!.operators;
-        if inline_walk(ps, f, scope, pl, g, ops, prologue) {
-          list[i] = respan(s, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops)] });
-          return true;
+        ops = inline_walk(b, p, f, scope, pl, g, block[0]!.operators, prologue, c);
+        if c.n > 0 {
+          out += [respan(s, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops)] })];
+        } else {
+          out += [s];
         }
       },
-      _ => {},
-    }
-  }
-  false
-}
-
-// Per variable: how often the code names it, and how many of those are its release; -1 for a
-// variable no call sets.
-struct Roots {
-  named: vector<integer>,
-  frees: vector<integer>,
-}
-
-// The loop of `list` after `at` that steps `cursor`, -1 for none.
-fn loop_over(ps: Pass, list: vector<ir::Node>, at: integer, cursor: integer) -> integer {
-  for j in at + 1..len(list) {
-    if unspan(list[j]!) is NdLoop { block } {
-      if len(header(ps.ops, block[0]!, cursor)) > 0 {
-        return j;
+      _ => {
+        out += [s];
       }
     }
   }
-  -1
+  out
 }
+
+// The plan of the site whose loop `lp` walks `cursor`, made by `callee(args)`; `skip` where
+// the early pass leaves the site to the pass after the scope pass.
+fn site_plan(b: ir::Bundle, p: Pass, lp: ir::Block, cursor: integer, callee: integer, args: vector<ir::Node>) -> Plan {
+  h = header(p, lp, cursor);
+  taken = tail_from(lp.operators, h.from);
+  left = leaves(taken);
+  p.recvs = [Recv { d: p.cur, x: h.elem, body: taken, directs: [], outer: -1 }];
+  pl = plan(b, p, callee, args, left.out || left.far, 0, 0);
+  if !p.early {
+    return pl;
+  }
+  // Why an item keeps its copy is known here alone: the pass after the scope pass reads no
+  // walk.
+  if trace() && view_why(pl.why) {
+    eprintln("gen-inline: {p.fname} {ir_pass_tree::def_name(b, callee)} copies its item: {pl.why}");
+  }
+  if pl.why != "" || !in_place(pl) {
+    pl.skip = true;
+  }
+  pl
+}
+
+// The function before any site of it is inlined: how often it names a variable is counted
+// there, so a generator one site brought in is never a site itself.
+struct Roots { code: ir::Node, count: integer }
 
 // Inline every admitted site whose two statements are in `list`, then the lists inside it.
-fn rewrite_list(ps: Pass, f: ir::Function, roots: Roots, list: &vector<ir::Node>, scope: integer) -> integer {
-  done = 0;
+fn rewrite_list(b: ir::Bundle, p: Pass, f: ir::Function, rc: Roots, list: vector<ir::Node>, scope: integer, c: Count) -> vector<ir::Node> {
+  cur: vector<ir::Node> = [for s in list { s }];
   at = 0;
-  #ends "each round moves `at` forward or replaces the site by its prologue, past which it moves"
-  while at < len(list) {
+  #ends "a round moves on by a statement, or replaces a site by statements that are none"
+  while at < len(cur) {
     cursor = -1;
     callee = -1;
-    cargs: vector<ir::Node> = [];
-    if unspan(list[at]!) is NdSet { var, inner } {
-      if unspan(inner) is NdCall { def_nr, args } {
-        cd = ps.b.data.definitions[def_nr]!;
-        if (scope_fn::base(cd.returned[0] ?? ir::TyVoid) is TyIterator) && cd.def_type == 1 {
+    args: vector<ir::Node> = [];
+    match scope_fn::unspan(cur[at]!) {
+      NdSet { var, inner } => {
+        fc = ir_pass_tree::call_def(inner);
+        if fc >= 0 && b.data.definitions[fc]!.def_type == 1 && scope_fn::base(b.data.definitions[fc]!.returned[0] ?? ir::TyVoid) is TyIterator {
           cursor = var;
-          callee = def_nr;
-          cargs = args;
+          callee = fc;
+          args = ir_pass_tree::args_of(inner);
+        }
+      },
+      _ => {}
+    }
+    loop_at = -1;
+    held = HELD_NONE;
+    if cursor >= 0 {
+      for s in cur {
+        if s#index > at && loop_at < 0 {
+          h = site_loop(p, s, cursor);
+          if h != HELD_NONE {
+            loop_at = s#index;
+            held = h;
+          }
         }
       }
     }
-    loop_at = if cursor >= 0 { loop_over(ps, list, at, cursor) } else { -1 };
-    if loop_at >= 0 {
-      named = if cursor < len(roots.named) { roots.named[cursor]! } else { 0 };
-      frees = if cursor < len(roots.frees) { roots.frees[cursor]! } else { 0 };
-      lp = match unspan(list[loop_at]!) {
-        NdLoop { block } => block[0]!,
-        _ => ir_pass_tree::block("", [], ir::TyVoid, 0),
-      };
-      h = header(ps.ops, lp, cursor);
-      cname = ps.b.data.definitions[callee]!.name;
-      pl = refused("the generator is named beyond its one loop");
-      if named >= 0 && named == 3 + frees {
-        body = tail(lp.operators, h[1]!);
-        left = leaves(body);
-        stack: vector<integer> = [];
-        pl = plan(ps, callee, cargs, left.out || left.far, stack);
-        if ps.early {
-          read: vector<integer> = [];
-          if pl.why == "" {
-            in_place(pl, read);
-          }
-          if len(read) == 0 {
-            // No vector is read in place: the pass after the scope pass decides.
-            at += 1;
-            continue;
-          }
-          whole = ir::NdInsert { items: body };
-          named_in_body = false;
-          for a in read {
-            if mentions(whole, a) > 0 {
-              named_in_body = true;
-            }
-          }
-          if named_in_body {
-            // What the body does to the vector is a cursor's to follow (`@FR-I-Position`): the
-            // pass after the scope pass decides the rest.
-            if trace() {
-              eprintln("gen-inline: {ps.fname} {cname} walks its vector as a cursor: the loop's body names the vector");
-            }
-            at += 1;
-            continue;
-          }
-        }
-      }
-      if pl.why == "" {
-        body = strip_frees(ps.ops, tail(lp.operators, h[1]!), cursor);
-        prologue: vector<ir::Node> = [];
-        list[loop_at] = expand(ps, f, scope, pl, h[0]!, body, prologue);
-        added = len(prologue);
-        spliced: vector<ir::Node> = [for k in 0..at { list[k]! }];
-        spliced += prologue;
-        for k in at + 1..len(list) {
-          spliced += [list[k]!];
-        }
-        list = strip_frees(ps.ops, spliced, cursor);
-        if trace() {
-          eprintln("gen-inline: {ps.fname} {cname} inlined");
-        }
-        done += 1;
-        at += added;
+    if loop_at < 0 {
+      at += 1;
+      continue;
+    }
+    named = if cursor < rc.count { mentions(rc.code, cursor) } else { 0 };
+    frees = if cursor < rc.count { frees_of(p, rc.code, cursor) } else { 0 };
+    pl = refused("the generator is named beyond its one loop");
+    if named == 3 + frees {
+      pl = site_plan(b, p, held_loop(cur[loop_at]!, held), cursor, callee, args);
+      if pl.skip {
+        // No vector is read in place: the pass after the scope pass decides.
+        at += 1;
         continue;
       }
-      if trace() && !ps.early {
-        eprintln("gen-inline: {ps.fname} {cname} kept: {pl.why}");
+    }
+    if pl.why != "" {
+      if trace() && !p.early {
+        eprintln("gen-inline: {p.fname} {ir_pass_tree::def_name(b, callee)} kept: {pl.why}");
+      }
+      at += 1;
+      continue;
+    }
+    lp = held_loop(cur[loop_at]!, held);
+    h = header(p, lp, cursor);
+    body = strip_frees(p, tail_from(lp.operators, h.from), cursor);
+    prologue: vector<ir::Node> = [];
+    inner_scope = match scope_fn::unspan(cur[loop_at]!) {
+      NdBlock { block } => if held >= 0 { block[0]!.scope } else { scope },
+      _ => scope
+    };
+    placed = expand(b, p, f, inner_scope, lp.scope, pl, h.elem, body, prologue);
+    next: vector<ir::Node> = [];
+    for s in cur {
+      i = s#index;
+      if i == at {
+        next += prologue;
+      } else if i == loop_at {
+        next += [put_loop(s, held, placed)];
+      } else {
+        next += [s];
       }
     }
-    at += 1;
+    cur = strip_frees(p, next, cursor);
+    if trace() {
+      eprintln("gen-inline: {p.fname} {ir_pass_tree::def_name(b, callee)} inlined");
+      with_record: vector<integer> = [];
+      captured(pl, with_record);
+      for d in with_record {
+        eprintln("gen-inline: {p.fname} {ir_pass_tree::def_name(b, d)} called with its record");
+      }
+    }
+    c.n += 1;
+    at += len(prologue);
   }
-  for i in 0..len(list) {
-    n = 0;
-    list[i] = rewrite_in(ps, f, roots, list[i]!, n);
-    done += n;
-  }
-  done
+  [for s in cur { rewrite_in(b, p, f, rc, s, c) }]
 }
 
-fn rewrite_in(ps: Pass, f: ir::Function, roots: Roots, v: ir::Node, n: &integer) -> ir::Node {
-  u = unspan(v);
-  match u {
+// The loop statement `v` holds at `held`.
+fn held_loop(v: ir::Node, held: integer) -> ir::Block {
+  match scope_fn::unspan(v) {
+    NdLoop { block } => block[0]!,
+    NdBlock { block } => match scope_fn::unspan(block[0]!.operators[held]!) {
+      NdLoop { block: lp } => lp[0]!,
+      _ => block[0]!
+    },
+    _ => ir_pass_tree::block("", [], ir::TyVoid, 0)
+  }
+}
+
+// Statement `v` with `placed` where it held its loop.
+fn put_loop(v: ir::Node, held: integer, placed: ir::Node) -> ir::Node {
+  if held < 0 {
+    return placed;
+  }
+  match scope_fn::unspan(v) {
     NdBlock { block } => {
-      ops = block[0]!.operators;
-      n += rewrite_list(ps, f, roots, ops, block[0]!.scope);
+      ops: vector<ir::Node> = [];
+      for o in block[0]!.operators {
+        ops += [if o#index == held { placed } else { o }];
+      }
       respan(v, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops)] })
     },
-    NdLoop { block } => {
-      ops = block[0]!.operators;
-      n += rewrite_list(ps, f, roots, ops, block[0]!.scope);
-      respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, ops)] })
-    },
+    _ => placed
+  }
+}
+
+fn rewrite_in(b: ir::Bundle, p: Pass, f: ir::Function, rc: Roots, v: ir::Node, c: Count) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => respan(v, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, rewrite_list(b, p, f, rc, block[0]!.operators, block[0]!.scope, c))] }),
+    NdLoop { block } => respan(v, ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, rewrite_list(b, p, f, rc, block[0]!.operators, block[0]!.scope, c))] }),
     _ => {
-      kids: vector<ir::Node> = [];
-      for c in scope_fn::children(u) {
-        k = 0;
-        kids += [rewrite_in(ps, f, roots, c, k)];
-        n += k;
+      kids = scope_fn::children(v);
+      if len(kids) == 0 {
+        return v;
       }
-      respan(v, ir_pass_tree::with_children(u, kids))
-    },
-  }
-}
-
-// The variables a call sets, each with how often the code names it and how often it is released.
-fn roots_of(ops: Ops, code: ir::Node, count: integer) -> Roots {
-  r = Roots { named: [for _ in 0..count { -1 }], frees: [for _ in 0..count { 0 }] };
-  mark_roots(code, r);
-  for g in 0..count {
-    if r.named[g]! >= 0 {
-      r.named[g] = mentions(code, g);
-      r.frees[g] = frees_of(ops, code, g);
+      ir_pass_tree::with_children(v, [for k in kids { rewrite_in(b, p, f, rc, k, c) }])
     }
   }
-  r
 }
 
-fn mark_roots(v: ir::Node, r: Roots) {
-  u = unspan(v);
-  if u is NdSet { var, inner } {
-    if unspan(inner) is NdCall && var < len(r.named) {
-      r.named[var] = 0;
-    }
+// The parameter that is the hidden VECTOR result buffer of definition `d`, -1 for none.  A
+// vector buffer only: a record buffer may be the record a by-value parameter names
+// (`@FR-H-CopySelf`, `x = f(x)`).
+fn result_buffer(d: ir::Definition) -> integer {
+  idx = binds::hidden_return_buffer_attr(d);
+  if idx == null {
+    return -1;
   }
-  for c in scope_fn::children(u) {
-    mark_roots(c, r);
+  a = d.attributes[idx!];
+  if a == null || !(scope_fn::base(a!.typedef[0] ?? ir::TyVoid) is TyVector) {
+    return -1;
   }
+  v = binds::var_named(d.variables, a!.name);
+  if v == own::MAX { -1 } else { v }
 }
 
-// Run every generator its one loop makes and walks as that loop, after the scope pass.  Answers
-// the sites inlined.
-pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
-  rewrite_program_at(b, false, 0, observes_entries)
-}
-
-// The VECTOR clause: the sites whose generator reads a caller's vector in place, taken before
-// the walk decision (`@FR-R-WalkPlain`) and the scope pass, which then judge the walk and place
-// every release as for a `for` the program wrote.  The definitions below `done_below` were laid
-// out by an earlier run of the scope pass; `observes_entries` is what the pipeline's later passes
-// get, so a run that counts function entries keeps every generator here as well.
-pub fn rewrite_program_early(b: ir::Bundle, done_below: integer, observes_entries: boolean = false) -> integer {
-  rewrite_program_at(b, true, done_below, observes_entries)
-}
-
-fn rewrite_program_at(b: ir::Bundle, early: boolean, done_below: integer, observes_entries: boolean) -> integer {
+fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_entries: boolean) -> integer {
   // A run that counts the functions it enters (`loft test`'s coverage) keeps a generator a
   // generator: an inlined one would never be entered.
   if off() || observes_entries {
     return 0;
   }
-  ops = Ops {
-    next: lower::find(b, "OpCoroutineNext") ?? -1,
-    exhausted: lower::find(b, "OpCoroutineExhausted") ?? -1,
-    free_ref: lower::find(b, "OpFreeRef") ?? -1,
-    set_pos: lower::find(b, "OpCursorSetPos") ?? -1,
-  };
-  if ops.next < 0 || ops.exhausted < 0 || ops.free_ref < 0 {
+  next = lower::find(b, "OpCoroutineNext") ?? -1;
+  exhausted = lower::find(b, "OpCoroutineExhausted") ?? -1;
+  free_ref = lower::find(b, "OpFreeRef") ?? -1;
+  set_pos = lower::find(b, "OpCursorSetPos") ?? -1;
+  if next < 0 || exhausted < 0 || free_ref < 0 {
     return 0;
   }
   total = 0;
-  for d in 0..len(b.data.definitions) {
-    def = b.data.definitions[d]!;
-    if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+  for d in b.data.definitions {
+    d_nr = d#index;
+    if !ir_pass_tree::has_body(d) || (early && d_nr < upto) || !calls(d.code[0]!, next) {
       continue;
     }
-    if early && d < done_below {
-      continue;
-    }
-    code = def.code[0]!;
-    if !calls_op(code, ops.next) {
-      continue;
-    }
-    f = &b.data.definitions[d].variables;
+    f = &b.data.definitions[d_nr].variables;
     if f == null {
       continue;
     }
-    roots = roots_of(ops, code, len(f.variables));
-    // The function's own code is out of the definition while it is rewritten: a generator that
-    // reaches itself is no loft function to inline.
-    b.data.definitions[d].code = [ir::NdNull];
-    ps = Pass { b: b, ops: ops, fname: def.name, early: early, done_below: done_below };
-    n = 0;
-    code = rewrite_in(ps, f, roots, code, n);
-    b.data.definitions[d].code = [code];
-    if n > 0 {
+    p = Pass {
+      next: next,
+      exhausted: exhausted,
+      free_ref: free_ref,
+      set_pos: set_pos,
+      cur: d_nr,
+      fname: d.name,
+      early: early,
+      upto: upto,
+      result_buffer: result_buffer(d),
+      recvs: [],
+      cw_done: [for _d in b.data.definitions { false }],
+      cw_mask: [for _d in b.data.definitions { 0 }]
+    };
+    rc = Roots { code: d.code[0]!, count: len(f.variables) };
+    c = Count { n: 0 };
+    // The loops of the code before the rewrite keep their ranges, as the function's own loop
+    // record does when its intervals are computed again.
+    loops = if early { ir_pass_tree::LoopRanges { rows: [] } } else { ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d_nr, scope::intervals(d.code[0]!, f, scope::ops_of(b)))] } };
+    nc = rewrite_in(b, p, f, rc, d.code[0]!, c);
+    if c.n > 0 {
+      b.data.definitions[d_nr].code = [nc];
       if !early {
-        // The loops of the code before the rewrite keep their ranges, as the function's own
-        // loop record does when its intervals are computed again.
-        prev_iv = scope::intervals(def.code[0]!, def.variables, scope::ops_of(b));
-        ir_pass_tree::relayout_with(b, d, ir_pass_tree::LoopRanges { rows: [ir_pass_tree::saved_loops(d, prev_iv)] });
+        ir_pass_tree::relayout_with(b, d_nr, loops);
       }
-      total += n;
+      total += c.n;
     }
   }
   total
+}
+
+// Run every generator its one loop makes and walks as that loop.  Answers the sites inlined.
+pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
+  rewrite_program_at(b, false, 0, observes_entries)
+}
+
+// The VECTOR clause: the sites whose generator reads a caller's vector in place, taken
+// before the walk decision (`@FR-R-WalkPlain`) and the scope pass, which then judge the walk
+// and place every release as for a `for` the program wrote.  The definitions before `upto`
+// have their walks decided; `observes_entries` is what the pipeline's later passes get, so a
+// run that counts function entries keeps every generator here as well.
+pub fn rewrite_program_early(b: ir::Bundle, upto: integer, observes_entries: boolean = false) -> integer {
+  rewrite_program_at(b, true, upto, observes_entries)
 }

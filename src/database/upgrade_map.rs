@@ -398,6 +398,11 @@ impl Deriver<'_> {
         {
             lines.push(format!("@ref {}", if new { "new" } else { "old" }));
         }
+        // A `File` names a handle of the process that wrote it, which the conversion of its
+        // record drops (`@FR-H-Handle`): a closure holding one is never copied whole either.
+        if seen.iter().any(|t| self.name(new, *t) == "File") {
+            lines.push(format!("@file {}", if new { "new" } else { "old" }));
+        }
         for t in &seen {
             let name = self.name(new, *t);
             if let Some(l) = full

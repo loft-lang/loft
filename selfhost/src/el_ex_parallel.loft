@@ -20,6 +20,18 @@ fn is_mutating_op(nm: text) -> boolean {
     || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpHashRemove"
 }
 
+// The operand an operator writes, or -1 for one that writes none: the second where it copies or
+// removes INTO it (`OpCopyRecord(src, dst, tp)`), else the first.
+fn written_operand(nm: text) -> integer {
+  if nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" {
+    1
+  } else if is_mutating_op(nm) {
+    0
+  } else {
+    -1
+  }
+}
+
 fn base_var(e: el::El, n: ir::Node) -> integer {
   cur = n;
   for _step in 0..32 {
@@ -40,7 +52,7 @@ fn base_var(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
-fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
+pub fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
   if fn_nr < 0 || fn_nr >= len(e.b.data.definitions) {
     return false;
   }
@@ -77,7 +89,9 @@ fn node_writes_var(e: el::El, n: ir::Node, target: integer, seen: &vector<intege
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
         nm = el::def(e, def_nr).name;
-        if is_mutating_op(nm) && len(args) > 0 && base_var(e, args[0]!) == target {
+        // `@FR-I-Map` — a copy made FROM the parameter (`c = r;`) writes the copy, not it.
+        w = written_operand(nm);
+        if w >= 0 && w < len(args) && base_var(e, args[w]!) == target {
           return true;
         }
         if binds::is_loft_defined(el::def(e, def_nr)) {

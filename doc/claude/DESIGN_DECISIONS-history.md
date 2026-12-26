@@ -5637,3 +5637,55 @@ Measured that day on both backends, `keep` printing `p<x>` and `dbl` printing `f
 
 Decided: the item-by-item order is the one order; the staged order stays only where the
 program stores a stage.  Recorded as open in the entry until the lowering is built.
+
+**One evaluation, built 2026-12-24.**  The eager lowering of `map` and `filter` over a vector
+is removed: the vector form is the cursor form collected, and a chain, a `for`, a
+comprehension or a `reduce` that walks a stage at once takes its cursor.  Decided by the owner
+the same day: *"map and filter never edit their source; make it an error"*, and *"we
+semantically copy each record but we still want to optimize that away in most cases"* (the
+view clause of `@FR-R-GenInline` does, where the callback only reads).
+
+Measured against the build before the removal (`83e96754f`), each on the interpreter and the
+C backend: 77 one-case programs (element kinds, callback kinds, sources, consumers) answer
+the same in 76, the one difference a `for` over `map(v, f)` whose body appends to `v` (20
+before, 38 now); 55 programs of the corpus that use `map` or `filter` differ in one,
+`tests/scripts/13-map-filter-reduce.loft`, which asserted that a callback's write reached the
+source and now asserts the opposite.  Seconds for ten passes of the plain spellings on the C
+backend at `-O3`, before and after (measured on the removal's first build): a filter over
+5 M records 0.816 and 0.152, filter then map over them 0.996 and 0.312, a filter over 2 M
+texts 0.918 and 0.263, filter then map over them 0.934 and 0.191, a map over texts 0.444 and
+0.239, a map over records 0.355 and 0.342; over 20 M numbers a map 1.023 and 1.030, a filter
+0.387 and 0.389, filter then map 0.772 and 0.872, and the collected forms 0.442 and 0.470,
+0.267 and 0.356, 0.409 and 0.484.  The number rows that got slower are open.
+
+Three defects of `main` (`54be50fce`) met on the way and fixed with it: a comprehension over
+a cursor of its own destination inside a loop answered an empty vector
+(`v = [for y in v as iterator<integer> { y + 1 }]`, second turn); a cursor over a keyed
+collection inside an interface default method ended in an internal compiler error; and a
+`map` to a tuple with a text, bound and then filtered, was refused as a change of type once
+both ran through the cursor.
+
+The 52 cells of the pinned language suite that call `map` or `filter`, each on both backends
+against the build before: seven failed on the first run of the removal, and each named a
+defect the hand-written cursor form already had.  A body over `vector<T>` at a function type
+read the slot's address as the function (`fs as iterator<fn(integer) -> integer>` crashed
+the interpreter and the C backend refused it).  A cursor was not isolated from a replace of
+its source written in a callback it was handed
+(`map(hc as iterator<P>, |p| { hc = other(); … })` read the released collection: `6null`).
+A sandboxed function reaching an instance of an ungated standard-library template was
+refused as reaching library `coroutine`, and an instance did not carry its template's gate.
+A refusal of the collecting comprehension was replaced by a line that named no cause.  One
+cell asserted the write-through the ruling ended (`map(ps, |p| { p.x = 7; 1 })` leaving 7 in
+the source): its control now runs through `count_if`, whose callback is handed the element
+itself.  `count_if`, `any`, `all` and `reduce` over a collection still hand their callback
+the element, so a write there reaches the source: the ruling was for `map` and `filter`.
+
+Two more of the 52 failed on the build before as well, so a comparison of the two builds did
+not show them; reading the exit of each cell did.  Both came with the first half of this
+decision (`map` and `filter` declared on `iterator<T>`).  `v[1..3].map(f)` answered a cursor
+and `m = v[1..3].map(f)` ended in an internal compiler error: a slice receiver was made a
+vector only for a method no iterator declares, and the two were now declared on both; a
+slice receiver is a vector for every method a vector declares.  And the cell for a generator
+source asserted `"{map(nums(4), dbl)}" == "[0,2,4,6]"`, which this decision changes (a cursor
+in, a cursor out: `iterator`); it collects with a comprehension now.  After these the whole
+of `rules/` — 2570 cells — passes on the interpreter.

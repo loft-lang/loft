@@ -585,7 +585,9 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
         else:
             failed_fn = ""
             for fn in native_fns:
-                rc_x, out_x, err_x = _proc([exe, fn], exec_env, timeout, cwd=exec_cwd)
+                # The file's `@ARGS` go to a function that takes them, as on the interpreter.
+                given = () if not user_args or _takes_nothing(f, fn) else user_args
+                rc_x, out_x, err_x = _proc([exe, fn, *given], exec_env, timeout, cwd=exec_cwd)
                 if rc_x != 0 or (check_df and DOUBLE_FREE_RE.search(out_x + err_x)):
                     tail = _clean_cell((err_x.strip().splitlines() or out_x.strip().splitlines() or [f"exit {rc_x}"])[-1])[:80]
                     failed_fn = f"{fn}: {tail}"
@@ -791,11 +793,7 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
     if is_script:
         if discovered_fns is not None and len(discovered_fns) == 0:
             return "pass"
-        rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], tool_env, timeout, cwd=run_cwd)
-        if rc_c != 0 or not os.path.exists(got_c):
-            cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-            return f"refused {cwhat}".strip()
-        return _compile_and_run_emitted_c(
+        return _run_cgen_unit(cgen, st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
             f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
             mode="script", user_args=user_args, native_fns=(), out_w=out_w,
             check_df=check_df, cacheable=cacheable,
@@ -806,28 +804,47 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
     native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
     if not native_fns:
         return "pass"
-    if "main" in native_fns:
-        rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], tool_env, timeout, cwd=run_cwd)
-        if rc_c != 0 or not os.path.exists(got_c):
-            cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-            return f"refused {cwhat}".strip()
-        return _compile_and_run_emitted_c(
+    # No function takes another's verdict (`test_runner::c_file_tests`): each runs on its own.  A
+    # `main` that is alone, or takes arguments, is the program and gets a unit of its own; one
+    # that takes none runs from the unit of the other functions, which spares compiling the file
+    # twice.
+    others = [fn for fn in native_fns if fn != "main"]
+    if "main" in native_fns and others and _takes_nothing(f, "main"):
+        others = native_fns
+    elif "main" in native_fns:
+        comp = _run_cgen_unit(cgen, st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
             f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
             mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
             check_df=check_df, cacheable=cacheable,
         )
-    fn_flags = [arg for fn in native_fns for arg in ("--fn", fn)]
-    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, "--tests", *fn_flags], tool_env, timeout, cwd=run_cwd)
-    if rc_c != 0 or not os.path.exists(got_c):
-        cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
-        if "no test functions" in cwhat:
-            return "pass"
-        return f"refused {cwhat}".strip()
+        if comp != "pass" or not others:
+            return comp
+    fn_flags = [arg for fn in others for arg in ("--fn", fn)]
+    refused = _run_cgen_unit(cgen, st_path, got_c, ("--tests", *fn_flags), tool_env, timeout, run_cwd)
+    if refused:
+        return "pass" if "no test functions" in refused else refused
     return _compile_and_run_emitted_c(
         f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
-        mode="tests", user_args=(), native_fns=native_fns, out_w="",
+        mode="tests", user_args=user_args, native_fns=others, out_w="",
         check_df=check_df, cacheable=cacheable,
     )
+
+
+def _takes_nothing(f, fn):
+    """The program's function `fn` is declared without a parameter."""
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        return re.search(rf"(?m)^(?:pub )?fn {re.escape(fn)}\(\s*\)", fh.read()) is not None
+
+
+def _run_cgen_unit(cgen, st_path, got_c, flags, tool_env, timeout, run_cwd):
+    """`cgen` writes the unit `got_c`: "" when it did, else its refusal as the verdict."""
+    if os.path.exists(got_c):
+        os.unlink(got_c)
+    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, *flags], tool_env, timeout, cwd=run_cwd)
+    if rc_c == 0 and os.path.exists(got_c):
+        return ""
+    cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
+    return f"refused {cwhat}".strip()
 
 
 class CacheStats:
@@ -1205,7 +1222,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
         # ── Stage 3B (`cgen`, keyed by `closed_sha` + `D_cgen`, reusing the SAME closed `.store`!) ──
         cand_fns = discovered_fns if discovered_fns is not None else src_test_fns
         native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
-        comp_sig = [is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
+        comp_sig = [verdict_cache.COMPILED_RUN, is_script, bool(fail_file), list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df))] + ([osig] if keep else [])
         cg_rec = vdict.get("lil_closed_cgen") if use_vc else None
         if cg_rec and cg_rec.get("closed") == closed_sha and cg_rec.get("cgen_d") == cl.get("cgen") and cg_rec.get("sig") == comp_sig:
             STATS.hit(f, "cgen", verdict_cache.stage_written_this_run(f, libs, "lil_closed_cgen"))

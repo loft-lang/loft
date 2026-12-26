@@ -21,7 +21,10 @@ The files go to the `tools` pre-release of the loft repository, which is no rele
 files are replaced as the integration branch moves.  Each is named for what it was built from,
 `<tool>-<key>-linux-x86_64.tar.gz`: a tool's key is `scratch.tool_digest`.  The archive holds all
 the tool needs to start, its program and the libraries it opens; one that does not start from an
-empty directory is refused.  `loft-<stamp>-linux-x86_64.gz` is loft alone, under the stamp of its
+empty directory is refused, and so is one that fails the tests beside it, `tools/<tool>/tests/`
+(`selfhost/bench/tool_tests.py`) or has none.  Offered is only from the oldest
+system the builds have to run on, which `tools-build.yml` states, and a program that asks for a newer
+C library than that system has is refused.  `loft-<stamp>-linux-x86_64.gz` is loft alone, under the stamp of its
 sources (`build.rs`, `scratch.source_stamp`).  One name is one content, so a file that is there already is
 never replaced.  Run it after the checks of the joined tree passed: being listed says checked.
 
@@ -46,6 +49,7 @@ import glob
 import gzip
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -56,9 +60,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_tools_fetch  # noqa: E402
-from lil_tools_fetch import (ROOT, REPO, Refused, _out, _starts, asset_of, download, get_loft,  # noqa: E402
+from lil_tools_fetch import (ROOT, REPO, Refused, _no_start, _out, asset_of, download, get_loft,  # noqa: E402
                              objects_asset, scratch, state_asset)
 import tool_state  # noqa: E402
+import tool_tests  # noqa: E402
 
 TAG = "tools"
 ENV = {"LOFT_NO_WARNINGS": "1"}
@@ -191,8 +196,7 @@ def times_file(key):
 
 
 def times_rows(tops):
-    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root.
-    The memory cells stay empty: what the build records there is not the process's own."""
+    """The rows of every `times.tsv` a build left below `tops`, one per file, named from the root."""
     rows = {}
     for path in sorted(p for top in tops for p in glob.glob(f"{top}/**/times.tsv", recursive=True, include_hidden=True)):
         with open(path, encoding="utf-8") as fh:
@@ -203,7 +207,7 @@ def times_rows(tops):
                     continue
                 file = cells[0].removeprefix(ROOT + os.sep)
                 row = rows.setdefault(file, ["", "", "", "", ""])
-                for i in (0, 2, 4):  # front_ms, cc_ms, unit_bytes
+                for i in range(5):
                     row[i] = cells[1 + i] or row[i]
     return rows
 
@@ -219,10 +223,12 @@ def keep_times(name, key, seconds):
             fh.write("file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram\n")
             for file, row in sorted(rows.items()):
                 fh.write("\t".join([file, *row, name]) + "\n")
-        cost = sorted(((int(r[2] or 0), int(r[4] or 0), f) for f, r in rows.items()), reverse=True)
-        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles in all.", "",
-                 "| file | C compile | size of its C |", "|---|---|---|"]
-        text += [f"| `{f}` | {ms / 1000:.1f} s | {size >> 10} KB |" for ms, size, f in cost[:15]]
+        cost = sorted(((*(int(c or 0) for c in (r[2], r[0], r[3], r[4])), f) for f, r in rows.items()), reverse=True)
+        text += ["", f"{len(rows)} files, {sum(c[0] for c in cost) / 1000:.0f} s of C compiles and "
+                 f"{sum(c[1] for c in cost) / 1000:.0f} s of front end by file.", "",
+                 "| file | C compile | its peak memory | front end | size of its C |", "|---|---|---|---|---|"]
+        text += [f"| `{f}` | {ms / 1000:.1f} s | {kib >> 10} MiB | {front / 1000:.1f} s | {size >> 10} KB |"
+                 for ms, front, kib, size, f in cost[:15]]
     else:
         text += ["", "Built as one program: no figures per file."]
     page = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -247,6 +253,28 @@ def private(path):
     return None
 
 
+def oldest_system():
+    """`(the Ubuntu version offered builds have to run on, the one here)`."""
+    with open(os.path.join(ROOT, ".github", "workflows", "tools-build.yml"), encoding="utf-8") as fh:
+        stated = re.search(r"^  loft:\n(?:    .*\n)*?    runs-on: ubuntu-([0-9.]+)$", fh.read(), re.M)
+    try:
+        with open("/etc/os-release", encoding="utf-8") as fh:
+            here = dict(line.rstrip().replace('"', "").split("=", 1) for line in fh if "=" in line)
+    except OSError:
+        here = {}
+    return stated[1], here.get("VERSION_ID") if here.get("ID") == "ubuntu" else None
+
+
+def too_new(path):
+    """Why the program or library at `path` does not start with this system's C library, or `None`.
+    Read from the names of the versions it asks for."""
+    has = tuple(map(int, os.confstr("CS_GNU_LIBC_VERSION").split()[1].split(".")))
+    with open(path, "rb") as fh:
+        asked = {tuple(map(int, v.split(b"."))) for v in re.findall(rb"GLIBC_(\d+\.\d+)", fh.read())}
+    newest = max(asked, default=has)
+    return f"it asks for glibc {'.'.join(map(str, newest))}" if newest > has else None
+
+
 def pack(key, exe, packed):
     """Write the build `key`, whose program is `exe`, to the file `packed`: why it is not to be
     offered, or `None`."""
@@ -254,7 +282,7 @@ def pack(key, exe, packed):
         with open(exe, "rb") as src, gzip.GzipFile(packed, "wb", 9, mtime=0) as dst:
             shutil.copyfileobj(src, dst)
         why = private(exe)
-        return why and f"it holds {why}"
+        return f"it holds {why}" if why else too_new(exe)
     top = os.path.dirname(exe)
     # Not the `.loft/` a tool that ran leaves beside itself (its log).
     names = [n for n in sorted(os.listdir(top)) if n != scratch.MANIFEST and os.path.isfile(os.path.join(top, n))]
@@ -262,14 +290,17 @@ def pack(key, exe, packed):
         why = private(os.path.join(top, n))
         if why:
             return f"{n} holds {why}"
+        why = too_new(os.path.join(top, n))
+        if why:
+            return f"{n}: {why}"
     with tarfile.open(packed, "w:gz", compresslevel=9) as tar:
         for n in names:
             tar.add(os.path.join(top, n), n)
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(packed) as tar:
             tar.extractall(tmp, filter="data")
-        if not _starts(os.path.join(tmp, os.path.basename(exe))):
-            return "it does not start from an empty directory"
+        if why := _no_start(os.path.join(tmp, os.path.basename(exe))):
+            return f"it does not start from an empty directory: {why}"
     return None
 
 
@@ -307,9 +338,12 @@ def main():
     head = out_of(["git", "rev-parse", "HEAD"]).strip()
     if not out_of(["git", "branch", "-r", "--contains", head]).strip():
         sys.exit(f"{head[:10]} is not pushed")
+    oldest, here = oldest_system()
+    if here != oldest and not o.dry_run:
+        sys.exit(f"a build is offered from Ubuntu {oldest}, the oldest system it has to run on, where it is tested")
     there = json.loads(out_of(["gh", "release", "view", TAG, "-R", REPO, "--json", "assets"]))["assets"]
     names = {a["name"] for a in there}
-    refused = 0
+    refused, held = 0, set()
     with tempfile.TemporaryDirectory() as tmp:
         for key, exe in candidates(os.path.abspath(o.loft), o.only):
             asset = asset_of(key)
@@ -317,10 +351,13 @@ def main():
                 print(f"{key}: offered already")
                 continue
             packed = os.path.join(tmp, asset)
-            why = pack(key, exe, packed)
+            name = os.path.basename(exe)
+            fails = name in scratch.tools() and tool_tests.report(name, exe, o.loft)
+            why = "its tests fail" if fails else pack(key, exe, packed)
             if why:
                 print(f"{key}: refused, {why}")
                 refused = 1
+                held.add(name)
                 continue
             if o.dry_run:
                 print(f"{key}: would be uploaded")
@@ -339,7 +376,7 @@ def main():
                 except Refused as e:  # a figure lost is no failed build
                     print(f"{key}: its times were not uploaded: {e}")
     for name, packed in ((n, f(n)) for n in scratch.tools() for f in (state_file, objects_file)):
-        if o.only in (None, name) and os.path.isfile(packed):
+        if o.only in (None, name) and name not in held and os.path.isfile(packed):
             said = f"{os.path.basename(packed)}: {os.path.getsize(packed) >> 20} MB"
             if o.dry_run:
                 print(f"{said}, would be uploaded")

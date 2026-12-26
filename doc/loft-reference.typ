@@ -332,7 +332,7 @@ for x in items.iter().filter(|&&x| x > 0) {
 
 Upside Reads like natural language. No closure syntax, no double-reference in the filter predicate. x\#remove inside a filtered loop also safely removes the current element while iterating — something that requires careful index management in Rust.
 
-Downside The inline if filter is limited to the loop it lives in. For multi-stage pipelines, loft offers map(v, f), filter(v, pred), and reduce(v, init, f) as composable higher-order functions — see section 11. Rust's lazy iterator chain (.filter().map().take\_while()) avoids intermediate allocations; loft's higher-order functions allocate a new vector at each stage.
+Downside The inline if filter is limited to the loop it lives in. For multi-stage pipelines, loft offers map(v, f), filter(v, pred), and reduce(v, init, f) as composable higher-order functions — see section 11. Rust's lazy iterator chain (.filter().map().take\_while()) avoids intermediate allocations, and so does a chain in loft: v.filter(p).map(f) takes each item through every stage. Its result is a new vector, or a lazy cursor when the source is a generator; a stage stored in a variable is built whole, and there is no take\_while.
 
 === Loop attributes: \#first, \#count, \#index
 
@@ -559,7 +559,7 @@ let sum: i32 = scores.par_iter()
 
 Upside Built into the language — no external crate, no Cargo.toml edit. The compiler validates the worker function signature at the call site. Results are delivered in the original vector order. The thread count is set per call, making it easy to tune for the hardware at hand.
 
-Downside A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing fn values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — each stage allocates a new intermediate vector.
+Downside A worker is a named function, not a closure: context from the calling scope is passed as explicit arguments (read-only structs, collections, tuples, text, scalars or non-capturing fn values — any write to a worker parameter is a compile error). Nor may it touch shared outside state (no println, no file access) — a rule the compiler does not check. For multi-stage transformations, use map() / filter() / reduce() sequentially — a chain of them is one walk, with no vector in between.
 
 === Tree slots — &Tree? instead of &mut Option\<Box\<Tree\>\>
 
@@ -600,7 +600,7 @@ Downside Only the & tells a walk from a write: slot = &slot.left steps down, slo
 
 = vs Python
 
-Loft and Python share a similar surface syntax — assignment without type annotations, brace-free expressions, and names that just work. But loft is statically typed and compiled to bytecode, while Python is dynamically typed and interpreted. This page documents the most important differences so that Python programmers know exactly what they gain and what they give up.
+Loft and Python share a similar surface syntax — assignment without type annotations, brace-free expressions, and names that just work. But loft is statically typed and compiled — to a native binary through C, or to bytecode for the interpreter — while Python is dynamically typed and interpreted. This page documents the most important differences so that Python programmers know exactly what they gain and what they give up.
 
 === Variables — static types inferred at first assignment
 
@@ -811,7 +811,7 @@ nums.<span class="fn-call">append</span>(<span class="st">"x"</span>)           
 
 Upside All collection types — vector, hash, and sorted map — are built in; no extra import or install needed. Element types are checked at compile time. The same \[\] indexing syntax works on all three. for x in v if pred(x) { x\#remove; } safely removes the current element while iterating — something Python requires careful index management for.
 
-Downside Python's built-in dict and list are among the most heavily optimised data structures in any scripting runtime. Python also has set and frozenset (no loft equivalent), and ordered insertion semantics on dict (Python 3.7+), where a loft hash iterates in key order. Loft has comprehensions too (\[for x in v if x \> 0 { x \* 2 }\]), but they and the map() / filter() / reduce() higher-order functions build a whole vector at each stage, while Python's generators are lazy and allocation-free until consumed.
+Downside Python's built-in dict and list are among the most heavily optimised data structures in any scripting runtime. Python also has set and frozenset (no loft equivalent), and ordered insertion semantics on dict (Python 3.7+), where a loft hash iterates in key order. Loft has comprehensions too (\[for x in v if x \> 0 { x \* 2 }\]), but over a vector they and map() / filter() build the whole result as a vector, where Python's generator expressions are lazy; the lazy form in loft is a generator (section 15). A chain such as v.filter(p).map(f) takes each item through every stage, so it builds no vector in between.
 
 === Closures — same-scope capture works
 
@@ -1048,7 +1048,7 @@ Upside Loft's \*\* exponentiation operator matches Python's — 2 \*\* 10 == 102
 
 Downside Python's \*\* additionally handles complex numbers, and its three-argument pow(base, exp, mod) form computes modular exponentiation efficiently; loft has neither.
 
-=== Iterators and generators — typed cursors, eager map
+=== Iterators and generators — typed cursors, and a map that keeps the kind it was given
 
 ```rust
 fn squares(n: integer) -> iterator<integer> {
@@ -1093,9 +1093,9 @@ only = next(big, <span class="nm">0</span>)              <span class="cm"># 2</s
 pairs = zip(names, ages)         <span class="cm"># also chain, islice, takewhile, ...</span>
 ```
 
-Upside A generator is written as in Python: yield hands out one value and yield from forwards another generator's values. g\#next takes one item, and a for over the same generator goes on where that step stopped. Any source a for walks becomes a cursor with as iterator\<T\>, and the item type is checked at compile time. Three things Python needs a library for are built in: peek(it) looks one item ahead, it\#count says how many items were taken, and x\#remove removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.
+Upside A generator is written as in Python: yield hands out one value and yield from forwards another generator's values. g\#next takes one item, and a for over the same generator goes on where that step stopped. Any source a for walks becomes a cursor with as iterator\<T\>, and the item type is checked at compile time. map and filter over a generator are lazy, as in Python; over a vector they give a vector. Three things Python needs a library for are built in: peek(it) looks one item ahead, it\#count says how many items were taken, and x\#remove removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.
 
-Downside map and filter build a whole vector, also when the source is a generator. A lazy pipeline is a generator you write, as lazy\_map above. The standard library has no zip, chain, islice or takewhile; each is a generator of a few lines. A generator has no return value and no send(): a value goes in through a record the generator and its consumer share. There is no for … else, and a generator cannot be copied for a second pass, as itertools.tee does. next(g) is refused: the step is written g\#next.
+Downside The standard library has no zip, chain, islice or takewhile; each is a generator of a few lines, and the registry's iter package has zip, take and more. A generator has no return value and no send(): a value goes in through a record the generator and its consumer share. There is no for … else, and a generator cannot be copied for a second pass, as itertools.tee does. next(g) is refused: the step is written g\#next.
 
 
 = Keywords
@@ -9200,18 +9200,6 @@ pub fn sum_by < T, K: Addable > (self: vector<T>, key: fn(T) -> K, init: K? = nu
 The sum of a key over the elements: `v.sum\_by(fn(o: Order) -\> float { o.price })`.  The key is any `Addable` value; `init` is the identity to start from, and left out it is the key type's own zero (0, 0.0), so an empty vector sums to it.
 
 ```rust
-pub fn filter < T > (self: vector<T>, f: fn(T) -> boolean) -> vector<T>
-```
-
-Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
-
-```rust
-pub fn map < T, U > (self: vector<T>, f: fn(T) -> U) -> vector<U>
-```
-
-What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's element is what `f` returns, so a map can change the element type.
-
-```rust
 pub fn reduce < T, U > (self: vector<T>, init: U, f: fn(U, T) -> U) -> U
 ```
 
@@ -10117,6 +10105,18 @@ pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T>
 ```
 
 The items of a cursor `f` answers true for, one per step: `filter(g, f)` or `g.filter(f)`.
+
+```rust
+pub fn filter<T>(self: vector<T>, f: fn(T) -> boolean) -> vector<T>
+```
+
+Keep the elements `f` answers true for, in order: `filter(v, f)` or `v.filter(f)`.
+
+```rust
+pub fn map<T, U>(self: vector<T>, f: fn(T) -> U) -> vector<U>
+```
+
+What `f` answers for each element, in order: `map(v, f)` or `v.map(f)` — the result's element is what `f` returns, so a map can change the element type.
 
 == JSON
 

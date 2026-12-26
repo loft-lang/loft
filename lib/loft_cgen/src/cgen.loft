@@ -266,6 +266,7 @@ pub struct Cx {
   pub ps: opt_decode_structure::PsPlan,
   // `@PLN229` / `@PLN249`: split-unit and per-file compilation state.
   pub split_units: boolean,
+  pub whole: boolean,
   pub per_file: boolean,
   pub placed: per_file::PlacedState,
   pub tp_ids: vector<integer>,
@@ -330,7 +331,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     dlv_descs: [for _ in 0..len(b.types) { "" }],
     dlv_flat: [for _ in 0..len(b.types) { false }],
     dlv_flats: [for _ in 0..len(b.types) { "" }],
-    main_dir: cgen_names::program_dir(cgen_names::main_file(b)),
+    main_dir: opt_names::main_dir(b),
     std_dir: cgen_names::std_dir(b),
     file_names: [],
     tids: cgen_names::type_idents_for(b, placed),
@@ -339,6 +340,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,
+    whole: ir::shipped_units(),
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
@@ -370,8 +372,9 @@ fn empty_body(code: vector<ir::Node>) -> boolean {
 
 // The unit's defines (`unit_defines`) for a unit that reaches nothing but an empty `main`: no
 // thread, none of the optional runtimes.
-fn unit_defines() -> text {
-  "#define LOFT_NO_THREADS 1\n#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
+fn unit_defines(shipped: boolean = false) -> text {
+  depth = if shipped || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
+  "#define LOFT_NO_THREADS 1\n{depth}"
 }
 
 // Always written (`Cx::type_name_table`): the heap ceiling's report names a type by it too.
@@ -396,7 +399,7 @@ fn bind_tables() -> text {
 // declarations and the two definitions.
 fn empty_function(b: ir::Bundle, d: ir::Definition, decls: &text, bodies: &text) {
   name = d.name;
-  file = cgen_names::name_from(d.position.file, cgen_names::program_dir(cgen_names::main_file(b)), cgen_names::std_dir(b));
+  file = cgen_names::name_from(d.position.file, opt_names::main_dir(b), cgen_names::std_dir(b));
   decls += "LOFT_HOT_INLINE void {name}__fr(loft_cx *cx);\nstatic inline void {name}(loft_cx *cx);\n";
   bodies += "\nLOFT_HOT_INLINE void {name}__fr(loft_cx *cx) {{\n}}\n";
   bodies += "\nstatic inline void {name}(loft_cx *cx) {{\n    loft_frame_push(cx, {c_string(original_name(d))}, {c_string(file)}, {d.position.line});\n    LOFT_HOLD_MARK(hm);\n    {name}__fr(cx);\n    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n}}\n";
@@ -491,7 +494,7 @@ pub fn source_name(x: Cx, file: text) -> text {
 pub fn test_functions(b: ir::Bundle) -> vector<integer> {
   fns: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") || len(d.attributes) != 0 || d.native != "" {
+    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d) == "n___par_template" || ir::def_label(d).starts_with("n___dflt_") || len(d.attributes) != 0 || d.native != "" {
       continue;
     }
     iterates = len(d.returned) > 0 && (match cgen_types::base(d.returned[0]!) { TyIterator { step: _, inner: _ } => true, _ => false });
@@ -538,7 +541,7 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
-pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text) -> Unit {
+pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -548,7 +551,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     }
     return emit_tests_of_placed(b, st, runtime_text, tests, []);
   }
-  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  shipped = ship || ir::shipped_units();
+  max_depth = if shipped { 0 } else { MAX_CALL_DEPTH };
+  split = !shipped && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   main_c = cgen_names::c_name_mode(b, dups, mi, st.per_file);
   pre = "";
@@ -577,9 +582,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       callable = cgen_unit::per_file_roots(b, st, mi, main.source);
       seed = cgen_link::read_seed();
       seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
-      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), max_depth, keep)
     } else {
-      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), max_depth)
     };
     if a.refused != "" {
       return refuse(a.refused);
@@ -602,7 +607,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   bodies = "";
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
-  out = "{unit_defines()}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit(written)}";
+  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit(written)}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
   // The finished program names what it uses: what nothing names is not written.
@@ -623,22 +628,42 @@ fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text>
   []
 }
 
-fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
-  call = cgen_names::c_name_mode(b, dups, d, per_f);
-  def = b.data.definitions[d]!;
-  match binds::base(def.returned[0] ?? ir::TyVoid) {
-    TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyHash { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TySorted { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyIndex { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyRadix { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
-    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call}(cx));" } else { "{call}(cx);" },
-    TyText { dep: _ } => "loft_text loft_r = {call}(cx); loft_text_free(cx, &loft_r);",
-    TyFunction { result: _ } => "loft_fn loft_r = {call}(cx); loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
-    _ => "{call}(cx);",
+// The releases of the closures the tuple `at` holds: a test that answers one hands it to nobody.
+fn drop_closure_members(elems: vector<ir::TypeT>, at: text) -> text {
+  out = "";
+  for e in elems {
+    place = "{at}.f{e#index}";
+    out += match binds::base(e) {
+      TyFunction => " loft_drop_closure(cx, {place}); loft_free_var(cx, &{place}.clos);",
+      TyTuple { elems: inner } => drop_closure_members(inner, place),
+      _ => ""
+    };
   }
+  out
+}
+
+fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  // A function that takes the file's `@ARGS` is handed what follows the selector, as `main` is.
+  pre = if len(def.attributes) == 0 { "" } else { "loft_ref loft_args = loft_arguments(cx); " };
+  post = if len(def.attributes) == 0 { "" } else { " loft_free_ref(cx, loft_args);" };
+  given = if len(def.attributes) == 0 { "cx" } else { "cx, loft_args" };
+  call = "{cgen_names::c_name_mode(b, dups, d, per_f)}({given})";
+  ends = match binds::base(def.returned[0] ?? ir::TyVoid) { TyTuple { elems } => drop_closure_members(elems, "loft_r"), _ => "" };
+  run = match binds::base(def.returned[0] ?? ir::TyVoid) {
+    TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyVector { inner: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyHash { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TySorted { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyIndex { n: _, keys: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyRadix { n: _, names: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyTrie { n: _, key: _, dep: _ } => "loft_free_ref(cx, {call});",
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "loft_free_ref(cx, {call});" } else { "{call};" },
+    TyText { dep: _ } => "loft_text loft_r = {call}; loft_text_free(cx, &loft_r);",
+    TyFunction { result: _ } => "loft_fn loft_r = {call}; loft_drop_closure(cx, loft_r); loft_free_var(cx, &loft_r.clos);",
+    _ => if ends == "" { "{call};" } else { "__typeof__({call}) loft_r = {call};{ends}" },
+  };
+  "{pre}{run}{post}"
 }
 
 // `emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
@@ -650,7 +675,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 }
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
-  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];
   a = if st.per_file && split {

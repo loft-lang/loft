@@ -2588,3 +2588,87 @@ fn main() {
     assert!(store_bytes(&dir) == before, "reading the image changed it");
     let _ = loft::file_access::remove_dir_all(&dir);
 }
+
+/// `@FR-S-Sound` — a variant without fields takes no room of its own, and a store that holds
+/// one is converted.
+///
+/// A variant with a method is a type in the layout, and one without fields has size 0: its
+/// room and its tag are its enum's.  A check that asked every type of a layout for a size
+/// refused such a store.
+///
+/// Expected, fixed in advance: the values with fields come back as a field (16), in a vector
+/// of three (9) and in a keyed record (36), beside the variants without.
+///
+/// @falsified-at: 7ed71edc8c — `store_load` refused on both backends: "the type `Dot` has no
+/// size".
+#[test]
+fn a_variant_without_fields_and_with_a_method_is_carried() {
+    let types = |extra: &str| {
+        format!(
+            r#"enum Mix {{ Dot, Sq {{ side: integer }}, Gap }}
+fn area(self: Dot) -> integer {{ 1 }}
+fn area(self: Sq) -> integer {{ self.side * self.side }}
+fn area(self: Gap) -> integer {{ 7 }}
+struct R {{ k: integer, m: Mix }}
+struct W {{ a: integer, {extra}one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }}
+"#
+        )
+    };
+    let writer = types("")
+        + r#"fn main() {
+  w = W { a: 5, one: Mix.Dot, two: Sq { side: 4 } };
+  w.v = [Mix.Gap, Sq { side: 3 }, Mix.Dot];
+  w.h += [R { k: 1, m: Mix.Gap }, R { k: 2, m: Sq { side: 6 } }];
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+"#;
+    let reader = types("z: integer, ")
+        + r#"fn main() {
+  w = W { one: Mix.Gap, two: Mix.Gap };
+  println("{store_load(w, "a.store")} {w.a} {w.z} {w.two.area()}");
+  println("{len(w.v)} {w.v[1]!.area()} {len(w.h)} {w.h[2]!.m.area()}");
+}
+"#;
+    upgrades(
+        "variant_without_fields",
+        &writer,
+        &reader,
+        "true 5 0 16\n3 9 2 36\n",
+    );
+}
+
+/// `@FR-S-Sound` — the layout baseline of a program with a generic reads back.
+///
+/// The baseline lists the type variable of a bounded generic, of size 0 and held by nothing.
+///
+/// Expected, fixed in advance: `check` against the baseline names the field added since and
+/// answers 0.
+///
+/// @falsified-at: 7ed71edc8c — `check` answered 1: "the type `__typevar_T#…` has no size".
+#[test]
+fn the_baseline_of_a_program_with_a_generic_reads_back() {
+    let dir = cell_dir("baseline_generic");
+    let program = |extra: &str| {
+        format!(
+            r#"pub interface Source {{ fn rows(self: Self) -> integer; }}
+pub fn count<T: Source>(v: T) -> integer {{ v.rows() }}
+pub struct R {{ k: integer{extra} }}
+pub fn keep(r: R, p: text) -> boolean {{ store_persist_copy(r, p) }}
+"#
+        )
+    };
+    let write = |text: String| loft::file_access::write(dir.join("p.loft"), text).unwrap();
+    write(program(""));
+    let (code, out, err) = run_loft(&dir, &["layout", "accept", "p.loft"]);
+    assert_eq!(code, 0, "accept:\n{out}\n{err}");
+    let baseline = loft::file_access::read_to_string(dir.join("layout.lock")).unwrap();
+    assert!(
+        baseline.contains("\tsize=0\t"),
+        "the cell needs a type without a size:\n{baseline}"
+    );
+    write(program(", b: integer"));
+    let (code, out, err) = run_loft(&dir, &["layout", "check", "p.loft"]);
+    assert_eq!(code, 0, "check:\n{out}\n{err}");
+    assert!(out.contains("R.b added"), "{out}\n{err}");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}

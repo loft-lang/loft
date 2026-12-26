@@ -605,6 +605,15 @@ pub fn admit_capabilities(
     let mut violations = Vec::new();
     let mut entries: Vec<u32> = sandboxed.keys().copied().collect();
     entries.sort_unstable();
+    // `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of a stdlib template is that template's body
+    // at the program's types: it is declared where the template is, and carries its gate.
+    let std_files: HashSet<&str> = data
+        .definitions
+        .iter()
+        .filter(|d| d.source == crate::data::STD_SOURCE)
+        .map(|d| d.position.file.as_str())
+        .filter(|f| !f.is_empty())
+        .collect();
     for from in entries {
         let profile = config.profiles.get(&sandboxed[&from]);
         let mut refs = HashSet::new();
@@ -668,7 +677,10 @@ pub fn admit_capabilities(
             // So it is admitted under every profile, with no
             // `allow_libs = ["code"]` needed to multiply.  An ungated function of any other
             // library is still the host's to vet.
-            if cap.is_empty() && def.source == crate::data::STD_SOURCE {
+            if cap.is_empty()
+                && (def.source == crate::data::STD_SOURCE
+                    || std_files.contains(def.position.file.as_str()))
+            {
                 continue;
             }
             if cap.is_empty() {

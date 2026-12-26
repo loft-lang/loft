@@ -47,6 +47,7 @@ selfhost_files! {
     the_selfhost_load_tests_pass => "load_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
+    the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
 }
@@ -74,10 +75,14 @@ fn every_selfhost_test_file_has_its_test() {
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing: it compiles that
-    // module alone, not the package.
-    let one_module = file.starts_with("cgen_");
-    if !one_module {
+    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, and a `registry_*`
+    // file one of `selfhost/src` that needs one more: it compiles that alone, not the package.
+    let module_dir = if file.starts_with("cgen_") {
+        Some("lib/loft_cgen/src")
+    } else {
+        file.starts_with("registry_").then_some("selfhost/src")
+    };
+    if module_dir.is_none() {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
@@ -119,11 +124,7 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .args(if one_module {
-            vec!["--lib".into(), root().join("lib/loft_cgen/src")]
-        } else {
-            Vec::<PathBuf>::new()
-        })
+        .args(module_dir.map_or_else(Vec::new, |dir| vec!["--lib".into(), root().join(dir)]))
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)
