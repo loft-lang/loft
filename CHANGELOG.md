@@ -603,6 +603,9 @@ were not: they wrote into the record they came from, or read one that was alread
 - a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
   the program stopped, as a store was freed twice.
 
+**`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
+where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
+
 **A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
 for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
 that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
