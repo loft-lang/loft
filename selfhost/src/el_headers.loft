@@ -563,6 +563,48 @@ fn placed_declaration(
   decl
 }
 
+// Note, in a per-file build, that a `use` in file `into_src` binds qualifier `qual` onto library
+// `lib_src`: what the file's header says of it (`@use`, `@alias`).
+pub fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
+  if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
+    return;
+  }
+  for bu in e.placed.bare_uses {
+    if bu.into_source == into_src && bu.qual == qual && bu.lib_source == lib_src {
+      return;
+    }
+  }
+  e.placed.bare_uses += [per_file::PlacedUse { into_source: into_src, qual: qual, lib_source: lib_src }];
+}
+
+// Bind again what placing `source` (the file `canon`) bound, in the order it did: a pass numbers
+// a library by the names bound before it (`el::use_add`), so each binds the same ones.
+#long "inherited"
+fn rebind_placed(e: el::El, source: integer, canon: text, load_dep: fn(el::El, text, text, text)) {
+  if e.placing_files.contains(canon) {
+    return;
+  }
+  for bi in 0..len(e.placed_binds) {
+    if e.placed_binds[bi]!.source != source {
+      continue;
+    }
+    e.placing_files += [canon];
+    loads = [for l in e.placed_binds[bi]!.loads { l }];
+    for l in loads {
+      if !el::use_exists(e, l.name) {
+        load_dep(e, l.name, "", l.path);
+      }
+    }
+    e.placing_files.remove(len(e.placing_files) - 1);
+    names = [for n in e.placed_binds[bi]!.names { n }];
+    for n in names {
+      if !el::use_exists(e, n.name) {
+        el::use_alias(e, n.name, n.source);
+      }
+    }
+  }
+}
+
 // Attempt to place library `id` (at canonical file `f`, label `pkg_label`) from `LOFT_HEADERS`.
 // Returns `true` if placed (or already placed); `false` if no fresh header exists or a stub cannot
 // be resolved, in which case the caller falls back to parsing `f` from source.
@@ -590,6 +632,7 @@ pub fn try_place_library(
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {
     if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+      rebind_placed(e, sf.source, canon, load_dep);
       el::use_alias(e, id, sf.source);
       if alias != "" {
         el::use_alias(e, alias, sf.source);
@@ -625,6 +668,7 @@ pub fn try_place_library(
   }
   e.placing_files += [canon];
   cycle_prefixes: vector<text> = [];
+  binds = el::PlacedBinds { source: -1, uses: [for u in hdr.uses if u.path != "" { u.path }], loads: [], names: [] };
   // Ensure dependencies in `@use` are loaded or placed first (skipping in-flight cycle partners or lone parsed files).
   for u in hdr.uses {
     if u.path != "" {
@@ -643,6 +687,7 @@ pub fn try_place_library(
         short = short[dc! + 2..short.size()];
       }
       load_dep(e, short, "", u.path);
+      binds.loads += [el::PlacedLoad { name: short, path: u.path }];
     }
   }
   e.placing_files.remove(len(e.placing_files) - 1);
@@ -862,6 +907,22 @@ pub fn try_place_library(
       }
     }
   }
+
+  // The other names its `use`s gave a library: the program reaches the library by them, and a
+  // header written from what is placed here says them again.
+  for al in hdr.aliases {
+    lib_s = el::source_by_label(e, al.label);
+    if lib_s >= 0 {
+      note_placed_use(e, placed_src, al.qual, lib_s);
+      binds.names += [el::UseSource { name: al.qual, source: lib_s }];
+      if !el::use_exists(e, al.qual) {
+        el::use_alias(e, al.qual, lib_s);
+      }
+    }
+  }
+
+  binds.source = placed_src;
+  e.placed_binds += [binds];
 
   if len(e.placing_files) == 0 && !lone && (len(e.late_stub_keys) > 0 || len(e.late_call_edges) > 0) {
     bind_late(e);

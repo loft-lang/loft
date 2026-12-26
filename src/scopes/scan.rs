@@ -112,6 +112,14 @@ impl Scopes<'_> {
             self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
+        if crate::keys::viewed_lift_handoff() {
+            let lifts = self.lift_viewers.get(&c).map_or(&[][..], Vec::as_slice);
+            for t in super::capture_adoption::viewed_temp_holders(data, function, c, lifts) {
+                if !temps.contains(&t) {
+                    temps.push(t);
+                }
+            }
+        }
         let map = |v: u16| *self.var_mapping.get(&v).unwrap_or(&v);
         let mut buffers: Vec<u16> = self
             .capture_build_backing

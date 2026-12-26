@@ -566,20 +566,29 @@ fn typed_null(g: Gen, tp: ir::TypeT) {
   }
 }
 
-// `is_divergent`: does the node leave by a return, a break or a continue?  Asked of the node
-// as it stands: one under a source span is not seen as leaving, as in the Rust writer.
+// `is_divergent`: does control leave at the node, by a return, a break or a continue
+// (`@FR-C-Never`)?  An `if` leaves when both its arms do, which is also how a `match` whose arms
+// all return arrives.  A block leaves when any operator in it does: the scope pass writes the
+// releases of the block's own locals behind an `if` that never falls through.
 fn divergent(n: ir::Node) -> boolean {
   match unspan(n) {
     NdReturn { inner: _ } => true,
     NdBreak { n: _ } => true,
     NdContinue { n: _ } => true,
-    NdInsert { items } => len(items) > 0 && divergent(items[len(items) - 1]!),
-    NdBlock { block: bl } => {
-      ops = bl[0]?.operators ?? [];
-      len(ops) > 0 && divergent(ops[len(ops) - 1]!)
-    }
+    NdInsert { items } => any_divergent(items),
+    NdBlock { block: bl } => any_divergent(bl[0]?.operators ?? []),
+    NdIf { cond: _, t, f } => divergent(t) && divergent(f),
     _ => false,
   }
+}
+
+fn any_divergent(ops: vector<ir::Node>) -> boolean {
+  for o in ops {
+    if divergent(o) {
+      return true;
+    }
+  }
+  false
 }
 
 // The name of the operator a node calls, "" for any other node.

@@ -123,6 +123,7 @@ impl Parser {
         self.data.bodied_ahead.clear();
         self.swept_fns.clear();
         self.swept_items.clear();
+        self.forward_constants.clear();
         self.mentions.clear();
         self.walk_clear();
         self.walk_boundary();
@@ -266,7 +267,19 @@ impl Parser {
             let end = *self.lexer.peek_pos();
             self.swept_items
                 .insert(self.sweep_key(at), (end.line, end.pos));
+            if std::mem::take(&mut self.untyped_constant) {
+                self.forward_constants.insert(self.sweep_key(at));
+            }
         }
+    }
+
+    /// `@FR-F-Order`, `@FR-H-ConstRecord` — the body sweep is at a constant the header sweep read
+    /// before the type or function its value names was declared: read it again, so that it has
+    /// its type, and the vector it is built in is registered, before the layouts are made and
+    /// before pass 2 reads a use (loft#3068).  False when the constant had its type.
+    pub(super) fn read_forward_constant(&mut self) -> bool {
+        let at = *self.lexer.peek_pos();
+        self.forward_constants.contains(&self.sweep_key(&at)) && self.parse_constant()
     }
 
     /// The body sweep is at an item that is not a function: the header sweep declared it, so

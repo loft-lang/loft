@@ -6613,9 +6613,10 @@ use #count instead"
                     mapped.push(w_attr);
                 }
             }
+            // The wrapper's own parameters, as every definition's return names them.
             raw_ret_type
                 .without_deps()
-                .with_deps(&crate::data::Deps::frame(mapped))
+                .with_deps(&crate::data::Deps::attrs(mapped))
         };
         if self.first_pass {
             let mut extra_vals = Vec::new();
@@ -10882,12 +10883,21 @@ impl Parser {
                     Some("the loop item is split: the body calls through a function value")
                 }
                 Value::Yield(_) => Some("the loop item is split: the body yields"),
-                // A rebind of a plain local writes no collection: rebinding the walked source,
-                // or a holder of it, is a replacement, and the walk keeps the collection it
-                // started with (`@FR-I-Replace`), so the item it gave stays where it was.
-                // Only a `&` local writes THROUGH to a place another name reaches.
+                // A `&` local writes THROUGH to a place another name reaches.
                 Value::Set(v, _) if matches!(self.vars.tp(*v).base(), Type::RefVar(_)) => {
                     Some("the loop item is split: the body writes through a reference local")
+                }
+                // A rebind of a plain local writes no collection, and the walk keeps the one it
+                // started with (`@FR-I-Replace`), but it releases the value the local owned
+                // (`@FR-O-Latest`).  Where that value may hold the walked collection
+                // (`for k in x.sub { x = k; … }`), the round's item lies in it.
+                Value::Set(v, rhs)
+                    if !matches!(rhs.unspan(), Value::Null)
+                        && !self.vars.is_compiler_generated(*v)
+                        && !crate::data::is_collection(self.vars.tp(*v).peel_link())
+                        && crate::data::type_may_hold(&self.data, self.vars.tp(*v), walked) =>
+                {
+                    Some("the loop item is split: the body rebinds what may own the walk")
                 }
                 _ => None,
             };

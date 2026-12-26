@@ -1765,6 +1765,11 @@ pub struct Parser {
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
     swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// Where each constant starts whose type the header sweep could not know, naming a type or a
+    /// function declared below it: the body sweep reads it again, every header declared.
+    forward_constants: HashSet<(u16, u32, u32)>,
+    /// The constant just read was one of those (`Parser::note_swept_item` takes it).
+    untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -2742,6 +2747,8 @@ impl Parser {
             header_sweep: 0,
             swept_fns: HashMap::new(),
             swept_items: HashMap::new(),
+            forward_constants: HashSet::new(),
+            untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
@@ -4298,7 +4305,7 @@ impl Parser {
             {
                 self.test_mark = false;
                 self.routine_marks.clear();
-                if !self.step_over_item() {
+                if !(self.read_forward_constant() || self.step_over_item()) {
                     break;
                 }
                 continue;

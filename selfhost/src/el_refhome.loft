@@ -18,6 +18,7 @@ use el_ir;
 use el_types;
 use el_vars;
 use own;
+use binds;
 use opt_length;
 use diagnostics;
 
@@ -1955,7 +1956,8 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
     return;
   }
   last_arg = len(args) - 1;
-  if hidden_retbuf_attr_nr(e, callee) != last_arg || !own::type_holds_stored_ref(e.b, cd.returned[0] ?? ir::TyVoid) {
+  // (By its type, never its name: a local that became the buffer gave it the local's own.)
+  if (binds::hidden_return_buffer_attr(cd) ?? -1) != last_arg || !own::type_holds_stored_ref(e.b, cd.returned[0] ?? ir::TyVoid) {
     return;
   }
   for a in args[0..last_arg] {

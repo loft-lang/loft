@@ -795,11 +795,12 @@ impl Parser {
         {
             // `@FR-O-Borrow-Final` — a returned fn-ref's callee-frame note says only that the
             // result owns a closure record the callee minted (`owns_closure`); its number is a
-            // callee frame variable.  The caller reads it in one form, the same on both passes.
+            // callee frame variable.  The caller reads it in one form, the same on both passes,
+            // in a list of its OWN: beside a local's in the arms of an `if` the two are joined.
             reopt(Type::Function(
                 args.clone(),
                 ret.clone(),
-                Deps::callee_frame_seen(),
+                Deps::frame(Deps::callee_frame_seen().to_vec()),
                 *consts,
             ))
         } else {

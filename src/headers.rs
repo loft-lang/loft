@@ -2910,9 +2910,13 @@ pub fn place_group(
             })
             .collect();
         for (q, label) in &header.aliases {
-            if let Some(&lib) = used.get(label.as_str())
-                && !data.use_exists(q)
-            {
+            let Some(&lib) = used.get(label.as_str()) else {
+                continue;
+            };
+            // This run may write the file's header again from what is placed here
+            // (`aliases_of`), and the next build places it from that one.
+            data.record_spec_qualifier(source, q, lib);
+            if !data.use_exists(q) {
                 data.use_alias(q, lib);
                 data.preload_use(q, lib);
             }
