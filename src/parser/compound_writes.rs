@@ -342,7 +342,7 @@ impl Parser {
                 .written_name(c.root)
                 .to_string();
             let op = &c.op;
-            let way_out = if matches!(self.data.def(*callee).returned(), Type::Void) {
+            let way_out = if matches!(self.data.def(*callee).returned().base(), Type::Void) {
                 "make that change first, in a statement of its own".to_string()
             } else {
                 format!("take the value first (`x = {by}(…);`), then use `x` here")
