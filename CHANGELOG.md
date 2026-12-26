@@ -67,7 +67,8 @@ that is lost this way is reported.  Bind with `&` to work on the field in place:
 what `o.a` was at the bind.  A later write of `o.a` was still seen through `c` where it went
 by another route: through a link (`l = &o.a; l.n = 9`), the variable of a loop, a second
 parameter that is the same record, a function value, the consumer of a generator, a `sort` or
-`reverse` of the vector an element was taken from.  A destructured member of a vector element
+`reverse` of the vector an element was taken from, or a bind in between
+(`k = o.a; c = k.v[0]; k.v[0].n = 9`).  A destructured member of a vector element
 (`(a, b) = v[0]` on a parameter) is such a bind too.  Bind with `&` to follow the place:
 `c = &o.a`.  Where the member owns a resource, the copy is refused at the write.
 **Comparing a value that may be missing with `<` warns.**  A missing value orders below every
