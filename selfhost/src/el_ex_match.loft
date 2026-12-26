@@ -1789,7 +1789,7 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               }
               tbn = el_ex_pattern::rename_of(e, tpe);
               if tbn != "" && struct_enum_of(e, et) < 0 {
-                if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) && !(el_types::base(et) is TyTuple) {
+                if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) && !(el_types::base(et) is TyTuple) && !(el_types::base(et) is TyReference) && !(el_types::base(et) is TyVector) {
                   el::refuse(e, "a tuple pattern binding of a member of this type: {type_kind(et)}");
                   return null;
                 }

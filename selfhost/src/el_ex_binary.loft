@@ -283,7 +283,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
   }
-  code = if record || senum { nullable_getter(e, x.code) } else if vec || txt { x.code } else { nullable_arith(e, x.code, true) };
+  code = if record || senum || vec { nullable_getter(e, x.code) } else if txt { x.code } else { nullable_arith(e, x.code, true) };
   held = -1;
   subject = code;
   match code {
