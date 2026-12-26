@@ -2618,7 +2618,8 @@ impl State {
                 {
                     let saved: std::collections::BTreeSet<u32> =
                         std::mem::take(&mut self.coroutine_frame_mut(idx).saved_text_positions);
-                    self.text_positions.extend(saved);
+                    let from = self.stack_cur.pos + stack_base;
+                    self.text_positions.extend(saved.iter().map(|p| p + from));
                 }
 
                 // S28: detect store mutations between yield and resume.  Any
@@ -3376,13 +3377,19 @@ impl State {
         // remaining leak (early break → free_coroutine) is fixed by S25.3.
         #[cfg(debug_assertions)]
         {
-            let locals_range = base..value_start;
-            let to_save: std::collections::BTreeSet<u32> =
-                self.text_positions.range(locals_range).copied().collect();
-            for p in &to_save {
+            // Kept by their offset in the frame: the next resume may come from another depth
+            // (a cursor handed to a function that steps it), and the frame's bytes go there.
+            let from = self.stack_cur.pos + base;
+            let texts: Vec<u32> = self
+                .text_positions
+                .range(from..self.stack_cur.pos + value_start)
+                .copied()
+                .collect();
+            for p in &texts {
                 self.text_positions.remove(p);
             }
-            self.coroutine_frame_mut(idx).saved_text_positions = to_save;
+            self.coroutine_frame_mut(idx).saved_text_positions =
+                texts.iter().map(|p| p - from).collect();
         }
 
         // Snapshot all live, unlocked store generations at the yield point, for the

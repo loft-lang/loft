@@ -8,7 +8,6 @@
 
 #![allow(unused_imports)]
 use crate::database::{Stores, WorkerStores};
-use crate::parallel::WorkerEnd;
 use std::sync::Arc;
 #[cfg(all(feature = "threading", not(feature = "wasm")))]
 use std::thread;
@@ -30,6 +29,59 @@ use std::thread;
 // byte-copy, no size heuristic, no second `thread::scope` dispatcher.
 //
 // A worker's closure answers a `WorkerEnd`; its result comes out where the starter joins it.
+
+/// What a worker ends with: its result, and what the run is owed of it.  The result comes out
+/// only through [`WorkerEnd::join`], in the starter's thread, so a dispatch form cannot take
+/// one and drop the other (loft#1053, loft#3046).
+#[must_use = "a worker's end is joined into the starter's stores"]
+pub(crate) struct WorkerEnd<R> {
+    result: R,
+    /// The halt a failed `assert` or a `panic` raised in the worker.
+    halt: Option<Box<crate::runtime_error::RuntimeError>>,
+    /// The worker logged a fault a production run continues past: the run exits 1.
+    had_fatal: bool,
+    /// What the worker logged, for the rate limit of each site.
+    log: crate::logger::LogContext,
+}
+
+impl<R> WorkerEnd<(R, Stores)> {
+    /// The end of a worker that ran on `stores` and answers `result`.
+    pub(crate) fn of(mut stores: Stores, result: R) -> Self {
+        WorkerEnd {
+            halt: stores.runtime_error.take(),
+            had_fatal: stores.had_fatal,
+            log: std::mem::take(&mut stores.log),
+            result: (result, stores),
+        }
+    }
+}
+
+impl<R> WorkerEnd<R> {
+    pub(crate) fn map<S>(self, f: impl FnOnce(R) -> S) -> WorkerEnd<S> {
+        WorkerEnd {
+            result: f(self.result),
+            halt: self.halt,
+            had_fatal: self.had_fatal,
+            log: self.log,
+        }
+    }
+
+    /// Take the result, after the join, adding to the starter's `stores` what the worker owed.
+    ///
+    /// A halt stops the WHOLE program, not one arm of it, so the starter raises it as its own;
+    /// a starter that is itself a worker hands it on at its end.  Joined in worker order, the
+    /// first halt is the one kept: which one a reader sees does not depend on the scheduling.
+    pub(crate) fn join(self, stores: &mut Stores) -> R {
+        if let Some(halt) = self.halt
+            && stores.runtime_error.is_none()
+        {
+            stores.raise_runtime_error(halt);
+        }
+        stores.had_fatal |= self.had_fatal;
+        stores.log.join(self.log, stores.logger.as_deref());
+        self.result
+    }
+}
 
 /// Common scope-spawn-collect scaffolding for the parallel runtime.
 ///

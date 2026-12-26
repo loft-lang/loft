@@ -804,6 +804,13 @@ leaf that projects a store into its one `__ret_copy`.  The records report it as 
 and a second free; guard
 `loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
 
+**`LOFT_NO_PAR_EXIT_DROP=1`** (`@FR-C-Par`, `@FR-O-Complete`, default-ON, the scope pass, BOTH
+backends) drops a `par` loop's results past its last row alone, so a `return`, a `?? return` or
+a break of a loop around it leaves them standing: an outer `par` loop then reads the wrong rows,
+and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_len` owns the
+results, and every sweep that ends it drops them.  The records report a leak ("the results of a
+`par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
+
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
 the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
 seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and

@@ -90,6 +90,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     null_led_first: [],
     split_from: [],
     split_count: [],
+    par_rows: [],
     mentions: var_mentions_in(orig_code),
     sunk: [for x in sunk { x }],
     written_out_v: [],
@@ -674,7 +675,33 @@ fn whole_value_hoists_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vect
   if len(whole) > 0 {
     hoist_binds(b, code, f, whole, false);
   }
+  // A `par` loop's result is a whole value of its row under a name of the lowering's, bound
+  // once: a hoist by the same reading.
+  par_row_binds(code, scope_fn::def_nr(b, "n_parallel_buf_get_ref"), whole);
   whole
+}
+
+fn par_row_binds(n: ir::Node, row: integer, whole: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdSet { var: v, inner } => {
+      if reads_par_row(inner, row) && !scope_fn::has(whole, v) {
+        whole += [v];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    par_row_binds(c, row, whole);
+  }
+}
+
+// Does `n` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+// collection its result record holds?
+fn reads_par_row(n: ir::Node, row: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => def_nr == row || (len(args) > 0 && reads_par_row(args[0]!, row)),
+    _ => false
+  }
 }
 
 fn hoist_binds(b: ir::Bundle, n: ir::Node, f: ir::Function, whole: vector<integer>, collect: boolean) {

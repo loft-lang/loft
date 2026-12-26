@@ -1113,7 +1113,7 @@ fn run_fn(
     bracket_nid: -1,
     bracket_stores: [],
     freed_temps: [],
-    par_sources: [],
+    par_left_found: [],
     member_tuple: false,
     identity_operand: false,
     pairs: [],
@@ -1621,7 +1621,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
               detail = terms_say(terms, f.detail, f.line);
               txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
               subj = first_backtick_subject(f.detail);
-              vetoed = if iset_has(r.copy_shared, f.site) || iset_has(r.yield_shared, f.site) || found_has(r.points_found, f) || found_has(r.sibling_write_found, f) || found_has(r.caller_contract_found, f) {
+              vetoed = if iset_has(r.copy_shared, f.site) || iset_has(r.yield_shared, f.site) || found_has(r.points_found, f) || found_has(r.sibling_write_found, f) || found_has(r.caller_contract_found, f) || found_has(r.par_left_found, f) {
                 false
               } else if f.kind == "leak" {
                 store_records_story::vetoes_leak(r, f.site)

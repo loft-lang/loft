@@ -201,6 +201,9 @@ pub struct Scopes {
   // reads it here (loft#1954).
   pub split_from: vector<integer>,
   pub split_count: vector<integer>,
+  // The local that holds a `par` loop's row count owns the buffer of its results: the
+  // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+  pub par_rows: vector<integer>,
   pub mentions: vector<integer>,
   pub sunk: vector<integer>,
   // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was

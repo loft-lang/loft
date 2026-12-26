@@ -120,6 +120,7 @@ mod insert_free;
 mod join_rewrite;
 mod kept_closure;
 mod last_use;
+mod loop_captures;
 mod loop_names;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
@@ -725,6 +726,9 @@ struct Scopes<'s> {
     /// Read at the source's scope-end release, set at the hand-off, and cleared when the
     /// SOURCE is reassigned — `@FR-O-Latest`: what it holds from there on is its own again.
     handed_off: HashMap<u16, u16>,
+    /// The local that holds a `par` loop's row count owns the buffer of its results: the
+    /// definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+    par_rows: HashMap<u16, u32>,
     /// The `(destination, source)` pairs [`Self::handed_off`] was minted for — the copies
     /// whose hand-off is per path. Keyed by the PAIR because one source may be handed to
     /// different destinations on different arms, and a bare source would then set the flag at
@@ -1042,6 +1046,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
+        loop_captures::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).

@@ -337,12 +337,32 @@ pub fn push_frame(self: State, d_nr: integer, call_pos: integer, args_base: inte
     self.stop("stack overflow in definition {d_nr}");
     return;
   }
+  if args_base + FRAME_HEADROOM > self.stack_cap {
+    self.ensure_stack(args_base + FRAME_HEADROOM - self.stack_pos);
+  }
   at = self.depth * FRAME_BYTES;
   crt::poke_i64(self.fbase, at, d_nr);
   crt::poke_i64(self.fbase, at + 8, call_pos);
   crt::poke_i64(self.fbase, at + 16, args_base);
   crt::poke_i64(self.fbase, at + 24, args_size);
   self.depth += 1;
+}
+
+// `LOFT_HEADROOM_VERIFY=1` (`@FR-R-FrameHeadroom`): after every operator, verify that the stack
+// top lies inside the running frame's reserved room and that room lies inside the stack buffer.
+pub fn verify_frame_room(self: State) {
+  if self.depth <= 0 {
+    return;
+  }
+  fr = self.frame_at(self.depth - 1);
+  room = fr.args_base + FRAME_HEADROOM;
+  if self.stack_pos > room {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr} reached stack position {self.stack_pos} past its room {room}");
+    return;
+  }
+  if room > self.stack_cap {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr}'s room ends at byte {room}, past the stack buffer's {self.stack_cap}");
+  }
 }
 
 // Frame `k` of the list (0: the outermost); `k` is below `depth`.

@@ -74,6 +74,7 @@ use scope_record_presence;
 use scope_capture_home;
 use scope_delivery;
 use scope_capture_copy;
+use scope_loop_captures;
 use scope_value_names;
 use scope_loop_names;
 use scope_arm_binds;
@@ -223,8 +224,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       named = scope_value_names::one_name_per_value(b, d.code[0]!, vars);
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.
       copied = scope_capture_copy::own_copy_per_build(b, named, vars, ops);
+      // …and of a value from outside its pass, where nobody can tell the copy (loft#3010).
+      apart = scope_loop_captures::own_copy_per_build(b, copied, vars, ops.cw_done, ops.cw_mask);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
-      homed = scope_capture_home::one_backing_per_capture(copied, vars, ops);
+      homed = scope_capture_home::one_backing_per_capture(apart, vars, ops);
       jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
       // `@FR-G-Hold` — a generator handle shared by a second holder takes a hold on its frame.
