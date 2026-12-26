@@ -712,10 +712,45 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
   assemble_roots_placed(b, per_file::empty_placed_state(), false, roots_in, head, names, max_depth)
 }
 
-// `emit_unit_for` for one or more roots (`[main]` or `tests`).
-#long "inherited"
+// A `#c_twin` and the loft body the C backend works without.
+struct TwinBody {
+  d: integer,
+  code: vector<ir::Node>
+}
+
+// `emit_unit_for` for one or more roots (`[main]` or `tests`).  The C backend calls a `#c_twin`'s C
+// routine and never writes its loft body, so it works from the definitions with those bodies taken
+// out (`Data::with_c_twins_bound`); they stand again when it is done, for a refused program is
+// interpreted from the same definitions.  A twin placed from its file's header is one too: its body
+// is in its file's unit.
 pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
+  twins: vector<integer> = [];
+  bodies: vector<TwinBody> = [];
+  for d in b.data.definitions {
+    if d.c_sig == "" {
+      continue;
+    }
+    if len(d.code) > 0 && !(d.code[0]! is NdNull) {
+      twins += [d#index];
+      bodies += [TwinBody { d: d#index, code: [for n in d.code { n }] }];
+    } else if st.bodied_elsewhere.contains(d#index) {
+      twins += [d#index];
+    }
+  }
+  for t in bodies {
+    b.data.definitions[t.d].code = [ir::NdNull];
+  }
+  out = assemble_bound(b, st, twins, split, roots_in, head, names, max_depth);
+  for t in bodies {
+    b.data.definitions[t.d].code = [for n in t.code { n }];
+  }
+  out
+}
+
+#long "inherited"
+fn assemble_bound(b: ir::Bundle, st: per_file::PlacedState, twins: vector<integer>, split: boolean, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
   x = cgen::new_cx_with_placed(b, st, split);
+  x.c_twins = twins;
   if max_depth <= 0 {
     x.whole = true;
   }

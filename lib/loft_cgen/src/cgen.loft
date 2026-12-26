@@ -237,6 +237,8 @@ pub struct Cx {
   pub open_sidecars: vector<boolean>,
   pub open_named: boolean,
   pub upgrades: vector<boolean>,
+  // The `#c_twin`s, whose loft bodies the writer works without (`Cx::c_twins`).
+  pub c_twins: vector<integer>,
   // `@PLN129`'s lazy bindings: the fetch adapters written so far (`Cx::lazy_fetchers`) and the
   // collection types whose SQL plan the unit declares (`Cx::sql_plans`).
   pub lazy_fetchers: integer,
@@ -328,6 +330,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     open_sidecars: [for _ in 0..len(b.types) { false }],
     open_named: false,
     upgrades: [for _ in 0..len(b.types) { false }],
+    c_twins: [],
     lazy_fetchers: 0,
     sql_plans: [for _ in 0..len(b.types) { false }],
     delivers: [for _ in 0..len(b.types) { false }],

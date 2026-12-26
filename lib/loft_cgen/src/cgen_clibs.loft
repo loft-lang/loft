@@ -7,8 +7,7 @@
 // reading they use (`CSignature::parse` for the host, `plan_for`, `shape_of`).
 // What the Rust writer asks the file system and the toolchain while it writes — the library a
 // package ships, a shim's archive, the link lines, the package's identity — the host resolved
-// into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is not
-// carried: its C routine replaces a loft body the reach still walks.  Part of the CDylib
+// into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  Part of the CDylib
 // extension loader's surface (@I74): the tables tell a program where to open an optional
 // library.
 
@@ -143,9 +142,9 @@ fn parse_sig(text_: text, why: &text) -> CSig? {
   CSig { ret: ret, texts: texts, params: params, ret_text: ret_text }
 }
 
-// `shape_of` (no twin, so never `direct`): "scalar", "pointer", "vector" (its element in
-// `ebytes` / `efloat`, `ebytes` 0 for a record) or "refused".  A float parameter is refused,
-// while a float result crosses (`result`), as @C109 has it.
+// `shape_of`: "scalar", "pointer", "vector" (its element in `ebytes` / `efloat`, `ebytes` 0 for a
+// record) or "refused"; a twin's float is "real" (`shape_for`).  A binding's float parameter is
+// refused, while a float result crosses (`result`), as @C109 has it.
 struct Shape {
   kind: text,
   ebytes: integer,
@@ -177,6 +176,21 @@ fn shape_of(t: ir::TypeT) -> Shape {
   }
 }
 
+// `shape_for`: `shape_of` for a binding only the C backend calls (`direct`, a `#c_twin`), where a
+// float crosses as itself and a nullable number as its sentinel bits, which the routine stores or
+// reads as they are.
+fn shape_for(t: ir::TypeT, direct: boolean) -> Shape {
+  match t {
+    TyOptional { inner } => {
+      ib = inner is TyInteger || inner is TyFloat || inner is TySingle;
+      if direct && ib { shape_for(inner, true) } else { shape_of(t) }
+    },
+    TyFloat => if direct { Shape { kind: "real", ebytes: 0, efloat: true } } else { shape_of(t) },
+    TySingle => if direct { Shape { kind: "real", ebytes: 0, efloat: true } } else { shape_of(t) },
+    _ => shape_of(t)
+  }
+}
+
 // The bytes a vector element of `spec` is stored in (`element_storage_size`, nullable).
 fn stored_width(spec: ir::IntegerSpec) -> integer {
   if spec.forced_size > 0 {
@@ -195,6 +209,8 @@ fn options(s: Shape, sig: CSig, c: integer) -> vector<text> {
   n = len(sig.params);
   at_kind = if c < n { sig.params[c]!.kind } else { "" };
   if s.kind == "scalar" && (at_kind == "int" || at_kind == "ptr") {
+    out += ["s"];
+  } else if s.kind == "real" && at_kind == "float" {
     out += ["s"];
   } else if s.kind == "pointer" && at_kind == "ptr" {
     out += ["t"];
@@ -341,13 +357,10 @@ fn bound_by(b: ir::Bundle, file: text) -> text {
 pub fn binding(x: Cx, d: integer) -> Written {
   def = x.b.data.definitions[d]!;
   why = "";
-  if (len(def.code) > 0 && def.code[0]! != NdNull) || x.placed.bodied_elsewhere.contains(d) {
-    return Written { text: "", refused: "a #c_twin" };
-  }
   sig = parse_sig(def.c_sig, why) ?? return Written { text: "", refused: why };
   shapes: vector<Shape> = [];
   for a in def.attributes {
-    shapes += [shape_of(a.typedef[0] ?? ir::TyVoid)];
+    shapes += [shape_for(a.typedef[0] ?? ir::TyVoid, x.c_twins.contains(d))];
   }
   ok = false;
   picks = plan(shapes, sig, ok);
