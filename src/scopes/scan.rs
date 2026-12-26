@@ -112,6 +112,14 @@ impl Scopes<'_> {
             self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
         let mut temps =
             super::capture_adoption::join_arm_holders(function, &self.capture_build_backing, c);
+        // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+        // pass, so the builds read ahead of it name none.
+        let lifts = self.join_holders.get(&c).into_iter().flatten();
+        for &t in lifts.filter(|&&t| function.label(t).starts_with("__lift_")) {
+            if !temps.contains(&t) {
+                temps.push(t);
+            }
+        }
         let map = |v: u16| *self.var_mapping.get(&v).unwrap_or(&v);
         let mut buffers: Vec<u16> = self
             .capture_build_backing

@@ -10,6 +10,7 @@
 // phase refuses here, by the fact's name.
 
 use ir;
+use scope_copy_events;
 use scope_fn;
 use scope_call_writes;
 use scope_handles;
@@ -143,7 +144,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
     read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars), cw_done: ops.cw_done, cw_mask: ops.cw_mask),
-    written_through: scope_call_writes::frame_written_through(b, orig_code, cw_done: ops.cw_done, cw_mask: ops.cw_mask),
+    written_through: scope_copy_events::frame_writes(b, ops.ev, orig_code, orig_vars, ops.cw_done, ops.cw_mask),
     store_flow: scope_store_flow::sources(flow),
     flow_edges: flow.edges,
     flow_ats: flow.ats,

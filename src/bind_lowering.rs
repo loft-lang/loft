@@ -252,9 +252,12 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // materialises too.
     // A witnessed CAPTURE the copy rule materialised copies too: its witness exists because it
     // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
+    // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
+    // `__ref_N = __lift.code`): a copy there has no owner and leaks one record per bind.
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
         && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
+        && !function.is_skip_free(v)
         && crate::use_analysis::is_copyable_projection(data, value)
     {
         return FirstArm::ElementCopy { d_nr: rec };
@@ -659,6 +662,23 @@ fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v
                         .is_some_and(|&a| def.attributes()[a].hidden)
             }
         })
+}
+
+/// `@FR-F-Ret`, `@FR-B-View` — is `v = value` an arm that answers a place of a PARAMETER
+/// (`if c { pass_on(mk()) } else { e.items[0] }`)?  The return temp then names the caller's own
+/// record, as the tail of `fn f(e: E) -> Ex { e.items[0] }` does, and the caller's bind copies
+/// it.  No write can fall between: the temp is read by the return alone.  A place of anything
+/// else ends with the frame and is copied.
+fn hands_up_the_callers_place(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> bool {
+    is_return_temp_owning_its_arms(data, d_nr, function, v)
+        && crate::use_analysis::projection_container_var(data, value)
+            .is_some_and(|root| function.is_argument(root))
 }
 
 /// Does `value` name `v` on a path that can complete — anywhere except inside an arm that
@@ -1799,6 +1819,7 @@ fn re_arm(
         && (!rb.rhs_reads_v || reads_v_on_exit_only)
         && !rb.rhs_is_new_record
         && crate::use_analysis::is_copyable_projection(data, value)
+        && !hands_up_the_callers_place(data, d_nr, function, v, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
