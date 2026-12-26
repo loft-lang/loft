@@ -104,7 +104,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
   out
 }
 
-fn collect_refs_type(t: ir::TypeT, defs: &vector<integer>, tps: &vector<integer>) {
+pub fn collect_refs_type(t: ir::TypeT, defs: &vector<integer>, tps: &vector<integer>) {
   match t {
     TyReference { n, dep: _ } => { if n >= 0 && !defs.contains(n) { defs += [n]; } },
     TyEnum { n, is_ref: _, dep: _ } => { if n >= 0 && !defs.contains(n) { defs += [n]; } },
@@ -381,6 +381,20 @@ fn stub_key_of(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
   "{lib_ids::label_of_source(tn, b, def.source)}::{def.name}"
 }
 
+// The struct `S` of definition `def`, a `__nullable<S>`: -1 for any other definition.
+fn nullable_of(b: ir::Bundle, def: ir::Definition) -> integer {
+  if !def.name.starts_with("__nullable<") {
+    return -1;
+  }
+  inner = def.name[11..def.name.size() - 1];
+  for d in b.data.definitions {
+    if d.source == def.source && d.name == inner {
+      return d#index;
+    }
+  }
+  -1
+}
+
 fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>) -> ir::Definition {
   orig = b.data.definitions[d_nr]!;
   st = orig;
@@ -394,7 +408,13 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st.type_params = [];
   st.bounds = [];
   if is_spelled_def(orig) {
-    st.returned = [for rt in orig.returned { remap_type(rt, dm) }];
+    // A reader makes a `__nullable<S>` from its `S` (`headers::header_stub`).
+    of = nullable_of(b, orig);
+    st.returned = if of >= 0 {
+      [ir::TyReference { n: remap_def_nr(dm, of), dep: [] }]
+    } else {
+      [for rt in orig.returned { remap_type(rt, dm) }]
+    };
     st.attributes = [for a in orig.attributes {
       na = a;
       na.typedef = [for at in a.typedef { remap_type(at, dm) }];
@@ -514,6 +534,10 @@ pub fn write_header_for_source(
     idx += 1;
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
       collect_refs_def(b.data.definitions[rd]!, false, nums, ref_defs, ref_tps);
+      of = nullable_of(b, b.data.definitions[rd]!);
+      if of >= 0 && !ref_defs.contains(of) {
+        ref_defs += [of];
+      }
     }
   }
 

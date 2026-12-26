@@ -15,6 +15,7 @@ use call_groups;
 use scope_placed_facts;
 use type_rows;
 use el_dispatch;
+use header_write;
 use scope_fn;
 
 pub const TUPLE_MARK = 268435456;
@@ -372,6 +373,137 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
   false
 }
 
+// `headers::made_by_reader`: a stub the reader makes a definition of, as the parser makes it where
+// it meets the type — a tuple's record, a vector's store wrapper, a struct's `__nullable<S>`.
+fn made_by_reader(stub: ir::Definition) -> boolean {
+  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub)
+}
+
+fn nullable_stub(stub: ir::Definition) -> boolean {
+  stub.def_type == el::DT_ENUM && len(stub.returned) > 0 && stub.returned[0]! is TyReference
+}
+
+// `headers::make_tuples`: the definition of each stub in `made`, its number in `stub_map` in place
+// of its mark; a stub that names another waits for it.  Why not, or "".
+fn make_stubs(e: el::El, hdr: LoadedHeader, made: vector<integer>, names: per_file::FileNames, placed_own: vector<integer>, stub_map: &vector<integer>) -> text {
+  left = made;
+  #ends "a round without progress answers; every other takes at least one entry out of `left`"
+  while len(left) > 0 {
+    waits: vector<integer> = [];
+    for si in left {
+      stub = hdr.bundle.data.definitions[si]!;
+      stub.position = per_file::position_as(names, stub.position);
+      types = [for a in stub.attributes { map_placed_type_t(a.typedef[0] ?? ir::TyVoid, hdr.own, placed_own, stub_map) }];
+      if nullable_stub(stub) {
+        types = [map_placed_type_t(stub.returned[0]!, hdr.own, placed_own, stub_map)];
+      }
+      named: vector<integer> = [];
+      rows: vector<integer> = [];
+      for t in types {
+        header_write::collect_refs_type(t, named, rows);
+      }
+      if len([for n in named if n >= TUPLE_MARK && n < LATE_MARK { 1 }]) > 0 {
+        waits += [si];
+        continue;
+      }
+      nr = made_stub(e, stub, types);
+      if nr < 0 {
+        return "no definition of {stub.name}";
+      }
+      stub_map[si - hdr.own] = nr;
+    }
+    if len(waits) == len(left) {
+      return "no definition of {hdr.bundle.data.definitions[left[0]!]!.name}";
+    }
+    left = waits;
+  }
+  ""
+}
+
+fn made_stub(e: el::El, stub: ir::Definition, types: vector<ir::TypeT>) -> integer {
+  if nullable_stub(stub) {
+    return match types[0]! { TyReference { n } => el_types::nullable_enum_for(e, n), _ => -1 };
+  }
+  if stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") {
+    return el_types::tuple_def(e, types, stub.position);
+  }
+  match types[0] ?? ir::TyVoid {
+    TyVector { inner } => {
+      if inner is TyTuple {
+        el_schema::tuple_wrapper(e, inner, stub.position);
+      }
+      nm = el_types::elem_name(e, inner);
+      if nm == "" {
+        nm = el_types::key_name(e, el_types::without_deps(inner));
+      }
+      el_schema::make_vector_def(e, inner, nm, stub.position, true, narrow_early: false);
+      el_schema::wrapper_def_of(e, inner, nm)
+    },
+    _ => -1
+  }
+}
+
+// Declaration `i` of header `hdr` with this program's numbers.
+fn placed_declaration(
+  hdr: LoadedHeader,
+  i: integer,
+  f: text,
+  placed_src: integer,
+  names: per_file::FileNames,
+  nums: hash<per_file::NumberArg[op]>,
+  tp_lu: hash<KeyLookupEntry[key]>,
+  placed_own: vector<integer>,
+  stub_map: vector<integer>
+) -> ir::Definition {
+  decl = hdr.bundle.data.definitions[i]!;
+  decl.source = placed_src;
+  decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
+  decl.variables.file = per_file::file_as(names, decl.variables.file);
+  // Map `known_type` via `hdr.type_keys`.
+  if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
+    tk_idx = decl.known_type - lib_ids::BASE_TYPES;
+    if tk_idx >= 0 && tk_idx < len(hdr.type_keys) {
+      tk = hdr.type_keys[tk_idx]!;
+      thit = tp_lu[tk];
+      if thit != null {
+        decl.known_type = thit.def_nr;
+      } else {
+        // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
+        decl.known_type = el_schema::NO_TYPE;
+      }
+    } else {
+      decl.known_type = el_schema::NO_TYPE;
+    }
+  }
+  if decl.parent >= 0 {
+    decl.parent = map_placed_def(decl.parent, hdr.own, placed_own, stub_map);
+  }
+  if decl.closure_record >= 0 {
+    decl.closure_record = map_placed_def(decl.closure_record, hdr.own, placed_own, stub_map);
+  }
+  if decl.instance_of >= 0 {
+    decl.instance_of = map_placed_def(decl.instance_of, hdr.own, placed_own, stub_map);
+  }
+  decl.type_params = [for tp in decl.type_params { map_placed_def(tp, hdr.own, placed_own, stub_map) }];
+  decl.bounds = [for bd in decl.bounds { map_placed_def(bd, hdr.own, placed_own, stub_map) }];
+  decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
+  decl.attributes = [for a in decl.attributes {
+    na = a;
+    na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
+    na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
+    na
+  }];
+  fn_copy = decl.variables;
+  fn_copy.variables = [for v in decl.variables.variables {
+    nv = v;
+    nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
+    nv
+  }];
+  decl.variables = fn_copy;
+  decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names, nums) }];
+  decl
+}
+
 // Attempt to place library `id` (at canonical file `f`, label `pkg_label`) from `LOFT_HEADERS`.
 // Returns `true` if placed (or already placed); `false` if no fresh header exists or a stub cannot
 // be resolved, in which case the caller falls back to parsing `f` from source.
@@ -478,6 +610,7 @@ pub fn try_place_library(
     }
   }
   stub_map: vector<integer> = [];
+  made: vector<integer> = [];
   total_defs = len(hdr.bundle.data.definitions);
   for si in hdr.own..total_defs {
     sdef = hdr.bundle.data.definitions[si]!;
@@ -486,13 +619,9 @@ pub fn try_place_library(
       stub_map += [found.def_nr];
       continue;
     }
-    if sdef.name.starts_with("__tuple{{") || sdef.name.starts_with("opt___tuple{{") || sdef.name.starts_with("main_vector{{") || sdef.name.starts_with("opt_main_vector{{") {
-      // Synthesize a local copy of the spelled definition on the fly.
-      nd = sdef;
-      nd.source = 1;
-      new_nr = len(e.b.data.definitions);
-      e.b.data.definitions += [nd];
-      stub_map += [new_nr];
+    if made_by_reader(sdef) {
+      made += [si];
+      stub_map += [TUPLE_MARK + si];
       continue;
     }
     is_late = false;
@@ -548,56 +677,21 @@ pub fn try_place_library(
   nums = per_file::def_number_args(e.b);
 
   for i in 0..hdr.own {
-    decl = hdr.bundle.data.definitions[i]!;
-    decl.source = placed_src;
-    decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
-    decl.variables.file = per_file::file_as(names, decl.variables.file);
-    // Map `known_type` via `hdr.type_keys`.
-    if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
-      tk_idx = decl.known_type - lib_ids::BASE_TYPES;
-      if tk_idx >= 0 && tk_idx < len(hdr.type_keys) {
-        tk = hdr.type_keys[tk_idx]!;
-        thit = tp_lu[tk];
-        if thit != null {
-          decl.known_type = thit.def_nr;
-        } else {
-          // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
-          decl.known_type = el_schema::NO_TYPE;
-        }
-      } else {
-        decl.known_type = el_schema::NO_TYPE;
-      }
-    }
-    if decl.parent >= 0 {
-      decl.parent = map_placed_def(decl.parent, hdr.own, placed_own, stub_map);
-    }
-    if decl.closure_record >= 0 {
-      decl.closure_record = map_placed_def(decl.closure_record, hdr.own, placed_own, stub_map);
-    }
-    if decl.instance_of >= 0 {
-      decl.instance_of = map_placed_def(decl.instance_of, hdr.own, placed_own, stub_map);
-    }
-    decl.type_params = [for tp in decl.type_params { map_placed_def(tp, hdr.own, placed_own, stub_map) }];
-    decl.bounds = [for bd in decl.bounds { map_placed_def(bd, hdr.own, placed_own, stub_map) }];
-    decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
-    decl.attributes = [for a in decl.attributes {
-      na = a;
-      na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
-      na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
-      na
-    }];
-    fn_copy = decl.variables;
-    fn_copy.variables = [for v in decl.variables.variables {
-      nv = v;
-      nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
-      nv
-    }];
-    decl.variables = fn_copy;
-    decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names, nums) }];
-
+    decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
     e.b.data.definitions += [decl];
     el::register_placed_def(e, placed_src, decl.name, new_d);
+  }
+
+  if len(made) > 0 {
+    why = make_stubs(e, hdr, made, names, placed_own, stub_map);
+    if why != "" {
+      el::refuse(e, "`{eff_label}` read from its header: {why}");
+      return true;
+    }
+    for i in 0..hdr.own {
+      e.b.data.definitions[placed_own[i]!] = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
+    }
   }
 
   if len(hdr.bundle.types) > 0 {
