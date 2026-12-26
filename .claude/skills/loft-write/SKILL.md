@@ -33,8 +33,8 @@ compile in a way that sends you looking in the wrong place.
    Write `(a / b)?`.
 7. **A local ends at its block's `}`** — reading it after is `local-out-of-scope`.  Bind it
    before the block, or make the block's value the binding (§ Variable scoping).
-8. **Match arms use `=>` and are comma-separated** — `->` is the return arrow; a missing comma
-   reads as `Expect token ,`.
+8. **Match arms use `=>` and are comma-separated** — `->` is the return arrow; a missing comma,
+   or a `;` in its place, is refused; an arm with a `{ … }` body needs none.
 9. **A `fn` inside a body is a local** — `fn go(n: integer) -> R { … go(n - 1) … }` captures as a
    lambda does and may call itself; it is reached only below its definition, so two that call each
    other, a generic one and an `operator` go to file scope.
@@ -777,7 +777,7 @@ width (`f += (n as i32)`).
 | `Unknown function say` | Use `println()` |
 | `Cannot pass a literal or expression to a '&' parameter` | Assign to a named variable first, then pass it. `v[i]` and `s.field` work directly. |
 | `match arm separator is \`=>\`, not \`->\`` | Replace `->` with `=>` in the arm. |
-| `Expect token ,` in a `match` | Separate the arms with commas — newline-separated arms are refused. |
+| `the arms of a match are separated by a comma` | Write `,` after the arm — a new line or a `;` does not end one. |
 | `'fn' definitions must be at file scope, not inside a function or block` | A generic `fn name<T>` or a `pub fn` inside a body: move it to file scope.  A plain `fn name(…) { … }` is allowed there. |
 | `ambiguous variant 'Red' (a variant of Color, Berry)` | Qualify it (`Color.Red`), or give it a typed context |
 | `error[local-out-of-scope]` | The local was bound inside a block that has ended — bind it before the block, or make the block's value the binding |

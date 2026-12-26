@@ -1900,6 +1900,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
   idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if gen || user_next { -1 } else { el_ex_for::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
+  if texted {
+    el_vars::text_walk_counters(vars, idx, tpos);
+  }
   // (A cursor keeps no position, yet the comprehension declares the counter as every walk
   // does: the variable exists, and reading it is refused as a `for` statement's is.)
   if gen {
@@ -2564,7 +2567,8 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   int_t = count_type(e);
   pos = el_vars::add_variable(vars, "{h.id}#next", int_t, el_vars::Written);
   el_vars::set_defined(vars, pos);
-  idx = el_vars::add_variable(vars, "{h.id}#index", int_t, el_vars::Written);
+  idx = el_vars::index_variable(vars, h.id, int_t);
+  el_vars::text_walk_counters(vars, idx, pos);
   el_vars::set_defined(vars, idx);
   lv = loop_var(vars, h.src_id, h.id, ir::TyCharacter);
   el_vars::push_loop(vars, lv);
@@ -3563,7 +3567,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   has_text_sub = false;
   user_fmt_cr: Ex? = null;
   if user_next_fmt {
-    pidx_fmt = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+    pidx_fmt = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, pidx_fmt);
     if !vars.positionless_loops.contains(pidx_fmt) {
       vars.positionless_loops += [pidx_fmt];
@@ -3606,9 +3610,10 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       walks_text = true;
       text_sub_x = sx;
       has_text_sub = true;
-      idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+      idx = el_vars::index_variable(vars, id, count_type(e));
       el_vars::set_defined(vars, idx);
       pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
+      el_vars::text_walk_counters(vars, idx, pos);
       el_vars::set_defined(vars, pos);
       lt = ir::TyCharacter;
       extra = [el_ir::v_set(idx, ir::NdInt { n: 0 })];
@@ -3619,7 +3624,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if call_src {
     // (`hold_loop_source`: `{id}#index`, the call — its own work refs — then `_vector_N`
     // holding its answer, which the walk reads.)
-    idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+    idx = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, idx);
     _ = el_ex_base::start_loop(e, vars);
     cx = el_ex_assign::expression(e, vars, source);
@@ -3663,7 +3668,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if keyed {
     // (`iter_for` over `keyed_snapshot`: `{id}#index`, then a hash's sorted scratch copy of
     // its records, `_hash_scratch_N`; `{id}#iter_state` on the second pass, after the rest.)
-    idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+    idx = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, idx);
     _ = el_ex_base::start_loop(e, vars);
     el_d = el_types::keyed_elem(st);
@@ -3679,9 +3684,10 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     }
     // (`iter_text`: `{id}#index`, then the byte position `{id}#next`; the text held in
     // `_for_text_N` and the character read into `_for_result_N` after the loop variable.)
-    idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+    idx = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, idx);
     pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
+    el_vars::text_walk_counters(vars, idx, pos);
     el_vars::set_defined(vars, pos);
     _ = el_ex_base::start_loop(e, vars);
     lt = ir::TyCharacter;
@@ -3690,7 +3696,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     // (`iter_for` makes `{id}#index` first, at the count type, whatever the walk's own type: a
     // `u8` range's counters are `u8`, its index is not.)
     if src_id != "_" {
-      el_vars::set_defined(vars, el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written));
+      el_vars::set_defined(vars, el_vars::index_variable(vars, id, count_type(e)));
     }
     _ = el_ex_base::start_loop(e, vars);
     rw = el_ex_for::range_walk(e, vars, id, source);
@@ -3706,7 +3712,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       init = [ir::NdInsert { items: init }];
     }
   } else {
-    idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+    idx = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, idx);
     _ = el_ex_base::start_loop(e, vars);
     lt = match st { TyVector { inner } => el_types::with_deps(el_types::without_deps(inner), [sv]), _ => ir::TyVoid };

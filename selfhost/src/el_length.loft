@@ -134,6 +134,44 @@ pub fn counts_text_chars(e: el::El, vars: el_vars::Vars, c: ir::Node) -> boolean
   }
 }
 
+// `@F97` — whether `c`, a bound of `char_slice` as elaborated, is a BYTE offset: what a text's
+// `find`, `rfind` or `size` answers, a text loop's `#index` or `#after`, a sum or difference with
+// one as a term, one behind a `??` or a `!`, or a local holding one (`byte_offset_locals`).  A
+// term that counts characters says the author converts, so such a bound is not judged.  The
+// mirror of `counts_text_chars`; what it does not recognise is a miss, never a false warning.
+pub fn holds_byte_offset(e: el::El, vars: el_vars::Vars, c: ir::Node) -> boolean {
+  if counts_text_chars(e, vars, c) {
+    return false;
+  }
+  match el_ir::unspan(c) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpAddInt" || nm == "OpMinInt" {
+        for a in args {
+          if holds_byte_offset(e, vars, a) {
+            return true;
+          }
+        }
+      }
+      nm == "t_4text_find" || nm == "t_4text_rfind" || nm == "t_4text_size" || nm == "OpSizeText" || nm == "OpCursorNextPos"
+    },
+    NdVar { n } => vars.byte_offset_locals.contains(n),
+    // The value a `??` or a `!` tests is the first thing its block binds.
+    NdBlock { block } => {
+      bl = block[0];
+      if (bl.name == "ncc" || bl.name == "ncr") && len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdSet { var: _, inner } => holds_byte_offset(e, vars, inner),
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
+
 pub fn text_index_units_lint_on() -> boolean {
   ev = env_variable("LOFT_NO_STRICT_INDEX_TEXT") ?? "";
   ev == "" || ev == "0"
@@ -184,6 +222,28 @@ pub fn warn_char_count_bound(e: el::El, vars: el_vars::Vars, at: integer, c: ir:
   el::diag_warn(e, "text-slice-char-bound", at, "{what} counts characters with `len(text)`, but text positions are byte offsets — it lands short on multi-byte text");
 }
 
+// `@F97` — warn where a bound of `char_slice`, which counts characters, is a byte offset.
+pub fn warn_char_slice_byte_bound(e: el::El, vars: el_vars::Vars, at: integer, given: vector<ir::Node>) {
+  if e.default || !text_index_units_lint_on() {
+    return;
+  }
+  for b in given[1..] {
+    if holds_byte_offset(e, vars, b) {
+      el::diag_warn(e, "char-slice-byte-bound", at, "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text");
+      return;
+    }
+  }
+}
+
+// `byte_offset_locals` — a local given a byte offset (`i = s.find(x)!`, `i += size(pat)`) is
+// one, and stays one while only plain numbers are added to it; `value` is all it holds then.
+fn track_byte_offset(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node) {
+  holds = holds_byte_offset(e, vars, value);
+  if holds != vars.byte_offset_locals.contains(v) {
+    vars.byte_offset_locals = if holds { vars.byte_offset_locals + [v] } else { [for b in vars.byte_offset_locals if b != v { b }] };
+  }
+}
+
 // `char_count_locals` — a local given a character
 // count (`n = len(p)`, `i += len(pat)`) is one; another plain assignment ends that.
 pub fn track_char_count(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node, op: text) {
@@ -191,6 +251,7 @@ pub fn track_char_count(e: el::El, vars: el_vars::Vars, v: integer, value: ir::N
     return;
   }
   vars.len_locals = [for ll in vars.len_locals if ll.var != v { ll }];
+  track_byte_offset(e, vars, v, value);
   held = len([for cv in vars.char_count_locals if cv == v { 1 }]) > 0;
   if counts_text_chars(e, vars, value) && (op == "=" || op == "+=" || op == "-=") {
     if !held {

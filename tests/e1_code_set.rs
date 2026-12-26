@@ -315,6 +315,10 @@ const CODES: &[(&str, &str)] = &[
     ),
     ("empty-parallel-block", "fn main() { parallel { } }"),
     (
+        "char-slice-byte-bound",
+        "fn main() { s = \"ab\"; print(s.char_slice(0, s.find(\"b\") ?? 0)); }",
+    ),
+    (
         "text-slice-char-bound",
         "fn main() { s = \"ab\"; print(\"{s[0..len(s)]}\"); }",
     ),
@@ -691,6 +695,10 @@ const FIX_BLOCKED: &[(&str, &str)] = &[];
 /// LATER, not a reason to have none — the notice keeps its own position and
 /// `Diagnostics::set_fix_edit` attaches the span once the default has an end.
 const EDIT_BLOCKED: &[(&str, &str)] = &[
+    (
+        "char-slice-byte-bound",
+        "the rewrite turns the whole call into an index, spelled `s.char_slice(a, b)` or `char_slice(s, a, b)`; the notice has no span of either",
+    ),
     (
         "stale-long-mark",
         "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",
