@@ -23,6 +23,13 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A library's private type is followed through every generic.**  For a `type Handle = integer` that
+a library keeps to itself, `sort(v)` was refused and `v.sort_by(|x| { x })` was not, though both
+compare the numbers behind it.  A type variable with a bound now refuses such a value wherever it
+stands in the call.  Give the key through the library: `v.sort_by(|x| { units::id_of(x) })`.  A
+generic that answers a tuple or a cursor of such values keeps their type too, so `h + 1` on one is
+refused as it is on the value itself.
+
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
