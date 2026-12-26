@@ -4688,12 +4688,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         crate::typedef::lay_out_late(&mut self.data, &mut self.database, closure_rec);
     }
 
-    /// Record that the closure record `rec`'s attribute `name` shares the captured vector of
-    /// type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture shares its
-    /// pointee, as `closure_attr_type` stores it.
+    /// Record that the closure record `rec`'s attribute `name` shares the captured vector or keyed
+    /// collection of type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture
+    /// shares its pointee, as `closure_attr_type` stores it.
     pub(super) fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
         let tp = tp.peel_link();
-        if matches!(tp, Type::Vector(_, _)) {
+        if matches!(tp, Type::Vector(_, _)) || is_keyed(tp) {
             self.data
                 .closure_shared_vectors
                 .insert((rec, name.to_string()), tp.clone());
