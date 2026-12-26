@@ -318,6 +318,13 @@ pub fn disturbance_in(e: el::El, vars: el_vars::Vars, body: ir::Node, walked: ir
   disturbance_walk(e, vars, body, concrete, goals)
 }
 
+// A rebind of a plain local writes no collection, and the walk keeps the one it started with
+// (`@FR-I-Replace`), but it releases the value the local owned (`@FR-O-Latest`).  Where that value
+// may hold the walked collection (`for k in x.sub { x = k; … }`), the round's item lies in it.
+pub fn rebind_frees_walk(e: el::El, tp: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
+  !el_types::is_collection(el_types::peel_link(tp)) && type_may_hold(e, tp, goals)
+}
+
 fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: boolean, goals: vector<ir::TypeT>) -> boolean {
   u = el_ir::unspan(node);
   match u {
@@ -335,8 +342,9 @@ fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: bo
     },
     NdCallRef { var: _ } => return true,
     NdYield { inner: _ } => return true,
-    NdSet { var: v } => {
-      if el_types::base(el_vars::tp(vars, v)) is TyRefVar {
+    NdSet { var: v, inner } => {
+      vt = el_vars::tp(vars, v);
+      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !el_vars::is_compiler_generated(vars, v) && rebind_frees_walk(e, vt, goals)) {
         return true;
       }
     },

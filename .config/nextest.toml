@@ -133,9 +133,6 @@ html-wasm-serial = { max-threads = 1 }
 #
 # Against a 572s full run, on the leg that is not the critical path.  So the
 # conclusion holds on a big box too: this group is not where local time goes.
-# ⚠ Where it actually goes: `ir_schema_roundtrip`, in the general POOL, whose two
-# `stdlib_*_round_trip` tests measure 136s EACH ALONE with every core free — real
-# work, not contention.  They are the wall-clock floor of any schedule here.
 #
 # If v2/v3 are ever to leave this group the way v5 did, they need v5's JOIN_CAP
 # bounded drain FIRST — they currently carry their own UNBOUNDED copies of

@@ -551,6 +551,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
+`struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
+`ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
@@ -1023,6 +1027,24 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**A loop's item keeps its value when the body replaces the record it came from.**  In
+`for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,
+the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
+round.  2026.12.0 was right.  `k` now keeps its value to the end of the round.
+
+**A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
+`k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
+the function released the record the closure still reads, so the closure answered another
+record's value.  The closure now takes the record along.
+
+**A closure in a function called `u` runs like any other.**  In a function called `u`, or with a
+name starting with `u_`, a closure over a variable that was given a second value stopped the
+program ("a store was freed twice") or leaked one value.  Any other name was right.
+
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
 
 ## 2026-12
 

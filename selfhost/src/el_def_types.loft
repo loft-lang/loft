@@ -303,7 +303,7 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
     semi += 1;
   }
   d = el::def_nr(e, name);
-  if e.first_pass {
+  if e.first_pass && e.header_sweep != 2 {
     // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a stub for the name:
     // the constant adopts it, as a type alias does.
     if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
