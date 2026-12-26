@@ -1028,6 +1028,11 @@ made, so a deep recursion grew in memory.
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
 
+**A loop's item keeps its value when the body replaces the record it came from.**  In
+`for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,
+the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
+round.  2026.12.0 was right.  `k` now keeps its value to the end of the round.
+
 **A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
 `k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
 the function released the record the closure still reads, so the closure answered another
