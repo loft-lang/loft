@@ -570,7 +570,7 @@ an arm with a `{ … }` body needs none.
 be written in a field, a tuple and another slice (`Order { lines: [first, ..] }`, `([], _)`,
 `((1, b), c)`).  A name before a test (`n: 1..=9`), a group (`(A | B)`) and a qualified variant
 (`State::Paid`) work in a field, in a tuple and on both sides of a slice's `..`, and an
-alternative can test its own fields (`A | C { x: 2 }`).  `w: A | B` in a field names the value
+alternative can test its own fields (`A | C { x: 2 }`).  `w: A | B` in a field or a slice names the value
 whichever of the two it is; it was null for `B`.  Reading a field through such a `w` in an arm
 now warns, as it does for any value whose variant is not checked.
 
