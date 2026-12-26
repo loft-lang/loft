@@ -606,7 +606,7 @@ Opened and closed in the same change; the chapter's `OPEN:` line never carried i
 
 Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), as written.
 
-- **D-tup-20** *(CLOSED 2026-12-26, loft#3086)* — `(T-Cons)` with `(H-Free)`: what a call answers
+- **D-tup-21** *(CLOSED 2026-12-26, loft#3086)* — `(T-Cons)` with `(H-Free)`: what a call answers
   in a tuple inside a tuple (`t = ((mk(5), 2), 1)`, `t.0 = (mk(7), 3)`) had no owner: a tuple
   releases its own members, and nothing looked one level down, so the store leaked and its hook
   never ran, on both backends and in 2026.12.0.  Such a value is now bound to a work ref of the

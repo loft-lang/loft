@@ -3,6 +3,7 @@
 //
 // @F16 — Functions & declarations, part: the names a package's own `loft.toml` may hold.  The
 // list is index/manifest_names.tsv, compiled in as `manifest_names::ROWS`.
+// @I77 — Registry / manifest / lockfile resolution
 use diagnostics;
 use manifest_names;
 
