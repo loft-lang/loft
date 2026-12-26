@@ -354,7 +354,8 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 | The C runtime | 4 | made |
 | The Rust alone | 8 | leaves |
 
-- **Nothing is covered.**  No test that needs no Rust asserts a property of the registry,
+- **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
+  property of the registry,
   the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
 - **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
   `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
@@ -446,8 +447,6 @@ were run are named.
   text, `develop` writes a marker nothing reads, `compat check` prints "compatible",
   `cache prune` empties the live generation too, `--migrate-long` is three text replaces and
   turns `x: longitude` into `x: integeritude`.
-- **No full diagnostic display in the port**: the one-line form only; no caret block, no
-  cascade, no count of errors (11 tests).
 - **The C runtime matches the Rust wherever it was read and is guarded almost nowhere**:
   the arena, the hash, vector growth, the memory limit, the paged reader, the engine host's
   seal and admit, the git query's closed vocabulary.  What a loft program cannot see needs a
@@ -461,23 +460,22 @@ All 1,480 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 31 | 381 | 227 | — |
-| Not ported: the tool must still do it | — | 300 | 157 | — |
-| The C runtime | 36 | 216 | 135 | — |
-| A loft program can see it | 155 | 72 | 46 | — |
+| The port has a counterpart | 203 | 298 | 167 | — |
+| Not ported: the tool must still do it | — | 216 | 104 | — |
+| The C runtime | 39 | 208 | 130 | — |
+| A loft program can see it | 177 | 50 | 27 | — |
 | The Rust alone | — | — | — | 289 |
-| **1,480** | **222** | **969** | **565** | **289** |
+| **1,480** | **419** | **772** | **428** | **289** |
 
-- **Two thirds of what the tests inside `src/` hold is held by nothing else.**  G10 as written
-  asks for 969 tests; that is the size of P3b, and it is far larger than the "small lots"
-  its row foresaw.
-- **Many rows share a test.**  The 300 unported rows are requirements on about twenty
-  features of the tool, and fall to P2 and P4 as those are built.  The 216 of the C runtime
-  wait on one decision, below.  The 381 of the port are the real count of tests to write.
+- **Of 1,480 tests 772 have nothing beside them yet.**  222 were covered when the ledger was
+  read; the rest came with the ports of Parts 5, 6 and 8.
+- **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
+  fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
+  count of tests to write, the latter in C (R17).
 - **291 rows say the port visibly does something else.**  Five were run and differ
   ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
   read, and Parts 5 and 8 list the gravest.
-- **41 of the 222 covered rows rest on the suite's attic**, and 14 on a `.loft` test only a
+- **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
 - **Nothing here was shown on a defect.**  A covered row is a reading that a test asserts the
   property, not a test seen to go red.
