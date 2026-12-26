@@ -558,6 +558,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
+table in a compiled program, and records could be lost or mixed.  Each thread now counts
+and writes on its own, and its counts are added to its starter's when it ends.
+The limit of `per_site` holds per thread while threads run side by side, so a loop with four
+workers may write four times as many records of one line, on both backends.  Logging from
+workers is also several times faster.  `loft` now reads a changed `log.conf` within about five
+seconds under the interpreter too, as the documentation says.
+
 **A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
 `--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
 end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
@@ -572,6 +580,9 @@ printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#304
 value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
 for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
 rest of that store loads as it was, and what you save from now on is right.
+**A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
+`hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
+`hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
 
 **A vector built by a loop and used on the spot runs each drop hook once.**  In
 `len([for i in 0..2 { Res { id: i } }])`, where `Res` has a drop hook, each hook ran in the loop

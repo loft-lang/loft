@@ -13,7 +13,7 @@
 1 src/ir_read.rs
 3 src/lexer.rs
 3 src/lib_placement/wire.rs
-3 src/logger.rs
+2 src/logger.rs
 2 src/lsp.rs
 6 src/main.rs
 2 src/migrate_long.rs

@@ -46,8 +46,7 @@ handlers' install.
 
 | Lock | Guards | Threads | Why | Instead | Visible |
 |---|---|---|---|---|---|
-| `Stores.logger` (`database/mod.rs`) | the run's logger: file, rotation, rate limits | main, workers, arms | one file, one rotation, one rate limit for every thread | **a logger per context buffering its records; the starter appends a worker's buffer after the join and alone writes the file** — more memory, a rate map per worker | worker lines arrive after the join, grouped per worker; a per-site rate limit becomes per worker; a crash mid-`par` must flush the buffers |
-| `PRODUCTION_LOGGER` (`runtime_error.rs`) | the production logger a store fault finds | any thread at a locked-store write | a global stands in for the context | a `production` flag on the store, the log through the context (`C-Boundary`) | none; also stops test threads overwriting each other's |
+| `PRODUCTION_LOGGER` (`runtime_error.rs`) | the production logger a store fault finds | any thread at a locked-store write | a global stands in for the context; what is left of the logger's shared state | a `production` flag on the store, the log through the context (`C-Boundary`) | none; also stops test threads overwriting each other's |
 | `REPORTING` (`runtime_error.rs`) | report a halting fault once, then exit | workers | a second worker must not print or exit mid-report | one atomic swap, as the C's `loft_halt_claimed` | none |
 | `WorkerTrace` (`par_pool.rs`, trace only) | the pool indices a dispatch used | workers | a set filled from several threads | an atomic bit per pool index | none |
 | `HostInputPump` state and condvar (`database/format.rs`) | stdin bytes a background reader drains | the reader, main, arms | stdin is one per process | a channel of chunks | none — program-wide by nature |
@@ -106,5 +105,4 @@ The locks marked **not needed**, and the hot ones, go first: `store_budget` (eve
 under a ceiling), then `DECLARED_LIBS` and `LIB_SYMBOLS` (a program's tables that test threads
 replace).  Then the
 compile session that takes the `Data` memos (`PassCell`, `PassAny`, `ScopedCell`) and the per-program
-globals of the compiler.  The logger and the tallies follow the per-thread-then-merged form once
-the order of their lines is agreed.  @PLN226 P4b carries them.
+globals of the compiler.  The tallies follow the per-thread-then-merged form, as the logger does.  @PLN226 P4b carries them.

@@ -16,21 +16,54 @@
 #define LOFT_SEV_FATAL 3
 
 typedef struct { char *key; int sev; } loft_log_level;
-typedef struct { char *file; int64_t line, window_us; uint32_t count, suppressed; } loft_log_rate;
 
-LOFT_STATE struct {
-    int ready;
-    char *conf, *path, *base;
-    int64_t conf_mtime, checked_us;
+/* How long a site's count holds (LOGGER.md § Rate Limiting). */
+#ifndef LOFT_LOG_WINDOW_US
+#define LOFT_LOG_WINDOW_US 60000000
+#endif
+
+/* What one site logged in its window: `count` records written, `before` of them the starter's
+ * when this context started, `suppressed` held back; `sev` the last record's. */
+typedef struct loft_log_rate {
+    char *file; /* 0 for a free slot */
+    uint64_t hash;
+    int64_t line, window_us;
+    uint32_t count, before, suppressed;
+    int sev;
+} loft_log_rate;
+
+/* The settings of one reading of the config: complete before any thread sees them, and never
+ * changed.  A changed config is a new value; the earlier ones stay, one per edit of the file. */
+typedef struct loft_log_conf {
+    char *path;
+    int64_t mtime;
     int level, production, daily;
-    uint64_t max_size, size;
+    uint64_t max_size;
     uint32_t max_files, rate;
     loft_log_level *levels;
     size_t nlevels;
-    loft_log_rate *rates;
-    size_t nrates;
-    FILE *f;
-    uint32_t ymd;
+    struct loft_log_conf *earlier;
+} loft_log_conf;
+
+/* The program's half of the logger, without a lock: `file` and `base` are set once, before
+ * `ready`; `conf` is the settings in force; the rest are words read and written through
+ * `LOFT_PUB_*` (`@FR-C-Publish`).  What a context counts and the handle it writes through are its
+ * own (`cx->log_counts`, `cx->log_f`).
+ *
+ * Each context opens the log for appending when it writes its first record, and a record is one
+ * write, so records of two threads never mix.  A rotation renames the file and raises `gen`; a
+ * context opens the log again when it sees a generation its handle is not of. */
+LOFT_STATE struct {
+    int ready;
+    char *file, *base;
+    loft_log_conf *conf;
+    int64_t checked_us;
+    int sized;      /* `size` and `ymd` were taken from the log file (`loft_log_sized`) */
+    uint64_t size;  /* bytes in the log */
+    uint32_t ymd;   /* the day the log is of */
+    int turning;    /* one thread rotates, the others go on writing through what they have */
+    uint64_t gen;
+    int torn;       /* the last write stopped in the middle of a record */
 } loft_lg;
 
 static char *loft_log_dup(loft_cx *cx, const char *s, size_t n) {
@@ -74,7 +107,11 @@ static char *loft_log_dirname(loft_cx *cx, const char *p) {
 static int64_t loft_log_mtime(loft_cx *cx, const char *p) {
 #if defined(LOFT_POSIX)
     struct stat st;
-    return p && stat(p, &st) == 0 ? (int64_t) st.st_mtime : -1;
+    return p && stat(p, &st) == 0 ? (int64_t) LOFT_ST_MTIME_NS(st) : -1;
+#elif defined(_WIN32)
+    /* Whole seconds, so the length tells two edits within one apart. */
+    struct _stat64 st;
+    return p && loft_wstat64(p, &st) == 0 ? (int64_t) st.st_mtime * 1000000000 + (int64_t) (st.st_size % 1000000000) : -1;
 #else
     return p && loft_log_exists(cx, p) ? 0 : -1;
 #endif
@@ -122,18 +159,17 @@ static void loft_log_unquote(loft_cx *cx, const char **s, size_t *n) {
 /* The defaults of `RuntimeLogConfig`, then `parse_config_str` over `text`: `[log] file / level /
  * production`, `[rotation] max_size_mb / daily / max_files`, `[rate_limit] per_site`,
  * `[levels] <file or dir/> = <level>`.  A relative `file` is the config's directory's. */
-static void loft_log_configure(loft_cx *cx, const char *text, const char *conf_dir) {
+static loft_log_conf *loft_log_configure(loft_cx *cx, const char *text, const char *conf_dir) {
+    loft_log_conf *cf = (loft_log_conf *) calloc(1, sizeof *cf);
     char section[32] = "";
     const char *line = text;
-    size_t i;
-    for (i = 0; i < loft_lg.nlevels; i++) free(loft_lg.levels[i].key);
-    loft_lg.nlevels = 0;
-    loft_lg.level = LOFT_SEV_WARN;
-    loft_lg.production = 0;
-    loft_lg.max_size = (uint64_t) 500 * 1024 * 1024;
-    loft_lg.daily = 1;
-    loft_lg.max_files = 10;
-    loft_lg.rate = 5;
+    if (!cf) { fputs("loft: out of memory\n", stderr); abort(); }
+    cf->level = LOFT_SEV_WARN;
+    cf->production = 0;
+    cf->max_size = (uint64_t) 500 * 1024 * 1024;
+    cf->daily = 1;
+    cf->max_files = 10;
+    cf->rate = 5;
     while (line && *line) {
         const char *end = strchr(line, '\n'), *eq;
         size_t n = end ? (size_t) (end - line) : strlen(line);
@@ -163,33 +199,33 @@ static void loft_log_configure(loft_cx *cx, const char *text, const char *conf_d
 #define LOFT_KEY(s) (kn == sizeof(s) - 1 && !memcmp(k, s, kn))
             if (!strcmp(section, "log") && LOFT_KEY("file")) {
                 char *val = loft_log_dup(cx, v, vn);
-                free(loft_lg.path);
-                loft_lg.path = loft_log_absolute(cx, val) ? loft_log_dup(cx, val, vn) : loft_log_join(cx, conf_dir, val);
+                free(cf->path);
+                cf->path = loft_log_absolute(cx, val) ? loft_log_dup(cx, val, vn) : loft_log_join(cx, conf_dir, val);
                 free(val);
             } else if (!strcmp(section, "log") && LOFT_KEY("level")) {
                 int s = loft_log_sev(cx, v, vn);
-                if (s >= 0) loft_lg.level = s;
+                if (s >= 0) cf->level = s;
             } else if (!strcmp(section, "log") && LOFT_KEY("production")) {
-                loft_lg.production = loft_log_true(cx, v, vn);
+                cf->production = loft_log_true(cx, v, vn);
             } else if (!strcmp(section, "rotation") && LOFT_KEY("max_size_mb")) {
                 u = loft_log_uint(cx, v, vn, &ok);
-                if (ok) loft_lg.max_size = u * 1024 * 1024;
+                if (ok) cf->max_size = u * 1024 * 1024;
             } else if (!strcmp(section, "rotation") && LOFT_KEY("daily")) {
-                loft_lg.daily = loft_log_true(cx, v, vn);
+                cf->daily = loft_log_true(cx, v, vn);
             } else if (!strcmp(section, "rotation") && LOFT_KEY("max_files")) {
                 u = loft_log_uint(cx, v, vn, &ok);
-                if (ok && u <= UINT32_MAX) loft_lg.max_files = (uint32_t) u;
+                if (ok && u <= UINT32_MAX) cf->max_files = (uint32_t) u;
             } else if (!strcmp(section, "rate_limit") && LOFT_KEY("per_site")) {
                 u = loft_log_uint(cx, v, vn, &ok);
-                if (ok && u <= UINT32_MAX) loft_lg.rate = (uint32_t) u;
+                if (ok && u <= UINT32_MAX) cf->rate = (uint32_t) u;
             } else if (!strcmp(section, "levels")) {
                 int s = loft_log_sev(cx, v, vn);
                 if (s >= 0) {
-                    loft_lg.levels = (loft_log_level *) realloc(loft_lg.levels, (loft_lg.nlevels + 1) * sizeof *loft_lg.levels);
-                    if (!loft_lg.levels) { fputs("loft: out of memory\n", stderr); abort(); }
-                    loft_lg.levels[loft_lg.nlevels].key = loft_log_dup(cx, k, kn);
-                    loft_lg.levels[loft_lg.nlevels].sev = s;
-                    loft_lg.nlevels++;
+                    cf->levels = (loft_log_level *) realloc(cf->levels, (cf->nlevels + 1) * sizeof *cf->levels);
+                    if (!cf->levels) { fputs("loft: out of memory\n", stderr); abort(); }
+                    cf->levels[cf->nlevels].key = loft_log_dup(cx, k, kn);
+                    cf->levels[cf->nlevels].sev = s;
+                    cf->nlevels++;
                 }
             }
 #undef LOFT_KEY
@@ -199,8 +235,9 @@ static void loft_log_configure(loft_cx *cx, const char *text, const char *conf_d
      * whatever the config says, as the interpreter's `Logger` takes the flag. */
     {
         const char *p = getenv("LOFT_PRODUCTION");
-        if (p && strcmp(p, "0") != 0) loft_lg.production = 1;
+        if (p && strcmp(p, "0") != 0) cf->production = 1;
     }
+    return cf;
 }
 
 static char *loft_log_read(loft_cx *cx, const char *p) {
@@ -243,33 +280,42 @@ static char *loft_log_source_base(loft_cx *cx) {
     return dir;
 }
 
+static loft_log_conf *loft_log_settings(loft_cx *cx) {
+    loft_log_conf *cf;
+    LOFT_PUB_GET(loft_lg.conf, cf);
+    return cf;
+}
+
+/* `@FR-C-Publish`: the first thread that logs reads the config (`loft_once_begin`). */
 static void loft_log_init(loft_cx *cx) {
     const char *env;
     char *text, *conf_dir;
-    if (loft_lg.ready) return;
-    loft_lg.ready = 1;
+    loft_log_conf *cf;
+    if (!loft_once_begin(&loft_lg.ready)) return;
     /* Read once, here: asked before the test above, it scanned the environment on every
      * log call (most of a call's cost with logging off). */
     env = getenv("LOFT_LOG_CONF");
     if (env && *env) {
-        loft_lg.conf = loft_log_dup(cx, env, strlen(env));
+        loft_lg.file = loft_log_dup(cx, env, strlen(env));
     } else {
         char *dot = loft_log_join(cx, loft_anchor, ".loft/log.conf");
-        if (loft_log_exists(cx, dot)) loft_lg.conf = dot;
-        else { free(dot); loft_lg.conf = loft_log_join(cx, loft_anchor, "log.conf"); }
+        if (loft_log_exists(cx, dot)) loft_lg.file = dot;
+        else { free(dot); loft_lg.file = loft_log_join(cx, loft_anchor, "log.conf"); }
     }
-    text = loft_log_read(cx, loft_lg.conf);
+    text = loft_log_read(cx, loft_lg.file);
+    conf_dir = loft_log_dirname(cx, loft_lg.file);
+    cf = loft_log_configure(cx, text ? text : "", conf_dir);
+    free(conf_dir);
     /* With a config, a log without `file` is `log.txt` (the default config's, relative to the
      * working directory); without one, `.loft/log.txt` beside the program. */
-    loft_lg.path = text ? loft_log_dup(cx, "log.txt", 7) : loft_log_join(cx, loft_anchor, ".loft/log.txt");
-    conf_dir = loft_log_dirname(cx, loft_lg.conf);
-    loft_log_configure(cx, text ? text : "", conf_dir);
-    free(conf_dir);
-    loft_lg.conf_mtime = text ? loft_log_mtime(cx, loft_lg.conf) : -1;
-    if (!text) { free(loft_lg.conf); loft_lg.conf = 0; }
+    if (!cf->path) cf->path = text ? loft_log_dup(cx, "log.txt", 7) : loft_log_join(cx, loft_anchor, ".loft/log.txt");
+    cf->mtime = text ? loft_log_mtime(cx, loft_lg.file) : -1;
+    if (!text) { free(loft_lg.file); loft_lg.file = 0; }
     free(text);
     loft_lg.base = loft_log_source_base(cx);
-    loft_lg.checked_us = loft_now_us(cx);
+    LOFT_PUB_SET(loft_lg.checked_us, loft_now_us(cx));
+    LOFT_PUB_SET(loft_lg.conf, cf);
+    loft_once_end(&loft_lg.ready);
 }
 
 /* The UTC time as `YYYY-MM-DDTHH:MM:SS.mmmZ` (`utc_timestamp`), and today's date as
@@ -304,8 +350,24 @@ static uint32_t loft_log_clock(loft_cx *cx, char *out) {
     }
 }
 
-static void loft_log_open(loft_cx *cx) {
-    char *dir = loft_log_dirname(cx, loft_lg.path);
+/* This context's own handle on the log, for appending; what it had open is closed. */
+static void loft_log_shut(loft_cx *cx) {
+    if (!cx->log_f) return;
+#if defined(LOFT_FD)
+#if defined(_WIN32)
+    _close((int) (intptr_t) cx->log_f - 1);
+#else
+    close((int) (intptr_t) cx->log_f - 1);
+#endif
+#else
+    fclose((FILE *) cx->log_f);
+#endif
+    cx->log_f = 0;
+}
+
+static void loft_log_open(loft_cx *cx, const char *path) {
+    char *dir = loft_log_dirname(cx, path);
+    loft_log_shut(cx);
 #if defined(LOFT_POSIX)
     /* `create_dir_all` of the log's directory, one level at a time. */
     {
@@ -321,29 +383,53 @@ static void loft_log_open(loft_cx *cx) {
     }
 #endif
     free(dir);
-    loft_lg.f = fopen(loft_lg.path, "ab");
-    if (loft_lg.f) {
-        long at;
-        fseek(loft_lg.f, 0, SEEK_END);
-        at = ftell(loft_lg.f);
-        loft_lg.size = at > 0 ? (uint64_t) at : 0;
-        loft_lg.ymd = loft_log_clock(cx, 0);
+#if defined(LOFT_FD) && defined(_WIN32)
+    /* FILE_APPEND_DATA | SYNCHRONIZE: the system puts each write at the end of the file.  Shared
+     * for reading, writing and deletion, so another thread may rename the file meanwhile. */
+    {
+        wchar_t *wp = loft_wpath(path);
+        void *h = CreateFileW(wp, 0x00100004ul, 7ul, 0, 4ul, 0x80ul, 0);
+        free(wp);
+        if (h != (void *) (intptr_t) -1) {
+            int fd = _open_osfhandle((intptr_t) h, _O_APPEND | _O_BINARY);
+            if (fd >= 0) cx->log_f = (void *) (intptr_t) (fd + 1);
+            else CloseHandle(h);
+        }
     }
+#elif defined(LOFT_FD)
+    {
+        int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
+        if (fd >= 0) cx->log_f = (void *) (intptr_t) (fd + 1);
+    }
+#else
+    cx->log_f = fopen(path, "ab");
+#endif
 }
 
-/* `rotate`: the oldest archive deleted, each `<stem>.<i><ext>` moved up one, the log itself to
- * `<stem>.1<ext>`, and a fresh log opened. */
-static void loft_log_rotate(loft_cx *cx) {
-    char *dir = loft_log_dirname(cx, loft_lg.path);
-    const char *name = loft_lg.path + strlen(dir) + (strcmp(dir, ".") ? 1 : 0);
+/* Take the size of the log as it now is, and today as its day. */
+static void loft_log_sized(loft_cx *cx, const char *path) {
+    FILE *f = fopen(path, "rb");
+    long at = 0;
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        at = ftell(f);
+        fclose(f);
+    }
+    LOFT_PUB_SET(loft_lg.size, at > 0 ? (uint64_t) at : 0);
+    LOFT_PUB_SET(loft_lg.ymd, loft_log_clock(cx, 0));
+}
+
+/* The log and its archives moved up one: the oldest deleted, each `<stem>.<i><ext>` to the next,
+ * the log itself to `<stem>.1<ext>`. */
+static void loft_log_archive(loft_cx *cx, const loft_log_conf *cf) {
+    char *dir = loft_log_dirname(cx, cf->path);
+    const char *name = cf->path + strlen(dir) + (strcmp(dir, ".") ? 1 : 0);
     const char *dot = strrchr(name, '.');
     size_t stem_n = dot && dot != name ? (size_t) (dot - name) : strlen(name);
     char *stem = loft_log_dup(cx, name, stem_n);
     const char *ext = dot && dot != name ? dot : "";
     char a[4096], b[4096];
-    uint32_t i, max = loft_lg.max_files;
-    if (loft_lg.f) fclose(loft_lg.f);
-    loft_lg.f = 0;
+    uint32_t i, max = cf->max_files;
     if (strlen(dir) + strlen(name) + 32 < sizeof a) {
         if (max > 0) {
             snprintf(a, sizeof a, "%s/%s.%u.%s", dir, stem, (unsigned) (max - 1), *ext ? ext + 1 : "");
@@ -355,48 +441,110 @@ static void loft_log_rotate(loft_cx *cx) {
             loft_rename(cx, a, b);
         }
         snprintf(a, sizeof a, "%s/%s.1%s", dir, stem, ext);
-        loft_rename(cx, loft_lg.path, a);
+        loft_rename(cx, cf->path, a);
     }
     free(stem);
     free(dir);
-    loft_lg.size = 0;
-    loft_log_open(cx);
 }
 
-/* `check_reload`: at most every five seconds, a changed config is read again; a new log path
- * reopens the log. */
-static void loft_log_reload(loft_cx *cx) {
-    int64_t now = loft_now_us(cx), m;
-    char *text, *old, *conf_dir;
-    if (now - loft_lg.checked_us < 5000000) return;
-    loft_lg.checked_us = now;
-    if (!loft_lg.conf) return;
-    m = loft_log_mtime(cx, loft_lg.conf);
-    if (m == loft_lg.conf_mtime) return;
-    loft_lg.conf_mtime = m;
-    text = loft_log_read(cx, loft_lg.conf);
-    if (!text) return;
-    old = loft_log_dup(cx, loft_lg.path, strlen(loft_lg.path));
-    free(loft_lg.path);
-    loft_lg.path = loft_log_dup(cx, "log.txt", 7);
-    conf_dir = loft_log_dirname(cx, loft_lg.conf);
-    loft_log_configure(cx, text, conf_dir);
+static int loft_log_due(loft_cx *cx, const loft_log_conf *cf, uint32_t today) {
+    uint32_t ymd;
+    uint64_t size;
+    LOFT_PUB_GET(loft_lg.ymd, ymd);
+    LOFT_PUB_GET(loft_lg.size, size);
+    return (cf->daily && ymd != 0 && ymd != today) || (cf->max_size > 0 && size >= cf->max_size);
+}
+
+/* `rotate`: by the one thread that takes `turning`, which asks again whether it is due: another
+ * may have rotated since this one saw that it was. */
+static void loft_log_rotate(loft_cx *cx, const loft_log_conf *cf, uint32_t today) {
+    int taken;
+    LOFT_PUB_SWAP(loft_lg.turning, 1, taken);
+    if (taken) return;
+    if (loft_log_due(cx, cf, today)) {
+        uint64_t gen;
+        loft_log_shut(cx);
+        loft_log_archive(cx, cf);
+        loft_log_sized(cx, cf->path);
+        LOFT_PUB_ADD(loft_lg.gen, 1, gen);
+        (void) gen;
+    }
+    LOFT_PUB_SET(loft_lg.turning, 0);
+}
+
+/* `check_reload`: at most every five seconds one thread looks whether the config changed, and
+ * publishes what it then says; the others go on with the settings they have.  Answers the time it
+ * read. */
+static int64_t loft_log_reload(loft_cx *cx) {
+    int64_t now = loft_now_us(cx), checked, m;
+    char *text, *conf_dir;
+    loft_log_conf *old, *cf;
+    LOFT_PUB_GET(loft_lg.checked_us, checked);
+    if (now - checked < 5000000) return now;
+    if (!LOFT_PUB_CAS(loft_lg.checked_us, checked, now)) return now;
+    if (!loft_lg.file) return now;
+    old = loft_log_settings(cx);
+    m = loft_log_mtime(cx, loft_lg.file);
+    if (m == old->mtime) return now;
+    text = loft_log_read(cx, loft_lg.file);
+    if (!text) return now;
+    conf_dir = loft_log_dirname(cx, loft_lg.file);
+    cf = loft_log_configure(cx, text, conf_dir);
     free(conf_dir);
     free(text);
-    if (strcmp(old, loft_lg.path) && loft_lg.f) {
-        fclose(loft_lg.f);
-        loft_lg.f = 0;
-        loft_lg.size = 0;
-        loft_log_open(cx);
+    if (!cf->path) cf->path = loft_log_dup(cx, "log.txt", 7);
+    cf->mtime = m;
+    cf->earlier = old;
+    LOFT_PUB_SET(loft_lg.conf, cf);
+    if (strcmp(old->path, cf->path)) {
+        uint64_t gen;
+        loft_log_sized(cx, cf->path);
+        LOFT_PUB_ADD(loft_lg.gen, 1, gen);
+        (void) gen;
     }
-    free(old);
+    return now;
 }
 
-static void loft_log_write(loft_cx *cx, const char *s, size_t n) {
-    if (!loft_lg.f) return;
-    fwrite(s, 1, n, loft_lg.f);
-    fflush(loft_lg.f);
-    loft_lg.size += n;
+/* One record in one write, through this context's own handle. */
+static void loft_log_write(loft_cx *cx, const loft_log_conf *cf, loft_text *out) {
+    uint64_t gen, size;
+    int torn;
+    size_t done = 0;
+    /* Read before the file is opened: a rotation in between leaves an old generation beside a
+     * new file, and the next record opens it once more. */
+    LOFT_PUB_GET(loft_lg.gen, gen);
+    if (!cx->log_f || cx->log_gen != gen) {
+        loft_log_open(cx, cf->path);
+        cx->log_gen = gen;
+    }
+    if (!cx->log_f) return;
+    /* A record cut short must not have the next one for its tail. */
+    LOFT_PUB_GET(loft_lg.torn, torn);
+    if (torn) {
+        loft_push(cx, out, "\n", 1);
+        memmove(out->p + 1, out->p, out->len - 1);
+        out->p[0] = '\n';
+        LOFT_PUB_SET(loft_lg.torn, 0);
+    }
+#if defined(LOFT_FD) && defined(_WIN32)
+    {
+        int n = _write((int) (intptr_t) cx->log_f - 1, out->p, (unsigned) out->len);
+        if (n > 0) done = (size_t) n;
+    }
+#elif defined(LOFT_FD)
+    {
+        ssize_t n;
+        do n = write((int) (intptr_t) cx->log_f - 1, out->p, out->len);
+        while (n < 0 && errno == EINTR);
+        if (n > 0) done = (size_t) n;
+    }
+#else
+    done = fwrite(out->p, 1, out->len, (FILE *) cx->log_f);
+    fflush((FILE *) cx->log_f);
+#endif
+    if (done > 0 && done < out->len) LOFT_PUB_SET(loft_lg.torn, 1);
+    LOFT_PUB_ADD(loft_lg.size, (uint64_t) done, size);
+    (void) size;
 }
 
 static const char *const loft_sev_names[] = { "INFO ", "WARN ", "ERROR", "FATAL" };
@@ -405,7 +553,7 @@ static const char *const loft_sev_names[] = { "INFO ", "WARN ", "ERROR", "FATAL"
  * limited per file and line, rotated by day and by size, written as one line. */
 /* The level a record from `file` is held to: the per-file `[levels]` entry it matches by base
  * name or path prefix, else the default.  `*rel_out` is the displayed path (`shown`'s tail). */
-static int loft_log_level_of(loft_cx *cx, char *shown, const char **rel_out) {
+static int loft_log_level_of(loft_cx *cx, const loft_log_conf *cf, char *shown, const char **rel_out) {
     const char *base, *rel;
     size_t i, bn;
     int level;
@@ -419,17 +567,17 @@ static int loft_log_level_of(loft_cx *cx, char *shown, const char **rel_out) {
 #if defined(_WIN32)
     for (char *c = (char *) rel; *c; c++) if (*c == '\\') *c = '/';
 #endif
-    level = loft_lg.level;
+    level = cf->level;
     {
         const char *slash = strrchr(rel, '/');
         const char *bname = slash ? slash + 1 : rel;
         int found = 0;
-        for (i = 0; i < loft_lg.nlevels; i++)
-            if (!strcmp(loft_lg.levels[i].key, bname)) { level = loft_lg.levels[i].sev; found = 1; break; }
-        for (i = 0; !found && i < loft_lg.nlevels; i++) {
-            size_t kn = strlen(loft_lg.levels[i].key);
-            if (kn && loft_lg.levels[i].key[kn - 1] == '/' && !strncmp(rel, loft_lg.levels[i].key, kn)) {
-                level = loft_lg.levels[i].sev;
+        for (i = 0; i < cf->nlevels; i++)
+            if (!strcmp(cf->levels[i].key, bname)) { level = cf->levels[i].sev; found = 1; break; }
+        for (i = 0; !found && i < cf->nlevels; i++) {
+            size_t kn = strlen(cf->levels[i].key);
+            if (kn && cf->levels[i].key[kn - 1] == '/' && !strncmp(rel, cf->levels[i].key, kn)) {
+                level = cf->levels[i].sev;
                 break;
             }
         }
@@ -441,88 +589,231 @@ static int loft_log_level_of(loft_cx *cx, char *shown, const char **rel_out) {
 /* `@FR-R-QuietLog` — `__log_on(severity, file)`: would `loft_log_record` write a record of
  * `sev` from `file` now?  The same reload and the same level test, nothing written. */
 static uint8_t loft_log_on(loft_cx *cx, loft_int sev, loft_str file) {
+    const loft_log_conf *cf;
     char *shown;
     const char *rel;
     int level;
+#ifdef LOFT_HOSTED
+    /* The program has one logger, the interpreter's. */
+    if (cx->host_stores) return loft_hosted->log_on(cx->host_stores, (uint32_t) sev, file.p, file.len) != 0;
+#endif
     loft_log_init(cx);
     loft_log_reload(cx);
-    if (loft_lg.nlevels == 0) return sev >= loft_lg.level;
+    cf = loft_log_settings(cx);
+    if (cf->nlevels == 0) return sev >= cf->level;
     shown = loft_log_dup(cx, file.p, file.len);
-    level = loft_log_level_of(cx, shown, &rel);
+    level = loft_log_level_of(cx, cf, shown, &rel);
     free(shown);
     return sev >= level;
 }
 
-static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line) {
-    char *shown, ts[40];
-    const char *rel;
-    size_t i;
-    int level;
-    uint32_t today;
+/* `<utc> <SEV>  <file>:<line>  <message>`, written; the log rotated first when that is due. */
+static void loft_log_line(loft_cx *cx, const loft_log_conf *cf, int sev, const char *rel, int64_t line, loft_str message) {
     loft_text out = { 0, 0, 0 };
+    char ts[40], head[96];
+    uint32_t today = loft_log_clock(cx, ts);
+    int hn;
+    if (loft_once_begin(&loft_lg.sized)) {
+        loft_log_sized(cx, cf->path);
+        loft_once_end(&loft_lg.sized);
+    }
+    if (loft_log_due(cx, cf, today)) loft_log_rotate(cx, cf, today);
+    if (!cf->daily) LOFT_PUB_SET(loft_lg.ymd, today);
+    hn = sprintf(head, "%s %s  ", ts, loft_sev_names[sev]);
+    loft_push(cx, &out, head, (size_t) hn);
+    loft_push(cx, &out, rel, strlen(rel));
+    hn = sprintf(head, ":%lld  ", (long long) line);
+    loft_push(cx, &out, head, (size_t) hn);
+    loft_push(cx, &out, message.p, message.len);
+    loft_push(cx, &out, "\n", 1);
+    loft_log_write(cx, cf, &out);
+    loft_text_free(cx, &out);
+}
+
+/* The line that stands for the records a site's limit held back. */
+static void loft_log_notice(loft_cx *cx, int sev, const char *file, int64_t line, uint32_t suppressed) {
+    char what[80];
+    loft_str m;
+    m.p = what;
+    m.len = (size_t) sprintf(what, "[suppressed %u identical messages in the last 60s]", (unsigned) suppressed);
+    loft_log_line(cx, loft_log_settings(cx), sev, file, line, m);
+}
+
+static uint64_t loft_log_hash(loft_cx *cx, const char *file, int64_t line) {
+    uint64_t h = UINT64_C(14695981039346656037) ^ (uint64_t) line;
+    for (; *file; file++) h = (h ^ (uint8_t) *file) * UINT64_C(1099511628211);
+    return h ^ (h >> 29);
+}
+
+/* The slot of a site in a table that has room, its own or a free one. */
+static loft_log_rate *loft_log_slot(loft_cx *cx, loft_log_counts *t, uint64_t hash, const char *file, int64_t line) {
+    uint32_t i = (uint32_t) hash & (t->cap - 1);
+    while (t->at[i].file && (t->at[i].hash != hash || t->at[i].line != line || strcmp(t->at[i].file, file)))
+        i = (i + 1) & (t->cap - 1);
+    return &t->at[i];
+}
+
+/* A table of `cap` slots (a power of two) with the sites of `old` whose window holds. `old` is
+ * freed; what a dropped site held back is said. */
+static void loft_log_rehash(loft_cx *cx, loft_log_counts *t, uint32_t cap, int64_t now) {
+    loft_log_counts old = *t;
+    uint32_t i;
+    t->at = (loft_log_rate *) calloc(cap, sizeof *t->at);
+    if (!t->at) { fputs("loft: out of memory\n", stderr); abort(); }
+    t->n = 0;
+    t->cap = cap;
+    for (i = 0; i < old.cap; i++) {
+        loft_log_rate *e = &old.at[i];
+        if (!e->file) continue;
+        if (now - e->window_us <= LOFT_LOG_WINDOW_US) {
+            *loft_log_slot(cx, t, e->hash, e->file, e->line) = *e;
+            t->n++;
+        } else {
+            if (e->suppressed) loft_log_notice(cx, e->sev, e->file, e->line, e->suppressed);
+            free(e->file);
+        }
+    }
+    free(old.at);
+}
+
+/* Room for one more site.  Sites whose window is over go first, so that a run which logs from
+ * ever new places keeps no more of them than one window saw. */
+static void loft_log_room(loft_cx *cx, loft_log_counts *t, int64_t now) {
+    if (t->cap == 0) loft_log_rehash(cx, t, 16, now);
+    if ((t->n + 1) * 4 <= t->cap * 3) return;
+    loft_log_rehash(cx, t, t->cap, now);
+    if (t->n * 2 > t->cap) loft_log_rehash(cx, t, t->cap * 2, now);
+}
+
+/* Count a record of a site in this context; whether it may be written. */
+static int loft_log_admit(loft_cx *cx, int64_t now, uint32_t rate, int sev, const char *file, int64_t line) {
+    uint64_t hash = loft_log_hash(cx, file, line);
+    loft_log_counts *t = &cx->log_counts;
+    loft_log_rate *e = t->cap ? loft_log_slot(cx, t, hash, file, line) : 0;
+    uint32_t owed;
+    if (!e || !e->file) {
+        loft_log_room(cx, t, now);
+        e = loft_log_slot(cx, t, hash, file, line);
+        e->file = loft_log_dup(cx, file, strlen(file));
+        e->hash = hash;
+        e->line = line;
+        e->window_us = now;
+        e->count = 1;
+        e->before = 0;
+        e->suppressed = 0;
+        e->sev = sev;
+        t->n++;
+        return 1;
+    }
+    e->sev = sev;
+    if (now - e->window_us <= LOFT_LOG_WINDOW_US) {
+        if (e->count < rate) { e->count++; return 1; }
+        if (e->suppressed != UINT32_MAX) e->suppressed++;
+        return 0;
+    }
+    owed = e->suppressed;
+    e->window_us = now;
+    e->count = 1;
+    e->before = 0;
+    e->suppressed = 0;
+    if (owed) loft_log_notice(cx, sev, file, line, owed);
+    return 1;
+}
+
+/* A worker starts with the counts of its starter that still hold; called in the starter. */
+static void loft_log_counts_start(loft_cx *cx, loft_cx *worker) {
+    const loft_log_counts *from = &cx->log_counts;
+    loft_log_counts *to = &worker->log_counts;
+    int64_t now;
+    uint32_t i;
+    if (!from->n) return;
+    now = loft_now_us(cx);
+    for (i = 0; i < from->cap; i++) {
+        const loft_log_rate *e = &from->at[i];
+        loft_log_rate *w;
+        if (!e->file || now - e->window_us > LOFT_LOG_WINDOW_US) continue;
+        if (!to->cap) loft_log_rehash(cx, to, from->cap, now);
+        w = loft_log_slot(cx, to, e->hash, e->file, e->line);
+        *w = *e;
+        w->file = loft_log_dup(cx, e->file, strlen(e->file));
+        w->before = e->count;
+        w->suppressed = 0;
+        to->n++;
+    }
+}
+
+/* What a worker logged, added to its starter's counts after the join (`LogContext::join`). */
+static void loft_log_counts_join(loft_cx *cx, loft_log_counts *w) {
+    loft_log_counts *t = &cx->log_counts;
+    uint32_t i;
+    for (i = 0; i < w->cap; i++) {
+        loft_log_rate *from = &w->at[i], *e;
+        if (!from->file) continue;
+        e = t->cap ? loft_log_slot(cx, t, from->hash, from->file, from->line) : 0;
+        if (!e || !e->file) {
+            loft_log_room(cx, t, loft_now_us(cx));
+            *loft_log_slot(cx, t, from->hash, from->file, from->line) = *from;
+            t->n++;
+            continue;
+        }
+        if (from->window_us - e->window_us > LOFT_LOG_WINDOW_US) {
+            /* The window counted here is over, and the worker opened the next. */
+            uint32_t owed = e->suppressed;
+            int sev = e->sev;
+            free(e->file);
+            *e = *from;
+            if (owed) loft_log_notice(cx, sev, from->file, from->line, owed);
+            continue;
+        }
+        if (e->window_us - from->window_us <= LOFT_LOG_WINDOW_US) {
+            uint32_t added = from->count - from->before;
+            e->count = e->count > UINT32_MAX - added ? UINT32_MAX : e->count + added;
+            if (from->window_us > e->window_us) e->window_us = from->window_us;
+        }
+        e->suppressed = e->suppressed > UINT32_MAX - from->suppressed ? UINT32_MAX : e->suppressed + from->suppressed;
+        free(from->file);
+    }
+    free(w->at);
+    memset(w, 0, sizeof *w);
+}
+
+/* A context's counts and its handle on the log, released with it. */
+static void loft_log_end(loft_cx *cx) {
+    uint32_t i;
+    for (i = 0; i < cx->log_counts.cap; i++) free(cx->log_counts.at[i].file);
+    free(cx->log_counts.at);
+    memset(&cx->log_counts, 0, sizeof cx->log_counts);
+    loft_log_shut(cx);
+}
+
+/* `limited`: 0 for a report that carries a limit of its own, which is written past the rate limit
+ * and counted nowhere. */
+static void loft_log_put(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line, int limited) {
+    const loft_log_conf *cf;
+    char *shown;
+    const char *rel;
+    int64_t now;
+#ifdef LOFT_HOSTED
+    if (cx->host_stores) {
+        loft_hosted->log(cx->host_stores, (uint32_t) sev, message.p, message.len, file.p, file.len, (uint32_t) line);
+        return;
+    }
+#endif
     loft_log_init(cx);
-    loft_log_reload(cx);
+    now = loft_log_reload(cx);
+    cf = loft_log_settings(cx);
     /* With no per-file level the level is the default one, so a record below it is dropped
      * before the displayed path is made — the level loop below answers the same. */
-    if (loft_lg.nlevels == 0 && sev < loft_lg.level) return;
+    if (cf->nlevels == 0 && sev < cf->level) return;
     shown = loft_log_dup(cx, file.p, file.len);
-    level = loft_log_level_of(cx, shown, &rel);
-    if (sev < level) { free(shown); return; }
-    if (loft_lg.rate > 0) {
-        int64_t now = loft_now_us(cx);
-        loft_log_rate *e = 0;
-        for (i = 0; i < loft_lg.nrates; i++)
-            if (loft_lg.rates[i].line == line && !strcmp(loft_lg.rates[i].file, rel)) { e = &loft_lg.rates[i]; break; }
-        if (!e) {
-            loft_lg.rates = (loft_log_rate *) realloc(loft_lg.rates, (loft_lg.nrates + 1) * sizeof *loft_lg.rates);
-            if (!loft_lg.rates) { fputs("loft: out of memory\n", stderr); abort(); }
-            e = &loft_lg.rates[loft_lg.nrates++];
-            e->file = loft_log_dup(cx, rel, strlen(rel));
-            e->line = line;
-            e->window_us = now;
-            e->count = 0;
-            e->suppressed = 0;
-        }
-        if (now - e->window_us > 60000000) {
-            if (e->suppressed > 0) {
-                char head[96];
-                int hn;
-                if (!loft_lg.f) loft_log_open(cx);
-                loft_log_clock(cx, ts);
-                hn = sprintf(head, "%s %s  ", ts, loft_sev_names[sev]);
-                out.len = 0;
-                loft_push(cx, &out, head, (size_t) hn);
-                loft_push(cx, &out, rel, strlen(rel));
-                hn = sprintf(head, ":%lld  [suppressed %u identical messages in the last 60s]\n", (long long) line, (unsigned) e->suppressed);
-                loft_push(cx, &out, head, (size_t) hn);
-                loft_log_write(cx, out.p, out.len);
-            }
-            e->count = 0;
-            e->suppressed = 0;
-            e->window_us = now;
-        }
-        if (e->count >= loft_lg.rate) { e->suppressed++; free(out.p); free(shown); return; }
-        e->count++;
-    }
-    if (!loft_lg.f) loft_log_open(cx);
-    today = loft_log_clock(cx, ts);
-    if (loft_lg.daily && loft_lg.ymd != 0 && today != loft_lg.ymd) loft_log_rotate(cx);
-    loft_lg.ymd = today;
-    if (loft_lg.max_size > 0 && loft_lg.size >= loft_lg.max_size) loft_log_rotate(cx);
-    {
-        char head[96];
-        int hn = sprintf(head, "%s %s  ", ts, loft_sev_names[sev]);
-        out.len = 0;
-        loft_push(cx, &out, head, (size_t) hn);
-        loft_push(cx, &out, rel, strlen(rel));
-        hn = sprintf(head, ":%lld  ", (long long) line);
-        loft_push(cx, &out, head, (size_t) hn);
-        loft_push(cx, &out, message.p, message.len);
-        loft_push(cx, &out, "\n", 1);
-        loft_log_write(cx, out.p, out.len);
-    }
-    free(out.p);
+    if (sev >= loft_log_level_of(cx, cf, shown, &rel) &&
+        (!limited || cf->rate == 0 || loft_log_admit(cx, now, cf->rate, sev, rel, line)))
+        loft_log_line(cx, cf, sev, rel, line, message);
     free(shown);
+}
+
+static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line) {
+    loft_log_put(cx, sev, message, file, line, 1);
 }
 
 static void loft_log_info(loft_cx *cx, loft_str m, loft_str f, int64_t l) { loft_log_record(cx, LOFT_SEV_INFO, m, f, l); }
@@ -537,7 +828,7 @@ static int loft_log_production_fault(loft_cx *cx, int sev, const char *label, co
                                      loft_str file, int64_t line) {
     loft_text m = { 0, 0, 0 };
     loft_log_init(cx);
-    if (!loft_lg.production) return 0;
+    if (!loft_log_settings(cx)->production) return 0;
     loft_push(cx, &m, "[", 1);
     loft_push(cx, &m, label, strlen(label));
     loft_push(cx, &m, "] ", 2);
@@ -557,14 +848,14 @@ LOFT_STATE uint64_t loft_fs_loft_log_locked_write_discarded LOFT_INIT(0);
 static int loft_log_locked_write(loft_cx *cx, const char *advice) {
     uint64_t n;
     loft_log_init(cx);
-    if (!loft_lg.production) return 0;
+    if (!loft_log_settings(cx)->production) return 0;
     LOFT_PUB_ADD(loft_fs_loft_log_locked_write_discarded, 1, n);
     if ((n & (n - 1)) == 0) {
         loft_text m = { 0, 0, 0 };
         static const char label[] = "[write_to_locked_store] ";
         loft_push(cx, &m, label, sizeof label - 1);
         loft_push(cx, &m, advice, strlen(advice));
-        loft_log_record(cx, LOFT_SEV_ERROR, loft_view(cx, &m), loft_lit(cx, "", 0), 0);
+        loft_log_put(cx, LOFT_SEV_ERROR, loft_view(cx, &m), loft_lit(cx, "", 0), 0, 0);
         loft_text_free(cx, &m);
     }
     return 1;

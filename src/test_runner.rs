@@ -2204,10 +2204,9 @@ pub(crate) fn run_tests(
                             };
                             let mut lg = lg;
                             if production {
-                                lg.config.production = true;
+                                lg = lg.forced_production();
                             }
-                            state.database.logger =
-                                Some(std::sync::Arc::new(std::sync::Mutex::new(lg)));
+                            state.database.logger = Some(std::sync::Arc::new(lg));
                         }
 
                         // Arm coverage for this run.  Sized to the definition table so

@@ -3145,6 +3145,7 @@ use a separate collection or add after the loop"
         {
             return false;
         }
+        let reads_itself = code.reads_var(var_nr);
         let mut hoists = Vec::new();
         self.sink_vec_arms(code, to, var_nr, f_type, s_type, lhs_parent_tp, &mut hoists);
         // Each arm binds the local to a store of its own (a copy arm its `__vdb`,
@@ -3170,7 +3171,12 @@ use a separate collection or add after the loop"
         // the post-parse scan writes for a local first assigned in sibling arms, and which
         // that scan elides on a local already in scope (a reassignment).  A parameter is
         // never first-bound here and holds the caller's value on a self arm.
-        if matches!(code.unspan(), Value::Block(_)) && !self.vars.is_argument(var_nr) {
+        // `@FR-H-Drop` — nor is a local the value reads: it is bound already, and a null
+        // ahead of the block released the elements an arm was still to read.
+        if matches!(code.unspan(), Value::Block(_))
+            && !reads_itself
+            && !self.vars.is_argument(var_nr)
+        {
             let sunk = std::mem::replace(code, Value::Null);
             *code = Value::Insert(vec![Value::Set(var_nr, Box::new(Value::Null)), sunk]);
         }
@@ -3368,6 +3374,8 @@ use a separate collection or add after the loop"
             Value::If(_, t, f) => {
                 self.sink_vec_arms(t, to, var_nr, f_type, s_type, lhs_parent_tp, hoists);
                 self.sink_vec_arms(f, to, var_nr, f_type, s_type, lhs_parent_tp, hoists);
+                Self::list_bound_call(t);
+                Self::list_bound_call(f);
             }
             // A block that yields its OWN buffer — a literal's `_vec_N`, a comprehension's
             // result — is the arm's value as it stands: bound whole, so the buffer stays
@@ -3417,6 +3425,20 @@ use a separate collection or add after the loop"
                     );
                 }
             }
+        }
+    }
+
+    /// `@FR-O-Buffer`, `@FR-O-Detach` — an arm that became the bind of a call is a statement:
+    /// it stands in a list, where the exchange of a call's two buffers
+    /// ([`Self::rotate_loop_retbufs`]) and the release of what the local held are written
+    /// around it.  A `match` arm without braces brings no list of its own.  Any other bind
+    /// stays as it is: one of a literal's buffer would home that buffer in the block.
+    fn list_bound_call(arm: &mut Value) {
+        if let Value::Set(_, rhs) = arm.unspan()
+            && matches!(rhs.unspan(), Value::Call(..) | Value::CallRef(..))
+        {
+            let bound = std::mem::replace(arm, Value::Null);
+            *arm = v_block(vec![bound], Self::no_answer(), "branch bind");
         }
     }
 

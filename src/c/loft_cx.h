@@ -126,6 +126,13 @@ typedef struct loft_slab_blk { struct loft_slab_blk *prev; size_t cap, used; } l
  * base block — handed back to the context that started it at the job's end and handed to the
  * worker in the same place of the next loop (plans/244 C3, `loft_cx_alloc_out`): free memory,
  * no value, read by the starter only after the join (`@FR-C-Own`, `@FR-C-Adopt`). */
+/* What each site — a source file and line — logged from one context, by its hash
+ * (`loft_log_admit`).  A `par` worker's goes to its starter at the join. */
+typedef struct {
+    struct loft_log_rate *at;
+    uint32_t n, cap;
+} loft_log_counts;
+
 typedef struct loft_cx_alloc {
     char **tp_blocks[LOFT_TP_CLASSES];
     unsigned tp_n[LOFT_TP_CLASSES], tp_cap[LOFT_TP_CLASSES];
@@ -289,6 +296,11 @@ struct loft_cx {
     int par_sharing;
     struct loft_store_t *par_caller;
     uint32_t par_caller_n;
+    /* the logger (`loft_log.h`): what each site logged from this context, and this context's own
+     * handle on the log file, opened in generation `log_gen` of it */
+    loft_log_counts log_counts;
+    void *log_f;
+    uint64_t log_gen;
     /* the index (`loft_btree.h`) */
     loft_bt_hint bt_hints[LOFT_BT_HINTS];
     /* the engine host (`loft_engine.h`) */

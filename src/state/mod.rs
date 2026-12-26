@@ -7800,12 +7800,7 @@ impl State {
         // runtime_error so the dispatch loop continues (per @C66).
         // The check matches `n_panic` / `n_assert`'s production check
         // shape from `src/native.rs`.
-        let production = self
-            .database
-            .logger
-            .as_ref()
-            .and_then(|l| l.lock().ok())
-            .is_some_and(|l| l.config.production);
+        let production = self.database.in_production();
         // Plan-07 phase 4g.3 — `--dev-soft-halt` (CLI flag /
         // `LOFT_DEV_SOFT_HALT=1` env var) demotes development-mode
         // raises to log-and-continue (matches production
@@ -7819,11 +7814,7 @@ impl State {
         // main.rs exits non-zero).
         let dev_soft_halt = dev_soft_halt_enabled();
         if production || dev_soft_halt {
-            if let Some(logger) = &self.database.logger
-                && let Ok(mut lg) = logger.lock()
-            {
-                lg.log_runtime_kind(&kind, position.as_ref());
-            }
+            self.database.log_fault(&kind, position.as_ref());
             // In dev-soft-halt mode, ALWAYS render the fault to
             // stderr so the developer sees each one as it
             // happens — they ran `--dev-soft-halt` specifically
@@ -7882,11 +7873,7 @@ impl State {
             self.raise_at(kind, position);
             return;
         }
-        if let Some(logger) = &self.database.logger
-            && let Ok(mut lg) = logger.lock()
-        {
-            lg.log_runtime_kind(&kind, position.as_ref());
-        }
+        self.database.log_fault(&kind, position.as_ref());
     }
 
     /// Plan-07 phase 4 step 4.6 — bounds-checked vector index that raises
