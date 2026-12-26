@@ -13,8 +13,10 @@
 // Every cell stands beside the plain spelling (`v[0]!.inner`) that was right all along.
 //
 // @falsified-at: 1cde92b4 — each cell below that names a choice answers another value there
-// CHANNEL: assertion failures, the same eight cells on both backends.
-// HOLDS: `test_the_other_arm_is_left_alone` passes on both trees.
+// CHANNEL: value (the asserts), both backends.
+// ARMED: none; `LOFT_NO_CHOICE_PLACE=1` on the current build fails it the same way.
+// WITNESS: with the switch 8 of the 9 tests fail, `part: 2` first.
+// HOLDS: the plain spellings beside each choice answer alike on both builds.
 
 struct In {
   n: integer
