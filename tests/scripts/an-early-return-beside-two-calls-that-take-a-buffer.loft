@@ -41,6 +41,15 @@ fn walked(k: vector<Kind>, n: integer) -> vector<Pair> {
   turned(out)
 }
 
+// The same without an early exit: the end alone is handed the buffer.
+fn walked_on(k: vector<Kind>) -> vector<Pair> {
+  seen = 0;
+  for d in listed(k[0] ?? None) {
+    seen += d;
+  }
+  turned([Pair { a: seen }, Pair { a: 1 }])
+}
+
 fn main() {
   some = [Some { deps: [3, 4] }];
   none: vector<Kind> = [];
@@ -48,4 +57,5 @@ fn main() {
   assert("{walked(some, 1)}" == "[{{a:7}}]", "the early exit: {walked(some, 1)}");
   assert("{walked(some, 3)}" == "[{{a:9}},{{a:8}},{{a:7}}]", "the end: {walked(some, 3)}");
   assert("{walked(none, 2)}" == "[{{a:1}},{{a:0}}]", "an absent kind: {walked(none, 2)}");
+  assert("{walked_on(some)}" == "[{{a:1}},{{a:7}}]", "no early exit: {walked_on(some)}");
 }

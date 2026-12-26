@@ -203,6 +203,18 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       },
       _ => {}
     }
+    // The buffer renamed onto this tail call's `__ref_N` on the first pass, and the call handed
+    // another number on this one: a second call of the body that takes a buffer (`for d in
+    // listed(E) { … }`) moved the count.  The call is handed the buffer (`substitute_var`), as
+    // where the numbers agree.
+    moved = renumbered_tail_ref(e, vars, tail);
+    if moved >= 0 {
+      held_buf = el_ex_return::vector_buffer(e, vars);
+      el_vars::unregister_work_ref(vars, moved);
+      tail = el_ex_base::rename_var(tail, moved, held_buf);
+      bl.operators[-1] = el_ir::respan(bl.operators[-1]!, tail);
+      code = ir::NdBlock { block: [bl] };
+    }
     // A `return` before the body's end delivers into the buffer itself
     // (`deliver_mid_vector_returns`): a local is copied in (`OpReplaceVector`), and every exit
     // answers the buffer.  Carried where the first pass renamed the buffer onto the tail local;
@@ -397,9 +409,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           el::refuse(e, "a vector `return` before the body's end");
           return code;
         }
-      } else if tail_buf < 0 && early_lcall >= 0 && row >= 0 && (attr_nr(el::def(e, d), "__retbuf") >= 0 || el_ex_return::vector_buffer(e, vars) == rb) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
-        // (The buffer may carry the name of a work ref of the first pass: another call of the body
-        // that takes a buffer, `for d in listed(E) { … }`, moved the numbers since.)
+      } else if tail_buf < 0 && early_lcall >= 0 && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
             bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
@@ -2849,6 +2859,25 @@ fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
         }
       }
       -1
+    },
+    _ => -1
+  }
+}
+
+// The work ref tail call `n` fills where the return buffer took the name of another `__ref_N` on
+// the first pass, or -1.  Not where the call reads that buffer already (its answer is copied in,
+// loft#2690), or may answer a view of a temporary.
+fn renumbered_tail_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  buf = el_ex_return::vector_buffer(e, vars);
+  if buf < 0 || attr_nr(el::def(e, e.context), "__retbuf") >= 0 || !vars.vars[buf]!.argument || !starts_with(el_vars::label(vars, buf), "__ref_") {
+    return -1;
+  }
+  match n {
+    NdCall { def_nr, args } => {
+      w = el_ex_base::hidden_ref_arg(vars, args);
+      bodied = def_nr >= 0 && !((el::def(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
+      same = w >= 0 && !vars.vars[w]!.argument && el_types::without_deps(el_vars::tp(vars, w)) == el_types::without_deps(el_vars::tp(vars, buf));
+      if bodied && same && !el_ir::reads_var(n, buf) && temp_subject_call(e, vars, n) < 0 { w } else { -1 }
     },
     _ => -1
   }
