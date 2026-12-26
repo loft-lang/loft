@@ -3714,6 +3714,72 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `(@PLN249)` — a library file has one name by whatever path the program reached it: a
+/// dependency its manifest declares beside the package (`../lib/proc`), or through a link, is
+/// built alone after an edit.  A header that kept the path's own spelling never matched the name
+/// the next build gives the file, so every build began anew.
+/// Answers by hand: 2 * 2 is 4, and 3 * 2 is 6.
+/// @falsified-at e055b490ed: the edit builds no library file apart, by either path.
+#[test]
+fn a_dependency_reached_by_another_path_is_built_apart_after_an_edit() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let mut ways = vec!["../lib/proc"];
+    if cfg!(unix) {
+        ways.push("deps/proc");
+    }
+    for way in ways {
+        let dir = scratch("other_path");
+        let _ = fa::remove_dir_all(&dir);
+        for d in ["pk/src", "pk/deps", "lib/proc/src"] {
+            fa::create_dir_all(dir.join(d)).expect("a source dir");
+        }
+        let manifest = |name: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n\
+                 [library]\nentry = \"src/{name}.loft\"\n"
+            )
+        };
+        for (file, text) in [
+            (
+                "pk/loft.toml",
+                format!(
+                    "{}\n[dependencies]\nproc = {{ path = \"{way}\" }}\n",
+                    manifest("pk")
+                ),
+            ),
+            ("lib/proc/loft.toml", manifest("proc")),
+            (
+                "lib/proc/src/proc.loft",
+                "pub fn two() -> integer { 2 }\n".to_string(),
+            ),
+            (
+                "pk/src/pk.loft",
+                "use proc;\n\npub fn four() -> integer { proc::two() * 2 }\n".to_string(),
+            ),
+            (
+                "pk/main.loft",
+                "use pk;\n\nfn main() {\n  println(\"answer {pk::four()}\");\n}\n".to_string(),
+            ),
+        ] {
+            fa::write(dir.join(file), text).expect("write a source");
+        }
+        #[cfg(unix)]
+        fa::symlink("../../lib/proc", dir.join("pk/deps/proc")).expect("a link");
+        let program = dir.join("pk");
+        assert_eq!(build(loft, &program).answer, "answer 4", "{way}: the first");
+        edit(&dir, "lib/proc/src/proc.loft", "{ 2 }", "{ 3 }");
+        let apart = build(loft, &program);
+        assert_eq!(apart.fronts.len(), 1, "{way}: {:?}", apart.fronts);
+        assert!(
+            apart.fronts[0].ends_with("lib/proc/src/proc.loft"),
+            "{way}: {:?}",
+            apart.fronts
+        );
+        assert_eq!(apart.answer, "answer 6", "{way}: the edited");
+        let _ = fa::remove_dir_all(&dir);
+    }
+}
+
 /// @PLN249 — the units of one link agree on the context's layout: no field of `loft_cx` hangs
 /// on a switch the C writer sets in a unit's own text (`#define LOFT_…`), since a per-file link
 /// joins units written by different builds — a test program's text sets `LOFT_HALT_RELEASE`, a

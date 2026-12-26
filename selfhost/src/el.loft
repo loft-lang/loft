@@ -2662,7 +2662,9 @@ pub fn site_file(el: El, file: text) -> text {
 
 // `source_name::name` of the absolute `file`, against the standard library's directory and the
 // program's (`program_dir` of its `entry`).
-fn name_site(file: text, std_dir: text, entry: text) -> text {
+fn name_site(site: text, std_dir: text, entry: text) -> text {
+  // One name by whatever path the file was reached (`source_name::resolved`).
+  file = absolute(site);
   sr = beneath(file, std_dir);
   if sr != "" {
     return "default/{sr}";
