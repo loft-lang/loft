@@ -913,8 +913,9 @@ fn run_job(
             eprintln!("job: {line}");
         }
     }
-    // A member's header replaces the one the build holds: a header is placed with its file's
-    // stored unit, which this job stores below.
+    // A member's header replaces the one the build holds.  A header is placed with its file's
+    // stored unit, so it moves after this job has stored that, the `.hdr` itself last: a build
+    // stopped between the two leaves the file without a header, and the next one builds it.
     let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
     // The file each header this job wrote describes, from the `@use` lines of its headers: a
     // header of a file the job parsed from source moves only with that file's unit.
@@ -930,8 +931,8 @@ fn run_job(
         }
     }
     let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // The members this job compiled itself: it wrote their headers.
-    let mut built: HashSet<String> = HashSet::new();
+    // The members this job compiled itself, by the headers it wrote for them.
+    let mut built: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         let Some(name) = fa::file_name(&entry) else {
             continue;
@@ -940,8 +941,7 @@ fn run_job(
             continue;
         };
         if stems.contains(stem) {
-            built.insert(stem.to_string());
-            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+            built.entry(stem.to_string()).or_default().push(name);
         } else {
             used.entry(stem.to_string()).or_default().push(name);
         }
@@ -973,9 +973,15 @@ fn run_job(
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
     let mut stored: HashSet<String> = HashSet::new();
-    let own: HashSet<String> = members
+    // Each member's file, and whether this job compiled it.
+    let own: HashMap<String, bool> = members
         .iter()
-        .map(|m| fa::plain_canonical_str(&m.path))
+        .map(|m| {
+            (
+                fa::plain_canonical_str(&m.path),
+                built.contains_key(&header_stem(&m.label)),
+            )
+        })
         .collect();
     let mut parsed_units: HashMap<String, String> = HashMap::new();
     for (name, body) in units_of(&c) {
@@ -989,7 +995,12 @@ fn run_job(
         if body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
-        if !own.contains(&path) {
+        // A member this job placed too: a job beside it parsed the file first and left its header
+        // and unit, and nothing here says so where this C names none of the file's functions.
+        if own.get(&path) == Some(&false) {
+            continue;
+        }
+        if !own.contains_key(&path) {
             if leaves.contains_key(&path) {
                 let unit = stored_unit(prepared, &path, body);
                 parsed_units.insert(path, unit);
@@ -1013,7 +1024,7 @@ fn run_job(
     let mut rows = Vec::new();
     for m in members {
         if !stored.contains(&m.path) {
-            let own = built.contains(&header_stem(&m.label));
+            let own = built.contains_key(&header_stem(&m.label));
             store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label, own)?;
         }
         rows.push((
@@ -1025,6 +1036,13 @@ fn run_job(
                 ..crate::unit_times::Row::default()
             },
         ));
+    }
+    for (stem, mut names) in built {
+        let header = format!("{stem}.hdr");
+        names.sort_by_key(|n| *n == header);
+        for name in names {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+        }
     }
     crate::unit_times::record(&prepared.hdr, &rows);
     // A job that ends well keeps its root and its `rerun.sh`, so the slowest job of the last
@@ -1096,11 +1114,14 @@ fn store_absent_unit(
     label: &str,
     built: bool,
 ) -> Result<(), String> {
+    if built {
+        return store_unit(units, path, NO_CODE);
+    }
     let missing =
         || format!("loft: the build of {path} wrote no code for the functions it declares");
     // No header at all: neither this job nor another built the file.
     let keys = read_keys(&with_ext(&header_file(hdr, label), "keys")).ok_or_else(missing)?;
-    if built || !keys.bodied {
+    if !keys.bodied {
         return store_unit(units, path, NO_CODE);
     }
     // The header was removed before this level's jobs ran and moves after its unit is stored, so

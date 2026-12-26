@@ -5881,6 +5881,74 @@ fn a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Order` (@PLN249's gate) — a build stopped in a level leaves a state the next build
+/// answers from as from none.  It removed the headers of the level's files, so the next build
+/// starts them side by side: `a`'s job parses `g` and leaves its header and unit, and `g`'s own
+/// job then places `g` (a package's file is looked up by its own name).  That job's C holds of
+/// `g` only the fill of `Slot.at`, whose default another file declares, and names no function
+/// of it: it is not the file's unit.  By hand: `g::base()` is 7 and `a::twice(5)` is `7 * 2 + 5`
+/// = 19, so `19 7`; `20 7` once `a` adds 1.
+/// @falsified-at: d72822e171 — `g`'s job stores the fill alone over the unit `a`'s job stored,
+/// and the link names `n_base` undefined.
+#[test]
+fn a_file_its_own_job_places_keeps_the_unit_the_job_beside_it_stored() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed-member");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("kit/src")).expect("package dir");
+    let files = [
+        (
+            "kit/loft.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "kit/src/sh.loft",
+            "pub enum Shape {\n  Dot,\n  Square { side: integer }\n}\n",
+        ),
+        (
+            "kit/src/g.loft",
+            "use sh;\n\npub struct Slot {\n  pub n: integer,\n  pub at: sh::Shape = sh::Dot\n}\n\n\
+             pub fn base() -> integer {\n  s = Slot { n: 7 };\n  s.n\n}\n",
+        ),
+        (
+            "kit/src/a.loft",
+            "use g;\n\npub fn twice(n: integer) -> integer {\n  g::base() * 2 + n\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse g;\n\nfn main() {\n  println(\"{a::twice(5)} {g::base()}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let one = [("LOFT_C_UNITS_JOBS", "1")];
+    assert_eq!(
+        build_with(loft, &dir, "kit/src", &one).answer,
+        "19 7",
+        "the whole build"
+    );
+    let hdr = dir.join(".loft").join("per-file").join("main").join("hdr");
+    let mut removed = 0;
+    for entry in fa::read_dir(&hdr).expect("the build's headers") {
+        let name = fa::file_name(&entry).unwrap_or_default();
+        if name.contains(".hdr") {
+            fa::remove_file(hdr.join(&name)).expect("remove a header");
+            removed += 1;
+        }
+    }
+    assert!(removed >= 3, "the headers were there: {removed}");
+    edit(&dir, "kit/src/a.loft", "* 2 + n", "* 2 + n + 1");
+    let next = build_with(loft, &dir, "kit/src", &one);
+    assert_eq!(next.answer, "20 7", "the build after the stopped one");
+    assert!(
+        next.fronts.iter().any(|f| f.ends_with("g.loft")),
+        "g has a job of its own: {:?}",
+        next.fronts
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// [`build_from`] with the switches `env` set.
 fn build_with(loft: &str, dir: &Path, lib: &str, env: &[(&str, &str)]) -> Step {
     let mut cmd = loft::platform::process::harness_command(loft);
