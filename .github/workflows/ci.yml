@@ -294,20 +294,15 @@ jobs:
   # the current document (PKG_REGISTRY_TRUST.md § The heartbeat).  This job keeps it going.
   # On a PR: silent under 6 days; on the LAST day, 6 days, loud but green — a warning
   # annotation and the run's summary name the moment the block starts; from 7 days red, which
-  # blocks the merge.  On the daily schedule and on main: from 6 days an issue labelled
-  # `registry-heartbeat` names that moment, so the re-sign happens before any PR is blocked;
-  # it is closed by the first run that finds the registry re-signed.
+  # blocks the merge.  `scripts/weekly.py` names it in the issue of overdue weekly work from
+  # 6 days, a day before that.
   registry-heartbeat:
     # @windows-exempt: platform-free — reads the registry
     name: registry re-signed this week
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
       - name: How long ago the registry was signed
-        id: age
         shell: bash
         run: |
           set +e
@@ -315,42 +310,12 @@ jobs:
           code=$?
           set -e
           [ -z "$out" ] || echo "$out"
-          { echo "code=$code"; echo "message<<HEARTBEAT_EOF"; echo "$out"; echo "HEARTBEAT_EOF"; } >> "$GITHUB_OUTPUT"
           [ "$code" = 0 ] || echo "### $out" >> "$GITHUB_STEP_SUMMARY"
           case "$code" in
             0) ;;
             2) echo "::warning title=Registry heartbeat: last day::$out" ;;
             *) echo "::error title=Registry heartbeat::$out"; exit 1 ;;
           esac
-      - name: Keep the heartbeat issue current
-        # Never from a PR: a pull request must not open issues on the repo.
-        if: always() && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          CODE: ${{ steps.age.outputs.code }}
-          MESSAGE: ${{ steps.age.outputs.message }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          gh label create registry-heartbeat --color d93f0b \
-            --description "The registry must be re-signed before PRs are blocked" --force >/dev/null 2>&1 || true
-          existing=$(gh issue list --state open --label registry-heartbeat \
-            --json number --jq '.[0].number // empty' 2>/dev/null || true)
-          if [ "$CODE" = 0 ]; then
-            if [ -n "$existing" ]; then
-              gh issue close "$existing" --reason completed \
-                --comment "Re-signed: the registry was signed less than 6 days ago ($RUN_URL)."
-            fi
-          elif [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$MESSAGE ($RUN_URL)"
-          else
-            gh issue create --title "Re-sign the registry before PRs are blocked" \
-              --label registry-heartbeat \
-              --body "$MESSAGE ($RUN_URL)
-
-          Run \`scripts/registry-heartbeat.sh\` on the machine that holds the registry key; this issue closes itself on the next run that finds the registry re-signed."
-          fi
 
   # Shim for the complementary (docs-only) case — see the `changes` comment.
   # Emits the required per-OS `Test (<os>)` contexts as trivially green so branch
@@ -737,7 +702,7 @@ jobs:
       # here rather than left dead in the build without it.
       - name: Clippy (no default features)
         if: runner.os == 'Linux'
-        run: cargo clippy --no-default-features --all-targets -- -D warnings
+        run: python3 scripts/pr_checks.py clippy-no-default
 
       # `--html` compiles through the C and clang, but the html tests still skip
       # when `rustup target list --installed` lacks wasm32-unknown-unknown
@@ -1520,7 +1485,7 @@ jobs:
       # another directory gives the same C and the same executable.  One shard is enough.
       - name: Reproducible output
         if: matrix.shard == 0
-        run: bash scripts/repro-output.sh
+        run: python3 scripts/pr_checks.py repro-output
 
   # The store records' lifetime report over `tests/scripts`, `selfhost/front/cells` and the suite
   # (`LOFT_LIFETIME_CHECK`, compile-only): a STATIC check of every store a function makes — a
@@ -1758,7 +1723,7 @@ jobs:
         # control.  When the drift is intentional (a dogfood lib shipped a new
         # version), bump PINNED_REFS + re-sync in the same PR — see
         # LIBRARY_PUBLISH.md § 5d.
-        run: scripts/sync-fixtures.sh --check
+        run: python3 scripts/pr_checks.py fixtures-pinned
 
   fixtures-unreleased:
     # @windows-exempt: platform-free — compares fixture files with their repositories
@@ -1799,7 +1764,7 @@ jobs:
         # in the registry repo, not here.  Network trouble is a skip, not a red.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: scripts/check_registry_coverage.sh
+        run: python3 scripts/pr_checks.py registry-coverage
 
   comment-quality:
     # @windows-exempt: platform-free — lints comment text

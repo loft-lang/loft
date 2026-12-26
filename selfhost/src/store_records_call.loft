@@ -662,6 +662,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   store_records_unbuilt::buffer_written(r, d, args, st);
   store_records_unbuilt::emptied_at_scope_end(r, d, args, st);
   store_records_unbuilt::record_emptied(r, d, args, st);
+  store_records_unbuilt::written_over(r, d, args, st);
   store_records_unbuilt::buffer_held(r, d, args, st);
 
   // An append moves its source's elements and their lease; so does the adoption of a returned answer
@@ -1542,6 +1543,8 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.field_captures = joined.field_captures;
                 s.flags = joined.flags;
                 s.emptied = joined.emptied;
+                s.set_aside = joined.set_aside;
+                s.installed = joined.installed;
                 s.points = joined.points;
                 s.nonnull = joined.nonnull;
                 s.mints = joined.mints;
@@ -1722,6 +1725,22 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
     }
   }
+  // The lease of what a copied CALL answers moves with the copy (`[mk(2), mk(3)]` of vectors: each answer
+  // is copied into its element, and the buffer it came in is freed bare).  A read of a place is no
+  // answer: its host still releases what it reads.
+  if d == r.ops.copy_record && len(args) > 0 && len(vals) > 0 && !env_on("LOFT_RECORDS_NO_COPIED_ANSWER_LEASE") {
+    answers = match binds::unspan_node(args[0]!) {
+      NdCall { def_nr: ad } => !starts_with(r.b.data.definitions[ad]!.name, "Op"),
+      NdCallRef => true,
+      _ => false
+    };
+    if answers {
+      for sk in stores_of(vals[0]!.pts) {
+        s.dropped = iset_add(s.dropped, sk);
+        s.owed = iset_rem(s.owed, sk);
+      }
+    }
+  }
   // A member read out of a record variable leaves the record whole: its cascade still releases the
   // member, so the copy shares its lease (`@FR-H-Lease`).
   if d == r.ops.copy_record && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
@@ -1847,6 +1866,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
 
   if d == r.ops.set_dbref && len(vals) >= 3 {
+    store_records_unbuilt::place_taken(r, args, vals[2]!.pts);
     v2 = vals[2]!;
     v2_only_null = true;
     for p in v2.pts {
@@ -1891,6 +1911,9 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       ks = stores_of(v2.pts);
       enote = if len(ks) > 0 { ended_note(r, ks[0]!) } else { "" };
       add_finding(r, "use-after-end", UMAX, "{what} is written into a field of {host} after the store it was built in was re-initialised: the field names a wiped record{enote}");
+    }
+    if wv != null {
+      report_relay_into_leaving(r, wv!, off, v2);
     }
     if wv != null && is_closure_record(r, wv!) && !iset_has(r.leaving, wv!) {
       hold_slot(r, s, wv!, off, v2, first_var(args, 2));

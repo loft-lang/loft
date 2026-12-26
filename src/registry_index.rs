@@ -577,7 +577,47 @@ pub fn find_best_version<'a>(
     constraint: &str,
     allow_prerelease: bool,
 ) -> Option<&'a Version> {
-    best_version(pkg, constraint, allow_prerelease, true)
+    best_version(pkg, constraint, allow_prerelease, true, &|_| true)
+}
+
+/// [`find_best_version`] for a package that joins a set already chosen: the newest release
+/// whose dependencies accept the versions the set keeps (`kept(dep)` names one).  A newer
+/// release passed over for that is in [`Resolution::dragging`].  Where none fits, `best` is the
+/// newest release and stands in `dragging` itself, with the dependency it moves.  An exact pin
+/// names its release and is not filtered.
+#[must_use]
+pub fn find_beside_kept<'a>(
+    pkg: &'a Package,
+    constraint: &str,
+    allow_prerelease: bool,
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
+    let newest = find_best_version(pkg, constraint, allow_prerelease);
+    let mut dragging = Vec::new();
+    let mut best = newest;
+    if !is_exact_pin(constraint)
+        && let Some(n) = newest
+        && let Some((dep, range)) = dragged(n, kept)
+    {
+        dragging.push((n, dep, range));
+        best = best_version(pkg, constraint, allow_prerelease, true, &|v| {
+            dragged(v, kept).is_none()
+        })
+        .or(newest);
+    }
+    Resolution {
+        best,
+        withheld: Vec::new(),
+        dragging,
+    }
+}
+
+/// The first dependency of `ver` whose range excludes the version kept for it, with the range.
+fn dragged(ver: &Version, kept: &dyn Fn(&str) -> Option<String>) -> Option<(String, String)> {
+    ver.deps
+        .iter()
+        .find(|(dep, range)| kept(dep).is_some_and(|k| !satisfies(&k, range)))
+        .map(|(dep, range)| (dep.clone(), range.clone()))
 }
 
 /// The newest release of the TOOLCHAIN package, by the same yanked and prerelease rules as
@@ -590,7 +630,7 @@ pub fn find_newest_release<'a>(
     constraint: &str,
     allow_prerelease: bool,
 ) -> Option<&'a Version> {
-    best_version(pkg, constraint, allow_prerelease, false)
+    best_version(pkg, constraint, allow_prerelease, false, &|_| true)
 }
 
 fn best_version<'a>(
@@ -598,6 +638,7 @@ fn best_version<'a>(
     constraint: &str,
     allow_prerelease: bool,
     floors: bool,
+    fits: &dyn Fn(&Version) -> bool,
 ) -> Option<&'a Version> {
     let yanked: std::collections::HashSet<&str> = pkg.yanked.iter().map(String::as_str).collect();
     // An exact pin names one release and is what a lockfile records; anything else is the
@@ -618,7 +659,7 @@ fn best_version<'a>(
         // A release this loft cannot load is not a candidate — the newest one it CAN load is
         // (PACKAGES.md § The `loft` floor).  An exact pin still names its release: the load then
         // says why it refuses, as it does for a yanked pin's retention.
-        if floors && !exact_pin && !floor_admits(ver) {
+        if (floors && !exact_pin && !floor_admits(ver)) || !fits(ver) {
             continue;
         }
         if best
@@ -700,6 +741,21 @@ pub fn find_compatible_version_kept<'a>(
     held: Option<&str>,
     kept: &dyn Fn(&str) -> Option<String>,
 ) -> Resolution<'a> {
+    drop_in(pkg, constraint, allow_prerelease, held, held, kept)
+}
+
+/// [`find_compatible_version_kept`] with the two things `held` says kept apart: `held` is the
+/// version a release must be a drop-in for, and `locked` the one a lock names.  A deprecated
+/// release is kept for the lock alone: a range's lower bound is a version to be a drop-in for
+/// and no holder, even where a release carries that very number (loft#3023).
+fn drop_in<'a>(
+    pkg: &'a Package,
+    constraint: &str,
+    allow_prerelease: bool,
+    held: Option<&str>,
+    locked: Option<&str>,
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
     let exact_pin = is_exact_pin(constraint);
     let Some(held) = held.filter(|h| !exact_pin && satisfies(h, constraint)) else {
         return Resolution {
@@ -717,7 +773,7 @@ pub fn find_compatible_version_kept<'a>(
         // Deprecation): the consumer keeps it, and the install's note names the reason and
         // the newest release.  No other holder's range lands on it.
         if yanked.contains(ver.semver.as_str())
-            || (ver.deprecated.is_some() && ver.semver != held)
+            || (ver.deprecated.is_some() && locked != Some(ver.semver.as_str()))
             || (ver.prerelease && !allow_prerelease)
             || !satisfies(&ver.semver, constraint)
             || !floor_admits(ver)
@@ -737,13 +793,9 @@ pub fn find_compatible_version_kept<'a>(
             }
             continue;
         }
-        let drag = ver
-            .deps
-            .iter()
-            .find(|(dep, range)| kept(dep).is_some_and(|k| !satisfies(&k, range)));
-        if let Some((dep, range)) = drag {
+        if let Some((dep, range)) = dragged(ver, kept) {
             if compare_semver(&ver.semver, held) == std::cmp::Ordering::Greater {
-                dragging.push((ver, dep.clone(), range.clone()));
+                dragging.push((ver, dep, range));
             }
             continue;
         }
@@ -789,8 +841,8 @@ pub fn api_line_floor(constraint: &str) -> Option<String> {
 /// The release a published library's dependency resolves to: the newest that satisfies
 /// `constraint` and stays in the API line of `line` — no release whose `api_compatible_with`
 /// is past it ([`find_compatible_version`] with `line` as the held version).  Where nothing in
-/// the line remains (every such release yanked, or none published), it is the newest that
-/// satisfies `constraint`, as before the rule: the rule moves which release a range lands on,
+/// the line remains (every such release yanked or deprecated, or none published), it is the newest
+/// that satisfies `constraint`, as before the rule: the rule moves which release a range lands on,
 /// and never refuses a range that resolved.  A release in the line whose own dependency needs
 /// a release past the one the resolution keeps for it (`kept`) is passed over into
 /// [`Resolution::dragging`], as [`find_compatible_version_kept`] passes it over (@C166: the
@@ -805,8 +857,7 @@ pub fn find_in_api_line<'a>(
     line: Option<&str>,
     kept: &dyn Fn(&str) -> Option<String>,
 ) -> Resolution<'a> {
-    let in_line = line
-        .map(|l| find_compatible_version_kept(pkg, constraint, allow_prerelease, Some(l), kept));
+    let in_line = line.map(|l| drop_in(pkg, constraint, allow_prerelease, Some(l), None, kept));
     match in_line {
         Some(r) if r.best.is_some() => Resolution {
             best: r.best,
@@ -923,6 +974,19 @@ pub const DEFAULT_REGISTRY_URL: &str =
 #[must_use]
 pub fn registry_url() -> String {
     std::env::var("LOFT_REGISTRY_URL").unwrap_or_else(|_| DEFAULT_REGISTRY_URL.to_string())
+}
+
+/// Why no index is read from `url`, or `None`: it names a text list of packages, a format
+/// without hashes or signatures that loft does not read.
+#[must_use]
+pub fn flat_list_refusal(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.to_ascii_lowercase().ends_with(".txt").then(|| {
+        format!(
+            "LOFT_REGISTRY_URL names a text list, {url}, which loft does not read: it has to \
+             name the registry's index.json, with its signature index.json.sig beside it"
+        )
+    })
 }
 
 /// Published packages exporting a FREE function named `name` — the data behind
@@ -2467,6 +2531,16 @@ mod tests {
             Some("0.12.1"),
             "nothing buildable is left in the line, so the newest"
         );
+        // loft#3023 — the lower bound names the deprecated release itself.  It is no lock.
+        for bound in ["0.9.12", "0.9.0"] {
+            assert_eq!(
+                find_in_api_line(g, &format!(">={bound}"), false, Some(bound), &|_| None)
+                    .best
+                    .map(|v| v.semver.as_str()),
+                Some("0.12.1"),
+                "a range from {bound} on"
+            );
+        }
     }
 
     // ── One bad entry must not take the registry down ─────────────────────────────

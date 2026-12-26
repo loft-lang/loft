@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Loops: nested with a labelled way out, backwards, over a changed list, and in parallel.
+
+fn squared(n: integer) -> integer { n * n }
+
+fn main() {
+  found = 0;
+  for x in 1..20 {
+    for y in 1..20 {
+      if x * y == 91 { found = x * 100 + y; x#break; }
+    }
+  }
+  assert(found == 713, "found {found}");
+  v = [3, 1, 2];
+  v.sort();
+  v += [9];
+  back = 0;
+  for n in rev(v) { back = back * 10 + n; }
+  assert(back == 9321, "backwards {back}");
+  sum = 0;
+  for n in v par(sq = squared(n), 2) { sum += sq; }
+  assert(sum == 95, "in parallel {sum}");
+}

@@ -28,6 +28,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_assign_link;
 use el_ex_place;
 use el_ex_object;
 use el_closure_flow;
@@ -425,6 +426,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
+  e.b.data.definitions[d].cap = el::def(e, g).cap;
   ai = 0;
   #decreases len(el::def(e, g).attributes) - ai
   while ai < len(el::def(e, g).attributes) {
@@ -1651,6 +1654,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
     },
     NdCall { def_nr, args } => {
       a2: vector<ir::Node> = [for a in args { lower_tv_blocks(e, vars, a, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }];
+      // `@FR-G-Mono` — a template lambda CALLED where it is made: the generator a cursor over a
+      // keyed collection walks.  The instance calls its own instance of it, as it does one it
+      // only names.
+      if !is_tv_bound && el_ex_generic::is_template_lambda(e, def_nr) {
+        rhs_l = if len(ahs) > 0 { ahs } else { [h] };
+        rbs_l = if len(abounds) > 0 { abounds } else { [bound] };
+        if len([for rbl in rbs_l if el_types::type_var(e, el_types::peel_link(rbl)) >= 0 { 1 }]) == 0 {
+          return ir::NdCall { def_nr: el_ex_generic::instantiate_template_lambda(e, vars, ctx_d, def_nr, rhs_l, rbs_l), args: a2 };
+        }
+      }
       nm = el::def(e, def_nr).name;
       // `resolve_pending_formats`: a format hole over the variable is the bound type's
       // (`append_data`, the lowering a concrete hole gets).
@@ -1859,31 +1872,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             TyEnum { n: len_n, is_ref: len_r } => if len_r { len_n } else { -1 },
             _ => -1
           };
-          val_code = vbl!.operators[0]!;
-          val_tp = vbl!.result[0] ?? ir::TyVoid;
-          is_se = lbase is TyEnum;
-          opt_in = linner is TyOptional;
-          writes_in = lrd >= 0
-            && el_types::type_var(e, lbase) < 0
-            && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
-            && (!is_se || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
-            && !(val_tp is TyNull)
-            && (!opt_in || (binds::slot_link_def(e.b, vtp) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(val_tp is TyOptional)));
-          if writes_in {
-            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [pv] } } else { ir::TyReference { n: lrd, dep: [pv] } };
-            kt = el::def(e, lrd).known_type;
-            bit = if (el_ir::unspan(val_code) is NdCall) && el_ex_link::gives_away_its_store(e, val_code) { 32768 } else { 0 };
-            src_c = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: pv }, val_code, lrd, kt);
-            dst_p = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: pv }, ir::NdVar { n: pv }, rec_tp);
-            copy_op = el::cl(e, "OpCopyRecord", [src_c, dst_p, ir::NdInt { n: kt + bit }]);
-            if !opt_in {
-              return copy_op;
+          if lrd >= 0 {
+            placed = el_ex_assign_link::write_through(e, vars, pv, linner, ex(vbl!.operators[0]!, vbl!.result[0] ?? ir::TyVoid));
+            if placed != null {
+              return placed!;
             }
-            iw = el_vars::work_ref_p2(vars, rec_tp);
-            el_vars::set_skip_free(vars, iw, "install_into_empty_param");
-            fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
-            install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: pv }])]), el_ir::v_set(pv, fresh), ir::NdNull);
-            return ir::NdInsert { items: [install, copy_op] };
           }
         }
         return ops[1]!;
@@ -2178,7 +2171,10 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       // it, instantiated as any template is: `@FR-G-Default`.)
       dflt = if cd.def_type == el::DT_GENERIC || ph >= 0 { -1 } else { el_ex_substitute::bound_stub_default_fn(e, def_nr) };
       tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else if ph >= 0 { ph } else { dflt };
-      if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {
+      // (A template lambda called where it is made — the generator a cursor over a keyed
+      // collection walks — is no template of its own: `lower_tv_blocks` aims the call at this
+      // instance's instance of it.)
+      if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) && !el_ex_generic::is_template_lambda(e, tmpl_t) {
         ts: vector<ir::TypeT> = [];
         nhs = if len(all_hs) > 0 { all_hs } else { [h] };
         nbs = if len(all_bounds) > 0 { all_bounds } else { [bound] };

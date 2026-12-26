@@ -8,11 +8,16 @@
 // `self-update`, and `verify-self`.
 
 use process;
+use semver;
+use registry_list;
 use lil_test_run;
 use lil_c_driver;
 use lil_project;
 
 pub const NOTHING_TO_VERIFY = 2;
+
+// The version a package's `loft` floor is held against.
+const RUNNING_LOFT = "2026.12.0";
 
 fn user_loft_home() -> text {
   ov = env_variable("LOFT_HOME") ?? "";
@@ -63,7 +68,7 @@ pub fn loft_exe_identity() -> text {
   exe = if pdir != "" && exists("{pdir}/loft") { "{pdir}/loft" } else { "" };
   sz = if exe != "" { "{len(read_bytes(exe) ?? [])}" } else { "0" };
   mt = if exe != "" { "{mtime(exe)}" } else { "0" };
-  lil_c_driver::fnv_hex(["2026.12.0", host_triple(), sz, mt])
+  lil_c_driver::fnv_hex([RUNNING_LOFT, host_triple(), sz, mt])
 }
 
 fn dir_size_bytes(dir_path: text) -> integer {
@@ -686,6 +691,133 @@ pub fn run_verify_self() -> integer {
   1
 }
 
+// Why no index is read from `url`, or "": it names a text list of packages, a format without
+// hashes or signatures (`registry_index::flat_list_refusal`).
+fn flat_list_refusal(url: text) -> text {
+  at = url.find("?") ?? url.find("#") ?? url.size();
+  if !url[0..at].to_lowercase().ends_with(".txt") {
+    return "";
+  }
+  "LOFT_REGISTRY_URL names a text list, {url}, which loft does not read: it has to name the registry's index.json, with its signature index.json.sig beside it"
+}
+
+// Every installed copy, by name and then version (`registry::installed`).
+fn installed_copies() -> vector<registry_list::Copy> {
+  out: vector<registry_list::Copy> = [];
+  for p in scan_installed_in(registry_cache_dir()) + scan_installed_in("{user_loft_home()}/lib") {
+    at = len(out);
+    seen = false;
+    for i in 0..len(out) {
+      c = out[i]!;
+      order = semver::semver_cmp(p.version, c.version);
+      if c.name == p.name && c.version == p.version {
+        seen = true;
+      }
+      if at == len(out) && (p.name < c.name || (p.name == c.name && order < 0)) {
+        at = i;
+      }
+    }
+    if !seen {
+      out = out[..at] + [registry_list::Copy { name: p.name, version: p.version }] + out[at..];
+    }
+  }
+  out
+}
+
+// Fetch `url` into `into`; false, and no file there, when it cannot be had.
+fn fetch_file(url: text, into: text) -> boolean {
+  _ = delete(into);
+  dl: process::Command = "curl -fsSL {url} -o {process::path(into)}";
+  dl.run(timeout: 20000).ok && exists(into)
+}
+
+// Fetch the index with its signatures beside the cached ones and put them in their place once
+// it reads as an index.  Null when it could not be fetched or read, with the cached one left as
+// it was.  A signature the registry does not serve is removed here: the old one signs another
+// index.
+fn sync_index() -> JsonValue? {
+  cache = registry_cache_dir();
+  _ = mkdir_all(cache);
+  fresh = "{cache}/index.json.new";
+  if !fetch_file(registry_url(), fresh) {
+    return null;
+  }
+  packages = registry_list::index_packages(file(fresh).content() ?? "");
+  if packages == null {
+    _ = delete(fresh);
+    return null;
+  }
+  for part in [".sig", ".sig2", ""] {
+    had = part == "" || fetch_file("{registry_url()}{part}", "{fresh}{part}");
+    _ = delete("{cache}/index.json{part}");
+    if had {
+      _ = move("{fresh}{part}", "{cache}/index.json{part}");
+    }
+  }
+  packages
+}
+
+fn has_flag(flags: const vector<text>, flag: text) -> boolean {
+  for f in flags {
+    if f == flag {
+      return true;
+    }
+  }
+  false
+}
+
+// `loft registry sync|list|check`
+pub fn run_registry(args: const vector<text>) -> integer {
+  verb = args[0] ?? "";
+  known = match verb {
+    "sync" => ["--allow-unsigned"],
+    "check" => ["--allow-unsigned", "--offline"],
+    "list" => ["--installed", "--allow-unsigned", "--offline"],
+    _ => []
+  };
+  flags = args[1..];
+  usable = len(known) > 0;
+  for f in flags {
+    usable = usable && has_flag(known, f);
+  }
+  if !usable {
+    eprintln("usage: loft registry sync [--allow-unsigned]\n       loft registry list [--installed] [--offline] [--allow-unsigned]\n       loft registry check [--offline] [--allow-unsigned]");
+    return 1;
+  }
+  why = flat_list_refusal(registry_url());
+  if why != "" {
+    eprintln("loft registry {verb}: {why}");
+    return 1;
+  }
+  if verb == "sync" {
+    synced = sync_index();
+    if synced == null {
+      eprintln("loft registry sync: no index could be read from {registry_url()}\n  local registry is unchanged.");
+      return 1;
+    }
+    total = 0;
+    for name in synced!.keys() {
+      total += len(synced!.field(name).field("versions").keys());
+    }
+    println("registry synced: {len(synced!.keys())} packages, {total} versions");
+    return 0;
+  }
+  offline = has_flag(flags, "--offline") || (env_variable("LOFT_OFFLINE") ?? "") != "";
+  packages = registry_list::index_packages(ensure_cached_index(false, offline) ?? "");
+  if packages == null {
+    eprintln("loft registry {verb}: no registry index is cached ({registry_cache_dir()}/index.json); run: loft registry sync");
+    return 1;
+  }
+  copies = installed_copies();
+  if verb == "list" {
+    print(registry_list::list(packages!, copies, has_flag(flags, "--installed"), RUNNING_LOFT));
+    return 0;
+  }
+  answer = registry_list::check(packages!, copies, RUNNING_LOFT);
+  print(answer.said);
+  if answer.yanked { 1 } else { 0 }
+}
+
 // Remaining registry maintenance & compatibility subcommands (`audit`, `update`, `compat`, `bundle`, `registry`, `publish`, `yank`, `self-update`).
 pub fn run_misc_registry(verb: text, args: vector<text>) -> integer {
   if verb == "update" {
@@ -713,22 +845,7 @@ pub fn run_misc_registry(verb: text, args: vector<text>) -> integer {
     return 1;
   }
   if verb == "registry" {
-    sub = args[0] ?? "list";
-    if sub == "list" {
-      return run_list_installed();
-    }
-    if sub == "sync" {
-      _ = ensure_cached_index(true, false);
-      println("Registry index synced ({registry_cache_dir()}).");
-      return 0;
-    }
-    if sub == "check" {
-      ok = exists("{registry_cache_dir()}/index.json");
-      println(if ok { "Registry cache ok." } else { "No cached registry index." });
-      return 0;
-    }
-    eprintln("loft registry: expected `list`, `sync`, or `check`");
-    return 1;
+    return run_registry(args);
   }
   if verb == "bundle" {
     sub = args[0] ?? "";

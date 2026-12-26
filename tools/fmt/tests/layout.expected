@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Badly laid out on purpose: `layout.expected` is what the formatter makes of it.
+
+struct Pair {
+  left: integer,
+  right: integer,
+}
+
+fn sum(p: Pair) -> integer {
+  // a comment stays where it is
+  if p.left > 0 { return p.left + p.right; }
+  for n in 0..3 {
+    if n == p.right {
+      println("{n}   {p.left}"); break;
+    }
+  }
+  0
+}
+
+fn main() {
+  sums = [
+    sum(Pair { left: 1111111111, right: 2222222222 }),
+    sum(Pair { left: 3333333333, right: 4444444444 }),
+  ];
+  names = ["a", "b", "c"];
+  println("{sums} {names}");
+}

@@ -505,18 +505,20 @@ pub struct AutoNative<'a> {
 /// libraries may build native at all (`LOFT_NO_NATIVE_LIBS`), whether each must
 /// (`LOFT_REQUIRE_NATIVE`), whether their build is forced to fail (`LOFT_FORCE_NATIVE_BUILD_FAIL`), whether this is an `--html` build (which
 /// skips a `[wasm.bridge]` library's cdylib), and whether it is a C build (which skips every
-/// host cdylib, [`crate::native_build::c_target`]).  Persisted in the manifest and compared on a
-/// warm load, so a bundle is only replayed under the context that marked it.
+/// host cdylib, [`crate::native_build::c_target`]).  And whether it ships (`@FR-E-Assert`): that
+/// image carries no assertion, so a checked build must not replay it.  Persisted in the manifest
+/// and compared on a warm load, so a bundle is only replayed under the context that marked it.
 #[must_use]
 pub fn native_lib_context(html: bool, open_world: bool) -> String {
     format!(
-        "nolibs={} require={} forcefail={} html={} c={} open={}",
+        "nolibs={} require={} forcefail={} html={} c={} open={} ship={}",
         u8::from(std::env::var_os("LOFT_NO_NATIVE_LIBS").is_some()),
         u8::from(std::env::var_os("LOFT_REQUIRE_NATIVE").is_some()),
         u8::from(std::env::var_os("LOFT_FORCE_NATIVE_BUILD_FAIL").is_some()),
         u8::from(html),
         u8::from(crate::native_build::c_target()),
-        u8::from(open_world)
+        u8::from(open_world),
+        u8::from(crate::ship_tier::shipped_units())
     )
 }
 

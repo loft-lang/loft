@@ -1029,3 +1029,163 @@ cross_mode!(
     }
 "#
 );
+
+// `@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Reduce` (@C212) — a chain over a vector is ONE walk:
+// each item passes every stage before the next is read, whatever takes the chain (a `for`,
+// a bind, a fold), and a `for` that is left stops the stages too.  A stage stored in a
+// variable completes there.  Each cell reads the order its callbacks ran in.
+cross_mode!(
+    c212_a_chain_over_a_vector_is_one_walk,
+    r#"
+    struct Log { s: text }
+    fn p(l: Log, x: integer) -> boolean { l.s += "p{x} "; x % 2 == 0 }
+    fn f(l: Log, x: integer) -> integer { l.s += "f{x} "; x * 10 }
+    fn test() {
+        v = [1, 2, 3, 4, 5, 6];
+        a = Log { s: "" };
+        got = 0;
+        for x in v.filter(|x| { p(a, x) }).map(|x| { f(a, x) }) { got = x; if x == 40 { break; } }
+        assert_eq(a.s, "p1 p2 f2 p3 p4 f4 ", "a for over a chain, left at 40");
+        b = Log { s: "" };
+        w = map(filter(v, |x| { p(b, x) }), |x| { f(b, x) });
+        assert_eq(b.s, "p1 p2 f2 p3 p4 f4 p5 p6 f6 ", "a bound chain runs to the end");
+        assert_eq("{w}", "[20,40,60]", "the vector it answers");
+        c = Log { s: "" };
+        s = v.filter(|x| { p(c, x) });
+        assert_eq(c.s, "p1 p2 p3 p4 p5 p6 ", "a stored stage completes where it is stored");
+        r = s.map(|x| { f(c, x) }).reduce(0, |acc, x| { c.s += "r{x} "; acc + x });
+        assert_eq(c.s, "p1 p2 p3 p4 p5 p6 f2 r20 f4 r40 f6 r60 ", "a fold over a chain");
+        assert_eq(r, 120, "the fold");
+        d = Log { s: "" };
+        back = "";
+        for x in rev(v.filter(|x| { p(d, x) })) { back += "{x} "; }
+        assert_eq(d.s, "p1 p2 p3 p4 p5 p6 ", "a reverse walk needs the whole vector first");
+        assert_eq(back, "6 4 2 ", "walked from its end");
+        print("{got} {w} {r} {back}\n");
+    }
+"#
+);
+
+// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a combinator never changes its source: the callback
+// is handed what a cursor yields.  A changed record is built from a copy, and a callback
+// handed on as a value (which names no function at the call) writes its own copy.
+cross_mode!(
+    c212_a_combinator_never_changes_its_source,
+    r#"
+    struct R { name: text, n: integer }
+    fn bump(r: R) -> integer { r.n += 10; r.n }
+    fn through(v: vector<R>, f: fn(R) -> integer) -> vector<integer> { v.map(f) }
+    fn test() {
+        rows = [R { name: "a", n: 1 }, R { name: "b", n: 2 }];
+        b = rows.map(|r| { c = r; c.n = 99; c });
+        assert_eq(rows[0].n + rows[1].n, 3, "the source after a map that builds from a copy");
+        assert_eq(b[0].n + b[1].n, 198, "the changed records");
+        h = through(rows, bump);
+        assert_eq("{h}", "[11,12]", "what a callback handed on as a value answers");
+        assert_eq(rows[0].n + rows[1].n, 3, "the source after it");
+        k = rows.filter(|r| { r.n > 1 });
+        k[0].n = 50;
+        assert_eq(rows[1].n, 2, "a kept record is the result's own");
+        print("{rows[0].n} {rows[1].n} {b[0].n} {h} {k[0].n}\n");
+    }
+"#
+);
+
+// `@FR-I-Replace` — a walk keeps the collection it started with, also when the write that
+// replaces it stands in a callback the walk is handed: a `map` over the collection, a `map`
+// over its cursor, a chain that is folded, a `for` over the chain.  The collection is the
+// new one afterwards.
+cross_mode!(
+    i_replace_a_callback_that_replaces_the_source_leaves_the_walk_its_own,
+    r#"
+    struct P { k: integer, v: text }
+    fn mh1() -> hash<P[k]> { [P { k: 2, v: "a" }, P { k: 6, v: "c" }] }
+    fn mh2() -> hash<P[k]> { [P { k: 99, v: "z" }] }
+    fn test() {
+        hm = mh1();
+        m = hm.map(|p| { if p.k == 2 { hm = mh2(); } "{p.k}{p.v}" });
+        assert_eq("{m} {len(hm)}", "[\"2a\",\"6c\"] 1", "a map over a hash");
+
+        hc = mh1();
+        o = "";
+        for s in map(hc as iterator<P>, |p| { if p.k == 2 { hc = mh2(); } "{p.k}{p.v}" }) {
+            o += "{s} ";
+        }
+        assert_eq("{o}{len(hc)}", "2a 6c 1", "a map over a hash's cursor");
+
+        v = [1, 2, 3];
+        w = v.map(|x| { if x == 2 { v = [7, 8, 9, 10]; } x * 10 });
+        assert_eq("{w} {v}", "[10,20,30] [7,8,9,10]", "a map over a vector");
+
+        c = [1, 2, 3];
+        oc = "";
+        for s in map(c as iterator<integer>, |x| { if x == 2 { c = [7, 8, 9, 10]; } x * 10 }) {
+            oc += "{s} ";
+        }
+        assert_eq("{oc}{c}", "10 20 30 [7,8,9,10]", "a map over a vector's cursor");
+
+        f = [1, 2, 3];
+        r = f.map(|x| { if x == 2 { f = [7, 8, 9, 10]; } x * 10 }).reduce(0, |a, x| { a + x });
+        assert_eq("{r} {f}", "60 [7,8,9,10]", "a folded chain");
+
+        g = [1, 2, 3];
+        og = "";
+        for s in g.map(|x| { if x == 2 { g = [7, 8, 9, 10]; } x * 10 }) { og += "{s} "; }
+        assert_eq("{og}{g}", "10 20 30 [7,8,9,10]", "a for over a chain");
+        print("{m} {o}{w} {oc}{r} {og}\n");
+    }
+"#
+);
+
+// `@FR-G-Mono` — a body over `vector<T>` at a function type reads the function, not the slot
+// that holds it: the cursor over a vector of functions, and `map` over one.
+cross_mode!(
+    g_mono_a_template_reads_a_function_element,
+    r#"
+    fn dbl(x: integer) -> integer { x * 2 }
+    fn inc(x: integer) -> integer { x + 1 }
+    fn test() {
+        fs: vector<fn(integer) -> integer> = [dbl, inc];
+        t = 0;
+        for f in fs as iterator<fn(integer) -> integer> { t += f(3); }
+        assert_eq(t, 10, "a cursor over functions");
+        fm = fs.map(|f| { f(3) });
+        assert_eq("{fm}", "[6,4]", "a map over functions");
+        print("{t} {fm}\n");
+    }
+"#
+);
+
+// `@FR-R-GenFrame`, `@FR-G-Next` — an operand read after the operand that suspends keeps its
+// value across the `yield`: the left side of a compound assign, an argument before the one
+// that yields, a tuple's earlier member.  0+5 and 5+5; 0*100+7 and 1*100+7; 0+9 and 1+9.
+cross_mode!(
+    g_next_an_operand_before_a_suspending_operand_is_kept,
+    r#"
+    struct Tr { s: text }
+    fn pair(a: integer, b: integer) -> integer { a * 100 + b }
+    fn operand(t: reference<Tr>) -> iterator<integer> {
+        x = 0;
+        for i in 0..2 { x += { yield i; 5 }; t.s += "x{x} "; }
+    }
+    fn argument(t: reference<Tr>) -> iterator<integer> {
+        for i in 0..2 { y = pair(i, { yield i; 7 }); t.s += "y{y} "; }
+    }
+    fn member(t: reference<Tr>) -> iterator<integer> {
+        for i in 0..2 { p = (i, { yield i; 9 }); t.s += "p{p.0 + p.1} "; }
+    }
+    fn traced(g: iterator<integer>, t: reference<Tr>) { for v in g { t.s += "g{v} "; } }
+    fn test() {
+        o = Tr { s: "" };
+        traced(operand(o), o);
+        assert_eq(o.s, "g0 x5 g1 x10 ", "a compound assign");
+        a = Tr { s: "" };
+        traced(argument(a), a);
+        assert_eq(a.s, "g0 y7 g1 y107 ", "a call argument");
+        m = Tr { s: "" };
+        traced(member(m), m);
+        assert_eq(m.s, "g0 p9 g1 p10 ", "a tuple member");
+        print("{o.s}{a.s}{m.s}\n");
+    }
+"#
+);

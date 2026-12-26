@@ -79,7 +79,10 @@ impl Dap {
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped());
         match stderr {
             Some(path) => {
-                cmd.env("LOFT_TRACE_HANDOVER", "1")
+                // A session interprets a library that has no compiled form unless it is asked
+                // to build it.
+                cmd.env("LOFT_REQUIRE_NATIVE", "1")
+                    .env("LOFT_TRACE_HANDOVER", "1")
                     .stderr(Stdio::from(fa::create(path).expect("stderr file")));
             }
             None => {
@@ -1277,7 +1280,7 @@ fn pause_and_finish(tag: &str, lib: Option<&str>, prog: &str, want: impl Fn(i64,
 const USE_SPINNER: &str =
     "use spinner;\nfn main() {\n  r = spinner::spin(8000000000);\n  println(\"r {r}\");\n}\n";
 
-/// A routine of a library, which runs compiled by default.
+/// A routine of a library that runs compiled.
 ///
 /// @falsified-at: none — a SABOTAGE (2026-11-23): with the unit's loop heads asking for no
 ///   pause (`loft_pause_asked` answering 0, `src/c/loft_rt.h`), the routine finishes compiled

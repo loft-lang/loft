@@ -27,6 +27,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_ex_place_write;
 use el_ex_object;
 use el_ex_member;
 use el_ex_store;
@@ -2254,7 +2255,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::mark_user_named(vars, trv, "parse_var_inner");
     }
   }
-  el_ex_place::guard_const_write(e, vars, at, target, op, rhs);
+  el_ex_place_write::guard_const_write(e, vars, at, target, op, rhs);
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
   // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`).
   if op == "+=" {
@@ -2376,7 +2377,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // The literal a plain bind's value chain starts with is built as a receiver (`recv_literal`).
   if op == "=" && rhs != null && e.p.nodes[target] is SName {
-    receiver_literal(e, vars, rhs!);
+    bound = el_vars::var(vars, target_root_name(e, target));
+    receiver_literal(e, vars, rhs!, typed: bound >= 0 && !el_types::is_unknown(el_vars::tp(vars, bound)));
   }
   if rhs != null {
     el_ex_place::unqualify_literal(e, rhs!);
@@ -3013,6 +3015,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       present = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: cp }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: cp }]));
       mint = el_ir::v_if(present, el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }])), el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]));
       copy = el_ir::v_if(present, el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]), ir::NdNull);
+      // (The buffer holds a copy: it borrows nothing of the parameter.)
+      el_vars::set_var_type(vars, v, el_types::without_deps(el_vars::tp(vars, v)));
       return ex(ir::NdInsert { items: [mint, copy] }, ir::TyVoid);
     }
   }
@@ -3106,34 +3110,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (A record literal written through the link is built into it — `parse_object` with the link
     // as `dest` — so on the first pass a field literal's element temp borrows the link: `["s"]`.)
     x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { el_ex_assign_link::link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
-    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: link_rd, dep: [v] } };
-    // C18 step 4, `@C185`, `@FR-F-ParamRef` (`param_writes_into` + `write_into_param`): a whole
-    // write `p = val` through a `&R` / `&R?` / `&E` / `&E?` parameter copies INTO the linked
-    // record instead of swapping the parameter's handle.
-    opt_inner = link_inner is TyOptional;
-    writes_into = vars.vars[v].argument
-      && el_types::type_var(e, el_types::base(link_inner)) < 0
-      && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
-      && (!is_senum || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
-      && !(x.tp is TyNull)
-      && (!opt_inner || (binds::slot_link_def(e.b, el_vars::tp(vars, v)) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(x.tp is TyOptional)));
-    if writes_into {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      kt = el::def(e, link_rd).known_type;
-      bit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
-      src_code = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: v }, x.code, link_rd, kt);
-      dst_place = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: v }, ir::NdVar { n: v }, rec_tp);
-      copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
-      if !opt_inner {
-        return ex(copy_op, ir::TyVoid);
-      }
-      iw = el_vars::work_ref_p2(vars, rec_tp);
-      el_vars::set_skip_free(vars, iw, "install_into_empty_param");
-      fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
-      install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }])]), el_ir::v_set(v, fresh), ir::NdNull);
-      return ex(ir::NdInsert { items: [install, copy_op] }, ir::TyVoid);
+    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [] } } else { ir::TyReference { n: link_rd, dep: [] } };
+    // C18 step 4, `@C185`, `@FR-F-ParamRef`: a whole write `p = val` through a `&R` / `&R?` /
+    // `&E` / `&E?` parameter copies INTO the linked record instead of swapping the parameter's
+    // handle, and so does a choice through any link (loft#3013).
+    placed = el_ex_assign_link::write_through(e, vars, v, link_inner, x);
+    if placed != null {
+      return ex(placed!, ir::TyVoid);
     }
     view = el_ir::unspan(x.code);
     bare_var = match view { NdVar { n: rv } => rv != v, _ => false };
@@ -3905,15 +3888,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   is_tvf_rhs = match el_ir::unspan(x.code) { NdBlock { block: tvfb } => tvfb[0].name == "tvfield", _ => false };
   if el_types::base(x.tp) is TyVector && !is_tvf_rhs && el_ex_bind::is_match_block(x.code) && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(x.tp), at);
-    sunk = el_ex_bind::sink_arms(e, vars, v, x);
-    return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk.code] }, ir::TyVoid);
+    return el_ex_bind::sink_block(e, vars, v, x);
   }
   // …and a `??` holding a field in its `__ncc_N`: the present arm copies the held view, the
   // local declared at the statement ahead of the block.
   if el_types::base(x.tp) is TyVector && !vars.vars[v].argument {
+    reads_itself = el_ir::reads_var(x.code, v);
     sunk = el_ex_bind::sink_ncc(e, vars, v, x);
     if sunk != null {
-      return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk!] }, ir::TyVoid);
+      return ex(el_ex_bind::declared_ahead(v, sunk!, reads_itself), ir::TyVoid);
     }
   }
   el_length::track_char_count(e, vars, v, x.code, "=");
@@ -4339,11 +4322,13 @@ fn target_root_name(e: el::El, n: integer) -> text {
 }
 
 // The literal a bind's value chain starts with (`t = [..].map(f)`, `a = [10, 20][1]`) is built
-// as a receiver (`recv_literal`); one SUBSCRIPTED directly (`[..][i]`, `[..][a..b]`) is a known
-// receiver in Rust (`parse_vector`'s `subscripted`): no rename, so no inline mark
-// (`recv_subscripted`).  Either way the literal is not the value the bind receives, so it is
-// never built into the bound local (loft#1923).
-pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
+// as a receiver (`recv_literal`); one SUBSCRIPTED directly (`[..][i]`, `[..][a..b]`), and one
+// bound to a variable that has a type already (`typed`: `p: vector<integer> = [..].filter(f)`,
+// `s = [7, 8].len()` over an integer `s` — `@FR-E-Asgn`), is a known receiver in Rust
+// (`parse_vector`'s `subscripted` and `received`): no rename, so no inline mark (`recv_known`).
+// Either way the literal is not the value the bind receives, so it is never built into the
+// bound local (loft#1923).
+pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer, typed: boolean = false) {
   root = rhs;
   parent = -1;
   more = true;
@@ -4358,7 +4343,7 @@ pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
   }
   if root != rhs && e.p.nodes[root] is SVecLit {
     vars.recv_literal = root;
-    vars.recv_subscripted = parent >= 0 && e.p.nodes[parent] is SIndex;
+    vars.recv_known = typed || (parent >= 0 && e.p.nodes[parent] is SIndex);
   }
 }
 

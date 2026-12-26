@@ -1818,63 +1818,7 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
 // `const` and that the callee may write — a `&` parameter, a native, a loft body that writes it
 // by this test.  A chain deeper than six calls answers yes.
 fn writes_vector(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
-  writes_vector_at(b, n, x, ir::NdNull, false, 0)
-}
-
-// `writes_vector` for a destination PLACE: also a user call
-// handed the place itself or a projection prefix of it (`grow(b.v)`, `fill(b.h)` for `b.h.v`) at
-// a parameter the callee may write (`@FR-E-Asgn-Compound`).
-fn writes_vector_place(b: ir::Bundle, n: ir::Node, place: ir::Node) -> boolean {
-  x = place_root(b, place);
-  x >= 0 && writes_vector_at(b, n, x, place, true, 0)
-}
-
-// `same_place`: do `a` and `q` name the same place, over `Var`, integer
-// literals and `OpGet…` calls only?  Any other node answers no.
-fn same_place_b(b: ir::Bundle, a: ir::Node, q: ir::Node) -> boolean {
-  match scope_fn::unspan(a) {
-    NdVar { n: x } => match scope_fn::unspan(q) { NdVar { n: y } => x == y, _ => false },
-    NdInt { n: x } => match scope_fn::unspan(q) { NdInt { n: y } => x == y, _ => false },
-    NdLong { n: x } => match scope_fn::unspan(q) { NdLong { n: y } => x == y, _ => false },
-    NdCall { def_nr: dx, args: ax } => match scope_fn::unspan(q) {
-      NdCall { def_nr: dy, args: ay } => {
-        if dx != dy || !def_name(b, dx).starts_with("OpGet") || len(ax) != len(ay) {
-          return false;
-        }
-        for x in ax {
-          if !same_place_b(b, x, ay[x#index]!) {
-            return false;
-          }
-        }
-        true
-      },
-      _ => false
-    },
-    _ => false
-  }
-}
-
-// The place itself or a projection prefix of it handed to a call: `b.v` or `b.h` for the place
-// `b.h.v`.  The root alone is `hands_var`'s.
-fn hands_place(b: ir::Bundle, a: ir::Node, place: ir::Node) -> boolean {
-  q = place;
-  for _depth in 0..64 {
-    if scope_fn::unspan(q) is NdVar {
-      return false;
-    }
-    if same_place_b(b, a, q) {
-      return true;
-    }
-    match scope_fn::unspan(q) {
-      NdCall { def_nr, args } => if is_place_projection(def_name(b, def_nr)) && len(args) > 0 {
-        q = args[0]!;
-      } else {
-        return false;
-      },
-      _ => { return false; }
-    }
-  }
-  false
+  writes_vector_at(b, n, x, 0)
 }
 
 fn names_var(n: ir::Node, x: integer) -> boolean {
@@ -1898,7 +1842,7 @@ fn hands_var(b: ir::Bundle, a: ir::Node, x: integer) -> boolean {
   }
 }
 
-fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has_place: boolean, depth: integer) -> boolean {
+fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> boolean {
   match n {
     NdSet { var } => if var == x { return true; },
     NdCallRef => { return true; },
@@ -1915,7 +1859,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has
       } else {
         for a in args {
           k = a#index;
-          if !hands_var(b, a, x) && !(has_place && hands_place(b, a, place)) {
+          if !hands_var(b, a, x) {
             continue;
           }
           if k >= len(d.attributes) {
@@ -1926,7 +1870,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has
             continue;
           }
           native = len(d.code) == 0 || scope_fn::unspan(d.code[0]!) is NdNull;
-          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, ir::NdNull, false, depth + 1) {
+          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, depth + 1) {
             return true;
           }
         }
@@ -1935,7 +1879,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if writes_vector_at(b, c, x, place, has_place, depth) {
+    if writes_vector_at(b, c, x, depth) {
       return true;
     }
   }
@@ -1989,12 +1933,12 @@ pub fn wrapper_of(b: ir::Bundle, elem: ir::TypeT) -> Wrapper? {
   Wrapper { wrapper: wrapper, row: wkt, vec_row: vec_kt }
 }
 
-// `@FR-E-Asgn-Compound` for a text or vector
-// append whose right side writes the place's root: the place's value is read first.  A text
-// variable takes its value and the right side into temps and is set back before the append; a
-// vector place is copied, the right side appended to the copy, and the place cleared and given
-// the copy after the call (@PLN236 P15-D3).  `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.
-fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>, f: ir::Function) {
+// `@FR-E-Asgn-Compound` for a text append whose
+// right side writes the variable: its value is read first.  The variable's value and the right
+// side are taken into temps, and the variable is set back before the append (@PLN236 P15-D3).
+// `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.  A LIST append keeps what its right side appended
+// to the same list (`(D-op-27)`).
+fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   if len(ls) < 2 || env_variable("LOFT_NO_COMPOUND_OLD_VALUE") != null {
     return;
   }
@@ -2019,51 +1963,7 @@ fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integ
     preamble += [scope_fn::v_set(rhs, ls[1]!)];
     preamble += [scope_fn::v_set(x, ir::NdVar { n: old })];
     ls[1] = ir::NdVar { n: rhs };
-    return;
   }
-  if nm != "OpAppendVector" || len(ls) != 3 {
-    return;
-  }
-  // A place rooted in no variable answers no: `writes_vector_place` asks it.
-  if !writes_vector_place(b, ls[1]!, ls[0]!) {
-    return;
-  }
-  elem = ir::TyVoid;
-  found = false;
-  for o in [ls[1]!, ls[0]!] {
-    if found {
-      continue;
-    }
-    rt = operand_raw_type(b, o, f);
-    if rt == null {
-      continue;
-    }
-    pt = scope_fn::base(rt!);
-    match pt {
-      TyRefVar { inner } => { pt = scope_fn::base(inner); },
-      _ => {}
-    }
-    match pt {
-      TyVector { inner } => {
-        elem = inner;
-        found = true;
-      },
-      _ => {}
-    }
-  }
-  if !found {
-    return;
-  }
-  ls[0] = lift_place_indices(s, b, ls[0]!, preamble, f, true);
-  place = ls[0]!;
-  tp = ls[2]!;
-  copy = copy_vector_into_lift(s, b, place, elem, tp, preamble, f);
-  if copy == null {
-    return;
-  }
-  ls[0] = copy!;
-  postamble += [scope_fn::op(b, "OpClearVector", [place])];
-  postamble += [scope_fn::op(b, "OpAppendVector", [place, copy!, tp])];
 }
 
 // `@FR-E-Left` for a struct or vector operand `ls[j]` read
@@ -2465,7 +2365,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       copy_heap_operand(s, b, outer_call, j, ls, [for x in ls[j + 1..] { x }], preamble, f);
     }
     lift_rebound_place(s, b, outer_call, preamble, ls, f);
-    read_compound_place_first(s, b, outer_call, preamble, ls, postamble, f);
+    read_compound_place_first(s, b, outer_call, preamble, ls, f);
     // `copy_written_vector_operands`: a vector operand of an element read that a later
     // operand may write is copied into a `__lift_N` first.
     cn = def_name(b, outer_call);

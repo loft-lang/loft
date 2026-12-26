@@ -615,13 +615,20 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 2.**
+**OPEN: 3.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
   divergence it catches is filed on its own.
 - **D-op-2** — interpreter/native divergences are test-caught, not definition-caught.  Not
   resolvable in a release, for D-op-1's reason.
+- **D-op-27** *(loft#3043)* — a list appended to by its own right side keeps both additions, against step 2 <!-- doc-lint: ok -->
+  of `(E-Asgn-Compound)`, which reads the old list first and so drops the inner one: `lines +=
+  [flush(word, lines)]` holds what `flush` appended and then its answer.  A right side that
+  rebinds or clears the list appends to what that left, and `v += { v = [9]; [4] }` answers
+  `[9]`.  Published programs append this way, and following the rule loses their items with
+  nothing said.  It closes when a line whose right side writes its own list is
+  refused.  A text append follows the rule.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

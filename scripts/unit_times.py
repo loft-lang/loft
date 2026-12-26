@@ -8,7 +8,9 @@
 
 Reads the `times.tsv` a per-file build keeps beside its headers (or in its unit cache) and
 lists the files that cost most by one column, `total_ms` (front end plus C compile) by
-default.  Memory is the peak resident size in KiB of each process.
+default.  Memory is the peak resident size in KiB of the C compile (`cc_kib`), or of the front
+end a file had for itself (`front_kib`); a file read by the program's front end has its time there
+alone.
 `--against` names an earlier build's table and lists the files whose figure moved most.
 A table may also be `github:TOOL`, the newest build of a check tool made on GitHub, or
 `github:TOOL:N`, the N-th one before it.  Time a tool there: each is built on a machine of its own,
@@ -27,6 +29,23 @@ COLS = ["front_ms", "front_kib", "cc_ms", "cc_kib", "unit_bytes"]
 RELEASE = "https://api.github.com/repos/loft-lang/loft/releases/tags/tools"
 
 
+def with_earlier(tables):
+    """The first of `tables` (the newest), each C compile it lacks taken from the next one that
+    has it for a file whose C is as long: a build reuses the objects of the builds before it, and
+    then compiles only what changed.  And how many it took."""
+    known, out, taken = {}, tables[0][:1], 0
+    for table in tables[1:]:
+        for cells in (line.split("\t") for line in table[1:]):
+            if len(cells) == 7 and cells[3]:
+                known.setdefault((cells[0], cells[5]), cells[3:5])
+    for cells in (line.split("\t") for line in tables[0][1:]):
+        if len(cells) == 7 and not cells[3] and (cells[0], cells[5]) in known:
+            cells[3:5] = known[cells[0], cells[5]]
+            taken += 1
+        out.append("\t".join(cells))
+    return out, taken
+
+
 def lines_of(path):
     if path.startswith("github:"):
         tool, _, back = path.removeprefix("github:").partition(":")
@@ -37,10 +56,15 @@ def lines_of(path):
         nr = int(back or 0)
         if nr >= len(found):
             sys.exit(f"{path}: GitHub keeps {len(found)} table(s) of {tool}")
-        when, name, url = found[-1 - nr]
-        print(f"{name}, built {when}", file=sys.stderr)
-        with urllib.request.urlopen(url, timeout=30) as r:
-            return r.read().decode("utf-8").splitlines()
+        when, name, _ = found[-1 - nr]
+        tables = []
+        for _, _, url in reversed(found[:len(found) - nr]):
+            with urllib.request.urlopen(url, timeout=30) as r:
+                tables.append(r.read().decode("utf-8").splitlines())
+        lines, taken = with_earlier(tables)
+        print(f"{name}, built {when}" + (f"; the C compile of {taken} files is an earlier build's, "
+                                         "of the same C" if taken else ""), file=sys.stderr)
+        return lines
     if os.path.isdir(path):
         path = os.path.join(path, "times.tsv")
     with open(path, encoding="utf-8") as f:

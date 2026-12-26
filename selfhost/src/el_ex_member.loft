@@ -34,6 +34,7 @@ use el_ex_format;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
+use el_ex_chain;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_name;
@@ -1620,13 +1621,30 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if special == "par_fold" {
     return par_fold_call(e, list, types, ir::TyInteger { spec: wide_spec() });
   }
+  // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
+  // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.
+  if source < 0 && name == "reduce" && !e.first_pass && len(list) == 3 && len(types) == 3 && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+    folded = el_ex_chain::collected_cursor(e, list[0]!);
+    if folded != null {
+      list[0] = folded!.code;
+      types[0] = folded!.tp;
+      first = folded!.tp;
+    }
+  }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
   // place as the method spelling is, where no program definition takes the call.
-  if special == "map" {
-    return el_ex_loop::map_call(e, vars, at, list, types);
+  // (`@FR-I-Map`, `@FR-I-Filter`, @C212: over a CURSOR the two answer a cursor — the call
+  // reaches the standard library's generator below as any call does; the lowering here,
+  // which collects a vector, is for a vector or a keyed collection.)
+  if special == "map" || special == "filter" {
+    el_ex_chain::note_callback(e, at, name, list, types);
   }
-  if special == "filter" {
-    return el_ex_loop::filter_call(e, vars, at, list, types);
+  chain_source = !(len(types) > 0 && el_types::peel_link(first) is TyIterator) && !el_ex_generic::open_types(e, types);
+  if special == "map" && chain_source {
+    return el_ex_chain::map_call(e, vars, at, list, types);
+  }
+  if special == "filter" && chain_source {
+    return el_ex_chain::filter_call(e, vars, at, list, types);
   }
   if (special == "any" || special == "all" || special == "count_if") && !el_ex_generic::open_types(e, types) {
     return el_ex_loop::predicate_call(e, vars, at, name, list, types);
@@ -2220,8 +2238,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     } else if (name == "map" || name == "filter" || name == "reduce") && !(el_types::peel_link(x.tp) is TyVector) {
       // `h.map(f)` on a keyed collection or a generator (`@FR-I-Map`, `@FR-I-Filter`,
       // `@FR-I-Reduce`): hinted under the vector's stub, at the element the source hands on.
+      // (Over a cursor `map` and `filter` are the library's generators, hinted as themselves.)
       cse = el_ex_loop::combinator_source_elem(e, x.tp);
-      if cse != null {
+      if cse != null && name != "reduce" && el_types::peel_link(x.tp) is TyIterator {
+        hint_nr = find_fn(e, name, x.tp);
+      } else if cse != null {
         hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
       }
     }
@@ -2332,11 +2353,32 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if mspecial == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
-  if mspecial == "map" {
-    return el_ex_loop::map_call(e, vars, at, list, types);
+  // `parse_map`, `parse_filter`: a combinator source's `map` is built in place, where no program
+  // definition takes the call.  (`@FR-I-Map`, `@FR-I-Filter`, @C212: over a CURSOR the two
+  // answer a cursor — the call reaches the standard library's generator below as any method
+  // does.)
+  if mspecial == "map" || mspecial == "filter" {
+    el_ex_chain::note_callback(e, at, name, list, types);
   }
-  if mspecial == "filter" {
-    return el_ex_loop::filter_call(e, vars, at, list, types);
+  mchain_source = !(el_types::peel_link(x.tp) is TyIterator) && !el_ex_generic::open_types(e, types);
+  if mspecial == "map" && mchain_source {
+    // (A step of a chain carries the position of its `.`: the collected vector too.)
+    mc = el_ex_chain::map_call(e, vars, at, list, types);
+    return if e.first_pass || mc.code is NdNull { mc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: mc.code }, mc.tp) };
+  }
+  if mspecial == "filter" && mchain_source {
+    fc = el_ex_chain::filter_call(e, vars, at, list, types);
+    return if e.first_pass || fc.code is NdNull { fc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: fc.code }, fc.tp) };
+  }
+  // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
+  // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.
+  if name == "reduce" && !e.first_pass && len(list) == 3 && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+    folded = el_ex_chain::collected_cursor(e, list[0]!);
+    if folded != null {
+      x = folded!;
+      list[0] = x.code;
+      types[0] = x.tp;
+    }
   }
   if (mspecial == "any" || mspecial == "all" || mspecial == "count_if") && !el_ex_generic::open_types(e, types) {
     return el_ex_loop::predicate_call(e, vars, at, name, list, types);
@@ -2610,10 +2652,12 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   if first is TyUnknown || first is TyNull {
     return free;
   }
-  // A generator's handle has no definition to dispatch on: only `next` and `exhausted` take it
-  // (answered by the caller), so any other call of it is named.
+  // A generator's handle has no definition of its own to dispatch on: `next` and `exhausted`
+  // are answered by the caller, and the standard library's methods over a cursor (`map`,
+  // `filter`: `@FR-I-Map`, `@FR-I-Filter`) are registered under the type's name.
   if el_types::base(first) is TyIterator {
-    return free;
+    im = look(e, source, "t_8iterator_{name}");
+    return if im >= 0 { im } else { free };
   }
   tn = el_ex_substitute::type_def_nr(e, first);
   if tn < 0 {

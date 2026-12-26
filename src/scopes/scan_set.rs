@@ -2530,8 +2530,8 @@ impl Scopes<'_> {
                 None => v_set(flag, Value::Boolean(false)),
             });
         }
-        // The buffer a call fills is assigned by it, with no `Set` of its own: what a copy moved out
-        // of it on an earlier pass of a loop is no longer what it holds (loft#2983).
+        // The buffer a call fills is assigned by it, with no `Set` of its own: it holds this call's
+        // answer, whatever a copy moved out of it on an earlier pass of a loop (loft#2983).
         if let Some(b) = super::backings::call_buffer_of(value, function)
             && b != v
             && let Some(&flag) = self.handed_off.get(&b)

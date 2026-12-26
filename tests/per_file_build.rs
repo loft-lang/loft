@@ -1997,15 +1997,16 @@ fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// `@FR-E-Asgn-Compound` (@PLN249 B10) — `place += [f(root, …)]` appends through a copy of the
-/// place when `f` may write the vector its root holds, which the rewrite reads of `f`'s body
-/// down to a fixed depth (`writes_vector_place`).  A callee placed from its header answers as
-/// its body did, per depth (`vector_writes`): built alone, every placed callee read as writing,
-/// and `obj`'s appends through `el::peek`, which writes nothing, took a copy the whole build
-/// does not.  Answers by hand: `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
+/// `@FR-E-Left` (@PLN249 B10) — `v[f(v)]` reads a copy of `v` when `f` may write the vector it
+/// is handed, which the rewrite reads of `f`'s body down to a fixed depth (`writes_vector`).  A
+/// callee placed from its header answers as its body did, per depth (`vector_writes`): built
+/// alone, every placed callee read as writing, and `obj`'s read through `el::last`, which writes
+/// nothing, took a copy the whole build does not.  An append through a callee that writes the
+/// list, or another field of its record, is the same C in both builds.  Answers by hand: `pick`
+/// takes the last item times 100 and then the first, `grow` having appended 9: 807, then 907; `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
 /// `100 * len(defs) + line` before it appends; `peek` answers `len(defs) + len(name) + 40`.
-/// @falsified-at d8e9225f31: `obj`'s unit differs from its cut by 72 lines, the first
-/// `int64_t v13___ret_1`.
+/// @falsified-at ec321e44c5 with the header's `vector_writes` answered yes for every callee:
+/// `obj`'s unit differs from its cut, first at `loft_ref v4___lift_2`, the copy `pick` takes.
 #[test]
 fn a_placed_callee_answers_which_vectors_it_writes() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -2022,11 +2023,14 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
              pub fn add_def(el: El, name: text, p: Position) -> integer {\n  \
              rec = len(el.defs) * 100 + p.line;\n  el.defs += [name];\n  rec\n}\n\n\
              pub fn peek(el: El, name: text, p: Position) -> integer {\n  \
-             len(el.defs) + len(name) + p.col\n}\n",
+             len(el.defs) + len(name) + p.col\n}\n\n\
+             pub fn last(v: vector<integer>) -> integer { len(v) - 1 }\n\n\
+             pub fn grow(v: vector<integer>) -> integer { v += [9]; 0 }\n",
         ),
         (
             "lib/obj.loft",
-            "use el;\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
+            "use el;\n\npub fn pick(v: vector<integer>) -> integer {\n  \
+             (v[el::last(v)] ?? 0) * 100 + (v[el::grow(v)] ?? 0)\n}\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
              if name != \"\" {\n    e.speculative += [el::add_def(e, name, el::pos_at(e, at))];\n    \
              e.speculative += [el::peek(e, name, el::pos_at(e, at))];\n  }\n  len(e.speculative)\n}\n",
         ),
@@ -2034,7 +2038,8 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
             "whole.loft",
             "use obj;\nuse el;\n\nfn main() {\n  e = el::El { speculative: [7], defs: [], n: 40 };\n  \
              a = obj::fwd(e, \"ab\", 5);\n  b = obj::fwd(e, \"cde\", 9);\n  \
-             println(\"{a} {b} {e.speculative} {e.defs}\");\n}\n",
+             v = [7, 8];\n  c = obj::pick(v);\n  d = obj::pick(v);\n  \
+             println(\"{a} {b} {e.speculative} {e.defs} {c} {d} {v}\");\n}\n",
         ),
     ];
     for (name, text) in files {
@@ -2047,7 +2052,7 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
         .expect("run loft");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
-        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"]"
+        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"] 807 907 [7,8,9,9]"
     );
     let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "obj", &[]);
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
@@ -5658,6 +5663,109 @@ fn another_library_directory_is_another_build() {
     }
     for (lib, want) in [("one", "111"), ("two", "22"), ("one", "111")] {
         assert_eq!(run_at(&dir, &["--lib", lib, "p/a.loft"]).0, want, "{lib}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `loft --measure` starts a program from a process that holds next to nothing, so its peak is
+/// its own.  Started straight from this process, which holds 300 MiB here, Linux reports those as
+/// the child's: `Ran::peak_kib` then answers nothing rather than a figure of another process.
+///
+/// @falsified-at 77a338f6fb — `true` read as 300 MiB
+#[test]
+fn a_child_of_a_large_process_reports_its_own_peak() {
+    use loft::platform::process::{MEASURE, Program, Spawn, measured_peak};
+    let held = std::hint::black_box(vec![1u8; 300 << 20]);
+    let own = |kib: u64| (1..100_000).contains(&kib);
+    let straight = Spawn::new(Program::bash())
+        .args(["-c", "true"])
+        .run(b"")
+        .expect("bash")
+        .peak_kib;
+    assert!(
+        straight.is_none_or(own),
+        "{straight:?} KiB, where this process holds {}",
+        held.len()
+    );
+    let report = scratch("peak");
+    let run = |script: &str| {
+        Spawn::new(Program::os(env!("CARGO_BIN_EXE_loft")))
+            .arg(MEASURE)
+            .arg(&report)
+            .arg(loft::platform::bash_program())
+            .args(["-c", script])
+            .run(b"")
+            .expect("run loft --measure")
+    };
+    let ran = run("echo out; echo err >&2; exit 7");
+    assert_eq!(ran.status.code(), Some(7));
+    assert_eq!(
+        (ran.stdout.as_slice(), ran.stderr.as_slice()),
+        (&b"out\n"[..], &b"err\n"[..])
+    );
+    let kib = measured_peak(&report).expect("a peak");
+    assert!(
+        (100..100_000).contains(&kib),
+        "a small shell's peak: {kib} KiB"
+    );
+    assert_eq!(measured_peak(&report), None, "the report is read once");
+    drop(held);
+}
+
+/// `LOFT_BUILD_TIMES`: the table of a split build says for each unit it compiled what its C
+/// compile needed, and for the files the front end worked on longest how long that was.
+#[test]
+fn a_timed_build_keeps_the_cost_of_each_file() {
+    let dir = scratch("cost");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    let mut lib = String::new();
+    for i in 0..1500 {
+        lib.push_str(&format!(
+            "pub fn f{i}(v: vector<integer>) -> integer {{ s = {i}; for x in v {{ if x > {i} {{ s += x; }} }} s }}\n"
+        ));
+    }
+    fa::write(dir.join("many.loft"), lib).expect("write");
+    fa::write(
+        dir.join("main.loft"),
+        "use many;\nfn main() { println(\"{many::f3([1, 9])}\"); }\n",
+    )
+    .expect("write");
+    let run = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .current_dir(&dir)
+        .env("LOFT_C_UNITS", "1")
+        .env("LOFT_BUILD_TIMES", "1")
+        .env("LOFT_NATIVE_CACHE_DIR", dir.join("cache"))
+        .env("LOFT_TIMEOUT", "300")
+        .args(["--native", "main.loft"])
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim_end(),
+        "12",
+        "{err}"
+    );
+    let table = files_below(&dir)
+        .into_iter()
+        .find(|f| fa::file_name(f).is_some_and(|n| n == "times.tsv"))
+        .expect("a table");
+    let table = fa::read_to_string(&table).expect("the table");
+    let row: Vec<&str> = table
+        .lines()
+        .find(|l| l.starts_with("many.loft\t"))
+        .unwrap_or_else(|| panic!("many.loft: {table}"))
+        .split('\t')
+        .collect();
+    for (at, what) in [
+        (1, "front end time"),
+        (3, "C compile time"),
+        (4, "C compile peak"),
+    ] {
+        assert!(
+            row[at].parse::<u64>().is_ok_and(|n| n > 0),
+            "{what}: {table}"
+        );
     }
     let _ = fa::remove_dir_all(&dir);
 }

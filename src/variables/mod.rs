@@ -701,6 +701,10 @@ pub(crate) struct CaptureBuilds {
     /// — so the capture NAME cannot decide which of them owns, and grouping by it made one
     /// borrow a store the other never held (measured as a leaked `S`).
     pub(crate) adopted: crate::fxhash::FxHashMap<u16, Vec<(u16, u32)>>,
+    /// `@FR-L-CapOwn` — `(record local, byte position)` of each slot a build in a lambda fills
+    /// from the lambda's OWN closure record (`OpGetDbRef(__closure, off)`): a capture relayed
+    /// from further out, which no local of this frame names.
+    pub(crate) relayed: Vec<(u16, i32)>,
     /// Per literal BUFFER: the `(closure record, capture local)` pairs that adopted the store
     /// THAT buffer minted.
     ///
@@ -7812,6 +7816,43 @@ impl Function {
         self.fn_sources.insert(name, first.unwrap_or_default());
         if !self.first_closures.contains(&(fn_ref, name)) {
             self.first_closures.push((fn_ref, name));
+        }
+    }
+
+    /// loft#3007, `@FR-L-CapOne` — the locals of this frame that hold the values local `v` names a
+    /// place in: `o` for `q = &o.i`, and `o` and `p` for `q = if c { o.i } else { p.i }` where the
+    /// place owns a droppable.  None for a value of its own, which a plain bind of anything that can
+    /// be copied is (`@FR-B-Copy`); `droppable` says what cannot.  A parameter's value is the
+    /// caller's, and a hidden local is no name a lambda can capture.  So a loop variable names no
+    /// value here: it reads the walked vector through the loop's own name for it, and a record
+    /// rebuilt each pass cannot own that vector.
+    pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
+        let named = |v: u16| -> Vec<u16> {
+            if !self.is_amp_link(v) && !self.is_amp_container_link(v) && !droppable(self.tp(v)) {
+                return Vec::new();
+            }
+            let mut deps = self.tp(v).depend();
+            deps.retain(|&r| {
+                r != v
+                    && r < self.count()
+                    && !self.is_argument(r)
+                    && !self.label(r).starts_with('_')
+                    && !matches!(self.tp(r).base(), Type::Function(..))
+            });
+            deps
+        };
+        let mut seen = vec![v];
+        let mut work = named(v);
+        while let Some(r) = work.pop() {
+            if seen.contains(&r) {
+                continue;
+            }
+            seen.push(r);
+            let through = named(r);
+            if through.is_empty() && !out.contains(&r) {
+                out.push(r);
+            }
+            work.extend(through);
         }
     }
 

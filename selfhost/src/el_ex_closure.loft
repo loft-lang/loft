@@ -46,6 +46,7 @@ use el_ex_link;
 use el_ex_copy;
 use scope_fn;
 use opt_length;
+use opt_vr_leaves;
 use el_vp_census;
 use diagnostics;
 use el_ex_into;
@@ -456,6 +457,24 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         raw_caps += chosen;
       }
+      // The same for a capture that names a place in a value (`q = &o.i`): the lambda captures `o`
+      // as well, and that slot owns the store (loft#3007).
+      if e.context >= 0 && env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {
+        viewed: vector<text> = [];
+        droppable = [for x in vars.vars { opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
+        for rc in raw_caps {
+          rv = el_vars::program_var(vars, rc);
+          if rv >= 0 && !vars.vars[rv].argument {
+            for o in own::viewed_values(vars.vars, rv, droppable) {
+              on = vars.vars[o]!.name;
+              if !viewed.contains(on) && !raw_caps.contains(on) && !el_vars::binding_ended(vars, o) {
+                viewed += [on];
+              }
+            }
+          }
+        }
+        raw_caps += viewed;
+      }
       // (The captures are the FIRST pass's, as Rust's `capture_context` is: a local of the
       // enclosing body bound only after the lambda, `h = …` below it, is no capture on the
       // second pass either — the lambda's own `h` stays its own.)
@@ -495,7 +514,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // plain scalar is copied as the scalar is — `closure_attr_type` reads `peel_link`.)
         match ct {
           TyRefVar { inner: rvi } => {
-            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_convert::plain_scalar(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
+            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_convert::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
               ct = rvi;
             }
           },
@@ -577,6 +596,13 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           }
           if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") != null {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
+          }
+          // `@FR-L-CapLink` — a local link to a scalar is captured as the value it reads, so a
+          // write would stay in the closure where `q = 7` writes the source everywhere else.
+          if e.first_pass && !vars.vars[cv].argument && (el_vars::tp(vars, cv) is TyRefVar) {
+            refuse_link_write(e, at, c);
+            caps += [el::Capture { name: c, tp: ir::TyUnknown { n: 0 } }];
+            continue;
           }
           written += [c];
           if e.first_pass {
@@ -733,6 +759,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             }
           }
           mscalar = el_convert::plain_scalar(el_types::base(mct)) || el_convert::plain_enum(el_types::base(mct)) || el_types::base(mct) is TyText;
+          // (A hand-off to a `&` parameter is a write the name walk does not see.)
+          if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && (el_vars::tp(vars, mcv) is TyRefVar) {
+            refuse_link_write(e, at, mc);
+            continue;
+          }
           if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && el_cell::cell_name(e, mct) != "" {
             written += [mc];
             el_cell::box_in(e, e.context, mc);
@@ -760,6 +791,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     _ => ex(ir::NdNull, ir::TyUnknown { n: 0 })
   }
+}
+
+// `Parser::reject_written_link_captures`, `@FR-L-CapLink`.
+fn refuse_link_write(e: el::El, at: integer, name: text) {
+  el::diag_error(e, at, "Cannot write through the link '{name}' from a closure — a closure captures a scalar BY VALUE, so the write would not reach what '{name}' links to. In the closure, write that variable, field or element by its own name");
 }
 
 // `synthesize_closure_record` (pass 1) and `emit_lambda_code_in` (pass 2): the closure record

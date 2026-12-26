@@ -90,10 +90,11 @@ loft --tests --native file.loft         # single file
 loft --tests --native file.loft::name   # single function
 ```
 
-When `--native` is combined with `--tests`, each file is written as ONE C unit
-(`c::emit_tests_of`, or the program itself when the file has a `fn main()`), compiled once by
-the host's C compiler, and run once per test with that test's name, so each test starts from
-fresh stores as it does on the interpreter.  A test passes when its run exits 0 and leaves no
+When `--native` is combined with `--tests`, a file's functions are written as ONE C unit
+(`c::emit_tests_of`), compiled once by the host's C compiler, and run once per test with that
+test's name, so each test starts from fresh stores as it does on the interpreter.  A `main`
+that is run runs as the program itself, in a unit of its own (it may take `@ARGS`); the file's
+other functions are still run one by one.  A test passes when its run exits 0 and leaves no
 store unfreed; an `@EXPECT_FAIL` test passes only when it fails with one of its expected
 messages, as on the interpreter.
 

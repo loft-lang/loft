@@ -15,6 +15,7 @@ use syntax::*;
 use diagnostics;
 use el_walk_rec;
 use own;
+use program_layouts;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -381,6 +382,14 @@ pub struct MidRename {
   pub defined: boolean,
   pub stack_allocated: boolean,
   pub placeholder_skip_free: boolean
+}
+
+// `Parser::chain_callbacks`' entry: where the callback was handed over (token `at`), the
+// built-in that took it and the callback's value.
+pub struct ChainCallback {
+  pub at: integer,
+  pub taker: text,
+  pub callback: ir::Node,
 }
 
 pub struct ClosureArgSite {
@@ -825,6 +834,9 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
+  // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
+  // none placed from its header, since admission judges bodies (`@FR-Cap-Deny`).
+  pub sandboxed: boolean = false,
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
   // The first token of the argument being converted; -1 outside one.
@@ -832,6 +844,23 @@ pub struct El {
   pub coalesce_defaults: vector<CoalesceDefault> = [],
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
+  // `Parser::collected_chain` (`@FR-I-Map`, `@FR-I-Filter`, @C212): the vector the last `map`
+  // or `filter` over a collection built (`chain_made`), with the cursor of the stage it
+  // collects and that cursor's type — each empty or one entry.  The stage, the `for`, the
+  // comprehension or the `reduce` handed exactly that vector takes the cursor in its place.
+  pub chain_made: vector<ir::Node> = [],
+  pub chain_cursor: vector<ir::Node> = [],
+  pub chain_tp: vector<ir::TypeT> = [],
+  // `Parser::chain_snippet`: the stage the collecting comprehension walks, standing where its
+  // syntax names `__chain_stage` — each empty or one entry.
+  pub chain_stage: vector<ir::Node> = [],
+  pub chain_stage_tp: vector<ir::TypeT> = [],
+  // A `map` or `filter` is collecting its stage: a vector type first made there is positioned
+  // where the collecting comprehension's own text ends, not at the call.
+  pub chain_collecting: boolean = false,
+  // `Parser::chain_callbacks`: the callback each `map` / `filter` was handed, read once every
+  // body is elaborated (`el_ex_chain::report_callback_writes`).
+  pub chain_callbacks: vector<ChainCallback> = [],
   pub refused_type_templates: vector<integer> = [],
   // The type instances `el_types::instance_def` is still filling: `Data::instance_def`
   // answers one of them, named again by its own field, as it stands and lays nothing out.
@@ -854,6 +883,7 @@ pub struct El {
   pub dense_head_links: vector<DenseHeadLink> = [],
   pub cursor_param_edges: vector<CursorBreakEdge> = [],
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
+  pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],
   pub late_call_edges: vector<text> = [],
   pub placing_files: vector<text> = [],
@@ -2524,7 +2554,8 @@ fn name_site(file: text, std_dir: text, entry: text) -> text {
   if sr != "" {
     return "default/{sr}";
   }
-  mr = beneath(file, program_dir(entry));
+  given = per_file::given_main_dir();
+  mr = beneath(file, if given != "" { given } else { program_dir(entry) });
   if mr != "" {
     return mr;
   }

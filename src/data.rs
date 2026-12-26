@@ -5266,10 +5266,13 @@ impl Definition {
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
     /// counted zero-parameter functions ran it as a test — the C test harness then kept the
-    /// collection it built.  Every runner's selection asks this one question.
+    /// collection it built.  The marker of a `par` body (`__par_template`) is one too: it has no
+    /// body to run.  Every runner's selection asks this one question.
     #[must_use]
     pub fn is_compiler_written_fn(&self) -> bool {
-        self.label().starts_with("n___lambda_") || self.label().starts_with("n___dflt_")
+        self.label().starts_with("n___lambda_")
+            || self.label().starts_with("n___dflt_")
+            || self.label() == "n___par_template"
     }
 
     /// Is `def` a CORPUS ENTRY POINT — a function a `tests/scripts/` harness may call on its own
@@ -6897,6 +6900,9 @@ pub struct Data {
     /// slot of such a `τ` holds `τ` in a record of its own, so a `null` written to the slot
     /// removes the record a reference may name ([`Self::payload_has_home`]).
     pub stored_ref_targets: HashSet<u32>,
+    /// The ones only another file of the program names, handed to a library process of a
+    /// per-file build (`program_layouts`).
+    pub given_ref_targets: Vec<u32>,
     /// `@FR-Op-Conv` — whether the program declares any function named `to_<type>`, an
     /// `operator` or not; `x as T` asks for one only then, so a program without conversions
     /// pays nothing at its casts.
@@ -7906,6 +7912,7 @@ impl Data {
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             stored_ref_targets: HashSet::new(),
+            given_ref_targets: Vec::new(),
             user_operator_conversions: false,
             default_sources: std::collections::BTreeMap::new(),
             surviving: None,
@@ -9861,7 +9868,7 @@ impl Data {
     /// declares (the filter `Stores::finish` links by).  Run over every definition, so the
     /// answer does not depend on where the reference is declared (`@FR-F-Order`).
     pub fn note_stored_ref_targets(&mut self) {
-        let mut targets = HashSet::new();
+        let mut targets: HashSet<u32> = self.given_ref_targets.iter().copied().collect();
         for d in 0..self.definitions() {
             if !matches!(self.def_type(d), DefType::Struct | DefType::EnumValue)
                 || self.def(d).label().starts_with("__closure_")

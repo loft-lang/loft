@@ -68,6 +68,11 @@ pub struct InstallOptions {
     /// on Windows.  Skipping the write is correct on every platform: the install
     /// still lands, so `use <dep>` resolves.
     pub skip_lockfile: bool,
+    /// Versions the resolution keeps besides the ones the governing lock holds, which win: what
+    /// a published library tested as its own project resolves its declared ranges to
+    /// ([`declared_set`]).  It has no lock, and its tests may `use` a package it does not
+    /// declare, which has to fit the ones it does.
+    pub beside: std::collections::BTreeMap<String, String>,
 }
 
 /// High-level outcome printed back to the user.
@@ -554,6 +559,9 @@ fn load_index_inner(
     fallback_on_fetch_failure: bool,
 ) -> Result<LoadedIndex, String> {
     let url = registry_index::registry_url();
+    if let Some(why) = registry_index::flat_list_refusal(&url) {
+        return Err(why);
+    }
     let (idx_path, sig_path, _) = registry_index::index_paths();
     // A machine with no copy, or a stale one, first takes the one its loft bundle carries,
     // which only ever moves the cache forward (`registry_cache::seed_into`).
@@ -904,6 +912,7 @@ pub fn options_for_use(
         offline,
         allow_prerelease: false,
         allow_stale: false,
+        beside: std::collections::BTreeMap::new(),
     }
 }
 
@@ -958,22 +967,16 @@ pub fn use_constraint(
 /// What this project already holds, read from the lock that governs it — the input step 6
 /// needs to tell a first install from an upgrade.
 ///
-/// Empty where no declaration is in force (see [`governing_lock_path`]), or where the
-/// lockfile cannot be read.  Empty means unconstrained, so those paths resolve exactly as
-/// they did before.
+/// Only [`InstallOptions::beside`] where no declaration is in force (see
+/// [`governing_lock_path`]), or where the lockfile cannot be read.  Empty means unconstrained.
 fn held_versions(opts: &InstallOptions) -> std::collections::BTreeMap<String, String> {
-    use std::collections::BTreeMap;
-    let Some(lock_path) = governing_lock_path(opts) else {
-        return BTreeMap::new();
-    };
-    match lockfile::read_lockfile(&lock_path) {
-        Ok(Some(l)) => l
-            .packages
-            .into_iter()
-            .map(|p| (p.name, p.version))
-            .collect(),
-        _ => BTreeMap::new(),
+    let mut held = opts.beside.clone();
+    if let Some(lock_path) = governing_lock_path(opts)
+        && let Ok(Some(l)) = lockfile::read_lockfile(&lock_path)
+    {
+        held.extend(l.packages.into_iter().map(|p| (p.name, p.version)));
     }
+    held
 }
 
 /// What the project's `loft.toml` declares for each registry dependency — the manifest
@@ -1161,6 +1164,19 @@ fn resolve_declared(
     } else {
         registry_index::api_line_floor(constraint_str)
     };
+    // A `use` of a package the project does not hold: it joins the versions the project keeps,
+    // or a second copy of one is installed beside the copy the program loads (loft#3022).
+    // `loft install` of a package is a choice, and moves what it needs.
+    let joining = keep_locked && graph.is_empty() && !held.contains_key(name);
+    // What such a package has to fit: the pins the lock holds, as they stand.  A pin the
+    // project's own declaration excludes is stale (`kept_lock_pin`), and binds nothing.
+    let joins = |dep: &str| {
+        let pin = held.get(dep)?;
+        declared
+            .get(dep)
+            .is_none_or(|range| registry_index::satisfies(pin, range))
+            .then(|| pin.clone())
+    };
     let resolved = match &line {
         Some(l) => registry_index::find_in_api_line(
             pkg,
@@ -1169,6 +1185,9 @@ fn resolve_declared(
             Some(l),
             &|dep| kept_version(index, graph, held, dep, opts.allow_prerelease),
         ),
+        None if joining => {
+            registry_index::find_beside_kept(pkg, constraint_str, opts.allow_prerelease, &joins)
+        }
         None => registry_index::find_compatible_version_kept(
             pkg,
             constraint_str,
@@ -1187,6 +1206,16 @@ fn resolve_declared(
         );
     }
     for (held_back, dep, range) in &resolved.dragging {
+        if resolved.best.is_some_and(|b| b.semver == held_back.semver) {
+            eprintln!(
+                "note: every release of `{name}` in range needs a `{dep}` other than the {} this \
+                 project's lock holds; taking {}, which needs `{dep} {range}`.  If the program \
+                 does not build with both, `loft install {name}` moves `{dep}` in the lock.",
+                held.get(dep).map_or("?", String::as_str),
+                held_back.semver,
+            );
+            continue;
+        }
         eprintln!(
             "note: `{name}` {} is available but needs `{dep} {range}`, past the `{dep}` this \
              project keeps; staying compatible.  Ask for both by version to take them.",
@@ -1369,6 +1398,7 @@ pub fn declared_set(
     let alone = InstallOptions {
         lock_path: None,
         skip_lockfile: true,
+        beside: std::collections::BTreeMap::new(),
         ..opts.clone()
     };
     let index = load_index(&alone)?;
@@ -1748,6 +1778,67 @@ mod tests {
         assert_eq!(graph[0].version.semver, "0.5.0");
     }
 
+    /// loft#3022 — a package the project does not hold joins the versions it does: a
+    /// `use`-driven install takes the newest release that accepts the held pins.
+    #[test]
+    fn a_use_driven_install_joins_the_versions_the_project_holds() {
+        let none = BTreeMap::default();
+        let gpus = |use_driven: bool, held: &str, declared: &BTreeMap<String, String>| {
+            let mut g06 = ver("0.6.1", &[]);
+            g06.api_compatible_with = Some("0.6.0".to_string());
+            let idx = index(vec![
+                pkg("g", vec![ver("0.4.0", &[]), ver("0.5.0", &[]), g06]),
+                pkg(
+                    "gl",
+                    vec![
+                        ver("0.3.7", &[("g", ">=0.5.0")]),
+                        ver("0.3.10", &[("g", ">=0.6.0")]),
+                    ],
+                ),
+            ]);
+            let held = [("g".to_string(), held.to_string())].into_iter().collect();
+            let mut graph = Vec::new();
+            resolve_declared(
+                &idx,
+                "gl",
+                None,
+                &opts(),
+                &held,
+                use_driven,
+                declared,
+                None,
+                &mut graph,
+            )
+            .map(|()| {
+                graph
+                    .iter()
+                    .map(|r| format!("{} {}", r.name, r.version.semver))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+        };
+        assert_eq!(gpus(true, "0.5.0", &none).unwrap(), "gl 0.3.7, g 0.5.0");
+        assert_eq!(gpus(true, "0.6.1", &none).unwrap(), "gl 0.3.10, g 0.6.1");
+        assert_eq!(
+            gpus(false, "0.5.0", &none).unwrap(),
+            "gl 0.3.10, g 0.6.1",
+            "`loft install gl` is a choice, and moves what it needs"
+        );
+        assert_eq!(
+            gpus(true, "0.4.0", &none).unwrap(),
+            "gl 0.3.10, g 0.6.1",
+            "nothing accepts the pin: the newest, and the dependency moves"
+        );
+        let floor: BTreeMap<String, String> = [("g".to_string(), ">=0.6.0".to_string())]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            gpus(true, "0.5.0", &floor).unwrap(),
+            "gl 0.3.10, g 0.6.1",
+            "a pin the declaration excludes binds nothing"
+        );
+    }
+
     fn opts() -> InstallOptions {
         InstallOptions {
             allow_unsigned: true,
@@ -1757,6 +1848,7 @@ mod tests {
             allow_stale: false,
             skip_lockfile: false,
             lock_path: None,
+            ..Default::default()
         }
     }
 

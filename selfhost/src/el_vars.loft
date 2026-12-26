@@ -346,6 +346,11 @@ pub struct Vars {
   pub loops_started: integer = 0,
   // The ordinals of the loops begun and not closed, and of each closed `for` by its variable.
   pub ord_stack: vector<LoopOrd>,
+  // The open loops, each by an id no other loop of this body has (`open_loops`): one per
+  // `active_loops` entry, given when something inside it first asks, and one per open `while`.
+  pub reach_ids: vector<integer> = [],
+  pub while_ids: vector<integer> = [],
+  pub reach_seq: integer = 0,
   // The ended binding the bind being read may split from per loop (loft#1145), or -1.
   pub loop_split_old: integer = -1,
   // …and the loop that binding was made in (its loop variable), read before this bind records it.
@@ -699,8 +704,9 @@ pub struct Vars {
   // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
   // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
   pub made_loop_labels: vector<text> = [],
-  // The receiver literal (`recv_literal`) is subscripted directly (`[..][i]`): no inline mark.
-  pub recv_subscripted: boolean = false,
+  // The receiver literal (`recv_literal`) is known as one before it is built — subscripted
+  // directly (`[..][i]`), or bound to a variable that has a type already: no inline mark.
+  pub recv_known: boolean = false,
   // A `__place_N` holding an element reached through an effectful index whose COLLECTION field
   // is written (`k[bump()].mpts += […]`): Rust's F2 hoist writes that field through
   // `OpGetField(place, off, tp)`, the port through the place itself.
@@ -1786,6 +1792,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.ref_sites = [];
   v.site = -1;
   v.active_loops = [];
+  v.reach_ids = [];
+  v.while_ids = [];
+  v.reach_seq = 0;
   v.loop_counts = [];
   v.whiles = 0;
   v.reversed = [];
@@ -2555,6 +2564,9 @@ pub fn pop_loop(v: Vars) -> integer {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];
   }
+  if len(v.reach_ids) > len(v.active_loops) {
+    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  }
   // (The closed loop's ordinal is kept by its variable: a later split registers the binding it
   // splits from under it.)
   od = len(v.active_loops);
@@ -2745,6 +2757,20 @@ pub fn loop_ord_of(v: Vars, lv: integer) -> integer {
 // The innermost open loop (its loop variable), or -1.
 pub fn current_loop(v: Vars) -> integer {
   if len(v.active_loops) > 0 { v.active_loops[-1]! } else { -1 }
+}
+
+// The loops open here — every `for` and `while` around this point — each by an id of its own:
+// what `Function::loops_meet` reads as a loop and the loops around it.
+pub fn open_loops(v: Vars) -> vector<integer> {
+  if len(v.reach_ids) > len(v.active_loops) {
+    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  }
+  need = len(v.active_loops) - len(v.reach_ids);
+  for k in 0..need {
+    v.reach_ids += [v.reach_seq + k + 1];
+  }
+  v.reach_seq += need;
+  v.reach_ids + v.while_ids
 }
 
 // `Parser::binding_loop`: the loop `nr`'s binding was last recorded in, or -1.

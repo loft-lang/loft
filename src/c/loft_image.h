@@ -1416,6 +1416,9 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;
+        /* The slot's removed records are the held buffer's; an image has none (`@FR-S-Side`). */
+        loft_bits held_removed = t->removed;
+        memset(&t->removed, 0, sizeof t->removed);
         t->buf = bytes;
         t->size = words;
         loft_ref root = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
@@ -1427,6 +1430,7 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         cx->vc_own = LOFT_VC_LIVE;
         t->buf = held_buf;
         t->size = held_size;
+        t->removed = held_removed;
         if (!sound) {
             fprintf(stderr, "%s: refusing %s \xe2\x80\x94 a number inside it does not hold (the lines above say which).\n", who, what);
             free(bytes);
@@ -1662,6 +1666,9 @@ static void loft_vc_queue_target(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
  * walked. */
 static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     loft_store_t *s = &cx->stores[r.store_nr];
+    /* The handle a `File` of an image names was the writing process's: it names none here, and
+     * the record opens its own on first use (`@FR-H-Handle`). */
+    if (T[tp].file == 2 && cx->vc_own != LOFT_VC_LIVE) loft_set_u32(cx, s, r.rec, r.pos + 28, 0x80000000u);
     const loft_vc_field *f = cx->vc_fields + cx->vc_field_at[tp], *end = cx->vc_fields + cx->vc_field_at[tp + 1];
     for (; f < end; f++) {
         if (f->kind == LOFT_VC_TEXT) {
@@ -1781,7 +1788,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t *out = (uint32_t *) malloc(((size_t) count + 1) * 2 * sizeof(uint32_t));
         uint8_t *named = dense ? (uint8_t *) calloc((size_t) places + 1, 1) : NULL;
         if (!out || (dense && !named)) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint32_t e0 = loft_h_ent0(cx, count, sb);
+        uint32_t e0 = loft_h_ent0(cx, count, sb), last = 0;
         for (uint32_t at = 0; at < count; at++) {
             uint32_t seq = loft_h_bucket_seq(loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb), narrow);
             if (seq != 0) used++;
@@ -1794,6 +1801,7 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
                 return 0;
             }
             if (dense) named[seq] = 1;
+            if (seq > last) last = seq;
             out[2 * *n] = claim;
             out[2 * *n + 1] = dense ? loft_h_inline_pos(cx, e0, seq, stride) : e0 + at * stride;
             (*n)++;
@@ -1801,7 +1809,9 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         free(named);
         uint32_t live = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD), tombs = loft_u32(cx, s, claim, LOFT_AR_FREE_FLD);
         uint64_t said = (uint64_t) live + tombs;
-        if (used > said || said > places) {
+        /* An insert takes an empty bucket, never a tombstone's, and a removal leaves its bucket
+         * in use: the two counts name every bucket in use, so no entry goes unwalked. */
+        if (used != said || said > places) {
             LOFT_VC_BAD("hash table record %u has %llu buckets in use of %u and says %u entries and %u removed", claim,
                         (unsigned long long) used, count, live, tombs);
             free(out);
@@ -1813,6 +1823,12 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
         uint32_t next = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
         if (dense && (uint64_t) (next ? next : 1) - 1 != said) {
             LOFT_VC_BAD("hash table record %u hands out entry %u next and says %llu filed", claim, next, (unsigned long long) said);
+            free(out);
+            *n = 0;
+            return 0;
+        }
+        if (dense && last > said) {
+            LOFT_VC_BAD("hash table record %u names entry %u; it has handed out %llu", claim, last, (unsigned long long) said);
             free(out);
             *n = 0;
             return 0;
@@ -2338,7 +2354,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         uint32_t to = loft_u32(cx, s, r.rec, r.pos + 4);
         uint32_t at_byte = loft_u32(cx, s, r.rec, r.pos + 8);
         int here = loft_vc_here(cx, sn, r.store_nr);
-        if (to == 0) return;
+        /* Null, or reads null: the record it named was removed (`@FR-H-Removed`). */
+        if (to == 0 || (here && loft_st_is_removed(cx, s, to))) return;
         if (here) {
             uint32_t words = loft_vc_block(cx, s, to);
             if (!words) LOFT_VC_BAD("stored reference names record %u, which is not a record", to);

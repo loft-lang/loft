@@ -2,7 +2,7 @@
 
 The goal is the same C, byte for byte, from the Rust compiler and from loft in loft, for a
 whole program and for a file compiled alone, in every form ([README § The switch](README.md)).
-This page holds the causes still open.  Remove a cause in the commit that ends it.
+The order they are taken in is [PORT_WORK.md](PORT_WORK.md).  This page holds the causes still open.  Remove a cause in the commit that ends it.
 
 **State:** of 89 programs of the corpus 55 are the same, 31 differ and 3 are written by one side
 only; of 3550 functions 3428 are the same.  Form `emit-c`, sources 7cac6b8cb6.
@@ -22,8 +22,6 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
    where Rust makes one `__disp` more (`scope_capture_builds.loft`, waiting on `loft#3021`);
    and `cgen`'s `-> const &T?` positional reader twins (`#2714`) on
    `tests/scripts/a-decoded-value-is-read-at-its-position.loft`.
-7. **The `--ship` tier**: loft in loft does not have it.  Rust's is
-   `src/parser/ship_assertions.rs` with its four switches.  The switch needs it (S2b).
 
 ## The table of type names
 

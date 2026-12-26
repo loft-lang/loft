@@ -48,12 +48,12 @@ stands when its right side rebinds the place's root (`v[0] = { v = [9, 9]; 5 }`)
 reference is taken first and the write lands in the store `v` named before the right side ran
 (`args::lift_rebound_place`).
 
-**`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text or vector
-append read its place after a right side that writes it: `s += { s = "X"; "y" }` answers `Xy`,
-`v += { v = [9]; [4] }` answers `[9]`.  With it off the place's value is taken first — a text
-into a temp, a vector into a store of its own — and the place written after the right side
-(`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept
-write out of such an append.
+**`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text append read
+its variable after a right side that writes it: `s += { s = "X"; "y" }` answers `Xy`.  With it
+off the variable's value is taken into a temp first and set back after the right side
+(`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept write
+out of a text append.  A list append is not covered: it keeps what its right side appended to the
+same list, deviation D-op-27 in [operational.md](formal/operational.md).
 
 ## An operand read before a later operand writes it
 

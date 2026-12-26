@@ -15,6 +15,7 @@ use el_types;
 use el_schema;
 use el_convert;
 use binds;
+use own;
 use el_ex_place;
 use el_ex_object;
 use el_ex_null;
@@ -515,4 +516,153 @@ pub fn try_repoint_slot_param(e: el::El, vars: el_vars::Vars, v: integer, code: 
   }
   el_vars::set_defined(vars, cell);
   ex(ir::NdInsert { items: [el_ir::v_set(cell, el::cl(e, "OpSlotTag", [rfield!])), el_ir::v_set(v, el::cl(e, "OpCreateStack", [ir::NdVar { n: cell }]))] }, ir::TyVoid)
+}
+
+// ---- A whole record written into the place a link names --------------------------------------
+
+// The place a `&` variable `v` names, holding a record of definition `rd` (`rec_tp`).
+pub struct LinkPlace {
+  pub v: integer,
+  pub rd: integer,
+  pub rec_tp: ir::TypeT,
+  // The place may be empty.
+  pub nullable: boolean,
+  // The value may be absent.
+  pub absent: boolean,
+  // The value binds a local to something inside the place.
+  pub bound: boolean,
+}
+
+// `Parser::names_no_fresh_record` (loft#3013): is `code` a value the link cannot take over as its
+// record — a choice or a block, whose store another name of this frame may hold and release, or a
+// call that may answer its argument?  `LOFT_NO_LINK_CHOICE_INTO=1` says no.
+pub fn names_no_fresh_record(e: el::El, code: ir::Node) -> boolean {
+  if env_variable("LOFT_NO_LINK_CHOICE_INTO") != null {
+    return false;
+  }
+  el_ex_place::ends_in_value(code) || match el_ir::unspan(code) {
+    NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op") && el_ex_base::returns_argument_view(el::def(e, def_nr)),
+    _ => false
+  }
+}
+
+// `Parser::write_into_link`: the whole write of `x` through the `&` variable `v` (its type
+// `link_inner` inside the link) where it is made INTO the place `v` names, or null where the
+// value becomes the place's record as it is.
+pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir::TypeT, x: Ex) -> ir::Node? {
+  base = el_types::base(link_inner);
+  is_senum = base is TyEnum;
+  rd = match base {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  nullable = link_inner is TyOptional;
+  if rd < 0
+    || (x.tp is TyNull)
+    || el_types::type_var(e, base) >= 0
+    || env_variable("LOFT_NO_PARAM_WRITE_INTO") != null
+    || ((is_senum || nullable) && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") != null)
+    || (nullable && binds::slot_link_def(e.b, el_vars::tp(vars, v)) != null) {
+    return null;
+  }
+  absent = x.tp is TyOptional;
+  whole = vars.vars[v].argument && !(nullable && absent);
+  if e.first_pass {
+    return if whole { ir::NdNull } else { null };
+  }
+  by_arm = nullable && el_ex_place::ends_in_value(x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
+  if !whole && !by_arm && (absent || vars.vars[v].argument || !names_no_fresh_record(e, x.code)) {
+    return null;
+  }
+  rec_tp = base;
+  place = LinkPlace { v: v, rd: rd, rec_tp: rec_tp, nullable: nullable, absent: absent, bound: el_ex_place::binds_inside(e, vars, x.code, ir::NdVar { n: v }) };
+  if by_arm { write_arms(e, vars, place, x.code) } else { write_into(e, vars, place, x.code) }
+}
+
+// `Parser::write_into_param` (@C185, `@FR-B-Ref-Write`): the value copied INTO the record the link
+// names, after a fresh record is installed where a nullable place is empty.
+pub fn write_into(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) -> ir::Node {
+  to = ir::NdVar { n: p.v };
+  kt = el::def(e, p.rd).known_type;
+  bit = if (el_ir::unspan(code) is NdCall) && el_ex_link::gives_away_its_store(e, code) { 32768 } else { 0 };
+  src_code = el_ex_place::staged_in(e, vars, to, code, p.rd, kt, p.v, p.bound);
+  dst_place = el_ex_place::release_displaced_closures(e, vars, to, to, p.rec_tp);
+  copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
+  if !p.nullable {
+    return copy_op;
+  }
+  iw = el_vars::work_ref_p2(vars, p.rec_tp);
+  el_vars::set_skip_free(vars, iw, "install_into_empty_param");
+  fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], p.rec_tp, "param_install");
+  install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: p.v }])]), el_ir::v_set(p.v, fresh), ir::NdNull);
+  ir::NdInsert { items: [install, copy_op] }
+}
+
+// A `??`'s arm is a bare value: the write is a statement, with its own release.
+fn arm_statement(n: ir::Node) -> ir::Node {
+  if (el_ir::unspan(n) is NdBlock) { n } else { el_ir::v_block([n], ir::TyVoid, "choice_arm") }
+}
+
+// `Parser::write_arms`: a choice written into a place that may be empty, arm by arm — an arm that
+// answers `null` empties the place, and every other installs and copies as one value does.
+pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: write_arms(e, vars, p, inner) }; },
+    NdIf { cond, t, f } => {
+      then = arm_statement(write_arms(e, vars, p, t));
+      return ir::NdIf { cond: cond, t: then, f: arm_statement(write_arms(e, vars, p, f)) };
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if el_ex_place::ends_in_value(code) {
+        return el_ir::v_block(ops[0..len(ops) - 1] + [write_arms(e, vars, p, ops[len(ops) - 1]!)], ir::TyVoid, block[0].name);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        return ir::NdInsert { items: items[0..len(items) - 1] + [write_arms(e, vars, p, items[len(items) - 1]!)] };
+      }
+    },
+    // The arm leaves: it writes nothing.
+    NdReturn => { return code; },
+    NdBreak => { return code; },
+    NdContinue => { return code; },
+    _ => {}
+  }
+  empties = el_ir::v_set(p.v, el::cl(e, "OpNullRefSentinel", []));
+  if el_ir::is_null(code) || calls(e, code, "OpNullRefSentinel") {
+    return empties;
+  }
+  if !p.absent {
+    return write_into(e, vars, p, code);
+  }
+  match code {
+    NdCall { def_nr } => {
+      cd = el::def(e, def_nr);
+      if !starts_with(cd.name, "Op") {
+        ret = cd.returned[0] ?? ir::TyVoid;
+        if !(ret is TyOptional) {
+          return if own::is_dbref(el_types::base(ret)) { write_into(e, vars, p, code) } else { code };
+        }
+        if !el_ex_base::returns_argument_view(cd) {
+          return el_ir::v_set(p.v, code);
+        }
+      }
+    },
+    NdVar { n } => {
+      if !(el_vars::tp(vars, n) is TyOptional) {
+        return write_into(e, vars, p, code);
+      }
+    },
+    NdBlock => { return write_into(e, vars, p, code); },
+    _ => {}
+  }
+  // A value that may be absent is read once, into a view.
+  source = el_ex_place::staged_in(e, vars, ir::NdVar { n: p.v }, code, p.rd, el::def(e, p.rd).known_type, p.v, p.bound);
+  view = el_vars::work_ref_p2(vars, el_types::with_deps(p.rec_tp, [p.v]));
+  el_vars::set_skip_free(vars, view, "write_arms");
+  el_vars::mark_inline(vars, view, "write_arms");
+  held = el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }]);
+  ir::NdInsert { items: [el_ir::v_set(view, source), el_ir::v_if(held, empties, write_into(e, vars, LinkPlace { bound: false, ..p }, ir::NdVar { n: view }))] }
 }
