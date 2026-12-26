@@ -147,6 +147,8 @@ pub(crate) struct FactCx<'a> {
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// `opt::hoist::fills_its_buffer`, for [`FACT_FILLS_BUFFER`].
+    pub fills_its_buffer: fn(&Data, u32) -> bool,
     /// [`FACT_TUPLE_READS`] of every function with a body here.
     pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
     /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
@@ -351,7 +353,7 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| {
             flag(
                 cx.data.def(d).hidden_return_buffer_attr().is_some()
-                    && crate::opt::hoist::fills_its_buffer(cx.data, d),
+                    && (cx.hooks.fills_its_buffer)(cx.data, d),
             )
         }),
     },

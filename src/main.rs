@@ -12400,6 +12400,7 @@ mod compat_withdrawn_tests {
 fn fact_hooks() -> loft::scopes::FactHooks {
     loft::scopes::FactHooks {
         returns_non_sentinel: loft::opt::non_sentinel::callee_returns_non_sentinel,
+        fills_its_buffer: loft::opt::hoist::fills_its_buffer,
         tuple_reads: loft::lower::tuple_read_facts,
         native_refusal: loft::c::native_refusal,
     }
