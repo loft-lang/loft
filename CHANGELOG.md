@@ -1173,6 +1173,22 @@ a slice inside another match kept one small buffer per call on the interpreter.
 the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
 round.  2026.12.0 was right.  `k` now keeps its value to the end of the round.
 
+**Two closures over one local that was bound twice may each be returned.**  In `k = lf(7); k = lf(i);
+g = fn() { k.n }; if c { return g; } return fn() { k.n }`, the closure that stayed released the record
+the returned one reads, which then answered another record's value.  It passes the record on now.
+
+**A loop over a field of a nullable local keeps the collection it walks.**  In
+`for k in x!.sub { x = mk(50); s += "{k.n} "; }`, with `x: K?`, the loop went on over the new value
+of `x`, so the first round was right and the next ones read the other record's elements.
+2026.12.0 was right.  The loop now goes on over the collection it started with, as
+`for k in x.sub` does.
+
+**A loop keeps the collection it walks, whatever names the record that holds it.**  When the body
+gave that record a new value, a loop over a field went on in the new collection if the record was a
+member of a tuple (`for k in t.0.sub { t.0 = mk(50); … }`), was read through `x?`, was bound by a
+pattern (`if x is Nd { ts } { for k in ts { x = k; … } }`), was reached through a `&` link of such a
+place, or was the item of an outer loop.  The loop now goes on over the collection it started with.
+
 **A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
 `k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
 the function released the record the closure still reads, so the closure answered another
@@ -1186,6 +1202,15 @@ program ("a store was freed twice") or leaked one value.  Any other name was rig
 `fn rd(f: &H) { cur = first(f); f.a = []; … }`, where `first` answers an element of `f` or a new
 record, an interpreted program read the element after it was gone: it answered the new value, or
 stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
+
+**A returned value bound again to another variant holds that variant's fields.**  A function that
+built `x = V { n: 1 }`, then `x = I { c: …, t: …, f: … }` or `x = make()`, and returned `x`, could
+answer `null` or a wrong child for fields it had just written, or stop.  It is how a tree is built
+over several steps (#3076).
+
+**A write into a nullable field of a loop variable reaches the element, whatever is written.**  In
+`for k in x.m { k.o = f(1); }` the value was lost when it came from a call or was `null`; a literal
+arrived (#3070).
 
 **A returned closure keeps what the closure inside it captured.**  With `f` bound to one closure over
 `v`, and to another in a branch, `return fn() { f() + 1 }` could read `v` after it was released: a wrong

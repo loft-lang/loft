@@ -61,7 +61,7 @@ pub fn projects_into_local(e: el::El, vars: el_vars::Vars, n: ir::Node, every_ar
         return el_ex_assign::call_rooted(e, vars, args[0]!) || match kr { NdBlock { block: krb } => krb[0].name == "inline_container", _ => false };
       }
       if (nm != "OpGetField" && nm != "OpGetVector" && nm != "OpVectorRef") || len(args) == 0 {
-        return views_a_temporary(e, n);
+        return views_a_temporary(e, vars, n);
       }
       // The first pass's `!` read of a subject that is no local stands for its `_ncr_N`.
       if held_subject(args[0]!) {
@@ -85,8 +85,10 @@ pub fn projects_into_local(e: el::El, vars: el_vars::Vars, n: ir::Node, every_ar
 // `Parser::views_a_temporary` (`@FR-O-Move`): is this a call with no loft body whose result borrows
 // a parameter that the call fills with the answer of a call this frame owns
 // (`json_parse(raw).item(1)`)?  It reads a part of a temporary as a projection does, and the
-// part's store ends with this frame (loft#3071).
-pub fn views_a_temporary(e: el::El, n: ir::Node) -> boolean {
+// part's store ends with this frame (loft#3071).  A part read out of a local of this frame ends
+// with it just so, and is copied too: Rust builds that local in the caller's buffer and hands
+// the part up in it, a rename this port makes for a local answered whole.
+pub fn views_a_temporary(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
@@ -98,7 +100,8 @@ pub fn views_a_temporary(e: el::El, n: ir::Node) -> boolean {
           arg = projection_base(args[a]!);
           // (A loft function's answer is lifted into a copy of this frame's own.)
           owned = match arg {
-            NdCall { def_nr: inner } => with_loft_body(e, inner) || !own::returns_borrowed_view(el::def(e, inner)) || views_a_temporary(e, arg),
+            NdCall { def_nr: inner } => with_loft_body(e, inner) || !own::returns_borrowed_view(el::def(e, inner)) || views_a_temporary(e, vars, arg),
+            NdVar { n: held } => held >= 0 && held < len(vars.vars) && !vars.vars[held]!.argument && !el_ex_copy::views_an_argument(vars, held),
             _ => false
           };
           if owned {

@@ -252,6 +252,69 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
+// `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
+pub fn discharged_variable(v: ir::Node) -> ir::Node {
+  match unspan(v) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncr" && len(bl.operators) == 2 {
+        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => unspan(f) is NdNull, _ => false };
+        if ok_test && (unspan(bl.operators[1]!) is NdVar) {
+          return unspan(bl.operators[1]!);
+        }
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull,
+  }
+}
+
+// `use_analysis::defaulted_local`: the local a `?` on a whole local reads where it is present,
+// `if <x is present> { x } else { <a value of its own> }`, as that local.
+pub fn defaulted_local(b: ir::Bundle, v: ir::Node) -> ir::Node {
+  match unspan(v) {
+    NdIf { cond, t } => match unspan(cond) {
+      NdCall { def_nr, args } => if (b.data.definitions[def_nr]?.name ?? "") == "OpConvBoolFromRef" && len(args) > 0 {
+        present = unspan(t);
+        return match unspan(args[0]!) { NdVar { n: tested } => match present { NdVar { n } => if n == tested { present } else { ir::NdNull }, _ => ir::NdNull }, _ => ir::NdNull };
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  ir::NdNull
+}
+
+// A place read through `x?` (`x?.sub`) lies in `x` where that is present, and else in no place
+// of the program: `n` with the default taken away.
+pub fn through_default(b: ir::Bundle, n: ir::Node) -> ir::Node {
+  local = defaulted_local(b, n);
+  if !(local is NdNull) {
+    return local;
+  }
+  match unspan(n) {
+    NdCall { def_nr, args } => if len(args) > 0 {
+      return ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 0 { through_default(b, a) } else { a } }] };
+    },
+    // `x?.sub!`: the block's first statement holds the read, its tail the name bound there.
+    NdBlock { block } => if block[0].name == "ncr" && len(block[0].operators) > 0 {
+      match unspan(block[0].operators[0]!) {
+        NdSet { var, inner } => {
+          bl = block[0];
+          return ir::NdBlock { block: [ir::Block {
+            name: bl.name,
+            operators: [for o in bl.operators { if o#index == 0 { ir::NdSet { var: var, inner: through_default(b, inner) } } else { o } }],
+            result: bl.result, scope: bl.scope, var_size: bl.var_size
+          }] };
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  n
+}
+
 // A value-struct parameter's shadow is the
 // parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
