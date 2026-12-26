@@ -129,7 +129,8 @@ data_bridge = "2.3"                # the last release that read older ones — n
                                    # A store that skipped releases).
 
 [library]
-entry = "src/graphics.loft"
+entry = "src/graphics.loft" # the starting file, of a library or a program; it may
+                            # lie outside the package (`../prg/main.loft`)
 placement = "process"       # @PLN119 — run this library in a WORKER PROCESS, so a
                             # crash in it cannot corrupt its consumer's stores.
                             # Consumers are unchanged: same `use`, same typed
