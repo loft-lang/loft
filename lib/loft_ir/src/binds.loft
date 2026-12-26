@@ -3608,6 +3608,11 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
   }
 }
 
+fn displaced_witness_on() -> boolean {
+  ev = env_variable("LOFT_NO_DISPLACED_WITNESS") ?? "";
+  ev == "" || ev == "0"
+}
+
 fn recompute_fresh(rb: ReBind) -> boolean {
   (rb.witnessed && rb.reads_v)
     || (rb.moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null)
@@ -3623,7 +3628,8 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
   frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
   has_pre = frees_displaced && !rb.s1;
-  pre_cand = if has_pre { projection_container_var(b, value) ?? (rb.buffer_w ?? -1) } else { -1 };
+  proj_cand = if has_pre && displaced_witness_on() { projection_container_var(b, value) } else { null };
+  pre_cand = if has_pre { proj_cand ?? (rb.buffer_w ?? -1) } else { -1 };
   first = if rb.free == "pre" {
     rb.pre_witness < 0 || rb.pre_witness == (rb.buffer_w ?? -1)
   } else if rb.free == "stash" && stash_for_null_only && has_pre {
@@ -3754,7 +3760,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     free = "stash";
   } else if frees_displaced && !s1 {
     free = "pre";
-    pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
+    proj_w = if displaced_witness_on() { projection_container_var(b, value) } else { null };
+    pre_witness = proj_w ?? (buffer_w ?? -1);
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,

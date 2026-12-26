@@ -81,6 +81,11 @@ pub struct VecLink {
   pub b: integer
 }
 
+pub struct LoopLenBound {
+  pub lv: integer,
+  pub key: text
+}
+
 // A work ref and the syntax node it was minted at.
 pub struct RefSite {
   pub nr: integer,
@@ -378,6 +383,7 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
+  pub loop_len_bounds: vector<LoopLenBound> = [],
   // The locals holding a count of a text's characters (`el_length::track_char_count`)
   pub char_count_locals: vector<integer> = [],
   // The syntax node of the body being elaborated
@@ -1791,6 +1797,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.loop_len_bounds = [];
   v.char_count_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
@@ -2529,10 +2536,21 @@ pub fn push_loop(v: Vars, lv: integer) {
   v.loop_writes += [set_writes_aside(v)];
 }
 
+pub fn loop_len_bound(v: Vars, lv: integer) -> text {
+  out = "";
+  for lb in v.loop_len_bounds {
+    if lb.lv == lv {
+      out = lb.key;
+    }
+  }
+  out
+}
+
 // The innermost open loop closed: its `x#count` counter, or -1 where its body asked for none.
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  v.loop_len_bounds = [for lb in v.loop_len_bounds if lb.lv != lv { lb }];
   if len(v.loop_writes) > 0 {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];
