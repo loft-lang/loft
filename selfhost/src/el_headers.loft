@@ -19,6 +19,7 @@ use scope_closure_keep;
 use type_json;
 use type_rows;
 use el_dispatch;
+use el_def_package;
 use header_write;
 use scope_fn;
 
@@ -890,6 +891,7 @@ pub fn try_place_library(
   placed_src = e.source;
   e.source = keep_source;
   el::note_source_file(e, placed_src, f);
+  el_def_package::register_package_c_libraries(e, f);
   el::key_source(e, placed_src, eff_label);
   per_file::set_source_label(e.placed, placed_src, eff_label);
   per_file::set_source_path(e.placed, placed_src, canon);

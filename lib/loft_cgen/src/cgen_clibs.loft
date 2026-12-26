@@ -17,6 +17,7 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_types;
 use cgen_names;
+use opt_names;
 
 fn lines(t: text) -> vector<text> {
   out: vector<text> = [];
@@ -30,8 +31,13 @@ fn lines(t: text) -> vector<text> {
 
 // `Data::c_owner_pkg`: the package directory that declares the C library of `file`, "" for
 // none (the longest that holds it).
-pub fn owner_pkg(b: ir::Bundle, file: text) -> text {
+pub fn owner_pkg(b: ir::Bundle, named: text) -> text {
   best = "";
+  if len(b.c_libraries) == 0 {
+    return best;
+  }
+  // A library found by a relative `--lib` names its files from the working directory.
+  file = opt_names::absolute(named);
   for c in b.c_libraries {
     if c.pkg_dir != "" && file.starts_with(c.pkg_dir) && c.pkg_dir.size() >= best.size() {
       best = c.pkg_dir;

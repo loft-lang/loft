@@ -774,9 +774,15 @@ fn beneath(file: text, dir: text) -> text? {
 // The absolute path `path` with its `.` and `..` steps taken (`source_name::resolved`, which also
 // follows links); any other path as given.
 fn resolved(path: text) -> text {
-  if !path.starts_with("/") || path.find("/.") == null {
-    return path;
-  }
+  if !path.starts_with("/") || path.find("/.") == null { path } else { folded(path) }
+}
+
+// `path` from the root of the file system, a relative one read from the working directory.
+pub fn absolute(path: text) -> text {
+  if path.starts_with("/") { resolved(path) } else { folded("{directory()}/{path}") }
+}
+
+fn folded(path: text) -> text {
   parts: vector<text> = [];
   for part in path.split('/') {
     if part == ".." {
