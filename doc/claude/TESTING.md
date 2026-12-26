@@ -905,12 +905,9 @@ with its message, naming the function.
 
 ### Self-hosted test runner gate
 
-Every defined `.loft` test across the pinned language suite (`loft-suite/rules`),
-`tests/scripts`, `tests/docs`, `tests/reference`, `tests/comparisons`, `tests/c_tail`,
-`lib/*/tests`, `selfhost/tests` and `selfhost/crt/tests` —
-including `@EXPECT_ERROR`, `@EXPECT_WARNING`, `@EXPECT_FAIL`, `@IGNORE`, `@ARGS`, `@ARMED`,
-`@ALSO-ARMED` (a line per further run, under the switches it names), `@STORE_LIMIT`, and
-`@SCRIPT` files — is gated through both self-hosted halves by
+Every defined `.loft` test of the pinned language suite, `tests/{scripts,docs,reference,comparisons,c_tail}`,
+`lib/*/tests`, `selfhost/tests` and `selfhost/crt/tests`, whatever its header tags (`@ALSO-ARMED` is a
+line per further run, under the switches it names), is gated through both self-hosted halves by
 `selfhost/bench/lil_check.py` (`.github/workflows/loft-in-loft.yml`):
 
 - **Interpreter half:** `selfhost/bench/run_front.loft` (`lil_test_run.loft`) elaborates from

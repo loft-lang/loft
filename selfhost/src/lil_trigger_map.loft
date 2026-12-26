@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @FR-Disp-Trigger — `triggers.json` beside the registry's index: which package a method or a builder
+// @I77 (`@FR-Disp-Trigger`) — `triggers.json` beside the registry's index: which package a method or a builder
 // is loaded from when no `use` names one (`el_auto_use` reads it).  A few hundred bytes of a document
 // of millions, so a compile never reads the index for it; it is derived again when the index changes.
 
