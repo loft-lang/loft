@@ -46,7 +46,7 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
         }
         vp = variant_proof(e, cond);
         if vp != null && !vp!.then {
-          vars.proven += [vp!];
+          prove_variant(vars, vp!.place, vp!.discs);
         }
         push_bounds(vars, guard_pairs_negated(e, cond));
         end_proofs_written_in(e, vars, cond);
@@ -537,7 +537,7 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
   }
   vp = variant_proof(e, test);
   if vp != null && vp!.then == side {
-    vars.proven += [vp!];
+    prove_variant(vars, vp!.place, vp!.discs);
   }
   push_bounds(vars, if side { guard_pairs(e, test) } else { guard_pairs_negated(e, test) });
   end_proofs_written_in(e, vars, test);
@@ -871,6 +871,17 @@ pub fn bounded_by_guard(e: el::El, vars: el_vars::Vars, i: integer, vec: ir::Nod
     }
   }
   false
+}
+
+pub fn prove_variant(vars: el_vars::Vars, subj: ir::Node, discs: vector<integer>) {
+  u = el_ir::unspan(subj);
+  if len(discs) > 0 && !discs.contains(0) {
+    match u {
+      NdVar { n: sv } => push_present(vars, sv),
+      _ => {}
+    }
+  }
+  vars.proven += [el_vars::Proven { place: u, disc: if len(discs) == 1 { discs[0]! } else { -1 }, discs: [for d in discs { d }], then: true }];
 }
 
 // `variant_proof_from_condition`: an `is` or `is not` test (single or `|`-alternation) proves its

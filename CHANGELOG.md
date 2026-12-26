@@ -580,6 +580,11 @@ printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#304
 value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
 for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
 rest of that store loads as it was, and what you save from now on is right.
+
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value keeps its type as well.
+
 **A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
 `hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
 `hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.
