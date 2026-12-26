@@ -1902,13 +1902,26 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     writes_dest = !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest
       && len([for wi in rec_write_idxs if sets_var(ls[wi]!, v) || hands_to_writer(e, ls[wi]!, v) { 1 }]) > 0;
     if writes_dest {
+      // `@FR-O-Detach` — in a loop the buffer built in here is the store `v` was left naming by
+      // the pass before, and the build's mint empties it: the items read a copy taken first.
+      reading = [for wi in rec_write_idxs { ls[wi]! }];
+      outer_replaced = vars.assign_target;
+      outer_replaces = vars.bind_rhs;
+      vars.assign_target = v;
+      vars.bind_rhs = true;
+      before = el_ex_loop::loop_build_snapshot(e, vars, reading);
+      vars.assign_target = outer_replaced;
+      vars.bind_rhs = outer_replaces;
+      for wi in rec_write_idxs {
+        ls[wi] = reading[wi#index]!;
+      }
       apart = el_vars::create_unique(vars, "vec", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
       el_vars::set_defined(vars, apart);
       store = literal_store(e, vars, apart, r);
       built = [for op in ls if op#index >= old_staged_len { if rec_write_idxs.contains(op#index) { op } else { rename_reads(op, v, apart) } }];
       el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), [apart]));
       apart_t = el_vars::tp(vars, apart);
-      whole = el_ir::v_block(staged + store + built + [ir::NdVar { n: apart }], apart_t, "Vector");
+      whole = el_ir::v_block(staged + before + store + built + [ir::NdVar { n: apart }], apart_t, "Vector");
       el_vars::set_var_type(vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), el_types::deps(apart_t)));
       return Built { x: ex(el_ir::v_set(v, whole), ir::TyVoid), items: [], elem: in_t };
     }
