@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: default
+// @ARMED: LOFT_NO_FAST_ORDER=1 LOFT_NO_ONE_PROBE_INSERT=1 LOFT_NO_HALF_LOAD=1 LOFT_NO_TYPED_KEYED=1
+// @ARMED: LOFT_KEYED_VERIFY=1
 //
 // The keyed fast paths answer what the general paths answer (@PLN158, the keyed class).
 //

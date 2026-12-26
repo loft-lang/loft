@@ -87,6 +87,7 @@ COMPILE_LIMITS = (
 )
 ARMED_LINE_RE = re.compile(r"^\s*//\s*@ARMED:(.*)$", re.M)
 ARMED_SWITCH_RE = re.compile(r"\b(LOFT_[A-Z0-9_]+)=([^\s`.,;)]+)")
+FRESH_PROCESS_RE = re.compile(r"^\s*//\s*@FRESH_PROCESS\b", re.M)
 DOUBLE_FREE_RE = re.compile(r"\[double-free\] ([1-9][0-9]*) re-free|\[double-free\] store #[0-9]+ freed again")
 CWD_DIRECTIVE_RE = re.compile(r"^\s*#cwd\b", re.M)
 STORE_REPORT_RE = re.compile(r"^\s*store #\d+:.*\n?", re.M)
@@ -168,7 +169,7 @@ def defined_corpus(suite):
             for fn in fns:
                 if fn.endswith(".loft"):
                     files.append(os.path.join(dp, fn))
-    for rel_dir in (("tests", "scripts"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons")):
+    for rel_dir in (("tests", "scripts"), ("tests", "c_tail"), ("tests", "docs"), ("tests", "reference"), ("tests", "comparisons")):
         top = os.path.join(ROOT, *rel_dir)
         if os.path.isdir(top):
             for fn in os.listdir(top):
@@ -352,6 +353,7 @@ def _parse_test_meta(src):
     fail_file = []
     fail_fns = set()
     src_fns = []
+    zero_arg_fns = []
     marked_fns = []
     p_ignore = False
     p_fail = []
@@ -370,6 +372,8 @@ def _parse_test_meta(src):
             nm = m_fn.group(1)
             if not raw[:len(raw) - len(raw.lstrip())]:
                 src_fns.append(nm)
+                if re.match(r"^(?:pub\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)", tr):
+                    zero_arg_fns.append(nm)
                 if p_test:
                     marked_fns.append(nm)
             p_test = False
@@ -425,11 +429,94 @@ def _parse_test_meta(src):
         fail_file.extend(p_fail)
     if p_ignore:
         ignore_file = True
-    test_fns = marked_fns or (["main"] if "main" in src_fns else [])
+    test_fns = marked_fns or (["main"] if "main" in src_fns else zero_arg_fns)
     return ignore_file, ignore_fns, bool(fail_file), fail_fns, user_args, test_fns
 
 
-def _cell_env_for(src, base_env):
+def _companions_for(f):
+    stem = f[:-5] if f.endswith(".loft") else os.path.splitext(f)[0]
+    exp_stdout = None
+    stdout_p = stem + ".stdout"
+    if os.path.isfile(stdout_p):
+        with open(stdout_p, encoding="utf-8", errors="replace") as fh:
+            exp_stdout = fh.read()
+    log_conf_p = stem + ".log.conf"
+    if not os.path.isfile(log_conf_p):
+        log_conf_p = None
+    exp_log = None
+    log_exp_p = stem + ".log.expected"
+    if os.path.isfile(log_exp_p):
+        with open(log_exp_p, encoding="utf-8", errors="replace") as fh:
+            exp_log = [ln.rstrip("\r") for ln in fh.read().splitlines()]
+    return exp_stdout, log_conf_p, exp_log
+
+
+def _has_companions(f):
+    stem = f[:-5] if f.endswith(".loft") else os.path.splitext(f)[0]
+    return any(os.path.isfile(stem + ext) for ext in (".stdout", ".log.conf", ".log.expected"))
+
+
+def _stage_log_conf(log_conf_p, parent_tmp):
+    if not log_conf_p:
+        return None, None
+    ldir = tempfile.mkdtemp(prefix="log-", dir=parent_tmp)
+    dst = os.path.join(ldir, "log.conf")
+    shutil.copy2(log_conf_p, dst)
+    return dst, os.path.join(ldir, "log.txt")
+
+
+def _check_log_records(log_txt, exp_log):
+    if exp_log is None:
+        return True
+    raw = ""
+    if log_txt and os.path.isfile(log_txt):
+        with open(log_txt, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    got = [(ln.split(" ", 1)[1] if " " in ln else ln) for ln in raw.splitlines()]
+    return got == exp_log
+
+
+def _parse_armed_runs(src):
+    lines = ARMED_LINE_RE.findall(src)
+    if not lines:
+        return [{"ship": False, "set": {}, "unset": ()}]
+    runs = []
+    for line in lines:
+        ship = False
+        sets = {}
+        unsets = []
+        for tok in line.split():
+            if tok == "default":
+                continue
+            if tok == "--ship":
+                ship = True
+                continue
+            if tok.startswith("!LOFT_") and re.fullmatch(r"LOFT_[A-Z0-9_]+", tok[1:]):
+                unsets.append(tok[1:])
+                continue
+            eq = tok.find("=")
+            if eq > 0:
+                k, v = tok[:eq], tok[eq + 1:]
+                if re.fullmatch(r"LOFT_[A-Z0-9_]+", k):
+                    sets[k] = v
+        runs.append({"ship": ship, "set": sets, "unset": tuple(unsets)})
+    return runs
+
+
+def _apply_armed_run(base_cenv, run_spec):
+    cenv = dict(base_cenv)
+    for uk in run_spec.get("unset", ()):
+        cenv.pop(uk, None)
+    for k, v in run_spec.get("set", {}).items():
+        cenv[k] = v
+    if run_spec.get("ship"):
+        cenv["LOFT_SHIP"] = "1"
+    if cenv.get("LOFT_DENY_WARNINGS") or cenv.get("LOFT_LINT_STRICT_INDEX"):
+        cenv.pop("LOFT_NO_WARNINGS", None)
+    return cenv
+
+
+def _base_cell_env_for(src, base_env):
     cenv = {**base_env, "LOFT_LEAK_CHECK": "1", "LOFT_NATIVE_LEAK_CHECK": "1",
             "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     if DIAGNOSTIC_ANN.search(src) is not None:
@@ -441,8 +528,19 @@ def _cell_env_for(src, base_env):
         lm = pat.search(src)
         if lm:
             cenv[var] = lm.group(1)
-    for line in ARMED_LINE_RE.findall(src):
-        cenv.update(ARMED_SWITCH_RE.findall(line))
+    return cenv
+
+
+def _cell_env_for(src, base_env):
+    cenv = _base_cell_env_for(src, base_env)
+    runs = _parse_armed_runs(src)
+    if len(runs) == 1:
+        cenv = _apply_armed_run(cenv, runs[0])
+    else:
+        for line in ARMED_LINE_RE.findall(src):
+            cenv.update(ARMED_SWITCH_RE.findall(line))
+        if cenv.get("LOFT_DENY_WARNINGS") or cenv.get("LOFT_LINT_STRICT_INDEX"):
+            cenv.pop("LOFT_NO_WARNINGS", None)
     return cenv
 
 
@@ -482,6 +580,8 @@ def _fmt_runner_fault(out_g, err_g, rc_g):
 
 
 def _is_legacy_plain(f, suite):
+    if _has_companions(f):
+        return False
     in_legacy_home = (
         f.startswith(os.path.join(ROOT, "tests", "scripts") + os.sep)
         or (suite and f.startswith(os.path.abspath(suite) + os.sep))
@@ -490,7 +590,8 @@ def _is_legacy_plain(f, suite):
         return False
     try:
         with open(f, encoding="utf-8", errors="replace") as fh:
-            return ARMED_LINE_RE.search(fh.read()) is None
+            src = fh.read()
+            return ARMED_LINE_RE.search(src) is None and FRESH_PROCESS_RE.search(src) is None
     except OSError:
         return True
 
@@ -500,7 +601,9 @@ def _exec_env_sig(cenv, check_df):
     keys = (
         "LOFT_STORE_LIMIT", "LOFT_LIMIT", "LOFT_FRAME_LIMIT", "LOFT_MEMORY_LIMIT",
         "LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_DOUBLE_FREE",
-        "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK",
+        "LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_TEXT_TIMELINE",
+        "LOFT_KEYED_VERIFY", "LOFT_NO_FAST_ORDER", "LOFT_NO_ONE_PROBE_INSERT",
+        "LOFT_NO_HALF_LOAD", "LOFT_NO_TYPED_KEYED", "LOFT_SHIP", "LOFT_HEADROOM_VERIFY",
     )
     return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
 
@@ -545,21 +648,33 @@ def _with_preload_shims(vm_env, shims):
 
 
 def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
-                               mode, user_args, native_fns, out_w, check_df, cacheable):
+                               mode, user_args, native_fns, out_w, check_df, cacheable,
+                               exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None):
     """Compile `got_c` via the shared emitted-C hash cache (`LOFT_NATIVE_CACHE_DIR`) and execute
     (or reuse the cached verdict when the emitted-C hash and execution signature match)."""
     with open(got_c, "rb") as fh:
         c_bytes = fh.read()
     cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
+    cc_flags = ["-O3" if cenv.get("LOFT_SHIP") else "-O1", "-std=c11"]
+    for env_k, flag in (
+        ("LOFT_POISON", "-DLOFT_POISON=1"),
+        ("LOFT_STRICT_STORES", "-DLOFT_STRICT_STORES=1"),
+        ("LOFT_DOUBLE_FREE", "-DLOFT_DOUBLE_FREE=1"),
+        ("LOFT_KEYED_VERIFY", "-DLOFT_KEYED_VERIFY=1"),
+    ):
+        if cenv.get(env_k) == "1":
+            cc_flags.append(flag)
+    cc_flags = tuple(cc_flags)
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
-    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, libs=cc_libs)
+    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, flags=cc_flags, libs=cc_libs)
     exe_suffix = ".exe" if os.name == "nt" else ""
     rel_name = f"native-c-{c_key}{exe_suffix}"
     cache_dir = scratch.shared_native_cache_dir(ROOT, cenv)
+    use_cache = cacheable and exp_stdout is None and log_conf_p is None and exp_log is None
     sig = [mode, list(user_args), list(native_fns), list(_exec_env_sig(cenv, check_df)),
            STORE_REPORT_RE.sub("", out_w) if mode == "script" else ""]
-    if cacheable and verdict_cache.enabled():
+    if use_cache and verdict_cache.enabled():
         cached_v = verdict_cache.get_lil_c_exec(ROOT, loft, cenv, f, libs, c_key, sig)
         if cached_v is not None:
             if os.path.isfile(os.path.join(cache_dir, rel_name)):
@@ -567,31 +682,46 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             return cached_v
 
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     no_cache = bool(cenv.get("LOFT_NO_CACHE") or cenv.get("LOFT_NATIVE_NO_CACHE"))
+    check_leak = bool(cenv.get("LOFT_NATIVE_LEAK_CHECK") or cenv.get("LOFT_LEAK_CHECK"))
     try:
         if rc_cc != 0 or not exe:
             err_ln = _clean_cell(next((l for l in err_cc.splitlines() if "error:" in l), "cc error"))[:110]
             return f"nobuild {err_ln}"
+        staged_conf, log_txt = _stage_log_conf(log_conf_p, job_tmp or os.path.dirname(got_c))
+        run_exec_env = {**exec_env, "LOFT_LOG_CONF": staged_conf} if staged_conf else exec_env
         if mode == "script":
-            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+            rc_x, out_x, err_x = _proc([exe, *user_args], run_exec_env, timeout, cwd=exec_cwd)
             if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
                 comp = "fault double-free"
+            elif check_leak and "stores not freed at program exit" in err_x:
+                comp = "fault store leak"
             elif rc_x == 0:
-                if STORE_REPORT_RE.sub("", out_x) == STORE_REPORT_RE.sub("", out_w):
-                    comp = "pass"
-                else:
+                want_out = exp_stdout if exp_stdout is not None else STORE_REPORT_RE.sub("", out_w)
+                if STORE_REPORT_RE.sub("", out_x) != want_out:
                     comp = "fail stdout mismatch"
+                elif not _check_log_records(log_txt, exp_log):
+                    comp = "fail log mismatch"
+                else:
+                    comp = "pass"
             else:
                 tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
                 comp = f"fault exit {rc_x} {tail}".strip()
         elif mode == "main_args":
-            rc_x, out_x, err_x = _proc([exe, *user_args], exec_env, timeout, cwd=exec_cwd)
+            rc_x, out_x, err_x = _proc([exe, *user_args], run_exec_env, timeout, cwd=exec_cwd)
             if check_df and DOUBLE_FREE_RE.search(out_x + err_x):
                 comp = "fault double-free"
+            elif check_leak and "stores not freed at program exit" in err_x:
+                comp = "fault store leak"
             elif rc_x == 0:
-                comp = "pass"
+                if exp_stdout is not None and STORE_REPORT_RE.sub("", out_x) != exp_stdout:
+                    comp = "fail stdout mismatch"
+                elif not _check_log_records(log_txt, exp_log):
+                    comp = "fail log mismatch"
+                else:
+                    comp = "pass"
             else:
                 tail = _clean_cell((err_x.strip().splitlines() or [""])[-1])[:80]
                 comp = f"fault exit {rc_x} {tail}".strip()
@@ -600,13 +730,21 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             for fn in native_fns:
                 # The file's `@ARGS` go to a function that takes them, as on the interpreter.
                 given = () if not user_args or _takes_nothing(f, fn) else user_args
-                rc_x, out_x, err_x = _proc([exe, fn, *given], exec_env, timeout, cwd=exec_cwd)
+                rc_x, out_x, err_x = _proc([exe, fn, *given], run_exec_env, timeout, cwd=exec_cwd)
                 if rc_x != 0 or (check_df and DOUBLE_FREE_RE.search(out_x + err_x)):
                     tail = _clean_cell((err_x.strip().splitlines() or out_x.strip().splitlines() or [f"exit {rc_x}"])[-1])[:80]
                     failed_fn = f"{fn}: {tail}"
                     break
-            comp = f"fault {failed_fn}" if failed_fn else "pass"
-        if cacheable and verdict_cache.enabled() and comp == "pass":
+                if check_leak and "stores not freed at program exit" in err_x:
+                    failed_fn = f"{fn}: store leak"
+                    break
+            if failed_fn:
+                comp = f"fault {failed_fn}"
+            elif not _check_log_records(log_txt, exp_log):
+                comp = "fail log mismatch"
+            else:
+                comp = "pass"
+        if use_cache and verdict_cache.enabled() and comp == "pass":
             verdict_cache.set_lil_c_exec(ROOT, loft, cenv, f, libs, c_key, sig, comp)
         return comp
     finally:
@@ -701,15 +839,18 @@ def _elab_env_sig(cenv, run_cwd):
     return (os.path.abspath(run_cwd), keys)
 
 
-def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g):
-    discovered_fns = None
+def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, *,
+                    exp_stdout=None, log_txt=None, exp_log=None, pure_prog=False):
+    discovered_fns = ["main"] if pure_prog else None
     stop = _classify_runner_stop(rc_g, out_g, err_g)
     if stop:
         return stop, None
     if check_df and DOUBLE_FREE_RE.search(out_g + err_g):
         return "fault double-free", None
-    if is_script:
-        if rc_w == 0 and rc_g == 0:
+    if rc_w == 0 and rc_g == 0:
+        if pure_prog:
+            body_g = out_g
+        else:
             kept_lines = []
             for gl in out_g.splitlines():
                 m_ok = OK_SUMMARY_RE.match(gl)
@@ -720,18 +861,12 @@ def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g):
                     continue
                 kept_lines.append(gl)
             body_g = "\n".join(kept_lines) + ("\n" if kept_lines else "")
-            if STORE_REPORT_RE.sub("", body_g) == STORE_REPORT_RE.sub("", out_w):
-                return "agree", discovered_fns
+        if is_script and exp_stdout is None and STORE_REPORT_RE.sub("", body_g) != STORE_REPORT_RE.sub("", out_w):
             return "differ stdout mismatch", discovered_fns
-        if rc_w != 0:
-            return (f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"), None
-        return _fmt_runner_fault(out_g, err_g, rc_g), None
-    if rc_w == 0 and rc_g == 0:
-        for gl in reversed(out_g.splitlines()):
-            m_ok = OK_SUMMARY_RE.match(gl)
-            if m_ok:
-                discovered_fns = [x.strip() for x in (m_ok.group(2) or "").split(",") if x.strip()]
-                break
+        if exp_stdout is not None and STORE_REPORT_RE.sub("", body_g) != exp_stdout:
+            return "differ stdout mismatch", discovered_fns
+        if not _check_log_records(log_txt, exp_log):
+            return "differ log mismatch", discovered_fns
         return "agree", discovered_fns
     if rc_w != 0:
         return (f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"), None
@@ -801,15 +936,18 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
 
 def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
                    is_script, fail_file, user_args, discovered_fns, src_test_fns,
-                   ignore_fns, fail_fns, peeled_fns, out_w, check_df, cacheable):
+                   ignore_fns, fail_fns, peeled_fns, out_w, check_df, cacheable,
+                   exp_stdout=None, log_conf_p=None, exp_log=None, job_tmp=None):
     tool_env, _ = _tool_stage_envs(cenv)
+    ship_flag = ["--ship"] if cenv.get("LOFT_SHIP") else []
     if is_script:
         if discovered_fns is not None and len(discovered_fns) == 0:
             return "pass"
-        return _run_cgen_unit(cgen, st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
+        return _run_cgen_unit([cgen, *ship_flag], st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
             f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
             mode="script", user_args=user_args, native_fns=(), out_w=out_w,
             check_df=check_df, cacheable=cacheable,
+            exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
         )
     if fail_file:
         return "pass"
@@ -825,21 +963,23 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
     if "main" in native_fns and others and _takes_nothing(f, "main"):
         others = native_fns
     elif "main" in native_fns:
-        comp = _run_cgen_unit(cgen, st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
+        comp = _run_cgen_unit([cgen, *ship_flag], st_path, got_c, (), tool_env, timeout, run_cwd) or _compile_and_run_emitted_c(
             f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
             mode="main_args", user_args=user_args, native_fns=(), out_w=out_w,
             check_df=check_df, cacheable=cacheable,
+            exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
         )
         if comp != "pass" or not others:
             return comp
     fn_flags = [arg for fn in others for arg in ("--fn", fn)]
-    refused = _run_cgen_unit(cgen, st_path, got_c, ("--tests", *fn_flags), tool_env, timeout, run_cwd)
+    refused = _run_cgen_unit([cgen, *ship_flag], st_path, got_c, ("--tests", *fn_flags), tool_env, timeout, run_cwd)
     if refused:
         return "pass" if "no test functions" in refused else refused
     return _compile_and_run_emitted_c(
         f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
         mode="tests", user_args=user_args, native_fns=others, out_w="",
         check_df=check_df, cacheable=cacheable,
+        exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
     )
 
 
@@ -850,10 +990,10 @@ def _takes_nothing(f, fn):
 
 
 def _run_cgen_unit(cgen, st_path, got_c, flags, tool_env, timeout, run_cwd):
-    """`cgen` writes the unit `got_c`: "" when it did, else its refusal as the verdict."""
+    """The command `cgen` writes the unit `got_c`: "" when it did, else its refusal as the verdict."""
     if os.path.exists(got_c):
         os.unlink(got_c)
-    rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR, *flags], tool_env, timeout, cwd=run_cwd)
+    rc_c, _, err_c = _proc([*cgen, st_path, got_c, RUNTIME_DIR, *flags], tool_env, timeout, cwd=run_cwd)
     if rc_c == 0 and os.path.exists(got_c):
         return ""
     cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
@@ -1022,6 +1162,158 @@ def _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout):
     return hashlib.sha256(f"{rc}\0{out}".encode("utf-8", errors="replace")).hexdigest()[:24]
 
 
+def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeout, suite, *,
+                         skip_cgen_on_hold=False):
+    """Uncached multi-run / `--ship` / companion (`.stdout`, `.log.conf`, `.log.expected`) execution."""
+    elab_exe, mid_exe, vm_exe = stages
+    ignore_file, ignore_fns, fail_file, fail_fns, user_args, src_test_fns = _parse_test_meta(src)
+    if ignore_file:
+        return "agree", "pass"
+    exp_stdout, log_conf_p, exp_log = _companions_for(f)
+    runs = _parse_armed_runs(src)
+    is_diag = DIAGNOSTIC_ANN.search(src) is not None
+    cell_timeout = min(timeout, 30) if is_diag else timeout
+    is_script = SCRIPT_ANN.search(src) is not None
+    is_prog = is_script or (exp_stdout is not None and not any(ln.strip() == "#test" for ln in src.splitlines()))
+    has_cwd = CWD_DIRECTIVE_RE.search(src) is not None
+    suite_abs = os.path.abspath(suite) if suite else ""
+    run_cwd = suite_abs if (suite_abs and f.startswith(suite_abs + os.sep)) else ROOT
+    base_cenv = _base_cell_env_for(src, env)
+    agg_front = "agree"
+    agg_comp = "pass"
+    for r_idx, run_spec in enumerate(runs):
+        job_tmp = tempfile.mkdtemp(prefix=f"def-r{r_idx}-", dir=tmp)
+        try:
+            cenv = _apply_armed_run({**base_cenv, "TMPDIR": job_tmp}, run_spec)
+            tool_env, vm_env = _tool_stage_envs(cenv)
+            check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
+            is_ship = bool(run_spec.get("ship"))
+            elab_flags = ["--ship"] if is_ship else []
+            m1_path = os.path.join(job_tmp, "m1.tsv")
+            rc_el, out_el, err_el = _proc(
+                [elab_exe, "--batch-tests", *elab_flags, job_tmp, m1_path, std, f],
+                tool_env, cell_timeout, cwd=run_cwd,
+            )
+            if rc_el != 0 or not os.path.isfile(m1_path):
+                stop_el = _classify_runner_stop(rc_el, out_el, err_el) or f"exit {rc_el}"
+                if not is_ship and agg_front == "agree":
+                    agg_front = stop_el
+                if agg_comp == "pass":
+                    agg_comp = f"refused ({stop_el})"
+                break
+            with open(m1_path, encoding="utf-8", errors="replace") as mfh:
+                first_line = (mfh.read().splitlines() or [""])[0]
+            row = _parse_stage_row(first_line)
+            if not row["raw_store"] or not os.path.isfile(row["raw_store"]):
+                stop_1 = _classify_runner_stop(row["stop_code"], "", row["stop_reason"]) if row["stop_code"] else ""
+                if stop_1:
+                    if not is_ship and agg_front == "agree":
+                        agg_front = stop_1
+                    if agg_comp == "pass":
+                        agg_comp = f"refused ({stop_1})"
+                    break
+                if not is_ship:
+                    oracle_cmd = [loft]
+                    if cenv.get("LOFT_DENY_WARNINGS") == "1":
+                        oracle_cmd.append("--deny-warnings")
+                    oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else ["--tests", f])
+                    rc_w, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
+                    if row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
+                        fr = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
+                        co = "pass"
+                    else:
+                        rc_sim = row["stop_code"] if row["stop_code"] >= 2 else 1
+                        fr = f"oracle-fail exit {rc_w}" if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
+                        co = f"refused (exit {rc_sim})"
+                    if fr != "agree" and agg_front == "agree":
+                        agg_front = fr
+                    if co != "pass" and agg_comp == "pass":
+                        agg_comp = co
+                continue
+
+            m2_out = os.path.join(job_tmp, "m2.tsv")
+            rc_m, out_m, err_m = _proc([mid_exe, "--batch-close", m1_path, m2_out, std], tool_env, cell_timeout, cwd=run_cwd)
+            if rc_m != 0 or not os.path.isfile(m2_out):
+                mid_stop = _classify_runner_stop(rc_m, out_m, err_m) or f"exit {rc_m}"
+                if not is_ship and agg_front == "agree":
+                    agg_front = mid_stop
+                if agg_comp == "pass":
+                    agg_comp = f"refused ({mid_stop})"
+                break
+            with open(m2_out, encoding="utf-8", errors="replace") as mfh:
+                m2_row = _parse_stage_row((mfh.read().splitlines() or [""])[0])
+            if m2_row["stop_code"] != 0 or not m2_row["closed_store"] or not os.path.isfile(m2_row["closed_store"]):
+                mid_stop = _classify_runner_stop(m2_row["stop_code"], "", m2_row["stop_reason"]) or f"exit {m2_row['stop_code'] or 2}"
+                if not is_ship and agg_front == "agree":
+                    agg_front = mid_stop
+                if agg_comp == "pass":
+                    agg_comp = f"refused ({mid_stop})"
+                break
+
+            cp_path = m2_row["closed_store"]
+            peeled_fns = set(m2_row["credited_fns"])
+            discovered_fns = None
+            out_w = ""
+            if not is_ship:
+                w_conf, _ = _stage_log_conf(log_conf_p, job_tmp)
+                oracle_cmd = [loft]
+                if w_conf:
+                    oracle_cmd.extend(["--log-conf", w_conf])
+                if cenv.get("LOFT_DENY_WARNINGS") == "1":
+                    oracle_cmd.append("--deny-warnings")
+                oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else ["--tests", f])
+                w_env = {**cenv, "LOFT_LOG_CONF": w_conf} if w_conf else cenv
+                rc_w, out_w, _ = _proc(oracle_cmd, w_env, cell_timeout, cwd=run_cwd)
+                vm_conf, vm_log_txt = _stage_log_conf(log_conf_p, job_tmp)
+                vm_run_env = _with_preload_shims(vm_env, _pkg_shim_sos(f, libs))
+                if vm_conf:
+                    vm_run_env = {**vm_run_env, "LOFT_LOG_CONF": vm_conf}
+                if is_prog:
+                    rc_g, out_g, err_g = _proc([vm_exe, "--pure", cp_path, f, *user_args], vm_run_env, cell_timeout, cwd=run_cwd)
+                else:
+                    rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_out, std], vm_run_env, cell_timeout, cwd=run_cwd)
+                fr, discovered_fns = _eval_vm_output(
+                    is_prog, check_df, rc_w, out_w, rc_g, out_g, err_g,
+                    exp_stdout=exp_stdout, log_txt=vm_log_txt, exp_log=exp_log,
+                    pure_prog=is_prog,
+                )
+                if fr != "agree" and agg_front == "agree":
+                    agg_front = fr
+                    if skip_cgen_on_hold:
+                        return agg_front, "skipped (front held)"
+            elif is_prog and exp_stdout is None:
+                w_conf, _ = _stage_log_conf(log_conf_p, job_tmp)
+                oracle_cmd = [loft, *(["--log-conf", w_conf] if w_conf else []), "--interpret", f, *user_args]
+                _, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
+
+            got_c = os.path.join(job_tmp, "prog.c")
+            exec_cwd = run_cwd if has_cwd else os.path.dirname(f)
+            exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(f)}
+            co = _run_cgen_half(
+                f, libs, loft, cgen, cp_path, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout,
+                is_script=is_prog, fail_file=fail_file, user_args=user_args,
+                discovered_fns=discovered_fns, src_test_fns=src_test_fns,
+                ignore_fns=ignore_fns, fail_fns=fail_fns, peeled_fns=peeled_fns,
+                out_w=out_w, check_df=check_df, cacheable=False,
+                exp_stdout=exp_stdout, log_conf_p=log_conf_p, exp_log=exp_log, job_tmp=job_tmp,
+            )
+            if co != "pass" and agg_comp == "pass":
+                agg_comp = co
+        finally:
+            shutil.rmtree(job_tmp, ignore_errors=True)
+    return agg_front, agg_comp
+
+
+def _is_special_defined(f, src):
+    if _has_companions(f) or FRESH_PROCESS_RE.search(src) is not None:
+        return True
+    runs = _parse_armed_runs(src)
+    if len(runs) > 1:
+        return True
+    r0 = runs[0]
+    return bool(r0["ship"] or r0["unset"] or "" in r0["set"].values() or r0["set"].get("LOFT_DENY_WARNINGS") == "1")
+
+
 def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suite, *,
                              cacheable=True, skip_cgen_on_hold=False, stages=None):
     if not stages:
@@ -1034,6 +1326,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
     with open(f, encoding="utf-8", errors="replace") as fh:
         src = fh.read()
     libs = tuple(elab_gate.lib_dirs(src, f))
+    if _is_special_defined(f, src):
+        return _run_special_defined(
+            f, src, libs, loft, cgen, std, stages, tmp, env, timeout, suite,
+            skip_cgen_on_hold=skip_cgen_on_hold,
+        )
     keep = use_vc and verdict_cache.keep_stages()
     osig = (OSIG[f] if f in OSIG else _oracle_sig(f, libs, loft, src, env, suite, tmp, timeout)) if keep else ""
     if keep and osig is None:
@@ -1497,6 +1794,8 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
             if leg_hit is None:
                 lp_groups.setdefault(libs, []).append((f, can_fast))
         else:
+            if _is_special_defined(f, src):
+                continue
             libs = tuple(elab_gate.lib_dirs(src, f))
             cfr, cco = verdict_cache.get_lil_defined_verdict(ROOT, loft, env, f, libs, osig=OSIG.get(f, ""))
             if cfr is not None and (cco is not None or (skip_cgen_on_hold and cfr != "agree")):

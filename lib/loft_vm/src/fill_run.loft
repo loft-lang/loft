@@ -336,12 +336,14 @@ fn par_block(img: ir::RunImage, s: state::State) {
       }
     }
   }
-  s.depth = depth - 1;
-  s.push_frame(d_nr, call_pos, args_base, args_size);
-  crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
-  s.stack_pos = top;
-  s.arm_depth = outer;
-  s.code_pos = resume;
+  if !s.stopped {
+    s.depth = depth - 1;
+    s.push_frame(d_nr, call_pos, args_base, args_size);
+    crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
+    s.stack_pos = top;
+    s.arm_depth = outer;
+    s.code_pos = resume;
+  }
 }
 
 // The program's `main` run to its end; false with the reason in `s.fault` where it stops.
@@ -674,6 +676,25 @@ pub fn prepare_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer
   ef
 }
 
+// Release active owned `text` / `text?` local slots of all frames currently halted on `s` (`loft#2121`).
+pub fn release_halted_frames(b: ir::Bundle, s: state::State) {
+  for fk in 0..s.depth {
+    fr = s.frame_at(fk);
+    if fr.d_nr < 0 || fr.d_nr >= len(b.data.definitions) {
+      continue;
+    }
+    fvars = b.data.definitions[fr.d_nr]!.variables.variables;
+    for v in fvars {
+      if v.argument || v.stack_pos == 65535 {
+        continue;
+      }
+      if binds::base(v.type_def[0] ?? ir::TyVoid) is TyText {
+        crt::release_halted_text_slot(s.stk, fr.args_base + v.stack_pos);
+      }
+    }
+  }
+}
+
 pub fn finish_def(b: ir::Bundle, s: state::State, d: integer, ef: DefEntryFrame) {
   def = b.data.definitions[d];
   if def != null && s.fault == "" {
@@ -701,6 +722,11 @@ pub fn finish_def(b: ir::Bundle, s: state::State, d: integer, ef: DefEntryFrame)
       crt::slot_text_free(s.stk, tb);
     }
     s.stack_pos = 0;
+  } else if s.fault != "" {
+    release_halted_frames(b, s);
+    for tb in ef.text_bufs {
+      crt::slot_text_free(s.stk, tb);
+    }
   }
 }
 
