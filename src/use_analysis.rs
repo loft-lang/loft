@@ -5061,7 +5061,11 @@ pub(crate) use crate::data::tag_read_payload;
 /// one leaked record per call (caught by `tests/scripts/1026-generic-discharged-null-return`
 /// under the wrap harness's leak gate).  Recognise a lowering by what
 /// it BUILDS, never by node shape alone.
-pub(crate) fn variant_check_subject(data: &Data, then_arm: &Value, else_arm: &Value) -> Option<u16> {
+pub(crate) fn variant_check_subject(
+    data: &Data,
+    then_arm: &Value,
+    else_arm: &Value,
+) -> Option<u16> {
     let named = |v: &Value| match v.unspan() {
         Value::Var(c) => Some(*c),
         _ => None,
