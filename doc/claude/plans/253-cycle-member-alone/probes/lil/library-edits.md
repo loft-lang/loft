@@ -30,15 +30,13 @@ use q;
 fn main() { println("{q::f()}"); }
 ```
 
-Answer: `1`, twice.  The second build says `cannot place q: missing stub enum{Null:…}`
-(`LOFT_TRACE_HEADERS=1`), and the file parsed from source is then refused: "`r::` names a library
-this file does not `use`".
+Answer: `1`, twice.
 
-What stays untested through this: a stored `reference<T>` in one file puts the payload of a `T?`
+Not tested yet: a stored `reference<T>` in one file puts the payload of a `T?`
 in a record of its own in every file (`@FR-L-Total`).  `program_layouts::given_ref_targets` hands
-that to a library job, but no program with a `vector<r::Row?>` reaches it.
+that to a library job, and a program with a `vector<r::Row?>` now reaches it.
 
-The same refusal with a hook the program's own file declares on a library's type:
+The same with a hook the program's own file declares on a library's type:
 
 ```loft
 // lib/q.loft
@@ -53,9 +51,9 @@ operator copy(self: r::Row) { println("copied {self.n}"); }
 fn main() { e = r::Row { key: "a", n: 7 }; p = q::twice(e); println("{p.a.n + p.b.n}"); }
 ```
 
-Answer: `copied 7` twice, then `14`; and the same after a line is added to `lib/q.loft`, where the
-job of `q` says `cannot place r: missing stub main::t_3Row_#copy`, because the header of `r`
-names the program's hook.
+Answer: `copied 7` twice, then `14`; and the same after a line is added to `lib/q.loft`.  Both
+compilers parse `r` from source there: the job of `q` does not know the program's hook, which the
+header of `r` names.
 
 ## 5f: a local keyed collection in a library alone
 
@@ -65,8 +63,7 @@ use r;
 pub fn f() -> integer { h: hash<r::Row[key]> = [r::Row { key: "k", n: 5 }]; h["k"]?.n ?? 0 }
 ```
 
-`main.loft` as in 5e.  Answer: `5`, twice.  The second build does not link: undefined reference to
-`loft_types`.
+`main.loft` as in 5e.  Answer: `5`, twice, and again after a line is added to `lib/q.loft`.
 
 ## 5h: a body that travels
 
@@ -82,11 +79,9 @@ struct Mine { a: integer }
 fn main() { m = Mine { a: 1 }; println("{q::tag(m, r::Row { key: "a", n: 7 })}"); }
 ```
 
-Answer: `{key:"a",n:7}`, twice, and again after a line is added to `lib/q.loft`.  The second build
-is refused: "a generic instance whose template has no second-pass body".
+Answer: `{key:"a",n:7}`, twice, and again after a line is added to `lib/q.loft`.
 
-A written `&text` parameter carries the type numbers across (`header_write::remap_node` maps the
-definitions of a body and none of its type numbers):
+A written `&text` parameter:
 
 ```loft
 // lib/q.loft
@@ -100,7 +95,8 @@ struct Mine { a: text }
 fn main() { m = Mine { a: "s" }; q::put(m.a, r::Row { key: "a", n: 7 }); println("{m.a}"); }
 ```
 
-Answer: `s{key:"a",n:7}[{key:"a",n:7},{key:"a",n:7}]`, twice.  With three lines added to
-`main.loft` that declare two structs, one with a vector of the other, and format it, the second
-build says "a new record in a collection other than a vector": the number names another type.  No
-program is known where that answers wrong without a refusal.
+Answer: `s{key:"a",n:7}[{key:"a",n:7},{key:"a",n:7}]`, twice; and the same with three lines
+added to `main.loft` that declare two structs, one with a vector of the other, and format it.
+
+[`library_bodies.py`](library_bodies.py) writes one program for each of about fifty bodies, in both
+shapes.  Its header says what it needs and which executable to give it.
