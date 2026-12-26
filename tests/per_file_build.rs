@@ -2643,6 +2643,60 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-C-Arms` — an arm of a `parallel` block that runs a closure writing an enclosing local is
+/// refused, whether the function the closure hands the local to is in this file or placed from
+/// its header: the header's `par_write` line says which parameter it writes.  A closure that
+/// only reads through a placed function runs.  The answer by hand: the arm prints `x`, and the
+/// record still holds 1.
+/// @falsified-at 03588b98a0: the writing program runs and prints `x` and `4`.
+#[test]
+fn an_arm_running_a_closure_that_writes_through_a_placed_function_is_refused() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("arm_placed_writer");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch dir");
+    fa::write(
+        dir.join("q.loft"),
+        "pub struct Bag { pub n: integer }\n\n\
+         pub fn bump(b: Bag, k: integer) -> integer { b.n += k; k }\n\n\
+         pub fn peek(b: Bag, k: integer) -> integer { b.n + k }\n",
+    )
+    .expect("write the library");
+    let run = |called: &str| {
+        let text = format!(
+            "use q;\n\nfn main() {{\n  bag = q::Bag {{ n: 1 }};\n  \
+             f = fn(k: integer) -> integer {{ q::{called}(bag, k) }};\n  \
+             parallel {{\n    f(3);\n    println(\"x\");\n  }}\n  println(\"{{bag.n}}\");\n}}\n"
+        );
+        fa::write(dir.join("main.loft"), text).expect("write the program");
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .args(["--native", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (ok, answer, said) = run("peek");
+    assert!(ok, "a closure that reads: {said}");
+    assert_eq!(answer, "x\n1");
+    assert!(
+        fa::exists(dir.join(".loft/per-file/main/hdr/q.hdr")),
+        "the library's header is there to place it from"
+    );
+    let (ok, answer, said) = run("bump");
+    assert!(!ok, "a closure that writes ran: {answer}");
+    assert!(
+        said.contains("cannot write or mutate enclosing-scope variable 'bag'"),
+        "{said}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-B-Copy`, `@FR-B-View` (loft#3021) — `c = o.a` stays a view of `o.a` only while nothing
 /// writes that place, and a callee that hands its parameter to a function value may write it.
 /// Which parameters a placed callee hands on is no fact its declaration shows, so its header

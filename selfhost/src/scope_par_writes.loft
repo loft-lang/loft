@@ -774,13 +774,19 @@ fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRo
       }
     },
     NdCall { def_nr: f, args } => {
-      if f >= 0 && f < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[f]!) {
+      if f >= 0 && f < len(b.data.definitions) && binds::loft_defined(b, f) {
         callee = &b.data.definitions[f]!;
+        // `@FR-C-Arms` — a callee placed from its header answers from the chains its body gave.
+        placed = own::placed_fact(b, f, FACT);
         for a in args {
           k = a#index;
           if !sc.every && k < len(callee.attributes) && !callee.attributes[k]!.hidden && param_can_alias_store(callee.attributes[k]!.typedef[0] ?? ir::TyVoid) && arg_may_alias_tainted(a, def, links, b, clos_taint) {
-            callee_links = collect_refvar_links(callee, b);
-            if walk_deep_parent_write(callee.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, callee_links, visited) != "" {
+            writes = if placed != null {
+              if placed! == own::ABSENT { "" } else { placed_chain(placed!, bit_of(k), 0) }
+            } else {
+              walk_deep_parent_write(callee.code[0] ?? ir::NdNull, b, f, bit_of(k), 0, collect_refvar_links(callee, b), visited)
+            };
+            if writes != "" {
               sc.every = true;
             }
           }
