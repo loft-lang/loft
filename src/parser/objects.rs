@@ -1231,7 +1231,7 @@ impl Parser {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
                     let fn_d_nr = self.fn_value_def(fn_d_nr);
-                    *code = Value::Int(fn_d_nr as i32);
+                    *code = self.named_fn_value(fn_d_nr);
                     self.data.def_used(fn_d_nr);
                     self.record_sandbox_fn_ref(fn_d_nr);
                     self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
@@ -1516,7 +1516,7 @@ impl Parser {
             match (fq != u32::MAX).then(|| self.data.def_type(fq)) {
                 Some(DefType::Function) => {
                     let fq = self.fn_value_def(fq);
-                    *code = Value::Int(fq as i32);
+                    *code = self.named_fn_value(fq);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
                     self.refuse_breaking_fn_value(fq);
@@ -1756,7 +1756,7 @@ impl Parser {
                     match self.overload_as_value(dnr, name) {
                         Some(member) => {
                             let member = self.fn_value_def(member);
-                            *code = Value::Int(member as i32);
+                            *code = self.named_fn_value(member);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
                             self.refuse_breaking_fn_value(member);
@@ -1862,7 +1862,7 @@ impl Parser {
                 && !self.at_binding_name()
             {
                 let fn_d_nr = self.fn_value_def(fn_d_nr);
-                *code = Value::Int(fn_d_nr as i32);
+                *code = self.named_fn_value(fn_d_nr);
                 self.data.def_used(fn_d_nr);
                 self.record_sandbox_fn_ref(fn_d_nr);
                 self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4

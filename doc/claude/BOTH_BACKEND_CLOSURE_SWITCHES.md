@@ -163,6 +163,10 @@ record both release it (`src/scopes/loop_captures.rs`).  Guards
 another whole local as a pointer, so a closure returned from inside a loop releases the vector whose
 element it named (`bind_lowering::captured_whole_copy`).  Guard
 `B-Copy/3010c-a-captured-local-bound-again-from-a-loops-element-is-a-copy.loft`.
+**`LOFT_NO_CAPTURED_BIND_COPY=1`** (`@FR-B-Copy`, `@FR-L-CapHeap`, BOTH backends) binds a captured local
+that a `??` reads before the closure is built plainly to a call's answer, so `k = part(x)` stays in `x`'s
+store and the closure's record and `x`'s owner both release it (`bind_lowering::captured_call_arm`).  Guard
+`L-CapHeap/a-captured-local-that-a-default-read-first-holds-its-own-copy.loft`.
 **`LOFT_NO_BUILT_RECORD_LEAVES=1`** (`@FR-L-CapKeep`, the scope pass, BOTH backends) lets a function's exit
 release the record of the closure its own returned value builds (`free_vars::built_records`).  Guard
 `L-CapKeep/3010d-a-closure-returned-as-it-is-built-is-not-released-by-the-frame.loft`.

@@ -603,10 +603,12 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
+    // (`x = k.sub[0]` with `k` an element of `x`: the source lies in the store displaced.)
+    release = release_aliased_prior(x, w, f, var, value, first, name, ind);
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
     keep_entry_on_null(w, f, var, r, name, first, ind);
     cgen_tables::copy_type(x, bytes);
-    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
+    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});{release}");
     flush(w, ind);
     return;
   }
@@ -635,10 +637,11 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if sd != null && own::copies_as(b, hd!, sd!) {
       bytes = b.data.definitions[hd!]!.known_type;
       sn = w.names[src]!;
+      release = release_aliased_prior(x, w, f, var, value, first, name, ind);
       fresh_unless_owned(x, w, f, var, value, first, name, ind);
       keep_entry_on_null(w, f, var, sn, name, first, ind);
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {sn});");
+      line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {sn});{release}");
       return;
     }
   }

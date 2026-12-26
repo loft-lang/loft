@@ -1389,7 +1389,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
   // `unwritten_union_slots` (loft#1874): a union record's capture slots this build does not
   // write start empty in the new one.
   unwritten: vector<integer> = [];
-  if starts_with(ir::def_label(el::def(e, rd)), "__closure_u_") {
+  if starts_with(ir::def_label(el::def(e, rd)), "__closure_0u_") {
     written: vector<integer> = [];
     for op in bl.operators {
       match el_ir::unspan(op) {
@@ -1482,7 +1482,7 @@ fn detach_refilled_slot(e: el::El, op: ir::Node) -> ir::Node {
 
 // `unite_field_closure_records` (loft#1874): lambda `b` takes the closure record lambda `a`
 // shares with any other lambda written into the same fn field, grown by `b`'s captures (by
-// name).  The first union gets a record of its own, `__closure_u_<a's record>`, so neither
+// name).  The first union gets a record of its own, `__closure_0u_<a's record>`, so neither
 // lambda's own record changes shape.  A name the two type differently wants a slot per lambda
 // (`capture_alias`) — not carried: refused by name.
 pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
@@ -1492,8 +1492,8 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
     return;
   }
   union = ra;
-  if !starts_with(ir::def_label(el::def(e, ra)), "__closure_u_") {
-    unm = "__closure_u_{el::def(e, ra).name}";
+  if !starts_with(ir::def_label(el::def(e, ra)), "__closure_0u_") {
+    unm = "__closure_0u_{el::def(e, ra).name}";
     union = el::add_made_def(e, unm, ir::Position { ..el::def(e, ra).position }, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
     merge_closure_attrs(e, union, ra, a);
@@ -1510,7 +1510,7 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
 // frame share the name's slot.  A name held as another type in the same frame gets
 // `<name>__<lambda>`.
 // `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
-// fn-ref; `<name>__own`, `<name>__exit`) is found beside it, by the capture's slot name and the
+// fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot name and the
 // same ending, so it is named after that slot and never on its own.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
   frame = el::lambda_frame(e, lambda);
@@ -1520,7 +1520,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
   for fa in el::def(e, from).attributes {
     beside = "";
     for m in moved {
-      for end in ["__clos", "__own", "__exit"] {
+      for end in ["__clos", "__own", "#exit"] {
         if fa.name == "{m}{end}" {
           beside = "{moved_to[m#index]!}{end}";
         }

@@ -7,3 +7,4 @@ port	selfhost/src/scope_capture_builds.loft
 port	selfhost/src/scope_phase.loft
 registered	loft#1200	the nullable displacement flag (`__lbo_`) is never minted in the port: its `τ?` has a return buffer, so `nullable_locals_that_displace` answers none	selfhost/src/scope_witness.loft
 registered	@PLN160	the nullable displacement flag (`__lbo_`) is never minted in the port: its `τ?` has a return buffer, so `nullable_locals_that_displace` answers none	selfhost/src/scope_witness.loft
+registered	@FR-L-CapKeep	The debug build's leak check of the exit sweep passes over a record that moved to its fn-ref; the port has no such check and keeps the rule where the closure is built.	selfhost/src/scope_kept_closure.loft

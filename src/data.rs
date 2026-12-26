@@ -359,6 +359,9 @@ pub const MAIN_SOURCE: u16 = 1;
 /// D5): `[Int(open instance), Int(field), receiver]`, lowered per instance.  Named here so a
 /// lower layer can recognise one without naming the parser.
 pub const TV_FIELD: &str = "tvfield";
+/// The block of a call to an overload set that each generic's instance decides
+/// (`Parser::TV_SELECT`).
+pub(crate) const TV_SELECT: &str = "tvselect";
 
 /// One source's name-visibility summary, for `--show-resolution`.
 pub struct SourceView {
@@ -4839,6 +4842,17 @@ impl Attribute {
     }
 }
 
+/// The prefix of a fn field's UNION closure record, before the name of the first record it
+/// unites.  A lambda's own record is `__closure_<function>_<n>`, so what follows `__closure_`
+/// here starts with a digit and then a letter: no function name does, and `__closure_u_` was
+/// also the start of every closure record of a function called `u`.
+pub const UNION_RECORD: &str = "__closure_0u_";
+
+/// What follows a capture's name in the name of its EXIT slot, the hidden slot of a fn field's
+/// closure record by which that record takes the frame's store over (`@FR-L-CapOwn`).  A `#` is
+/// in no name a program writes, so no captured variable is taken for one.
+pub const EXIT_SLOT: &str = "#exit";
+
 impl Debug for Attribute {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format!("{}:{}", self.name, self.typedef))
@@ -5376,6 +5390,13 @@ impl Definition {
     #[must_use]
     pub fn label(&self) -> &str {
         if self.made { &self.name } else { "" }
+    }
+
+    /// Is this the UNION closure record of a fn field (`@FR-L-CapOwn`): the one record that
+    /// every lambda written into that field shares ([`UNION_RECORD`])?
+    #[must_use]
+    pub fn is_union_record(&self) -> bool {
+        self.label().starts_with(UNION_RECORD)
     }
 
     /// `#native "symbol"` extern symbol, or empty.
@@ -6279,6 +6300,16 @@ impl Definition {
         self.name.starts_with("n_") && self.name.contains("@st")
     }
 
+    /// Is this made for the calls that need it — a generic's instance, a lambda
+    /// of one, or a store instance of a function?  No one file owns it: in a per-file build each unit that calls it holds
+    /// its own copy (@PLN249 B10c).
+    #[must_use]
+    pub fn is_made_for_calls(&self) -> bool {
+        self.is_instance()
+            || self.is_store_text_instance()
+            || self.synthetic == Some("lambda_instance")
+    }
+
     /// The name a trace, a profile or a runtime report shows for this definition: a free
     /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
     /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
@@ -6726,6 +6757,9 @@ pub struct Data {
     /// in their own unit (not a generic template, whose body is its `code`): a caller copies
     /// one from here.
     pub bodies_elsewhere: HashMap<u32, (Value, crate::variables::Function)>,
+    /// The functions a body that travels names ([`Data::body_travels`], [`Data::note_copied_callees`]):
+    /// another file's unit holds a copy of that body, so it calls them, private or not.
+    pub copied_callees: HashSet<u32>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7441,6 +7475,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         .collect()
 }
 
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between
@@ -7916,6 +7983,7 @@ impl Data {
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
+            copied_callees: HashSet::new(),
             loads_elsewhere: false,
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
@@ -10970,7 +11038,11 @@ impl Data {
     /// The definitions of `name`'s overload set — the routines its bare `Dynamic` dispatcher
     /// carries — or none when the name is no set.
     pub(crate) fn overload_routines(&self, name: &str) -> Vec<u32> {
-        let main = self.def_nr(name);
+        self.set_members(self.def_nr(name))
+    }
+
+    /// The members of overload set `main`; none when it is no set.
+    fn set_members(&self, main: u32) -> Vec<u32> {
         if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
             return Vec::new();
         }
@@ -14931,15 +15003,16 @@ impl Data {
     }
 
     /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
-    /// is stored as or one of its two variants, a tuple's record?  Whichever file names such a
+    /// is stored as or one of its two variants, a tuple's record, a generic type's instance, the
+    /// captures of a lambda in a generic's instance?  Whichever file names such a
     /// type first makes it, so its cascade is no one file's (@PLN249 B10c): a file built apart
     /// writes its own copy.
     #[must_use]
     pub fn is_cascade_of_spelled_type(&self, d_nr: u32) -> bool {
         let spelled = |t: u32| {
             (t as usize) < self.definitions.len() && {
-                let name = &self.def(t).name;
-                name.starts_with("__nullable<") || name.starts_with("__tuple<")
+                let def = self.def(t);
+                def.name.contains('<') || def.synthetic == Some("closure_instance")
             }
         };
         self.is_synthesized_cascade(d_nr)
@@ -16303,6 +16376,27 @@ impl Data {
         rows
     }
 
+    /// Per function whose call names a definition by an integer operand, that operand: the
+    /// constant `OpConstRef` reads and the worker a `par` loop's runtime entry starts.
+    #[must_use]
+    pub fn def_number_args(&self) -> std::collections::HashMap<u32, usize> {
+        let mut at = std::collections::HashMap::new();
+        for (i, def) in self.definitions.iter().enumerate() {
+            if def.name == "OpConstRef" {
+                at.insert(i as u32, 0);
+            } else if def.name.starts_with("n_parallel_")
+                && def.is_stdlib()
+                && let Some(k) = def
+                    .attributes()
+                    .iter()
+                    .position(|a| a.name == "func" || a.name == "fold")
+            {
+                at.insert(i as u32, k);
+            }
+        }
+        at
+    }
+
     /// @FR-F-Surface — a `pub` item, or a forward-reference stub.  A stub is not an item and
     /// has no `pub` of its own: it travels with the import so the importer's declaration can
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
@@ -16517,6 +16611,8 @@ impl Data {
     /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
     /// `operator`, which any file holding a value of its type reaches through the form, never
     /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
+    /// So can a private one that a body copied into other files' units names
+    /// ([`Data::copied_callees`]).
     /// A per-file build decides what such a definition is from its own file alone
     /// (`Data::per_file`).  The file is the one the definition stands in: the parser records
     /// a source's file only for some imports (`source_files`), so a `#package` file that uses
@@ -16524,7 +16620,67 @@ impl Data {
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || def.operator_form || self.file_shares_package(def.position.file.as_str())
+        def.pub_visible
+            || def.operator_form
+            || self.copied_callees.contains(&d)
+            || self.file_shares_package(def.position.file.as_str())
+    }
+
+    /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body
+    /// that travels is read, copied by this program or not: what a file's unit offers is a
+    /// fact of the file alone.
+    pub fn note_copied_callees(&mut self) {
+        if !self.per_file {
+            return;
+        }
+        let mut named = HashSet::new();
+        // A closure written in such a body is made again with the copy: its body counts too.
+        let mut work: Vec<u32> = (0..self.definitions())
+            .filter(|&d| self.body_travels(d))
+            .collect();
+        let workers = self.def_number_args();
+        while let Some(d) = work.pop() {
+            self.def(d).code.walk(&mut |v| {
+                let mut name = |f: u32, value: bool| {
+                    if f < self.definitions()
+                        && self.def(f).def_type == DefType::Function
+                        && !self.def(f).is_stdlib()
+                        && named.insert(f)
+                        && value
+                    {
+                        work.push(f);
+                    }
+                };
+                let number = |v: &Value| match v {
+                    Value::Int(f) | Value::FnRef(f, ..) => u32::try_from(*f).unwrap_or(u32::MAX),
+                    _ => u32::MAX,
+                };
+                match v {
+                    Value::Call(f, args) => {
+                        name(*f, false);
+                        if let Some(w) = workers.get(f).and_then(|&k| args.get(k)) {
+                            name(number(w), true);
+                        }
+                    }
+                    Value::FnRef(..) => name(number(v), true),
+                    // Which member of the set an instance calls is decided by its types.
+                    Value::Block(bl) if bl.name == TV_SELECT => {
+                        if let [set, home, Value::Text(called), ..] = &bl.operators[..] {
+                            for file in [set, home].map(number) {
+                                if file < self.definitions() {
+                                    let set = self.source_nr(self.def(file).source, called);
+                                    for f in self.set_members(set) {
+                                        name(f, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        self.copied_callees = named;
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?

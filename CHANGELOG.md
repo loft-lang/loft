@@ -85,7 +85,8 @@ that is lost this way is reported.  Bind with `&` to work on the field in place:
 what `o.a` was at the bind.  A later write of `o.a` was still seen through `c` where it went
 by another route: through a link (`l = &o.a; l.n = 9`), the variable of a loop, a second
 parameter that is the same record, a function value, the consumer of a generator, a `sort` or
-`reverse` of the vector an element was taken from.  A destructured member of a vector element
+`reverse` of the vector an element was taken from, or a bind in between
+(`k = o.a; c = k.v[0]; k.v[0].n = 9`).  A destructured member of a vector element
 (`(a, b) = v[0]` on a parameter) is such a bind too.  Bind with `&` to follow the place:
 `c = &o.a`.  Where the member owns a resource, the copy is refused at the write.
 **Comparing a value that may be missing with `<` warns.**  A missing value orders below every
@@ -575,6 +576,29 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A lambda that walks a captured list keeps its place when another name changes it.**  In
+`f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
+skipped every other element, and an insert gave the new element again and again.  A lambda holding
+one record under two captured names read missing values from a `sorted`, `index` or `hash`.  The
+walk now gives each element once, as it does in a function handed the record twice, and a `sort`
+or `reverse` of the walked list through the other name stops the program instead of mixing up
+the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
+different lists are sorted freely.
+
+**A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
+the compiler with an internal error, or lost the write where `q` was bound a second time.
+
+**A link to a captured record works in a lambda.**  `f = fn() { l = &o; l.k = 9; }` lost the write,
+read other bytes or stopped the program; it now writes `o`, as it does outside a lambda.  A
+record that may be null can be linked too, and one given to it through the link is seen by the
+function around the lambda.  Only a captured *parameter* that may be null is refused: use it by
+its own name in the lambda, or copy it into a local first.  A `&` parameter that a lambda writes
+only through a link is no longer refused as never modified.
+
+**A link to a field of one enum variant takes no other variant.**  With `a: A` a field, `l = &h.a;
+l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
+the field the enum's type if it must hold either.
 
 **A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
 what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
@@ -1099,6 +1123,22 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**A closure in a function called `u` runs like any other.**  In a function called `u`, or with a
+name starting with `u_`, a closure over a variable that was given a second value stopped the
+program ("a store was freed twice") or leaked one value.  Any other name was right.
+
+**A value answered by a function that was handed a `&` parameter keeps its value.**  With
+`fn rd(f: &H) { cur = first(f); f.a = []; … }`, where `first` answers an element of `f` or a new
+record, an interpreted program read the element after it was gone: it answered the new value, or
+stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
+
+**A closure over `k = part(x)` changes `k` only, also where a `??` read `k` first.**  With
+`y = k.o ?? k.f` before the closure, the program stopped ("a store was freed twice").
+
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
 
 ## 2026-12
 

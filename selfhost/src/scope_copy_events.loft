@@ -377,6 +377,15 @@ fn places_of(names: Names, open: vector<Open>, at: At, through_plain: boolean) -
   out
 }
 
+// The plain binds `v` was read through, and where in each (`k = x.m[0]; y = k.v[0]`: `y` lies in
+// `k`).  An open view names the root it resolves to, `x`; a write through a plain bind goes to
+// that bind's own copy, which `v` views once there is one.
+fn plain_names_of(names: Names, v: integer) -> vector<Reached> {
+  closed: vector<Open> = [];
+  itself = At { v: v, f: 0, depth: 0, has_idx: false, run: ANY, idx: 0, exact: true };
+  [for r in places_of(names, closed, itself, true) if r.at.v != v && names.plain[r.at.v]! { r }]
+}
+
 fn apart(a: At, w: At, span: integer, size: integer) -> boolean {
   if !(a.exact && w.exact) {
     return false;
@@ -483,6 +492,19 @@ fn field_type(b: ir::Bundle, t: ir::TypeT, off: integer) -> vector<ir::TypeT> {
   }
 }
 
+// Is a value of `t` a tag and the payload it decides on (a struct-enum, a slot that may be
+// null)?  Its tag written, the payload beside it is another one or none.
+fn is_tagged(b: ir::Bundle, t: vector<ir::TypeT>) -> boolean {
+  if len(t) == 0 {
+    return false;
+  }
+  match t[0]! {
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TyReference { n } => n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.def_type != 5,
+    _ => false
+  }
+}
+
 // Can the change be seen in a value of `view`'s type?  Two places that share storage are one
 // inside the other, so their types hold one another; a scalar of a record is seen only by what
 // holds that record.
@@ -555,6 +577,7 @@ fn reached_binds(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, wal
       continue;
     }
     views = places_of(names, walk.open, o.at, true);
+    views += plain_names_of(names, o.view);
     met = false;
     for p in views {
       if scope_fn::has(aliased, p.at.v) {
@@ -669,9 +692,10 @@ fn collect_writes(b: ir::Bundle, f: ir::Function, n: ir::Node, own_copies: vecto
         k = if grows(nm) || mine { -1 } else if scope_par_writes::op_writes_first_arg(nm) { 0 } else if scope_par_writes::op_writes_second_arg(nm) || nm == "OpMoveField" { 1 } else { -1 };
         if k >= 0 && k < len(args) {
           slot = if nm.starts_with("OpSet") && len(args) >= 3 { scope_view_places::int_arg(args, 1) ?? -1 } else { -1 };
-          covers = if nm == "OpCopyRecord" || nm == "OpMoveField" { ANY } else { 1 };
+          tp = place_type(b, f, args[k]!);
+          covers = if nm == "OpCopyRecord" || nm == "OpMoveField" || nm == "OpSetEnum" && slot == 0 && is_tagged(b, tp) { ANY } else { 1 };
           for at in written_at(b, f, args[k]!, if slot >= 0 { slot } else { ANY }) {
-            writes += [Write { at: at, span: covers, tp: place_type(b, f, args[k]!), scalar: slot >= 0 && scalar_set(nm) }];
+            writes += [Write { at: at, span: covers, tp: tp, scalar: slot >= 0 && scalar_set(nm) }];
           }
         }
       }
@@ -715,6 +739,7 @@ fn reached_through(b: ir::Bundle, facts: Facts, f: ir::Function, names: Names, w
       continue;
     }
     views: vector<integer> = [for r in places_of(names, walk.open, whole(o.at.v), true) { r.at.v }];
+    views += [for r in plain_names_of(names, o.view) { r.at.v }];
     met = false;
     for r in written {
       if !met && (r == o.at.v || by_name(f, names, walk, r, views) && shows(b, facts, f, o.view, [scope_fn::base(opt_names::peel_link(scope_fn::tp(f, r)))], false)) {
@@ -829,6 +854,8 @@ pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> v
   if cp < 0 || d < 0 || d >= len(b.data.definitions) {
     return scope_fn::store_sharing_params(b, d, v);
   }
+  // Two captures that may be one record stand in one variable: it is its own alias.
+  own: vector<integer> = if v == cp && captures_may_share(b, f, cp) { [cp] } else { [] };
   at = -1;
   for a in b.data.definitions[d]!.attributes {
     if a.name == "__closure" && a.name_made {
@@ -842,7 +869,34 @@ pub fn sharing_args(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> v
   if v != cp && (v >= at || v >= cp) {
     return [];
   }
-  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }]
+  [for p in scope_fn::store_sharing_params(b, d, if v == cp { at } else { v }) { if p == at { cp } else { p } }] + own
+}
+
+// `@FR-L-CapHeap` — may two captures of the closure record `cp` holds name one store?  A lambda
+// captures whatever names its frame has, and two of them may be one record (two parameters, a
+// value and a link to it), as two arguments may (`store_sharing_params`).
+fn captures_may_share(b: ir::Bundle, f: ir::Function, cp: integer) -> boolean {
+  rec = match scope_fn::base(scope_fn::tp(f, cp)) { TyReference { n } => n, _ => -1 };
+  if rec < 0 || rec >= len(b.data.definitions) {
+    return false;
+  }
+  held: vector<ir::TypeT> = [];
+  for a in b.data.definitions[rec]!.attributes {
+    tp = peel_link_type(a.typedef[0] ?? ir::TyVoid);
+    if scope_fn::holds_dbref(tp) {
+      for h in held {
+        if scope_fn::type_may_hold(b, h, [tp]) || scope_fn::type_may_hold(b, tp, [h]) {
+          return true;
+        }
+      }
+      held += [tp];
+    }
+  }
+  false
+}
+
+fn peel_link_type(tp: ir::TypeT) -> ir::TypeT {
+  match scope_fn::base(tp) { TyRefVar { inner } => inner, _ => tp }
 }
 
 // What the frame writes through as a whole, for the one bind whose copy is decided apart from the

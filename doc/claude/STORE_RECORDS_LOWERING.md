@@ -39,8 +39,11 @@ a tuple member's first bind (`LOFT_C_OWN_TUPLE_MEMBER_BIND=1`), and whether a re
 the store it displaces at all (`re_bind`'s `DisplacedFree`; `LOFT_C_OWN_DISPLACED_FREE=1` frees a
 compiler temporary's null reset again, a second free the writer's same-store guard makes a
 no-op).  A store only the C program makes is one the records never see, so under
-`LOFT_OWN_ORACLE=check-records` both C writers report a rebind they copy where `re_bind` decides
-no copy as `store-diverge` (`@FR-O-NoDiverge`); `own_sweep.py --native` reads it.  Where the two disagreed and the rules side with the C writer, the decision itself
+`LOFT_OWN_ORACLE=check-records` the Rust C writer reports a rebind it copies where `re_bind`
+decides no copy as `store-diverge` (`@FR-O-NoDiverge`); `own_sweep.py --native` reads it.  It
+also reports, as `store-leak` (`@FR-O-Owner`), a rebind copied out of the store its own variable
+holds (`x = k.sub[0]` with `k` an element of `x`) that does not release that store after the copy
+(`LOFT_C_ALIASED_PRIOR_KEEP=1`).  Where the two disagreed and the rules side with the C writer, the decision itself
 moved: a rebind from a call whose answer is the store it minted in its buffer adopts that store
 at every bind, as the first bind and C do (`@FR-O-Move`); `LOFT_NO_REBIND_ADOPTS_MINTED=1` copies
 it into the local's own store again (the interpreter's arm R2b).  And a heap-enum local bound

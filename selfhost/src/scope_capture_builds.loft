@@ -367,7 +367,7 @@ pub fn capture_slot(b: ir::Bundle, f: ir::Function, record: integer, nm: text) -
 fn frame_local_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> text {
   nm = b.data.definitions[record]!.attributes[a]!.name;
   sep = nm.find("__");
-  if nm.starts_with("f") && sep != null && sep! > 1 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_") {
+  if nm.starts_with("f") && sep != null && sep! > 1 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_0u_") {
     digits = nm[1..sep!];
     fr = 0;
     all_digits = true;
@@ -1265,14 +1265,14 @@ fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: inte
       return -1;
     }
   }
-  if capture_slot(b, f, record, "{scope_fn::name(f, c)}__exit") < 0 {
+  if capture_slot(b, f, record, "{scope_fn::name(f, c)}#exit") < 0 {
     return -1;
   }
   1
 }
 
 // loft#2889, `@FR-L-CapOwn`: the release of `v`
-// where a build in `exit_hands` captured the store it holds: the store goes to the `__exit` slot
+// where a build in `exit_hands` captured the store it holds: the store goes to the `#exit` slot
 // of the record the field holds NOW, made where the field holds none (a callee wrote a lambda
 // that captures nothing).  That record's cascade is the store's one release, on every run.
 pub fn exit_handover(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> ir::Node? {
@@ -1306,7 +1306,7 @@ pub fn exit_handover(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: i
       if (if bk < 0 { c } else { bk }) != v {
         continue;
       }
-      a = capture_slot(b, f, record, "{scope_fn::name(f, c)}__exit");
+      a = capture_slot(b, f, record, "{scope_fn::name(f, c)}#exit");
       if a < 0 {
         continue;
       }

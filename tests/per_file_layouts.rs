@@ -231,6 +231,9 @@ fn a_finished_program_is_not_served_to_another_loft_or_kind_of_build() {
         std::env::consts::EXE_SUFFIX
     ));
     fa::copy(loft, &other).expect("another loft");
+    // A loft is told from another by its file's time, which a copy keeps on macOS.
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fa::set_modified(&other, old).expect("a time of its own");
     let served = |loft: &Path, env: &[(&str, &str)]| {
         let mut env = env.to_vec();
         env.push(("LOFT_TIMING", "1"));
@@ -249,5 +252,8 @@ fn a_finished_program_is_not_served_to_another_loft_or_kind_of_build() {
         served(loft, &[]),
     ];
     let _ = fa::remove_file(&other);
-    assert_eq!(read, [false, true, false, true, false, false]);
+    // Where the libraries a program loads are staged beside it, every run stages them, so no
+    // finished program is served at all.
+    let again = !loft::platform::stages_dlls_beside_binary();
+    assert_eq!(read, [false, again, false, again, false, false]);
 }
