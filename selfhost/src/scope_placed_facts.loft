@@ -259,6 +259,7 @@ pub struct ProgramFacts {
   pub c_refuses: vector<text>,
   pub disturbs: vector<text>,
   pub removes: vector<text>,
+  pub walk_effects: vector<text>,
 }
 
 pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
@@ -266,6 +267,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     c_refuses: compute_c_refuses(b, st),
     disturbs: opt_vr_disturb::disturbs_facts(b),
     removes: opt_vr_disturb::removes_facts(b),
+    walk_effects: st.walk_effects,
   }
 }
 
@@ -311,6 +313,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if vw != "" {
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
   }
+  add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
   if buf != null && ir_elem_pairs::fills_its_buffer(b, d, []) {
     out += [FactPair { name: FACT_FILLS_BUFFER, answer: "" }];
   }
