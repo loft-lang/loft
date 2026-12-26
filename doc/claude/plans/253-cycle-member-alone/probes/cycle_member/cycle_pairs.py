@@ -21,7 +21,7 @@ UNITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "units.py")
 def records(seed, out):
     R = random.Random(seed)
     os.makedirs(out+'/lib',exist_ok=True)
-    open(out+'/lib/r.loft','w').write('pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Kids { pub ks: vector<Nd> }, Nil }\npub struct Bx { pub n: integer, pub t: text, pub v: vector<integer> }\n')
+    open(out+'/lib/r.loft','w', encoding="utf-8").write('pub enum Nd { Lf { pub n: integer }, Tx { pub t: text }, Kids { pub ks: vector<Nd> }, Nil }\npub struct Bx { pub n: integer, pub t: text, pub v: vector<integer> }\n')
     fns=[]; N=R.randint(4,7)
     for i in range(N):
         fns.append((f'g{i}',R.choice('pq'),R.choice(['int','nd','bx','vec','text','ndo'])))
@@ -51,17 +51,17 @@ def records(seed, out):
         elif rt in('nd','ndo') and e==2: b.append('  d')
         else: b.append({'int':'  acc','nd':'  r::Lf { n: acc }','bx':'  out = r::Bx { n: acc, t: "z", v: [] };\n  out.v += [acc];\n  out','vec':'  v9: vector<integer> = [];\n  v9 += [acc];\n  v9','text':'  "{acc}"','ndo':'  r::Lf { n: acc }'}[rt])
         files[me]+=f'pub fn {name}(d: r::Nd, n: integer) -> {RT[rt]} {{\n'+'\n'.join(b)+'\n}\n'
-    open(out+'/lib/r.loft','a').write('pub fn weight(d: Nd) -> integer {\n  match d { Lf { n: k } => k, Tx { t } => len(t), Kids { ks } => len(ks), Nil => 0 }\n}\n')
-    for x in 'pq': open(f'{out}/lib/{x}.loft','w').write(files[x])
+    open(out+'/lib/r.loft','a', encoding="utf-8").write('pub fn weight(d: Nd) -> integer {\n  match d { Lf { n: k } => k, Tx { t } => len(t), Kids { ks } => len(ks), Nil => 0 }\n}\n')
+    for x in 'pq': open(f'{out}/lib/{x}.loft','w', encoding="utf-8").write(files[x])
     b='use r;\nuse p;\nuse q;\nfn main() {\n  d = r::Lf { n: 2 };\n'
     for f in fns: b+=f'  a_{f[0]} = {f[1]}::{f[0]}(d, 3);\n  println("{{a_{f[0]}}}");\n'
-    open(out+'/whole.loft','w').write(b+'}\n')
+    open(out+'/whole.loft','w', encoding="utf-8").write(b+'}\n')
 
 
 def values(seed, out):
     R = random.Random(seed * 7919)
     os.makedirs(out+'/lib',exist_ok=True)
-    open(out+'/lib/r.loft','w').write('''pub struct Pt { pub x: integer, pub y: integer }
+    open(out+'/lib/r.loft','w', encoding="utf-8").write('''pub struct Pt { pub x: integer, pub y: integer }
     pub struct Tr { pub name: text, pub kids: vector<Tr>, pub at: Pt }
     pub fn total(v: vector<integer>) -> integer { sum = 0; for e in v { sum += e; } sum }
     pub fn size(t: Tr) -> integer { n = 1; for k in t.kids { n += size(k); } n }
@@ -97,16 +97,16 @@ def values(seed, out):
          'trs':[[f'res = {s}(t, n - 1);','acc += len(res);','res'],['out: vector<r::Tr> = [];','out += [mk(acc)];','for k in t.kids { out += [k]; }','out'],[f'{s}(mk(acc), n - 2)']],
          'fnv':[['f(acc)'],[f'{s}(f, n - 1) + acc'],['acc']]}[k][e]
         files[me]+=f'pub fn {name}{SIG[k]} {{\n'+'\n'.join('  '+x for x in b+E)+'\n}\n'
-    for x in 'pq': open(f'{out}/lib/{x}.loft','w').write(files[x])
+    for x in 'pq': open(f'{out}/lib/{x}.loft','w', encoding="utf-8").write(files[x])
     b='use r;\nuse p;\nuse q;\nfn mk(n: integer) -> r::Tr {\n  r::Tr { name: "w{n}", kids: [], at: r::Pt { x: n, y: 0 } }\n}\nfn main() {\n  acc = 0;\n  n = 3;\n'
     for c,f in enumerate(fns): b+=''.join(f'  {x}\n' for x in call(f,'w','3',c))
-    open(out+'/whole.loft','w').write(b+'  println("{acc}");\n}\n')
+    open(out+'/whole.loft','w', encoding="utf-8").write(b+'  println("{acc}");\n}\n')
 
 
 def mixed(seed, out):
     R = random.Random(seed * 104729)
     os.makedirs(out + '/lib', exist_ok=True)
-    open(out + '/lib/r.loft', 'w').write("""pub struct Row { pub key: text, pub n: integer }
+    open(out + '/lib/r.loft', 'w', encoding="utf-8").write("""pub struct Row { pub key: text, pub n: integer }
 pub struct Bag { pub rows: hash<Row[key]>, pub log: vector<text> }
 pub struct Act { pub run: fn(integer) -> integer, pub at: integer }
 pub struct Held { pub id: integer }
@@ -188,11 +188,11 @@ pub fn weigh(b: Bag) -> integer { s = len(b.log); for r in b.rows { s += r.n; } 
                     [f'res = {s}(s, n - 1);', 'res ?? "z{acc}"']]}[k])
         files[me] += f'pub fn {name}{sig[k]} {{\n' + '\n'.join('  ' + x for x in b) + '\n}\n'
     for x in 'pq':
-        open(f'{out}/lib/{x}.loft', 'w').write(files[x])
+        open(f'{out}/lib/{x}.loft', 'w', encoding="utf-8").write(files[x])
     b = 'use r;\nuse p;\nuse q;\nfn main() {\n  acc = 0;\n  n = 3;\n'
     for c, f in enumerate(fns):
         b += ''.join(f'  {x}\n' for x in call(f, 'w', '3', c))
-    open(out + '/whole.loft', 'w').write(b + '  println("{acc}");\n}\n')
+    open(out + '/whole.loft', 'w', encoding="utf-8").write(b + '  println("{acc}");\n}\n')
 
 
 def loft(binary, work, args, **env):
@@ -208,7 +208,7 @@ def cut(work, tag, unit):
 
 
 def read(path):
-    return open(path).read() if os.path.exists(path) else None
+    return open(path, encoding="utf-8").read() if os.path.exists(path) else None
 
 
 def check(binary, work):
@@ -222,7 +222,7 @@ def check(binary, work):
         why = [l for l in said if l.startswith(("error", "internal", "loft: "))]
         return "refused: " + (why[0] if why else "no C, and no reason given")
     cut(work, "whole", "whole.c")
-    with open(f"{work}/root.loft", "w") as f:
+    with open(f"{work}/root.loft", "w", encoding="utf-8") as f:
         f.write("use per_file_unit_0;\n\nfn main() {\n}\n")
     bad = []
     for m in "pq":
@@ -240,7 +240,7 @@ def check(binary, work):
         cut(work, "alone", "alone.c")
         alone = read(f"{work}/u/alone.{m}.c")
         if alone is not None:
-            with open(f"{work}/k/{m}.c", "w") as f:
+            with open(f"{work}/k/{m}.c", "w", encoding="utf-8") as f:
                 f.write(alone)
         if alone != read(f"{work}/u/whole.{m}.c"):
             bad.append(m + " differs")

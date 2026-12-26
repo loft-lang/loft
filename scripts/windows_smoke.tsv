@@ -343,3 +343,4 @@ tools/audience-demo/run-demo.sh	--help
 tools/indexer/fix_broken_links.py	--help
 tools/indexer/migrate.py	--help
 tools/indexer/rewrite_links.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_member/cycle_pairs.py	--help

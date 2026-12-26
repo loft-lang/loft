@@ -4478,6 +4478,163 @@ fn a_placed_library_reads_the_programs_types_whoever_calls_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Order` (@PLN249) — a library's unit holds no number of the program it was built
+/// for: written fresh by a program that uses `q` alone and by one that uses `b` before it, which
+/// moves every function and type, the unit is the same text.  A number left in it is read by
+/// another program as whatever that program gave the number to, mostly without a word.
+/// One body per way a body reads a function, a constant, a type or its rows.  Two things may
+/// differ: a generator's frame carries its function's number in names only this unit uses
+/// (`unnumbered`), and `type_of` reads rows the unit holds beside the numbers it asks them by,
+/// so it has no body here.
+/// @falsified-at 6c79227c55: `loft_drop_enter`'s type and the parse table differ.
+#[test]
+fn a_librarys_unit_holds_no_number_of_the_program_it_was_built_for() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let unit = |used: &str| -> String {
+        let dir = scratch(&format!("numbers{}", used.len()));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        for (name, text) in [
+            (
+                "lib/b.loft",
+                "pub struct Bs { z: text }\npub struct Bt { z: vector<Bs> }\n\
+                 pub fn b1(n: integer) -> integer { n }\n\
+                 pub fn b2(x: const Bt) -> text { \"{x}\" }\n",
+            ),
+            ("lib/q.loft", EVERY_READ),
+            (
+                "main.loft",
+                &format!("{used}use q;\nfn main() {{ println(\"{{q::f_lam(4)}}\"); }}\n"),
+            ),
+        ] {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        assert_eq!(build(loft, &dir).answer, "12", "with `{used}`");
+        let units = dir.join(".loft/per-file/main/units");
+        let of_q = fa::read_dir(&units)
+            .expect("the stored units")
+            .into_iter()
+            .find(|p| fa::file_name(p).is_some_and(|n| n.starts_with("q-")))
+            .expect("the unit of `q`");
+        let text = fa::read_to_string(units.join(fa::file_name(&of_q).unwrap_or_default()))
+            .expect("read the unit");
+        let _ = fa::remove_dir_all(&dir);
+        unnumbered(&text)
+    };
+    let (alone, moved) = (unit(""), unit("use b;\n"));
+    let differ: Vec<(&str, &str)> = alone
+        .lines()
+        .zip(moved.lines())
+        .filter(|(a, b)| a != b)
+        .take(5)
+        .collect();
+    assert!(differ.is_empty(), "lines that hold a number: {differ:#?}");
+    assert_eq!(alone.lines().count(), moved.lines().count());
+}
+
+/// A unit's text with the number a generator's frame is named by taken out.
+fn unnumbered(text: &str) -> String {
+    const FRAMES: [&str; 4] = ["loft_genfree", "loft_gen", "loft_resume", "LOFT_SAVE"];
+    let mut out = text.to_string();
+    for name in FRAMES {
+        let mut parts = out.split(name);
+        let mut next = parts.next().unwrap_or_default().to_string();
+        for p in parts {
+            next.push_str(name);
+            next.push_str(p.trim_start_matches(|c: char| c.is_ascii_digit()));
+        }
+        out = next;
+    }
+    out
+}
+
+/// A library with a body for each way of reading a number a build gives.
+const EVERY_READ: &str = r#"struct P { v: integer }
+pub struct G<T> { g: T }
+fn a1(n: integer) -> integer { n + 100 }
+fn num(n: integer) -> integer { n * 3 }
+fn a2(n: integer) -> integer { n + 700 }
+fn ap(f: fn(integer) -> integer, n: integer) -> integer { f(n) }
+fn pick(b: boolean) -> fn(integer) -> integer { if b { a1 } else { num } }
+const TAB = [5, 6, 7];
+struct Pk { a: integer, b: text }
+enum Sh { Ci { r: integer }, Sq { w: integer } }
+struct Dr { z: integer }
+operator drop(self: Dr) { println("drop {self.z}"); }
+struct Hk { m: hash<Pk[b]> }
+fn gens(n: integer) -> iterator<integer> { for i in 0..n { yield i; } }
+fn mayb(n: integer) -> Pk? { if n > 2 { Pk { a: 3, b: "z" } } else { null } }
+struct H { f: fn(integer) -> integer }
+fn show(x: integer) -> integer { x + 1 }
+fn show(x: text) -> integer { len(x) }
+fn show<T: Printable>(x: T) -> integer { 40 + len("{x}") }
+pub enum Co { Red, Blue }
+struct Pv { v: vector<integer> }
+struct Sh2 { l: vector<Pk>, s: Sh }
+struct Df { a: integer, b: integer = 7, c: text = "zz" }
+struct Hop { o: Pk? }
+fn w1(p: const Pk) -> integer { p.a }
+fn gp(n: integer) -> iterator<Pk> { for i in 0..n { yield Pk { a: i, b: "" }; } }
+pub fn f_ctab(n: integer) -> integer { TAB[1] + n }
+pub fn f_hook(n: integer) -> integer { { d = Dr { z: n }; d.z = 7; } n }
+pub fn f_vv(n: integer) -> integer { v = [[P { v: n }]]; v[0][0].v }
+pub fn f_vtup(n: integer) -> integer { v = [(P { v: n }, "a")]; v[0].0.v }
+pub fn f_vopt(n: integer) -> integer { v: vector<P?> = [null, P { v: n }]; if v[1] == null { 0 } else { len(v) + 2 } }
+pub fn f_sorted(n: integer) -> integer { s: sorted<Pk[b]> = [Pk { a: n, b: "k" }]; t = 0; for e in s { t += e.a; } t }
+pub fn f_index(n: integer) -> integer { s: index<Pk[b]> = [Pk { a: n, b: "k" }]; t = 0; for e in s { t += e.a; } t }
+pub fn f_vkey(n: integer) -> integer { s: vector<Hk> = [Hk { m: [Pk { a: n, b: "k" }] }]; s[0].m["k"]!.a }
+pub fn f_ven(n: integer) -> integer { v: vector<Sh> = [Sq { w: n }]; len(v) + 3 }
+pub fn f_vsm(n: integer) -> integer { v: vector<u8> = [7]; w: vector<Co> = [Red, Blue]; len(v) + len(w) + 1 }
+pub fn f_capv(n: integer) -> integer { v = [n]; f = fn(k: integer) -> integer { len(v) + k }; f(3) }
+pub fn f_sortv(n: integer) -> integer { v = [9, n]; sort(v); v[0] }
+pub fn f_comp(n: integer) -> integer { v = [for i in 0..n { P { v: i } }]; v[3].v + 1 }
+pub fn f_json(n: integer) -> integer { j = json_parse("{{a:1}}"); if j == null { 0 } else { n } }
+pub fn f_parse(n: integer) -> integer { p = P.parse("{{v:4}}"); p.v }
+pub fn f_coro(n: integer) -> integer { s = 0; for i in gp(n) { s += i.a; } s }
+pub fn f_optr(n: integer) -> integer { w = mayb(n); if w == null { 0 } else { w!.a + 1 } }
+pub fn f_gdrop(n: integer) -> integer { { g = G { g: Dr { z: 7 } }; g.g.z = 7; } n }
+pub fn f_gnest(n: integer) -> integer { g = G { g: G { g: n } }; g.g.g }
+pub fn f_capg(n: integer) -> integer { g = G { g: [n] }; f = fn(k: integer) -> integer { len(g.g) + k }; f(3) }
+pub fn f_vdrop(n: integer) -> integer { { v = [Dr { z: 7 }]; v[0].z = 7; } n }
+pub fn f_tdrop(n: integer) -> integer { { v = (Dr { z: 7 }, 1); v.1 = 2; } n }
+pub fn f_data(n: integer) -> integer { c = Sq { w: n }; match c { Ci { r } => r, Sq { w } => w * 2 } }
+pub fn f_keyed(n: integer) -> integer { h: hash<Pk[b]> = [Pk { a: n, b: "k" }]; h["k"]!.a }
+pub fn f_text(n: integer) -> integer { len("abc{n}") }
+pub fn f_lamcap(n: integer) -> integer { c = n + 1; f = fn(k: integer) -> integer { num(k) + c }; f(n) }
+pub fn f_local(n: integer) -> integer { f = num; f(n) }
+pub fn f_arg(n: integer) -> integer { ap(num, n) }
+pub fn f_field(n: integer) -> integer { h = H { f: num }; h.f(n) }
+pub fn f_vec(n: integer) -> integer { v = [num, a2]; v[0](n) }
+pub fn f_if(n: integer) -> integer { f = if n > 100 { a1 } else { num }; f(n) }
+pub fn f_tuple(n: integer) -> integer { t = (num, 1); t.0(n) }
+pub fn f_map(n: integer) -> integer { s = 0; for k in map([n], num) { s += k; } s }
+pub fn f_ret(n: integer) -> integer { pick(false)(n) }
+pub fn f_rec(n: integer) -> integer { p = Sh2 { l: [Pk { a: n, b: "" }], s: Ci { r: 3 } }; o = p; o.l += [Pk { a: 1, b: "" }]; len(o.l) }
+pub fn f_recs(n: integer) -> integer { p = [P { v: n }, P { v: 9 }]; p[1].v + len(p) }
+pub fn f_enum(n: integer) -> integer { c = Blue; if c == Blue { n } else { 0 } }
+pub fn f_lit(n: integer) -> integer { f = num; v = 938; w = 939; f(n) + v - w }
+pub fn f_lam(n: integer) -> integer { f = fn(k: integer) -> integer { num(k) }; f(n) }
+pub fn f_reduce(n: integer) -> integer { reduce([1, n], 0, fn(a: integer, b: integer) -> integer { a + num(b) }) }
+pub fn f_par(n: integer) -> integer { s = 0; for i in [Pk { a: n, b: "" }] par(r = w1(i), 2) { s += r; } s }
+pub fn f_coal(n: integer) -> integer { f: fn(integer) -> integer = a1; f = num; f(n) }
+pub fn f_match(n: integer) -> integer { f = match n { 1 => a1, _ => num }; f(n) }
+pub fn f_parse2(n: integer) -> integer { p = Pk.parse("{{a:4}}"); p.a }
+pub fn f_parsev(n: integer) -> integer { p = Pv.parse("{{v:[1,2]}}"); len(p.v) }
+pub fn f_fmts(n: integer) -> integer { p = Pk { a: n, b: "z" }; len("{p}") }
+pub fn f_fmtj(n: integer) -> integer { p = Pv { v: [n] }; len("{p:j}") }
+pub fn f_fmte(n: integer) -> integer { c = Blue; len("{c}") }
+pub fn f_hashl(n: integer) -> integer { h: hash<Pk[b]> = [Pk { a: n, b: "z" }]; len("{h}") }
+pub fn f_idx(n: integer) -> integer { h: index<Pk[b]> = [Pk { a: n, b: "z" }]; h["z"] = null; len(h) }
+pub fn f_sortd(n: integer) -> integer { h: sorted<Pk[a]> = [Pk { a: n, b: "z" }]; h[n]!.a }
+pub fn f_cp(n: integer) -> integer { v = [Pk { a: n, b: "z" }]; w = v; w += [Pk { a: 1, b: "y" }]; len(w) }
+pub fn f_sz(n: integer) -> integer { sizeof(Pk) }
+pub fn f_dflt(n: integer) -> integer { d = Df { a: 1 }; len("{d}") }
+pub fn f_pdflt(n: integer) -> integer { d = Df.parse("{{a:1}}"); len("{d}") }
+pub fn f_cast(n: integer) -> integer { p = "{{a:4}}" as Pk; p.a }
+pub fn f_penum(n: integer) -> integer { c = Sh.parse("Ci {{r:3}}"); len("{c}") }
+pub fn f_opt(n: integer) -> integer { p = Hop { o: Pk { a: n, b: "" } }; len("{p}") }
+"#;
+
 /// @PLN249's gate — a vector a file's bodies hold keeps its store wrapper (`main_vector<T>`)
 /// in a program that places the file: the header lists it (`Header::vectors`) and placing the
 /// file makes the wrapper again, so the link unit defines the type number the file's unit
