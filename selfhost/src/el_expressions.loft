@@ -1661,7 +1661,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built here captures
       // (`rename_candidate` declines it): copied into the buffer behind its null test, the
       // result naming the buffer, as Rust's `Bind` delivers it (`materialize_return_into`).
-      if built == null && !(result is TyOptional) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null {
+      if built == null && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null {
         ct = match el_ir::unspan(body_tail(code)) { NdVar { n: tv } => tv, _ => -1 };
         crd = match el_types::base(result) { TyReference { n: rn } => rn, _ => -1 };
         if ct >= 0 && crd >= 0 && !vars.vars[ct].argument && vars.cap_names.contains(el_vars::name_of(vars, ct)) && match el_types::base(el_vars::tp(vars, ct)) { TyReference { n: cn } => cn == crd, _ => false } {
@@ -1671,12 +1671,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           vbl = match code { NdBlock { block } => block[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
           copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [vb, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: ct }, vb, kt]), vb], owned, "materialized_view_return");
           vbl.operators[-1] = el_ir::respan(vbl.operators[-1]!, el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: ct }]), el::cl(e, "OpNullRefSentinel", []), copy));
-          vbl.result = [owned];
+          vbl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
           built = ir::NdBlock { block: [vbl] };
           if_copied = true;
           el_trace::retpromo(e, vars, ct, "Bind");
           rba = attr_nr(el::def(e, e.context), "__retbuf");
-          e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(result), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
+          held = el_types::with_deps(el_types::without_deps(el_types::base(result)), if rba >= 0 { [rba] } else { [el_types::MARKER] });
+          e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: held } } else { held }];
         }
       }
       // (A join no leg above answers, its arms viewing parameters alone.)
