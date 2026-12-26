@@ -58,6 +58,9 @@ def one(test, flags, out, checked):
 
 
 def main():
+    if {"-h", "--help"} & set(sys.argv):
+        print(__doc__)
+        return 0
     names = sys.argv[1:] or sorted(p.stem for p in HERE.glob("*.c"))
     for n in names:
         if not (HERE / f"{n}.c").is_file():
@@ -65,7 +68,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "probe.c"
-        probe.write_text("int main(void) { return 0; }\n")
+        probe.write_text("int main(void) { return 0; }\n", encoding="utf-8")
         built = run([CC, *CHECKED, str(probe), "-o", str(Path(tmp) / "probe")])
         checked = built.returncode == 0 and run([str(Path(tmp) / "probe")]).returncode == 0
         if not checked:

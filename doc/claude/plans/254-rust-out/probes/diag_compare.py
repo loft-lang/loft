@@ -118,7 +118,7 @@ def main():
     else:
         names = programs(out)
     std = f'{out}/std.store'
-    open(f'{out}/empty.loft', 'w').write('fn main() { }\n')
+    open(f'{out}/empty.loft', 'w', encoding='utf-8').write('fn main() { }\n')
     subprocess.run([loft, f'{out}/empty.loft'], check=True,
                    env=dict(os.environ, LOFT_NO_TEXT_BORROW='1', LOFT_EMIT_PARSED=std))
     os.remove(f'{out}/empty.loft')
