@@ -6,6 +6,7 @@
 // a cursor's `#next`, a variable's and a file's attributes) and the token helpers they share.
 // `if` arms are `el_ex_if`, the operators `el_ex_operator`, and `return`, `break` and the
 // buffers a borrowing value is delivered into `el_ex_return`.
+use scope_fn;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -892,6 +893,19 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   ex(el_ir::v_block(ops + [read, ir::NdVar { n: tmp }], rt, "reading file"), rt)
 }
 
+// What `#break` and `#continue` may name here (`Function::enclosing_loop_names`, innermost
+// first); a `par` loop is named by its result.
+fn loop_word_cure(vars: el_vars::Vars, verb: text) -> text {
+  open: vector<text> = [];
+  for l in rev(vars.active_loops) {
+    word = "`{scope_fn::par_row_name(el_vars::name_of(vars, l).split('#')[0] ?? "")}#{verb}`";
+    if !open.contains(word) {
+      open += [word];
+    }
+  }
+  if len(open) == 0 { "a plain `{verb}`" } else { "a plain `{verb}` for the innermost loop, or {open.join(" or ")}" }
+}
+
 // `x#index` of a loop variable: the loop's own counter (the `x#index` local its `for` made).
 // The other attributes (`#first`, `#remove`, `#break`, a file's `#read`…) are refused by name.
 #long "inherited"
@@ -1069,6 +1083,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       inner_whiles = len([for wm in vars.while_marks if wm > k { 1 }]);
       out = len(vars.active_loops) - 1 - k + inner_whiles;
       return ex(if attr == "break" { ir::NdBreak { n: out } } else { ir::NdContinue { n: out } }, ir::TyNever);
+    }
+    // `not_a_loop_variable`, `@FR-I-Break`: the word names no open loop.  Outside every loop
+    // the plain refusal says it.
+    if len(vars.active_loops) > 0 || vars.whiles > 0 {
+      if !e.first_pass {
+        el::diag_error(e, at, "`{var}` is not a loop variable — `{var}#{attr}` names the loop to {attr} by the variable that loop binds, and no enclosing loop binds `{var}`; write {loop_word_cure(vars, attr)}");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
     }
   }
   if attr == "last" && arg == null && tp == null {
