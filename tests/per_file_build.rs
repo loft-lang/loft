@@ -3740,6 +3740,83 @@ fn a_travelling_body_keeps_its_vectors_placed_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-G-Mono` (@PLN249) — a body other files' units copy, a generic's or that of a function
+/// with a `&text` parameter handed a field, names the same functions, constants and types in
+/// every program that places its file: each is a number of the program that wrote the header.
+/// `b` declares functions of the shapes `q` names, so a number left as written lands on one.
+/// Built, `b` used before `q`, `q` edited, and `b` left out again; the library is placed, never
+/// parsed again.  Answers by hand, at `n` = 4: `num` triples (12), so `lib(…)` lines read
+/// value 12, `if` 12, field 12, element 12, par 12 + 3, constant 6 + 4, record constant 3 + 4,
+/// captures 4 + 2, overload 4 + 1, keyed 4, type 7 (`integer`), format 2; `put` appends 12
+/// and 6 + 1.  `drop 7` is the hook of the record `hook` lets go.
+/// @falsified-at 6d412263e4: the build with `b` used fails (`shown`: *Cannot format type
+/// unknown*); a library of `pick` alone built, and answered 104, the function before `num`.
+#[test]
+fn a_travelling_body_names_what_it_named_in_every_program() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("travelling_numbers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let main = "use q;\nstruct Mine { a: text }\nfn main() {\n  \
+         println(\"{q::value(true, 4)} {q::pick(true, 4)} {q::field(true, 4)} {q::element(true, 4)} {q::workers(true, 4)}\");\n  \
+         println(\"{q::table(true, 4)} {q::record(true, 4)} {q::captures(true, 4)} {q::overload(4)} {q::keyed(true, 4)}\");\n  \
+         println(\"{q::typed(4)} {q::shown(4)} {q::hook(true, 4)}\");\n  \
+         m = Mine { a: \"s\" };\n  q::put(m.a, 4);\n  println(m.a);\n}\n";
+    let files = [
+        (
+            "lib/b.loft",
+            "pub struct Other { z: text }\npub fn b0(n: integer) -> integer { n }\n\
+             fn show(x: integer) -> integer { x + 5000 }\nfn show(x: text) -> integer { 6000 + len(x) }\n",
+        ),
+        (
+            "lib/q.loft",
+            "struct Pk { a: integer, b: text }\nstruct Held { f: fn(integer) -> integer }\n\
+             struct Gone { z: integer }\noperator drop(self: Gone) { println(\"drop {self.z}\"); }\n\
+             const TAB = [5, 6, 7];\nconst ONE = Pk { a: 3, b: \"q\" };\n\
+             fn a1(n: integer) -> integer { n + 100 }\nfn num(n: integer) -> integer { n * 3 }\n\
+             fn a2(n: integer) -> integer { n + 700 }\n\
+             fn show(x: integer) -> integer { x + 1 }\nfn show(x: text) -> integer { len(x) }\n\
+             fn show<T: Printable>(x: T) -> integer { 40 + len(\"{x}\") }\n\
+             pub fn value<T>(x: T, n: integer) -> integer { f = num; f(n) }\n\
+             pub fn pick<T>(x: T, n: integer) -> integer { f = if n > 100 { a1 } else { num }; f(n) }\n\
+             pub fn field<T>(x: T, n: integer) -> integer { h = Held { f: num }; h.f(n) }\n\
+             pub fn element<T>(x: T, n: integer) -> integer { v = [num, a2]; v[0](n) }\n\
+             pub fn workers<T>(x: T, n: integer) -> integer { s = 0; for i in [n, 1] par(r = num(i), 2) { s += r; } s }\n\
+             pub fn table<T>(x: T, n: integer) -> integer { TAB[1] + n }\n\
+             pub fn record<T>(x: T, n: integer) -> integer { ONE.a + n }\n\
+             pub fn captures<T>(x: T, n: integer) -> integer { v = [n, n]; f = fn(k: integer) -> integer { len(v) + k }; f(n) }\n\
+             pub fn overload<T: Printable>(x: T) -> integer { show(x) }\n\
+             pub fn keyed<T>(x: T, n: integer) -> integer { h: hash<Pk[b]> = [Pk { a: n, b: \"k\" }]; h[\"k\"]!.a }\n\
+             pub fn typed<T>(x: T) -> integer { len(type_name(x)) }\n\
+             pub fn shown<T: Printable>(x: T) -> integer { len(\"{x}{x}\") }\n\
+             pub fn hook<T>(x: T, n: integer) -> integer { { d = Gone { z: n }; d.z = 7; } n }\n\
+             pub fn put(o: &text, n: integer) { f = num; v = [Pk { a: n, b: \"\" }]; o += \"{f(n)}{TAB[1] + len(v)}\"; }\n",
+        ),
+        ("main.loft", main),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let want = "12 12 12 12 15\n10 7 6 5 4\ndrop 7\n7 2 4\ns127";
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, want, "first built");
+    for (at, file, from, to) in [
+        ("another file used", "main.loft", "use q;", "use b;\nuse q;"),
+        ("the library edited", "lib/q.loft", "n + 700", "n + 701"),
+        ("that file left out", "main.loft", "use b;\n", ""),
+    ] {
+        edit(&dir, file, from, to);
+        let step = build(loft, &dir);
+        assert_eq!(step.answer, want, "{at}");
+        assert!(
+            !step.parsed.iter().any(|f| f.starts_with("q ")),
+            "{at}: files parsed, not placed: {:?}",
+            step.parsed
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249's gate — a vector a file's bodies hold keeps its store wrapper (`main_vector<T>`)
 /// in a program that places the file: the header lists it (`Header::vectors`) and placing the
 /// file makes the wrapper again, so the link unit defines the type number the file's unit
