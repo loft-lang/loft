@@ -994,6 +994,30 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
   projection_container_var(b, value) != null || projection_of_constant(b, value)
 }
 
+// `F4` — does the FIRST bind of `v` take a copy of the element or field `value` reads?  It does
+// into a local that owns: no deps, and no witness but a capture's, whose bind the copy rule
+// materialised (`@FR-B-Copy`, `@FR-O-Proxy`).  Not into a local the frame never frees, where the
+// copy has no owner.
+pub fn first_bind_copies_projection(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  len(own::tp_depend(f, v)) == 0
+    && (owner_witness(f, v) == null || copies_captured_projection(f, v))
+    && !own::is_skip_free(f, v)
+    && is_copyable_projection(b, value)
+}
+
+// `@FR-F-Ret`, `@FR-B-View` — is `v = value` an arm that answers a place of a PARAMETER
+// (`if c { pass_on(mk()) } else { e.items[0] }`)?  The return temp then names the caller's own
+// record, as the tail of `fn f(e: E) -> Ex { e.items[0] }` does, and the caller's bind copies
+// it.  No write can fall between: the temp is read by the return alone.  A place of anything
+// else ends with the frame and is copied.
+pub fn hands_up_the_callers_place(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  if !is_return_temp_owning_its_arms(b, d, f, v) {
+    return false;
+  }
+  root = projection_container_var(b, value);
+  root != null && own::is_argument(f, root!)
+}
+
 // A projection read out of a top-level constant
 // (`PTS[0]`): its root is the `OpConstRef` call, which names no variable.  False for the whole
 // constant (no projection) and for every other root.
@@ -1515,7 +1539,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
     }
   }
   no_deps = len(own::tp_depend(f, v)) == 0;
-  if hd != null && no_deps && (owner_witness(f, v) == null || copies_captured_projection(f, v)) && is_copyable_projection(b, value) {
+  if hd != null && first_bind_copies_projection(b, f, v, value) {
     return false;
   }
   if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
@@ -3861,7 +3885,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   on_exit_only = reads_v && stashed && !reads_var_unless_exiting(value, v);
   kept_copies = buffer_kept && has_no_deps(tp);
   if (owned_r || kept_copies) && hd != null && (!reads_v || on_exit_only) && !new_record
-      && is_copyable_projection(b, value) {
+      && is_copyable_projection(b, value) && !hands_up_the_callers_place(b, d, f, v, value) {
     rb.arm = "R2d";
     rb.rec = hd!;
     return rb;

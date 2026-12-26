@@ -548,6 +548,9 @@ pub(crate) fn capture_build_backings(
             // Only a CAPTURED local can reach a build, and asking every assignment of every
             // function allocated once per branch right-hand side in the stdlib alone.
             let arms = if function.is_captured(*v) {
+                if super::witness::is_value_branch(rhs) {
+                    out.branch_bound.insert(*v);
+                }
                 join_arm_stores(rhs, function, data)
             } else {
                 Vec::new()

@@ -65,7 +65,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }], vc_key: [], vc_ans: [] };
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), vc_key: [], vc_ans: [] };
     ro_walk(b, ro, out, "", true);
     settle_children(ro);
     for v in 0..len(ro.ok) {
@@ -155,8 +155,8 @@ pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer, c
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
   nd = len(b.data.definitions);
-  cd = if len(cw_done) >= nd { cw_done } else { [for _ in 0..nd { false }] };
-  cm = if len(cw_mask) >= nd { cw_mask } else { [for _ in 0..nd { 0 }] };
+  cd = if len(cw_done) >= 2 * nd { cw_done } else { scope_call_writes::memo_done(b) };
+  cm = if len(cw_mask) >= 2 * nd { cw_mask } else { scope_call_writes::memo_mask(b) };
   ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cd, cw_mask: cm, vc_key: [], vc_ans: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);

@@ -376,7 +376,7 @@ impl Parser {
         let (positional, named) = std::mem::replace(&mut self.method_facts, outer);
         if self.abstract_on() {
             self.recall_vector_builtin(&name, positional.first());
-            self.check_call_arguments(val, &positional, &named);
+            self.check_call_arguments(&name, val, &positional, &named);
             self.method_checked = true;
         }
         self.width32_call_result(val, tp)

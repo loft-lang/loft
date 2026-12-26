@@ -2004,8 +2004,13 @@ static void loft_cursor_remove(loft_cx *cx, loft_ref gen) {
  * queues and stacks its walks grew, the text pool's cached blocks, the transient arena's spill
  * blocks.  The struct itself is its owner's. */
 static void loft_cx_alloc_end(loft_cx_alloc *a);
+/* loft_log.h: a worker's counts of what it logged, and a context's end. */
+static void loft_log_counts_start(loft_cx *cx, loft_cx *worker);
+static void loft_log_counts_join(loft_cx *cx, loft_log_counts *w);
+static void loft_log_end(loft_cx *cx);
 
 static void loft_cx_end(loft_cx *cx) {
+    loft_log_end(cx);
     free(cx->child_jobs);
     free(cx->par_bufs);
     for (int i = 0; i < cx->par_wsave_n; i++) loft_cx_alloc_end(&cx->par_wsave[i]);
@@ -2163,6 +2168,8 @@ typedef struct {
     loft_cx_alloc *save;
     /* the slab the worker filled, handed to the starter at the join */
     loft_slab_blk *slab;
+    /* what the worker logged, handed over with it */
+    loft_log_counts log_counts;
 #ifdef LOFT_ALLOC_TRACE
     /* The worker's name in `LOFT_ALLOC_TRACE` (`cx->trace_worker`), given in the caller's
      * thread before any worker starts. */
@@ -2225,6 +2232,8 @@ static void loft_par_job_run(loft_cx *cx, loft_par_job *j) {
     cx->nstores = 0;
     j->slab = cx->slab;
     cx->slab = 0;
+    j->log_counts = cx->log_counts;
+    memset(&cx->log_counts, 0, sizeof cx->log_counts);
     if (j->save) loft_cx_alloc_out(cx, j->save);
     loft_cx_end(cx);
 }
@@ -2280,6 +2289,7 @@ static void loft_par_job_init(loft_cx *cx, loft_par_job *j, loft_par_body body, 
     j->cx.stores = j->table;
     j->cx.nstores = j->n;
     j->cx.no_park = 1;
+    loft_log_counts_start(cx, &j->cx);
     /* The slab block the most a job filled last time: a worker's text results need no block of
      * its own then (`loft_slab_room`). */
     if (cx->par_slab_hw) {
@@ -2322,6 +2332,7 @@ static void loft_par_job_start(loft_cx *cx, loft_par_job *j, loft_thread_id *id)
             loft_cx_alloc_out(&j->cx, j->save);
             loft_cx_end(&j->cx);
         }
+        loft_log_end(&j->cx);
         LOFT_PAR_SLICE(j->body(cx, j->ctx, j->lo, j->hi));
     }
 }
@@ -2445,6 +2456,7 @@ static int loft_pool_here(void) {
 static void loft_par_jobs_done(loft_cx *cx, loft_par_job *jobs, loft_word from, loft_word t, loft_par_adopt adopt, void *ctx) {
     for (loft_word k = from; k < t; k++) {
         loft_par_job *j = &jobs[k];
+        loft_log_counts_join(cx, &j->log_counts);
         if (adopt && j->kept) {
             cx->par_caller = cx->stores;
             cx->par_caller_n = cx->nstores;

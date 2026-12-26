@@ -22,6 +22,10 @@ pub const FACT_DEAD_AT = "dead_at";
 pub const FACT_STORED_PAIRS = "stored_pairs";
 pub const FACT_PAR_WRITE = "par_write";
 pub const FACT_REMOVES = "removes";
+// The parameters a function hands to a call through a function value, itself or through a callee
+// (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
+// what it handed over as written (`@FR-B-Copy`).
+pub const FACT_HANDS_ON = "hands_on";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
 pub const FACT_WRITES_BUFFER = "writes_buffer";
@@ -54,6 +58,7 @@ pub const ALL_FACT_NAMES = [
   "frame_records",
   "writes_buffer",
   "keeps_closure",
+  "hands_on",
   "returns_non_sentinel",
   "host_answers",
   "vector_writes",
@@ -236,8 +241,9 @@ pub fn writes_of_fn(b: ir::Bundle, d: integer) -> vector<integer> {
   written_arg_positions(b.data.definitions[d]!)
 }
 
-// Compute the carried `@fact` pairs of loft function `d` for header emission.
-pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
+// Compute the carried `@fact` pairs of loft function `d` for header emission; `hands_on` its
+// `FACT_HANDS_ON` parameters.
+pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<text>, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -248,6 +254,9 @@ pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<t
   }
   if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "1" }];
+  }
+  if len(hands_on) > 0 {
+    out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
   }
   cr = c_refuses[d] ?? "";
   if cr != "" {

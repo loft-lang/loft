@@ -1012,7 +1012,8 @@ fn build_vector_effect_maps(
     links = el_walk_places::collect_local_links(e, def.variables, code);
     aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code);
     if !is_def_done(e, d_nr) && !is_stdlib_sort_fn(e, d_nr) {
-      scan_max_walk_steps(e, def.variables, code, op_ids, links, aliases, found_any, max_steps);
+      named = el_walk_places::collect_definition_places(e, def.variables, code);
+      scan_max_walk_steps(e, def.variables, code, op_ids, links, named, found_any, max_steps);
     }
     if len(links) > 0 {
       fn_links[d_nr].entries = links;

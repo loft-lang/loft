@@ -63,6 +63,13 @@ any field does: a write through `dev` no longer reaches `self.win.dev`.  Where t
 resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
 that is lost this way is reported.  Bind with `&` to work on the field in place:
 `dev = &self.win.dev`.  graphics 0.16.4 does this.
+**A plain bind keeps its value whatever writes the place it was taken from.**  `c = o.a` holds
+what `o.a` was at the bind.  A later write of `o.a` was still seen through `c` where it went
+by another route: through a link (`l = &o.a; l.n = 9`), the variable of a loop, a second
+parameter that is the same record, a function value, the consumer of a generator, a `sort` or
+`reverse` of the vector an element was taken from.  A destructured member of a vector element
+(`(a, b) = v[0]` on a parameter) is such a bind too.  Bind with `&` to follow the place:
+`c = &o.a`.  Where the member owns a resource, the copy is refused at the write.
 **Comparing a value that may be missing with `<` warns.**  A missing value orders below every
 value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
 missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
@@ -558,6 +565,14 @@ record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
 **`v = next(v) ?? v` in a loop keeps `v`.**  It answered an empty vector from the second pass on, with
 any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be null.
 
+**Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
+table in a compiled program, and records could be lost or mixed.  Each thread now counts
+and writes on its own, and its counts are added to its starter's when it ends.
+The limit of `per_site` holds per thread while threads run side by side, so a loop with four
+workers may write four times as many records of one line, on both backends.  Logging from
+workers is also several times faster.  `loft` now reads a changed `log.conf` within about five
+seconds under the interpreter too, as the documentation says.
+
 **A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
 `--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
 end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
@@ -572,6 +587,11 @@ printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#304
 value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
 for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
 rest of that store loads as it was, and what you save from now on is right.
+
+**`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
+hand each element to your function and never look at it.  A `map` over a keyed collection that
+answers such a value keeps its type as well.
+
 **A `match` that keeps a vector runs its elements' drop hooks at the end, not before.**  After
 `hs = match k { 0 => other, _ => hs }`, the hooks of the elements `hs` keeps ran at that line, while
 `hs` was still to be read.  They now run where `hs` ends, as they did with an `if`.

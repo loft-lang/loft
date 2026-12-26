@@ -1418,9 +1418,9 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
   if !all {
     return;
   }
-  for pv in v.proven {
-    if el_ir::mentions(pv.place, nr) > 0 {
-      pv.place = ir::NdNull;
+  for pvi in 0..len(v.proven) {
+    if el_ir::mentions(v.proven[pvi]!.place, nr) > 0 {
+      v.proven[pvi].place = ir::NdNull;
     }
   }
   for b in v.bounded {
@@ -1708,7 +1708,7 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // `Function::append(other)`: this table takes over the one a definition kept from the pass
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
-  if kept.name != "" {
+  if kept.name != "" && !starts_with(kept.name, "n_") {
     v.name = kept.name;
   }
   v.vars = [];

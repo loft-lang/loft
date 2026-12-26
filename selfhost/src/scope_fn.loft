@@ -855,6 +855,49 @@ fn kind_of(t: ir::TypeT) -> integer {
 // shaped like one of `goals` (through vector elements, tuple members, struct fields and enum
 // variants)?  An unresolved or opaque type answers true: every caller asks to rule a sharing out.
 pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
+  type_may_hold_in(b, from, goals, no_kids())
+}
+
+// The children of every definition (`Data::children_of`: an enum's variants), those of `d` at
+// `list[start[d]..start[d + 1]]`, for a caller that asks `type_may_hold` often.
+pub struct Kids { start: vector<integer>, list: vector<integer> }
+
+pub fn no_kids() -> Kids {
+  Kids { start: [], list: [] }
+}
+
+pub fn kids_of(b: ir::Bundle) -> Kids {
+  n = len(b.data.definitions);
+  start: vector<integer> = [for _ in 0..n + 1 { 0 }];
+  for d in b.data.definitions {
+    if d.parent >= 0 && d.parent < n {
+      start[d.parent + 1] = start[d.parent + 1]! + 1;
+    }
+  }
+  for i in 0..n {
+    start[i + 1] = start[i + 1]! + start[i]!;
+  }
+  at: vector<integer> = [for x in start { x }];
+  list: vector<integer> = [for _ in 0..start[n]! { 0 }];
+  for d in b.data.definitions {
+    if d.parent >= 0 && d.parent < n {
+      list[at[d.parent]!] = d#index;
+      at[d.parent] = at[d.parent]! + 1;
+    }
+  }
+  Kids { start: start, list: list }
+}
+
+fn add_field_types(b: ir::Bundle, d: integer, work: vector<ir::TypeT>) {
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 {
+      work += [a.typedef[0]!];
+    }
+  }
+}
+
+// `type_may_hold`, with the children of a definition read from `kids` where that is built.
+pub fn type_may_hold_in(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>, kids: Kids) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
   wi = 0;
@@ -900,15 +943,39 @@ pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -
     if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
       seen += [d];
       // The definition and its children (`children_of`: an enum's variants).
-      for r in b.data.definitions {
-        if r#index == d || r.parent == d {
-          for a in r.attributes {
-            if len(a.typedef) > 0 {
-              work += [a.typedef[0]!];
-            }
+      add_field_types(b, d, work);
+      if d + 1 < len(kids.start) {
+        for k in kids.start[d]!..kids.start[d + 1]! {
+          add_field_types(b, kids.list[k]!, work);
+        }
+      } else {
+        for r in b.data.definitions {
+          if r.parent == d {
+            add_field_types(b, r#index, work);
           }
         }
       }
+    }
+  }
+  false
+}
+
+// A `vector` of no named element, the parameter of `len`: it is asked for its size alone, and what
+// is in it has no type to be run as.
+pub fn is_untyped_vector(t: ir::TypeT) -> boolean {
+  match base(t) { TyVector { inner } => base(inner) is TyUnknown, _ => false }
+}
+
+// May the function `d` keep what it is handed in a function value or a generator — one it was
+// handed as well, or one it answers?
+pub fn hands_to_code(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  if len(def.returned) > 0 && !is_untyped_vector(def.returned[0]!) && type_may_hold_in(b, def.returned[0]!, [], no_kids()) {
+    return true;
+  }
+  for a in def.attributes {
+    if !a.hidden && len(a.typedef) > 0 && !is_untyped_vector(a.typedef[0]!) && type_may_hold_in(b, a.typedef[0]!, [], no_kids()) {
+      return true;
     }
   }
   false
@@ -947,6 +1014,41 @@ pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<
 // `store_sharing_params`' `heap`: a store handle, or a `&` to one.
 fn heap_param(t: ir::TypeT) -> boolean {
   holds_dbref(t) || match base(t) { TyRefVar { inner } => holds_dbref(inner), _ => false }
+}
+
+// Is `v` a `&` link the author wrote, either a marked struct projection or a scalar or text place
+// lowered to a `RefVar` local (@FR-B-Ref-Reshape)?
+pub fn is_place_link(f: ir::Function, v: integer) -> boolean {
+  !is_argument(f, v) && (base(tp(f, v)) is TyRefVar)
+}
+
+// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  Not a `&` link, a loop
+// variable, a match capture (`@FR-P-Cap-View`) or anything else the lowering bound for itself.
+pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
+  if v < 0 || v >= count(f) {
+    return false;
+  }
+  vr = f.variables[v]!;
+  if fn_label(f, v).starts_with("_") || is_compiler_generated(f, v) || (base(tp(f, v)) is TyRefVar) || is_place_link(f, v) || vr.amp_link || was_loop_var(f, v) || is_pattern_capture(f, v) {
+    return false;
+  }
+  // Keyed view / `&` container link (`h2 = &h` keeps deps, whereas plain `h2 = h` copies with no deps).
+  if is_keyed(tp(f, v)) && len(own::tp_depend(f, v)) > 0 {
+    return false;
+  }
+  match unspan(rhs) {
+    NdVar { n: src } => {
+      if own::is_loop_step_view(f, src) {
+        return false;
+      }
+      // `&` vector/keyed link (`lv = &vb` -> `lv: vector<T>["vb"] = vb`, whereas plain `lv = vb` copies).
+      if (base(tp(f, v)) is TyVector || is_keyed(tp(f, v))) && has(own::tp_depend(f, v), src) {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  true
 }
 
 // Does assigning `value` to link `var` repoint the link rather than write through it?

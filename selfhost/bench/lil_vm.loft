@@ -191,6 +191,8 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
   dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], why: "" } };
+  strict_env = env_variable("LOFT_STRICT_STORES");
+  strict_stores = strict_env != null && strict_env != "0";
   for d in test_defs {
     def = b.data.definitions[d]!;
     fn_name = def.name[2..def.name.size()];
@@ -200,6 +202,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       continue;
     }
     crt::test_arm(true);
+    crt::strict_reset();
     s = state::new_state(img, 1 << 16);
     if ebase != 0 {
       s.ebase = ebase;
@@ -215,7 +218,14 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     fault = !ok || s.fault != "";
     fault_msg = s.fault;
     returns_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
-    leaked = if !fault && leak_check && returns_void { crt::live_stores() - live_before } else { 0 };
+    strict_viol = crt::strict_violations();
+    leaked = if !fault && (leak_check || strict_stores) && returns_void { crt::live_stores() - live_before } else { 0 };
+    if strict_stores && !fault && (strict_viol > 0 || leaked > 0) {
+      if leaked > 0 {
+        eprintln("[strict-store] NEVER FREED: {leaked} stores not freed at program exit");
+      }
+      eprintln("[strict-store] FAILED: {strict_viol + leaked} store-lifetime violation(s)");
+    }
     crt::release_stores_since(mark);
     s.free_state();
     want_fail = lil_test_ann::should_fail(ann, fn_name);
@@ -228,6 +238,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       }
       passed = false;
       msg = fault_msg;
+    } else if !fault && strict_viol > 0 {
+      passed = false;
+      msg = "{strict_viol} store-lifetime violation(s)";
     } else if !fault && leaked > 0 {
       passed = false;
       msg = "{leaked} store(s) not freed at exit";
@@ -502,7 +515,13 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
   slim = if ann.store_limit > 0 { ann.store_limit } else { lil_stage_wire::env_store_limit() };
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b!.cwd);
+  strict_env = env_variable("LOFT_STRICT_STORES");
+  strict_stores = strict_env != null && strict_env != "0";
+  crt::test_arm(true);
+  crt::strict_reset();
   s = state::new_state(img, 1 << 16);
+  mark = crt::serial_now();
+  live_before = crt::live_stores();
   fill_run::install_overrides(b!, s);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
@@ -512,12 +531,23 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
     fill_run::run_main(img, s)
   };
   fault = s.fault;
+  strict_viol = crt::strict_violations();
+  leaked = if ok && fault == "" && strict_stores { crt::live_stores() - live_before } else { 0 };
+  crt::release_stores_since(mark);
   s.free_state();
+  crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
-  if !ok {
+  if !ok || fault != "" {
     eprintln("stopped: {fault}");
     return if fault.starts_with("not carried") { 3 } else { 1 };
+  }
+  if strict_stores && (strict_viol > 0 || leaked > 0) {
+    if leaked > 0 {
+      eprintln("[strict-store] NEVER FREED: {leaked} stores not freed at program exit");
+    }
+    eprintln("[strict-store] FAILED: {strict_viol + leaked} store-lifetime violation(s)");
+    return 1;
   }
   0
 }
@@ -538,14 +568,32 @@ fn run_legacy(run_path: text, closed_path: text) {
   }
   bgen_image::install(b!, img!, nats, st);
   crt::fs_anchor(false);
+  strict_env = env_variable("LOFT_STRICT_STORES");
+  strict_stores = strict_env != null && strict_env != "0";
+  crt::test_arm(true);
+  crt::strict_reset();
   s = state::new_state(img!, 1 << 16);
+  mark = crt::serial_now();
+  live_before = crt::live_stores();
   fill_run::install_overrides(b!, s);
   ok = fill_run::run_main(img!, s);
-  if !ok {
-    eprintln("stopped: {s.fault}");
-    exit(if s.fault.starts_with("not carried") { 3 } else { 1 });
+  fault = s.fault;
+  strict_viol = crt::strict_violations();
+  leaked = if ok && fault == "" && strict_stores { crt::live_stores() - live_before } else { 0 };
+  crt::release_stores_since(mark);
+  s.free_state();
+  crt::test_arm(false);
+  if !ok || fault != "" {
+    eprintln("stopped: {fault}");
+    exit(if fault.starts_with("not carried") { 3 } else { 1 });
   }
-  crt::stack_free(s.stk);
+  if strict_stores && (strict_viol > 0 || leaked > 0) {
+    if leaked > 0 {
+      eprintln("[strict-store] NEVER FREED: {leaked} stores not freed at program exit");
+    }
+    eprintln("[strict-store] FAILED: {strict_viol + leaked} store-lifetime violation(s)");
+    exit(1);
+  }
 }
 
 #long "inherited"

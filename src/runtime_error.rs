@@ -633,16 +633,15 @@ impl crate::diagnostic_render::SourceLoader for NamedSourceLoader {
 /// The run's logger, when the run is a PRODUCTION one — recorded by
 /// [`crate::database::Stores::set_logger`] so a fault raised below `Stores`, inside one
 /// `Store`, can tell a production run from a development one and log there.
-static PRODUCTION_LOGGER: std::sync::RwLock<
-    Option<std::sync::Arc<std::sync::Mutex<crate::logger::Logger>>>,
-> = std::sync::RwLock::new(None);
+static PRODUCTION_LOGGER: std::sync::RwLock<Option<std::sync::Arc<crate::logger::Logger>>> =
+    std::sync::RwLock::new(None);
 
 /// How many locked-store writes a production run has discarded.
 static LOCKED_WRITES_DISCARDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Record the run's logger; only a production logger is kept.
-pub fn register_run_logger(logger: &std::sync::Arc<std::sync::Mutex<crate::logger::Logger>>) {
-    let production = logger.lock().is_ok_and(|l| l.config.production);
+pub fn register_run_logger(logger: &std::sync::Arc<crate::logger::Logger>) {
+    let production = logger.is_production();
     if let Ok(mut slot) = PRODUCTION_LOGGER.write() {
         *slot = production.then(|| logger.clone());
     }
@@ -682,14 +681,12 @@ pub fn discard_locked_write_in_production(rec: u32, fld: u32, origin: &str) -> b
         return false;
     };
     let n = LOCKED_WRITES_DISCARDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    if n.is_power_of_two()
-        && let Ok(mut lg) = logger.lock()
-    {
+    if n.is_power_of_two() {
         // The kind's severity and label, with the advice the store's origin calls for: a
         // mapped file told to `release` it would be told a cure that does not exist.
         let kind = RuntimeErrorKind::WriteToLockedStore { rec, fld };
         let msg = format!("[{}] {}", kind.label(), locked_write_advice(origin));
-        lg.log(crate::logger::Severity::Error, "", 0, &msg);
+        logger.log_unlimited(crate::logger::Severity::Error, &msg);
     }
     true
 }
@@ -700,10 +697,7 @@ pub fn logged_in_production(
     file: &str,
     line: u32,
 ) -> bool {
-    let Some(logger) = stores.logger.clone() else {
-        return false;
-    };
-    if !logger.lock().is_ok_and(|l| l.config.production) {
+    if !stores.in_production() {
         return false;
     }
     // Routed through `log_runtime_kind` rather than `log` so the entry carries the same
@@ -714,9 +708,7 @@ pub fn logged_in_production(
         line,
         pos: 1,
     };
-    if let Ok(mut lg) = logger.lock() {
-        lg.log_runtime_kind(kind, Some(&position));
-    }
+    stores.log_fault(kind, Some(&position));
     stores.had_fatal = true;
     true
 }

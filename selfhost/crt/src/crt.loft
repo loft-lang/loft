@@ -2943,3 +2943,31 @@ pub fn claim(path: text, wait_ms: integer) -> integer {
 pub fn unclaim(h: integer, path: text) {
   c_unclaim(h, path, path.size());
 }
+
+fn c_strict_reset();
+#c "loft_crt_strict_reset" "void()"
+
+fn c_strict_violations() -> integer;
+#c "loft_crt_strict_violations" "int64_t()"
+
+fn c_poison_enabled() -> integer;
+#c "loft_crt_poison_enabled" "int64_t()"
+
+fn c_nstores() -> integer;
+#c "loft_crt_nstores" "int64_t()"
+
+pub fn strict_reset() {
+  c_strict_reset();
+}
+
+pub fn strict_violations() -> integer {
+  c_strict_violations()
+}
+
+pub fn poison_enabled() -> boolean {
+  c_poison_enabled() != 0
+}
+
+pub fn nstores() -> integer {
+  c_nstores()
+}

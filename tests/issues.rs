@@ -22,7 +22,7 @@ use loft::logger::{Logger, RuntimeLogConfig};
 use loft::parser::Parser;
 use loft::scopes;
 use loft::state::State;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 // ── T1-1: Non-zero exit code on runtime error (production mode) ───────────────
 // In normal mode a failing assert/panic aborts via Rust panic!().
@@ -54,7 +54,7 @@ fn attach_production_logger(state: &mut State) {
         ..Default::default()
     };
     let lg = Logger::new(config, None);
-    state.database.logger = Some(Arc::new(Mutex::new(lg)));
+    state.database.logger = Some(Arc::new(lg));
 }
 
 #[path = "issues/enhancements.rs"]

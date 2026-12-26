@@ -816,7 +816,12 @@ impl Stores {
         let slot = if let Some(dispenser) = self.worker_slot_dispenser.clone()
             && self.disable_slot_reuse
         {
-            let idx = dispenser.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // It stops at the null number: a count that wrapped would hand out the parent's own.
+            use std::sync::atomic::Ordering::Relaxed;
+            let next = |n: u16| n.checked_add(1);
+            let idx = match dispenser.try_update(Relaxed, Relaxed, next) {
+                Ok(n) | Err(n) => n,
+            };
             self.worker_allocated_indices.push(idx);
             // Worker's clone may not have a slot at `idx` yet —
             // extend `allocations` (with empty Store::new(100)
@@ -850,6 +855,12 @@ impl Stores {
             let live = self.allocations.iter().filter(|s| s.live).count();
             let reuse_off = self.disable_slot_reuse || crate::keys::no_slot_reuse();
             let limit = self.store_limit;
+            assert!(
+                self.worker_slot_dispenser.is_none(),
+                "the workers of a `par` loop ran out of stores: a run has {limit} for them.  Each \
+                 record or vector a worker returns takes one, and so does each it makes on the \
+                 way.  Run the loop without `par`."
+            );
             assert!(
                 !reuse_off,
                 "store table exhausted by the checking mode, not by a leak: this run made \
@@ -3293,6 +3304,7 @@ impl Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: self.logger.clone(),
+            log: self.log.for_worker(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,
