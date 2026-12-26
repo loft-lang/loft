@@ -772,7 +772,7 @@ fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT)
 // (`Parser::name_rebound_record`).  Bound once, the local views the lifted answer; otherwise it
 // has no one lift to view.  So it is lowered as the spelling that names the record, `t = mk(2);
 // x = t.v`: the call is bound to a work-ref ahead of the statement (`e.held_record`) and the
-// member is copied out of it.  Pass 1 counts the binds.
+// member is copied out of it.  Pass 1 counts the binds (`count_bind`).
 pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex) -> Ex {
   site = "{e.context}:{local}";
   known = -1;
@@ -781,14 +781,6 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
       known = b#index;
       break;
     }
-  }
-  if e.first_pass {
-    if known < 0 {
-      known = len(e.bind_sites);
-      e.bind_sites += [site];
-      e.bind_counts += [0];
-    }
-    e.bind_counts[known] = e.bind_counts[known]! + 1;
   }
   bound = if known < 0 { 0 } else { e.bind_counts[known]! };
   if bound < 2 && !vars.captured.contains(local) || !el_types::is_collection(el_types::base(x.tp)) || env_variable("LOFT_NO_REBOUND_MEMBER_COPY") != null {
@@ -835,6 +827,20 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
     },
     _ => x
   }
+}
+
+// One more `=` pass 1 read into `local`, whatever its value: `v: vector<V> = []` binds as a
+// call's member does.
+pub fn count_bind(e: el::El, local: integer) {
+  site = "{e.context}:{local}";
+  for b in e.bind_sites {
+    if b == site {
+      e.bind_counts[b#index] = e.bind_counts[b#index]! + 1;
+      return;
+    }
+  }
+  e.bind_sites += [site];
+  e.bind_counts += [1];
 }
 
 // The statement `r` with the bind `name_rebound_record` held for it in front.

@@ -1855,7 +1855,17 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
+  counts = e.first_pass && op == "=";
+  if counts && fb_known >= 0 {
+    el_ex_member::count_bind(e, fb_known);
+  }
   r = el_ex_member::with_held_record(e, assignment_inner(e, vars, at, fixed, op, target, rhs));
+  if counts && fb_known == -1 {
+    minted = match e.p.nodes[target] { SName { name: mn, made: mmade } => el_vars::var(vars, mn, el_vars::node_kind(mmade)), _ => -1 };
+    if minted >= 0 {
+      el_ex_member::count_bind(e, minted);
+    }
+  }
   if self_pushed {
     e.lambda_self_targets = e.lambda_self_targets[0..len(e.lambda_self_targets) - 1];
   }
@@ -2120,6 +2130,9 @@ fn keyed_group_member(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: integer, rhs: integer) -> Ex {
+  if e.first_pass {
+    el_ex_member::count_bind(e, v);
+  }
   el_ex_member::with_held_record(e, assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v))
 }
 
