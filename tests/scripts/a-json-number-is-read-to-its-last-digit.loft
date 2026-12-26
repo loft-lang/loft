@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A JSON number is read whole, however many digits it is written with: its exponent
+// is part of it, and stands at its end.  Compiled code once read the first 399 bytes of one and
+// answered another number (loft#3081).
+
+struct Reading { v: float }
+
+fn zeros(n: integer) -> text {
+  t = "";
+  for _ in 0..n { t += "0"; }
+  t
+}
+
+fn read(written: text) -> float? {
+  json_parse("[{written}]").item(0).as_number()
+}
+
+#test
+fn test_a_long_whole_part_keeps_its_exponent() {
+  long = "1{zeros(419)}e-400";
+  assert(read(long) == 1e19, "a tree reads {read(long)}");
+  r = Reading.parse("{{\"v\": {long}}}");
+  assert(r.v == 1e19, "a record reads {r.v}");
+}
+
+#test
+fn test_a_long_fraction_keeps_its_last_digit() {
+  long = "0.{zeros(449)}1e451";
+  assert(read(long) == 10.0, "a tree reads {read(long)}");
+}
+
+// At the length that was the limit, and one to each side of it.
+#test
+fn test_every_length_about_the_old_limit() {
+  for n in 396..404 {
+    written = "1{zeros(n)}e-{n}";
+    assert(read(written) == 1.0, "{written.len()} characters read {read(written)}");
+  }
+}

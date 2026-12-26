@@ -542,6 +542,7 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
 }
 
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
+  cgen_clibs::bind_twins(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -675,6 +676,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
 }
 
 pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
+  cgen_clibs::bind_twins(b);
   split = !ir::shipped_units() && (per_file::c_units_asked() || (st.per_file && per_file::active()));
   dups = cgen_names::duplicate_fn_names(b);
   keep: vector<text> = [];
@@ -763,6 +765,7 @@ fn body_line(cx: Cx, t: cgen_names::Twin) -> text {
 // `#index` of every `for e in v` loop its own bound keeps from overflowing.  `bodies`
 // (`LOFT_TRACE_BODIES`): the C definition of each function body the function writer carries.
 pub fn layer(b: ir::Bundle, name: text) -> text? {
+  cgen_clibs::bind_twins(b);
   roots = unit_roots(b);
   if name == "reach" || name == "functions" {
     if len(roots) == 0 {
