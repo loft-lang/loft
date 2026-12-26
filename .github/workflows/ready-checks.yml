@@ -147,6 +147,39 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  oracle:
+    # @windows-exempt: the backends are compared with each other, on any one platform
+    name: the backends agree (differential oracle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # clang and a WASI libc among them: with wasmtime the oracle runs its WebAssembly leg too.
+      - uses: ./.github/actions/test-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasmtime
+      # Read-only, from the PR gate's `test` job: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build
+        run: cargo test --release --no-run --test differential_oracle
+      - name: Every program of tests/oracle answers alike on the interpreter, compiled and as WebAssembly
+        run: cargo test --release --test differential_oracle -- --ignored --nocapture
+
   pins:
     # @windows-exempt: the pins are of the Linux build
     name: front-end allocation pins
@@ -458,7 +491,7 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what these checks cost
-    needs: [clippy, quick, what-to-test, tests, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
+    needs: [clippy, quick, what-to-test, tests, oracle, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
     # Red checks are measured too.  This job reports: nothing depends on it, and it makes nothing red.
     # Stopped checks are not kept: their figures would read as those of a whole run.
     if: ${{ !cancelled() }}
