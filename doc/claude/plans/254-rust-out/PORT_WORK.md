@@ -107,16 +107,16 @@ The reading found more of the same, cured with them:
 - A slice bound to the vector it reads came out empty in the second round of a loop, with nothing
   said, for records, texts and vectors (`v = v[1..]`, `v = w[..len(v)]`); in a function that
   returns that vector it was refused.  It is made apart first, as the Rust does:
-  `tests/scripts/a-slice-that-replaces-what-it-reads-keeps-its-elements.loft`.
+  `loft-suite/rules/collections/Slice-Value/a-slice-that-replaces-what-it-reads-keeps-its-elements.loft`.
 - A vector `if` that answers a variable was refused everywhere but at a direct bind:
-  `tests/scripts/a-vector-if-that-answers-a-variable-is-read-in-every-position.loft`.
+  `loft-suite/rules/binding/B-View/a-vector-if-that-answers-a-variable-is-read-in-every-position.loft`.
 - A `vector<T>?` answered by a comprehension or by a bare call, and a nullable vector proven present
   and written into a field, were refused:
-  `tests/scripts/a-nullable-vector-answer-is-delivered-from-every-tail.loft`.
+  `loft-suite/rules/calls/F-Ret/a-nullable-vector-answer-is-delivered-from-every-tail.loft`.
 - A `match` whose arms discharge a call, a vector member of a discharged call, and an early `return`
   beside two calls that take a buffer were refused; the last kept `loft_ir::own` itself out.  A
   vector function whose whole body is a `panic(…)` still is:
-  `tests/scripts/an-early-return-beside-two-calls-that-take-a-buffer.loft`.
+  `loft-suite/rules/calls/F-Ret/an-early-return-beside-two-calls-that-take-a-buffer.loft`.
 - A library was used without a `use` (`@FR-Disp-Trigger`) nowhere: `el_triggers.loft`,
   `el_auto_use.loft`, `selfhost/tests/triggers_test.loft`.
 - A `use` was looked for in fewer places than the Rust looks in (`LOFT_LIB`, `~/.loft/lib` and the
@@ -189,7 +189,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | **done**: `selfhost/bench/run_selfhost_tests.py` |
 | 5 | Splitting into units left the two heading comments of the link directives behind (`cgen_units.loft`) | **done**, with the tests of `units.rs` and `split.rs` in `selfhost/tests/cgen_units_test.loft` and `cgen_split_test.loft` |
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
-| 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
+| 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `loft-suite/attic/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
 | 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  88 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), the pages a paged query fetches, the relayout of a tree and the network's repeats |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
@@ -209,11 +209,11 @@ Done, each with a test that is red on its fault:
 | Row | What holds now | Test |
 |---|---|---|
 | 1 | A kept binary or shared library is run only when it is a file of this user's that nobody else can write, no link, not setuid (`lil_kept_file`) | `selfhost/tests/kept_file_test.loft` |
-| 3 | A `#c` signature is read in one place, `loft_ir::c_signature`, for the front end's check, the C writer and the interpreter.  What Rust refuses is refused in its words; `long` and `char` are the machine's own.  The interpreter takes back a text and a pointer and passes 32 arguments | `lib/loft_ir/tests/c_signature_test.loft`; `tests/scripts/a-c-signature-that-does-not-fit-its-declaration-is-refused.loft`, `what-a-c-function-answers-is-held-as-its-declaration-says.loft` |
+| 3 | A `#c` signature is read in one place, `loft_ir::c_signature`, for the front end's check, the C writer and the interpreter.  What Rust refuses is refused in its words; `long` and `char` are the machine's own.  The interpreter takes back a text and a pointer and passes 32 arguments | `lib/loft_ir/tests/c_signature_test.loft`; `loft-suite/rules/calls/F-Code/a-c-signature-that-does-not-fit-its-declaration-is-refused.loft`, `what-a-c-function-answers-is-held-as-its-declaration-says.loft` |
 | 7 | A package's C shim is built from all its sources, under a key over them and every header they include (`lil_shim`) | `selfhost/tests/shim_test.loft` |
 | 8 | A standard library whose operators are not the interpreter's own, number for number, is refused before anything runs (`op_names`; the names are generated beside the bodies) | `lib/loft_vm/tests/op_names_test.loft` |
 | 10 | A stored name with more `..` than there are directories names no file | `lib/loft_ir/tests/loft_ir_test.loft` |
-| 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `tests/scripts/a-sidecar-that-is-not-one-refuses-its-image.loft` |
+| 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `loft-suite/rules/structures/S-Gate/a-sidecar-that-is-not-one-refuses-its-image.loft` |
 | 13 | A GET is asked again on 502, 503 and 504, three times in all.  A program started and forgotten is let go of once it ends, its exit code kept: 300 of them left 301 dead entries in the process table, in Rust's interpreter too | `lib/process/tests-unix/many.loft` |
 | 14 | A program that serves can be swapped for its edited source: it is told where the source, the libraries and the tool are (`LOFT_LIVE_*`), the build it asks for says where it left the program (`LOFT_CHECK_ARTIFACT`), and one that cannot take over its world fails (`LOFT_CHECK_WORLD`).  The swap itself was not run on the port | `selfhost/tests/layout_test.loft` |
 | 4 | A diagnostic is shown with its source line, a caret and a count of the errors, in colour on a terminal, or one line each with `--errors=compact`: the Rust's text on 42 programs.  A program that is run is no longer judged as a test file: its `@EXPECT_…` comments expect nothing, and denied warnings stop a `--check` and not a run | `selfhost/tests/diagnostics_text_test.loft` |

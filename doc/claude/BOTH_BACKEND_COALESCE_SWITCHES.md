@@ -253,11 +253,11 @@ Guards `loft-suite/rules/ownership/O-Complete/an-arm-lift-in-a-loop-is-released-
 The text a value block in a loop hands out (`v[0]!`, `f(r) ?? continue`) is homed the same way where the
 body returns (`@FR-H-Free`; `Scopes::pre_home_loop_text_tails`); **`LOFT_NO_LOOP_TEXT_HOME=1`** homes it at
 its block, and a `return` before it leaks the last pass's text on the interpreter.  Guard
-`tests/scripts/3104-a-return-in-a-loop-releases-the-text-a-later-block-read.loft`.
+`loft-suite/rules/heap/H-Free/3104-a-return-in-a-loop-releases-the-text-a-later-block-read.loft`.
 A `match` that hands a view of its subject to a call, a literal or a receiver keeps the subject to the
 end of the scope around it (`@FR-O-Borrow`; `Scopes::home_match_subjects`);
 **`LOFT_NO_MATCH_SUBJECT_HOME=1`** releases it as the match ends, ahead of the read.  Guard
-`tests/scripts/3107-a-match-handed-to-a-call-keeps-its-subject-for-the-reader.loft`.
+`loft-suite/rules/ownership/O-Borrow/3107-a-match-handed-to-a-call-keeps-its-subject-for-the-reader.loft`.
 A bind the scan writes out per arm is scanned again, and which locals own their store only after an
 early exit is asked of that form alone (`@FR-H-FreeTwice`; `scopes::check`);
 **`LOFT_NO_LATE_OWNER_REFRESH=1`** carries the answer of the value form, which copies where the arms
