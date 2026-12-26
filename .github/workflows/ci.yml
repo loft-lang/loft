@@ -704,6 +704,11 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 scripts/pr_checks.py clippy-no-default
 
+      # The C runtime's own tests need the C compiler alone, so any one leg serves (@PLN254 R17).
+      - name: The C runtime's tests
+        if: runner.os == 'Linux'
+        run: python3 scripts/pr_checks.py c-runtime
+
       # `--html` compiles through the C and clang, but the html tests still skip
       # when `rustup target list --installed` lacks wasm32-unknown-unknown
       # (html_wasm, html_asyncify, html_gl_imports): installing it keeps them

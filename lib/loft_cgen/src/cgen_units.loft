@@ -38,8 +38,8 @@ pub fn copy_mark() -> text {
   c_mark("COPY ")
 }
 
-struct IdEntry {
-  name: text,
+pub struct IdEntry {
+  pub name: text,
 }
 
 struct StrMapEntry {
@@ -52,10 +52,10 @@ struct IntMapEntry {
   val: integer,
 }
 
-struct HeadItem {
-  body: text,
-  defines: vector<text>,
-  always: boolean,
+pub struct HeadItem {
+  pub body: text,
+  pub defines: vector<text>,
+  pub always: boolean,
 }
 
 struct CopyChunk {
@@ -230,13 +230,13 @@ fn plain_runtime_fn(line: text) -> text? {
   function_name(rest)
 }
 
-struct RuntimeSplit {
-  hot: text,
-  cold: text,
-  callbacks: hash<IdEntry[name]>,
+pub struct RuntimeSplit {
+  pub hot: text,
+  pub cold: text,
+  pub callbacks: hash<IdEntry[name]>,
 }
 
-fn split_runtime(runtime: text) -> RuntimeSplit {
+pub fn split_runtime(runtime: text) -> RuntimeSplit {
   lines = split_lines_inclusive(runtime);
   cold_names: hash<IdEntry[name]> = [];
   defined: hash<IdEntry[name]> = [];
@@ -364,7 +364,7 @@ fn cut_before_any(s: text, a: text, b: text, c: text) -> text {
   s[0..end]
 }
 
-fn is_constant_decl(decl: text) -> boolean {
+pub fn is_constant_decl(decl: text) -> boolean {
   head = cut_before_any(decl, "=", ";", ";");
   if head.find("[") != null {
     return head.trim_start().starts_with("const ");
@@ -424,7 +424,7 @@ fn whitespace_words(s: text, max_words: integer) -> vector<text> {
   out
 }
 
-fn declared_names(src: text) -> vector<text> {
+pub fn declared_names(src: text) -> vector<text> {
   nl = src.find("\n") ?? src.size();
   first = src[0..nl];
   if first.starts_with("#define ") {
@@ -493,7 +493,7 @@ fn declared_names(src: text) -> vector<text> {
   names
 }
 
-fn head_items(src: text) -> vector<HeadItem> {
+pub fn head_items(src: text) -> vector<HeadItem> {
   lines = split_lines_inclusive(src);
   items: vector<HeadItem> = [];
   pending = "";
@@ -615,7 +615,7 @@ fn has_state_line(s: text) -> boolean {
   false
 }
 
-fn unit_head(items: vector<HeadItem>, names: hash<IdEntry[name]>, own: boolean) -> text {
+pub fn unit_head(items: vector<HeadItem>, names: hash<IdEntry[name]>, own: boolean) -> text {
   want: hash<IdEntry[name]> = [];
   for e in names {
     add_id(want, e.name);
@@ -856,6 +856,16 @@ fn unshared_statics(hot: text, kept: text) -> vector<text> {
   out
 }
 
+// A line the driver reads the program's link inputs from, or the comment that heads a library's lines:
+// left in the head, that comment rode with whichever item follows it, into another unit or none.
+fn is_directive(line: text) -> boolean {
+  heads = ["/* link: ", "/* shim-archive: ", "/* shim-source: ", "/* bound: ", "/* `[c] shim` of package ", "/* `#c` library "];
+  for h in heads {
+    if line.starts_with(h) { return true; }
+  }
+  false
+}
+
 // Cut a split-shared C unit into shared, per-file, and runtime units (@PLN229 B1, @PLN249 B10a).
 #long "inherited"
 pub fn into_units_exporting(unit: text, runtime_end: text, called_elsewhere: vector<text>) -> text {
@@ -1020,7 +1030,7 @@ pub fn into_units_exporting(unit: text, runtime_end: text, called_elsewhere: vec
   directives = "";
   kept = "";
   for line in split_lines_inclusive(rest_head) {
-    if line.starts_with("/* link: ") || line.starts_with("/* shim-archive: ") || line.starts_with("/* shim-source: ") || line.starts_with("/* bound: ") {
+    if is_directive(line) {
       directives += line;
     } else {
       kept += line;

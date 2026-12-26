@@ -55,3 +55,9 @@ fn test_a_program_in_the_foreground() {
   assert(crt::foreground(["/no/such/program"]) == -1, "not there");
   assert(crt::foreground([]) == -1, "nothing");
 }
+
+// Asked of the environment, which Windows itself marks.
+#test
+fn test_windows_is_told_from_the_others() {
+  assert(crt::windows() == ((env_variable("OS") ?? "") == "Windows_NT"), "windows: {crt::windows()}");
+}

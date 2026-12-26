@@ -317,23 +317,23 @@ impl Stores {
 
     #[must_use]
     pub fn fs_is_dir_at(&self, raw: &str) -> bool {
-        self.resolve_path(raw).is_some_and(|p| fs_is_dir(&p))
+        self.resolve_path_read(raw).is_some_and(|p| fs_is_dir(&p))
     }
 
     #[must_use]
     pub fn fs_is_file_at(&self, raw: &str) -> bool {
-        self.resolve_path(raw).is_some_and(|p| fs_is_file(&p))
+        self.resolve_path_read(raw).is_some_and(|p| fs_is_file(&p))
     }
 
     /// `mtime(path)`: 0 for a refused path, as for a missing one.
     #[must_use]
     pub fn fs_mtime_at(&self, raw: &str) -> i64 {
-        self.resolve_path(raw)
+        self.resolve_path_read(raw)
             .map_or(0, |p| Stores::os_mtime_native(&p))
     }
 
     #[must_use]
     pub fn fs_is_symlink_at(&self, raw: &str) -> bool {
-        self.resolve_path(raw).is_some_and(|p| fs_is_symlink(&p))
+        self.resolve_path_read(raw).is_some_and(|p| fs_is_symlink(&p))
     }
 }

@@ -456,19 +456,19 @@ were run are named.
 
 ### The whole ledger
 
-All 1,480 tests inside `src/` have a property and a verdict.
+All 1,467 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 203 | 298 | 167 | — |
-| Not ported: the tool must still do it | — | 216 | 104 | — |
-| The C runtime | 39 | 208 | 130 | — |
-| A loft program can see it | 177 | 50 | 27 | — |
-| The Rust alone | — | — | — | 289 |
-| **1,480** | **419** | **772** | **428** | **289** |
+| The port has a counterpart | 230 | 267 | 155 | — |
+| Not ported: the tool must still do it | — | 213 | 101 | — |
+| The C runtime | 159 | 88 | 57 | — |
+| A loft program can see it | 179 | 48 | 26 | — |
+| The Rust alone | — | — | — | 283 |
+| **1,467** | **568** | **616** | **339** | **283** |
 
-- **Of 1,480 tests 772 have nothing beside them yet.**  222 were covered when the ledger was
-  read; the rest came with the ports of Parts 5, 6 and 8.
+- **Of 1,467 tests 616 have nothing beside them yet.**  222 were covered when the ledger was
+  read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
   count of tests to write, the latter in C (R17).
@@ -477,8 +477,9 @@ All 1,480 tests inside `src/` have a property and a verdict.
   read, and Parts 5 and 8 list the gravest.
 - **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
-- **Nothing here was shown on a defect.**  A covered row is a reading that a test asserts the
-  property, not a test seen to go red.
+- **Few rows were shown on a defect.**  The tests in `src/c/tests/` were, each on a fault planted in
+  the runtime.  Any other covered row whose note says nothing of it is a reading that a test asserts
+  the property, not a test seen to go red.
 
 For the owner:
 
@@ -605,9 +606,10 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 - **R17 — the C runtime is tested in C (owner, 2026-12-25).**  What a loft program cannot see
   of `src/c` — where a block lies, a capacity, a count of fetches — gets a test in C beside
   the runtime, built with the C compiler alone; the runtime is headers, so a test that includes
-  one reaches its `static` functions.  Tried: twelve lines that claim three records, free the
-  middle one and claim again build with `cc -I src/c` and find the block reused.  Behaviour at
-  the runtime's edge stays a `.loft` test.
+  one reaches its `static` functions.  They are in `src/c/tests/`: `python3 src/c/tests/run.py`
+  builds and runs them in seconds, with the address and undefined-behaviour checkers where the
+  compiler has them, and CI runs it as `pr_checks.py c-runtime`.  Behaviour at the runtime's edge
+  stays a `.loft` test.
 - **R18 — a path is spelled with `/`, and `\` is an error (owner, 2026-12-25).**  On every host,
   on the command line and in a program.  The Windows port turns `/` into the host's separator
   where it calls the host; the Unix path is the one kept fast.  It replaces `@FR-Path-Sep`,
@@ -618,8 +620,9 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   opposite.
 - **R19 — a second spelling is looked for only where a name is created (owner, 2026-12-25).**
   On a host whose file system keeps case apart, a read of `B.txt` beside `b.txt` fails without
-  the check, so only the log line goes; run on both compilers.  `@FR-Path-Case` asks the
-  refusal for reading too, and is to say this.  In the C runtime a path that exists goes from
+  the check, so only the log line goes; run on both compilers.  `@FR-Path-Case` says so, and both
+  compilers do it.  `delete`, `rmdir` and `move` still look before they answer `Other`, which the
+  suite's cell pins; an existing name costs them one question to the file system.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
 - **R20 — an unported feature exists before the cut unless it is dropped by name (owner,

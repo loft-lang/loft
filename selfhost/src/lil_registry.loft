@@ -6,6 +6,7 @@
 // `package`, `publish`, `build-native`, `verify-self` and `self-update` here; those that ask
 // the registry are in `lil_registry_cmd`.
 
+use crt;
 use process;
 use lil_test_run;
 use lil_c_driver;
@@ -23,7 +24,7 @@ use loft_version;
 
 
 pub fn host_triple() -> text {
-  if path_sep() == '\\' {
+  if crt::windows() {
     return "x86_64-pc-windows-msvc";
   }
   u_cmd: process::Command = "uname -s -m";

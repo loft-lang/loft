@@ -5,6 +5,7 @@
 // @C101, @I77 — `loft new <name> [--native] [--chunk]`: a package that builds, passes its own test and
 // can be released as it stands.
 
+use crt;
 use process;
 use lil_manifest;
 
@@ -216,7 +217,7 @@ pub fn make(dir: text, w: const Wanted, floor: text) -> text {
       return "cannot write {at}";
     }
   }
-  if path_sep() != '\\' {
+  if !crt::windows() {
     mode: process::Command = "chmod 755 {process::path("{root}/release.sh")}";
     if !mode.run().ok {
       return "cannot make {root}/release.sh executable";

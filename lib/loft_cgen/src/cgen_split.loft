@@ -821,9 +821,12 @@ struct Unit {
 #long "inherited"
 pub fn split_body(storage: text, ret: text, name: text, params: text, body: text, whole: boolean = false) -> text {
   bud = budget_for(whole);
-  if bud == 0 {
-    return "";
-  }
+  if bud == 0 { "" } else { split_at(bud, storage, ret, name, params, body) }
+}
+
+// `split_body` at the budget `bud`: the function in parts, or "" where it stays whole.
+#long "inherited"
+pub fn split_at(bud: integer, storage: text, ret: text, name: text, params: text, body: text) -> text {
   src = if body.ends_with("\n") { body[0..body.size() - 1] } else { body };
   lines: vector<text> = [for l in src.split('\n') { l }];
   sok = false;

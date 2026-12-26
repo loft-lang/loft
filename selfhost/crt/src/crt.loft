@@ -3009,6 +3009,15 @@ pub fn chmod_exec(path: text) -> boolean {
 fn c_own_file(path: text, plen: integer) -> integer;
 #c "loft_crt_own_file" "int64_t(const char*, int64_t)"
 
+fn c_windows() -> integer;
+#c "loft_crt_windows" "int64_t()"
+
+// Does this run on Windows?  No loft function says: a program answers alike on every platform
+// (`path_sep()` is '/' there too), and the tool asks for the names of the files it makes.
+pub fn windows() -> boolean {
+  c_windows() != 0
+}
+
 fn c_close_file(path: text, plen: integer) -> integer;
 #c "loft_crt_close_file" "int64_t(const char*, int64_t)"
 

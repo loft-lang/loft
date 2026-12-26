@@ -1,0 +1,163 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I73 — a C function over the split's budget written in parts that share one frame
+// (`cgen_split`, `@FR-R-CSplit`): what a part holds, what the frame holds, and what stays whole.
+
+// @ARGS: --lib lib/loft_cgen/src --lib lib/loft_ir/src
+
+use cgen_split;
+
+// Three statements of three runtime calls each, between `pre` and `post`.
+fn body(pre: text, post: text) -> text {
+  b = "    int64_t v0_a = 0;\n    loft_text v1_t = {{ 0, 0, 0 }};\n{pre}";
+  for k in 0..3 { b += "    v0_a = loft_add(loft_add(v0_a, {k}), loft_one());\n"; }
+  b + post
+}
+
+// A statement of three runtime calls, so a part of its own, reading `what`.
+fn reads(what: text) -> text {
+  "    v0_a = loft_a(loft_b(loft_c({what})));\n"
+}
+
+fn parted(b: text) -> text {
+  cgen_split::split_at(3, "static", "void", "n_f__fr", "int64_t v9_p", b)
+}
+
+fn has(where: text, what: text) {
+  assert(where.contains(what), "`{what}` is missing from:\n{where}");
+}
+
+fn has_not(where: text, what: text) {
+  assert(!where.contains(what), "`{what}` is in:\n{where}");
+}
+
+// The stretch from the first `from` to the next `to` after it.
+fn span(out: text, from: text, to: text) -> text {
+  i = out.find(from);
+  assert(i != null, "no `{from}` in:\n{out}");
+  rest = out[i!..];
+  e = rest.find(to);
+  assert(e != null, "no `{to}` in:\n{rest}");
+  rest[0..e!]
+}
+
+#test
+fn test_under_the_budget_nothing_changes() {
+  assert(cgen_split::split_at(100, "static", "void", "n_f__fr", "void", body("", "")) == "", "kept whole");
+}
+
+#test
+fn test_parts_share_one_frame() {
+  out = parted(body("", ""));
+  has(out, "struct n_f__fr__frame {{\n    int64_t v9_p;\n    int64_t v0_a;\n    char loft_unused;\n");
+  has(out, "n_f__fr__part2(void *loft_frv) {{\n    struct n_f__fr__frame *const loft_fr = (struct n_f__fr__frame *) loft_frv;\n    loft_fr->v0_a = loft_add(loft_add(loft_fr->v0_a, 2), loft_one());");
+}
+
+// A local one part alone uses is declared in that part, never in the frame.
+#test
+fn test_a_local_of_one_part_stays_in_it() {
+  out = parted(body("", ""));
+  has(out, "n_f__fr__part0(void *loft_frv) {{\n    struct n_f__fr__frame *const loft_fr = (struct n_f__fr__frame *) loft_frv;\n    loft_text v1_t;\n");
+  has(out, "\n    v1_t = (loft_text ){{ 0, 0, 0 }};\n");
+}
+
+// The hold list keeps the address of `LOFT_HOLD`'s slots, so they live in the function's own frame,
+// never in a part that has returned.
+#test
+fn test_the_hold_list_stays_in_the_function() {
+  out = parted(body("    LOFT_HOLD(1, &v1_t);\n", ""));
+  f = out.find("static void n_f__fr(");
+  assert(f != null, "the function:\n{out}");
+  has(out[f!..], "    LOFT_HOLD(1, &loft_fr->v1_t);");
+  has_not(out[0..f!], "LOFT_HOLD");
+}
+
+// A part that returns answers 1 and leaves its value in the frame; the function returns it at once.
+// The last `return` went into the last part, so the function ends returning its value.
+#test
+fn test_a_return_moves_with_its_part() {
+  out = cgen_split::split_at(3, "static", "int64_t", "n_f__fr", "int64_t v9_p", body("    if (loft_c(v0_a)) return loft_d(v0_a, v9_p);\n", "    return v0_a;\n"));
+  has(out, "    int64_t loft_split_ret;\n");
+  has(out, "if (loft_c(loft_fr->v0_a)) {{ loft_fr->loft_split_ret = (loft_d(loft_fr->v0_a, loft_fr->v9_p)); return 1; }}");
+  has(out, "if (LOFT_PART_RET(n_f__fr__part0, loft_fr)) return loft_fr->loft_split_ret;");
+  has(out, "    return 0;\n}}");
+  assert(out.ends_with("return loft_fr->loft_split_ret;\n    return loft_fr->loft_split_ret;\n}}\n"), "its end:\n{out}");
+}
+
+// A link that holds the address may be read after the part that took it has returned.
+#test
+fn test_an_address_taken_local_stays_in_the_frame() {
+  out = parted(body("    loft_text v3_t = {{ 0, 0, 0 }};\n    loft_text *v4_l = &v3_t;\n", reads("v4_l->len")));
+  has(out, "struct n_f__fr__frame {{\n    int64_t v9_p;\n    int64_t v0_a;\n    loft_text v3_t;\n");
+}
+
+#test
+fn test_a_goto_and_its_label_share_a_part() {
+  out = parted(body("    if (loft_c(v0_a)) {{\n        goto out_1;\n    }}\n", "    out_1:;\n"));
+  has_not(span(out, "goto out_1", "out_1:;"), "\n}}\n");
+}
+
+#test
+fn test_a_body_it_cannot_read_stays_whole() {
+  assert(parted(body("    if (setjmp(loft_jb)) {{\n        v0_a = loft_one();\n    }}\n", "")) == "", "a setjmp");
+  assert(parted(body("#define LOFT_X 1\n", "")) == "", "a directive it does not follow");
+  assert(parted(body("#ifdef LOFT_X\n    v0_a = loft_one();\n", "")) == "", "an unbalanced conditional");
+  assert(parted(body("#ifdef LOFT_X\n    int64_t t9;\n#else\n    int t9;\n#endif\n", "")) == "", "a region with an alternative");
+  assert(parted(body("#ifdef LOFT_X\n    int64_t t9;\n    t9 = loft_one();\n#endif\n", "")) == "", "a region that declares and acts");
+  assert(parted(body("    if (loft_c(v0_a)) {{\n        goto nowhere;\n    }}\n", "")) == "", "a label that is not there");
+  assert(cgen_split::split_at(3, "static inline", "void", "n_f__fr", "void", body("", "")) == "", "an inline function");
+}
+
+// The statement moves whole: no part ends between the directives.
+#test
+fn test_a_directive_inside_a_statement_moves_with_it() {
+  out = parted(body("    if (loft_c(v0_a)) {{\n#ifdef LOFT_VERIFY\n        LOFT_PROVED(v0_a == v9_p, \"x\");\n#endif\n        v0_a = loft_one();\n    }}\n", ""));
+  inside = span(out, "#ifdef LOFT_VERIFY", "#endif");
+  has(inside, "LOFT_PROVED(loft_fr->v0_a == loft_fr->v9_p");
+  has_not(inside, "\n}}\n");
+  has(out, "_part");
+}
+
+#test
+fn test_a_region_that_acts_moves_as_one_unit() {
+  out = parted(body("#line 7 \"p.loft\"\n#ifdef LOFT_VERIFY\n    LOFT_PROVED(loft_c(v0_a) == v9_p, \"x\");\n    v0_a = loft_one();\n#endif\n", ""));
+  region = span(out, "#line 7", "#endif");
+  has(region, "#ifdef LOFT_VERIFY\n");
+  has(region, "loft_fr->v0_a = loft_one();");
+  has_not(region, "\n}}\n");
+}
+
+// Its locals go to the frame, or to the one part that uses them, under the region's own condition.
+#test
+fn test_a_region_that_declares_keeps_its_condition_on_the_declaration() {
+  out = parted(body("#ifdef LOFT_VERIFY\n    int64_t t9;\n    int64_t t8;\n#endif\n    if (loft_c(v0_a)) {{\n#ifdef LOFT_VERIFY\n        t9 = loft_c(v0_a); t8 = 1;\n#endif\n    }}\n", "#ifdef LOFT_VERIFY\n    v0_a = loft_a(loft_b(t9));\n#endif\n"));
+  frame = span(out, "struct n_f__fr__frame {{", "char loft_unused");
+  has(frame, "#ifdef LOFT_VERIFY\n    int64_t t9;\n#endif\n");
+  has_not(frame, "t8");
+  part = span(out, "#ifdef LOFT_VERIFY\n    int64_t t8;\n#endif\n", "\n}}\n");
+  has(part, "t8 = 1;");
+  has(out, "loft_fr->t9 = loft_c(loft_fr->v0_a); t8 = 1;");
+}
+
+#test
+fn test_a_static_slot_moves_out_under_the_functions_name() {
+  out = parted(body("    static loft_text loft_wp7_1 = {{ 0, 0, 0 }};\n    loft_text v2_w = loft_wpark_take(cx, &loft_wp7_1);\n", reads("v2_w.len")));
+  assert(out.starts_with("static loft_text n_f__fr__loft_wp7_1 = {{ 0, 0, 0 }};\n"), "the slot leads:\n{out}");
+  has(out, "loft_fr->v2_w = loft_wpark_take(cx, &n_f__fr__loft_wp7_1);");
+}
+
+// `LOFT_HH_NONE` expands to a brace list, which C takes in a declaration and not in an assignment.
+#test
+fn test_a_macro_initializer_stays_an_initializer() {
+  out = parted(body("    loft_hh hh6 = LOFT_HH_NONE;\n", reads("hh6.rec")));
+  has(out, "{{ loft_hh loft_split_tmp = LOFT_HH_NONE; loft_fr->hh6 = loft_split_tmp; }}");
+  has_not(out, "loft_fr->hh6 = LOFT_HH_NONE;");
+}
+
+#test
+fn test_several_declarators_on_a_line_each_join_the_frame() {
+  out = parted(body("    int vg = 0; int64_t vg_f = 0, vg_l = 0;\n", reads("vg + vg_f + vg_l")));
+  has(out, "    int vg;\n    int64_t vg_f;\n    int64_t vg_l;\n");
+  has(out, "loft_fr->vg = 0; loft_fr->vg_f = 0; loft_fr->vg_l = 0;");
+}

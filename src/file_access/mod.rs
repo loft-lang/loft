@@ -836,6 +836,12 @@ pub fn path_refused() -> std::io::Error {
     )
 }
 
+/// Does the program's host answer one file to two spellings that differ in case alone?
+#[must_use]
+pub fn folds_case() -> bool {
+    cfg!(any(windows, target_os = "macos")) || Flavor::emulating()
+}
+
 /// `@FR-Path-Case` — a name means exactly its spelling.  `Err` when a name on `full`'s way
 /// matches an entry of its directory only when case is ignored: on a case-folding file
 /// system (Windows, macOS) the OS would answer for that other entry, and on Linux the two
@@ -860,8 +866,7 @@ pub fn case_clash(full: &str) -> Result<(), String> {
             None => return Ok(()),
         }
     }
-    let folding = cfg!(any(windows, target_os = "macos")) || Flavor::emulating();
-    if folding && let Some(on_disk) = canonical(&existing) {
+    if folds_case() && let Some(on_disk) = canonical(&existing) {
         // Compare the trailing names: a pair equal without case but not with it is a clash.
         for (asked, real) in existing
             .parts()

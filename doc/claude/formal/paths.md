@@ -39,14 +39,17 @@ hold is refused everywhere; a path loft hands out is in that same form.
                 `list_dir`) still shows the entry, spelled with U+FFFD for what cannot be
                 spelled, and one log line names the directory that holds it.  No operation
                 reaches such an entry: a spelling that names an entry only through that U+FFFD
-                — the listed one, or the one two such names collapse to — is refused for reading
-                and for writing, as Path-Case refuses a second spelling.  A name that IS spelled
+                — the listed one, or the one two such names collapse to — reads as missing and
+                is refused for creating, as Path-Case refuses a second spelling.  A name that IS spelled
                 with U+FFFD on disk is its own exact spelling and is not refused.
 
-  (Path-Case)   A name means exactly its spelling.  A name that matches an entry of its
-                directory only when case is ignored is refused — for reading (it does not
-                exist) and for writing (it is not created) — so `b.txt` and `B.txt` are never
-                one file on one platform and two on another.
+  (Path-Case)   A name means exactly its spelling.  No operation creates a name that matches an
+                entry of its directory only when case is ignored, so `b.txt` and `B.txt` are
+                never one file on one platform and two on another.  Asked for or read, such a
+                spelling names nothing: it is missing, as any other absent name is.  Where the
+                file system folds case loft looks for it and says so on the log line of
+                Path-Refuse; where it keeps case apart the read simply finds no file.  `delete`,
+                `rmdir` and a `move` from it answer FileResult.Other, touching nothing.
 
   (Path-Inside) loft opens the path it is given: no operation holds a path to a directory,
                 and `..` and an absolute path mean what they say (a check on the path's text
