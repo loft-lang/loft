@@ -302,6 +302,7 @@ pub(super) fn run_scan_phase(
         witness_aliases: HashMap::default(),
         arm_lift_temps: HashSet::default(),
         handed_off: HashMap::default(),
+        par_rows: HashMap::default(),
         per_path_pairs: HashSet::default(),
         handle_views: HashSet::default(),
         owned_handle_members: HashSet::default(),
@@ -986,19 +987,38 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
             whole.insert(*v);
         }
     });
-    if whole.is_empty() {
-        return whole;
+    if !whole.is_empty() {
+        // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+        code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan()
+                && whole.contains(v)
+                && tails(rhs, function, data).is_none()
+            {
+                whole.remove(v);
+            }
+        });
     }
-    // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+    // A `par` loop's result is a whole value of its row under a name of the lowering's, bound
+    // once: a hoist by the same reading.
+    let row = data.def_nr("n_parallel_buf_get_ref");
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && whole.contains(v)
-            && tails(rhs, function, data).is_none()
+            && reads_par_row(rhs, row)
         {
-            whole.remove(v);
+            whole.insert(*v);
         }
     });
     whole
+}
+
+/// Does `rhs` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+/// collection its result record holds?
+fn reads_par_row(rhs: &Value, row: u32) -> bool {
+    match rhs.unspan() {
+        Value::Call(d, _) if *d == row => true,
+        Value::Call(_, args) => args.first().is_some_and(|a| reads_par_row(a, row)),
+        _ => false,
+    }
 }
 
 /// The compiler temps a value block binds from a PROJECTION and hands back as its tail — `{

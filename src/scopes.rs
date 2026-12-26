@@ -725,6 +725,9 @@ struct Scopes<'s> {
     /// Read at the source's scope-end release, set at the hand-off, and cleared when the
     /// SOURCE is reassigned — `@FR-O-Latest`: what it holds from there on is its own again.
     handed_off: HashMap<u16, u16>,
+    /// The local that holds a `par` loop's row count owns the buffer of its results: the
+    /// definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+    par_rows: HashMap<u16, u32>,
     /// The `(destination, source)` pairs [`Self::handed_off`] was minted for — the copies
     /// whose hand-off is per path. Keyed by the PAIR because one source may be handed to
     /// different destinations on different arms, and a bare source would then set the flag at

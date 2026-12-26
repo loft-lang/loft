@@ -565,6 +565,19 @@ record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
 **`v = next(v) ?? v` in a loop keeps `v`.**  It answered an empty vector from the second pass on, with
 any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be null.
 
+**Leaving a `par` loop early keeps the loops around it right.**  A `return`, a `?? return`, or a
+`#break` or `#continue` of a loop around it left the `par` loop's results in place, and an outer
+`par` loop then read them as its own; records and vectors leaked as well.
+
+**A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
+`for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
+loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.
+
+**`continue` in the body of a `par` loop goes to the next row.**  It ran the same row for ever.
+
+**`s = r!` on a `par` result that may be missing copies the record.**  So do `r ?? d` and
+`r ?? return`; the record was freed twice.
+
 **Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
 table in a compiled program, and records could be lost or mixed.  Each thread now counts
 and writes on its own, and its counts are added to its starter's when it ends.

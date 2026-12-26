@@ -253,6 +253,17 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   for r in pass_records {
     ls += [scope_fn::v_set(r, ir::NdNull)];
   }
+  // `@FR-O-Complete`, loft#3054 — a `par` loop's results, after every release that may still read
+  // a row, the innermost loop's first: the buffers stand on a stack, and the body of a loop
+  // around this one reads the topmost.
+  // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
+  every_exit = env_variable("LOFT_NO_PAR_EXIT_DROP") == null;
+  for v in vars {
+    drop = scope_scan::get(s.par_rows, v);
+    if drop >= 0 && (every_exit || scope_scan::get(s.var_scope, v) == to_scope) {
+      ls += [ir::NdCall { def_nr: drop, args: [] }];
+    }
+  }
   ls
 }
 

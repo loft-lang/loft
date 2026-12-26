@@ -324,6 +324,14 @@ impl Scopes<'_> {
         // rather than per variable: the reading walks the body.
         let link_delivered = link_written_closure_records(data, function, self.d_nr);
         let exited: std::collections::HashSet<u16> = vars.iter().copied().collect();
+        // `@FR-O-Complete`, loft#3054 — see the end of the sweep.
+        // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
+        let every_exit = !crate::env_once!(std::env::var_os("LOFT_NO_PAR_EXIT_DROP").is_some());
+        let par_rows: Vec<u32> = vars
+            .iter()
+            .filter(|v| every_exit || self.var_scope.get(v) == Some(&to_scope))
+            .filter_map(|v| self.par_rows.get(v).copied())
+            .collect();
         for v in vars {
             // A closure record the frame decides by store identity (`closure_keep`) is released
             // even where the return value may hold it: the stand-down below lets go of it
@@ -1641,6 +1649,14 @@ impl Scopes<'_> {
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         readers_before_their_witnesses(&mut ls, data);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
+        // A `par` loop's results, after every release that may still read a row, the innermost
+        // loop's first: the buffers stand on a stack, and the body of a loop around this one
+        // reads the topmost.
+        ls.extend(
+            par_rows
+                .into_iter()
+                .map(|drop| Value::Call(drop, Vec::new())),
+        );
         ls
     }
 
