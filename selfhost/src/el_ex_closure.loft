@@ -1698,7 +1698,7 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
 }
 
 // `@FR-L-CapOwn` (loft#2889): every heap capture of
-// a fn field's closure record gets an EXIT slot beside it, `<slot>__exit`, hidden and owning.
+// a fn field's closure record gets an EXIT slot beside it, `<slot>#exit`, hidden and owning.
 // A frame that hands the struct holding the field to a call keeps what the record captured and,
 // at the store's release, writes it into this slot of whatever record the field holds then
 // (`scope_capture_builds::exit_handover`); that record's cascade frees it once.  Added after
@@ -1730,7 +1730,7 @@ pub fn add_field_exit_slots(e: el::El) {
         TyReference { n, dep } => if len(dep) > 0 { n } else { -1 },
         _ => -1
       };
-      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("__exit") || at.name.ends_with("__clos") || held < 0 {
+      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || held < 0 {
         continue;
       }
       if ir::def_label(el::def(e, held)).starts_with("__cell_") || el::def(e, held).name == "__fn_record" {
@@ -1739,7 +1739,7 @@ pub fn add_field_exit_slots(e: el::El) {
       slots += [at];
     }
     for at in slots {
-      exit = "{at.name}__exit";
+      exit = "{at.name}#exit";
       if attr_nr(el::def(e, rec), exit) >= 0 {
         continue;
       }

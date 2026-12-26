@@ -1202,7 +1202,7 @@ impl Parser {
     }
 
     /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
-    /// EXIT slot beside it, `<slot>__exit`, hidden and owning.
+    /// EXIT slot beside it, `<slot>#exit`, hidden and owning.
     ///
     /// A frame that hands the struct holding the field to a call cannot know which record the
     /// field holds when the struct leaves: the callee may write the field again and release the
@@ -1243,7 +1243,7 @@ impl Parser {
                     !at.hidden
                         && !at.name.starts_with("__")
                         && !at.name.ends_with("__own")
-                        && !at.name.ends_with("__exit")
+                        && !at.name.ends_with(crate::data::EXIT_SLOT)
                         && !at.name.ends_with("__clos")
                         && matches!(at.typedef.base(), Type::Reference(held, deps)
                             if !deps.is_empty()
@@ -1253,7 +1253,7 @@ impl Parser {
                 .map(|at| (at.name.clone(), at.typedef.clone()))
                 .collect();
             for (slot, tp) in slots {
-                let exit = format!("{slot}__exit");
+                let exit = format!("{slot}{}", crate::data::EXIT_SLOT);
                 if self.data.attr(rec, &exit) != usize::MAX {
                     continue;
                 }
@@ -1277,7 +1277,7 @@ impl Parser {
     /// [`Self::capture_alias`].
     ///
     /// `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a
-    /// captured fn-ref; `<name>__own`, `<name>__exit`) is found beside it, by the capture's slot
+    /// captured fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot
     /// name and the same ending, so it is named after that slot and never on its own: a name
     /// free in `into` for the half alone would part the two, and the closure read null.
     pub(super) fn merge_closure_attrs(&mut self, into: u32, from: u32, lambda: u32) {
@@ -1290,11 +1290,13 @@ impl Parser {
             .map(|a| (a.name.clone(), a.typedef.clone(), a.value_const))
             .collect();
         for (name, tp, value_const) in attrs {
-            let beside = ["__clos", "__own", "__exit"].iter().find_map(|end| {
-                let capture = name.strip_suffix(end)?;
-                let slot = self.capture_alias.get(&(lambda, capture.to_string()))?;
-                (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
-            });
+            let beside = ["__clos", "__own", crate::data::EXIT_SLOT]
+                .iter()
+                .find_map(|end| {
+                    let capture = name.strip_suffix(end)?;
+                    let slot = self.capture_alias.get(&(lambda, capture.to_string()))?;
+                    (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+                });
             if let Some(slot) = &beside {
                 self.capture_alias
                     .insert((lambda, name.clone()), slot.clone());

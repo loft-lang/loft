@@ -1582,7 +1582,7 @@ pub(super) fn capture_store_adopters(
             }
             // loft#2889 — an EXIT slot is always the record's: only the frame's release writes
             // it (`exit_handover`), and a slot nobody wrote is null.
-            if data.attr_name(record, a).ends_with("__exit") {
+            if data.attr_name(record, a).ends_with(crate::data::EXIT_SLOT) {
                 continue;
             }
             // loft#2131, `@FR-L-CapOwn` — an OWNER slot is the record's when its capture is

@@ -4172,7 +4172,7 @@ pub fn handed_build_identity() -> bool {
 
 /// `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
 /// call keep the stores its fn-field closure captured, and at their release hand each to the
-/// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
+/// `<capture>#exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
 /// lets the record built in the field adopt them: a callee that writes the field again frees a
 /// store the frame still reads.
 #[must_use]

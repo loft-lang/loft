@@ -1577,7 +1577,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
       a = at#index;
       // loft#2889 — an EXIT slot is always the record's: only the frame's release writes it
       // (`scope_capture_builds::exit_handover`), and a slot nobody wrote is null.
-      if !capture_attr_is_cascade_relevant(b, record, a) || at.name.ends_with("__exit") {
+      if !capture_attr_is_cascade_relevant(b, record, a) || at.name.ends_with("#exit") {
         continue;
       }
       if united {

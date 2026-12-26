@@ -1510,7 +1510,7 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
 // frame share the name's slot.  A name held as another type in the same frame gets
 // `<name>__<lambda>`.
 // `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
-// fn-ref; `<name>__own`, `<name>__exit`) is found beside it, by the capture's slot name and the
+// fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot name and the
 // same ending, so it is named after that slot and never on its own.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
   frame = el::lambda_frame(e, lambda);
@@ -1520,7 +1520,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
   for fa in el::def(e, from).attributes {
     beside = "";
     for m in moved {
-      for end in ["__clos", "__own", "__exit"] {
+      for end in ["__clos", "__own", "#exit"] {
         if fa.name == "{m}{end}" {
           beside = "{moved_to[m#index]!}{end}";
         }

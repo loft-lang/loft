@@ -1118,6 +1118,10 @@ stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
 **A closure over `k = part(x)` changes `k` only, also where a `??` read `k` first.**  With
 `y = k.o ?? k.f` before the closure, the program stopped ("a store was freed twice").
 
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
+
 ## 2026-12
 
 ### May need a change in your setup
