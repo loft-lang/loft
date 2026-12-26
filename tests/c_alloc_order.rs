@@ -335,14 +335,16 @@ fn a_par_workers_record_results_reach_the_caller_with_their_stores() {
     }
 }
 
-/// STORE_MODEL D46 — the C gathers a threaded `par` loop's record results as the interpreter
-/// does: each row's store is taken into the caller's table and freed when the loop's buffer is
-/// dropped, and no results store is made.  Four rows, each answer one store: four stores made
-/// inside the region, four freed there.
+/// STORE_MODEL D46, `@FR-C-Adopt` — the C gathers a threaded `par` loop's record results as the
+/// interpreter does: a worker copies each row into one store of its own, which is taken into the
+/// caller's table and freed when the loop's buffer is dropped, and no results store is made.
+/// Four rows on two workers: a store per row, freed once copied, and one per worker, so six made
+/// and six freed inside the region, with only the workers' two kept from row to row.
 ///
 /// @falsified-at: 8ae4c334c^ — the C made a results store beside the four rows' (five made, three
 ///   freed in the region: `(5, 3)`); the rows' stores went with the workers' tables, untraced.
 ///   CHANNEL: the trace's `N` and `F` events between `P` and `Q`.
+///   WITNESS: a store kept per row reads `(4, 4)` with four of them live at the last copy.
 #[test]
 fn a_par_regions_record_results_are_the_workers_stores() {
     if !have_cc() {
@@ -367,7 +369,21 @@ fn main() {
     let region = &ev[p..q];
     let made = region.iter().filter(|e| e.starts_with("N ")).count();
     let freed = region.iter().filter(|e| e.starts_with("F ")).count();
-    assert_eq!((made, freed), (4, 4), "the region: {region:?}");
+    assert_eq!((made, freed), (6, 6), "the region: {region:?}");
+    let last_row = region
+        .iter()
+        .rposition(|e| e.starts_with("C "))
+        .expect("the rows claim records");
+    let kept = region[..last_row]
+        .iter()
+        .filter(|e| e.starts_with("N "))
+        .count()
+        - region[..last_row]
+            .iter()
+            .filter(|e| e.starts_with("F "))
+            .count();
+    // The two workers' stores, and the last row's own until it is released.
+    assert_eq!(kept, 3, "the region: {region:?}");
 }
 
 /// `store_memory()` reports the program's heap stores, the same on both backends: the
