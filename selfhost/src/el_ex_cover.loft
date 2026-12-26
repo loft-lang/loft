@@ -4,7 +4,8 @@
 // Expression elaboration, part: which values the arms of a `match` over a tuple or a plain struct
 // leave out (`@FR-M-Total`).  Each unguarded pattern is a row, each position (an element, a field)
 // a column; a position over an enum or a boolean has a finite domain, so arms that together name
-// all of it leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
+// all of it leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`
+// (`@F29`).
 use el_ex_base::*;
 use ir;
 use syntax::*;

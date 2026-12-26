@@ -3,7 +3,7 @@
 
 //! Field sub-patterns and multi-pattern bindings, a match pattern for one arm, scalar and cursor
 //! matches, and sub-rule (grammar) patterns with their well-formedness checks.
-//! A part of the match subject split out of `control.rs`; the others are listed there.
+//! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
 use super::match_arms::{SepSpec, SliceSubject, SubruleGroup, match_arm_types_unify};
 use super::{
@@ -315,7 +315,7 @@ impl Parser {
 
     /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
     /// seals the pattern's names.  A `match` inside the guard seals arms of its own, so the outer
-    /// arm's names are kept out of its reach.  The pattern is over, so its names are no longer a pattern's.
+    /// arm's names are kept out of its reach.  What the guard binds is no part of the pattern.
     pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         self.pattern_names.clear();
         let held = std::mem::take(&mut self.pattern_binds_pending);

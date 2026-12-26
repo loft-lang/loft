@@ -4,7 +4,7 @@
 // Expression elaboration, part: a pattern below the arm.  `sub_pattern` is the ONE reader of the
 // pattern a field, a tuple element or a slice element holds (`parse_field_sub_pattern`), so a
 // pattern means the same wherever it stands (`@FR-P-Position`).  The arm's own pattern is read by
-// `el_ex_match` and `el_ex_pattern`, which hand every position below it to this file.
+// `el_ex_match` and `el_ex_pattern`, which hand every position below it to this file (`@F29`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
