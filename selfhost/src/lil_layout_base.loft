@@ -4,7 +4,7 @@
 //
 // @I70 — the layout a project was released with, kept in `layout.lock` beside its `loft.toml`: which
 // types it holds, where the value of a computed field comes from (`@FR-L-Upgrade-Source`), and what a
-// store of that release goes through in the program as it is now.
+// store of that release goes through in the program as it is now (@PLN196).
 use ir;
 use lil_layout_change;
 use lil_layout_text;

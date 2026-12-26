@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I77 — what a package consists of: the one answer for the archive `loft package` makes and for the
-// copy `loft install <dir>` leaves in `~/.loft/lib/<name>` (PACKAGES.md).
+// copy `loft install <dir>` leaves in `~/.loft/lib/<name>` (PACKAGES.md, loft#667).
 
 use process;
 use lil_archive;
@@ -105,7 +105,7 @@ pub fn origin(root: text) -> text {
 }
 
 // Where the release will lie, by what the manifest says or else the checkout; "" when neither names a
-// repository — a guess would name one there is not.
+// repository — a guess would name one there is not (loft#1083).
 pub fn release_url(m: const lil_manifest::Manifest, came_from: text) -> text {
   at = if m.repository == "" { came_from } else if m.repository.contains("/") { m.repository } else { "loft-lang/{m.repository}" };
   if at == "" { "" } else { "https://github.com/{at}/releases/download/{m.name}-v{m.version}/{m.name}-{m.version}.tar.gz" }

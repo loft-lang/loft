@@ -30,7 +30,8 @@ fn rows(n: const Names, kind: text, alone: boolean) -> vector<text> {
 fn map_of(rows: vector<text>) -> text { "{{{rows.join(",")}}}" }
 
 // The three maps, stamped with the length and time of the index they come from.  The release an
-// install would take speaks for its package; a name two packages offer is `ambiguous`, never chosen.
+// install would take speaks for its package; a name two packages offer is `ambiguous`, never chosen
+// (loft#2094).
 pub fn derived(index: const JsonValue, rules: const lil_release::Rules, length: integer, time: integer) -> text {
   packages = index.field("packages");
   names = Names { all: [] };

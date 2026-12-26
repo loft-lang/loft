@@ -158,7 +158,8 @@ fn inlined(sig: text, known: const vector<Part>, depth: integer) -> text {
   out
 }
 
-// A signature without the marks of its `pub` fields, and those fields in order.
+// A signature without the marks of its `pub` fields, and those fields in order: one that loses its
+// mark is a break, one that gains it is not (@C140).
 fn without_pub(sig: text) -> Plain {
   out = Plain { sig: "", open: [] };
   i = 0;
@@ -221,12 +222,14 @@ fn signature_parts(sig: text) -> Signature? {
   null
 }
 
+// A receiver written `self` or `both` is one receiver (@C123).
 fn receiver(param: text) -> text {
   if param.starts_with("both:") { "self{param[4..size(param)]}" } else { param }
 }
 
 // Why a function's change is seen by a caller; "" for a list that only gained optional parameters
-// at its end.  At the END, because parameters bind by place: one put before another takes its value.
+// at its end.  At the END, because parameters bind by place: one put before another takes its value
+// (loft#1191).
 fn signature_break(old: text, new: text) -> text {
   o = signature_parts(old);
   n = signature_parts(new);
@@ -274,7 +277,7 @@ fn part_type(all: const vector<Part>, name: text) -> text? {
   null
 }
 
-// Why a type's change is seen: a member gone or of another type, or a field more.
+// Why a type's change is seen: a member gone or of another type, or a field more (loft#1192).
 fn aggregate_break(old: text, new: text) -> text {
   o = members_of(old);
   n = members_of(new);

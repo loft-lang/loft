@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_layout_text.loft
+registered	@FR-S-Sound	The offsets and sizes of a layout checked before an image is read through it; the port compares two layouts and reads no image, which the C runtime does.
+registered	loft#2237	The order a key was filed in, for the reader of an image; the port compares two layouts, and the C runtime that reads the image files such a collection again.

@@ -1,0 +1,6 @@
+uncarried	0
+port	lib/loft_syntax/src/diagnostics_text.loft
+registered	@F106	The feature tag in an example of the output: the door of a fix, which the port prints as it is given.
+registered	LOCKS.md	Why the Rust source cache takes no lock; the port keeps the sources it read in a plain value.
+registered	tests/dumps	The Rust execution traces that use the one-line form, host tooling the port does not replace.
+registered	tests/issues.rs	A Rust test that reads the one-line form, which the port writes in its diagnostics.	lib/loft_syntax/src/diagnostics.loft

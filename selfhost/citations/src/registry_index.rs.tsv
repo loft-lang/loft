@@ -1,0 +1,9 @@
+uncarried	0
+port	selfhost/src/lil_release.loft
+port	selfhost/src/lil_search.loft
+port	selfhost/src/lil_trigger_map.loft
+port	selfhost/src/semver.loft
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/lil_registry_cache.loft
+registered	README.md	The design file of the floors a package declares; the port cites the doc that states them.	selfhost/src/lil_manifest.loft
+registered	loft#3023	the port owes it: `drop_in` is given a range's lower bound as the held release, so it keeps a deprecated release that carries that very number, where the Rust keeps one for the lock alone

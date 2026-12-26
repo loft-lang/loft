@@ -1,0 +1,3 @@
+uncarried	0
+port	selfhost/src/lil_shim.loft
+registered	@PLN242	The runtime headers the Rust binary carries and lays out for a shim; the port compiles against the directory they are in (`runtime_dir`).

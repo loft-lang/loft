@@ -1,0 +1,7 @@
+uncarried	0
+port	selfhost/src/lil_layout_base.loft
+registered	@C98	A record a package hands on with `pub use` counts as its own; the port keeps this where a library's records are listed.	selfhost/src/lil_api_layout.loft
+registered	@PLN102	A plan tag on the nullability in the layout identity; the port writes it as the facts beside the dump.	selfhost/src/sidecars.loft
+registered	@PLN191	Why the Rust splits this from the part a compiled program links; the port has no such split.
+registered	LIBRARY_DEPENDENCIES.md	Whose records a package's layout is made of; the port keeps this where a library's records are listed.	selfhost/src/lil_api_layout.loft
+registered	@FR-L-Upgrade-Routine	The routine that finishes a load is held against the change where the load is planned.	selfhost/src/lil_layout_change.loft

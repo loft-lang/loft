@@ -68,7 +68,8 @@ struct Choice {
   line: text
 }
 
-// What the needs of the published library `name@version` settle on together, itself with them.
+// @C166 — what the needs of the published library `name@version` settle on together, itself with
+// them (loft#2866).
 fn needs_of(library: text, index: const JsonValue, o: const lil_install::Options) -> vector<lil_release::Pin> {
   out: vector<lil_release::Pin> = [];
   at = library.find("@") ?? -1;

@@ -223,7 +223,8 @@ pub fn own_program() -> text {
 }
 
 // What a build of `sources` is made from, for its key: each source and header by name and content,
-// and the loft that writes the compiled bodies where one asks for them.
+// and the loft that writes the compiled bodies where one asks for them (loft#2220).  A source is named
+// from its package, so the key is the same wherever the package lies (REPRODUCIBLE_OUTPUT.md).
 pub fn made_from(sources: vector<text>, all: vector<text>, runtime_dir: text) -> vector<text> {
   parts: vector<text> = [];
   for s in sources {
@@ -292,7 +293,7 @@ fn library_file(stem: text) -> text {
 }
 
 // The shim of the package at `pkg_dir`, built from `sources` as a shared library in its
-// `native-auto`, or the one built from the same before.  "" with the reason in `why`.
+// `native-auto`, or the one built from the same before (loft#715).  "" with the reason in `why`.
 pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_dir: text, why: &text) -> text {
   for s in sources {
     if !exists(s) {
@@ -324,13 +325,14 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
     return to;
   }
   // Built under its final name in a directory of its own and moved: a linker records the name it was
-  // given, and a reader sees the whole library or none.
+  // given (WINDOWS.md), and a reader sees the whole library or none.
   at = "{out_dir}/.stage.{ticks()}";
   if !mkdir_all(at).ok() {
     why = "cannot make `{at}` for the `[c] shim` of `{pkg_dir}`";
     return "";
   }
   _ = stage(at, sources, all, runtime_dir);
+  // (@C158: the flags are fixed, a package declares none.)
   args = ["-O2", "-fPIC", "-shared", "-I{at}", "-I{runtime_dir}"];
   if (env_variable("LOFT_WIDTH") ?? "") == "32" {
     args += ["-DLOFT_WIDTH32"];
