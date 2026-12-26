@@ -36,7 +36,8 @@ pub(crate) mod tls;
 mod unicode;
 mod units;
 pub use link::{
-    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code,
+    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, TYPE_NAMED, adopt_seed_types,
+    dispatcher_code,
 };
 pub use units::COPY_MARK;
 mod wide_ledger;
@@ -372,6 +373,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) loop_callees: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// The types a `T.parse` reaches (`parse.rs`): their rows of `loft_ptypes`.
     parse_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
+    /// The types a split build's bodies name as a parse's target (`Cx::parse_number`).
+    parse_ids: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The store root types a whole-image load converts from another layout (@PLN196,
     /// `loft_upgrade.h`): each one's sidecar carries the program's own description.
     upgrades: std::cell::RefCell<std::collections::BTreeSet<u16>>,
@@ -598,6 +601,7 @@ impl<'a> Cx<'a> {
             rg_gains: std::cell::RefCell::new(std::collections::HashMap::new()),
             loop_callees: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             parse_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            parse_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             upgrades: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             swap_worlds: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             frames: std::cell::Cell::new(false),
@@ -866,6 +870,16 @@ impl<'a> Cx<'a> {
         }
         self.tp_ids.borrow_mut().insert(tp);
         format!("loft_tp_{}", self.type_ident(tp))
+    }
+
+    /// [`Self::type_number`] of a type a body parses into: its constant says too that the link's
+    /// parse table needs the type's row (`link::Seed::parses`).
+    pub(crate) fn parse_number(&self, tp: u16) -> String {
+        if !self.split_units.get() {
+            return tp.to_string();
+        }
+        self.parse_ids.borrow_mut().insert(tp);
+        format!("loft_ptp_{}", self.type_ident(tp))
     }
 
     /// The C name of keyed collection type `tp`'s key parts (`loft_keys_<ident>`) and their count.
@@ -3028,10 +3042,15 @@ fn emit_unit_with(
     out.push_str(&cx.typedefs());
     out.push_str(&cx.tr_protos());
     if parses {
-        out.push_str(&cx.parse_table());
+        if split && !cx.parse_types.borrow().is_empty() {
+            // Its rows and their numbers are the link's (`SPLIT_SHARED`, below).
+            out.push_str("extern const loft_ptype loft_ptypes[];\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_types; }\n");
+        } else {
+            out.push_str(&cx.parse_table());
+        }
         out.push_str(&cx.main_vector_test());
     }
-    if !cx.upgrades.borrow().is_empty() {
+    if !cx.upgrades.borrow().is_empty() || (split && !cx.parse_types.borrow().is_empty()) {
         out.push_str(
             "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_ptypes; }\n",
         );
@@ -3045,6 +3064,9 @@ fn emit_unit_with(
     if reflects {
         out.push_str(&cx.reflect_table());
         out.push_str(REFLECT_ENTRY);
+        if !split {
+            out.push_str(REFLECT_NAMED);
+        }
     }
     out.push_str(&cx.gen_decls.borrow());
     out.push_str(&protos);
@@ -3072,6 +3094,17 @@ fn emit_unit_with(
                 cx.type_ident(tp)
             )
         }));
+        let ptps = cx.parse_ids.borrow();
+        decls.extend(ptps.iter().map(|&tp| {
+            let how = names
+                .as_ref()
+                .map(|n| link::recipe_comment(&cx, n, tp))
+                .unwrap_or_default();
+            format!(
+                "{how}extern const uint32_t loft_ptp_{};\n",
+                cx.type_ident(tp)
+            )
+        }));
         // By the declaration, whatever comment leads it.
         decls.sort_by(|a, b| a.lines().last().cmp(&b.lines().last()));
         out.push_str(&decls.concat());
@@ -3085,6 +3118,15 @@ fn emit_unit_with(
         }
         for &tp in tps.iter() {
             let _ = writeln!(out, "const uint32_t loft_tp_{} = {tp};", cx.type_ident(tp));
+        }
+        for &tp in ptps.iter() {
+            let _ = writeln!(out, "const uint32_t loft_ptp_{} = {tp};", cx.type_ident(tp));
+        }
+        if !cx.parse_types.borrow().is_empty() {
+            out.push_str(&cx.parse_table());
+        }
+        if reflects {
+            out.push_str(REFLECT_NAMED);
         }
     }
     out.push_str(&dispatch);
@@ -4078,6 +4120,17 @@ fn fetch_defines(
     out
 }
 
+/// `type_named`: a search of every type the program has, so the link unit's in a split build
+/// (`link::TYPE_NAMED`), where the other entries read rows their own unit holds.
+const REFLECT_NAMED: &str = r"
+static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
+    for (uint32_t k = 0; k < loft_nrtypes; k++)
+        if (strlen(loft_rtypes[k].lookup) == name.len && memcmp(loft_rtypes[k].lookup, name.p, name.len) == 0)
+            return loft_reflect_build(cx, &loft_rlay, &loft_rtypes[k], loft_rtypes[k].name);
+    return loft_ref_null(cx);
+}
+";
+
 /// `reflect_type` and `type_named` over the emitted table (`reflect.rs`, `loft_reflect.h`).
 const REFLECT_ENTRY: &str = r##"
 static loft_ref loft_reflect_type(loft_cx *cx, int64_t kt) {
@@ -4094,13 +4147,6 @@ static loft_ref loft_reflect_field(loft_cx *cx, loft_ref value, int64_t position
 
 static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {
     return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));
-}
-
-static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
-    for (uint32_t k = 0; k < loft_nrtypes; k++)
-        if (strlen(loft_rtypes[k].lookup) == name.len && memcmp(loft_rtypes[k].lookup, name.p, name.len) == 0)
-            return loft_reflect_build(cx, &loft_rlay, &loft_rtypes[k], loft_rtypes[k].name);
-    return loft_ref_null(cx);
 }
 "##;
 

@@ -535,6 +535,7 @@ fn per_program(data: &Data, d: u32) -> bool {
     let def = data.def(d);
     spelled(def)
         || def.is_instance()
+        || data.is_cascade_of_spelled_type(d)
         || data.twins.origin_of(d) != d
         // A variant of such an enum (`Null` of `__nullable<LoopVar>`) is made with it.
         || (def.parent < data.definitions() && def.parent != d && per_program(data, def.parent))
@@ -1148,6 +1149,12 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
             data.bodies_elsewhere.insert(d, (code, vars));
         }
     }
+    // A lambda's instance stays a function of this program, its scope pass still to run.
+    for &d in placed {
+        if lambda_instance(data, d) {
+            data.definitions[d as usize].variables.done = false;
+        }
+    }
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
     data.value_structs
@@ -1272,9 +1279,15 @@ fn value_structs_of(data: &Data, own: &[u32]) -> Vec<u32> {
 fn bodied_of(data: &Data, own: &[u32]) -> Vec<u32> {
     own.iter()
         .enumerate()
-        .filter(|&(_, &d)| data.has_loft_body(d))
+        .filter(|&(_, &d)| data.has_loft_body(d) && !lambda_instance(data, d))
         .map(|(i, _)| i as u32)
         .collect()
+}
+
+/// Is `d` a lambda of a generic's instance: its body is in the header, and each program that
+/// places the file compiles it (`Data::body_carried`)?
+fn lambda_instance(data: &Data, d: u32) -> bool {
+    data.def(d).synthetic() == Some("lambda_instance")
 }
 
 /// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
@@ -1743,12 +1756,12 @@ fn without_lines(json: &str) -> String {
 }
 
 /// What a header holds of definition `d`: [`declaration`], and for a body a caller copies
-/// ([`Data::body_travels`]) its body and variable table too, as the parse left them
+/// or a lambda's instance ([`Data::body_carried`]) its body and variable table too, as the parse left them
 /// (@PLN249 B6).
 #[must_use]
 pub fn declaration_of(data: &Data, d: u32) -> Definition {
     let def = data.def(d);
-    if !data.body_travels(d) {
+    if !data.body_carried(d) {
         return declaration(def);
     }
     let mut whole = def.clone();
@@ -2647,7 +2660,11 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
             *body = (decl.code, decl.variables);
         } else if def.def_type == crate::data::DefType::Constant {
             def.code = decl.code;
-        } else if def.def_type == crate::data::DefType::Generic && def.code != Value::Null {
+        } else if (def.def_type == crate::data::DefType::Generic
+            || def.synthetic == Some("lambda_instance"))
+            && def.code != Value::Null
+        {
+            decl.variables.done = false;
             def.code = decl.code;
             def.variables = decl.variables;
         }

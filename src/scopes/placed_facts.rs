@@ -486,7 +486,7 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
     data.parse_facts = taken;
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
-        .filter(|&d| data.body_travels(d) && *data.def(d).code() != crate::data::Value::Null)
+        .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)
         .map(|d| {
             (
                 d,
