@@ -418,6 +418,27 @@ impl FnWriter<'_> {
         }
     }
 
+    /// The declarations of the threaded `par` site `id`: its context — the input, the rows of type
+    /// `row_c` and one member per extra — its body function and, where it `adopts` its records,
+    /// that step.
+    fn par_site_decl(&self, id: u32, row_c: &str, extras: &[CType], adopts: bool) {
+        let mut decl = format!("typedef struct {{\n    loft_ref in;\n    {row_c} *b;\n");
+        for (i, c) in extras.iter().enumerate() {
+            let _ = writeln!(decl, "    {} x{i};", crate::c::passed(self.cx, *c));
+        }
+        let _ = writeln!(
+            decl,
+            "}} loft_parctx{id};\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi);"
+        );
+        if adopts {
+            let _ = writeln!(
+                decl,
+                "static void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn);"
+            );
+        }
+        self.cx.gen_decls.borrow_mut().push_str(&decl);
+    }
+
     /// A tier-1 `par` site on threads: its operands in a context struct, its loop over a row
     /// range in a body function (both written before the unit's functions), and the site a
     /// `loft_par_run` over them.  The worker is called with the context's extras in place of
@@ -469,21 +490,12 @@ impl FnWriter<'_> {
             store
         };
         let (row_c, push) = dense.unwrap_or(("loft_par_slot", "loft_par_push"));
-        let mut decl = format!("typedef struct {{\n    loft_ref in;\n    {row_c} *b;\n");
-        for (i, c) in shapes.iter().take(extra.len()).enumerate() {
-            let _ = writeln!(decl, "    {} x{i};", crate::c::passed(self.cx, *c));
-        }
-        let _ = writeln!(
-            decl,
-            "}} loft_parctx{id};\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi);"
+        self.par_site_decl(
+            id,
+            row_c,
+            &shapes[..extra.len().min(shapes.len())],
+            record.is_some(),
         );
-        if record.is_some() {
-            let _ = writeln!(
-                decl,
-                "static void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn);"
-            );
-        }
-        cx.gen_decls.borrow_mut().push_str(&decl);
         let mut body = format!(
             "\nstatic void loft_parbody{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi) {{\n    \
              loft_parctx{id} *loft_c = (loft_parctx{id} *) loft_vc;\n    {row_c} *loft_b = loft_c->b;\n    \
