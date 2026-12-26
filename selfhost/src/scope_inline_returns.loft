@@ -980,6 +980,24 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       return reopt(bopt, with_deps(bpeel, []));
     }
   }
+  // `@FR-H-Free` — a discharge of a KEYED answer of a call through a function value: whose store it
+  // is is that call's own question, so the block is lifted as the call read inline is.  A function
+  // read off a place (`fs[i](n)!`, `o.g(n)!`) is called in a block of its own.
+  if bname == "ncr" && scope_fn::is_keyed(bpeel) && len(bops) > 0 && !env_set("LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT") {
+    match scope_fn::unspan(bops[0]!) {
+      NdSet { inner } => {
+        by_value = match scope_fn::unspan(inner) {
+          NdCallRef => true,
+          NdBlock { block: cbl } => cbl[0].name == "fn_call_tmp",
+          _ => false
+        };
+        if by_value {
+          return inline_struct_return(s, b, inner, outer_call, f);
+        }
+      },
+      _ => {}
+    }
+  }
   // loft#1157 — a keyed `??` whose arms are all owned.
   if bname == "ncc" && scope_fn::is_keyed(bres) && len(scope_fn::depend(bres)) == 0 && !subject_is_call_ref && ncc_arms_are_all_owned(b, bops) {
     return scope_fn::without_deps(bres);

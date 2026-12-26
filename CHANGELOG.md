@@ -677,6 +677,9 @@ absent record became one with every field at its zero, and nothing said so.  The
 `vector<R?>` now, and `v[i]` answers null where `pick` did.  Storing it in a `vector<R>` warns; use
 `pick(i)!` or `pick(i) ?? …` for a vector without absent records.
 
+**`f(1)!` through a function value gives its memory back** where the function answers a `hash`,
+`sorted` or `index`; it kept one collection for each call.
+
 **`(a, b) = (mk(1), mk(2))` works where `mk` answers a `hash`, `sorted` or `index`.**  Each member
 was released twice, which stopped the program, and a swap `(a, b) = (b, a)` kept both collections
 in memory.  Each name now has a collection of its own, as `a = t.0` gives.

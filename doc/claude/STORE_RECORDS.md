@@ -579,7 +579,9 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 call answering a keyed collection (`f()!`) is held by a work-ref the frame releases
 (`null_coalesce_exit`); `LOFT_NO_KEYED_DISCHARGE_OWNER=1` leaves its store to no name.  A keyed member a destructure
 binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_member_bind`);
-`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  Where
+`LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
+answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
+(`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
 it never-free, and the C output leaks it.  A record of another type

@@ -934,6 +934,23 @@ impl Scopes<'_> {
             };
             return Some(Self::reopt(opt, base));
         }
+        // `@FR-H-Free` — a discharge of a KEYED answer of a call through a function value: whose
+        // store it is is that call's own question, so the block is lifted as the call read
+        // inline is.  A function read off a place (`fs[i](n)!`, `o.g(n)!`) is called in a block
+        // of its own.  `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves it to no name.
+        if let Value::Block(bl) = val.unspan()
+            && bl.name == "ncr"
+            && crate::parser::vectors::is_keyed(bl.result.base())
+            && let Some(Value::Set(_, call)) = bl.operators.first().map(Value::unspan)
+            && match call.unspan() {
+                Value::CallRef(..) => true,
+                Value::Block(b) => b.name == "fn_call_tmp",
+                _ => false,
+            }
+            && !crate::env_once!(crate::keys::env_set("LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT"))
+        {
+            return self.inline_struct_return(call, data, outer_call, function);
+        }
         // loft#1157 — and the KEYED kinds, which that carve-out never named.  Its reasons are
         // PER ITEM and both are about a mechanism that exists elsewhere: text is freed in place
         // by the skip_free-orphan pass, a vector by its own delivery path.  A keyed `??` has
