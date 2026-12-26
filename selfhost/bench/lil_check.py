@@ -33,6 +33,7 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 its merge base with BASE (default origin/main): its
                                                 own `.loft` tests and the suite cells between the two
                                                 pins; what a change must hold on loft-in-loft
+                                                (`SLOW_PROGRAMS` left out, each named)
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,<tool>,cli} [--out DIR]
@@ -326,6 +327,18 @@ def _chunk_name(chunk):
     files = [c[0] if isinstance(c, tuple) else c for c in chunk]
     names = [os.path.relpath(f, ROOT) for f in files]
     return "batch of " + str(len(names)) + ": " + ", ".join(names)
+
+
+def bound_memory():
+    """Hold every process started from here on to 4 GiB of address space where the platform can
+    (Linux): four programs run at a time on a 15 GB runner, and one that grows without end has to
+    fail by itself.  `LOFT_CHECK_MEMORY` names another number of GiB, 0 for none.  Called once the
+    tools are built, since a tool's own build takes more."""
+    gib = float(os.environ.get("LOFT_CHECK_MEMORY") or 4)
+    if gib and sys.platform == "linux":
+        import resource
+        limit, (_, hard) = int(gib * (1 << 30)), resource.getrlimit(resource.RLIMIT_AS)
+        resource.setrlimit(resource.RLIMIT_AS, (limit if hard < 0 else min(limit, hard), hard))
 
 
 def _proc_untimed(cmd, env, timeout, cwd=None):
@@ -2076,6 +2089,25 @@ def _git(args, cwd):
     return p.stdout
 
 
+# Programs `--changed` leaves out, and says so: the front end alone takes minutes on each, since
+# they read the port's own sources.  A whole run (`--shard`) and a program given by name still
+# check them.  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
+SLOW_PROGRAMS = {
+    "selfhost/tests/lifetime_report_test.loft":
+        "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
+    "selfhost/tests/op_names_test.loft":
+        "reads the runner's sources: lil_elab takes 209 s",
+}
+
+
+def leave_out_slow(names):
+    """`names` without `SLOW_PROGRAMS`, each one left out named with its reason."""
+    for n in names:
+        if n in SLOW_PROGRAMS:
+            print(f"NOT CHECKED\t{n}\t{SLOW_PROGRAMS[n]}; name it to check it")
+    return [n for n in names if n not in SLOW_PROGRAMS]
+
+
 def changed_programs(base, suite, corpus_set, attic=False):
     """The corpus programs the branch changed since its merge base with `base`: the tree's own
     `.loft` tests (committed or not) and the suite cells between the base's pin and the
@@ -2275,9 +2307,10 @@ def main():
     skipped = []
     explicit_paths = {}
     if o.changed:
-        cand_args = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
+        changed = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
+        cand_args = leave_out_slow(changed)
         if not cand_args:
-            print(f"0 corpus programs changed since {o.changed}")
+            print(f"0 corpus programs to check of {len(changed)} changed since {o.changed}")
             return 0
     if cand_args:
         entries, skipped = resolve_candidates(cand_args, suite)
@@ -2330,6 +2363,7 @@ def main():
         RUN_TOOLS.update(LOFT_LIL_CGEN=cgen, LOFT_LIL_STD_STORE=std)
         if not given:
             RUN_TOOLS["LOFT_LIL_RUNNER"] = pre_runner or build_runner(o.loft, None, env)
+        bound_memory()
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None

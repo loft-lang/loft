@@ -262,6 +262,10 @@ python3 selfhost/bench/lil_check.py --changed origin/integration-ready    # ever
 python3 selfhost/bench/lil_check.py --timings prog.loft                   # each step of one program
 ```
 
+`--changed` leaves out the programs of `SLOW_PROGRAMS` in `lil_check.py` and prints `NOT CHECKED` for
+each; a whole run and a program given by name check them.  The list only shrinks.  Each process a
+check starts may take 4 GiB of memory (`LOFT_CHECK_MEMORY=<GiB>`, 0 for no bound).
+
 `--timings` prints the steps in the order they ran, with the exit code:
 
 ```
