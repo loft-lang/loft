@@ -211,14 +211,14 @@ fn note_taken(b: ir::Bundle, d_nr: integer, n: ir::Node, slot: integer, returns_
   }
 }
 
-// FnParamTargets::new — the calls and the taken functions of every loft definition.
-pub fn targets_of(b: ir::Bundle) -> Targets {
+// FnParamTargets::new — the calls and the taken functions of the loft definitions marked in `live`.
+pub fn targets_of(b: ir::Bundle, live: vector<boolean>) -> Targets {
   t = Targets { callee: [], caller: [], start: [], count: [], codes: [], taken: [] };
   for _ in b.data.definitions {
     t.taken += [-1];
   }
   for def in b.data.definitions {
-    if !binds::is_loft_defined(def) {
+    if !live[def#index]! || !binds::is_loft_defined(def) {
       continue;
     }
     returns_fn = is_fn_type(def.returned[0] ?? ir::TyVoid);
@@ -229,6 +229,11 @@ pub fn targets_of(b: ir::Bundle) -> Targets {
     }
   }
   t
+}
+
+// Can `def` be called from where this load cannot see?
+pub fn any_caller(def: ir::Definition) -> boolean {
+  def.pub_visible || def.position.file.starts_with("<")
 }
 
 fn is_arg(f: ir::Function, v: integer) -> boolean {
@@ -260,7 +265,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
       why = "{def.name} is taken as a value in {b.data.definitions[taker]!.name}";
       break;
     }
-    if def.pub_visible || def.position.file.starts_with("<") {
+    if any_caller(def) {
       why = "{def.name} may be called from where this load cannot see";
       break;
     }

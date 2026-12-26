@@ -12,6 +12,8 @@ use lil_lock;
 use lil_manifest;
 use lil_advisory;
 use lil_registry_cache;
+use registry_list;
+use semver;
 use lil_install;
 use lil_package;
 use lil_search;
@@ -615,13 +617,50 @@ pub fn run_info(args: vector<text>, o: lil_install::Options) -> integer {
   0
 }
 
+// Every installed copy, by name and then version: the registry's, and those installed from a
+// directory (`~/.loft/lib`).
+fn installed_copies(o: const lil_install::Options) -> vector<registry_list::Copy> {
+  all = [for p in installed_here(o) { registry_list::Copy { name: p.name, version: p.version } }];
+  lib = "{o.home}/.loft/lib";
+  for n in list_dir(lib) ?? [] {
+    text_there = file("{lib}/{n}/loft.toml").content();
+    if text_there != null {
+      m = lil_manifest::read(text_there!);
+      all += [registry_list::Copy { name: if m.name == "" { n } else { m.name }, version: m.version }];
+    }
+  }
+  out: vector<registry_list::Copy> = [];
+  for c in all {
+    at = len(out);
+    seen = false;
+    for q in out {
+      order = if c.name == q.name { semver::semver_cmp(c.version, q.version) } else if c.name < q.name { -1 } else { 1 };
+      if c.name == q.name && c.version == q.version { seen = true; }
+      if at == len(out) && order < 0 { at = q#index; }
+    }
+    if !seen { out = out[..at] + [c] + out[at..]; }
+  }
+  out
+}
+
 // `loft registry sync | list | check`
-pub fn run_registry(args: vector<text>, o: lil_install::Options) -> integer {
+pub fn run_registry(args: const vector<text>, given: const lil_install::Options) -> integer {
   sub = args[0] ?? "";
+  known = match sub {
+    "sync" => ["--allow-unsigned"],
+    "check" => ["--allow-unsigned", "--offline"],
+    "list" => ["--installed", "--allow-unsigned", "--offline"],
+    _ => []
+  };
+  if len(known) == 0 || len([for f in args[1..] if !known.contains(f) { f }]) > 0 {
+    eprintln("usage: loft registry sync [--allow-unsigned]\n       loft registry list [--installed] [--offline] [--allow-unsigned]\n       loft registry check [--offline] [--allow-unsigned]");
+    return 1;
+  }
+  o = given;
+  o.allow_unsigned = args.contains("--allow-unsigned");
+  o.offline = sub != "sync" && (o.offline || args.contains("--offline"));
+  o.refresh = sub == "sync";
   if sub == "sync" {
-    o.refresh = true;
-    o.offline = false;
-    o.allow_unsigned = args.contains("--allow-unsigned");
     got = lil_install::load_index(o, false);
     if got.problem != "" {
       eprintln("loft registry sync: {got.problem}\n  local registry is unchanged.");
@@ -633,55 +672,24 @@ pub fn run_registry(args: vector<text>, o: lil_install::Options) -> integer {
     println("registry synced: {packages.len()} packages, {n} versions");
     return 0;
   }
-  if sub == "list" {
-    return if args.contains("--installed") { run_list_installed(o) } else { run_search([], o, "") };
-  }
-  if sub == "check" {
-    return run_check(o);
-  }
-  eprintln("usage: loft registry <sync|check|list>");
-  1
-}
-
-fn run_check(o: lil_install::Options) -> integer {
-  got = index_to_look_in("registry check", o);
+  got = lil_install::load_index(o, true);
   if got.problem != "" {
+    eprintln("loft registry {sub}: {got.problem}");
     return 1;
   }
-  pkgs = installed_here(o);
-  if len(pkgs) == 0 {
-    println("no packages installed.");
+  if got.fell_back {
+    eprintln("loft registry {sub}: registry unreachable — using the cached index");
+  }
+  if got.warning != "" { eprintln(got.warning); }
+  packages = got.index.field("packages");
+  copies = installed_copies(o);
+  if sub == "list" {
+    print(registry_list::list(packages, copies, args.contains("--installed"), o.running));
     return 0;
   }
-  rules = lil_release::Rules { running: o.running, prereleases: false };
-  println("installed packages ({len(pkgs)}):");
-  yanked = 0;
-  current = true;
-  for p in pkgs {
-    status = "(not in registry)";
-    known = lil_release::package_of(got.index, p.name);
-    if known != null {
-      best = lil_release::newest(known!, "*", rules);
-      top = if best < 0 { "" } else { known!.releases[best]!.version };
-      status = if top != "" && lil_release::compare(top, p.version) > 0 { "outdated    → {top} — run: loft install {p.name}" } else { "current" };
-      for r in known!.releases {
-        if r.version == p.version && r.yanked {
-          status = "YANKED — run: loft install {p.name}";
-          yanked += 1;
-        } else if r.version == p.version && r.deprecated != "" {
-          status = "deprecated  {r.deprecated}";
-        }
-      }
-    }
-    if status != "current" { current = false; }
-    println("  {p.name:<12} {p.version:<8} {status}");
-  }
-  if yanked > 0 {
-    println("\n{yanked} security issue{if yanked == 1 { "" } else { "s" }} — yanked packages must be updated.");
-    return 1;
-  }
-  if current { println("\nall installed packages are up to date."); }
-  0
+  answer = registry_list::check(packages, copies, o.running);
+  print(answer.said);
+  if answer.yanked { 1 } else { 0 }
 }
 
 // `loft bundle export <dir> [--all | --packages a,b]` and `loft bundle import <dir>`: the registry as a

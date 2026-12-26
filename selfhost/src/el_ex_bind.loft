@@ -868,7 +868,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
             ct = el_ir::clone_node(t);
             cf = el_ir::clone_node(f);
             ctp = el_ir::clone_type(x.tp);
-            c1 = ir::NdIf { cond: cc, t: el_ir::v_set(v, ct), f: sink_arm(e, vars, v, cf, ctp) };
+            c1 = ir::NdIf { cond: cc, t: el_ir::v_set(v, ct), f: list_bound_call(sink_arm(e, vars, v, cf, ctp)) };
             return ir::NdBlock { block: [ir::Block { name: bl.name, operators: [c0, c1], result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
           },
           _ => { return null; }
@@ -888,7 +888,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
           cf = el_ir::clone_node(f);
           ctp = el_ir::clone_type(x.tp);
           t_sunk = vec_copy_bind_code(e, vars, v, ex(ct, el_types::base(el_vars::tp(vars, held))));
-          f_sunk = sink_arm(e, vars, v, cf, ctp);
+          f_sunk = list_bound_call(sink_arm(e, vars, v, cf, ctp));
           c1 = ir::NdIf { cond: cc, t: t_sunk, f: f_sunk };
           return ir::NdBlock { block: [ir::Block { name: bl.name, operators: [c0, c1], result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
         },
@@ -932,6 +932,20 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
     }
   }
   ex(sunk, ir::TyVoid)
+}
+
+// The same for a value block: the local is declared at the statement, ahead of the scope the
+// block opens.
+pub fn sink_block(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  reads_itself = el_ir::reads_var(x.code, v);
+  sunk = sink_arms(e, vars, v, x);
+  ex(declared_ahead(v, sunk.code, reads_itself), ir::TyVoid)
+}
+
+// A null ahead of `sunk` declares the local there.  `@FR-H-Drop`: a local the value reads is bound
+// already, and the null released the elements an arm was still to read.
+pub fn declared_ahead(v: integer, sunk: ir::Node, reads_itself: boolean) -> ir::Node {
+  if reads_itself { sunk } else { ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk] } }
 }
 
 fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integer, out: vector<integer>) {
@@ -994,6 +1008,22 @@ fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integ
   }
 }
 
+// `@FR-O-Buffer`, `@FR-O-Detach` (`Parser::list_bound_call`): an arm that became the bind of a
+// call is a statement: it stands in a list, where the exchange of a call's two buffers and the
+// release of what the local held are written around it.  A `match` arm without braces brings no
+// list of its own.  Any other bind stays as it is: one of a literal's buffer would home that buffer
+// in the block.
+fn list_bound_call(arm: ir::Node) -> ir::Node {
+  called = match el_ir::unspan(arm) {
+    NdSet { inner } => match el_ir::unspan(inner) { NdCall => true, NdCallRef => true, _ => false },
+    _ => false
+  };
+  if !called {
+    return arm;
+  }
+  ir::NdBlock { block: [ir::Block { name: "branch bind", operators: [arm], result: [ir::TyVoid], scope: 0, var_size: 0 }] }
+}
+
 pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::TypeT) -> ir::Node {
   if match n { NdBlock { block: tvb } => tvb[0].name == "tvfield", _ => false } {
     cn = el_ir::clone_node(n);
@@ -1013,7 +1043,7 @@ pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::
       cc = el_ir::clone_node(cond);
       st = sink_arm(e, vars, v, a, t);
       sf = sink_arm(e, vars, v, f, t);
-      ir::NdIf { cond: cc, t: st, f: sf }
+      ir::NdIf { cond: cc, t: list_bound_call(st), f: list_bound_call(sf) }
     },
     // A block yielding its own buffer (a literal's `_vec_N`) is the arm's value as it stands,
     // bound whole; any other block binds its last operator and stops yielding a value.

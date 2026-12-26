@@ -315,7 +315,9 @@ fn inject_stdlib_sort_reorder_guards(e: el::El) {
 }
 
 fn cursor_elem_db_tp(e: el::El, d_nr: integer, is_coroutine: boolean, def_name: text) -> integer {
-  if !is_coroutine || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice")) {
+  // `@FR-R-CursorPlain` — the plain twin notes nothing: no holder of its cursor can remove an
+  // item.
+  if !is_coroutine || def_name.ends_with("_plain") || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice")) {
     return 65535;
   }
   def = el::def(e, d_nr);

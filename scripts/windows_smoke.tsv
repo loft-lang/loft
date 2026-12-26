@@ -133,6 +133,7 @@ doc/claude/plans/253-cycle-member-alone/probes/walk_order/run.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/work_buffer/control.sh	--help
 doc/claude/plans/254-rust-out/probes/rust_tied_scripts.py	--help
 doc/claude/plans/254-rust-out/probes/script_verdicts.py	--help
+doc/claude/plans/254-rust-out/probes/src-ledger/backslash.sh	--help
 doc/claude/plans/254-rust-out/probes/src_tests.py	--help
 doc/claude/plans/254-rust-out/probes/test_ledger.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
@@ -166,10 +167,13 @@ scripts/corpus.py	--help
 scripts/corpus_files.sh	--help
 scripts/crate_layers.py	--help
 scripts/crossings.py	check
+scripts/daily_release.py	--help
+scripts/daily_release_test.py	--help
 scripts/decisions.py	--help
 scripts/decline_census.py	--help
 scripts/doc-review.sh	--help
 scripts/doc_probe_sweep.sh	--help
+scripts/draw_check.py	--help
 scripts/emit_compare.py	--help
 scripts/emit_compare_test.py	--help
 scripts/file-sizes.py	--help
@@ -188,6 +192,7 @@ scripts/integration.py	--help
 scripts/integration_test.py	--help
 scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
+scripts/invariant_sweep.sh	--help
 scripts/join.py	--help
 scripts/late_reads.py	--help
 scripts/lean_build.sh	--help
@@ -196,6 +201,7 @@ scripts/lib-overlay.py	--help
 scripts/lib_audit.sh	--help
 scripts/lib_warning_scan.py	--help
 scripts/licence_census.py	--help
+scripts/lifetime_scan.py	--help
 scripts/lil_tools_fetch.py	--help
 scripts/lil_tools_publish.py	--help
 scripts/lint_sweep.py	--help
@@ -211,6 +217,7 @@ scripts/parser_state.py	--help
 scripts/pass3_check.py	--help
 scripts/pass_tests.py	--help
 scripts/pass_tests_test.py	--help
+scripts/pattern_matrix.py	--help
 scripts/perf_check.py	--help
 scripts/perf_trend.py	--help
 scripts/port_citations.py	--help
@@ -259,8 +266,11 @@ scripts/stability_read.py	--help
 scripts/steering_rate.py	--help
 scripts/store_diff.py	--help
 scripts/store_why.py	--help
+scripts/source_rules.py	--list
+scripts/source_rules_test.py	--help
 scripts/suite_cells.py	--help
 scripts/suite_curate.py	--help
+scripts/suite_curate_test.py	--help
 scripts/suite_pin.py	--help
 scripts/sweep_ignored.sh	--help
 scripts/sweep_scratch.sh	--help
@@ -269,6 +279,7 @@ scripts/tanmatsu_log.py	--help
 scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
 scripts/timing_compare.py	--help
+scripts/tools_build_in_container.sh	--help
 scripts/try_gate.sh	--help
 scripts/unit_times.py	--help
 scripts/unreleased-work.py	--help
@@ -278,6 +289,8 @@ scripts/validator-dryrun.py	--help
 scripts/wait_for.sh	--help
 scripts/walk_census.py	--help
 scripts/warm_diff.sh	--help
+scripts/weekly.py	--help
+scripts/weekly_test.py	--help
 scripts/wide_ledger.py	--help
 scripts/width64_census.py	--help
 scripts/windows_parity.py	--help
@@ -313,6 +326,7 @@ selfhost/bench/state_proof.py	--help
 selfhost/bench/step_timings.py	--help
 selfhost/bench/tool_cache_test.py	--help
 selfhost/bench/tool_state.py	--help
+selfhost/bench/tool_tests.py	--help
 selfhost/bench/verdict_cache.py	--help
 selfhost/compare/compare.py	--help
 selfhost/cover/census.py	--help

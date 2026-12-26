@@ -26,7 +26,8 @@ An offer is a commit under `refs/offers/<branch>` on GitHub, outside the branche
 names the loft commit, the suite commit, the issues and what was run, and its parent is the loft
 commit.  Anyone with a git login writes and reads it.  A new offer of a branch replaces its last.
 
-`push` only moves the branch forward.  With `--urgent`, for an important fix, it first stops the
+`push` only moves the branch forward, and only to a commit that holds `daily-pr`, while that
+exists, and `main`: it names the commits that are missing and the merge that adds them.  With `--urgent`, for an important fix, it first stops the
 checks and the round on integration-ready (STOPPED), so their machines are free for the pass, and
 waits until they have ended.  It stops nothing else, and without `--urgent` nothing at all.  A
 commit whose checks were stopped is not checked: the next move of integration-ready covers it.
@@ -43,6 +44,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 READY, INTEGRATION = "origin/integration-ready", "origin/integration"
+CARRIED = ("daily-pr", "main")   # what every pass has to hold, where it exists
 PIN = "tests/loft-suite.pin"
 REPO = "loft-lang/loft"
 # What `push --urgent` stops, and only on integration-ready.
@@ -385,16 +387,34 @@ def stop_checks(why):
         print("no checks and no round were waiting or going on integration-ready")
 
 
+def carried_or_stop():
+    """A fix pushed to `daily-pr` alone, or the commit it became on main, is lost to every later
+    pass that does not hold it."""
+    lost = [b for b in CARRIED if commit_of(f"origin/{b}") and not holds(f"origin/{b}", "HEAD")]
+    for b in lost:
+        names = git("log", "--format=%h %s", "--no-merges", f"HEAD..origin/{b}").splitlines()
+        print(f"this commit lacks {len(names)} of the commits on {b}:")
+        print(listed(names[:20] + ([f"and {len(names) - 20} more"] if len(names) > 20 else [])))
+        print(f"  they come in with: git merge origin/{b}")
+    if lost:
+        sys.stdout.flush()
+        sys.exit("integration was not pushed")
+
+
 def push(o):
     if o.urgent is not None and not o.urgent.strip():
         sys.exit("say why it is urgent: push --urgent 'the reason'")
     clean_or_stop()
-    git("fetch", "-q", "--prune", "origin", "+refs/heads/integration*:refs/remotes/origin/integration*")
+    # By pattern: `daily-pr` is gone once its pull request has merged, and a name that is not there
+    # fails the fetch, where a pattern removes the local copy of it.
+    git("fetch", "-q", "--prune", "origin",
+        *(f"+refs/heads/{b}*:refs/remotes/origin/{b}*" for b in ("integration", *CARRIED)))
     head = commit_of("HEAD")
     if commit_of(INTEGRATION) == head:
         sys.exit("integration is at this commit already")
     if commit_of(INTEGRATION) and not holds(INTEGRATION, "HEAD"):
         sys.exit("integration has commits this one lacks: it only moves forward, so merge it first")
+    carried_or_stop()
     if o.urgent is not None:
         stop_checks(" ".join(o.urgent.split()))
     git("push", "-q", "origin", f"{head}:refs/heads/integration")

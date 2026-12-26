@@ -506,10 +506,10 @@ enum Expr {
 ```
 
 A child behaves as an inline field ([formal/binding.md](formal/binding.md) `(B-OutOfLine)`):
-a read is a view, a write copies, a write into a present child replaces it in place (so a
-view `l = t.left` reads the new child), a null write releases the subtree, and `==`, `{t}`,
-`:j` and `Tree.parse` treat it as a nested value.  For one node in two places, use a **link**,
-`reference<T>`, which shares:
+a plain read bound to a name is a copy (`l = t.left`), `&t.left` links the field, a write
+copies, a write into a present child replaces it in place (so a link to it reads the new
+child), a null write releases the subtree, and `==`, `{t}`, `:j` and `Tree.parse` treat it as
+a nested value.  For one node in two places, use a pointer field, `reference<T>`, which shares:
 
 <!-- from tests/reference/recursive-types.loft -->
 ```loft
@@ -527,8 +527,7 @@ Building and walking such values moves rather than copies: `l = Cons { v, next: 
 old list into the new node, and `slot = slot.right` through a field link moves the surviving
 subtree into the field.  To write a field through a cursor, link it — `cur = &t.left`, or a
 `&Tree?` parameter that takes a field (`take_min(t.right)`); handing a field to a `&`
-parameter counts as a write that may be null, so a view into it taken before the call is copied
-out (`advice[view-copied]`).  [LOFT_DECLARATIONS.md § References](LOFT_DECLARATIONS.md) has the
+parameter counts as a write that may be null.  [LOFT_DECLARATIONS.md § References](LOFT_DECLARATIONS.md) has the
 link rules.
 
 ---
@@ -568,7 +567,7 @@ The same desugar runs in the browser, so a script is exactly what the
 
 ## Declarations, files and grammar
 
-Functions (a `-> T` return is an independent value; `-> &T` returns a place inside one parameter, so changing `-> T` to `-> &T` turns callers' plain record binds into views), references, constants, type aliases, imports, shadowing and qualified names, file structure, `#rust` stdlib templates and `#c` bindings, the shebang and the informal grammar: [LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md).
+Functions (a `-> T` return is an independent value; `-> &T` returns a place inside one parameter, and a caller's plain bind of it is still a copy), references, constants, type aliases, imports, shadowing and qualified names, file structure, `#rust` stdlib templates and `#c` bindings, the shebang and the informal grammar: [LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md).
 
 ## Operators
 

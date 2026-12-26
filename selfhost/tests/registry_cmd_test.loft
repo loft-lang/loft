@@ -260,3 +260,43 @@ fn test_a_declaration_keeps_the_rest_of_the_manifest() {
   assert(lil_manifest::redeclared("[dependencies]\nx = \"^1\" # mine\ny = {{ version = \"1\", path = \"p\" }}\n", "x", "2.0") == "[dependencies]\nx = \"2.0\"  # mine\ny = {{ version = \"1\", path = \"p\" }}\n", "a range is moved");
   assert(lil_manifest::redeclared("[dependencies]\ny = {{ version = \"1\", path = \"p\" }}\n", "y", "2.0") == "[dependencies]\ny = {{ version = \"2.0\", path = \"p\" }}\n", "in a table too");
 }
+
+// A row of the index for a release that nothing here fetches.
+fn listed(version: text, extra: text) -> text {
+  "\"{version}\": {{\"url\": \"u\", \"sha256\": \"0\", \"size\": 1, \"published\": \"\", \"loft\": \"\"{extra}}}"
+}
+
+fn put_there(d: text, dir: text, version: text) {
+  _ = mkdir_all("{d}/home/.loft/{dir}");
+  _ = file("{d}/home/.loft/{dir}/loft.toml").write("[package]\nname = \"maths\"\nversion = \"{version}\"\n");
+}
+
+fn registry(d: text, args: vector<text>) -> integer { lil_registry_cmd::run_registry(args, options(d)) }
+
+fn test_the_list_and_the_check_read_what_a_sync_brought_and_only_a_yanked_copy_fails() {
+  d = room("standing");
+  serve(d, "\"maths\": {{\"yanked\": [\"0.2.0\"], \"versions\": {{{listed("0.1.0", ", \"deprecated\": \"needs an old loft\"")}, {listed("0.2.0", "")}, {listed("0.3.0", "")}}}}}");
+  for verb in ["sync", "list", "check"] { assert(registry(d, [verb]) == 1, "nobody signed the index: {verb}"); }
+  assert(registry(d, ["sync", "--allow-unsigned"]) == 0, "fetched");
+  // From here on the copy that was brought answers alone.
+  _ = delete("{d}/served/index.json");
+  assert(registry(d, ["check", "--offline"]) == 1, "the copy is verified too");
+  assert(registry(d, ["list", "--offline", "--allow-unsigned"]) == 0 && registry(d, ["check", "--offline", "--allow-unsigned"]) == 0, "nothing installed");
+  put_there(d, "registry/maths-0.1.0", "0.1.0");
+  assert(registry(d, ["check", "--offline", "--allow-unsigned"]) == 0, "a deprecated copy is told and fails nothing");
+  put_there(d, "lib/maths", "0.2.0");
+  assert(registry(d, ["check", "--offline", "--allow-unsigned"]) == 1, "a yanked one does, from a directory too");
+  assert(registry(d, ["check", "--installed"]) == 1 && registry(d, []) == 1, "a flag of another verb, and no verb");
+  clear(d);
+}
+
+fn test_an_address_that_names_a_text_list_is_not_read() {
+  d = room("flat");
+  o = options(d);
+  o.url = "file://{d}/served/Registry.TXT?raw=1";
+  _ = file("{d}/served/Registry.TXT").write("flat 1.0.0 u\n");
+  got = lil_install::load_index(o, true);
+  assert(got.problem.contains("names a text list") && got.problem.contains("index.json"), got.problem);
+  assert(lil_registry_cmd::run_install(["flat"], o) == 1 && !has(d, "flat-1.0.0"), "nothing installed");
+  clear(d);
+}

@@ -63,9 +63,23 @@ pub struct Index {
   pub warning: text,
 }
 
+// Why no index is read from `url`, or "": it names a text list of packages, a format without
+// hashes or signatures (`registry_index::flat_list_refusal`).
+fn flat_list_refusal(url: text) -> text {
+  at = url.find("?") ?? url.find("#") ?? url.size();
+  if !url[0..at].to_lowercase().ends_with(".txt") {
+    return "";
+  }
+  "LOFT_REGISTRY_URL names a text list, {url}, which loft does not read: it has to name the registry's index.json, with its signature index.json.sig beside it"
+}
+
 // The verified index.  `fall_back`: a command that only looks goes on with the copy here when the
 // registry cannot be asked; an install does not.
 pub fn load_index(o: const Options, fall_back: boolean) -> Index {
+  flat = flat_list_refusal(o.url);
+  if flat != "" {
+    return Index { index: json_null(), problem: flat, fell_back: false, too_old: "", warning: "" };
+  }
   dir = lil_registry_cache::cache_in(o.home);
   doc = lil_registry_cache::index_document(o.url);
   asked = lil_registry_cache::Asked { offline: o.offline, refresh: o.refresh, allow_stale: o.allow_stale, fall_back: fall_back };

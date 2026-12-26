@@ -612,6 +612,11 @@ pub(crate) fn capture_build_backings(
                         out.join_bound_builds.insert((*record, *c));
                     }
                 }
+            } else if let Some(Value::Var(record)) = args.first().map(Value::unspan)
+                && let Some(Value::Int(pos)) = args.get(1).map(Value::unspan)
+                && fills_from_own_closure(data, function, args.get(2))
+            {
+                out.relayed.push((*record, *pos));
             }
         }
         _ => {}
@@ -2227,6 +2232,14 @@ fn filled_capture(data: &Data, fill: Option<&Value>) -> Option<(u16, bool)> {
         }
         _ => None,
     }
+}
+
+/// Is a build's fill read out of the closure record of the lambda that builds it?
+fn fills_from_own_closure(data: &Data, function: &Function, fill: Option<&Value>) -> bool {
+    matches!(fill.map(Value::unspan), Some(Value::Call(d, args))
+        if data.def(*d).name() == "OpGetDbRef"
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(c))
+                if function.is_argument(*c) && function.label(*c) == "__closure"))
 }
 
 pub(super) fn is_record_local(function: &Function, w: u16) -> bool {

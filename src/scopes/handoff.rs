@@ -884,10 +884,12 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
     let mut cur = dest;
     loop {
         let Value::Call(d, args) = cur.unspan() else {
-            // A `&` variable's record is released by whoever holds the place it names (loft#3004).
-            return crate::keys::link_displace()
-                && matches!(cur.unspan(), Value::Var(q)
-                    if super::drops::is_droppable_link(*q, function, data));
+            // A `&` variable's record is released by whoever holds the place it names (loft#3004),
+            // and so is a field or an element a `&` names (loft#3013).
+            return matches!(cur.unspan(), Value::Var(q)
+                if (crate::keys::link_displace()
+                    && super::drops::is_droppable_link(*q, function, data))
+                    || links_released_place(*q, function, data));
         };
         // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the
         // frame the variable lives in releases what is placed there, as it does for a place of
@@ -908,6 +910,20 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
             None => return false,
         }
     }
+}
+
+/// Is `q` a `&` link to a field or an element whose container releases it?  A link that goes
+/// through a keyed read is typed `?`, and a keyed collection releases none of its records
+/// (`@FR-H-Drop-Not`).
+fn links_released_place(q: u16, function: &Function, data: &Data) -> bool {
+    crate::keys::link_choice_into()
+        && function.is_amp_link(q)
+        && !matches!(function.tp(q), Type::Optional(_))
+        && matches!(
+            function.tp(q).base(),
+            Type::Reference(..) | Type::Enum(_, true, _)
+        )
+        && data.type_owns_droppable_anywhere(function.tp(q))
 }
 
 /// Does a copy into `dest` hand ownership to a COLLECTION element?

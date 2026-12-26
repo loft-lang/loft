@@ -419,6 +419,12 @@ def stdlib_dir_of(loft):
     return None
 
 
+def own_manifest(root, src):
+    """The manifest of the tool whose package holds its program: it says where the libraries are."""
+    parts = os.path.relpath(os.path.abspath(src), os.path.abspath(root)).split(os.sep)
+    return [os.path.join(root, *parts[:2], "loft.toml")] if parts[0] == "tools" else []
+
+
 def tool_inputs(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     """`(inputs, times)`: everything the build of `src` reads, by group, and the modification
     time of each file of it.  The C runtime is not a group: a compiler carries it, and its
@@ -448,10 +454,16 @@ def tool_inputs(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     sources = transitive_loft_sources(root, src, libs)
     have = {os.path.splitext(os.path.basename(p))[0] for p in sources}
     packages, lost = {}, []
-    for name in sorted({u for p in sources for u in _file_facts(p)[1]} - have):
+    wanted, looked = {u for p in sources for u in _file_facts(p)[1]} - have, set()
+    while wanted - looked:
+        name = min(wanted - looked)
+        looked.add(name)
         pkg = os.path.join(root, "lib", name)
         if os.path.isfile(os.path.join(pkg, "loft.toml")):
-            packages.update(digest_of(_tree_files(pkg), root))
+            files = _tree_files(pkg)
+            packages.update(digest_of(files, root))
+            wanted |= {u for p in files if p.endswith(".loft") for u in _file_facts(p)[1]
+                       if not os.path.isfile(os.path.join(pkg, "src", u + ".loft"))}
         else:
             lost.append(name)
     if lost:
@@ -460,7 +472,8 @@ def tool_inputs(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
         options["elsewhere"] = [root, *lost]
     std = stdlib_dir_of(loft) or os.path.join(root, "default")
     manifests = [m for m in (os.path.join(root, "selfhost", "loft.toml"),
-                             *(os.path.join(root, "lib", p, "loft.toml") for p in COMPILER_LIB_PKGS))
+                             *(os.path.join(root, "lib", p, "loft.toml") for p in COMPILER_LIB_PKGS),
+                             *own_manifest(root, src))
                  if os.path.isfile(m)]
     inputs = {
         "loft binary": {"identity": loft_compiler_identity(root, loft)},
@@ -525,7 +538,7 @@ STAGES = ("lil_elab", "lil_middle", "lil_vm")
 
 
 def tools():
-    """The check tools by name, read from the `[program]` table of each `tools/<name>/loft.toml`:
+    """The tools by name, read from the `[program]` table of each `tools/<name>/loft.toml`:
     `source`, the program to build; `tier`, `semantics` or `ship`, what GitHub offers (a build
     here is the semantics one, ready sooner, unless the variable `tier_switch` names a tier);
     `artifact` and `in_artifact`, where the loft-in-loft workflow keeps it."""
@@ -547,8 +560,10 @@ def tools():
             sys.exit(f"{path}: [program] has no key {wrong[0]}: it takes entry and tier")
         if tier not in ("semantics", "ship"):
             sys.exit(f"{path}: tier is {tier!r}: it is semantics or ship")
-        if about["package"]["name"] != name or os.path.basename(src) != f"{name}.loft":
-            sys.exit(f"{path}: the directory, the package and the entry program share one name")
+        if about["package"]["name"] != name:
+            sys.exit(f"{path}: the directory and the package share one name")
+        if not os.path.isfile(src):
+            sys.exit(f"{path}: entry names no file: {src}")
         stage = name in STAGES
         out[name] = {
             "source": os.path.relpath(src, root).replace(os.sep, "/"), "tier": tier,
@@ -560,8 +575,9 @@ def tools():
 
 
 def workflow_builds():
-    """What the loft-in-loft workflow builds, each on a machine of its own."""
-    return ["runner", *(n for n in tools() if n not in STAGES)]
+    """What the loft-in-loft workflow builds, each on a machine of its own: the parts of the
+    loft-written compiler, whose programs lie in `selfhost/`; no check runs the other tools."""
+    return ["runner", *(n for n, t in tools().items() if n not in STAGES and t["source"].startswith("selfhost/"))]
 
 
 def build_tool(root, loft, name, env, *, out=None, timeout=3600):
@@ -570,10 +586,16 @@ def build_tool(root, loft, name, env, *, out=None, timeout=3600):
     return cached_tool(root, loft, src, tenv, timeout=timeout, out=out, **opts)
 
 
+def tool_name(root, src):
+    """What the build of `src` is called: the tool's name, or the program's own."""
+    here = os.path.relpath(os.path.abspath(src), os.path.abspath(root)).replace(os.sep, "/")
+    return next((n for n, t in tools().items() if t["source"] == here),
+                os.path.splitext(os.path.basename(src))[0])
+
+
 def _check_tool(root, src):
     """The row of `src` in `tools`, or `None` for any other program."""
-    name = os.path.splitext(os.path.basename(src))[0]
-    row = tools().get(name)
+    row = tools().get(tool_name(root, src))
     here = os.path.relpath(os.path.abspath(src), os.path.abspath(root)).replace(os.sep, "/")
     return row if row and row["source"] == here else None
 
@@ -602,7 +624,7 @@ class _Variant:
     """One build that serves as the tool asked for: its inputs and where it is kept."""
 
     def __init__(self, root, loft, src, env, ship, split_ship, libs, timeout, fetched=False):
-        self.name = os.path.splitext(os.path.basename(src))[0]
+        self.name = tool_name(root, src)
         self.env = _build_env(root, loft, env, ship=ship, split_ship=split_ship, timeout=timeout)
         self.times_asked = bool(env.get("LOFT_BUILD_TIMES"))
         self.look = lambda: tool_inputs(root, loft, src, self.env, ship=ship, libs=libs, split_ship=split_ship)
@@ -700,7 +722,7 @@ def from_github(root, loft, src, env, libs, ready):
     the `tools` pre-release, which offers a build by its key, then what the loft-in-loft workflow
     kept.  The workflow's builds are looked up once per process, and a GitHub that does not
     answer is not asked again; neither holds a run up for long (`lil_tools_fetch.LOOKUP_SECONDS`)."""
-    name, gh = os.path.splitext(os.path.basename(src))[0], _fetcher(root)
+    name, gh = tool_name(root, src), _fetcher(root)
     if gh is None:
         return None, "the checkout has no scripts/lil_tools_fetch.py"
     kept = {v.ship: v for v in ready if v.fetched}
@@ -1210,13 +1232,13 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     root = os.path.abspath(root)
     if not os.path.isfile(loft):
         sys.exit(loft_not_of_tree(root, loft))
-    name = os.path.splitext(os.path.basename(src))[0]
+    name = tool_name(root, src)
     bin_name = name + (".exe" if os.name == "nt" else "")
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         dest = out or run_dir(f"loft-tool-{name}-")
         os.makedirs(dest, exist_ok=True)
         benv = _build_env(root, loft, env, ship=ship, split_ship=split_ship, timeout=timeout)
-        return _build_tool(loft, src, benv, dest, ship, libs, timeout)
+        return _build_tool(loft, src, name, benv, dest, ship, libs, timeout)
     checks = _check_tool(root, src) is not None
     with tools_in_use() if checks else contextlib.nullcontext():
         ready = _variants(root, loft, src, env, ship, split_ship, libs, timeout)
@@ -1245,7 +1267,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     return os.path.join(entry_dir, bin_name)
 
 
-def _build_tool(loft, src, benv, dest, ship, libs, timeout, times=False):
+def _build_tool(loft, src, name, benv, dest, ship, libs, timeout, times=False):
     cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out", dest,
            *(a for d in libs for a in ("--lib", d)), src]
     p = subprocess.run(cmd, capture_output=True, text=True, env=benv, timeout=timeout + 60)
@@ -1255,6 +1277,8 @@ def _build_tool(loft, src, benv, dest, ship, libs, timeout, times=False):
         sys.exit(f"{os.path.basename(src)} did not build:\n{_format_build_err(p.stderr)}")
     if times:
         _say(p.stderr.rstrip())
+    built, exe = exe, os.path.join(dest, name + (".exe" if os.name == "nt" else ""))
+    os.replace(built, exe)
     return exe
 
 
@@ -1302,7 +1326,7 @@ def _build_here(root, loft, src, want, libs, timeout):
                 started = time.time()
                 stage = tempfile.mkdtemp(prefix=f".build-{want.name}-", dir=want.base)
                 try:
-                    build = lambda: _build_tool(loft, src, want.env, stage, want.ship, libs, timeout,
+                    build = lambda: _build_tool(loft, src, want.name, want.env, stage, want.ship, libs, timeout,
                                                 want.times_asked)
                     if _get_state(root, loft, src, want):
                         try:

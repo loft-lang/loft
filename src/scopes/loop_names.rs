@@ -32,6 +32,8 @@ struct Mention {
     backing: Option<u16>,
     /// The variables the value bound names.
     reads: Vec<u16>,
+    /// What the value bound views ([`views_of_value`]).
+    views: Vec<u16>,
     /// A closure built here takes the local's store (`OpSetDbRef` into its record).
     captured: bool,
 }
@@ -126,11 +128,18 @@ fn split_names(
                 let tp = vars.tp(g).with_deps(&Deps::frame1(record));
                 vars.set_type(local, tp);
             }
-            // Nor what the other blocks' binds read: the shared type names the last bind's.
+            // What its own binds view (`@FR-O-Complete`), and not what the other blocks' do.
             if per_block {
                 let binds = || scope.iter().map(|&m| &mentions[m]).filter(|m| m.binds);
+                // The shared type names what the name's LAST bind views, so the others say it
+                // themselves.
                 let mut deps = shared.depend();
                 deps.retain(|d| binds().any(|m| m.reads.contains(d)));
+                for &d in binds().flat_map(|m| &m.views) {
+                    if d != g && !deps.contains(&d) {
+                        deps.push(d);
+                    }
+                }
                 if let Some(b) = binds().filter_map(|m| m.backing).next_back()
                     && !deps.contains(&b)
                 {
@@ -272,6 +281,9 @@ impl Found<'_> {
                 reads: bound
                     .filter(|_| split == Split::PerBlock)
                     .map_or_else(Vec::new, |rhs| named_in(rhs)),
+                views: bound
+                    .filter(|_| split == Split::PerBlock && crate::keys::block_hook_views())
+                    .map_or_else(Vec::new, |rhs| views_of_value(rhs, self.vars, self.data)),
                 captured: false,
             });
         }
@@ -299,6 +311,25 @@ impl Found<'_> {
         {
             last.captured = true;
         }
+    }
+}
+
+/// What a bind of `value` views, as the type of a name bound once says it: the local the place it
+/// reads lies in (a droppable is never copied out of one, `@FR-B-View`), or what the compiler's own
+/// temp it takes over views (a captured loop variable's `__cur_k`).  A block is read as its last
+/// operator (a loop's `{#iter next … }`).  Empty for every other value: a construction and a call
+/// answer a value of their own.
+fn views_of_value(value: &Value, vars: &Function, data: &Data) -> Vec<u16> {
+    match value.unspan() {
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .map_or_else(Vec::new, |last| views_of_value(last, vars, data)),
+        Value::Var(t) if vars.is_compiler_generated(*t) => vars.tp(*t).depend(),
+        v => crate::use_analysis::view_source_place(data, v)
+            .map(|(root, _)| root)
+            .into_iter()
+            .collect(),
     }
 }
 

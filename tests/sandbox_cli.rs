@@ -170,6 +170,77 @@ fn warm_program_cache_does_not_bypass_admission() {
     );
 }
 
+/// `@FR-Cap-Deny` — a sandboxed function in a library file is judged on every native build, not
+/// only on the first.  A per-file build places a library whose header is stored, and a placed
+/// library has no body to judge, so a sandboxed program is built whole.  Three histories, each
+/// for `loft prog.loft` and for `loft --tests --native`: the file replaced under one policy, a
+/// policy added, a policy tightened.
+#[test]
+fn a_sandboxed_library_file_is_judged_on_every_native_build() {
+    const ADMITTED: &str = "pub fn scripted() -> integer { 21 + 21 }\n";
+    const REACHES_FS: &str = "pub fn scripted() -> integer { mtime(\"loft.toml\") }\n";
+    const NONE: &str = "";
+    const STRICT: &str =
+        "[sandbox]\nplug = [\"lib/plug.loft\"]\n[profile.plug]\nallow_libs = [\"code\"]\n";
+    const OPEN: &str = "[sandbox]\nplug = [\"lib/plug.loft\"]\n[profile.plug]\n\
+                        allow_libs = [\"code\"]\nallow = [\"fs#read\"]\n";
+    let histories = [
+        ("replaced", ADMITTED, STRICT),
+        ("added", REACHES_FS, NONE),
+        ("tightened", REACHES_FS, OPEN),
+    ];
+    let root = std::env::temp_dir().join(format!("loft_sblib_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&root);
+    std::thread::scope(|s| {
+        for (name, first_lib, first_policy) in histories {
+            for tests in [false, true] {
+                let dir = root.join(format!("{name}_{tests}"));
+                s.spawn(move || {
+                    fa::create_dir_all(dir.join("lib")).unwrap();
+                    fa::create_dir_all(dir.join("home")).unwrap();
+                    fa::write(
+                        dir.join("prog.loft"),
+                        "use plug;\nfn main() { assert(plug::scripted() != 0, \"ran\"); }\n\
+                         #test\nfn test_it() { assert(plug::scripted() != 0, \"ran\"); }\n",
+                    )
+                    .unwrap();
+                    let run = |lib: &str, policy: &str| -> (bool, String) {
+                        fa::write(dir.join("lib/plug.loft"), lib).unwrap();
+                        fa::write(dir.join("loft.toml"), policy).unwrap();
+                        let mut cmd = loft::platform::process::harness_command(loft_bin());
+                        cmd.env_remove("LOFT_NO_CACHE")
+                            .env_remove("LOFT_PER_FILE")
+                            .env("LOFT_HOME", dir.join("home"));
+                        if tests {
+                            cmd.arg("--tests");
+                        }
+                        let out = cmd
+                            .arg("--native")
+                            .arg(dir.join("prog.loft"))
+                            .current_dir(workspace_root())
+                            .output()
+                            .expect("failed to invoke loft binary");
+                        let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+                        said.push_str(&String::from_utf8_lossy(&out.stderr));
+                        (out.status.success(), said)
+                    };
+                    let (ok, said) = run(first_lib, first_policy);
+                    assert!(ok, "{name}, tests={tests}: the first build runs: {said}");
+                    // Twice: a refused build must not leave a state the next one accepts.
+                    for round in 1..=2 {
+                        let (ok, said) = run(REACHES_FS, STRICT);
+                        assert!(
+                            !ok && said.contains("fs#read"),
+                            "{name}, tests={tests}, build {round} under the policy: {said}"
+                        );
+                    }
+                });
+            }
+        }
+    });
+    let _ = fa::remove_dir_all(&root);
+}
+
 /// A raw field write to heap data in a sandboxed def is rejected (2.4) — mutation
 /// must go through a `*.write` op; construction stays fine.
 #[test]
@@ -435,4 +506,35 @@ fn a_shared_call_variant_takes_its_designation_on_native() {
     let policy = shared_call_policy("\"fn:names\", \"fn:check\", \"fn:dispatch\"");
     let (ok, err) = run("sharedfnnat", SHARED_CALL_PROG, &policy, true);
     assert!(ok, "admission is backend-agnostic; stderr: {err}");
+}
+
+/// `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of an ungated standard-library generic is
+/// standard library: `map` and `filter` over a vector and over its cursor, and a fold, need
+/// no library allowed beyond `code`.
+#[test]
+fn a_sandboxed_def_reaches_an_ungated_stdlib_generic() {
+    let prog = "fn scripted() -> integer {\n\
+                  v = [1, 2, 3].filter(|y| { y != 2 }).map(|y| { y + 100 });\n\
+                  t = 0;\n\
+                  for x in map(v as iterator<integer>, |y| { y * 2 }) { t += x; }\n\
+                  t + v.reduce(0, |a, y| { a + y })\n\
+                }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("stdgeneric", prog, POLICY, false);
+    assert!(ok, "an ungated stdlib generic is safe; stderr: {err}");
+}
+
+/// `@FR-Cap-Call`, `@FR-G-Mono` — an instance of a gated generic is behind its template's
+/// gate: the refusal names the capability, as for a plain function with that gate.
+#[test]
+fn a_gated_generic_instance_is_held_to_its_gate() {
+    let prog = "fn peek<T>(v: vector<T>) -> integer fs#read { len(v) }\n\
+                fn scripted() -> integer { peek([1, 2]) }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("gatedgeneric", prog, POLICY, false);
+    assert!(!ok, "a gated instance without its grant must be rejected");
+    assert!(
+        err.contains("needs capability `fs#read`") && err.contains("fix: add `fs#read`"),
+        "stderr: {err}"
+    );
 }

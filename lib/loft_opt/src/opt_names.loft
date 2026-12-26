@@ -535,7 +535,7 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
   // in every build the file is in (@PLN249's gate).  The name, then the number, part the
   // definitions made at one place.  A file by its name from its root, never where it lies: the
   // same program writes the same C wherever loft and the program are (`source_name`).
-  main_dir = program_dir(main_file(b));
+  root = main_dir(b);
   std = std_dir(b);
   // Each file's name, asked once per file: a program has few files and many functions.
   files: vector<text> = [];
@@ -560,7 +560,7 @@ pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roo
     if at < 0 {
       at = len(files);
       files += [p.file];
-      names += [name_from(p.file, main_dir, std)];
+      names += [name_from(p.file, root, std)];
     }
     // A tab sorts before every byte a path or a name holds, so a file or a name that is the
     // start of another comes first, as Rust's string order puts it.
@@ -712,6 +712,13 @@ pub fn parent_of(p: text) -> text {
 pub fn main_file(b: ir::Bundle) -> text {
   m = main_index(b);
   if m < 0 { "" } else { b.data.definitions[m]!.position.file }
+}
+
+// `Data::source_roots`: the directory the program's files are named from, handed to a library job
+// by the build that started it, else its `main`'s.
+pub fn main_dir(b: ir::Bundle) -> text {
+  given = per_file::given_main_dir();
+  if given != "" { given } else { program_dir(main_file(b)) }
 }
 
 // The directory the standard library was read from: that of the first standard-library

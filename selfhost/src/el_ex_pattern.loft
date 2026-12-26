@@ -2354,6 +2354,8 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   vars.whiles += 1;
   writes = el_vars::set_writes_aside(vars);
   vars.while_marks += [len(vars.active_loops)];
+  vars.reach_seq += 1;
+  vars.while_ids += [vars.reach_seq];
   // `parse_while`: the body runs only where the condition holds, so a non-null proof in it
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
@@ -2363,6 +2365,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   vars.whiles -= 1;
   el_vars::put_writes_back(vars, writes);
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];
+  vars.while_ids = vars.while_ids[0..len(vars.while_ids) - 1];
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }

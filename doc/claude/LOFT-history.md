@@ -153,3 +153,14 @@ after the fix, which is the case that started @PLN176.  Guards:
 - **`long`.**  The `long` type keyword and the `l` literal suffix (`42l`) were removed in
   0.9.0.  There were no external users of pre-0.9.0 loft, so no migration path was needed;
   `loft --migrate-long <path>` exists as an internal utility.
+
+## 2026-12-25 — moved from the reference: notes on closed limits
+
+- **A plain bind of a projection was a view** (`e = v[i]`, `c = o.inner`, `e = first(s)`), until
+  @C181 made every plain bind a copy and left `&` as the link.
+- **A package's own module could be taken by another package's** of the same name, by the
+  consumer's `use` order (loft#976).  It registers under `<package>::<module>`.
+- **Two structs in one file could not share a field name** at different offsets.  Guards:
+  `tests/scripts/23-field-overlap-structs.loft`, `tests/scripts/24-field-overlap-enum-struct.loft`.
+- **`= null` on a `vector<T>?` field emptied it** and `== null` answered false (loft#917).
+- **A captured parameter was freed with the closure record** (#682).

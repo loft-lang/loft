@@ -721,7 +721,24 @@ fn a_hash_table_whose_layout_does_not_hold_refuses_the_load() {
     let live = u32_at(&arena, bucket(full));
     let far = 0x00F0_0000u32;
 
-    let inline_cells: [(&str, usize, u32); 6] = [
+    // The inline table's buckets: 4 bytes each where they are narrow, else 8, the entry's
+    // number in the low 24 bits of a narrow one and in the first word of a wide one.
+    let narrow = iflags & 0x1000_0000 != 0;
+    let ibucket = |i: usize| it + 32 + if narrow { 4 } else { 8 } * i;
+    let ifull = (0..1usize << ((iflags >> 16) & 31))
+        .find(|&i| u32_at(&inline, ibucket(i)) != 0)
+        .expect("a bucket in use");
+    let ilive = u32_at(&inline, ibucket(ifull));
+    let past = if narrow {
+        (ilive & !0xFF_FFFF) | 31
+    } else {
+        41
+    };
+    assert_eq!(u32_at(&inline, it + 20), 31, "thirty handed out");
+
+    let inline_cells: [(&str, usize, u32); 8] = [
+        ("inline_entry_no_bucket_names", ibucket(ifull), 0),
+        ("inline_bucket_past_the_entries", ibucket(ifull), past),
         ("inline_count_past_its_record", it + 28, exp(iflags, 20)),
         ("inline_stride_narrower", it + 28, stride(iflags, 8)),
         ("inline_stride_wider", it + 28, exp(stride(iflags, 24), 5)),
@@ -1177,6 +1194,310 @@ fn a_value_is_loaded_however_deep_it_nests() {
                 "{backend} {program}: the ring is refused as one\n{err}"
             );
         }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+const FILE_WRITER: &str = r#"struct D { id: integer, f: File }
+struct W { n: integer, f: File, by: hash<D[id]> }
+
+fn main() {
+  w = W { n: 5, f: file("own.txt"), by: [] };
+  w.by += [D { id: 7, f: file("own.txt") }];
+  println("wrote {store_persist_copy(w, "file.store")}");
+  h: hash<D[id]> = [];
+  h += [D { id: 7, f: file("own.txt") }];
+  println("wrote {store_persist_copy(h, "files.store")}");
+}
+"#;
+
+const FILE_READER: &str = r#"struct D { id: integer, f: File }
+struct W { n: integer, f: File, by: hash<D[id]> }
+
+fn all(f: File) -> text { f#read(30) as text }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  a = file("other.txt");
+  b = file("other.txt");
+  first = a#read(3) as text;
+  second = b#read(3) as text;
+  if (env_variable("MODE") ?? "") == "key" {
+    h: hash<D[id]> = [];
+    ok = store_load_key(h, p, 7);
+    println("{first} {second} {ok} [{all(h[7].f)}]");
+    return;
+  }
+  w = W { n: 0, f: file("unset.txt"), by: [] };
+  ok = store_load(w, p);
+  println("{first} {second} {ok} [{all(w.f)}] [{all(w.by[7].f)}]");
+}
+"#;
+
+/// `@FR-H-Handle` — a `File` read from an image names no open handle: it opens the file its
+/// path names, whatever number the image holds where the writer's handle was.
+///
+/// The number was used as it stood, so it named whichever file the reading program had open
+/// under it.  The reader opens `other.txt` twice first.  Each cell writes one number over
+/// every handle in the image and loads it whole, one entry by its key, and through the
+/// conversion of a layout with one field more.
+///
+/// Expected, fixed in advance, on both backends: `oth oth true`, then `own content` for each
+/// `File` loaded; the untouched images answer the same.
+///
+/// @falsified-at: 0801bff7fe — `--interpret read.loft file_0` read `other content` for both.
+#[test]
+fn a_file_in_an_image_opens_the_file_its_path_names() {
+    let dir = std::env::temp_dir().join(format!("loft_image_file_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("own.txt"), "own content").expect("a file");
+    fa::write(dir.join("other.txt"), "other content").expect("a file");
+    fa::write(dir.join("write.loft"), FILE_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), FILE_READER).expect("reader");
+    let newer = FILE_READER
+        .replace(
+            "struct W { n: integer,",
+            "struct W { n: integer, more: integer,",
+        )
+        .replace("W { n: 0,", "W { n: 0, more: 0,");
+    fa::write(dir.join("newer.loft"), newer).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true\nwrote true", "{err}");
+
+    // A `File` that was never opened: its path's record, then the null handle.
+    let unopened = i32::MIN.to_le_bytes();
+    let handles = |image: &[u8]| -> Vec<usize> {
+        (24..image.len() - 4)
+            .step_by(4)
+            .filter(|&b| {
+                let path = u32_at(image, b - 4) as usize * 8;
+                image[b..b + 4] == unopened
+                    && path != 0
+                    && image.get(path + 8..path + 15) == Some(b"own.txt".as_slice())
+            })
+            .collect()
+    };
+    let mut images = vec!["file".to_string()];
+    let mut keyed = vec!["files".to_string()];
+    for (base, names, count) in [("file", &mut images, 2), ("files", &mut keyed, 1)] {
+        let image = fa::read(dir.join(format!("{base}.store"))).expect("the image");
+        let sidecar = fa::read(dir.join(format!("{base}.store.dschema"))).expect("its sidecar");
+        let at = handles(&image);
+        // A record the writer gave back may still hold one more.
+        assert!(at.len() >= count, "{base}: {} handles found", at.len());
+        for number in [0u32, 1, 4, 5, 1000] {
+            let mut changed = image.clone();
+            for b in &at {
+                changed[*b..*b + 4].copy_from_slice(&number.to_le_bytes());
+            }
+            let name = format!("{base}_{number}");
+            fa::write(dir.join(format!("{name}.store")), &changed).expect("an image");
+            fa::write(dir.join(format!("{name}.store.dschema")), &sidecar).expect("a sidecar");
+            names.push(name);
+        }
+    }
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        for image in &images {
+            for program in ["read.loft", "newer.loft"] {
+                let (out, err) = loft(&dir, backend, program, &format!("{image}.store"), "");
+                assert_eq!(
+                    out, "oth oth true [own content] [own content]",
+                    "{backend} {program} {image}\n{err}"
+                );
+            }
+        }
+        for image in &keyed {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{image}.store"), "key");
+            assert_eq!(
+                out, "oth oth true [own content]",
+                "{backend} {image}\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Sound` — the layout an image was written under holds together before the conversion
+/// reads the image through it: every type takes room, a field lies inside its struct, and no
+/// struct holds itself.
+///
+/// The offsets and sizes were followed as they stood.  Each cell changes one of them in the
+/// sidecar of `OLD_WRITER`'s first image and leaves the image alone.
+///
+/// Expected, fixed in advance, on both backends: the untouched pair converts as
+/// `a 5 len 4 sum 406 b 0`; each changed one is refused, the line saying which type.
+///
+/// @falsified-at: 0801bff7fe — `--interpret field_past_its_struct` stopped on a store bound.
+#[test]
+fn a_layout_that_does_not_hold_together_refuses_the_conversion() {
+    let dir = std::env::temp_dir().join(format!("loft_image_layout_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), OLD_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), NEW_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true\nwrote true", "{err}");
+    let image = fa::read(dir.join("old.store")).expect("the image");
+    let sidecar = fa::read_to_string(dir.join("old.store.dschema")).expect("its sidecar");
+    let cells = [
+        (
+            "field_past_its_struct",
+            "a@0:integer",
+            "a@9000:integer",
+            "does not lie inside",
+        ),
+        (
+            "type_without_size",
+            "integer\tsize=8",
+            "integer\tsize=0",
+            "has no size",
+        ),
+        (
+            "element_without_size",
+            "integer\tsize=8",
+            "Zero\tsize=0\tstruct{}\ninteger\tsize=8",
+            "`Zero` has no size",
+        ),
+        ("struct_in_itself", "a@0:integer", "a@0:W", "holds itself"),
+    ];
+    for (tag, from, to, _) in cells {
+        assert!(sidecar.contains(from), "{tag}: `{from}` in\n{sidecar}");
+        fa::write(dir.join(format!("{tag}.store")), &image).expect("an image");
+        // A vector's line names its element's size too: the layout still agrees with itself.
+        let mut changed = sidecar.replace(from, to);
+        if tag == "type_without_size" {
+            changed = changed.replace("elem_size=8", "elem_size=0");
+        }
+        if tag == "element_without_size" {
+            changed = changed.replace("vector<integer>(elem_size=8)", "vector<Zero>(elem_size=0)");
+            assert!(
+                changed.contains("vector<Zero>"),
+                "{tag}: no vector in\n{changed}"
+            );
+        }
+        fa::write(dir.join(format!("{tag}.store.dschema")), changed).expect("a sidecar");
+    }
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (out, err) = loft(&dir, backend, "read.loft", "old.store", "");
+        assert_eq!(out, "loaded true a 5 len 4 sum 406 b 0", "{backend}\n{err}");
+        for (tag, _, _, why) in cells {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{tag}.store"), "");
+            assert_eq!(out, "loaded false", "{backend} {tag}\n{err}");
+            assert!(
+                err.contains(why),
+                "{backend} {tag}: and says why ({why})\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Sound`, `@FR-H-Removed` — a value holding a reference to a removed record is sound, and
+/// is saved.
+///
+/// Expected, fixed in advance, on both backends: the reference reads null, so the value verifies,
+/// is saved, and reads null in the loaded copy, which holds the five records left.
+///
+/// @falsified-at: 1e05a8bf55 — `store_verify` answered false on both backends, and the
+/// interpreter's save false with the earlier file left in place (release 2026.12.0 saved it).
+#[test]
+fn a_reference_to_a_removed_record_is_saved_as_null() {
+    let removed = r#"
+struct R { k: integer, w: text }
+struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
+fn main() {
+  g = G { };
+  for i in 0..6 { g.all += [R { k: i, w: "w{i}" }]; }
+  g.pick = g.by[2];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.by[2] = null;
+  println("saved {store_verify(g)} {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.pick == null} {store_verify(h)}");
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("loft_image_save_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("save.loft"), removed).unwrap();
+    for backend in ["--interpret", "--native"] {
+        let (out, err) = loft(&dir, backend, "save.loft", "", "");
+        assert_eq!(
+            out, "saved true\nsaved true true\nloaded true 5 true true",
+            "{backend}\n{err}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Side`, `@FR-H-Removed` — an image is read without the removed records of the value it
+/// is loaded into: a reference in it that names no record is refused, not read as null because
+/// that value once had a removed record there.
+///
+/// Expected, fixed in advance, on both backends: of the copies whose reference names record 0 to
+/// 199, a value that removed six records of its own takes those a fresh value takes and no other:
+/// the null, the six that name one of the image's records, and two whose record has room for one.
+///
+/// Falsified with the C load leaving the target's removed set in place for the walk: 26 taken.
+#[test]
+fn a_load_does_not_read_the_removed_records_of_its_target() {
+    let program = r#"
+struct R { k: integer, w: text }
+struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
+fn full() -> G { g = G { }; for i in 0..6 { g.all += [R { k: i, w: "w{i}" }]; } g }
+fn main() {
+  if (env_variable("MODE") ?? "") == "write" {
+    g = full();
+    g.pick = g.by[2];
+    println("saved {store_persist_copy(g, "a.store")}");
+    return;
+  }
+  took = 0;
+  fresh = 0;
+  gone = 0;
+  for i in 0..200 {
+    h = full();
+    for k in 0..6 { h.pick = h.by[k]; h.by[k] = null; }
+    if h.pick == null { gone += 1; }
+    if store_load(h, "c{i}.store") { took += 1; }
+    n = G { };
+    if store_load(n, "c{i}.store") { fresh += 1; }
+  }
+  println("gone {gone} fresh {fresh} took {took}");
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("loft_image_target_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("p.loft"), program).unwrap();
+    let (out, err) = loft(&dir, "--interpret", "p.loft", "", "write");
+    assert_eq!(out, "saved true", "{err}");
+    let image = fa::read(dir.join("a.store")).unwrap();
+    let sidecar = fa::read(dir.join("a.store.dschema")).unwrap();
+    // The root's one reference: slot, record, and byte 8 of it.
+    let at = (16..48)
+        .step_by(4)
+        .find(|&b| u32_at(&image, b + 4) != 0 && u32_at(&image, b + 8) == 8)
+        .expect("the reference in the root record");
+    for n in 0..200u32 {
+        let mut copy = image.clone();
+        copy[at + 4..at + 8].copy_from_slice(&n.to_le_bytes());
+        fa::write(dir.join(format!("c{n}.store")), copy).unwrap();
+        fa::write(dir.join(format!("c{n}.store.dschema")), &sidecar).unwrap();
+    }
+    for backend in ["--interpret", "--native"] {
+        let (out, err) = loft(&dir, backend, "p.loft", "", "read");
+        let tail: String = err.lines().rev().take(4).collect::<Vec<_>>().join("\n");
+        assert_eq!(out, "gone 200 fresh 9 took 9", "{backend}\n{tail}");
     }
     let _ = fa::remove_dir_all(&dir);
 }

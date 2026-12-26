@@ -22,11 +22,12 @@ fn f_for_filter(v: const vector<integer>) -> integer {
   for x in [for y in v if y % 3 == 0 { y * 2 }] { t += x; }
   t
 }
-// fused twice: filter into map, map into reduce; the odd ones 3,1,1,5,9,5,3 sum 27, x10.
+// nothing to fuse: a chain is one walk (@C212), so no vector stands between its stages or
+// before the fold; the odd ones 3,1,1,5,9,5,3 sum 27, x10.
 fn f_chain(v: const vector<integer>) -> integer {
   v.filter(|x| { x % 2 == 1 }).map(|x| { x * 10 }).reduce(0, |a, x| { a + x })
 }
-// fused once: the first map into the second, whose result is the answer.
+// nothing to fuse: the two maps are one walk (@C212), whose result is the answer.
 fn f_map_map(v: const vector<integer>) -> vector<integer> {
   v.map(|x| { x + 1 }).map(|x| { x * 3 })
 }

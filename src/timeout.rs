@@ -203,14 +203,21 @@ pub fn arm(timeout_secs: u64, grace_secs: u64) {
             print_breadcrumb_and_abort(timeout_secs, grace_secs);
         })
         .expect("loft: failed to spawn watchdog thread");
-    if std::env::var_os("LOFT_TIMING").is_some() {
+    if std::env::var_os("LOFT_TIMING").is_some()
+        || std::env::var("LOFT_BUILD_TIMES").is_ok_and(|v| !v.is_empty() && v != "0")
+    {
         start_phase_sampler();
     }
 }
 
 /// Samples taken of the breadcrumb, per phase (and per file while parsing): what
-/// [`phase_samples_report`] prints.  Filled only under `LOFT_TIMING` with a deadline armed.
+/// [`phase_samples_report`] prints.  Filled only under `LOFT_TIMING` or `LOFT_BUILD_TIMES`, with a
+/// deadline armed.
 static PHASE_SAMPLES: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+
+/// The same samples per source file: the file of the function a pass was at work on, or the file
+/// being read ([`file_samples`]).
+static FILE_SAMPLES: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
 
 /// How often the phase sampler reads the breadcrumb.
 const PHASE_SAMPLE_EVERY: Duration = Duration::from_millis(5);
@@ -224,19 +231,44 @@ fn start_phase_sampler() {
         .spawn(|| {
             loop {
                 std::thread::sleep(PHASE_SAMPLE_EVERY);
-                let key = match BREADCRUMB.try_lock() {
-                    Ok(bc) if bc.phase == "parse" => format!("parse {}", bc.file),
-                    Ok(bc) if !bc.phase.is_empty() => bc.phase.to_string(),
+                let (key, file) = match BREADCRUMB.try_lock() {
+                    Ok(bc) if bc.phase == "parse" => {
+                        (format!("parse {}", bc.file), bc.file.clone())
+                    }
+                    Ok(bc) if !bc.phase.is_empty() => (bc.phase.to_string(), bc.file.clone()),
                     _ => continue,
                 };
-                if let Ok(mut samples) = PHASE_SAMPLES.lock() {
-                    match samples.iter_mut().find(|(k, _)| *k == key) {
-                        Some((_, n)) => *n += 1,
-                        None => samples.push((key, 1)),
-                    }
+                count(&PHASE_SAMPLES, key);
+                if !file.is_empty() {
+                    count(&FILE_SAMPLES, file);
                 }
             }
         });
+}
+
+fn count(samples: &Mutex<Vec<(String, u32)>>, key: String) {
+    if let Ok(mut samples) = samples.lock() {
+        match samples.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += 1,
+            None => samples.push((key, 1)),
+        }
+    }
+}
+
+/// The sampled time in milliseconds the compiler spent on each source file so far, under the
+/// name its positions carry; a pass over the whole program counts for none.  Empty when the
+/// sampler never ran.
+#[must_use]
+pub fn file_samples() -> Vec<(String, u64)> {
+    let every = u64::try_from(PHASE_SAMPLE_EVERY.as_millis()).unwrap_or(0);
+    FILE_SAMPLES.lock().map_or_else(
+        |_| Vec::new(),
+        |s| {
+            s.iter()
+                .map(|(f, n)| (f.clone(), u64::from(*n) * every))
+                .collect()
+        },
+    )
 }
 
 /// `LOFT_TIMING phase …` lines, most time first: the sampled time each compiler phase took so

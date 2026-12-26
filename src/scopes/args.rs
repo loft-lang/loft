@@ -135,15 +135,7 @@ fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
 /// fallback makes.  A call chain deeper than [`WRITES_DEPTH`] answers yes: a copy is never
 /// wrong, only slower.
 pub(crate) fn writes_vector(v: &Value, x: u16, data: &Data) -> bool {
-    writes_vector_at(v, x, None, data, 0)
-}
-
-/// [`writes_vector`] for a destination PLACE: also a user call handed the place itself or a
-/// projection prefix of it — `grow(b.v)` or `fill(b.h)` for the place `b.h.v` — at a parameter
-/// the callee may write.  A field or an element is handed as its projection, never as the root
-/// variable, so the root's own test cannot see it (`@FR-E-Asgn-Compound`).
-pub(crate) fn writes_vector_place(v: &Value, place: &Value, data: &Data) -> bool {
-    place_root(place, data).is_some_and(|x| writes_vector_at(v, x, Some(place), data, 0))
+    writes_vector_at(v, x, data, 0)
 }
 
 const WRITES_DEPTH: u8 = 6;
@@ -164,35 +156,10 @@ const VECTOR_MUTATORS: &[&str] = &[
     "OpReserveVector",
 ];
 
-fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth: u8) -> bool {
+fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
     // A write TARGET reached from `x`: `x` itself or a projection chain rooted in it.
     fn names(a: &Value, x: u16) -> bool {
         a.any_node(&mut |n| matches!(n, Value::Var(y) if *y == x))
-    }
-    // The place itself or a projection prefix of it handed to a call: `b.v` or `b.h` for the
-    // place `b.h.v`.  The root alone is `hands`'s.
-    fn hands_place(a: &Value, place: &Value, data: &Data) -> bool {
-        let mut q = place;
-        loop {
-            if matches!(q.unspan(), Value::Var(_)) {
-                return false;
-            }
-            if crate::parser::fit::same_place(data, a, q) {
-                return true;
-            }
-            match q.unspan() {
-                Value::Call(d, args)
-                    if (*d as usize) < data.definitions.len()
-                        && PLACE_PROJECTIONS.contains(&data.def(*d).name()) =>
-                {
-                    let Some(first) = args.first() else {
-                        return false;
-                    };
-                    q = first;
-                }
-                _ => return false,
-            }
-        }
     }
     // The vector itself handed to a call: `x`, or its `&` (`OpCreateStack(x)`).  An element
     // value (`f(v[0])`) is not the vector.
@@ -218,7 +185,7 @@ fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth
                     || (name == "OpMoveVector" && args.get(1).is_some_and(|a| names(a, x)))
             } else {
                 args.iter().enumerate().any(|(k, a)| {
-                    (hands(a, x, data) || place.is_some_and(|p| hands_place(a, p, data)))
+                    hands(a, x, data)
                         && def.attributes.get(k).is_none_or(|p| {
                             !p.constant
                                 && (matches!(p.typedef.base(), Type::RefVar(_))
@@ -254,7 +221,7 @@ fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
         });
     }
     let code = data.def(d).code();
-    matches!(code, Value::Null) || writes_vector_at(code, k, None, data, depth)
+    matches!(code, Value::Null) || writes_vector_at(code, k, data, depth)
 }
 
 /// Is parameter `k` of `d` a scalar?  A scalar holds no vector, so no call writes one through
@@ -279,7 +246,7 @@ pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
     let mut out = Vec::new();
     for k in (0..n).filter(|&k| !scalar_param(data, d, k)) {
         let depths: String = (1..=WRITES_DEPTH)
-            .filter(|&t| writes_vector_at(code, k, None, data, t))
+            .filter(|&t| writes_vector_at(code, k, data, t))
             .map(|t| char::from(b'0' + t))
             .collect();
         if !depths.is_empty() {
@@ -1039,14 +1006,7 @@ impl Scopes<'_> {
                 );
             }
             self.lift_rebound_place(outer_call, &mut preamble, &mut ls, function, data);
-            self.read_compound_place_first(
-                outer_call,
-                &mut preamble,
-                &mut ls,
-                &mut postamble,
-                function,
-                data,
-            );
+            self.read_compound_place_first(outer_call, &mut preamble, &mut ls, function, data);
         }
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
@@ -1508,24 +1468,22 @@ impl Scopes<'_> {
         Some(field)
     }
 
-    /// `@FR-E-Asgn-Compound` for a text or vector append: `place += e` reads the place's value,
-    /// then reduces `e`, then writes the place.  The append ops read their place when they run,
-    /// after `e`, so a right side that WRITES the place's root — rebinds it, appends to it,
-    /// hands it to a `&` — had its write kept and the old value lost: `s += { s = "X"; "y" }`
-    /// answered `Xy`, `v += { v = [9]; [4] }` answered `[9,4]` (@PLN236 P15-D3).  A text
-    /// variable takes its value into a temp first, then the right side into another, and is
-    /// set back to its value before the append.  A vector place has its indices lifted, its
-    /// contents copied into a store of its own ([`Self::copy_vector_into_lift`]), the right
-    /// side appended to the copy, and after the call the place — reduced at the write, as
-    /// `(E-Asgn)` reduces it — cleared and given the copy.  A right side that only reads the
-    /// place (`v += v`, `s += len(s)`) pays nothing.  A text field or element is a temp already
+    /// `@FR-E-Asgn-Compound` for a text append: `place += e` reads the place's value, then
+    /// reduces `e`, then writes the place.  The append reads its place when it runs, after `e`,
+    /// so a right side that WRITES the variable — rebinds it, appends to it, hands it to a `&` —
+    /// would have its write kept and the old value lost: `s += { s = "X"; "y" }` would answer
+    /// `Xy` (@PLN236 P15-D3).  The variable's value is taken into a temp first, then the right
+    /// side into another, and the variable is set back before the append.  A right side that only
+    /// reads the place (`s += len(s)`) pays nothing.  A text field or element is a temp already
     /// (`assign_var_nr`).  `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves every append as it is.
+    ///
+    /// A LIST append keeps what its right side appended to the same list, and the right side's
+    /// value follows it (`(D-op-27)`): `lines += [flush(word, lines)]` holds both.
     fn read_compound_place_first(
         &mut self,
         callee: u32,
         preamble: &mut Vec<Value>,
         ls: &mut [Value],
-        postamble: &mut Vec<Value>,
         function: &mut Function,
         data: &Data,
     ) {
@@ -1556,44 +1514,6 @@ impl Scopes<'_> {
                 let value = std::mem::replace(&mut ls[1], Value::Var(rhs));
                 preamble.push(v_set(rhs, value));
                 preamble.push(v_set(x, Value::Var(old)));
-            }
-            "OpAppendVector" if ls.len() == 3 => {
-                // A place rooted in no variable answers no: `writes_vector_place` asks it.
-                if !writes_vector_place(&ls[1], &ls[0], data) {
-                    return;
-                }
-                let elem =
-                    [&ls[1], &ls[0]].into_iter().find_map(|o| {
-                        match Self::operand_raw_type(o, function, data)?.peel_link() {
-                            Type::Vector(elem, _) => Some(elem.as_ref().clone()),
-                            _ => None,
-                        }
-                    });
-                let Some(elem) = elem else {
-                    return;
-                };
-                self.lift_place_indices(&mut ls[0], preamble, function, data, true);
-                let place = ls[0].clone();
-                let tp = ls[2].clone();
-                let Some(copy) = self.copy_vector_into_lift(
-                    place.clone(),
-                    &elem,
-                    tp.clone(),
-                    preamble,
-                    function,
-                    data,
-                ) else {
-                    return;
-                };
-                ls[0] = copy.clone();
-                postamble.push(Value::Call(
-                    data.def_nr("OpClearVector"),
-                    vec![place.clone()],
-                ));
-                postamble.push(Value::Call(
-                    data.def_nr("OpAppendVector"),
-                    vec![place, copy, tp],
-                ));
             }
             _ => {}
         }

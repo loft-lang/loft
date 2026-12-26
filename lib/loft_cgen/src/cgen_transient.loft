@@ -1266,6 +1266,17 @@ fn vname(x: Cx, w: W, v: integer) -> text {
   x.b.data.definitions[w.index]!.variables.variables[v]!.name
 }
 
+// Does `link` name the variable of a transient value?  Such a value is a plain struct pointer, which
+// no store link can name: the body is refused, and written with stores.
+pub fn refuses_link(b: ir::Bundle, w: W, link: ir::Node) -> boolean {
+  named = cgen_ref::stack_var(b, link);
+  if named < 0 || !tr_is(w, named) {
+    return false;
+  }
+  refuse(w, "a link to a transient value");
+  true
+}
+
 pub fn tr_is(w: W, v: integer) -> boolean {
   w.tr.any && v >= 0 && (w.tr.kind[v] ?? 0) > 0
 }

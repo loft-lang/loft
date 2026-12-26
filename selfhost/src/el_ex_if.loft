@@ -447,7 +447,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       el_trace::route(e, "if_join=null_beside_tagged_slot");
     }
     tsl = el_ex_return::tag_leaves(e, vars, f.code, tslot, tpt);
-    tnl = retail(el_ir::unspan(t.code), el::cl(e, "OpNullRefSentinel", []), tpt);
+    tnl = append_or_retail_null(e, el_ir::unspan(t.code), el::cl(e, "OpNullRefSentinel", []), tpt);
     if tsl != null && tnl != null {
       return ex(el_ir::v_if(c.code, tnl!, tsl!), tpt);
     }
@@ -478,7 +478,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       NdBlock { block } => {
         nb = block[0]!;
         if len(nb.operators) > 0 {
-          nb.operators[-1] = nv!;
+          if !(el_ir::unspan(nb.operators[-1]!) is NdNull) && el_convert::yields_only_null(e, nb.operators[-1]!) {
+            nb.operators += [nv!];
+          } else {
+            nb.operators[-1] = nv!;
+          }
         }
         tc = ir::NdBlock { block: [nb] };
       },
@@ -551,7 +555,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     sl = el_ex_return::tag_leaves(e, vars, if f.tp is TyNull { t.code } else { f.code }, slot_t, pt);
     // (The `null` arm keeps the slot's type where it follows the slot, and takes the pointer's
     // where it comes first — as Rust prints the two orders.)
-    nl = retail(el_ir::unspan(if f.tp is TyNull { f.code } else { t.code }), el::cl(e, "OpNullRefSentinel", []), if f.tp is TyNull { slot_t } else { pt });
+    nl = retail_null(e, el_ir::unspan(if f.tp is TyNull { f.code } else { t.code }), el::cl(e, "OpNullRefSentinel", []), if f.tp is TyNull { slot_t } else { pt });
     if sl != null && nl != null {
       return ex(if f.tp is TyNull { el_ir::v_if(c.code, sl!, nl!) } else { el_ir::v_if(c.code, nl!, sl!) }, pt);
     }
@@ -611,7 +615,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       return ex(ir::NdNull, et);
     }
     nl = el_convert::null_of(e, el_types::base(et));
-    fb = if nl == null { null } else { retail(f.code, nl, et) };
+    fb = if nl == null { null } else { retail_null(e, f.code, nl, et) };
     if fb != null {
       return ex(el_ir::v_if(c.code, t.code, fb!), et);
     }
@@ -622,7 +626,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if e.first_pass {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
-    fbo = retail(f.code, el::cl(e, "OpNullRefSentinel", []), t.tp);
+    fbo = retail_null(e, f.code, el::cl(e, "OpNullRefSentinel", []), t.tp);
     if fbo != null {
       return ex(el_ir::v_if(c.code, t.code, fbo!), t.tp);
     }
@@ -647,7 +651,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       tt = el_types::with_deps(t.tp, td);
       tc = arm_typed(t.code, td);
     }
-    fb = retail(f.code, nl, tt);
+    fb = retail_null(e, f.code, nl, tt);
     if nl != null && fb != null {
       jt = if variant_lift { ir::TyEnum { n: el_types::variant_parent(e, tt), is_ref: true, dep: el_types::deps(tt) } } else { tt };
       return ex(el_ir::v_if(c.code, tc, fb!), ir::TyOptional { inner: jt });
@@ -1092,6 +1096,45 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
     },
     _ => null
   }
+}
+
+fn append_or_retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
+  if tail == null {
+    return null;
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdNull) && el_convert::yields_only_null(e, bl.operators[-1]!) {
+        bl.operators += [tail!];
+        bl.result = [t];
+        return ir::NdBlock { block: [bl] };
+      }
+    },
+    _ => {}
+  }
+  retail(code, tail, t)
+}
+
+fn retail_null(e: el::El, code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
+  if tail == null {
+    return null;
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdNull) {
+        cnl = el_convert::convert_null_leaves(e, bl.operators[-1]!, tail!, t);
+        if cnl != null {
+          bl.operators[len(bl.operators) - 1] = cnl!;
+          bl.result = [t];
+          return ir::NdBlock { block: [bl] };
+        }
+      }
+    },
+    _ => {}
+  }
+  retail(code, tail, t)
 }
 
 // `Parser::arm_expectation`: what the else arm is read against — a plain integer as the

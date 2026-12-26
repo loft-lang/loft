@@ -356,7 +356,7 @@ class Integration(unittest.TestCase):
         with open(os.path.join(d, "gh"), "w", encoding="utf-8") as fh:
             fh.write(f"#!{sys.executable}\n" + GH)
         os.chmod(os.path.join(d, "gh"), 0o755)
-        self.commit(self.mine, {"c.txt": str(len(self.logged())) + " ".join(args)})
+        self.commit(self.mine, {"c.txt": self.head(self.mine)})
         said = self.run_("push", *args, code=code, say=say, PATH=d + os.pathsep + os.environ["PATH"], RUNS=self.state, **env)
         return [l for l in self.logged() if "cancel" in l], said
 
@@ -392,6 +392,34 @@ class Integration(unittest.TestCase):
         before = self.integration()
         self.assertEqual(self.push("--urgent", "a fix", code=1, say="only moves forward")[0], [])
         self.assertEqual(self.integration(), before)
+
+    def lacks(self, branch):
+        """`branch` gets a fix that no pass has: neither push goes, and nothing is stopped.  Merged
+        as the refusal says, it goes."""
+        before = self.integration()
+        self.commit(self.joins, {"fix.txt": branch}, message=f"a fix on {branch}")
+        self.ready(branch)
+        said = self.push(code=1, say=f"this commit lacks 1 of the commits on {branch}:")[1]
+        self.assertRegex(said, rf"  \w+ a fix on {branch}\n  they come in with: git merge origin/{branch}\n")
+        self.assertEqual(self.push("--urgent", "a fix", code=1, say="integration was not pushed")[0], [])
+        self.assertEqual(self.integration(), before)
+        self.git(self.mine, "merge", "-q", f"origin/{branch}")
+        self.push()
+        self.assertEqual(self.integration(), self.head(self.mine))
+
+    def test_a_push_without_the_fixes_of_the_daily_pr_is_refused(self):
+        self.lacks("daily-pr")
+
+    def test_a_push_without_main_is_refused(self):
+        self.lacks("main")
+
+    def test_a_daily_pr_that_merged_and_is_gone_refuses_nothing(self):
+        self.commit(self.joins, {"fix.txt": "1"})
+        self.ready("daily-pr")
+        self.push(code=1, say="on daily-pr")
+        self.git(self.joins, "push", "-q", "origin", ":refs/heads/daily-pr")
+        self.push()
+        self.assertEqual(self.integration(), self.head(self.mine))
 
 
 if __name__ == "__main__":

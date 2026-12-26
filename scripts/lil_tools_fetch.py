@@ -12,7 +12,8 @@
 
 `loft` is offered by the stamp of its sources (`build.rs`, `scratch.source_stamp`), so it is there
 for a checkout whose `src/`, `default/`, `loft-ffi/src`, `Cargo.toml` and `Cargo.lock` are those
-of a commit of the `integration` branch.  It is Linux x86_64 only.
+of a commit of the `integration` branch.  Where it is not, the public pre-release `daily` is asked
+(`scripts/daily_release.py`): the build for users of the newest `main`.  It is Linux x86_64 only.
 
 A check that misses a tool does this by itself (`selfhost/bench/scratch.py`, `from_github`); by
 hand it fetches ahead.  Two places are asked:
@@ -56,8 +57,11 @@ EVENTS = ("push", "workflow_dispatch")
 LOOKUP_SECONDS = 10
 DOWNLOAD_SECONDS = 300
 KEEP_DOWNLOADS = 3
+DAILY_WAITS = (5, 10)
 SOURCES = "selfhost and lib sources"
 OFFERS = f"https://github.com/{REPO}/releases/download/tools"
+DAILY = f"https://github.com/{REPO}/releases/download/daily"
+DAILY_NAME = "x86_64-unknown-linux-gnu"
 OFFER_LIST = f"https://api.github.com/repos/{REPO}/releases/tags/tools"
 _LISTED = {}
 _LIST_GUARD = threading.Lock()
@@ -112,10 +116,10 @@ def _listed_sha(asset):
         return _LISTED.get(asset)
 
 
-def download(asset, dest, replaced=False):
+def download(asset, dest, replaced=False, base=None):
     """The file `asset` of the pre-release to the file `dest`: whether there is one.  GitHub's list
     of sha256 is a minute old at times, so it says nothing of a name whose content is `replaced`."""
-    answer = _open(f"{OFFERS}/{asset}")
+    answer = _open(f"{base or OFFERS}/{asset}")
     if answer is None:
         return False
     ends = time.monotonic() + DOWNLOAD_SECONDS
@@ -170,8 +174,8 @@ def offered(entry, exe):
         os.chmod(exe, 0o755)
     except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
         raise Refused(f"{asset} did not arrive whole: {e}")
-    if not _starts(exe):
-        raise Refused(f"{asset} does not start on this system")
+    if why := _no_start(exe):
+        raise Refused(f"{asset} does not start on this system: {why}")
     return True
 
 
@@ -370,17 +374,20 @@ def _download(root, run, artifact):
     return dest
 
 
-def _starts(exe):
-    """Whether the tool `exe` runs here from its own directory: told nothing to do, a tool answers
-    with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
+def _no_start(exe):
+    """Why the tool `exe` does not run here from its own directory, or `None`: told nothing to do, a
+    tool answers with its usage (exit 2) or nothing (0).  It is run in an empty directory with an empty home, so
     a library that only this machine's user has does not hide that one is missing beside it."""
     with tempfile.TemporaryDirectory(prefix="loft-tool-start-") as empty:
         try:
             p = subprocess.run([os.path.abspath(exe)], cwd=empty, env={"PATH": os.defpath, "HOME": empty},
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-    return p.returncode in (0, 2)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+    if p.returncode in (0, 2):
+        return None
+    said = " ".join((p.stderr + p.stdout).decode("utf-8", "replace").split())
+    return f"exit {p.returncode}, it said: {said[-400:] or 'nothing'}"
 
 
 def _loads(exe):
@@ -404,8 +411,8 @@ def fetch(root, name, found, inputs=None):
     exe = os.path.join(from_dir, name)
     if not os.path.isfile(exe):
         raise Refused(f"run {found.run} on GitHub holds no {name}")
-    if not _starts(exe):
-        raise Refused(f"GitHub's build of {found.sha[:10]} does not start on this system")
+    if why := _no_start(exe):
+        raise Refused(f"GitHub's build of {found.sha[:10]} does not start on this system: {why}")
     manifest = os.path.join(from_dir, scratch.MANIFEST)
     if inputs is not None and os.path.isfile(manifest):
         with open(manifest, encoding="utf-8") as fh:
@@ -417,13 +424,46 @@ def fetch(root, name, found, inputs=None):
     return from_dir
 
 
-def get_loft(dest):
+def _daily_loft(exe):
+    """Download `main`'s daily build to `exe` where it was made from this checkout's sources:
+    whether it was.  Its files are replaced one by one, so one that differs from the checksum
+    beside it is asked for again."""
+    text, packed = exe + ".txt", exe + ".gz"
+    asset = f"loft-runtime-{DAILY_NAME}.tar.gz"
+    for wait in (0, *DAILY_WAITS):
+        time.sleep(wait)
+        if not linux() or not download(f"loft-{DAILY_NAME}.txt", text, True, DAILY):
+            return False
+        with open(text, encoding="utf-8") as fh:
+            said = [line.split() for line in fh]
+        if ["sources:", scratch.source_stamp(ROOT)] not in said:
+            return False
+        if download(asset, packed, True, DAILY):
+            with open(packed, "rb") as fh:
+                got = hashlib.sha256(fh.read()).hexdigest()
+            if ["sha256:", got, asset] in said:
+                break
+    else:
+        raise Refused("the daily build is being replaced on GitHub: ask again in a minute")
+    try:
+        with tarfile.open(packed) as tar, open(exe, "wb") as dst:
+            shutil.copyfileobj(tar.extractfile(f"loft-runtime-{DAILY_NAME}/bin/loft"), dst)
+    except (OSError, EOFError, KeyError, tarfile.TarError, zlib.error) as e:
+        raise Refused(f"{asset} did not arrive whole: {e}")
+    os.chmod(exe, 0o755)
+    if not _loads(exe):
+        raise Refused(f"{asset} does not start on this system")
+    return True
+
+
+def get_loft(dest, find=None):
     """Put the `loft` offered for this checkout's sources at `dest`: whether one is offered.  It
-    takes the place of `dest` whole, so a run of the old one goes on undisturbed."""
+    takes the place of `dest` whole, so a run of the old one goes on undisturbed.  `find` downloads
+    it: from the `tools` pre-release unless told otherwise."""
     os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
     new = f"{dest}.new-{os.getpid()}"
     try:
-        if not _offered_loft(new):
+        if not (find or _offered_loft)(new):
             return False
         # Asked where it will lie, since a loft finds its standard library from there; and after
         # the download, since the sources may have been edited meanwhile.
@@ -432,7 +472,7 @@ def get_loft(dest):
             raise Refused(f"the loft offered does not fit: {stale}")
         os.replace(new, dest)
     finally:
-        for left in (new, new + ".gz"):
+        for left in (new, new + ".gz", new + ".txt"):
             if os.path.exists(left):
                 os.unlink(left)
     return True
@@ -450,6 +490,10 @@ def loft_command(dest):
             raise Refused(f"nothing is fetched: {off}")
         if get_loft(dest):
             print(f"loft: fetched from GitHub's tools pre-release: {dest}")
+            return 0
+        if get_loft(dest, _daily_loft):
+            print(f"loft: fetched from GitHub's daily build of main: {dest} "
+                  "(the build for users: without LOFT_STRICT_STORES and LOFT_VERIFY_STACK)")
             return 0
         raise Refused(f"GitHub offers none for these sources ({scratch.source_stamp(ROOT)})")
     except Refused as e:

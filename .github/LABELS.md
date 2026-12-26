@@ -429,6 +429,7 @@ by its title as before.
 | `proposal` | a proposed new library or API change/rewrite (the `library_proposal` intake → the @PLN112 provenance view) |
 | `showcase` | an accepted COMMUNITY app, listed in the @PLN112 applications tier (first-party apps self-describe in their own repo via a `.loft-showcase.toml` + the `loft-showcase` topic, no label) |
 | `ci-advisory` | **auto-maintained** by [`advisory-failures.yml`](workflows/advisory-failures.yml): the ONE `[ci] Red steps` issue, listing every CI step red now (a PR's non-required checks, any job on `main`), grouped by where it is red.  Pick-up work (`make work`).  Rewritten after each run, closes itself when nothing is red — [ISSUE_TRACKING.md § Advisory CI failures](../doc/claude/ISSUE_TRACKING.md#advisory-ci-failures--one-issue-that-lists-every-red-step) |
+| `weekly-work` | **auto-maintained** by [`weekly-work.yml`](workflows/weekly-work.yml): the ONE issue that names weekly work which is overdue.  It opens when something is, is rewritten daily, and closes itself — [CI_BUDGET.md § The weekly work](../doc/claude/CI_BUDGET.md#the-weekly-work) |
 | `ci-infra` | **auto-filed**: the one rolling issue for CI RUNNER failures (downloads, lost runners, full disks) — not a loft bug, kept visible so a flaky runner is noticed |
 | `showcase:pending` | a submitted `application_showcase` awaiting review — the intake queue; NOT listed until a maintainer relabels it `showcase` |
 

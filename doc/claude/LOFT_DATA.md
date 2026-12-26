@@ -34,11 +34,11 @@ refused, as for any stdlib method.  They are calls in every respect: `insert`'s 
 element are values before the vector grows, so `v.insert(0, v[1])` inserts the element that
 was at index 1, and the element converts as any element store does (`2` into a
 `vector<float>` is `2.0`; `300` into a `vector<u8>` is refused).  `sort` takes any element
-with a `<` (`Ordered`): a struct defining `op <` sorts by it, stably, and a null sorts first.
+with a `<` (`Ordered`): a struct defining `operator compare` sorts by it, stably, and a null sorts first.
 `reduce` folds into any accumulator — a number, a `text`, a struct, a vector — and takes any
 function value, a fn-ref variable or a capturing lambda included.  `map`, `filter` and `reduce`
-also accept any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`) or `iterator<T>`
-generator, returning a `vector` (or accumulator `U`).
+also accept any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), where `map` and
+`filter` return a `vector`, and an `iterator<T>` cursor, where they return a cursor (`(I-Map)`).
 
 **Slices are iterators, and a vector wherever a vector is expected.**  `v[lo..hi]`
 can be used in `for x in v[lo..hi] { … }` and wherever an iterator is accepted
@@ -380,7 +380,7 @@ compile error — provide it, give it `= <variant>`, or type it `E?` (@PLN116).
 **A record with some fields changed is an UPDATE**: `d = Unit { hp: 0, ..u }` binds `d` to a copy
 of `u` and then writes the named fields — exactly what `d = u; d.hp = 0;` does, in one expression.
 `u` keeps its value (`(B-Copy)`, [formal/binding.md](formal/binding.md)) — except for a type
-with a scope-end hook (`OpDrop`): `d = u` MOVES such a value (`(H-Move)`), and so does the update,
+with a scope-end hook (`operator drop`): `d = u` MOVES such a value (`(H-Move)`), and so does the update,
 so a later read of `u` is refused (`read-after-move`, `(H-Spent)`), and an update of a parameter
 the caller still owns is refused (`copy-of-droppable`, `(H-Copy-Refuse)`,
 [formal/heap.md](formal/heap.md)).  The named fields are

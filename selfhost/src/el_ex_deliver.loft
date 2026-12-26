@@ -1224,7 +1224,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           fresh_call = el_vars::tp(vars, n) is TyVector && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::bound_from_fresh_call(e, vars, code, n) || el_retpromo::syn_rebound_reading_itself(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::rebound_reading_itself(e, code, n));
           views_arg = el_ex_copy::views_an_argument(vars, n) && !marked_vector_borrow(vars, n);
           proj_bind = syn_bound_from_projection(e, vars.body, el_vars::name_of(vars, n));
-          if !vars.vars[n].argument && (bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
+          // (…and one after an exit that answered in the unrenamed buffer, `bound_already` — on the
+          // first pass that exit only owes it: a tail self-call among them stays the jump
+          // `@FR-R-TailSelf` promises.)
+          if !vars.vars[n].argument && (el_expressions::buffer_bound(e) || (e.first_pass && e.owed_buffer.contains(d)) || bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
             // `Bind`: the local is copied into the buffer at the tail, which the result borrows.
             el_trace::retpromo(e, vars, n, "Bind");
             if !el_types::deps(ret).contains(ba) {

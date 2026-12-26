@@ -179,13 +179,28 @@ pub fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean
       NdVar { n: q } => {
         return match scope_fn::base(scope_fn::tp(f, q)) {
           TyRefVar { inner } => env_variable("LOFT_NO_LINK_DISPLACE") == null && opt_vr_leaves::owns_droppable(b, scope_fn::base(inner)),
-          _ => false
+          _ => links_released_place(b, f, q)
         };
       },
       _ => { return false; }
     }
   }
   false
+}
+
+// Is `q` a `&` link to a field or an element whose container releases it (loft#3013)?  A link that
+// goes through a keyed read is typed `?`, and a keyed collection releases none of its records
+// (`@FR-H-Drop-Not`).
+fn links_released_place(b: ir::Bundle, f: ir::Function, q: integer) -> boolean {
+  if !f.variables[q]!.amp_link || env_variable("LOFT_NO_LINK_CHOICE_INTO") != null {
+    return false;
+  }
+  t = scope_fn::tp(f, q);
+  match t {
+    TyReference => opt_vr_leaves::owns_droppable(b, t),
+    TyEnum { is_ref } => is_ref && opt_vr_leaves::owns_droppable(b, t),
+    _ => false
+  }
 }
 
 // `_elm_N` of a record type that owns a droppable

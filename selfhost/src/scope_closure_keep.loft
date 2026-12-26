@@ -776,7 +776,13 @@ pub struct ClosureKeep {
   pub links: vector<integer>,
   // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
   pub kept_k: vector<integer>,
-  pub kept_h: vector<integer>
+  pub kept_h: vector<integer>,
+  // The records whose build lies inside a loop: only such a site builds twice in one frame, so only
+  // its records can coexist and need a hand-over (`closure_keep_handover`).
+  pub loop_built: vector<integer>,
+  // The records each holder can name, read off its binds (`records_held`); a holder left out may
+  // name any.
+  pub held: vector<scope_scan::VarList>
 }
 
 // Does record local `r` hold nothing after each of its builds, the closure having moved to the name
@@ -789,7 +795,7 @@ pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
-    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: []
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: []
   }
 }
 
@@ -802,6 +808,11 @@ pub fn kept_elsewhere(k: ClosureKeep, r: integer) -> boolean {
     }
   }
   false
+}
+
+// Can the fn-ref `h` name a record of `r`'s build site?
+fn may_hold(k: ClosureKeep, h: integer, r: integer) -> boolean {
+  !scope_scan::list_has_key(k.held, h) || scope_fn::has(scope_scan::list_of(k.held, h), r)
 }
 
 pub fn kept_captures(k: ClosureKeep) -> vector<integer> {
@@ -921,6 +932,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       out.owning += [h];
     }
   }
+  out.held = records_held(out, b, f, code);
   out.one_name = !mirrored && binds_all_move(out, b, f, code) && builds_all_move(out, b, f, code);
   out
 }
@@ -1562,6 +1574,91 @@ fn push_target(m: vector<scope_scan::VarList>, r: integer, h: integer) {
   m += [scope_scan::VarList { v: r, items: [h] }];
 }
 
+// What `records_held`'s walk collects: per holder the records its binds build, the holders that may
+// name any record, and the binds of one holder from another (`from_h` bound from `from_x`).
+struct HeldWalk {
+  held: vector<scope_scan::VarList>,
+  free: vector<integer>,
+  from_h: vector<integer>,
+  from_x: vector<integer>,
+  database: integer,
+  create_stack: integer
+}
+
+// The closure records each holder of `k` can name: those its binds build, and those of the holders
+// it is bound from.  A holder given anything else (a call's answer, a value read from a container),
+// handed out by reference, or captured, where a closure's body may bind it, is left out: it may
+// name any.  A holder that cannot name a build's record needs no hand-over of it
+// (`closure_keep_handover`).
+fn records_held(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_scan::VarList> {
+  if env_variable("LOFT_NO_HELD_RECORDS") != null {
+    return [];
+  }
+  w = HeldWalk {
+    held: [], free: [for h in k.holders if scope_fn::is_captured(f, h) { h }], from_h: [], from_x: [],
+    database: scope_fn::def_nr(b, "OpDatabase"), create_stack: scope_fn::def_nr(b, "OpCreateStack")
+  };
+  held_walk(k, code, w);
+  changed = true;
+  #ends "each pass but the last adds a record or a holder, and both are finite"
+  while changed {
+    changed = false;
+    for h in w.from_h {
+      x = w.from_x[h#index]!;
+      if scope_fn::has(w.free, x) && !scope_fn::has(w.free, h) {
+        w.free += [h];
+        changed = true;
+      }
+      for r in [for g in scope_scan::list_of(w.held, x) { g }] {
+        if !scope_fn::has(scope_scan::list_of(w.held, h), r) {
+          scope_scan::list_add(w.held, h, r);
+          changed = true;
+        }
+      }
+    }
+  }
+  [for h in k.holders if !scope_fn::has(w.free, h) { scope_scan::VarList { v: h, items: [for r in scope_scan::list_of(w.held, h) { r }] } }]
+}
+
+fn held_walk(k: ClosureKeep, n: ir::Node, w: HeldWalk) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if def_nr == w.create_stack && len(args) > 0 {
+      scope_scan::set_add(w.free, var_of(args[0]));
+    },
+    NdSet { var: h, inner } => if scope_fn::has(k.holders, h) {
+      tails: vector<ir::Node> = [];
+      branch_results(inner, tails);
+      for t in tails {
+        match t {
+          NdNull => {},
+          NdInt => {},
+          NdVar { n: x } => if scope_fn::has(k.holders, x) {
+            w.from_h += [h];
+            w.from_x += [x];
+          } else {
+            scope_scan::set_add(w.free, h);
+          },
+          NdBlock { block } => {
+            built = if block[0].name == "fn_ref_with_closure" { built_by(block[0].operators, w.database) } else { [] };
+            if len(built) == 0 {
+              scope_scan::set_add(w.free, h);
+            }
+            for r in built {
+              scope_scan::list_add(w.held, h, r);
+            }
+          },
+          _ => scope_scan::set_add(w.free, h)
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    held_walk(k, ch, w);
+  }
+}
+
 // `branch_join_share` — the switch `LOFT_NO_BRANCH_JOIN_SHARE=1` turns off (loft#2923).
 fn branch_join_share() -> boolean {
   env_variable("LOFT_NO_BRANCH_JOIN_SHARE") == null
@@ -1649,6 +1746,7 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
   match u {
     NdCall { def_nr, args } => if in_loop && def_nr == database && len(args) > 0 && scope_fn::has(k.records, var_of(args[0])) {
       kw.built_in_loop = true;
+      scope_scan::set_add(k.loop_built, var_of(args[0]));
     },
     NdSet { var: p, inner: rhs0 } => {
       rhs = scope_fn::unspan(rhs0);
@@ -2424,7 +2522,7 @@ fn closure_keep_handover(s: scope_scan::Scopes, b: ir::Bundle, v: integer, disp:
   recs0: vector<integer> = [];
   for ci in 0..len(s.closure_keep.capture_records) {
     rec = s.closure_keep.capture_records[ci]!;
-    if kept_elsewhere(s.closure_keep, rec) && len(owned_capture_pair(s, b, f, rec, s.closure_keep.capture_offsets[ci]!, s.closure_keep.capture_locals[ci]!)) == 2 {
+    if (scope_fn::has(s.closure_keep.loop_built, rec) || env_variable("LOFT_NO_LOOP_ONLY_HANDOVER") != null) && kept_elsewhere(s.closure_keep, rec) && may_hold(s.closure_keep, v, rec) && len(owned_capture_pair(s, b, f, rec, s.closure_keep.capture_offsets[ci]!, s.closure_keep.capture_locals[ci]!)) == 2 {
       scope_scan::set_add(recs0, rec);
     }
   }
@@ -2434,7 +2532,7 @@ fn closure_keep_handover(s: scope_scan::Scopes, b: ir::Bundle, v: integer, disp:
     h = kept_handle(s, v, r, f);
     takers: vector<integer> = [r];
     for t in holders {
-      if t != v {
+      if t != v && may_hold(s.closure_keep, t, r) {
         takers += [kept_handle(s, t, r, f)];
       }
     }

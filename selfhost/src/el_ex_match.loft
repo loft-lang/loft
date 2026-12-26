@@ -3207,7 +3207,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     vhn = el_ex_if::halt_null(e, result);
     if vhn != null {
       for a in out {
-        if el_ex_if::ends_in_halt(e, a.code) {
+        if el_ex_if::ends_in_halt(e, a.code) || (!(null_arm[a#index] ?? false) && el_convert::yields_only_null(e, a.code)) {
           out[a#index].code = match a.code {
             NdBlock { block } => {
               vhb = block[0];

@@ -963,3 +963,14 @@ pub fn is_stdlib_source(file: text) -> boolean {
   }
   false
 }
+
+pub fn shipped_units() -> boolean {
+  s = (env_variable("LOFT_SHIP") ?? "").trim();
+  p = (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "").trim();
+  (s != "" && s != "0") || (p != "" && p != "0")
+}
+
+pub fn inline_open_lambdas() -> boolean {
+  v = (env_variable("LOFT_INLINE_OPEN_LAMBDAS") ?? "").trim();
+  v != "" && v != "0"
+}

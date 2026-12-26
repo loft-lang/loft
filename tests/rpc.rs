@@ -807,6 +807,9 @@ fn plain_library(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::pat
         "pub fn helper(n: integer) -> integer {\n  n + 1\n}\n\npub fn weigh(n: integer) -> integer {\n  w = 0;\n  for i in 0..n { w += helper(i) * 2; }\n  w\n}\n\npub fn twice(n: integer) -> integer {\n  t = weigh(n);\n  t * 2\n}\n",
     )
     .expect("library");
+    // A session interprets a library that has no compiled form unless it is asked to build it.
+    // SAFETY: set before the session of this test reads it; every test that sets it sets this.
+    unsafe { std::env::set_var("LOFT_REQUIRE_NATIVE", "1") };
     let prog = tmp_program(
         tag,
         "use plain;\nfn main() {\n  a = plain::twice(4);\n  b = plain::helper(40);\n  println(\"a {a} {b}\");\n}\n",

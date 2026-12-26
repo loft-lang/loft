@@ -441,8 +441,47 @@ pub(super) fn copy_rule_locals(
         // writes through `f`, which takes its copy (`@FR-B-View`).
         crate::use_analysis::links_reach_their_places(function, &mut w);
         identity_compared_locals(code, data, &mut w);
+        w.extend(kept_plain_captures(code, function, data));
         w
     })
+}
+
+/// `@FR-L-CapOwn` (loft#3007) — the locals a closure that may outlive its binds captured, and the
+/// ones a captured link is a place in.  `c = o.i` holds a copy; kept as a view of `o`, the
+/// closure would release `o`'s store for `c`, and so would the next closure over a place in `o`.
+/// Not a value that owns a droppable: it cannot be copied, and there the closure captures `o`
+/// itself (`Function::viewed_values`).  Nor a place in a parameter's value, which no closure of
+/// this frame releases.
+fn kept_plain_captures(code: &Value, function: &Function, data: &Data) -> HashSet<u16> {
+    if !crate::keys::viewed_value_capture() {
+        return HashSet::default();
+    }
+    let mut kept = crate::use_analysis::kept_captures(code, function, data);
+    crate::use_analysis::links_reach_their_places(function, &mut kept);
+    kept.retain(|&v| {
+        v < function.count()
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+            && !views_a_parameter(function, v)
+    });
+    kept
+}
+
+/// Does what `v` borrows from lead to a parameter?
+fn views_a_parameter(function: &Function, v: u16) -> bool {
+    let mut seen = vec![v];
+    let mut i = 0;
+    while i < seen.len() {
+        for d in function.tp(seen[i]).depend() {
+            if d < function.count() && !seen.contains(&d) {
+                if function.is_argument(d) {
+                    return true;
+                }
+                seen.push(d);
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  An author's `=` of a

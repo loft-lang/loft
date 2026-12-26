@@ -2021,6 +2021,55 @@ or build a local and use that."
         }
     }
 
+    /// `@FR-L-CapLink` — refuse a write, made inside a closure, to a captured LOCAL link to a
+    /// scalar (`q = &s`, `q = &o.a`, `q = &v[i]!`).
+    ///
+    /// The capture is a copy of the value ([`Self::closure_attr_type`] captures the pointee), so
+    /// the write would stay in the closure while the program's `q = 7` writes the source
+    /// everywhere else (`@FR-B-Ref-Write`).  A link to a record or a collection is shared, and
+    /// writes through.  A `&` PARAMETER is refused where its cell would be made
+    /// ([`Self::flip_scalars_to_box_types`]).
+    ///
+    /// Asked in pass 1, right after the lambda: the name still means the binding the closure
+    /// captured, where a later block may bind it to something else.  A write a nested lambda
+    /// makes was relayed to its encloser, so the frame that binds the link sees it too.
+    fn reject_written_link_captures(&mut self, lambda: u32) {
+        if !self.first_pass {
+            return;
+        }
+        let mut names = self.data.def(lambda).mutated_captures().to_vec();
+        names.extend(
+            self.relayed_capture_writes
+                .get(&lambda)
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        names.sort();
+        names.dedup();
+        for name in names {
+            let v_nr = self.vars.var(crate::variables::VarName::written(&name));
+            if v_nr == u16::MAX || self.vars.is_argument(v_nr) {
+                continue;
+            }
+            let Type::RefVar(inner) = self.vars.tp(v_nr).base().clone() else {
+                continue;
+            };
+            if cell_struct_name(&inner, &self.data).is_none() {
+                continue;
+            }
+            let at = *self.data.def(lambda).position();
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "Cannot write through the link '{name}' from a closure — a closure captures a \
+scalar BY VALUE, so the write would not reach what '{name}' links to. In the closure, write \
+that variable, field or element by its own name"
+            );
+        }
+    }
+
     /// Take, in THIS scope, every capture the lambda just parsed reaches past it for.
     ///
     /// A closure record is filled by the scope that BUILDS it, from what that scope can name.
@@ -2386,6 +2435,7 @@ or build a local and use that."
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
         self.vp_closure_census(d_nr);
+        self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 
@@ -2934,6 +2984,7 @@ or build a local and use that."
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
         self.vp_closure_census(d_nr);
+        self.reject_written_link_captures(d_nr);
         self.reject_rebound_heap_parameter_captures(d_nr);
         self.relay_nested_captures(&captured);
 
@@ -4786,6 +4837,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.last_range_from = None;
         self.last_range_till = None;
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        self.walk_chain_cursor(&mut expr, &mut in_type);
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);
         let orig_coll_expr = expr.clone();
@@ -5512,6 +5564,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             _ => in_t.clone(),
         };
         let comp_var = self.create_unique("comp", &comp_tp);
+        // `@FR-H-Move` — as for a literal no context typed: a comprehension read as a value
+        // (`len([for …])`, a `for` source, a branch's arm) minted its element before the body.
+        self.type_placeholder_element(elm, in_t);
         // Coroutine comprehensions `[for v in gen() { … }]` had NO
         // termination check in the loop body (the `!matches!(Iterator)`
         // guard below skipped it entirely), so they ran forever appending
@@ -7923,7 +7978,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             && val.any_node(&mut |n| matches!(n, Value::CallRef(..)))
     }
 
-    /// The element variable of a literal no context typed, once its items are read.
+    /// The element variable of a literal or comprehension no context typed, once its items are read.
     ///
     /// A literal in VALUE position with no hint — a `for` source, a format hole — mints its
     /// element variable before the first item is read, against a container whose content is
@@ -8660,10 +8715,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// record owns them all, where it leaves the frame, is a fact of the text
     /// (`borrow_branch_shared`).  `outer` is the enclosing function's table.
     ///
+    /// The same for a capture that names a place in a value (`q = &o.i`): the lambda captures `o`
+    /// as well, and that slot owns the store (loft#3007, [`Function::viewed_values`]).
+    ///
     /// Only a local the enclosing frame built, still in scope: a parameter's closure is the
     /// caller's.  The record's layout is the first pass's.
     fn capture_chosen_closures(&mut self, d_nr: u32, outer: &mut Function) {
-        if self.captured_names.is_empty() || !crate::keys::chosen_closure_capture() {
+        if self.captured_names.is_empty() {
             return;
         }
         std::mem::swap(&mut self.vars, outer);
@@ -8671,7 +8729,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for (name, _) in &self.captured_names {
             let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX && !self.vars.is_argument(v) {
-                self.chosen_closures(v, &mut found);
+                if crate::keys::chosen_closure_capture() {
+                    self.chosen_closures(v, &mut found);
+                }
+                if crate::keys::viewed_value_capture() {
+                    let data = &self.data;
+                    self.vars.viewed_values(
+                        v,
+                        &|t| data.type_owns_droppable_anywhere(t),
+                        &mut found,
+                    );
+                }
             }
         }
         let names: Vec<String> = found

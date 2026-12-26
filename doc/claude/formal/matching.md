@@ -404,10 +404,35 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **0** — the closed entries, `D-match-1` to `-27`, are in
-[matching-history.md](matching-history.md).  P-Alt and P-Cap hold at every pattern position: the
-arm (`|` and `,` alike, over slice patterns too), a tuple subject, a tuple element, a field, a
-slice element, and the arm root's `name: pattern`.  A capture of a whole tuple views its place
+OPEN: **2** — the closed entries, `D-match-1` to `-27`, are in
+[matching-history.md](matching-history.md).
+
+- **D-match-28 (OPEN, loft#3027)** — violates `(M-Total)` and `(M-Absent)`'s typing.  A match <!-- doc-lint: ok -->
+  over a TUPLE or a plain STRUCT subject whose arms leave a value out — `match (x, y) { (A, A)
+  => 1, (B, B) => 2 }`, `match s { S { e: A } => "a" }` — is typed non-null and gets neither the
+  enum refusal nor the scalar hole's advice and `(N-Store)` report: it answers null from a
+  `-> integer` function on both backends, with no diagnostic.  The rule's SCALAR clause is the
+  least that holds (the match is `τ?` and reported); a tuple of enums and booleans is a finite
+  domain, which the ENUM clause's refusal fits.
+- **D-match-29 (OPEN, loft#3030, loft#3028, loft#3029)** — violates `(P-Alt)`, `(P-Cap)`, <!-- doc-lint: ok -->
+  `(P-Range)` and `(P-Point)`'s "a field may itself be a pattern" at positions other than the
+  arm.  An alternation of LITERALS is refused in a tuple element, and computed as a bitwise or
+  in a slice element and in a parenthesised tuple element; a range is refused in a tuple and
+  a slice element, and `[a..b]` is read as `[a, .., b]`; a capture of a tested value is
+  refused in a field, in a scalar tuple element and after a `..`; a slice pattern is refused
+  in a field, a tuple element and a slice element, and a tuple pattern in a tuple element.
+  `scripts/pattern_matrix.py` is the instrument: 98 of its 176 cells answer as the pattern
+  fixes.
+
+Two questions the rules above do not answer, and the compiler answers by position: what a
+CONSTANT named in a pattern means (it is compared in a field, after `|` and as a range bound,
+and binds alone in an arm and in a slice: loft#3025), and whether one pattern may bind a name <!-- doc-lint: ok -->
+TWICE (it may today, the last binding winning: loft#3026).  Each wants a rule here before its <!-- doc-lint: ok -->
+fix.
+
+P-Alt and P-Cap hold where D-match-29 does not name them: the
+arm (`|` and `,` alike, over slice patterns too), a tuple subject, a variant pattern in a tuple
+element, a field, a slice element before the rest, and the arm root's `name: pattern`.  A capture of a whole tuple views its place
 (P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's
 own copy of a call's answer, and a tuple variable held on the stack, which the capture is a
 second name for.

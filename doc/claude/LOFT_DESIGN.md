@@ -194,14 +194,6 @@ Similarly for JSON format output:
 assert("{o:j}" == "{{\"key\":1}}", "json format");
 ```
 
-### ~~Unique field names across all structs in one file~~ (resolved)
-
-Field lookups are type-scoped: `determine_keys()` and `position()` receive the
-struct type number and search only within that struct's field list. Two structs
-in the same file **may** share a field name at different byte offsets without
-causing errors. Verified by `tests/scripts/23-field-overlap-structs.loft` and
-`tests/scripts/24-field-overlap-enum-struct.loft`.
-
 ### Ref-param vector append
 
 `v += items` inside a `&vector<T>` function parameter propagates back to the
@@ -296,7 +288,7 @@ fn find_min<T: Comparable>(v: vector<T>) -> T {
 }
 ```
 
-Operator interfaces use `op` syntax:
+Operator interfaces name the operator's word:
 
 <!-- from tests/reference/interfaces.loft -->
 ```loft
@@ -682,13 +674,10 @@ t.data = [];                               // empties it
 emptied = len(t.data) == 0;
 ```
 
-`= null` empties the collection rather than making it absent: a collection field holds
-a record id / claim pointer where `0` already means *no records*, and nothing in that
-encoding is left to mean *absent* rather than *empty*.  So `c == null` answers `false`
-even straight after `c = null` — **test emptiness with `len(c) == 0`**
-([loft#917](https://github.com/loft-lang/loft/issues/917) tracks the reader half).  The
-`?` makes no difference here: only the SCALAR default flips to non-null, so `vector<T>`
-and `vector<T>?` are one type with one layout and take the same clear.
+On a field declared `vector<T>` (or any other kind), `= null` empties the collection, because
+the type says it is never absent.  On a field declared `vector<T>?`, `= null` makes it absent,
+and absent is not empty: `c == null` is `true` after `= null` and `false` after `= []`.  `len`
+is 0 for both.  Guard: `loft-suite/attic/scripts/917-nullable-collection-field-says-so.loft`.
 
 ### Generics: type variables
 

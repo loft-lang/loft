@@ -8,7 +8,7 @@
 
 The public parallel API is the `par(...)` for-loop clause. The internal functions `parallel_for` and `parallel_for_int` are not part of the user API.
 
-Function references (a function's bare name, type `fn(T) -> R`) are first-class callable values — they can be stored in variables, passed as parameters, and called directly (`f(args)`), not only as `par(...)` worker arguments. See [LOFT_LITERALS.md](LOFT.md) § Literals for the full syntax.
+Function references (a function's bare name, type `fn(T) -> R`) are first-class callable values — they can be stored in variables, passed as parameters, and called directly (`f(args)`), not only as `par(...)` worker arguments. See [LOFT_LITERALS.md](LOFT_LITERALS.md) for the full syntax.
 
 ### `par(...)` Parallel For-Loop
 
@@ -128,12 +128,10 @@ if t.collection == KeyedHash {
   reports, because its keys live in the `Some` payload rather than in the
   element node.
 
-Two limits worth knowing before you reach for it:
+Two things to know before you reach for it:
 
-- **Not inside a generic.**  A generic body is parsed once against its type
-  variable, so `type_of(v)` there answers `__typevar_T` — the same reason
-  `"{v:j}"` in a generic body renders `{}`.  Call it where the concrete type is
-  known.
+- **Inside a generic it answers the concrete type** (`@FR-G-Mono`): `type_of(v)` in
+  `fn f<T>(v: T)` reads `integer` for `f(5)` and `Row` for `f(row)`.
 - **Storage where the declaration cannot be recovered.**  A narrow `i32` field
   reports `IntegerKind`; its width is in `size`, not in a separate kind.
   `boolean` and `character` report what was declared.
@@ -205,11 +203,9 @@ for f in t.fields {
   inside it.
 - **A narrow field is read at ITS width**, with its own sentinel — an `i32` field
   reports `IntegerKind` and does not take its neighbour's bytes.
-- **REFUSED inside a generic**, and refused rather than quietly unsupported.  A
-  generic body is parsed once against its type variable, so there is no concrete
-  type; left to answer, every call there reports `OtherKind`, which for an ORM is
-  an EMPTY ROW rather than an error.  It is a compile error naming the type
-  variable — call it one frame out and pass the values in.
+- **Inside a generic it reads the concrete type** (`@FR-G-Mono`).  A call that makes `T` a type
+  with no fields is a compile error naming it (`field_value needs a record — integer has no
+  fields to read`).
 
 The two halves have one consumer each in the tree:
 `loft-suite/attic/scripts/pln127-reflect-consumer.loft` generates `CREATE TABLE` from a loft
@@ -272,15 +268,12 @@ Functions for interacting with the host operating system.
 
 | Function | Description |
 |----------|-------------|
-| `env_variable(name: text) -> text` | Returns the value of the environment variable `name`, or **`""` if it is not set** — measured on both backends. |
+| `env_variable(name: text) -> text` | Returns the value of the environment variable `name`, or **null if it is not set**.  A variable set to the empty string answers `""`. |
 | `env_variables() -> vector<EnvVariable>` | Returns all environment variables as a vector of `EnvVariable` records (fields: `name`, `value`). |
 
-> **An unset variable answers `""`, not null**, so `env_variable("X") ?? "default"`
-> **never fires** — the `??` is dead code and a test written on it passes whatever
-> the program does. Treating empty as absent is the caller's job:
-> `v = env_variable("X"); if v == "" { v = "default" }`. (The return type is `text`,
-> not `text?`, which is why this is consistent rather than a bug — but it reads as
-> one, and it silently voided a real test in @PLN23.)
+`env_variable("X") ?? "default"` therefore gives the default for an unset variable and keeps
+an empty one.  The return type is `text`, which carries null, so nothing asks for the `??`.
+Guard: `tests/env_variable_null.rs`.
 
 ### Paths
 

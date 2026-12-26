@@ -9,14 +9,15 @@
     scripts/pass_tests.py guards --loft PATH      # run the changed programs of tests/scripts
 
 `scripts/after.py fix --pr` decides, as it does before a push to a pull request: the tests of the
-subjects the change touches, or the whole curated set (every test binary but the heavy ones of
-`scripts/test_subjects.sh`) where the change reaches what every binary depends on.  The change is
+subjects the change touches, or the whole curated set where the change reaches what every binary
+depends on.  A change of code also runs the heavy binaries of `scripts/test_subjects.sh` and the
+script corpus (`native`): a pull request cannot merge while one of them is red.  The change is
 measured from the last commit on which `.github/workflows/ready-checks.yml` was green, not from the
 last one it ran on: what a red run found is tested again until it is repaired.  Where no such commit
 is an ancestor of HEAD, or GitHub does not say, the whole curated set runs.
 
 The binaries are dealt over as many machines as their measured time fills (`scripts/ci_shards.tsv`),
-none for an empty choice and at most five.  A step of `after.py` that no job of
+none for an empty choice and at most six.  A step of `after.py` that no job of
 that workflow or `tools-build.yml` runs makes `plan` fail, so a check added there is not left out
 unseen.
 """
@@ -31,8 +32,8 @@ import after
 import ci_shards
 
 REPO = "loft-lang/loft"
-MOST = 5
-# Test seconds one machine takes: five of them held the whole curated set, about 9000.
+MOST = 6
+# Test seconds one machine takes: six of them hold every binary, about 10400.
 PER_MACHINE = 1800
 
 # The steps of `after.py`, and the job that answers each: `loft` of tools-build.yml, any other of
@@ -110,6 +111,9 @@ def choose(since):
         if "ownership-drop-gate" in steps:
             names.append("ownership_drop_gate")
         skip = ci_shards.excluded_binaries()
+    if whole or "cargo check" in steps:
+        names = [*names, ci_shards.CORPUS_BINARY, *ci_shards.heavy_of_a_push()]
+        skip = skip - ci_shards.heavy_of_a_push()
     chosen = sorted(set(names) - skip - OWN_JOB)
     return chosen, why, bool(whole) or "allocation pins" in steps, base
 

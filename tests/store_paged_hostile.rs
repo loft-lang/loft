@@ -260,6 +260,64 @@ fn a_working_set_loader_stays_inside_a_file_whose_numbers_are_wrong() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-S-Paged` — a tree entry whose record has less room than its element is not an entry.
+///
+/// Such a record was copied as it was and the element's fields then read and written past its
+/// end, over the next record of the program's own store.  One word's record is made to say it
+/// is two words long; a `Word` takes 16 bytes and that leaves 8.
+///
+/// Expected, fixed in advance, on both backends: the 79 other words load, and the store they
+/// are in verifies.
+///
+/// @falsified-at: 0801bff7fe — `--interpret small.store` answered `80 80 verify false`.
+#[test]
+fn a_tree_entry_smaller_than_its_element_is_left_out() {
+    let dir = std::env::temp_dir().join(format!("loft_paged_small_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), format!("{TYPES}{WRITER}")).expect("writer");
+    let reader = r#"
+fn main() {
+  words: trie<Word[w]> = [];
+  got = store_load_prefix(words, env_variable("IMG") ?? "", "kerk", -1);
+  println("prefix {got} {len(words)} verify {store_verify(words)}");
+}
+"#;
+    fa::write(dir.join("read.loft"), format!("{TYPES}{reader}")).expect("reader");
+    let (_, wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true true true true", "{err}");
+    let mut image = fa::read(dir.join("trie.store")).expect("the image");
+    let text = (find(&image, b"kerk3/3") - 8) / 8;
+    // A `Word` is `n` (8 bytes) and then its text; its record starts 8 bytes before it.
+    let entry = (16..image.len() - 4)
+        .step_by(8)
+        .find(|b| u32_at(&image, *b) as usize == text)
+        .expect("the entry names its text")
+        - 16;
+    assert!(
+        u32_at(&image, entry) >= 3,
+        "the entry's record holds a word"
+    );
+    image[entry..entry + 4].copy_from_slice(&2u32.to_le_bytes());
+    fa::write(dir.join("small.store"), &image).expect("an image");
+    let sidecar = fa::read(dir.join("trie.store.dschema")).expect("its sidecar");
+    fa::write(dir.join("small.store.dschema"), &sidecar).expect("a sidecar");
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        for (file, want) in [
+            ("trie.store", "prefix 80 80 verify true"),
+            ("small.store", "prefix 79 79 verify true"),
+        ] {
+            let (_, out, err) = loft(&dir, backend, "read.loft", file, "");
+            assert_eq!(out, want, "{backend} {file}\n{err}");
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 // Guards the finding written up in doc/security/2026-11-paged-store-page-table-wrap.md.
 /// A paged read trusts its server (REMOTE_STORES.md § Trust), so the first plain-`http://` read
 /// of another machine in a run says so on stderr — once, on both backends — and a read of this

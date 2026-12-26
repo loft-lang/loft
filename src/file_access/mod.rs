@@ -387,6 +387,19 @@ pub fn open_lock_file(path: impl HostPath) -> io::Result<std::fs::File> {
     })
 }
 
+/// Take the lock of an [`open_lock_file`] handle without waiting: `false` when another handle
+/// holds it.
+///
+/// # Errors
+/// The OS's error where the file system keeps no locks.
+pub fn try_lock_file(f: &std::fs::File) -> io::Result<bool> {
+    match f.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// Set the file's modification time.  The handle is opened for WRITE only on Windows, where
 /// `SetFileTime` needs it; on Unix `futimens` works on a read-only descriptor, and the files
 /// touched are cached executables and loaded cdylibs — a write handle on a Mach-O another

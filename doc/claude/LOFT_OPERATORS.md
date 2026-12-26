@@ -47,8 +47,8 @@ really mean it. (`b == null` on a `boolean?` is fine — `null` is not an intege
 fields are, a vector when its elements are (in order), a `hash` / `sorted` / `index` / `spatial` /
 `trie` when it holds the same records whatever order they were inserted in, a struct-enum value
 when the variant and its fields are; a `reference<T>` field is followed to the record it names,
-and a cyclic value terminates.  `b = a` copies (@C86), so `a == b` is `true` afterwards.  A type's
-own `OpEq` replaces this; `x == null` still tests presence.  Whether two names are **one record**
+and a cyclic value terminates.  `b = a` copies (@C86), so `a == b` is `true` afterwards.  No type
+redefines it (@C134), and `x == null` tests presence.  Whether two names are **one record**
 is asked with `&` on both sides — `&a == &b` / `&a != &b` — and `&` on one side only is refused.
 `0.0 == -0.0`, and a float key agrees: `0.0` and `-0.0` are one entry of a keyed collection.
 Rule: [formal/operational.md](formal/operational.md) `(E-Eq)`.

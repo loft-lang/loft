@@ -15,7 +15,6 @@
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lex;
-use ir_gen_inline;
 use syntax;
 use el;
 use el_rows;
@@ -28,9 +27,11 @@ use el_buffers;
 use el_store_text;
 use el_tret;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use ir;
@@ -267,10 +268,8 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
-  // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and before the
-  // walks are decided, so the generator's walk is judged with the body of the loop it now
-  // stands in.
-  _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count);
+  // (`@FR-R-GenInline`'s vector clause among its steps.)
+  el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
@@ -281,6 +280,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  el_ship_assertions::strip(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
@@ -377,7 +377,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
     }
-    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") {
+    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d) == "n___par_template" || ir::def_label(d).starts_with("n___dflt_") {
       continue;
     }
     if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
@@ -562,6 +562,7 @@ pub fn compile_bundle_with_placed(
       ne = el::new_el(p, f, false);
       ne.lib_dirs = libs.lib_dirs;
       ne.flag_lib_dirs = libs.flag_lib_dirs;
+      ne.sandboxed = sb_cfg.active;
       el::load_base(ne, base, upto, types_upto);
       ne
     };
@@ -995,6 +996,14 @@ pub fn empty_placed_state() -> per_file::PlacedState {
 
 pub fn worse_exit_code(a: integer, b: integer) -> integer {
   worse_exit(a, b)
+}
+
+// Whether a `[sandbox]` policy governs `prog_path`, asked before the build is chosen: a sandboxed
+// program is built whole, from the bodies admission judges (`@FR-Cap-Deny`).
+pub fn is_sandboxed(prog_path: text, cli_project: text) -> boolean {
+  proj = if cli_project != "" { resolve_dir_for(prog_path, cli_project) } else { "" };
+  // The policy is looked for upwards from the program, which a bare file name gives no start.
+  sandbox::sandbox_policy_for(canonical_path(prog_path), proj).active
 }
 
 pub fn compile_for_cli(

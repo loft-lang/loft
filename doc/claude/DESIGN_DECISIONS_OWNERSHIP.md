@@ -160,7 +160,8 @@ that evicts, a cache of open handles).  Decided 2026-08-11, revised by @C121 —
 
 ## C115 — a closure cannot write through a captured `&` scalar parameter, and cannot rebind a captured heap parameter
 
-**Decision.** A write to a `&` scalar parameter from inside a closure, and a whole-value replace
+**Decision.** A write to a `&` scalar parameter or a local link to a scalar (`(L-CapLink)`, owner,
+loft#3012) from inside a closure, and a whole-value replace
 (`p = …`) of a captured by-value heap parameter, are compile errors.  A captured local, a `&`
 parameter that is only read, every mutation THROUGH a captured heap parameter (`p += [x]`,
 `p[i] = v`, a field write), and a whole-value replace of a captured `&` HEAP parameter work: a
@@ -169,7 +170,7 @@ neither write can reach the place it names; both compiled to a silently wrong an
 
 **Revisit when.** A capture mechanism that carries the BINDING exists.  Decided 2026-09-02
 (loft#1276, loft#1281) — [record](DESIGN_DECISIONS-history.md#c115--a-closure-cannot-write-through-a-captured--scalar-parameter-and-cannot-rebind-a-captured-heap-parameter).
-Holds at `(L-CapRef)`, [formal/closures.md](formal/closures.md).
+Holds at `(L-CapRef)` and `(L-CapLink)`, [formal/closures.md](formal/closures.md).
 
 ## C116 — a collection element holds a plain fn-ref, never a capturing closure
 

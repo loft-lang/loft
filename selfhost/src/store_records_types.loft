@@ -802,6 +802,12 @@ pub struct State {
   // The hand-off flags (`__hoff_<v>`) whose `v` was emptied since the flag was last written, on
   // every path here: a hook run on `v` again walks nothing (loft#2983).
   pub emptied: vector<integer>,
+  // The `&` variables whose record was copied out, or released by its hook, on some path here since a
+  // whole value was last written over it (loft#3004).
+  pub set_aside: vector<integer>,
+  // The `&` variables a record was just installed behind, on every path here (`param_install`, the
+  // place held null): it holds no value yet, so the write into it replaces none.
+  pub installed: vector<integer>,
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,
@@ -867,6 +873,10 @@ pub fn sum_unknown() -> Summary {
 pub fn sum_eq(x: Summary, y: Summary) -> boolean {
   x.kind == y.kind && x.a == y.a && x.b == y.b
 }
+
+pub struct TakenSlot { off: integer, sk: integer }
+pub struct HostedIn { record: integer, h: integer, slot: integer }
+pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
 
 pub struct SiteRec {
   pub origin_kind: integer,
@@ -991,6 +1001,14 @@ pub struct Run {
   pub vector_buffer: integer,
   // The statement just read is a guarded drop hook: a clear right after it is the scope end's.
   pub after_hook: boolean,
+  // The slots the closure build being read has handed a store to (`place_taken`): the record, and
+  // per slot its offset and the store.
+  pub taken_by: integer,
+  pub taken: vector<TakenSlot>,
+  // The struct and field each closure record built in a field stands in, and the stores those
+  // records hold, with whether the record releases each.
+  pub hosted_in: vector<HostedIn>,
+  pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,
   pub imprecise: boolean,

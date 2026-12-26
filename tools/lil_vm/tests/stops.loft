@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// A program that stops in a failed assertion: the exit code, the message and the lines printed
+// before it are those of the Rust interpreter (stops.steps).
+
+fn check(n: integer) { assert(n < 3, "n is {n}"); }
+
+fn main() {
+  for n in 0..5 {
+    println("round {n}");
+    check(n);
+  }
+}

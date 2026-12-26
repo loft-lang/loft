@@ -146,7 +146,15 @@ def by_site(seq):
 
 
 def run(loft, cell, mode, env_name, trace):
-    env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="200", LOFT_ALLOW_REFREE="1")
+    # Whole builds only: a program built file by file is open, so the C side would skip the
+    # whole-program rewrites the interpreter applies and the pairs would be of two programs.
+    env = dict(
+        os.environ,
+        LOFT_NO_CACHE="1",
+        LOFT_TIMEOUT="200",
+        LOFT_ALLOW_REFREE="1",
+        LOFT_PER_FILE="0",
+    )
     env[env_name] = trace
     try:
         subprocess.run(

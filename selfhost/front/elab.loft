@@ -24,10 +24,11 @@ use el_buffers;
 use el_store_text;
 use el_tret;
 use el_drop;
+use el_ship_assertions;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
-use ir_gen_inline;
+use el_chain_settle;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
@@ -148,7 +149,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
     el_walk_replace::isolate_replaced_walk_sources(e);
-    _ = ir_gen_inline::rewrite_program_early(e.b, e.base_def_count); // `@FR-R-GenInline`, the vector clause
+    el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
@@ -160,6 +161,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     el_upgrade::synth_upgrade_drain(e);
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
+    el_ship_assertions::strip(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
