@@ -636,7 +636,7 @@ fn issue_675_cross_library_heap_return_reserves_its_buffer() {
         production: true,
         ..Default::default()
     };
-    state.database.logger = Some(Arc::new(Mutex::new(Logger::new(config, None))));
+    state.database.logger = Some(Arc::new(Logger::new(config, None)));
     state.execute("main", &p.data);
     assert!(
         !state.database.had_fatal,

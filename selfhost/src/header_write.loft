@@ -12,6 +12,7 @@ use per_file;
 use opt_names;
 use call_groups;
 use scope_placed_facts;
+use scope_call_writes;
 use opt_non_sentinel;
 use program_layouts;
 
@@ -432,6 +433,8 @@ pub fn write_header_for_source(
   st: per_file::PlacedState,
   c_refuses: vector<text>,
   proof: opt_non_sentinel::Proof,
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>,
   source: integer,
   hdr_path: text
 ) -> boolean {
@@ -595,7 +598,7 @@ pub fn write_header_for_source(
       tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
       fact_lines += ["@calls {i} {own_fk}{tail_c}"];
 
-      for fp in scope_placed_facts::facts_of_fn(b, st, c_refuses, proof, d_nr) {
+      for fp in scope_placed_facts::facts_of_fn(b, st, c_refuses, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
       }
@@ -637,11 +640,19 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
   layouts = if wdir != "" { program_layouts::layouts_text(b, st) } else { "" };
   c_refuses = scope_placed_facts::compute_c_refuses(b, st);
   proof = opt_non_sentinel::new_proof(b);
+  // What a function placed from its header hands on is what the header says.
+  cw_done = scope_call_writes::memo_done(b);
+  cw_mask = scope_call_writes::memo_mask(b);
+  for d in b.data.definitions {
+    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
+      scope_call_writes::seed_hand_on(cw_mask, d#index, p);
+    }
+  }
   for s in sources {
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, st, c_refuses, proof, s, hp) {
+      if !write_header_for_source(b, st, c_refuses, proof, cw_done, cw_mask, s, hp) {
         return "cannot write header {hp}";
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {

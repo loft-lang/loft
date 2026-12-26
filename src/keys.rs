@@ -4025,6 +4025,34 @@ pub fn captured_closure_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
 }
 
+/// `LOFT_NO_BUILT_RECORD_LEAVES=1` — an exit's sweep asks the frame's fn-refs who keeps the record
+/// of the closure the returned value builds (`free_vars::built_records`, `@FR-L-CapKeep`).
+#[must_use]
+pub fn built_record_leaves_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_BUILT_RECORD_LEAVES"))
+}
+
+/// `LOFT_NO_CAPTURED_LOCAL_COPY=1` — a captured local rebound from a whole local names that local's
+/// record instead of copying it (`bind_lowering::captured_whole_copy`, `@FR-B-Copy`, loft#3010).
+/// `LOFT_NO_OWNER_WITNESS=1` says so too: it shows the pointer form the witness releases.
+#[must_use]
+pub fn captured_local_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_CAPTURED_LOCAL_COPY") || !owner_witness_enabled())
+}
+
+/// `LOFT_NO_LOOP_CAPTURE_COPY=1` — a closure built in a loop and kept past its pass shares the
+/// outer values it captures instead of owning a copy (`loop_captures`, `@FR-L-CapOwn`, loft#3010).
+/// The two switches of the witness say so too: they show the shared store it releases.
+#[must_use]
+pub fn loop_capture_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        env_set("LOFT_NO_LOOP_CAPTURE_COPY") || !kept_capture_witness() || !owner_witness_enabled()
+    })
+}
+
 /// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
 /// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
 #[must_use]
@@ -4076,6 +4104,25 @@ pub fn kept_record_handover() -> bool {
 pub fn kept_capture_witness() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
+}
+
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` — a captured local bound to a call's answer after an early null
+/// keeps the plain bind (`bind_lowering::captured_call_arm`): `k = part(x)` leaves `k` in `x`'s
+/// store, and the closure record and `x`'s owner both free it (`@FR-B-Copy`, `@FR-L-CapHeap`).
+#[must_use]
+pub fn captured_bind_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
+}
+
+/// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
+/// as its only owner where the fn-ref leaves inside a closure that captured it
+/// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame
+/// frees the capture the returned one goes on reading (`@FR-L-CapOne`).
+#[must_use]
+pub fn captor_leaver_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
 }
 
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
@@ -4135,7 +4182,7 @@ pub fn handed_build_identity() -> bool {
 
 /// `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
 /// call keep the stores its fn-field closure captured, and at their release hand each to the
-/// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
+/// `<capture>#exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
 /// lets the record built in the field adopt them: a callee that writes the field again frees a
 /// store the frame still reads.
 #[must_use]
@@ -4460,14 +4507,6 @@ pub fn unbox_yield_handover_off() -> bool {
 pub fn c_own_tuple_member_bind() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_C_OWN_TUPLE_MEMBER_BIND"))
-}
-
-/// `LOFT_C_OWN_ELEMENT_COPY=1` — the C writer copies a projection into a rebound record local on
-/// its own test again, not only where `bind_lowering::re_bind` decides the copy (`R2d`).
-#[must_use]
-pub fn c_own_element_copy() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_C_OWN_ELEMENT_COPY"))
 }
 
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,

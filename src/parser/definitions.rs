@@ -1208,6 +1208,26 @@ impl Parser {
                     let v_nr = self.data.variant_of(d_nr, &v_name);
                     if v_nr != u32::MAX {
                         self.data.definitions[v_nr as usize].returned = parent_returned.clone();
+                        // `@FR-F-Order` — the tag is a variant's first attribute, so a variant
+                        // without fields takes it here too: a method declared on it is an
+                        // attribute as well, and every reader of the tag takes the first.
+                        if self.data.attributes(v_nr) == 0 {
+                            let e_attr = self.data.add_attribute(
+                                &mut self.lexer,
+                                v_nr,
+                                "enum",
+                                Type::Enum(
+                                    self.data.def_nr("enumerate"),
+                                    false,
+                                    crate::data::Deps::none(),
+                                ),
+                            );
+                            self.data.set_attr_value(
+                                v_nr,
+                                e_attr,
+                                Value::Enum(a_nr as u8 + 1, u16::MAX),
+                            );
+                        }
                     }
                     self.data.definitions[d_nr as usize].attributes[a_nr].typedef =
                         parent_returned.clone();
@@ -2480,7 +2500,8 @@ impl Parser {
                     });
                 }
             }
-            if self.first_pass {
+            self.untyped_constant = self.sweeping_headers() && tp.has_unknown();
+            if self.first_pass && !self.sweeping_bodies() {
                 // detect a name collision before calling `add_def`,
                 // which would otherwise panic with `Dual definition of <name>`.
                 let mut existing = self.data.def_nr(&id);
@@ -2546,6 +2567,10 @@ impl Parser {
                 //
                 // The struct-valued kind too (`@FR-H-ConstRecord`): its body is the constant
                 // store's literal, built from pass 2's field offsets.
+                //
+                // The body sweep's answer stands the same way for a constant the header sweep
+                // could not type (`read_forward_constant`): pass 2 then reads a use above the
+                // declaration at its type.
                 let c_nr = self.data.def_nr(&id);
                 if c_nr != u32::MAX && self.data.def(c_nr).def_type() == DefType::Constant {
                     // Written straight into the slot rather than through `set_returned`,

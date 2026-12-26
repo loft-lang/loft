@@ -585,6 +585,16 @@ enum VecBind {
     NotABind,
 }
 
+/// What the walk that keeps a loop's call buffers apart (`Parser::rotate_loop_retbufs`)
+/// carries.
+#[derive(Default)]
+struct RetbufWalk {
+    /// Each buffer that is exchanged, with its second one.
+    partners: Vec<(u16, u16)>,
+    /// The calls compiler temps hold, by temp.
+    held: Vec<(u16, Value)>,
+}
+
 impl Parser {
     /// Does this expression hand back storage it did NOT allocate — so a temp bound
     /// to it only NAMES that storage and must not free it?
@@ -1252,16 +1262,16 @@ impl Parser {
     /// so each is freed once at scope exit and the target, a view, is not freed
     /// at all — the ownership plan is unchanged.
     fn rotate_loop_retbufs(&mut self, body: &mut Value) {
-        let mut partners: Vec<(u16, u16)> = Vec::new();
-        self.rotate_retbufs_in(body, false, &mut partners);
-        if partners.is_empty() {
+        let mut walk = RetbufWalk::default();
+        self.rotate_retbufs_in(body, false, &mut walk);
+        if walk.partners.is_empty() {
             return;
         }
         // Null-init each partner beside the buffer it rotates with, so the slot
         // allocator sees a first definition and the two stay adjacent in
         // `var_order` (scope exit frees in reverse declaration order).
         let Value::Block(bl) = body else { return };
-        for (buf, partner) in partners {
+        for (buf, partner) in walk.partners {
             let init = v_set(partner, Value::Null);
             let at = bl
                 .operators
@@ -1277,28 +1287,31 @@ impl Parser {
     /// Walk one IR node for `rotate_loop_retbufs`, rewriting statement lists in
     /// place.  `in_loop` is true once the walk is inside a `Loop` body — the
     /// re-entry that makes a single per-site buffer unsafe.
-    fn rotate_retbufs_in(
-        &mut self,
-        node: &mut Value,
-        in_loop: bool,
-        partners: &mut Vec<(u16, u16)>,
-    ) {
+    fn rotate_retbufs_in(&mut self, node: &mut Value, in_loop: bool, walk: &mut RetbufWalk) {
         match node {
-            Value::Loop(bl) => self.rotate_retbufs_list(&mut bl.operators, true, partners),
-            Value::Block(bl) => self.rotate_retbufs_list(&mut bl.operators, in_loop, partners),
+            Value::Loop(bl) => self.rotate_retbufs_list(&mut bl.operators, true, walk),
+            Value::Block(bl) => self.rotate_retbufs_list(&mut bl.operators, in_loop, walk),
             Value::Insert(ops) | Value::Call(_, ops) | Value::CallRef(_, ops) => {
                 for op in ops.iter_mut() {
-                    self.rotate_retbufs_in(op, in_loop, partners);
+                    self.rotate_retbufs_in(op, in_loop, walk);
                 }
             }
             Value::If(c, t, e) => {
-                self.rotate_retbufs_in(c, in_loop, partners);
-                self.rotate_retbufs_in(t, in_loop, partners);
-                self.rotate_retbufs_in(e, in_loop, partners);
+                self.rotate_retbufs_in(c, in_loop, walk);
+                // The exchange is two statements, so the bind it follows stands in a list.  The
+                // bind may be of a temp (`v = maybe(v) ?? f(v)`), which only the walk knows.
+                for arm in [&mut **t, &mut **e] {
+                    if in_loop && self.self_feeding_call(arm, &walk.held).is_some() {
+                        let bound = std::mem::replace(arm, Value::Null);
+                        *arm = v_block(vec![bound], Self::no_answer(), "branch bind");
+                    }
+                }
+                self.rotate_retbufs_in(t, in_loop, walk);
+                self.rotate_retbufs_in(e, in_loop, walk);
             }
-            Value::Span(b) => self.rotate_retbufs_in(&mut b.1, in_loop, partners),
+            Value::Span(b) => self.rotate_retbufs_in(&mut b.1, in_loop, walk),
             Value::Set(_, b) | Value::Return(b) | Value::Drop(b) => {
-                self.rotate_retbufs_in(b, in_loop, partners);
+                self.rotate_retbufs_in(b, in_loop, walk);
             }
             _ => {}
         }
@@ -1307,33 +1320,29 @@ impl Parser {
     /// Statement-list half of `rotate_retbufs_in`: recurse into each statement,
     /// then splice the two rotate ops in after any statement that is a
     /// loop-carried self-feeding call.
-    fn rotate_retbufs_list(
-        &mut self,
-        ops: &mut Vec<Value>,
-        in_loop: bool,
-        partners: &mut Vec<(u16, u16)>,
-    ) {
+    fn rotate_retbufs_list(&mut self, ops: &mut Vec<Value>, in_loop: bool, walk: &mut RetbufWalk) {
         let mut i = 0;
         while i < ops.len() {
             if in_loop {
                 self.bind_where_the_value_is(&mut ops[i]);
+                self.note_held_call(&ops[i], &mut walk.held);
             }
-            self.rotate_retbufs_in(&mut ops[i], in_loop, partners);
+            self.rotate_retbufs_in(&mut ops[i], in_loop, walk);
             // `@FR-O-Owner` — a vector whose elements have a drop cascade is not rotated: its
             // rebind takes the buffer aside before the call (`Scopes::producer_owned_rebind`,
             // or the identity form `vector_call_rebind`), so the callee mints and never clears
             // the value it reads, and the buffer names the one value its local holds.
             if in_loop
-                && let Some((target, buf)) = self.self_feeding_call(&ops[i])
+                && let Some((target, buf)) = self.self_feeding_call(&ops[i], &walk.held)
                 && !self.drops_elements(target)
             {
-                let partner = if let Some((_, p)) = partners.iter().find(|(b, _)| *b == buf) {
+                let partner = if let Some((_, p)) = walk.partners.iter().find(|(b, _)| *b == buf) {
                     *p
                 } else {
                     let tp = self.vars.tp(buf).clone();
                     let p = self.vars.work_refs(&tp, &mut self.lexer);
                     self.vars.mark_caller_hidden_buf(p);
-                    partners.push((buf, p));
+                    walk.partners.push((buf, p));
                     p
                 };
                 let park = self.cl("OpPutRef", &[Value::Var(partner), Value::Var(target)]);
@@ -1353,7 +1362,9 @@ impl Parser {
     /// is the plain `v = f(v)` that [`Self::self_feeding_call`] and the scope pass's rebind
     /// read, so the buffer it is handed is never the store `v` lives in: left as a value, the
     /// site handed the same buffer every pass and the callee cleared its own argument
-    /// (loft#2988).  The arm that answers `v` itself binds nothing.  Fallback: a value with
+    /// (loft#2988).  The arm that answers `v` itself binds nothing.  A `??` holds its call in a
+    /// temp (`{ t = f(v); if t? { t } else { v } }`): the arm that answers the temp answers the
+    /// call, and is the one arm whose store is the call's buffer.  Fallback: a value with
     /// no self-feeding call, or with a leaf this does not name, is left as it is.
     fn bind_where_the_value_is(&self, stmt: &mut Value) {
         let Value::Set(target, value) = stmt.unspan() else {
@@ -1363,19 +1374,17 @@ impl Parser {
         if !matches!(value.unspan(), Value::Block(_) | Value::If(..)) {
             return;
         }
+        let mut held = Vec::new();
+        self.held_calls(value, &mut held);
         let mut feeds = false;
         let mut plain = true;
         Self::value_leaves(value, &mut |leaf| match leaf {
-            Value::Call(..) => {
+            Value::Call(..) | Value::Var(_) => {
                 feeds |= self
-                    .self_feeding_call(&v_set(target, leaf.clone()))
+                    .self_feeding_call(&v_set(target, leaf.clone()), &held)
                     .is_some();
             }
-            Value::CallRef(..)
-            | Value::Var(_)
-            | Value::Return(_)
-            | Value::Break(_)
-            | Value::Continue(_) => {}
+            Value::CallRef(..) | Value::Return(_) | Value::Break(_) | Value::Continue(_) => {}
             _ => plain = false,
         });
         if !feeds || !plain {
@@ -1385,6 +1394,36 @@ impl Parser {
             unreachable!("the statement was read as a bind above");
         };
         *stmt.unspan_mut() = Self::bind_leaves(target, *value);
+    }
+
+    /// Every call a compiler temp holds on the way to a value of `v` (`__ncc_N = f(x)` ahead
+    /// of the branch of a `??`), through the blocks and branches [`Self::value_leaves`] reads.
+    fn held_calls(&self, v: &Value, held: &mut Vec<(u16, Value)>) {
+        match v.unspan() {
+            Value::Block(bl) => {
+                for op in &bl.operators {
+                    self.note_held_call(op, held);
+                }
+                if let Some(last) = bl.operators.last() {
+                    self.held_calls(last, held);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.held_calls(t, held);
+                self.held_calls(e, held);
+            }
+            _ => {}
+        }
+    }
+
+    /// Remember the call `stmt` binds a compiler temp to.
+    fn note_held_call(&self, stmt: &Value, held: &mut Vec<(u16, Value)>) {
+        if let Value::Set(t, call) = stmt.unspan()
+            && self.vars.is_compiler_generated(*t)
+            && matches!(call.unspan(), Value::Call(..))
+        {
+            held.push((*t, call.unspan().clone()));
+        }
     }
 
     /// The expressions whose value a block or branch answers: a block's last expression,
@@ -1464,8 +1503,8 @@ impl Parser {
     /// a hidden return buffer AND reads the variable being assigned?  Returns
     /// `(target, buffer)`.  Both halves are required: without the buffer there
     /// is nothing to alias, and without the self-read (`a = mk(k)`) the target
-    /// aliasing the buffer is harmless.
-    fn self_feeding_call(&self, stmt: &Value) -> Option<(u16, u16)> {
+    /// aliasing the buffer is harmless.  A temp of `held` stands for the call it holds.
+    fn self_feeding_call(&self, stmt: &Value, held: &[(u16, Value)]) -> Option<(u16, u16)> {
         let Value::Set(target, value) = stmt.unspan() else {
             return None;
         };
@@ -1480,10 +1519,15 @@ impl Parser {
         // two handles cannot ping-pong — and it does not need to, because a
         // struct-returning callee copies its argument by value rather than
         // clearing the buffer it was handed.
-        if !matches!(self.vars.tp(target), Type::Vector(_, _)) {
+        // `@FR-N-Shape` — a `vector<T>?` is the same store as a `vector<T>`.
+        if !matches!(self.vars.tp(target).base(), Type::Vector(_, _)) {
             return None;
         }
-        let Value::Call(fn_nr, args) = value.unspan() else {
+        let value = match value.unspan() {
+            Value::Var(t) => &held.iter().rev().find(|(h, _)| h == t)?.1,
+            call => call,
+        };
+        let Value::Call(fn_nr, args) = value else {
             return None;
         };
         // A loft-defined callee: only those take a caller-allocated buffer.
@@ -6900,6 +6944,18 @@ use a separate collection or add after the loop"
         if op == "=" && !self.amp_pending && (dense_place || matches!(to.unspan(), Value::Var(_))) {
             self.read_through_tag(code, &mut s_type);
         }
+        // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1
+        // met it as a variable, whose type is the record's.
+        if op == "="
+            && self.amp_pending
+            && let Value::Var(link) = *to.unspan()
+            && self.tagged_for_dense(&s_type, self.vars.tp(link))
+        {
+            let mut held = s_type.clone();
+            if self.read_through_tag(code, &mut held) {
+                s_type = held.base().clone();
+            }
+        }
         // `@FR-B-Scope`, loft#1700 — a bind after the name's block ended, at a type its old
         // binding refuses, is a new binding with a variable of its own.  Split HERE, as soon
         // as the value's type is known and before any route chooses by the target's type: a
@@ -7374,6 +7430,18 @@ use a separate collection or add after the loop"
                 *code = Value::Var(self.promote_text_param(p));
             }
             let stack_src = match *code.unspan() {
+                // `@FR-L-CapHeap` — a captured record is read out of the closure on pass 2, so
+                // the link is a view of that record, as a link to a field of it is.
+                Value::Var(src) if self.is_captured_record(src) => {
+                    // One that may be null can get another record, by its name or through the
+                    // link: it is one variable for both, as one the closure writes whole is.
+                    if matches!(self.vars.tp(src), Type::Optional(_)) {
+                        let name = self.vars.name(src).to_string();
+                        self.linked_captures.insert((self.context, name));
+                        self.note_captured_rebind(src, "=");
+                    }
+                    None
+                }
                 Value::Var(src)
                     if is_scalar(self.vars.tp(src))
                         || matches!(
@@ -7613,7 +7681,8 @@ use a separate collection or add after the loop"
         // `RefVar` over the bare `DbRef`, every read went through a deref with nothing behind
         // it — the write was lost on the interpreter, a field panicked, and `--native` did not
         // compile.  A tuple place arrives read WITH its address (`tuple_unbox`), and the link
-        // names that record (`@FR-T-Ref-Src`).
+        // names that record (`@FR-T-Ref-Src`).  A captured record is read out of the closure
+        // (`@FR-L-CapHeap`), and pass 1, which met it as a variable, typed the link as one's.
         let mut place_linked = false;
         if amp_unlowered {
             let place = Self::stored_tuple_dest(code).unwrap_or_else(|| code.clone());
@@ -7632,8 +7701,8 @@ use a separate collection or add after the loop"
                 _ => None,
             };
             if let Some(record) = record
-                && !matches!(place.unspan(), Value::Var(_))
-                && place.is_place_read(&self.data)
+                && !matches!(*place.unspan(), Value::Var(v) if !self.is_captured_record(v))
+                && (place.is_place_read(&self.data) || self.reads_a_capture_whole(&place))
                 && let Some(root) = place.base_var()
             {
                 let view = record.base().clone().depending(root);
@@ -8719,7 +8788,14 @@ use a separate collection or add after the loop"
         // A wrong-typed FIELD store, reported at the one point every store
         // form still reaches. The checks further down cover a scalar target only, and
         // a `text` or collection target returns before them, so this is the chokepoint.
-        if self.field_store_mismatch(op, var_nr, f_type, &s_type) {
+        // A write through a link to a record of ONE variant (`@FR-B-Ref-Write`) is a store into
+        // that place too: it has no room for another variant.
+        let through_variant = var_nr != u16::MAX
+            && !rhs_link
+            && self.vars.is_amp_link(var_nr)
+            && self.variant_parent_enum(f_type).is_some();
+        let store_nr = if through_variant { u16::MAX } else { var_nr };
+        if self.field_store_mismatch(op, store_nr, f_type, &s_type) {
             if matches!(s_type, Type::Null) {
                 // The only mismatch a bare `null` can be here is a `fn(…)` target (every
                 // other null-taking target is exempted in `field_store_mismatch`), and
@@ -9181,10 +9257,10 @@ use a separate collection or add after the loop"
         // over-cleared one frees a store somebody else still holds.
         let call_has_body = match code.unspan() {
             Value::Call(d, _) => {
-                // A placed callee has its body where the whole program's walk read it before
-                // this one (`read_later`).
+                // Asked on pass 2, where pass 1 has given every callee its body, one the walk
+                // reads after this body too: so a placed callee has its own.
                 !matches!(self.data.def(*d).code(), Value::Null)
-                    || (self.data.bodied_elsewhere.contains(d) && !self.read_later(*d))
+                    || self.data.bodied_elsewhere.contains(d)
             }
             _ => false,
         };

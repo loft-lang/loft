@@ -234,6 +234,7 @@ pub fn find_field_written_vars(b: ir::Bundle, n: ir::Node, written: vector<integ
       first = nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
         || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
         || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+        || nm == "OpReverseVector" || nm == "OpSortVector"
         || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField";
       second = nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpMoveField";
       for a in args {

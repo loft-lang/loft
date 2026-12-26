@@ -126,6 +126,11 @@ Left: `lil_middle` copies a node's children at each level of such a chain
 `place!` (`r.n! += 1`) is refused, its meaning not ruled; and a closure answered by a call and
 stored in a struct field, which the Rust refuses, is accepted and ends in a crash.
 
+Owed as well, and a whole feature that nobody has started: a library's private `type Handle = integer`,
+used as a number outside its file (`v[0]! + 1`, `v.sort()`, `sum(v)`), which the Rust refuses with
+`` `Handle` is abstract outside `units` `` (@C140, `src/parser/abstract_alias.rs`) and the port takes.
+Its cells are the refused programs of `tests/pub_visibility.rs`; read in the source, not run.
+
 ## Part 5 — The port's package tool does what it says
 
 From the ledger of the tests inside `src/` ([README § The registry and

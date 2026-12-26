@@ -11239,39 +11239,57 @@ pub(crate) fn call_written_roots(
     data: &Data,
     memo: &mut HashMap<u32, HashSet<u16>>,
 ) -> Vec<u16> {
-    let mut written = Vec::new();
+    call_written_args(n, data, memo)
+        .into_iter()
+        .flat_map(|arg| arg_roots(data, arg))
+        .collect()
+}
+
+/// Does the call `n` of a lambda whose closure is `cp` write a record the lambda captured?
+/// A capture is read out of the closure, so [`call_written_roots`] names no variable for it.
+pub(crate) fn call_writes_a_capture(n: &Value, data: &Data, cp: u16) -> bool {
+    call_written_args(n, data, &mut HashMap::default())
+        .into_iter()
+        .any(|arg| !field_roots(data, arg, cp).is_empty())
+}
+
+/// The arguments the call `n` may write what they name through.
+fn call_written_args<'a>(
+    n: &'a Value,
+    data: &Data,
+    memo: &mut HashMap<u32, HashSet<u16>>,
+) -> Vec<&'a Value> {
     match n.unspan() {
         Value::Call(callee, args) => {
             let def = data.def(*callee);
             if def.name().starts_with("Op") {
-                return written;
+                return Vec::new();
             }
             let params = callee_written_params(data, *callee, memo, &mut Vec::new());
-            for (i, arg) in args.iter().enumerate() {
-                if params.contains(&(i as u16))
-                    || (data.is_native_callee(*callee) && !native_reads_its_arguments(def.name()))
-                    || matches!(
-                        def.attributes.get(i).map(|a| a.typedef.base()),
-                        Some(Type::RefVar(_))
-                    )
-                {
-                    written.extend(arg_roots(data, arg));
-                }
-            }
+            args.iter()
+                .enumerate()
+                .filter(|&(i, _)| {
+                    params.contains(&(i as u16))
+                        || hands_to_a_value_call(data, *callee, i as u16, &mut Vec::new())
+                        || (data.is_native_callee(*callee)
+                            && !native_reads_its_arguments(def.name())
+                            && !def.attributes.get(i).is_some_and(|a| a.constant))
+                        || matches!(
+                            def.attributes.get(i).map(|a| a.typedef.base()),
+                            Some(Type::RefVar(_))
+                        )
+                })
+                .map(|(_, arg)| arg)
+                .collect()
         }
-        Value::CallRef(_, args) => {
-            for arg in args {
-                written.extend(arg_roots(data, arg));
-            }
-        }
-        _ => {}
+        Value::CallRef(_, args) => args.iter().collect(),
+        _ => Vec::new(),
     }
-    written
 }
 
 /// The natives that READ their reference arguments and write none of the records they hold
-/// (`@FR-B-Copy`).  Every other native counts as writing all of them, since its body cannot be
-/// read.  The walk over a hash — `for e in h` lowers to `hash_sorted(h, tp)`, `unordered` and
+/// (`@FR-B-Copy`), beside every parameter a native declares `const` (`len`).  Every other
+/// argument of a native counts as written, since its body cannot be read.  The walk over a hash — `for e in h` lowers to `hash_sorted(h, tp)`, `unordered` and
 /// `par` to `hash_unsorted` — builds its scratch in the hash's store and frees it after the
 /// walk: no record of the argument changes, so a plain binding iterated so reads the same
 /// from the place as from a copy, and needs none.
@@ -11365,11 +11383,19 @@ fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Va
     let Value::Block(bl) = n.unspan() else {
         return None;
     };
-    if bl.name != "fn_ref_with_closure" {
-        return None;
-    }
-    let Some(Value::FnRef(d_nr, _, _)) = bl.operators.last().map(Value::unspan) else {
-        return None;
+    let d_nr = match (bl.name, bl.operators.last().map(Value::unspan)) {
+        ("fn_ref_with_closure", Some(Value::FnRef(d_nr, _, _))) => d_nr,
+        // Built in place in a function field: the last statement writes the lambda's number.
+        ("fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE, Some(Value::Block(number))) => {
+            match number.operators.first().map(Value::unspan) {
+                Some(Value::Set(_, d)) => match d.unspan() {
+                    Value::Int(d_nr) => d_nr,
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        _ => return None,
     };
     if *d_nr < 0 || (*d_nr as usize) >= data.definitions.len() {
         return None;
@@ -11423,7 +11449,7 @@ fn reads_only(data: &Data, n: &Value, cp: u16, written: &HashSet<u16>) -> bool {
         u => {
             if let Value::Set(v, inner) = u
                 && written.contains(v)
-                && field_root(data, inner, cp).is_some()
+                && !field_roots(data, inner, cp).is_empty()
             {
                 return false;
             }
@@ -11469,39 +11495,35 @@ fn lambda_written_fields(
                 let cdef = data.def(*callee);
                 if cdef.name().starts_with("Op") {
                     if crate::parser::writes_its_first_argument(cdef.name())
-                        && let Some(off) = args.first().and_then(|a| field_root(data, a, cp))
+                        && let Some(place) = args.first()
                     {
-                        written.insert(off);
+                        written.extend(field_roots(data, place, cp));
                     }
-                    if matches!(cdef.name(), "OpCopyRecord" | "OpRemove")
-                        && let Some(off) = args.get(1).and_then(|a| field_root(data, a, cp))
+                    if (crate::parser::op_writes_second_arg(cdef.name())
+                        || cdef.name() == "OpMoveField")
+                        && let Some(place) = args.get(1)
                     {
-                        written.insert(off);
+                        written.extend(field_roots(data, place, cp));
                     }
                     return false;
                 }
-                let params =
-                    callee_written_params(data, *callee, &mut params_memo, &mut Vec::new());
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(off) = field_root(data, arg, cp)
-                        && (params.contains(&(i as u16))
-                            || data.is_native_callee(*callee)
-                            || matches!(
-                                cdef.attributes.get(i).map(|a| a.typedef.base()),
-                                Some(Type::RefVar(_))
-                            ))
-                    {
-                        written.insert(off);
-                    }
+                // Handed to a callee that can keep it in a function value or a generator, a
+                // capture may be written wherever that one runs.
+                let handed: Vec<i32> = args.iter().flat_map(|a| field_roots(data, a, cp)).collect();
+                if !handed.is_empty() && crate::scopes::hands_to_code(data, *callee) {
+                    written.extend(handed);
                 }
+                written.extend(
+                    call_written_args(n, data, &mut params_memo)
+                        .into_iter()
+                        .flat_map(|arg| field_roots(data, arg, cp)),
+                );
             }
             Value::CallRef(_, args) => {
-                written.extend(args.iter().filter_map(|a| field_root(data, a, cp)));
+                written.extend(args.iter().flat_map(|a| field_roots(data, a, cp)));
             }
             Value::Return(inner) => {
-                if let Some(off) = field_root(data, inner, cp) {
-                    written.insert(off);
-                }
+                written.extend(field_roots(data, inner, cp));
             }
             Value::Block(_) => {
                 if let Some((inner, fills)) = closure_build(n, data) {
@@ -11515,13 +11537,32 @@ fn lambda_written_fields(
         }
         false
     });
+    // A write through a name the lambda made of a capture (`l = &o.a`, the variable of a loop
+    // over `o.items`) is one through the capture.
+    let mut names = written_through_locals(def.code(), data);
+    names_reach_their_places(def, data, &mut names);
+    // A name can stand for a place of another one: a walk over a keyed collection reads its
+    // elements off a list of them, which is what names the collection.
+    loop {
+        let known = names.len();
+        def.code().walk(&mut |n| {
+            if let Value::Set(v, rhs) = n
+                && names.contains(v)
+                && !crate::scopes::plain_bind(&def.variables, *v, rhs)
+            {
+                written.extend(field_roots(data, rhs, cp));
+                names.extend(arg_roots(data, rhs));
+            }
+        });
+        if names.len() == known {
+            break;
+        }
+    }
     for (inner, fills) in nested {
         let inner_fields = lambda_written_fields(data, inner, memo, visiting);
         for (off2, fill) in fills {
-            if inner_fields.contains(&off2)
-                && let Some(off) = field_root(data, &fill, cp)
-            {
-                written.insert(off);
+            if inner_fields.contains(&off2) {
+                written.extend(field_roots(data, &fill, cp));
             }
         }
     }
@@ -11530,45 +11571,29 @@ fn lambda_written_fields(
     written
 }
 
-/// The capture field a lambda's argument is a place of — [`arg_root`] with the closure's
-/// capture read (`OpGetDbRef(__closure, offset)`) in the place of a variable.
-fn field_root(data: &Data, arg: &Value, cp: u16) -> Option<i32> {
-    match arg.unspan() {
-        Value::Call(op, items) if data.def(*op).name() == "OpGetDbRef" && items.len() == 2 => {
-            match (items[0].unspan(), items[1].unspan()) {
-                (Value::Var(c), Value::Int(off)) if *c == cp => Some(*off),
-                _ => None,
-            }
-        }
-        Value::Call(op, items) if is_projection_op(data, *op) => {
-            items.first().and_then(|a| field_root(data, a, cp))
-        }
-        Value::Call(op, items)
-            if items.len() == 1 && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
-        {
-            field_root(data, &items[0], cp)
-        }
-        Value::Insert(items) => {
-            let last = items.last()?;
-            if let Some(off) = field_root(data, last, cp) {
-                return Some(off);
-            }
-            let Value::Call(op, inner) = last.unspan() else {
-                return None;
-            };
-            let Some(Value::Var(t)) = inner.first().map(Value::unspan) else {
-                return None;
-            };
-            if !matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") {
-                return None;
-            }
-            items.iter().find_map(|it| match it.unspan() {
-                Value::Set(v, val) if v == t => field_root(data, val, cp),
-                _ => None,
-            })
-        }
-        _ => None,
-    }
+/// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
+pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
+    lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).contains(&at)
+}
+
+/// The capture fields (record offsets) a lambda's argument is a place of — [`arg_roots`] with
+/// the capture read (`OpGetDbRef(__closure, offset)`) in the place of a variable.
+pub(crate) fn field_roots(data: &Data, arg: &Value, cp: u16) -> Vec<i32> {
+    let mut out = ArgRoots {
+        closure: Some(cp),
+        ..ArgRoots::default()
+    };
+    collect_arg_roots(data, arg, &mut Vec::new(), 0, &mut out);
+    out.fields
+}
+
+/// What [`collect_arg_roots`] finds: the variables, and in a lambda whose closure record is
+/// `closure` the capture fields.
+#[derive(Default)]
+struct ArgRoots {
+    closure: Option<u16>,
+    vars: Vec<u16>,
+    fields: Vec<i32>,
 }
 
 /// The variables an argument is a place of: the variable itself, the root of a projection
@@ -11580,10 +11605,10 @@ fn field_root(data: &Data, arg: &Value, cp: u16) -> Option<i32> {
 /// temporary the argument's own block binds to a value that is no place (`__ncc_N = find()`)
 /// names nothing.  Any other shape answers none: a value the call computes, not a place of a
 /// local, which leaves the bind a view only where nothing the walk can see writes it.
-fn arg_roots(data: &Data, arg: &Value) -> Vec<u16> {
-    let mut out = Vec::new();
+pub(crate) fn arg_roots(data: &Data, arg: &Value) -> Vec<u16> {
+    let mut out = ArgRoots::default();
     collect_arg_roots(data, arg, &mut Vec::new(), 0, &mut out);
-    out
+    out.vars
 }
 
 /// [`arg_roots`] with the statements of the sequences the argument sits in (`env`), so a
@@ -11593,7 +11618,7 @@ fn collect_arg_roots<'a>(
     arg: &'a Value,
     env: &mut Vec<&'a Value>,
     depth: u8,
-    out: &mut Vec<u16>,
+    out: &mut ArgRoots,
 ) {
     if depth > 16 {
         return;
@@ -11606,12 +11631,40 @@ fn collect_arg_roots<'a>(
             });
             match bound {
                 Some(val) => collect_arg_roots(data, val, env, depth + 1, out),
-                None => out.push(*v),
+                None => out.vars.push(*v),
+            }
+        }
+        Value::Call(op, items)
+            if out.closure.is_some()
+                && data.def(*op).name() == "OpGetDbRef"
+                && items.len() == 2 =>
+        {
+            if let (Value::Var(c), Value::Int(off)) = (items[0].unspan(), items[1].unspan())
+                && out.closure == Some(*c)
+            {
+                out.fields.push(*off);
+            }
+        }
+        // The answer of a `-> &T` function is a place in the argument it borrows.
+        Value::Call(op, items) if data.def(*op).returned_ref => {
+            if let Some(a) = items.get(usize::from(returned_param(data.def(*op)))) {
+                collect_arg_roots(data, a, env, depth + 1, out);
+            }
+        }
+        // A keyed walk's step answers a record of the collection it steps, its second operand:
+        // the first is the walk's own position.
+        Value::Call(op, items) if matches!(data.def(*op).name(), "OpStep" | "OpStepKey") => {
+            if let Some(a) = items.get(1) {
+                collect_arg_roots(data, a, env, depth + 1, out);
             }
         }
         // A discharged element (`k[0]!`) names the same place as the plain one: a callee that
         // writes it writes `k` (`@FR-B-Copy`: `k` must then be a copy, not a view).
-        Value::Call(op, items) if names_a_place(data, *op) => {
+        // The scratch a walk over a hash steps through holds the hash's own records, so a write
+        // through the walk's variable is one into the hash.
+        Value::Call(op, items)
+            if names_a_place(data, *op) || native_reads_its_arguments(data.def(*op).name()) =>
+        {
             if let Some(a) = items.first() {
                 collect_arg_roots(data, a, env, depth + 1, out);
             }
@@ -11639,18 +11692,18 @@ fn collect_arg_roots<'a>(
             };
             let mark = env.len();
             env.extend(init);
-            let before = out.len();
+            let before = (out.vars.len(), out.fields.len());
             collect_arg_roots(data, last, env, depth + 1, out);
             env.truncate(mark);
             // A `&` link's temporary bound to a value that names no place is still the place the
             // callee writes (`Insert([Set(t, mk()), OpCreateStack(t)])`): keep it, as a bare
             // local is kept.
-            if out.len() == before
+            if (out.vars.len(), out.fields.len()) == before
                 && matches!(arg.unspan(), Value::Insert(_))
                 && let Value::Call(_, li) = last.unspan()
                 && let Some(Value::Var(t)) = li.first().map(Value::unspan)
             {
-                out.push(*t);
+                out.vars.push(*t);
             }
         }
         _ => {}
@@ -11753,8 +11806,22 @@ pub(crate) fn hands_to_a_value_call(
     visiting: &mut Vec<(u32, u16)>,
 ) -> bool {
     let def = data.def(callee);
+    if data.bodied_elsewhere.contains(&callee) {
+        return placed_hand_ons(data, callee).contains(&param);
+    }
     if *def.code() == Value::Null || visiting.contains(&(callee, param)) {
         return false;
+    }
+    let summarised = data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| {
+            // A body made after the summary was taken is walked.
+            m.filter(|m| m.written.contains_key(&callee))
+                .map(|m| m.handed.get(&callee).is_some_and(|h| h.contains(&param)))
+        },
+    );
+    if let Some(answer) = summarised {
+        return answer;
     }
     visiting.push((callee, param));
     let mut onward: Vec<(u32, u16)> = Vec::new();
@@ -11827,6 +11894,50 @@ pub(crate) fn links_reach_their_places(
     }
 }
 
+/// `@FR-B-View`, `@FR-I-Write` — what a body writes through the names it made itself:
+/// `written` closed over the places its links stand for ([`links_reach_their_places`]), a
+/// write through a link to a scalar (`l = &o.a.n; l = 9`) among them.  Such a write is a `Set`
+/// of the link and its type names no variable, so what the link was bound to is read from the
+/// body.
+fn names_reach_their_places(
+    def: &crate::data::Definition,
+    data: &Data,
+    written: &mut HashSet<u16>,
+) {
+    let func = &def.variables;
+    let is_link = |v: u16| !func.is_argument(v) && matches!(func.tp(v).base(), Type::RefVar(_));
+    if !(0..func.count()).any(is_link) {
+        links_reach_their_places(func, written);
+        return;
+    }
+    let mut bound: Vec<(u16, Vec<u16>)> = Vec::new();
+    def.code().walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && *v < func.count()
+            && is_link(*v)
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            if crate::scopes::link_set_repoints(data, func, *v, rhs) {
+                bound.push((*v, arg_roots(data, rhs)));
+            } else {
+                written.insert(*v);
+            }
+        }
+    });
+    loop {
+        links_reach_their_places(func, written);
+        let before = written.len();
+        for (v, roots) in &bound {
+            if written.contains(v) {
+                written.extend(roots.iter().copied());
+            }
+        }
+        if written.len() == before {
+            return;
+        }
+    }
+}
+
 /// The variables a type depends on, borrowed — [`Type::depend`] without its copy, for the
 /// kinds a link can have; `None` for a tuple or a type with no deps.
 fn direct_deps(tp: &Type) -> Option<&[u16]> {
@@ -11861,7 +11972,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     let mut written = HashSet::default();
     crate::parser::find_field_written_vars(&def.code, data, &mut written);
     let func = &def.variables;
-    links_reach_their_places(func, &mut written);
+    names_reach_their_places(def, data, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v).base(), Type::RefVar(_))
@@ -13839,8 +13950,15 @@ pub fn debug_dead_store_dump(
 /// asking function and the order it walked the graph in.
 pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 
-/// Per function, the parameters it writes through (`Data::written_params`).
-pub(crate) type WrittenParams = HashMap<u32, HashSet<u16>>;
+/// What the functions do with their parameters (`Data::written_params`).
+#[derive(Default)]
+pub(crate) struct WrittenParams {
+    /// Per function, the parameters it writes through.
+    written: HashMap<u32, HashSet<u16>>,
+    /// Per function that has any, the parameters it hands to a call through a function value
+    /// ([`hands_to_a_value_call`]).
+    handed: HashMap<u32, HashSet<u16>>,
+}
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
     data.written_params
@@ -13869,6 +13987,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
     // hand-ons — both read from its body once.
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
     let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
+    let mut handed: HashMap<u32, HashSet<u16>> = HashMap::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
         // @PLN249 — a function placed from its header writes what the header says; it has no
@@ -13881,6 +14000,10 @@ fn written_params_of(data: &Data) -> WrittenParams {
                     .map(|w| w.iter().copied().collect())
                     .unwrap_or_default(),
             );
+            let to_values = placed_hand_ons(data, d);
+            if !to_values.is_empty() {
+                handed.insert(d, to_values.into_iter().collect());
+            }
             continue;
         }
         if *def.code() == Value::Null {
@@ -13890,6 +14013,13 @@ fn written_params_of(data: &Data) -> WrittenParams {
         let func = &def.variables;
         let mut on = Vec::new();
         def.code().any_node(&mut |n| {
+            if let Value::CallRef(_, args) = n {
+                for v in args.iter().flat_map(|a| arg_roots(data, a)) {
+                    if func.is_argument(v) {
+                        handed.entry(d).or_default().insert(v);
+                    }
+                }
+            }
             if let Value::Call(c, args) = n
                 && !data.def(*c).name().starts_with("Op")
             {
@@ -13920,34 +14050,62 @@ fn written_params_of(data: &Data) -> WrittenParams {
         }
         onward.insert(d, on);
     }
-    let mut cur = base;
+    if !handed.is_empty() {
+        close_over_calls(&mut handed, &onward);
+    }
+    close_over_calls(&mut base, &onward);
+    WrittenParams {
+        written: base,
+        handed,
+    }
+}
+
+/// Close a per-function set of parameters over the calls: a parameter handed on (`onward`:
+/// callee, position, parameter) to a position in the callee's set is in the caller's.
+fn close_over_calls(
+    cur: &mut HashMap<u32, HashSet<u16>>,
+    onward: &HashMap<u32, Vec<(u32, usize, u16)>>,
+) {
     loop {
         let mut changed = false;
-        let fns: Vec<u32> = onward.keys().copied().collect();
-        for d in fns {
+        for (d, hands) in onward {
             let mut add = Vec::new();
-            for &(c, i, v) in &onward[&d] {
-                if cur.get(&c).is_some_and(|w| w.contains(&(i as u16))) && !cur[&d].contains(&v) {
+            for &(c, i, v) in hands {
+                if cur.get(&c).is_some_and(|w| w.contains(&(i as u16)))
+                    && !cur.get(d).is_some_and(|w| w.contains(&v))
+                {
                     add.push(v);
                 }
             }
             if !add.is_empty() {
                 changed = true;
-                cur.get_mut(&d).expect("summarised").extend(add);
+                cur.entry(*d).or_default().extend(add);
             }
         }
         if !changed {
             break;
         }
     }
-    cur
+}
+
+/// The parameters a function placed from its header hands to a call through a function value.
+fn placed_hand_ons(data: &Data, d: u32) -> Vec<u16> {
+    crate::scopes::placed_params(data, d, crate::scopes::FACT_HANDS_ON).unwrap_or_default()
+}
+
+/// [`crate::scopes::FACT_HANDS_ON`] of `d`: the parameters it hands to a call through a
+/// function value, itself or through a callee.
+pub(crate) fn hand_ons(data: &Data, d: u32) -> Vec<u16> {
+    (0..data.def(d).attributes.len() as u16)
+        .filter(|&p| hands_to_a_value_call(data, d, p, &mut Vec::new()))
+        .collect()
 }
 
 fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
     data.written_params.with_lazy(
         || written_params_of(data),
         |m: Option<&mut WrittenParams>| match m {
-            Some(map) => match map.get(&callee) {
+            Some(map) => match map.written.get(&callee) {
                 Some(w) => Some(w.clone()),
                 // A native (no loft body) writes nothing a walk could read: `callee_written_params`
                 // answers it empty, and so does the summary.  A body made after the summary was

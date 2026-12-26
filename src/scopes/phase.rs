@@ -257,7 +257,7 @@ pub(super) fn run_scan_phase(
             orig_vars.var_count(),
             data,
         ),
-        written_through: crate::use_analysis::written_through_locals(orig_code, data),
+        written_through: super::view_walk::frame_writes(orig_code, orig_vars, data),
         // Filled below, from the working copy that records which views are materialised.
         capture_build_backing: crate::variables::CaptureBuilds::default(),
         arm_released_records: HashSet::default(),
@@ -302,6 +302,7 @@ pub(super) fn run_scan_phase(
         witness_aliases: HashMap::default(),
         arm_lift_temps: HashSet::default(),
         handed_off: HashMap::default(),
+        par_rows: HashMap::default(),
         per_path_pairs: HashSet::default(),
         handle_views: HashSet::default(),
         owned_handle_members: HashSet::default(),
@@ -809,6 +810,12 @@ pub(super) fn run_scan_phase(
     data.definitions[d_nr as usize].code = code;
     data.set_body(d_nr, function);
     crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
+    // The locals the exit sweep passes over because their store moved on: to a bind, or (a closure
+    // record, `@FR-L-CapKeep`) to the fn-ref it was built for.
+    #[cfg(debug_assertions)]
+    let moved: HashSet<u16> = (scopes.var_scope.keys().copied())
+        .filter(|&v| scopes.moved_join_vars.contains(&v) || scopes.closure_keep.record_moved(v))
+        .collect();
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,
@@ -817,7 +824,7 @@ pub(super) fn run_scan_phase(
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         &scopes.var_scope,
-        &scopes.moved_join_vars,
+        &moved,
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(
@@ -986,19 +993,38 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
             whole.insert(*v);
         }
     });
-    if whole.is_empty() {
-        return whole;
+    if !whole.is_empty() {
+        // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+        code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan()
+                && whole.contains(v)
+                && tails(rhs, function, data).is_none()
+            {
+                whole.remove(v);
+            }
+        });
     }
-    // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+    // A `par` loop's result is a whole value of its row under a name of the lowering's, bound
+    // once: a hoist by the same reading.
+    let row = data.def_nr("n_parallel_buf_get_ref");
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && whole.contains(v)
-            && tails(rhs, function, data).is_none()
+            && reads_par_row(rhs, row)
         {
-            whole.remove(v);
+            whole.insert(*v);
         }
     });
     whole
+}
+
+/// Does `rhs` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+/// collection its result record holds?
+fn reads_par_row(rhs: &Value, row: u32) -> bool {
+    match rhs.unspan() {
+        Value::Call(d, _) if *d == row => true,
+        Value::Call(_, args) => args.first().is_some_and(|a| reads_par_row(a, row)),
+        _ => false,
+    }
 }
 
 /// The compiler temps a value block binds from a PROJECTION and hands back as its tail — `{

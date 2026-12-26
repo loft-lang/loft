@@ -307,7 +307,7 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
     semi += 1;
   }
   d = el::def_nr(e, name);
-  if e.first_pass {
+  if e.first_pass && e.header_sweep != 2 {
     // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a stub for the name:
     // the constant adopts it, as a type alias does.
     if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
@@ -690,9 +690,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
             el::set_returned(e, d, tp);
             el::set_returned(e, v, tp);
             enum_attribute(e, d, name, tp, nr);
-            disc = el::attribute("enum", ir::TyEnum { n: el::def_nr(e, "enumerate"), is_ref: false, dep: [] });
-            disc.value = [ir::NdEnum { ord: nr + 1, tp: 65535 }];
-            e.b.data.definitions[v].attributes += [disc];
+            tag_attribute(e, v, nr);
           }
           if v >= 0 {
             el_def_fields::parse_fields(e, v, fields);
@@ -714,6 +712,12 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
         vd = el::variant_of(e, d, a.name);
         if vd >= 0 {
           el::set_returned(e, vd, rt);
+          // `@FR-F-Order`: the tag is a variant's first attribute, so a variant without fields
+          // takes it here too: a method declared on it is an attribute as well, and every
+          // reader of the tag takes the first.
+          if len(el::def(e, vd).attributes) == 0 {
+            tag_attribute(e, vd, a#index);
+          }
         }
         e.b.data.definitions[d].attributes[a#index].typedef = [rt];
       }
@@ -723,6 +727,13 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
       e.b.data.definitions[av].attributes += aside_of_variants[av#index];
     }
   }
+}
+
+// The variant's own `enum` attribute, its tag: valued ordinal `nr + 1`.
+fn tag_attribute(e: el::El, v: integer, nr: integer) {
+  tag = el::attribute("enum", ir::TyEnum { n: el::def_nr(e, "enumerate"), is_ref: false, dep: [] });
+  tag.value = [ir::NdEnum { ord: nr + 1, tp: 65535 }];
+  e.b.data.definitions[v].attributes += [tag];
 }
 
 // The enum's attribute for its variant `name`: of type `tp`, constant, valued ordinal `nr + 1`.

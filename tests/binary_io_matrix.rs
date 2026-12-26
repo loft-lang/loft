@@ -28,13 +28,9 @@
 //!
 //! Cells use program-relative paths (no `#cwd`) so their scratch `.bin`
 //! files resolve beside the generated snippet in the temp dir, not in the
-//! repo, and `delete()` them at both ends.  The struct cells (W9/W11) do NOT use
-//! the leak-free harness: `q = f#read as Struct` inherits loft's
-//! pre-existing block-temp ownership leak (`x = { …; struct_temp }` leaks
-//! one record — reproducible with no file I/O at all; see the plan's
-//! § "known limitation"), which is an ownership-model bug tracked
-//! separately, not a binary-I/O defect.  Their values still round-trip
-//! byte-identically across backends, which is what these cells lock in.
+//! repo, and `delete()` them at both ends.  The struct cells (W9/W11) check
+//! that values round-trip byte-identically across backends; they do not use the
+//! leak-free harness.
 
 mod common;
 
@@ -591,11 +587,9 @@ fn w10_struct_vector_field_rejected() {
     );
 }
 
-// ── Leak-free guarantee for the leak-free types (scalars / text / vector) ────
+// ── Leak-free guarantee (scalars / text / vector) ────
 //
-// Struct reads are excluded here — they inherit the pre-existing block-temp
-// ownership leak (see the module doc); their round-trip correctness is locked
-// by the cross-mode cells above.
+// Struct reads have no cell here; the cross-mode cells above check their values.
 
 #[test]
 fn leak_free_scalar_roundtrip() {

@@ -376,6 +376,9 @@ fn place_of(self: state::State, pc: integer) -> text {
 // The uses of a freed store since the last telling (`keys::strict_store_violation`).  The
 // runtime does not say whether an access read or wrote, nor which variable's end freed the store.
 pub fn tell_strict(self: state::State) {
+  if !self.watch {
+    return;
+  }
   parts: vector<integer> = [for _ in 0..crt::STRICT_PARTS { 0 }];
   #ends "the runtime keeps a bounded list and each step takes one off it"
   while crt::strict_take(parts) {
@@ -383,23 +386,6 @@ pub fn tell_strict(self: state::State) {
     eprintln("  created {self.place_of(parts[4] ?? 0)}");
     eprintln("  freed   {self.place_of(parts[5] ?? 0)}");
     eprintln("  access  {self.place_of(parts[6] ?? 0)}");
-  }
-}
-
-// A strict run's end, `left` stores more live than at its start: a use after free or a store
-// never freed fails it.
-pub fn strict_end(self: state::State, left: integer) {
-  if !self.watch {
-    return;
-  }
-  self.tell_strict();
-  self.watch = false;
-  uses = crt::strict_count();
-  if self.fault == "" && uses + left > 0 {
-    if left > 0 {
-      eprintln("[strict-store] NEVER FREED: {left} stores not freed at program exit");
-    }
-    self.stop("[strict-store] FAILED: {uses + left} store-lifetime violation(s)");
   }
 }
 

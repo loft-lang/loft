@@ -416,6 +416,12 @@ impl Scopes<'_> {
         if v != ov {
             self.split_binds.entry(v).or_insert((ov, 0)).1 += 1;
         }
+        if let Value::Call(d, _) = value.unspan()
+            && let Some(kind) = data.def(*d).name.strip_prefix("n_parallel_queue")
+        {
+            let drop = data.def_nr(&format!("n_parallel_buf_drop{kind}"));
+            self.par_rows.insert(v, drop);
+        }
         // Read before any rewrite below rescans the value as statements of its own: after that
         // the value is the buffer alone, and the copy that moved `v` is a statement before it.
         if *value != Value::Null

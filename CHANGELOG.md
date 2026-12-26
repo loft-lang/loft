@@ -63,6 +63,14 @@ any field does: a write through `dev` no longer reaches `self.win.dev`.  Where t
 resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
 that is lost this way is reported.  Bind with `&` to work on the field in place:
 `dev = &self.win.dev`.  graphics 0.16.4 does this.
+**A plain bind keeps its value whatever writes the place it was taken from.**  `c = o.a` holds
+what `o.a` was at the bind.  A later write of `o.a` was still seen through `c` where it went
+by another route: through a link (`l = &o.a; l.n = 9`), the variable of a loop, a second
+parameter that is the same record, a function value, the consumer of a generator, a `sort` or
+`reverse` of the vector an element was taken from, or a bind in between
+(`k = o.a; c = k.v[0]; k.v[0].n = 9`).  A destructured member of a vector element
+(`(a, b) = v[0]` on a parameter) is such a bind too.  Bind with `&` to follow the place:
+`c = &o.a`.  Where the member owns a resource, the copy is refused at the write.
 **Comparing a value that may be missing with `<` warns.**  A missing value orders below every
 value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
 missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
@@ -551,6 +559,76 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A lambda that walks a captured list keeps its place when another name changes it.**  In
+`f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
+skipped every other element, and an insert gave the new element again and again.  A lambda holding
+one record under two captured names read missing values from a `sorted`, `index` or `hash`.  The
+walk now gives each element once, as it does in a function handed the record twice, and a `sort`
+or `reverse` of the walked list through the other name stops the program instead of mixing up
+the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
+different lists are sorted freely.
+
+**A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
+the compiler with an internal error, or lost the write where `q` was bound a second time.
+
+**A link to a captured record works in a lambda.**  `f = fn() { l = &o; l.k = 9; }` lost the write,
+read other bytes or stopped the program; it now writes `o`, as it does outside a lambda.  A
+record that may be null can be linked too, and one given to it through the link is seen by the
+function around the lambda.  Only a captured *parameter* that may be null is refused: use it by
+its own name in the lambda, or copy it into a local first.  A `&` parameter that a lambda writes
+only through a link is no longer refused as never modified.
+
+**A link to a field of one enum variant takes no other variant.**  With `a: A` a field, `l = &h.a;
+l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
+the field the enum's type if it must hold either.
+
+**A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
+what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
+record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
+
+**`v = next(v) ?? v` in a loop keeps `v`.**  It answered an empty vector from the second pass on, with
+any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be null.
+
+**Leaving a `par` loop early keeps the loops around it right.**  A `return`, a `?? return`, or a
+`#break` or `#continue` of a loop around it left the `par` loop's results in place, and an outer
+`par` loop then read them as its own; records and vectors leaked as well.
+
+**A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
+`for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
+loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.
+
+**`continue` in the body of a `par` loop goes to the next row.**  It ran the same row for ever.
+
+**`s = r!` on a `par` result that may be missing copies the record.**  So do `r ?? d` and
+`r ?? return`; the record was freed twice.
+
+**Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
+table in a compiled program, and records could be lost or mixed.  Each thread now counts
+and writes on its own, and its counts are added to its starter's when it ends.
+The limit of `per_site` holds per thread while threads run side by side, so a loop with four
+workers may write four times as many records of one line, on both backends.  Logging from
+workers is also several times faster.  `loft` now reads a changed `log.conf` within about five
+seconds under the interpreter too, as the documentation says.
+
+**A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
+`--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
+end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0
+(loft#3046); `--native` exited 1.  A script that reads the exit status sees such a run as failed now.
+
+**A failed `assert` in a `par` worker that returns a text no longer crashes the interpreter.**  It
+ended in a segmentation fault; it now stops the program with the assertion's message (loft#3047).
+
+**A variant without fields that has a method of its own is no longer lost.**  With
+`enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
+printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
+value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
+for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
+rest of that store loads as it was, and what you save from now on is right.
+
+**A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
+`struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
+`ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
@@ -592,6 +670,12 @@ everything `w` held was gone.  In a loop, `w = if c { grow(w) } else { w }` lost
 named function too.  Both now answer what they say.  In the same shapes, a call through a function
 value that ends a block (`total({ …; f() })`), or whose answer is dropped, no longer leaks, and
 `w = if c { f() } else { g() }` no longer frees a store twice.
+
+**A closure made in a loop and kept after it has its own copy of what it uses from outside.**
+`for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }` stopped with "a store was freed
+twice" once `f` was used behind the loop.  It runs now.  Where a copy could give another answer —
+`v` is written after the closure is made, or a `drop` runs when it is released — the closure is
+refused, and the message says what to write instead.
 
 **A closure that captures a value and a part of it frees the value once.**  `q = o.i;
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
@@ -937,6 +1021,8 @@ own and names the `match`.
 **A closure can keep a struct whose field is a closure over an outer value.**  With
 `g = fn() -> integer { w = W { f: fn() -> integer { o.n } }; w.f() }`, a second write of the field
 inside `g`, or another function that writes it, stopped the program with "a store was freed twice".
+A closure kept there may also call an outer closure whose name another writer of the field uses for
+a value of its own; the compiler refused that.
 
 **A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
 match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
@@ -1023,6 +1109,26 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**A closure in a function called `u` runs like any other.**  In a function called `u`, or with a
+name starting with `u_`, a closure over a variable that was given a second value stopped the
+program ("a store was freed twice") or leaked one value.  Any other name was right.
+
+**A value answered by a function that was handed a `&` parameter keeps its value.**  With
+`fn rd(f: &H) { cur = first(f); f.a = []; … }`, where `first` answers an element of `f` or a new
+record, an interpreted program read the element after it was gone: it answered the new value, or
+stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
+
+**A returned closure keeps what the closure inside it captured.**  With `f` bound to one closure over
+`v`, and to another in a branch, `return fn() { f() + 1 }` could read `v` after it was released: a wrong
+answer, or a stop (#3073).
+
+**A closure over `k = part(x)` changes `k` only, also where a `??` read `k` first.**  With
+`y = k.o ?? k.f` before the closure, the program stopped ("a store was freed twice").
+
+**A closure over a variable whose name ends in `__exit` runs like any other.**  It stopped the
+program ("a store was freed twice") where the closure stands in a struct field, or where the
+variable came from a pattern.
 
 ## 2026-12
 

@@ -23,6 +23,8 @@ impl Parser {
     /// answering the bound type, which then views the copy.  The value is the capture itself
     /// (`x = d`), or a branch, a `match` or a `??` with an arm that is (`x = if c { d } else …`).
     ///
+    /// A `&` bind copies nothing (`@FR-B-Ref-Alias`): `l = &o` names the captured record itself.
+    ///
     /// The copy is a work-ref's, which this frame frees; one serves every arm, since one arm
     /// runs.  Any other arm keeps what it has: a projection is a view (`@FR-B-View`), and a
     /// literal or a call owns.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone,
@@ -34,11 +36,11 @@ impl Parser {
             _ => return tp,
         };
         let bare = self.reads_a_capture_whole(code);
-        if !bare
-            && (self.assign_rhs_link
-                || self.nullable_payload_struct(td).is_some()
-                || !self.hands_over_a_capture(code)
-                || arm_copy_off())
+        if self.assign_rhs_link
+            || !bare
+                && (self.nullable_payload_struct(td).is_some()
+                    || !self.hands_over_a_capture(code)
+                    || arm_copy_off())
         {
             return tp;
         }
@@ -72,6 +74,20 @@ impl Parser {
             };
         }
         self.views_the_copy(&tp, w, code, &named)
+    }
+
+    /// `@FR-L-CapHeap` — on pass 1, does `v` stand for a captured record?  Pass 2 reads it out of
+    /// the closure (`Parser::reads_a_capture_whole`).
+    pub(super) fn is_captured_record(&self, v: u16) -> bool {
+        self.first_pass
+            && matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(..) | Type::Enum(_, true, _)
+            )
+            && self
+                .captured_names
+                .iter()
+                .any(|(n, _)| n == self.vars.name(v))
     }
 
     /// Does a path of `code` hand over a captured record whole?  Every tail not named here has a

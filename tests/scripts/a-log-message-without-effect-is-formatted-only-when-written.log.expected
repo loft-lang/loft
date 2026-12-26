@@ -1,0 +1,9 @@
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:27  quiet warn 0 7
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:30  loud warn 10
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:27  quiet warn 1 8
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:30  loud warn 11
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:27  quiet warn 2 9
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:30  loud warn 12
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:33  [divide_by_zero] divide by zero
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:36  helper warn orc:7 3
+WARN   a-log-message-without-effect-is-formatted-only-when-written.loft:55  [divide_by_zero] divide by zero

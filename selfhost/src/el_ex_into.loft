@@ -2935,7 +2935,7 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
 // the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
 // OpGetField(r, pos, E)`.  On the second pass, for a slot off a place a test may read twice.
 pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::Vars? = null) -> ir::Node {
-  if e.first_pass || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
+  if e.first_pass || !(tp is TyOptional) || el_types::struct_enum_def(el_types::base(tp)) < 0 || is_nullable_wrapper(e, tp) {
     return code;
   }
   if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {

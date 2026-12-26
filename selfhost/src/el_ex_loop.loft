@@ -2205,7 +2205,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   arg_vec_dest = v >= 0 && !append && vars.vars[v].argument && el_types::base(el_vars::tp(vars, v)) is TyVector && el_vars::rebind_orig(vars, v) < 0;
   reads_dest = v >= 0 && !as_value && !append && el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v));
   snap_row = if reads_dest { el_ex_vector::append_row(e, in_t) } else { -1 };
-  if v >= 0 && ((!arg_vec_dest && vars.vars[v].argument) || ((append || len(el_types::deps(el_vars::tp(vars, v))) > 0) && (keyed_kind(el_vars::tp(vars, v)) || (!append && vars.amp_vectors.contains(v)) || (append && reads_dest) || (reads_dest && snap_row < 0)))) {
+  // (An append grows a parameter in place, through its link as through its own name.)
+  if v >= 0 && ((!arg_vec_dest && !append && vars.vars[v].argument) || ((append || len(el_types::deps(el_vars::tp(vars, v))) > 0) && (keyed_kind(el_vars::tp(vars, v)) || (!append && vars.amp_vectors.contains(v)) || (append && reads_dest) || (reads_dest && snap_row < 0)))) {
     el::refuse(e, "a comprehension into a local that has a store");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2396,10 +2397,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         if made_vec && (!as_value || has_decl) {
           el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(el_types::base(b.tp)), [if had_store || as_value { v } else { db }]));
         } else {
-          // (`unique_elm_var` types it before the body is read; one no declaration typed is
-          // typed from the body's element, `@FR-H-Move`.)
           el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 && (has_decl || (!as_value && !(in_t is TyEnum))) { made_d } else { 0 }, dep: [if had_store || as_value { v } else { db }] });
-          el_ex_literal::type_placeholder_element(e, vars, celm, in_t);
         }
       } else if !as_value && !had_store && fill_count < 0 && !empty_constant_range(e, source) {
         // (`insert_new`: a fresh local's element borrows the backing minted for it, whatever the
@@ -2420,6 +2418,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         ];
       }
     }
+  }
+  // (`unique_elm_var` types the element before the body is read; one no context typed, whatever it is
+  // built into, is typed from the body's element, `@FR-H-Move`.)
+  if made || wrote {
+    el_ex_literal::type_placeholder_element(e, vars, celm, in_t);
   }
   if fill_count >= 0 {
     value = ir::NdNull;

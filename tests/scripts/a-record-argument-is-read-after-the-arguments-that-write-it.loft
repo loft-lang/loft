@@ -12,6 +12,8 @@
 //   tests/value_record_args.rs, which runs it there, where 2ce0429e2a's call
 //   emitter answered line 1 `39` (main's 2026-12-01 build: lines 1–3 `39`, 4 `5`, 6 `1`); the
 //   interpreter and --native answered right on every build.
+// @ARMED: default
+// @ARMED: --ship
 struct Ctr { n: integer }
 struct H { c: Ctr }
 fn pre_reads(c: const Ctr, v: const vector<integer>) -> integer {

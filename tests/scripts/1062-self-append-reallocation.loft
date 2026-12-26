@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @FRESH_PROCESS
 //
 // Appending a text to ITSELF, past the size where the buffer has to move (loft#1062).
 //

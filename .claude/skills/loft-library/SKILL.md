@@ -64,8 +64,8 @@ loft on purpose — the libraries are the teaching corpus, and a slow routine is
 finding, not a licence for a native "fast pass"
 ([formal/performance.md](../../../doc/claude/formal/performance.md) `(Perf-Cure)`; the
 per-release measurement against an industry-language twin is `(Perf-Weight)`, read across every
-shipped library with `make perf-portal`; the drawing library's `bench/` is the model). `#native` is for a real host capability, and a native
-rewrite for speed is a per-routine edge case with its reason recorded.  So is a faster
+shipped library with `make perf-portal`; the drawing library's `bench/` is the model). A `#c`
+shim is for a real host capability, and a native rewrite for speed is a per-routine edge case with its reason recorded.  So is a faster
 spelling IN loft: it comes after the code generation, and reaches the library only as an
 API an `advice` names (`(Perf-Teach)`).
 
@@ -154,8 +154,8 @@ Each of these has broken a real library. Skim them before you start, not after y
 
 ## References (read on demand — don't inline them)
 
-- `references/wasm-bridge.md` — the Tier-2 `[wasm.bridge]` recipe: host-import module, host
-  shim (`host.js` browser / Node headless), asyncify, the marshalling traps. Read it the
+- `references/wasm-bridge.md` — the Tier-2 `[wasm.bridge]` recipe: the shim's `LOFT_BROWSER`
+  arm, `host.js`, the headless Node run, asyncify, the marshalling traps. Read it the
   moment a library needs the browser target.
 - `references/publish.md` — the registry publish runbook: `loft.toml` targets, per-target
   build, Ed25519 sign + **re-sign**, sha256/size, the CDN gotcha. Read it before any registry

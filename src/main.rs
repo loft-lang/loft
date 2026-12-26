@@ -8049,7 +8049,7 @@ fn main() {
             if !fa::exists(std::path::Path::new(&entry)) {
                 eprintln!(
                     "loft build: entry `{entry}` not found — run in a project dir (with a \
-                     loft.toml declaring [package] entry / name), or pass a .loft file."
+                     loft.toml declaring [library] entry or [package] name), or pass a .loft file."
                 );
                 std::process::exit(1);
             }
@@ -9630,6 +9630,10 @@ fn main() {
             // A library file the C backend refuses: the whole build answers, refusing or
             // falling back as it is asked to.
             Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
+            Err(per_file_build::Stop::Diagnosed(why, code)) => {
+                eprintln!("{why}");
+                std::process::exit(code);
+            }
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);
@@ -11823,7 +11827,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     let conf_path = logger::Logger::resolve_config_path(log_conf.as_deref(), &abs_file);
     let mut lg = logger::Logger::from_config_file(&conf_path, &abs_file);
     if production {
-        lg.config.production = true;
+        lg = lg.forced_production();
     }
     state.database.set_logger(lg);
 
@@ -11967,7 +11971,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     let mut data = std::sync::Arc::new(p.data);
     let mut failed_tests = 0_usize;
     if main_nr == u32::MAX && !dump_only {
-        // No `main()` — execute each zero-parameter user `test_*()` function
+        // No `main()` — execute each function `Data::program_tests` names
         // individually with a fresh `state.database` per call, matching
         // `src/test_runner.rs` (`loft --tests <file>`) so stores allocated in one
         // test are isolated from subsequent tests.

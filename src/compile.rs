@@ -1442,8 +1442,10 @@ pub fn reassemble_function(
 
 #[cfg(test)]
 mod decode_tests {
+    use crate::data::Data;
     use crate::database::Stores;
     use crate::ir_read::read_data;
+    use crate::state::State;
 
     /// The cache's contract (`Function::from_snapshot`): a program decoded from its image
     /// compiles to the SAME bytecode as the parse it was taken from.  `ir_roundtrip_check`
@@ -1520,10 +1522,30 @@ mod decode_tests {
             .collect()
     }
 
+    /// `LOFT_DECODE_DUMP=<dir>`: function `d` of the parsed and of the decoded program, as
+    /// bytecode (`cold_bc.txt`, `warm_bc.txt`) and as its variables and body (`cold.txt`,
+    /// `warm.txt`).
+    fn dump_both(d: u32, cold: (&mut State, &Data), warm: (&mut State, &Data)) {
+        let Ok(dir) = std::env::var("LOFT_DECODE_DUMP") else {
+            return;
+        };
+        for (side, (state, data)) in [("cold", cold), ("warm", warm)] {
+            let mut code = Vec::new();
+            let _ = state.dump_code(&mut code, d, data, false);
+            let _ = crate::file_access::write(format!("{dir}/{side}_bc.txt"), code);
+            let def = data.def(d);
+            let _ = crate::file_access::write(
+                format!("{dir}/{side}.txt"),
+                format!("{:#?}\n{:#?}", def.variables, def.code),
+            );
+        }
+    }
+
     fn decoded_programs_compile_alike(chunk: usize) {
         let files = decode_corpus_chunk(chunk);
         let filter = std::env::var("LOFT_DECODE_FILTER").unwrap_or_default();
         let mut diverged = Vec::new();
+        let mut unread: Vec<String> = Vec::new();
         let mut compared = 0usize;
         // The standard library is parsed ONCE per chunk, from source (the codec under test must
         // not be its own oracle), and each program starts from a copy — as the corpus runners'
@@ -1554,7 +1576,11 @@ mod decode_tests {
                 eprintln!("decode: {name}");
             }
             p.parse(&name, false);
-            if p.diagnostics.level() >= crate::diagnostics::Level::Error {
+            let error = crate::diagnostics::Level::Error;
+            if let Some(e) = p.diagnostics.entries().iter().find(|e| e.level >= error) {
+                if !src.contains("@EXPECT_ERROR") && !src.contains("@ORACLE_STATIC_REJECT") {
+                    unread.push(format!("{name}: {}", e.message));
+                }
                 continue;
             }
             crate::scopes::check(&mut p.data, &mut p.database);
@@ -1585,22 +1611,7 @@ mod decode_tests {
                     {
                         if first == "?" {
                             first = a.name.clone();
-                            if let Ok(dir) = std::env::var("LOFT_DECODE_DUMP") {
-                                let mut ca = Vec::new();
-                                let mut cb = Vec::new();
-                                let _ = cold.dump_code(&mut ca, d, &p.data, false);
-                                let _ = warm.dump_code(&mut cb, d, &loaded, false);
-                                let _ = crate::file_access::write(format!("{dir}/cold_bc.txt"), ca);
-                                let _ = crate::file_access::write(format!("{dir}/warm_bc.txt"), cb);
-                                let _ = crate::file_access::write(
-                                    format!("{dir}/cold.txt"),
-                                    format!("{:#?}\n{:#?}", a.variables, a.code),
-                                );
-                                let _ = crate::file_access::write(
-                                    format!("{dir}/warm.txt"),
-                                    format!("{:#?}\n{:#?}", b.variables, b.code),
-                                );
-                            }
+                            dump_both(d, (&mut cold, &p.data), (&mut warm, &loaded));
                         }
                         all.push(a.name.clone());
                     }
@@ -1611,6 +1622,12 @@ mod decode_tests {
                 diverged.push(format!("{name}: first in {first}"));
             }
         }
+        assert!(
+            unread.is_empty(),
+            "{} programs do not parse and do not declare it, so they are not compared:\n{}",
+            unread.len(),
+            unread.join("\n")
+        );
         assert!(compared > 0, "no program compared");
         assert!(
             diverged.is_empty(),

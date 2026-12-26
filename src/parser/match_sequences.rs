@@ -955,19 +955,42 @@ impl Parser {
                 } else {
                     (head.len() - seg_start) as i32
                 };
-                let mut lit = Value::Null;
-                let lit_tp = self.expression(&mut lit);
-                match self.build_literal_match(
-                    v,
-                    elm_size,
-                    elm_tp,
-                    &Value::Int(position),
-                    &lit,
-                    &lit_tp,
-                ) {
-                    Some(c) => elem_conds.push(c),
-                    None if !self.first_pass => self.slice_literal_mismatch(elm_tp, &lit_tp),
-                    None => {}
+                if self.pattern_variant_enum(elm_tp).is_none() && self.peek_literal_goes_on() {
+                    // `@FR-P-Position`, `@FR-P-Alt`, `@FR-P-Range` — `[7 | 8]` lists the
+                    // alternatives of ONE element and `[7..9]` is one element in that range,
+                    // the reading a field and an arm take (`parse_field_sub_pattern`).  Read
+                    // as an expression, `7 | 8` was the bitwise or (15), and `7..9` stopped at
+                    // the `..`, which the loop then took for a rest: a rest is `..` after a
+                    // comma.
+                    let read = self.read_slice_elem(v, elm_size, elm_tp, Value::Int(position));
+                    let mut sub_conds: Vec<Value> = Vec::new();
+                    let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+                    if let Some(c) = self.parse_field_sub_pattern(
+                        read,
+                        elm_tp,
+                        bindings,
+                        &mut sub_conds,
+                        &mut aliases,
+                    ) {
+                        elem_conds.push(c);
+                    }
+                    elem_conds.append(&mut sub_conds);
+                    self.pattern_binds_pending.append(&mut aliases);
+                } else {
+                    let mut lit = Value::Null;
+                    let lit_tp = self.expression(&mut lit);
+                    match self.build_literal_match(
+                        v,
+                        elm_size,
+                        elm_tp,
+                        &Value::Int(position),
+                        &lit,
+                        &lit_tp,
+                    ) {
+                        Some(c) => elem_conds.push(c),
+                        None if !self.first_pass => self.slice_literal_mismatch(elm_tp, &lit_tp),
+                        None => {}
+                    }
                 }
                 if has_rest {
                     tail.push("_".to_string());
@@ -1351,6 +1374,27 @@ impl Parser {
                     self.tuple_pattern_element(i, Some(bind_nr)); // @PLN187
                     bindings.push(v_set(bind_nr, elem_get));
                 }
+            } else if !matches!(elem_type.base(), Type::Tuple(_))
+                && (self.lexer.peek_token("(") || self.peek_literal_goes_on())
+            {
+                // `@FR-P-Position` — `@FR-P-Alt`, `@FR-P-Range`, `@FR-G-Pat-Group` at a tuple
+                // element: `(7 | 8, _)`, `(7..=8, _)`, `((7 | 8), _)`: the reading a field and an arm
+                // take (`parse_field_sub_pattern`), on one read of the member.  Read as an
+                // expression, `(7 | 8)` was the bitwise or (15).
+                self.tuple_pattern_element(i, None); // @PLN187 — the tests read the member
+                let mut sub_conds: Vec<Value> = Vec::new();
+                let mut aliases: Vec<(String, Option<u16>)> = Vec::new();
+                if let Some(c) = self.parse_field_sub_pattern(
+                    elem_get,
+                    &elem_type,
+                    bindings,
+                    &mut sub_conds,
+                    &mut aliases,
+                ) {
+                    elem_conds.push(c);
+                }
+                elem_conds.append(&mut sub_conds);
+                self.pattern_binds_pending.append(&mut aliases);
             } else {
                 // literal: build elem_get == literal condition
                 self.tuple_pattern_element(i, None); // @PLN187 — a literal compares the member

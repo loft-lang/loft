@@ -66,11 +66,11 @@ routine gets everything between right.
 
 ## The steps — what the routine does under the hood (and the manual fallback)
 
-The registry package is a **source tarball** — `loft package` does **not** build per-target
-artifacts (no prebuilt cdylib). Consumers build the native/wasm artifacts at install time
-against their own loft, so cross-tree `loft-ffi` matching is a *consumer-side* concern, **not a
-publish blocker**. (It does mean a `#native` feature only works on `--native` once the
-consumer's loft itself carries the needed compiler support.)
+The registry package is a **source tarball**: `loft package` builds no per-target artifact, and
+the author ships none.  A library's compiled form is its hosted C unit.  Each loft release builds
+the units of every published library (`scripts/release-lib-artifacts.sh`) and the registry row
+lists them; elsewhere the consumer's own loft builds the unit with its C compiler
+([LIBRARY_PUBLISH.md](../../../../doc/claude/LIBRARY_PUBLISH.md)).
 
 1. **Land the code first.** The lib's PR must be merged to its repo's `main` (the package is
    built from `main`), with the new `version` in `loft.toml`.

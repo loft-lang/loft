@@ -990,6 +990,25 @@ impl Parser {
             || self.lexer.peek_token("false")
     }
 
+    /// `@FR-P-Alt`, `@FR-P-Range` — does the literal the parser stands at go on as an alternation
+    /// (`7 | 8`) or a range (`7..9`, `7..=9`)?  One token past the literal is read and given
+    /// back: nothing is consumed.  False at any token that starts no literal.
+    pub(super) fn peek_literal_goes_on(&mut self) -> bool {
+        if !self.peek_is_slice_literal() {
+            return false;
+        }
+        let link = self.lexer.link();
+        if self.lexer.peek_token("-") {
+            self.lexer.cont();
+        }
+        self.lexer.cont();
+        let on = self.lexer.peek_token("|")
+            || self.lexer.peek_token("..")
+            || self.lexer.peek_token("..=");
+        self.lexer.revert(link);
+        on
+    }
+
     /// @PLN35 Phase 6.3 — may a literal of `lit_tp` match a slice element of `elm_tp`?  Same
     /// category (numeric / text / character / boolean), allowing the int→float widening the
     /// expression parser already applies to a numeric literal.

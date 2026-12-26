@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
 //
 // loft#1954 — a record buffer is pooled (`@FR-O-LazyBuffer`: minted once behind a null test,
 // refilled per call) only where its result local is bound ONCE, because a second bind
@@ -43,7 +44,6 @@
 //   WITNESS: the control's first report is `[strict-store] USE AFTER FREE (read) … type=S1954`.
 //   HOLDS: a plain run on the control answers every value right and prints the file's OK line,
 //     with no leak warning; this tree is clean under strict stores on both backends.
-// @ARMED: LOFT_STRICT_STORES=1
 
 struct S1954 { n: integer, tag: text, xs: vector<integer> }
 struct O1954 { opt: S1954? }

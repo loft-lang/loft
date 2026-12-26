@@ -483,13 +483,13 @@ fn within(w: Found, inner: integer, outer: integer) -> boolean {
 }
 
 // The slot by which record local `r` owns the vector captured as `x` where the slot the closure
-// reads only borrows it (`<x>__exit`); -1 for none.
+// reads only borrows it (`<x>#exit`); -1 for none.
 fn owner_slot(b: ir::Bundle, f: ir::Function, r: integer, x: integer) -> integer {
   record = record_type(f, r);
   if record < 0 {
     return -1;
   }
-  a = scope_capture_builds::capture_slot(b, f, record, "{scope_fn::name(f, x)}__exit");
+  a = scope_capture_builds::capture_slot(b, f, record, "{scope_fn::name(f, x)}#exit");
   if a < 0 {
     return -1;
   }

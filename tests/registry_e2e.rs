@@ -227,11 +227,14 @@ fn make_sample_package(name: &str, version: &str, tmp: &Path) -> PathBuf {
 struct HomeGuard {
     prev_home: Option<String>,
     prev_loft_home: Option<String>,
+    /// Released once `drop` has put the old values back: a test that takes the lock earlier has
+    /// its own `HOME` overwritten.
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 static HOME_LOCK: Mutex<()> = Mutex::new(());
 
 impl HomeGuard {
-    fn set(new_home: &Path) -> (Self, std::sync::MutexGuard<'static, ()>) {
+    fn set(new_home: &Path) -> Self {
         let lock = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev_home = env::var("HOME").ok();
         let prev_loft_home = env::var("LOFT_HOME").ok();
@@ -242,13 +245,11 @@ impl HomeGuard {
             env::set_var("HOME", new_home);
             env::set_var("LOFT_HOME", new_home);
         }
-        (
-            Self {
-                prev_home,
-                prev_loft_home,
-            },
-            lock,
-        )
+        Self {
+            prev_home,
+            prev_loft_home,
+            _lock: lock,
+        }
     }
 }
 
@@ -270,17 +271,19 @@ impl Drop for HomeGuard {
 /// Atomically swap LOFT_REGISTRY_URL.
 struct RegUrlGuard {
     prev: Option<String>,
+    /// As in [`HomeGuard`].
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 static REG_URL_LOCK: Mutex<()> = Mutex::new(());
 
 impl RegUrlGuard {
-    fn set(new_url: &str) -> (Self, std::sync::MutexGuard<'static, ()>) {
+    fn set(new_url: &str) -> Self {
         let lock = REG_URL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = env::var("LOFT_REGISTRY_URL").ok();
         unsafe {
             env::set_var("LOFT_REGISTRY_URL", new_url);
         }
-        (Self { prev }, lock)
+        Self { prev, _lock: lock }
     }
 }
 
@@ -353,8 +356,8 @@ fn end_to_end_install_against_fixture_server() {
 
     // 3. Point loft at the fixture.
     let home_dir = tmpdir("end_to_end_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
 
     // 4. Run the install.
     let opts = loft::install::InstallOptions {
@@ -479,8 +482,8 @@ fn skip_lockfile_installs_without_writing_a_lockfile() {
     }
 
     let home_dir = tmpdir("skip_lockfile_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
 
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
@@ -562,8 +565,8 @@ fn install_rejects_tarball_with_wrong_sha256() {
         .insert("/index.json".to_string(), index_json.into_bytes());
 
     let home_dir = tmpdir("install_rejects_bad_sha_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
 
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
@@ -606,8 +609,8 @@ fn install_rejects_missing_package_in_index() {
     let server = FixtureServer::new(files);
 
     let home_dir = tmpdir("install_missing_pkg_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
 
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
@@ -685,8 +688,8 @@ fn concurrent_installs_of_one_package_all_succeed() {
     for round in 0..ROUNDS {
         let home_dir = tmpdir(&format!("concurrent_installs_home_{round}"));
         // Home first, then the URL: the order every test in this file takes the two locks.
-        let (_home, _lh) = HomeGuard::set(&home_dir);
-        let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+        let _home = HomeGuard::set(&home_dir);
+        let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
         let lock_path = home_dir.join("project").join("loft.lock");
         fa::create_dir_all(lock_path.parent().unwrap()).unwrap();
         let barrier = Arc::new(std::sync::Barrier::new(THREADS));
@@ -859,8 +862,8 @@ fn end_to_end_install_with_transitive_dep() {
         .insert("/index.json".to_string(), index_json.into_bytes());
 
     let home_dir = tmpdir("end_to_end_transitive_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
 
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
@@ -953,8 +956,8 @@ fn a_librarys_range_stays_in_the_api_line_of_its_floor() {
         .insert("/index.json".to_string(), index_json.into_bytes());
 
     let home_dir = tmpdir("a_librarys_range_stays_in_the_api_line_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
         refresh: true,
@@ -1054,8 +1057,8 @@ fn a_security_critical_advisory_refuses_the_install() {
         .insert("/index.json".to_string(), index_json.into_bytes());
 
     let home_dir = tmpdir("a_security_critical_advisory_refuses_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
         refresh: true,
@@ -1133,8 +1136,8 @@ fn a_security_critical_advisory_refuses_the_load() {
         .expect("the test feed parses")
     };
 
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&common::file_url(&index));
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
         refresh: true,
@@ -1252,8 +1255,8 @@ fn a_wrong_length_signature_is_not_an_unsigned_index() {
     let install_from = |tag: &str, files: HashMap<String, Vec<u8>>| {
         let server = FixtureServer::new(files);
         let home = tmpdir(&format!("wrong_length_signature_{tag}"));
-        let (_home, _lh) = HomeGuard::set(&home);
-        let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+        let _home = HomeGuard::set(&home);
+        let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
         let result = loft::install::install_one("sg", Some("0.1.0"), &opts).map(|_| ());
         let extracted = fa::exists(home.join(".loft/registry/sg-0.1.0"));
         drop(_reg);
@@ -1320,7 +1323,7 @@ fn load_index_reporting_falls_back_to_cache_when_registry_unreachable() {
     let server = FixtureServer::new(files);
 
     let home_dir = tmpdir("search_offline_home");
-    let (_home, _lh) = HomeGuard::set(&home_dir);
+    let _home = HomeGuard::set(&home_dir);
 
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
@@ -1335,7 +1338,7 @@ fn load_index_reporting_falls_back_to_cache_when_registry_unreachable() {
 
     // 1. Reachable registry → fresh fetch primes the cache; not a fallback.
     {
-        let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
+        let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
         let loaded = loft::install::load_index_reporting(&opts).expect("fresh fetch");
         assert!(!loaded.stale_fallback, "a fresh fetch is not a fallback");
         assert!(loaded.index.packages.contains_key("regex"));
@@ -1344,7 +1347,7 @@ fn load_index_reporting_falls_back_to_cache_when_registry_unreachable() {
     // 2. Unreachable registry (dead port) + refresh → fall back to the primed
     //    cache, flagged stale.
     {
-        let (_reg, _lr) = RegUrlGuard::set("http://127.0.0.1:1/index.json");
+        let _reg = RegUrlGuard::set("http://127.0.0.1:1/index.json");
         let loaded =
             loft::install::load_index_reporting(&opts).expect("cache fallback on fetch failure");
         assert!(
@@ -1417,8 +1420,8 @@ fn a_sidecar_pin_decides_the_install_and_is_not_rewritten() {
         ),
     );
 
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&common::file_url(&index));
 
     // The sidecar `loft pin` would have written: the older version, and the file a run
     // must leave exactly as it found it.
@@ -1585,8 +1588,8 @@ fn a_librarys_uses_land_on_the_set_its_ranges_resolve_to() {
     let (ta, tb, tc) = (of("ta"), of("tb"), of("tc"));
     let index = tmp.join("index.json");
     write_file(&index, &index_of(&[("ta", &ta), ("tb", &tb), ("tc", &tc)]));
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&common::file_url(&index));
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
         refresh: true,
@@ -1647,8 +1650,8 @@ fn a_release_published_since_the_index_was_cached_is_installed() {
     let index = tmp.join("index.json");
     write_file(&index, &index_of(&[("freshpkg", &old)]));
 
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&common::file_url(&index));
     let cached = loft::install::InstallOptions {
         allow_unsigned: true,
         skip_lockfile: true,
@@ -1742,8 +1745,8 @@ fn install_reports_a_refused_native_library_only_for_a_package_with_one() {
         &index_of(&[("purepkg", &pure), ("nativepkg", &native)]),
     );
 
-    let (_home, _lh) = HomeGuard::set(&home_dir);
-    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let _home = HomeGuard::set(&home_dir);
+    let _reg = RegUrlGuard::set(&common::file_url(&index));
     let opts = loft::install::InstallOptions {
         allow_unsigned: true,
         refresh: true,
@@ -1804,7 +1807,7 @@ fn advisory_feed() -> &'static str {
 #[test]
 fn offline_does_not_trust_the_cached_advisory_feed_unchecked() {
     let home = tmpdir("1048-offline-verify");
-    let (_guard, _lock) = HomeGuard::set(&home);
+    let _guard = HomeGuard::set(&home);
 
     let cache = home.join(".loft").join("registry");
     fa::create_dir_all(&cache).expect("cache dir");
@@ -1837,7 +1840,7 @@ fn offline_does_not_trust_the_cached_advisory_feed_unchecked() {
 #[test]
 fn offline_still_serves_the_cached_feed_when_unsigned_is_allowed() {
     let home = tmpdir("1048-offline-allowed");
-    let (_guard, _lock) = HomeGuard::set(&home);
+    let _guard = HomeGuard::set(&home);
 
     let cache = home.join(".loft").join("registry");
     fa::create_dir_all(&cache).expect("cache dir");
@@ -1862,7 +1865,7 @@ fn offline_still_serves_the_cached_feed_when_unsigned_is_allowed() {
 #[test]
 fn a_refused_advisory_feed_is_not_left_in_the_cache() {
     let home = tmpdir("1048-refused-not-cached");
-    let (_home_guard, _home_lock) = HomeGuard::set(&home);
+    let _home_guard = HomeGuard::set(&home);
 
     // Serve the feed from a local directory: `advisories_url` swaps the trailing
     // `index.json` for `advisories.json`, and no `.sig` beside it means the fetched
@@ -1871,7 +1874,7 @@ fn a_refused_advisory_feed_is_not_left_in_the_cache() {
     fa::create_dir_all(&served).expect("served dir");
     write_file(&served.join("advisories.json"), advisory_feed());
     let url = common::file_url(&served.join("index.json"));
-    let (_url_guard, _url_lock) = RegUrlGuard::set(&url);
+    let _url_guard = RegUrlGuard::set(&url);
 
     let cache = home.join(".loft").join("registry");
     let cached_feed = cache.join("advisories.json");
@@ -2490,11 +2493,13 @@ fn an_index_older_than_the_cached_one_is_refused() {
 /// Atomically swap `LOFT_REGISTRY_SEED`.
 struct SeedGuard {
     prev: Option<String>,
+    /// As in [`HomeGuard`].
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 static SEED_LOCK: Mutex<()> = Mutex::new(());
 
 impl SeedGuard {
-    fn set(dir: Option<&Path>) -> (Self, std::sync::MutexGuard<'static, ()>) {
+    fn set(dir: Option<&Path>) -> Self {
         let lock = SEED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = env::var("LOFT_REGISTRY_SEED").ok();
         unsafe {
@@ -2503,7 +2508,7 @@ impl SeedGuard {
                 None => env::remove_var("LOFT_REGISTRY_SEED"),
             }
         }
-        (Self { prev }, lock)
+        Self { prev, _lock: lock }
     }
 }
 
@@ -2588,9 +2593,9 @@ fn a_replayed_older_feed_does_not_hide_the_advisory_already_here() {
     let newer = feed_of("2026-11-16T00:00:00Z", Some("<0.1.1"));
     let older = feed_of("2026-11-01T00:00:00Z", None);
     let server = ax_registry(&tmp, Some(older.as_bytes()));
-    let (_home, _lh) = HomeGuard::set(&home);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
-    let (_seed, _ls) = SeedGuard::set(None);
+    let _home = HomeGuard::set(&home);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _seed = SeedGuard::set(None);
     // Two days old, so the install asks the registry for a fresh one.
     let cache = cached_feed(&home, &newer, 2);
     let refused = loft::install::install_one("ax", Some("0.1.0"), &unsigned_install_opts(false));
@@ -2623,9 +2628,9 @@ fn a_blocked_feed_on_a_fresh_machine_reads_the_seed() {
     );
     // The guards in the order every test takes them: home, registry, seed.
     let install = |home: &Path, seed: Option<&Path>| {
-        let (_home, _lh) = HomeGuard::set(home);
-        let (_reg, _lr) = RegUrlGuard::set(&url);
-        let (_seed, _ls) = SeedGuard::set(seed);
+        let _home = HomeGuard::set(home);
+        let _reg = RegUrlGuard::set(&url);
+        let _seed = SeedGuard::set(seed);
         loft::install::install_one("ax", Some("0.1.0"), &unsigned_install_opts(false))
     };
     let with_seed = tmpdir("blocked_feed_seed_home");
@@ -2649,9 +2654,9 @@ fn a_feed_that_cannot_be_read_stops_the_install() {
     let tmp = tmpdir("feed_cannot_be_read");
     let home = tmpdir("feed_cannot_be_read_home");
     let server = ax_registry(&tmp, Some(SERVER_ERROR));
-    let (_home, _lh) = HomeGuard::set(&home);
-    let (_reg, _lr) = RegUrlGuard::set(&server.url_for("/index.json"));
-    let (_seed, _ls) = SeedGuard::set(None);
+    let _home = HomeGuard::set(&home);
+    let _reg = RegUrlGuard::set(&server.url_for("/index.json"));
+    let _seed = SeedGuard::set(None);
     let outcome = loft::install::install_one("ax", Some("0.1.1"), &unsigned_install_opts(false));
     let extracted = fa::exists(home.join(".loft").join("registry").join("ax-0.1.1"));
     drop(_reg);
@@ -2682,9 +2687,9 @@ fn a_seed_read_a_month_ago_is_too_old_to_install_with() {
         seed_dir(&seed, &url, &feed_of("2026-10-20T00:00:00Z", None), days);
         let home = tmp.join(format!("home-{days}-{allow_stale}"));
         fa::create_dir_all(&home).unwrap();
-        let (_home, _lh) = HomeGuard::set(&home);
-        let (_reg, _lr) = RegUrlGuard::set(&url);
-        let (_seed, _ls) = SeedGuard::set(Some(&seed));
+        let _home = HomeGuard::set(&home);
+        let _reg = RegUrlGuard::set(&url);
+        let _seed = SeedGuard::set(Some(&seed));
         loft::install::install_one("ax", Some("0.1.1"), &unsigned_install_opts(allow_stale))
     };
     let month = install(31, false);
@@ -2751,7 +2756,7 @@ fn a_replayed_signed_feed_is_as_old_as_its_signature() {
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     let cached = home.join(".loft").join("registry").join("advisories.json");
     let signed = {
-        let (_home, _lh) = HomeGuard::set(&home);
+        let _home = HomeGuard::set(&home);
         current_age(&cached, Purpose::Advisories)
     };
     // The control: the same copy, read just now, with no signature beside it.
@@ -2800,9 +2805,9 @@ fn a_seed_or_a_bundle_never_moves_the_cache_back() {
     seed_dir(&seed, &url, &older, 0);
     let cache = cached_feed(&home, &newer, 2);
     let loaded = {
-        let (_home, _lh) = HomeGuard::set(&home);
-        let (_reg, _lr) = RegUrlGuard::set(&url);
-        let (_seed, _ls) = SeedGuard::set(Some(&seed));
+        let _home = HomeGuard::set(&home);
+        let _reg = RegUrlGuard::set(&url);
+        let _seed = SeedGuard::set(Some(&seed));
         loft::registry_advisories::load_or_fetch(&loft::registry_advisories::LoadOptions {
             allow_unsigned: true,
             offline: true,

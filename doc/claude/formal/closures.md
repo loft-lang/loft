@@ -139,7 +139,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  skips it — so there the frame's release is the store's only one.  In a loop
                  the pass is the frame of what it binds: a record that ends with its pass
                  lets go of every capture bound outside it, and a `return` inside the loop is
-                 the frame's end on that path, where the leaving record takes its captures.  The record's
+                 the frame's end on that path, where the leaving record takes its captures.  A closure
+                 kept past its pass that captures a value of the pass beside one from outside the
+                 loop, or that two names from outside keep, owns a COPY of the outer value, made with
+                 it, so the frame releases the value and each record its copy.  Where a program could
+                 tell the copy, the closure is refused: the value is written after the build, a
+                 `drop` runs at its release, or it is no struct, enum or vector (loft#3010).  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
                  A record built in a fn field of a struct that stays in the frame is left
@@ -216,6 +221,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  and not only with its sibling: `if p { return |…| e.a; } return |…| e.a;`
                  builds one record inside the arm and one after it, never in opposite arms, and
                  the arm's return is what says the second cannot follow the first.
+                 Which record leaves may be a fact of the run: a name bound to one closure and,
+                 in a branch, to another hands out whichever it holds, whether the name itself
+                 is returned or a closure that captured it is.  Every record of such a group
+                 adopts, and at the exit those the returned value does not hold let go.
                  A capture whose value a BRANCH chose (`a = if c { fwd } else { inner }`, or
                  `if c { a = fwd }`) may hold any closure an arm names, so its record and one
                  that captures `fwd` may adopt one store.  Of the records that may, each that is
@@ -443,13 +452,10 @@ with the closure's environment in scope.
   x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
-- **D-clo-56** *(loft#3010)* — `(L-CapOwn)` / `(L-CapOne)` in a loop: a closure that outlives its pass and captures <!-- doc-lint: ok -->
-  a value that outlives the loop, beside a copy the pass made (`for e in v { if e.n == k { c = e;
-  f = fn() { c.n + len(v) } } }`), leaves `v` to the frame as well as to its record: freed twice.  And one that
-  captures only the loop variable (`for x in v { f = fn() { x.n } }`) owns the element, not `v`, so
-  the hooks of the other elements never run.  The workaround: capture what is read of the outer
-  value (`m = len(v)`).  Closes with a slot the frame fills at its exit, as a fn field has
-  (`<x>__exit`).
+- **D-clo-56** *(loft#3055)* — `(L-CapOwn)` / `(L-CapOne)` in a loop: a closure that captures only the <!-- doc-lint: ok -->
+  loop variable and outlives its pass (`for x in v { f = fn() { x.n } }`) owns the element, not `v`, so
+  the hooks of the other elements never run; one returned from inside the loop runs them all while the
+  caller still holds it.  The workaround: capture what is read of the element (`m = x.n`).
 - **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->
   place in a PARAMETER's value (`q = o.i; fn() { q.a }`) sees what the caller writes into the value
   later.  The workaround: copy what the closure reads (`q = P { a: o.i.a }`).

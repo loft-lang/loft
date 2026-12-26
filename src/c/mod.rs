@@ -36,7 +36,8 @@ pub(crate) mod tls;
 mod unicode;
 mod units;
 pub use link::{
-    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code,
+    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, TYPE_NAMED, adopt_seed_types,
+    dispatcher_code,
 };
 pub use units::COPY_MARK;
 mod wide_ledger;
@@ -372,6 +373,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) loop_callees: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// The types a `T.parse` reaches (`parse.rs`): their rows of `loft_ptypes`.
     parse_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
+    /// The types a split build's bodies name as a parse's target (`Cx::parse_number`).
+    parse_ids: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The store root types a whole-image load converts from another layout (@PLN196,
     /// `loft_upgrade.h`): each one's sidecar carries the program's own description.
     upgrades: std::cell::RefCell<std::collections::BTreeSet<u16>>,
@@ -598,6 +601,7 @@ impl<'a> Cx<'a> {
             rg_gains: std::cell::RefCell::new(std::collections::HashMap::new()),
             loop_callees: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             parse_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            parse_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             upgrades: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             swap_worlds: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             frames: std::cell::Cell::new(false),
@@ -866,6 +870,16 @@ impl<'a> Cx<'a> {
         }
         self.tp_ids.borrow_mut().insert(tp);
         format!("loft_tp_{}", self.type_ident(tp))
+    }
+
+    /// [`Self::type_number`] of a type a body parses into: its constant says too that the link's
+    /// parse table needs the type's row (`link::Seed::parses`).
+    pub(crate) fn parse_number(&self, tp: u16) -> String {
+        if !self.split_units.get() {
+            return tp.to_string();
+        }
+        self.parse_ids.borrow_mut().insert(tp);
+        format!("loft_ptp_{}", self.type_ident(tp))
     }
 
     /// The C name of keyed collection type `tp`'s key parts (`loft_keys_<ident>`) and their count.
@@ -1573,7 +1587,7 @@ impl<'a> Cx<'a> {
             .enumerate()
             .map(|(i, f)| {
                 let hidden = u8::from(f.name.starts_with('#'));
-                let (view, group) = match Self::group_owner(fields, i) {
+                let (view, group) = match crate::database::Field::group_owner(fields, i) {
                     Some(o) if o != i => {
                         let elem = self.stores.content(f.content);
                         let nullable =
@@ -1598,24 +1612,6 @@ impl<'a> Cx<'a> {
                 list.join(", ")
             }
         )
-    }
-
-    /// The owner of field `i`'s linked group — the member that holds the records, the one
-    /// whose `other_indexes` does not start with the view marker — or `None` outside a group.
-    fn group_owner(fields: &[crate::database::Field], i: usize) -> Option<usize> {
-        let others = fields[i].other_indexes();
-        if others.is_empty() {
-            return None;
-        }
-        if others.first() != Some(&u16::MAX) {
-            return Some(i);
-        }
-        others
-            .iter()
-            .copied()
-            .filter(|m| *m != u16::MAX)
-            .map(usize::from)
-            .find(|&m| fields[m].other_indexes().first() != Some(&u16::MAX))
     }
 
     /// The copy table: one `loft_tdesc` per registered type, at its type number.
@@ -2070,8 +2066,9 @@ impl Cx<'_> {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
         let def = self.data.def(d);
-        let skip = body::fnref_only_texts(def, self.data);
+        let mut skip = body::fnref_only_texts(def, self.data);
         let count = def.variables().count();
+        skip.extend((0..count).filter(|&u| def.variables().is_moved_from(u)));
         let mut next = 0u16;
         let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
             // @PLN253 B7 — ranked by the code: the arguments, then each local where the body
@@ -2298,7 +2295,7 @@ impl Cx<'_> {
         if self.data.per_file {
             for d in 0..self.data.definitions() {
                 let def = self.data.def(d);
-                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_instance() {
+                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_made_for_calls() {
                     if cands.contains(&d) {
                         hot.insert(d);
                     }
@@ -3027,10 +3024,15 @@ fn emit_unit_with(
     out.push_str(&cx.typedefs());
     out.push_str(&cx.tr_protos());
     if parses {
-        out.push_str(&cx.parse_table());
+        if split && !cx.parse_types.borrow().is_empty() {
+            // Its rows and their numbers are the link's (`SPLIT_SHARED`, below).
+            out.push_str("extern const loft_ptype loft_ptypes[];\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_types; }\n");
+        } else {
+            out.push_str(&cx.parse_table());
+        }
         out.push_str(&cx.main_vector_test());
     }
-    if !cx.upgrades.borrow().is_empty() {
+    if !cx.upgrades.borrow().is_empty() || (split && !cx.parse_types.borrow().is_empty()) {
         out.push_str(
             "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_ptypes; }\n",
         );
@@ -3044,6 +3046,9 @@ fn emit_unit_with(
     if reflects {
         out.push_str(&cx.reflect_table());
         out.push_str(REFLECT_ENTRY);
+        if !split {
+            out.push_str(REFLECT_NAMED);
+        }
     }
     out.push_str(&cx.gen_decls.borrow());
     out.push_str(&protos);
@@ -3071,6 +3076,17 @@ fn emit_unit_with(
                 cx.type_ident(tp)
             )
         }));
+        let ptps = cx.parse_ids.borrow();
+        decls.extend(ptps.iter().map(|&tp| {
+            let how = names
+                .as_ref()
+                .map(|n| link::recipe_comment(&cx, n, tp))
+                .unwrap_or_default();
+            format!(
+                "{how}extern const uint32_t loft_ptp_{};\n",
+                cx.type_ident(tp)
+            )
+        }));
         // By the declaration, whatever comment leads it.
         decls.sort_by(|a, b| a.lines().last().cmp(&b.lines().last()));
         out.push_str(&decls.concat());
@@ -3084,6 +3100,15 @@ fn emit_unit_with(
         }
         for &tp in tps.iter() {
             let _ = writeln!(out, "const uint32_t loft_tp_{} = {tp};", cx.type_ident(tp));
+        }
+        for &tp in ptps.iter() {
+            let _ = writeln!(out, "const uint32_t loft_ptp_{} = {tp};", cx.type_ident(tp));
+        }
+        if !cx.parse_types.borrow().is_empty() {
+            out.push_str(&cx.parse_table());
+        }
+        if reflects {
+            out.push_str(REFLECT_NAMED);
         }
     }
     out.push_str(&dispatch);
@@ -3192,9 +3217,9 @@ pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 pub(crate) const SPLIT_COPY: &str = "@copy";
 
 /// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
-/// one file owns — a standard-library function, a generic's instance, the cascade of a type
-/// spelled from other types (`Data::is_cascade_of_spelled_type`) — is copied into each unit
-/// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
+/// one file owns — a standard-library function, a generic's instance, a function's store
+/// instance (`@st`), the cascade of a type spelled from other types
+/// (`Data::is_cascade_of_spelled_type`) — is copied into each unit that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
 /// function cannot be one other unit's.
 ///
 /// A function the program makes from every file — the upgrade drain, which calls each file's
@@ -3256,7 +3281,7 @@ fn split_file(data: &Data, d: u32) -> Option<&str> {
         None
     } else if data.per_file
         && (def.is_stdlib()
-            || def.is_instance()
+            || def.is_made_for_calls()
             || data.is_cascade_of_spelled_type(d)
             || from_declaration(data, d))
     {
@@ -4077,6 +4102,17 @@ fn fetch_defines(
     out
 }
 
+/// `type_named`: a search of every type the program has, so the link unit's in a split build
+/// (`link::TYPE_NAMED`), where the other entries read rows their own unit holds.
+const REFLECT_NAMED: &str = r"
+static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
+    for (uint32_t k = 0; k < loft_nrtypes; k++)
+        if (strlen(loft_rtypes[k].lookup) == name.len && memcmp(loft_rtypes[k].lookup, name.p, name.len) == 0)
+            return loft_reflect_build(cx, &loft_rlay, &loft_rtypes[k], loft_rtypes[k].name);
+    return loft_ref_null(cx);
+}
+";
+
 /// `reflect_type` and `type_named` over the emitted table (`reflect.rs`, `loft_reflect.h`).
 const REFLECT_ENTRY: &str = r##"
 static loft_ref loft_reflect_type(loft_cx *cx, int64_t kt) {
@@ -4093,13 +4129,6 @@ static loft_ref loft_reflect_field(loft_cx *cx, loft_ref value, int64_t position
 
 static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {
     return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));
-}
-
-static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
-    for (uint32_t k = 0; k < loft_nrtypes; k++)
-        if (strlen(loft_rtypes[k].lookup) == name.len && memcmp(loft_rtypes[k].lookup, name.p, name.len) == 0)
-            return loft_reflect_build(cx, &loft_rlay, &loft_rtypes[k], loft_rtypes[k].name);
-    return loft_ref_null(cx);
 }
 "##;
 
@@ -4399,7 +4428,7 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
                 // unit's own copy (`from_declaration`, `split_file`).
                 && def.code != Value::Null
                 && def.type_params.is_empty()
-                && !def.is_instance()
+                && !def.is_made_for_calls()
                 && !def.is_stdlib()
                 // A declared type's cascade ends a value of it wherever one ends, as its
                 // `drop` hook does (`Data::callable_elsewhere`): another file's unit calls it.

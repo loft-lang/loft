@@ -709,25 +709,49 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   }
 }
 
+fn has_declared_callable(e: el::El, cn: text) -> boolean {
+  cdn = el::def_nr(e, "n_{cn}");
+  if cdn >= 0 {
+    return !el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid);
+  }
+  suf = "_{cn}";
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_FUNCTION && (d.name.starts_with("t_") || d.name.starts_with("f_") || d.name.starts_with("i_")) && d.name.ends_with(suf) && el_dispatch::original_name(d.name) == cn && !el_types::is_unknown(d.returned[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
 // `@FR-F-Order` — does the syntax under `n` call, by name, a function no definition holds yet:
 // one declared below?  (`params`: the earlier parameters, which a call by name may also reach.)
 // Rust's first-pass reading of such a default lost the call — a name it could not resolve, or a
 // tree that built nothing — so it hoists the default with every earlier parameter.
 pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
   match e.p.nodes[n] {
-    SCall { f } => {
+    SCall { f, args } => {
       if f != null {
         match e.p.nodes[f!] {
           SName { name: cn, member } => {
-            if member == "" && !params.contains(cn) {
-              cdn = el::def_nr(e, "n_{cn}");
-              if cdn < 0 || el_types::is_unknown(el::def(e, cdn).returned[0] ?? ir::TyVoid) {
+            if member == "" {
+              if !params.contains(cn) && !has_declared_callable(e, cn) {
                 return true;
               }
+              for ca in args {
+                if calls_undeclared(e, ca, params) {
+                  return true;
+                }
+              }
+              return false;
             }
           },
           _ => {}
         }
+      }
+    },
+    SMember { name: mn, call } => {
+      if call && mn != "" && !has_declared_callable(e, mn) {
+        return true;
       }
     },
     SName { name: nm, member } => {

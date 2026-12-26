@@ -359,7 +359,7 @@ pub fn all_records(store: &Store, table: u32) -> Vec<u32> {
 /// An insert believes all of these: it takes the free-list head or the cursor as an index and
 /// writes a whole slot at the offset the tiling gives it, in whichever record the directory
 /// names.
-pub(crate) fn sound(store: &Store, table: u32, stride: u32) -> Result<u32, String> {
+pub(crate) fn sound(store: &Store, table: u32, stride: u32) -> Result<(u32, Vec<u32>), String> {
     let dir = store.get_u32_raw(table, DIR_FLD);
     let next = store.get_u32_raw(table, NEXT_FLD).max(1);
     if dir == 0 {
@@ -368,7 +368,7 @@ pub(crate) fn sound(store: &Store, table: u32, stride: u32) -> Result<u32, Strin
                 "hash arena of table {table} has handed out entries and has no directory"
             ));
         }
-        return Ok(1);
+        return Ok((1, Vec::new()));
     }
     let Some(words) = store.claimed_words(dir) else {
         return Err(format!("hash arena directory {dir} is not a record"));
@@ -411,7 +411,8 @@ pub(crate) fn sound(store: &Store, table: u32, stride: u32) -> Result<u32, Strin
             "hash arena of table {table} names record {twice} twice"
         ));
     }
-    Ok(next)
+    named.retain(|&rec| rec != table);
+    Ok((next, named))
 }
 
 /// `@FR-S-Sound` — whether the free list of table record `table`'s arena, already [`sound`]

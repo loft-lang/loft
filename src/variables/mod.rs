@@ -720,6 +720,11 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// Captures bound from a value branch.  An arm that names a place takes a copy of its own
+    /// where the bind needs one (`@FR-B-Copy`), made by the scope pass, so no arm at the build
+    /// says it yet; the owner slot of such a capture stays the record's, empty where no arm
+    /// took a copy.
+    pub(crate) branch_bound: crate::fxhash::FxHashSet<u16>,
     /// The function's captured locals, ascending, listed where these facts are gathered: only
     /// the parser marks a local captured, and a local made after it starts uncaptured, so the
     /// list holds for every later question.  `None` where the facts were made otherwise.
@@ -1179,6 +1184,9 @@ pub struct Function {
 
 /// @PLN104 — swap membership of two indices in a set (for `Function::swap_variables`).
 /// An index in the set moves to the other; if both or neither are present, no change.
+/// The label of the variable left at a number [`Function::move_to_end`] moved one away from.
+const MOVED_LABEL: &str = "__moved_";
+
 fn swap_in_bset(s: &mut BTreeSet<u16>, a: u16, b: u16) {
     let (ha, hb) = (s.contains(&a), s.contains(&b));
     if ha != hb {
@@ -5290,6 +5298,27 @@ impl Function {
         swap_map_indices(&mut self.owner_witness, a, b);
     }
 
+    /// Give variable `v` a new number at the end of the table and answer it.  Its old number
+    /// goes to a variable nothing names ([`MOVED_LABEL`]), which no backend writes.  The
+    /// CALLER renumbers the IR and the types' deps (`Parser::past_arguments`).
+    pub fn move_to_end(&mut self, v: u16, lexer: &mut Lexer) -> u16 {
+        let name = format!("{MOVED_LABEL}{}", self.count());
+        let new = self.new_var(VarName::made(&name), &Type::Boolean, lexer);
+        self.swap_variables(v, new);
+        for c in &mut self.work_claims {
+            if *c == v {
+                *c = new;
+            }
+        }
+        new
+    }
+
+    /// Is `v` the number a variable moved away from ([`Self::move_to_end`])?
+    #[must_use]
+    pub fn is_moved_from(&self, v: u16) -> bool {
+        self.made(v) && self.label(v).starts_with(MOVED_LABEL)
+    }
+
     /// Drop a var from the argument set — used to retire the
     /// signature-time `__retbuf` placeholder when `ref_return` promotes a
     /// real local into the buffer role (the promoted local takes the
@@ -8108,6 +8137,7 @@ impl Function {
         }
     }
 
+    #[track_caller]
     pub fn set_type(&mut self, var_nr: u16, tp: Type) {
         self.trace_type_change(var_nr, &tp, "set_type");
         self.variables[var_nr as usize].type_def = tp;

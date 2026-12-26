@@ -1764,18 +1764,6 @@ fn once_loop(operators: vector<ir::Node>, scope: integer) -> ir::Node {
   ir::NdLoop { block: [ir_pass_tree::block("Inline generator", operators, ir::TyVoid, scope)] }
 }
 
-// A name without the underscores it starts with.
-fn bare(name: text) -> text {
-  at = 0;
-  for c in name {
-    if c != '_' {
-      break;
-    }
-    at += 1;
-  }
-  name[at..]
-}
-
 // The caller's variables for generator `pl`'s own: a fresh local each, but a parameter read
 // in place (the caller's vector itself) and one called directly (no variable).  `item_v` is
 // the generator's yielded variable under the VIEW clause (-1 for none) and `item_x` the
@@ -1819,10 +1807,11 @@ fn import_vars(b: ir::Bundle, p: Pass, f: ir::Function, scope: integer, pl: Plan
       continue;
     }
     name = scope_fn::name(callee, v);
-    short = bare(name);
-    // Before the scope pass the walk decision and the hoist know a walk's variables by how
-    // their names begin (`_vector_`), so the generator's name leads.
-    prefix = if p.early { "{short}_ig" } else if scope_fn::fn_label(callee, v).starts_with("__") { "_ig{name}" } else { "ig_{name}" };
+    made_name = scope_fn::fn_label(callee, v);
+    // Before the scope pass the walk decision, the hoist and the buffer rules know a compiler's
+    // variable by how its name begins (`_vector_`, `__ref_p2_`), so the name leads whole:
+    // `add_unique` puts one `_` before it.
+    prefix = if p.early && made_name != "" { "{if made_name.starts_with("_") { made_name[1..] } else { made_name }}_ig" } else if made_name.starts_with("__") { "_ig{name}" } else { "ig_{name}" };
     to = ir_pass_tree::add_unique(f, prefix, scope_fn::tp(callee, v), scope);
     m.map[v] = to;
     made += [to];
@@ -2218,8 +2207,8 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
       upto: upto,
       result_buffer: result_buffer(d),
       recvs: [],
-      cw_done: [for _d in b.data.definitions { false }],
-      cw_mask: [for _d in b.data.definitions { 0 }]
+      cw_done: scope_call_writes::memo_done(b),
+      cw_mask: scope_call_writes::memo_mask(b)
     };
     rc = Roots { code: d.code[0]!, count: len(f.variables) };
     c = Count { n: 0 };

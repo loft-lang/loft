@@ -434,6 +434,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     emptied: iset_inter(a.emptied, b.emptied),
     set_aside: iset_union(a.set_aside, b.set_aside),
     installed: iset_inter(a.installed, b.installed),
+    par_open: if len(a.par_open) < len(b.par_open) { b.par_open } else { a.par_open },
     points: points,
     linked: linked,
     nonnull: iset_inter(a.nonnull, b.nonnull),
@@ -614,6 +615,7 @@ pub fn state_eq(a: State, b: State) -> boolean {
       || !iset_eq(a.entry_buffer, b.entry_buffer) || !iset_eq(a.owed, b.owed) || a.held != b.held {
     return false;
   }
+  if len(a.par_open) != len(b.par_open) { return false; }
   if len(a.lease_copied) != len(b.lease_copied) { return false; }
   for i in 0..len(a.lease_copied) {
     if a.lease_copied[i]!.sk != b.lease_copied[i]!.sk || a.lease_copied[i]!.copy_var != b.lease_copied[i]!.copy_var {

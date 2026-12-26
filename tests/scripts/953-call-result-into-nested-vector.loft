@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
+// @ARMED_FAIL: --interpret-only LOFT_NO_RETBUF_CLAIM_GUARD=1 LOFT_STRICT_STORES=1 -- USE AFTER FREE
 // @FR-O-Buffer: the hidden return buffer is the caller's store, so the copy that appends the result never frees it.
 //
 // A copy may not claim the return buffer its CALLER owns (loft#953).
@@ -26,7 +28,6 @@
 // must stay so. c6 binds the result to a local first, so the caller reads the buffer through a
 // borrow and no copy claims it. c7 calls from straight-line code, where each site gets its OWN
 // work-ref, so one claim per site cost nothing.
-// @ARMED: LOFT_STRICT_STORES=1
 
 fn copy_v953(v: const vector<single>) -> vector<single> {
   n = len(v);

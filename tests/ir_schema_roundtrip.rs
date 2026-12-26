@@ -249,39 +249,12 @@ fn stdlib_load_compares_equal_to_fresh() {
 /// `Value`/`Type` variant with a silent codec gap fails here loudly — the tripwire
 /// that fires "the moment the next variant lands".  Seeded with the cached stdlib
 /// (cloned per script) so the stdlib parses once, not once-per-script.
-#[test]
-fn tests_scripts_round_trip() {
-    common::on_cli_stack(tests_scripts_round_trip_body);
-}
-
-fn tests_scripts_round_trip_body() {
-    let (stdlib_data, stdlib_db) = parsed_default();
-    let stdlib_defs = stdlib_data.definitions();
-
-    let mut scripts: Vec<std::path::PathBuf> = fa::read_dir("tests/scripts")
-        .expect("tests/scripts")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|p| fa::has_extension(p, "loft"))
-        .collect();
-    scripts.sort();
-    // The language suite beside the tree carries the corpus now (@PLN193); the codec is
-    // asked of every program it was asked of before the move.
-    scripts.extend(common::corpus::suite_programs());
-
-    let mut scripts_checked = 0usize;
+fn tests_scripts_round_trip(part: usize, parts: usize) {
+    let stdlib = parsed_default();
+    let stdlib_defs = stdlib.0.definitions();
+    let mut sweep = common::corpus::Sweep::new(part, parts, stdlib);
     let mut defs_checked = 0usize;
-    for script in &scripts {
-        let mut p = loft::parser::Parser::new();
-        p.data = stdlib_data.clone();
-        p.database = stdlib_db.clone();
-        p.lib_dirs = args_lib_dirs(script);
-        // Skip scripts that don't parse clean (error-path fixtures): their IR is
-        // intentionally malformed or incomplete, not a codec target.
-        if !p.parse(&script.to_string_lossy(), false) {
-            continue;
-        }
-        scripts_checked += 1;
+    while let Some((script, p)) = sweep.next_program() {
         for d_nr in stdlib_defs..p.data.definitions() {
             let def = p.data.def(d_nr);
             let loc = format!("{}::{}", script.display(), def.name);
@@ -311,36 +284,20 @@ fn tests_scripts_round_trip_body() {
             defs_checked += 1;
         }
     }
-    assert!(
-        scripts_checked > 100,
-        "expected many scripts to parse clean, got {scripts_checked}"
-    );
+    sweep.finish();
     eprintln!(
-        "tests_scripts_round_trip: {scripts_checked} scripts, {defs_checked} script-defs round-tripped"
+        "tests_scripts_round_trip, part {part}: {} scripts, {defs_checked} script-defs \
+         round-tripped, {} refused as they declare",
+        sweep.checked, sweep.refused
     );
 }
 
-/// The `--lib <dir>` directories a corpus file's `// @ARGS:` lines name, as `tests/wrap.rs`
-/// hands them to the parser.  Without them a program that uses a `tests/lib/` fixture fails to
-/// parse — after a library search that costs it most of a second — and the sweep skips it, so
-/// both its codec coverage and that second are lost.
-fn args_lib_dirs(script: &std::path::Path) -> Vec<String> {
-    let source = fa::read_to_string(script).unwrap_or_default();
-    let mut dirs = Vec::new();
-    for line in source.lines().take(20) {
-        if let Some(args) = line.trim().strip_prefix("// @ARGS:") {
-            let mut tokens = args.split_whitespace();
-            while let Some(tok) = tokens.next() {
-                if tok == "--lib"
-                    && let Some(dir) = tokens.next()
-                {
-                    dirs.push(dir.to_string());
-                }
-            }
-        }
-    }
-    dirs
-}
+common::corpus::corpus_parts!(JSON_PARTS, tests_scripts_round_trip:
+    tests_scripts_round_trip_0 = 0,
+    tests_scripts_round_trip_1 = 1,
+    tests_scripts_round_trip_2 = 2,
+    tests_scripts_round_trip_3 = 3,
+);
 
 /// H7 — the STORE codec (`ir_store::materialize_data` → `ir_read::read_data`),
 /// the path the **startup cache** uses, round-trips the whole stdlib + every
@@ -352,78 +309,41 @@ fn args_lib_dirs(script: &std::path::Path) -> Vec<String> {
 /// on only ONE hand-written program (`g2_ir_check`).  This widens that to the
 /// corpus: a new `Value`/`Type` variant (or a dropped field) that the store
 /// codec mishandles fails here loudly, localized by the `DataDiff`.
-#[test]
-fn corpus_store_codec_round_trips() {
-    common::on_cli_stack(corpus_store_codec_round_trips_body);
-}
-
-fn corpus_store_codec_round_trips_body() {
-    let (stdlib_data, _) = parsed_default();
+fn corpus_store_codec_round_trips(part: usize, parts: usize) {
+    let stdlib = parsed_default();
     // The stdlib itself first (the bulk of the variants).
-    if let Err(diff) = loft::ir_read::ir_roundtrip_check(&stdlib_data) {
+    if part == 0
+        && let Err(diff) = loft::ir_read::ir_roundtrip_check(&stdlib.0)
+    {
         panic!("stdlib store-codec round-trip mismatch: {diff:?}");
     }
-    let mut scripts: Vec<std::path::PathBuf> = fa::read_dir("tests/scripts")
-        .expect("tests/scripts")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|p| fa::has_extension(p, "loft"))
-        .collect();
-    scripts.sort();
-    // The language suite beside the tree carries the corpus now (@PLN193); the codec is
-    // asked of every program it was asked of before the move.
-    scripts.extend(common::corpus::suite_programs());
-    // The programs are independent: `lanes(8)` workers take the next one in turn, each on the
-    // CLI's stack (`threads-required` in `.config/nextest.toml` counts them).
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let checked: usize = std::thread::scope(|sc| {
-        let workers: Vec<_> = (0..common::lanes::lanes(8))
-            .map(|_| {
-                let (scripts, next) = (&scripts, &next);
-                std::thread::Builder::new()
-                    .stack_size(common::cli_stack())
-                    .spawn_scoped(sc, move || {
-                        let (stdlib_data, stdlib_db) = parsed_default();
-                        let mut checked = 0usize;
-                        while let Some(script) =
-                            scripts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-                        {
-                            let mut p = loft::parser::Parser::new();
-                            p.data = stdlib_data.clone();
-                            p.database = stdlib_db.clone();
-                            p.lib_dirs = args_lib_dirs(script);
-                            // Skip scripts that don't parse clean (error-path fixtures) — same
-                            // gate as `tests_scripts_round_trip`.
-                            if !p.parse(&script.to_string_lossy(), false) {
-                                continue;
-                            }
-                            if let Err(diff) = loft::ir_read::ir_roundtrip_check(&p.data) {
-                                panic!(
-                                    "store-codec round-trip mismatch in {}: {diff:?}",
-                                    script.display()
-                                );
-                            }
-                            checked += 1;
-                        }
-                        checked
-                    })
-                    .expect("spawn a corpus worker")
-            })
-            .collect();
-        workers
-            .into_iter()
-            .map(|w| {
-                w.join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .sum()
-    });
-    assert!(
-        checked > 100,
-        "expected many scripts to parse clean, got {checked}"
+    let mut sweep = common::corpus::Sweep::new(part, parts, stdlib);
+    let mut failures = Vec::new();
+    while let Some((script, p)) = sweep.next_program() {
+        if let Err(diff) = loft::ir_read::ir_roundtrip_check(&p.data) {
+            failures.push(format!("{}: {diff:?}", script.display()));
+        }
+    }
+    eprintln!(
+        "corpus_store_codec_round_trips, part {part}: {} scripts store-round-tripped, {} refused \
+         as they declare",
+        sweep.checked, sweep.refused
     );
-    eprintln!("corpus_store_codec_round_trips: {checked} scripts store-round-tripped");
+    assert!(
+        failures.is_empty(),
+        "{} programs come back from the store codec changed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    sweep.finish();
 }
+
+common::corpus::corpus_parts!(STORE_PARTS, corpus_store_codec_round_trips:
+    corpus_store_codec_round_trips_0 = 0,
+    corpus_store_codec_round_trips_1 = 1,
+    corpus_store_codec_round_trips_2 = 2,
+    corpus_store_codec_round_trips_3 = 3,
+);
 
 /// loft#2034 — a `const` parameter is still `const` after a cache load.  The literal hoist's
 /// alias gate, the use analysis and library placement read `is_value_const` after parsing, so

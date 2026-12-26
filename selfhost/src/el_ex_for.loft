@@ -385,7 +385,6 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
     return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
   }
-  len_bound(e, vars, idx, h.code, incl);
   // `plain_init`: only an `i32` literal start (`Value::Int`) seeds the counter at `lo - 1`; a
   // 64-bit literal takes the `next` counter, as a computed start does.
   plain = lc != null && lc! >= 0 && lo_node is NdInt;
@@ -413,22 +412,6 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   ls += [range_item(e, i, enum_d, char_r)];
   end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
   RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
-}
-
-// `for i in 0..len(X)`: X is noted for the lints on an index that `len(X)` bounds wrongly.
-fn len_bound(e: el::El, vars: el_vars::Vars, counter: integer, end: ir::Node, inclusive: boolean) {
-  if e.first_pass || inclusive {
-    return;
-  }
-  match el_ir::unspan(end) {
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if len(args) == 1 && (el_ex_vector::is_len(nm) || nm == "OpLengthVector" || nm == "OpLengthText" || nm == "t_4text_len") && el_ex_proof::vec_keyed(e, args[0]) {
-        vars.len_bounds += [el_vars::Bound { var: counter, vec: args[0] }];
-      }
-    },
-    _ => {}
-  }
 }
 
 // `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
@@ -536,6 +519,24 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
   el_vars::push_loop(vars, lv);
+  if !e.first_pass && match e.p.nodes[source] { SRange { hi: rhi0, inclusive: rinc0 } => rhi0 != null && !rinc0, _ => false } {
+    lvk = match el_ir::unspan(rw.hi_raw) {
+      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ex_vector::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
+      NdVar { n: lbv } => {
+        found_vk = "";
+        for ll in vars.len_locals {
+          if ll.var == lbv {
+            found_vk = el_length::vec_key(e, ll.vec);
+          }
+        }
+        found_vk
+      },
+      _ => ""
+    };
+    if lvk != "" {
+      vars.loop_len_bounds += [el_vars::LoopLenBound { lv: lv, key: lvk }];
+    }
+  }
   vars.active_values += [ir::NdNull];
   record_loop_source_places(e, vars, rw.lo_raw);
   record_loop_source_places(e, vars, rw.hi_raw);
@@ -764,6 +765,24 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
   el_vars::push_loop(vars, lv);
+  if !e.first_pass && match e.p.nodes[source] { SRange { hi: rhi0, inclusive: rinc0 } => rhi0 != null && !rinc0, _ => false } {
+    lvk = match el_ir::unspan(rw.hi_raw) {
+      NdCall { def_nr: ld_nr, args: largs } => if len(largs) == 1 && el_ex_vector::is_len(el::def(e, ld_nr).name) { el_length::vec_key(e, largs[0]!) } else { "" },
+      NdVar { n: lbv } => {
+        found_vk = "";
+        for ll in vars.len_locals {
+          if ll.var == lbv {
+            found_vk = el_length::vec_key(e, ll.vec);
+          }
+        }
+        found_vk
+      },
+      _ => ""
+    };
+    if lvk != "" {
+      vars.loop_len_bounds += [el_vars::LoopLenBound { lv: lv, key: lvk }];
+    }
+  }
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
   record_loop_source_places(e, vars, rw.lo_raw);

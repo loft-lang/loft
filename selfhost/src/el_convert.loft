@@ -12,6 +12,7 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
+use el_ex_base;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either

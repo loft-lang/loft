@@ -1259,6 +1259,15 @@ permanent refusal as distance from the spec overstates the register by one.
 Opened and closed in the same change, by the `(T-Chk-Lam)` walk; the chapter's `OPEN:` line
 never carried it.
 
+* **D-clo-56, narrowed** *(2026-12-26; loft#3010)* — `(L-CapOwn)` in a loop: a closure kept past its pass that
+  captured `v` from outside the loop beside a value of the pass left `v` to the frame and to its record,
+  freed twice.  Every pass now gives its closure a copy of `v` (`src/scopes/loop_captures.rs`), and a
+  program that could tell the copy is refused.  Two causes beside it: a captured local bound again from
+  a loop's element named the vector's store (`bind_lowering::captured_whole_copy`, `(B-Copy)`), and the
+  frame's exit released the record of the closure it was returning (`free_vars::built_records`,
+  `(L-CapKeep)`).  Tried and dropped: a slot the frame fills at its exit, and the frame's record taking
+  over at run time.  Guards `L-CapOwn/3010-…`, `L-CapOwn/3010b-…`, `B-Copy/3010c-…`, `L-CapKeep/3010d-…`.
+  The closure over the loop variable alone is loft#3055.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @NAME: Structs
 // @TITLE: Grouping related data with structs
-// @FR-B-View: a struct element read from a vector is a view of it.
+// @FR-B-Ref-Alias: '&' on an element links the element.
 // @FR-B-Copy: a whole-value bind and a record update `..base` copy.
 // @FR-B-RefType-Return: a `-> &Struct` function returns a place inside one parameter.
 // @FR-F-Default-Field: a field default is computed per construction and may read `$`.
@@ -61,10 +61,9 @@ fn dimmed(self: Colour) -> Colour {
 // its parameters instead of a fresh copy. Every exit of the body must name a place in
 // that same parameter. Calling the helper then reaches the element itself: writing a
 // field or passing the call to another function updates the container in place, and a
-// plain bind 'p = first_product(shelf)' views that element just as 'p = shelf[0]' does.
-// Changing an existing '-> Product' helper to '-> &Product' turns callers' plain binds
-// from independent copies into views, so use '-> &Product' when reaching the stored
-// record is what callers want.
+// plain bind 'p = first_product(shelf)' copies that element, just as 'p = shelf[0]' does.
+// Write 'p = &first_product(shelf)' to link it. Use '-> &Product' when reaching the
+// stored record is what callers want.
 
 fn first_product(items: vector<Product>) -> &Product {
   items[0]
@@ -103,20 +102,20 @@ struct Area {
 // for small wrapper types (a point, a colour, a timestamp) that should be as
 // cheap as the number they wrap.
 //
-// A plain (reference) struct differs only when you read one OUT of somewhere.
-// Two spellings look alike, so it is worth keeping them apart:
+// A plain struct is copied by a bind in the same way. What differs is what a function
+// shares, so it is worth keeping these apart:
 //
-// * Binding a whole value COPIES it, always. After 'b = a' the two names are
+// * A plain bind COPIES, always. After 'b = a' the two names are
 //   independent, and writing 'b' never changes 'a'. The copy goes all the way
 //   down, including nested structs and vectors.
-// * Reading a struct-typed field or element gives you a VIEW: 'w = o.inner'
-//   and 'c = v[i]' name the record in place, so 'w.n = 42' changes 'o.inner'
-//   too. A view is not a copy — it points at the interior of what you read it
-//   from. (A vector-typed field is a whole value, so 'av = bx.v' copies.)
-// * Write '&' when you want a live link where a bind would copy: 'b = &a' and
-//   'av = &bx.v' both write through to the source.
+// * That holds for a field or an element too: after 'w = o.inner' or 'c = v[i]',
+//   writing 'w.n = 42' leaves 'o.inner' as it was, and 'av = bx.v' copies the
+//   vector. To change the original, write through its path ('o.inner.n = 42') or
+//   link it.
+// * Write '&' when you want a live link where a bind would copy: 'b = &a',
+//   'av = &bx.v', 'w = &o.inner' and 'c = &v[i]' all write through to the source.
 // * ⚠ The same expression can COPY in one position and ALIAS in another. 'av = bx.v'
-//   copies, because binding a whole value always copies — but 'f(bx.v)' hands the
+//   copies, because a plain bind always copies — but 'f(bx.v)' hands the
 //   field itself to the function, and a heap parameter shares what it is given (see
 //   the Vector page), so the function writes through to 'bx.v'. Binding is the copy;
 //   passing is not. Read the position, not just the expression.
@@ -130,9 +129,9 @@ value struct Point {
 // nullable — 'left: Tree?' — so a branch can end. A 'Tree' that must always hold another
 // 'Tree' would never end, and the compiler refuses it: "'Tree.left: Tree' makes every Tree
 // contain another Tree — make it 'Tree?'".
-// A child is a value like any other field. Reading 't.left' gives a view, writing it copies
-// the new subtree in, 'null' removes the subtree, and a copy of the tree copies its children
-// too. It prints, compares and converts to JSON as a nested record. When one node must be
+// A child is a value like any other field. Binding 't.left' copies the child, '&t.left' links
+// it, writing it copies the new subtree in, 'null' removes the subtree, and a copy of the
+// tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be
 // SHARED by two places, use 'reference<Tree>' instead — that field holds a link, not a copy.
 // To test a child and pass it on to be changed, link it first: 'l = &t.left; if l { ... }'.
 // The test narrows 'l' to a present 'Tree'; a plain 'l = t.left' would be a copy of the child.
@@ -309,13 +308,14 @@ fn main() {
   // 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at
   // that statement, so the named fields are written into the record in place and nothing
   // is copied. Anywhere else the update copies the whole record, its vectors and children
-  // included, because the base is kept. To change a record a function is handed, give it
-  // the record by '&' and write its fields: that never copies.
+  // included, because the base is kept. A function that should change the record it is
+  // handed writes its fields: a plain parameter shares the caller's record, so that never
+  // copies.
   apple = Product { stock: apple.stock - 1, ..apple };
   assert(apple.stock == 48 && apple.price == 120, "written in place: {apple.stock} {apple.price}");
   // ## Comparing structs
   // '==' compares what two structs hold, field by field — a plain struct and a value
-  // struct alike, with no 'OpEq' to write. To ask whether two names are the SAME
+  // struct alike, and nothing has to be written for it. To ask whether two names are the SAME
   // record, put '&' on both sides.
   twin = Product {name: "Pear", price: 90, stock: 3 };
   assert(spare == twin, "equal fields make equal structs");

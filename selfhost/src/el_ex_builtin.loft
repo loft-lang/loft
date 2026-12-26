@@ -275,14 +275,10 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   }
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
-  if group_member(e, x.code) {
-    coll = el_ir::unspan(x.code);
-    site = el_ex_object::keyed_field_site(e, vars, coll);
-    if site == null {
-      el::refuse(e, "a `remove` from a vector member of a linked collection group");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
+  coll = el_ir::unspan(x.code);
+  site = if match coll { NdCall { def_nr: fd } => el::def(e, fd).name == "OpGetField", _ => false } { el_ex_object::keyed_field_site(e, vars, coll) } else { null };
+  members = if site != null { el_ex_object::keyed_group_members(e, site!.tp, site!.off) } else { [] };
+  if len(members) >= 2 {
     ops: vector<ir::Node> = [];
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {

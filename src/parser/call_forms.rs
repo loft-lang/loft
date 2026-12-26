@@ -1052,14 +1052,12 @@ impl Parser {
                     return Type::Unknown(0);
                 }
                 if self.data.mentions_type_var(&types[0]) {
-                    let idx = self.pending_reflect_types.len();
-                    self.pending_reflect_types.push(types[0].clone());
                     *val = Value::Call(
                         d_nr,
                         vec![
                             Value::Int(Self::REFLECT_TYPE_PENDING),
                             list[0].clone(),
-                            Value::Int(idx as i32),
+                            Self::pending_type(&types[0]),
                         ],
                     );
                     return Type::Reference(ti, crate::data::Deps::none());
@@ -1152,15 +1150,14 @@ impl Parser {
                     0
                 };
                 if self.data.mentions_type_var(&types[0]) {
-                    let idx = self.pending_reflect_types.len();
-                    self.pending_reflect_types.push(types[0].clone());
                     *val = Value::Call(
                         d_nr,
                         vec![
                             list[0].clone(),
                             list[1].clone(),
                             Value::Int(Self::REFLECT_FIELD_PENDING),
-                            Value::Int((idx as i32) | (i32::from(path_stride) << 24)),
+                            Value::Int(i32::from(path_stride)),
+                            Self::pending_type(&types[0]),
                         ],
                     );
                     return Type::Reference(fv, crate::data::Deps::none());

@@ -180,6 +180,8 @@ pub struct State {
   // `@FR-G-Call` — per fn local whose closure a stopped frame releases
   // (`gen_facts::stopped_fn_locals`), the pair (index in `gens`, its slot).
   pub gen_fns: vector<integer>,
+  pub poison: boolean,
+  pub log_faults: boolean,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -313,7 +315,7 @@ pub FRAME_HEADROOM = 65536;
 // The run stopped: the first reason is kept, and the dispatch loop's flag set.
 pub fn stop(self: State, why: text) {
   if !self.stopped {
-    self.fault = why;
+    self.fault = if crt::test_faulted() { crt::test_fault_msg() } else { why };
     self.stopped = true;
   }
 }
@@ -351,12 +353,32 @@ pub fn push_frame(self: State, d_nr: integer, call_pos: integer, args_base: inte
     self.overflow(d_nr);
     return;
   }
+  if args_base + FRAME_HEADROOM > self.stack_cap {
+    self.ensure_stack(args_base + FRAME_HEADROOM - self.stack_pos);
+  }
   at = self.depth * FRAME_BYTES;
   crt::poke_i64(self.fbase, at, d_nr);
   crt::poke_i64(self.fbase, at + 8, call_pos);
   crt::poke_i64(self.fbase, at + 16, args_base);
   crt::poke_i64(self.fbase, at + 24, args_size);
   self.depth += 1;
+}
+
+// `LOFT_HEADROOM_VERIFY=1` (`@FR-R-FrameHeadroom`): after every operator, verify that the stack
+// top lies inside the running frame's reserved room and that room lies inside the stack buffer.
+pub fn verify_frame_room(self: State) {
+  if self.depth <= 0 {
+    return;
+  }
+  fr = self.frame_at(self.depth - 1);
+  room = fr.args_base + FRAME_HEADROOM;
+  if self.stack_pos > room {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr} reached stack position {self.stack_pos} past its room {room}");
+    return;
+  }
+  if room > self.stack_cap {
+    self.stop("@FR-R-FrameHeadroom: fn {fr.d_nr}'s room ends at byte {room}, past the stack buffer's {self.stack_cap}");
+  }
 }
 
 // Frame `k` of the list (0: the outermost); `k` is below `depth`.
@@ -394,9 +416,8 @@ pub fn plain_returns(self: State) -> integer {
 // at 0.
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
-  crt::watch(env_variable("LOFT_STRICT_STORES") != null, env_variable("LOFT_POISON") != null);
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: env_variable("LOFT_STRICT_STORES") != null, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on(), fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -939,7 +960,15 @@ pub fn enter(self: State, d_nr: integer, call_pos: integer) {
 pub fn reserve_frame(self: State, size: integer) {
   step = (size + 7) / 8 * 8;
   self.ensure_stack(step);
+  base_pos = self.stack_pos;
   self.stack_pos += step;
+  if step > 0 && self.poison {
+    sb = crt::stack_base(self.stk);
+    words = step / 4;
+    for wi in 0..words {
+      crt::poke_u32(sb, base_pos + wi * 4, 3735928559);
+    }
+  }
 }
 
 // ── Texts: a local text is a C-runtime text in its frame slot, an
@@ -1065,11 +1094,68 @@ pub fn init_ref_sentinel(self: State) {
   }
 }
 
+fn recoverable_log_msg(what: text) -> text {
+  if what == "division by zero" {
+    return "[divide_by_zero] divide by zero";
+  }
+  if what.starts_with("a negative index ") {
+    return "[negative_index] negative index {what[17..what.size()]}";
+  }
+  if what.starts_with("index ") {
+    at = what.find(" outside a vector of ");
+    if at != null {
+      return "[index_out_of_bounds] index {what[6..at!]} out of bounds for length {what[at! + 21..what.size()]}";
+    }
+  }
+  if what == "a cast outside the type" {
+    return "[cast_out_of_range] cast value cannot be represented in the target type";
+  }
+  if what == "a shift outside 0..64" {
+    return "[shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value";
+  }
+  if what == "a write to an absent record was dropped" {
+    return "[write_dropped] a write to a place that names no record was dropped — add `else {{ … }}` to the assignment to handle it";
+  }
+  if what == "a value outside its range took the default" {
+    return "[range_defaulted] {what}";
+  }
+  what
+}
+
 // `State::raise_recoverable`: a fault the run survives (a division by zero, a value outside its
-// range): recorded, and the operator answers its null or default — the run goes on, as a
-// production run does (@C66, @P356).
-pub fn raise_recoverable(self: State, what: text) {
+// range): recorded, logged when a production/program logger is attached (`@FR-E-Report`), and
+// the operator answers its null or default — the run goes on, as a production run does (@C66, @P356).
+pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what: text) {
   self.reported += [what];
+  if !self.log_faults {
+    return;
+  }
+  file = "";
+  line = 0;
+  if depth > 0 {
+    d = self.frame_at(depth - 1).d_nr;
+    file = self.files[self.def_files[d] ?? 0] ?? "";
+    start = (self.starts[d] ?? 0) as integer;
+    lo = 0;
+    hi = len(self.lines) / 2;
+    #decreases hi - lo
+    while lo < hi {
+      mid = (lo + hi) / 2;
+      if ((self.lines[2 * mid] ?? 0) as integer) < code_pos {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if lo > 0 && ((self.lines[2 * lo - 2] ?? 0) as integer) >= start {
+      line = (self.lines[2 * lo - 1] ?? 0) as integer;
+    }
+  }
+  crt::log(1, recoverable_log_msg(what), file, line);
+}
+
+pub fn raise_recoverable(self: State, what: text) {
+  self.raise_recoverable_at(self.code_pos, self.depth, what);
 }
 
 // The reference in the frame slot at byte `at`.
@@ -1084,7 +1170,12 @@ pub fn get_stack_dbref(self: State) -> DbRef {
     return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
   }
   self.stack_pos -= 16;
-  self.ref_at(self.stack_pos)
+  r = self.ref_at(self.stack_pos);
+  if r.store_nr != NULL_STORE && r.store_nr != 65534 && r.store_nr >= crt::nstores() {
+    self.stop("get_stack<DbRef>: OOB store_nr={r.store_nr} (nstores={crt::nstores()}) rec={r.rec} pos={r.pos} — corrupt DbRef on interpreter stack");
+    return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
+  }
+  r
 }
 
 // `put_stack::<DbRef>`: a reference pushed; null is `DbRef::NULL`.
