@@ -3012,6 +3012,15 @@ impl Parser {
                     let v = *v;
                     self.refuse_loop_word_write(v);
                     self.amp_pending = false;
+                } else if let Value::Call(d, args) = code.unspan()
+                    && self.data.def(*d).name() == "OpGetInt"
+                    && let [Value::Var(file), Value::Int(8)] = args.as_slice()
+                    && self.is_file_var(*file)
+                {
+                    // `p = &f#offset` is a write past it too.
+                    let file = *file;
+                    self.refuse_file_offset_write(file);
+                    self.amp_pending = false;
                 } else if let Some((want, got)) = self.amp_annotation_mismatch(var_tp, &t) {
                     // loft#1639 — `(B-Ref-Intro)` gives the bound variable `&(typeof a)`, so
                     // the link's type comes from the TARGET; `(C-Ref)` converts `τ ↔ &τ` at

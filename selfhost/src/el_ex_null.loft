@@ -725,8 +725,8 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
 }
 
 // `call_to_set_op`'s file arms: `#format` sets the field (`OpSetEnum`), `#after` seeks and
-// stores the position (`OpSeekFile`, `OpSetInt`), `#offset` stores the `current` field, `#size`
-// is `set_file_size`.
+// stores the position (`OpSeekFile`, `OpSetInt`), `#size` is `set_file_size`; `#offset` cannot be
+// set (`el_diag::emit_file_offset_err`).
 pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rhs: integer) -> Ex {
   it = el::def(e, el::def_nr(e, "OpSizeFile")).returned[0];
   et = if attr == "format" { ir::TyEnum { n: el::def_nr(e, "Format"), is_ref: false, dep: [] } } else { it };
@@ -760,9 +760,6 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
     steps += [el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: 0 }, pos]), el_ir::v_block(seek, ir::TyVoid, "seek"), ir::NdNull)];
     return ex(ir::NdInsert { items: steps }, ir::TyVoid);
   }
-  if attr == "offset" {
-    return ex(el::cl(e, "OpSetInt", [f, ir::NdInt { n: field_position(e, fd, "current") }, v]), ir::TyVoid);
-  }
   sz = el::def_nr(e, "t_4File_set_file_size");
   if sz < 0 {
     el::refuse(e, "a file's `#size` set with no `set_file_size`");
@@ -782,14 +779,32 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   tat = match e.p.nodes[tp] { STy { at: ta } => ta, _ => 0 };
-  file_read_as(e, vars, fv, arg, rt0!, at: tat)
+  file_read_as(e, vars, fv, arg, rt0!, at: tat, written: match e.p.nodes[tp] { STy { name: tn } => tn, _ => "" })
+}
+
+// `@FR-L-ReadSize` (`Parser::refuse_read_size`): `f#read(n) as T` of a number type whose size is
+// not the constant `n` can answer only null, or drop bytes the program asked for.  `width` is what
+// the form without a size reads.
+fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
+  whole = match rt { TyInteger { spec: _ } => true, TyOptional { inner } => inner is TyInteger, _ => false };
+  real = match rt { TyFloat => true, TySingle => true, TyOptional { inner } => inner is TyFloat || inner is TySingle, _ => false };
+  n = el_convert::const_int(e, size);
+  if e.first_pass || written == "" || !(whole || real) || n == null || n! == width {
+    return;
+  }
+  c = n!;
+  name = el_vars::name_of(vars, fv);
+  other = if whole { match c { 1 => "u8", 2 => "u16", 4 => "i32", 8 => "integer", _ => "" } } else { match c { 4 => "single", 8 => "float", _ => "" } };
+  or_text = if other == "" { "" } else { ", or `{name}#read as {other}` for {c} byte{if c == 1 { "" } else { "s" }}" };
+  skip = if c > width { "; `{name}#after += {c - width}` skips bytes" } else { "" };
+  el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
 }
 
 // The read itself, of type `rt` — the cast's, or (`read_target_type`) the type its destination
 // expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
 // (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
 // (loft#708).
-pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0) -> Ex {
+pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0, written: text = "") -> Ex {
   // `f#read(n) as vector<T>` of a plain scalar `T`: `n` bytes into a fresh vector local, by the
   // vector's store type, its definitions already made (`vector_def`).
   match rt {
@@ -865,6 +880,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
+    refuse_read_size(e, vars, fv, at, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
   } else if rt is TyText {
     if !e.first_pass {
       el::refuse(e, "a file read of a text without its size");

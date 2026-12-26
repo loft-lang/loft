@@ -100,7 +100,7 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 
 | Function | Description |
 |----------|-------------|
-| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, a negative `pos`, or a file this process has not read from or written to yet (the OS handle opens on first I/O). Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
+| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, or a negative `pos`. Before the first read or write the position is remembered and applies to it. Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
 | `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#after`. Distinct from `f#offset`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#offset` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it cannot also mean "no position"). |
 
 **Binary attribute operators on `f: File`:**
@@ -110,12 +110,12 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 | `f += value` | Writes `value` at the width of its declared type — `i32`/`u32` → 4B, `u8` → 1B, `u16` → 2B, range-constrained `integer limit(0,255)` → 1B, bare `integer` (i64 storage) → 8B, `single` → 4B, `float` → 8B, `text` → raw UTF-8 bytes, `vector<T>` → each element at its declared width. |
 | `f#read as T` | **Preferred** — reads `T`'s natural byte width and returns a value of type `T`. `as i32` reads 4B, `as u8` reads 1B, `as u16` reads 2B, `as integer` reads 8B. |
 | `s.field = f#read` | **LHS-inferred** — width comes from `s.field`'s declared type; symmetric with `f += s.field`. No `as T` needed. |
-| `f#read(n) as T` | Legacy explicit form — reads exactly `n` bytes and interprets as `T`. **Null** when the file holds fewer than `n` bytes past the position, or when `n` is less than `T`'s storage width; the position does not move then. |
+| `f#read(n) as T` | Explicit form — reads exactly `n` bytes and interprets as `T`. For a number type a constant `n` must be `T`'s own size (`read-size-not-type-size`); skip bytes with `f#after += k`. **Null** when the file holds fewer than `n` bytes past the position, or when a computed `n` is less than `T`'s storage width; the position does not move then. |
 | `f#read(n) as text` | Reads exactly `n` bytes (or fewer at EOF) as a UTF-8 string. The `(n)` is REQUIRED for text — variable-width types have no inferable count. |
 | `f#size` | The file size in bytes as `integer`, as it was when the handle was opened — a handle's own `+=` writes are not counted until the file is reopened (both backends; `tests/reference/skill-files.loft`). |
-| `f#offset` | Returns the byte offset where the last read started (the `current` field). `f#index` is a loop's word, refused on a File that is not one. |
+| `f#offset` | Returns the byte offset where the last read started (the `current` field). It cannot be set: move the position with `f#after = pos`. `f#index` is a loop's word, refused on a File that is not one. |
 | `f#after` | Returns the current byte position (after last read). `f#next` is refused, naming it. |
-| `f#after = pos` | Seeks the file to `pos` (integer). Only works after the file has been opened by a prior read or write. |
+| `f#after = pos` | Seeks the file to `pos` (integer), also before the first read or write. |
 | `f#exists` | Returns `true` if the file or directory exists (format ≠ `Format.NotExists`). |
 | `f#format` | Reads the `Format` enum value of `f`: `TextFile` for any ordinary file until the program sets another, `Directory` for a directory, `NotExists` for a missing path. |
 | `f#format = Format.X` | Sets the format of `f`. |
@@ -124,7 +124,7 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 - `f += "text"` writes raw UTF-8 bytes; supported for TextFile, LittleEndian, and BigEndian modes.
 - A `File` is one handle for reading and writing, whichever came first: a write after a read lands at the read's position (`f#after`), and a read after a write starts after what was written.
 - For new files (format=NotExists), `f += value` defaults to TextFile mode and creates the file.  An EXISTING file is opened without truncation, so `f += value` appends after its last byte; `delete(path)` or `f.set_file_size(0)` first to start over.
-- `f#after = pos` (and the `seek` method above) is a no-op if called before the first read or write — the OS file handle does not exist until first I/O. Always perform a read or write before seeking. `seek` returns `false` in that case; the operator form reports nothing, which is why the method is the better choice when the position matters.
+- `f#after = pos` and `seek` may come before the first read or write, which then starts there.  A negative `pos` changes nothing; `seek` answers `false` for it, the operator form reports nothing.
 
 #### Struct and vector binary round-trip
 

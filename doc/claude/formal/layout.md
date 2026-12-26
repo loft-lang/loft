@@ -280,6 +280,10 @@ binding.md `(B-OutOfLine)`.
               bytes of a FOREIGN store (a producer's buffer), the interpreter's bytecode stream
               and its stack frames (laid out by the frame allocator) are outside the rule: all
               three are read unaligned.  (@C138)
+  (L-ReadSize) `f#read(n) as τ` for a number type τ and a constant n is a program only where n is
+              the size `f#read as τ` reads: fewer bytes hold no τ, and more would be taken from
+              the file and dropped.  An n the program computes is judged when it runs — too few
+              bytes answer null.
   (L-Struct)  a struct record packs its fields by DESCENDING alignment; off(τ, fᵢ) is the packed
               position; size(τ) is the packed total rounded up to align(τ) (L-Align).  A field
               access is H[r ⊕ off(τ, f)].

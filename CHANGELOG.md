@@ -23,6 +23,12 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**The size of a number read from a file is the number's own.**  `f#read(4) as integer` always
+answered null, since an `integer` takes 8 bytes, and `f#read(8) as i32` read 4 bytes and dropped
+4.  A written size that is not the type's is now refused.  Leave it out (`f#read as integer`), name
+the type of that size (`f#read as i32`), and skip bytes with `f#after += 4`.  A size the program
+computes works as before, and so do reads of a text, a struct or a list.
+
 **A closure may not write through a link to a number or a text.**  After `q = &s`, the write in
 `f = fn() { q = 7; }` changed only the closure's own copy: `s` kept its value and nothing said so.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
@@ -240,7 +246,8 @@ text cursor, `c#next` is now `c#after` — the byte offset past the character la
 (`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
 is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
 Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
-loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+loop walks is the loop's position, as on every other loop variable.  `f#offset` answers and cannot
+be set: `f#offset = 6` is refused, and `f#after = 6` moves the position.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
 **The standard library's private names are yours.**  A name the standard library keeps
@@ -583,6 +590,12 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
+boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
+and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm
+such as `2 => made(2)!`: the record the arm answered was already released when the caller read it.
+Each is now kept until its last reader is done.
 
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk

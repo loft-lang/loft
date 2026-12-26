@@ -120,6 +120,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `empty-braces-not-collection` | warning | An empty `{}` where a collection literal was meant. | Write `[]`. | M · `@F6` |
 | `divide-by-constant-zero` | warning | Division or modulo by a constant zero — the result is always null. | Divide by a value that can be non-zero. | C · `@F38` |
 | `unary-minus-binds-tighter` | warning | `-x ** y` parses as `(-x) ** y` — the sign binds tighter than `**`. | Parenthesise as `-(x ** y)`. | C · `@F37` |
+| `read-size-not-type-size` | error | `f#read(n) as T` of a number type, `n` a constant that is not `T`'s size (`@FR-L-ReadSize`): too small always answers null, too large drops bytes. A computed `n` is not judged. | Leave the size out (`f#read as T`), or name the type of that size; skip bytes with `f#after += k`. | C · `@F40` |
 | `read-size-not-element-multiple` | warning | `f#read(n) as vector<T>` counts bytes, and `n` is not a multiple of the element width, so the tail is dropped. | Pass `element_count * <width>`. | M · `@F40` |
 | `file-write-width` | warning | `f += <integer>` with no width cast writes 8 bytes; a binary file usually wants an exact width. | Cast to the width you mean (`as i32`, `as u8`, …). | M · `@F40` |
 | `persist-through-field` | advice | `store_persist_copy` on a collection reached through a field writes the whole container's store, which will not load back into a bare collection. | Copy a local of the collection's own type. | C · `@F40` |

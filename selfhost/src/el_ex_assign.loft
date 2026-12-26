@@ -2697,11 +2697,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     },
     _ => {}
   }
-  // `f#format = F`, `f#after = n`, `f#offset = n`, `f#size = n` (`call_to_set_op`'s file arms).
+  // `f#format = F`, `f#after = n`, `f#size = n` (`call_to_set_op`'s file arms); `f#offset` is no
+  // place, by any operator (`el_diag::emit_file_offset_err`).
   match e.p.nodes[target] {
     SVarAttr { var, attr, arg, tp } => {
       fv = el_vars::var(vars, var);
-      if op == "=" && (attr == "format" || attr == "after" || attr == "offset" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+      if attr == "offset" && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      if op == "=" && (attr == "format" || attr == "after" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
         return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!);
       }
     },

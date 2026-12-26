@@ -478,6 +478,10 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { x = 2; print(\"{-x ** 2}\"); }",
     ),
     (
+        "read-size-not-type-size",
+        "fn main() { f = file(\"loft_trig.bin\"); f#format = LittleEndian; v = f#read(4) as integer; print(\"{v}\"); }",
+    ),
+    (
         "read-size-not-element-multiple",
         "fn main() { f = file(\"loft_trig.bin\"); f#format = LittleEndian; v = f#read(6) as vector<i32>; print(\"{len(v)}\"); }",
     ),
