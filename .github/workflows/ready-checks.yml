@@ -16,18 +16,13 @@ name: Checks on integration-ready (can a pull request be cut from it)
 
 on:
   workflow_dispatch:
-  # GitHub starts a workflow by name only once it has run: a push that changes this file runs the
-  # job `known`, which does nothing else.
-  push:
-    branches: [integration]
-    paths: ['.github/workflows/ready-checks.yml']
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ready-checks-${{ github.event_name }}
+  group: ready-checks
   cancel-in-progress: false
 
 env:
@@ -36,18 +31,9 @@ env:
   PYTHONUTF8: '1'
 
 jobs:
-  known:
-    # @windows-exempt: nothing is built
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: echo "this workflow can be started now"
-
   clippy:
     # @windows-exempt: lints the Windows target from Linux, as the PR gate's clippy job does
     name: clippy
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -74,7 +60,6 @@ jobs:
   quick:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: quick checks of every push
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -91,7 +76,6 @@ jobs:
   what-to-test:
     # @windows-exempt: reads the change, the same on every platform
     name: which Rust tests this commit needs
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -163,6 +147,39 @@ jobs:
           path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  oracle:
+    # @windows-exempt: the backends are compared with each other, on any one platform
+    name: the backends agree (differential oracle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '10'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # clang and a WASI libc among them: with wasmtime the oracle runs its WebAssembly leg too.
+      - uses: ./.github/actions/test-packages
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasmtime
+      # Read-only, from the PR gate's `test` job: the path list must stay that job's.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build
+        run: cargo test --release --no-run --test differential_oracle
+      - name: Every program of tests/oracle answers alike on the interpreter, compiled and as WebAssembly
+        run: cargo test --release --test differential_oracle -- --ignored --nocapture
+
   pins:
     # @windows-exempt: the pins are of the Linux build
     name: front-end allocation pins
@@ -198,7 +215,6 @@ jobs:
   registers:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: rules, decisions, suite pin
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -223,7 +239,6 @@ jobs:
   documents:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: documents and catalogues
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -286,7 +301,6 @@ jobs:
   census:
     # @windows-exempt: counts over the compiler's sources and its output, the same on every platform
     name: census (${{ matrix.part }})
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -323,7 +337,6 @@ jobs:
   hygiene:
     # @windows-exempt: reads the tree's text and the builtins per target, the same on every platform
     name: hygiene (${{ matrix.part }})
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -363,7 +376,6 @@ jobs:
   drawing:
     # @windows-exempt: an X server is Linux's; the libraries' own checks draw on a Mac
     name: programs that draw
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -403,7 +415,6 @@ jobs:
   emitted-c:
     # @windows-exempt: the loft-written toolchain's own figures; the tools offered are Linux builds
     name: C from Rust and from loft in loft (${{ matrix.part }}/4)
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
@@ -458,7 +469,7 @@ jobs:
     # @windows-exempt: joins the tables of the Linux job above
     name: C from Rust and from loft in loft, the report
     needs: [emitted-c]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -484,10 +495,10 @@ jobs:
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above
     name: keep what these checks cost
-    needs: [clippy, quick, what-to-test, tests, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
+    needs: [clippy, quick, what-to-test, tests, oracle, pins, registers, documents, census, hygiene, drawing, emitted-c, emitted-c-report]
     # Red checks are measured too.  This job reports: nothing depends on it, and it makes nothing red.
     # Stopped checks are not kept: their figures would read as those of a whole run.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10

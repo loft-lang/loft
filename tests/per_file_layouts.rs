@@ -231,6 +231,9 @@ fn a_finished_program_is_not_served_to_another_loft_or_kind_of_build() {
         std::env::consts::EXE_SUFFIX
     ));
     fa::copy(loft, &other).expect("another loft");
+    // A loft is told from another by its file's time, which a copy keeps on macOS.
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fa::set_modified(&other, old).expect("a time of its own");
     let served = |loft: &Path, env: &[(&str, &str)]| {
         let mut env = env.to_vec();
         env.push(("LOFT_TIMING", "1"));
