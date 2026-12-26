@@ -4814,6 +4814,12 @@ impl Attribute {
     }
 }
 
+/// The prefix of a fn field's UNION closure record, before the name of the first record it
+/// unites.  A lambda's own record is `__closure_<function>_<n>`, so what follows `__closure_`
+/// here starts with a digit and then a letter: no function name does, and `__closure_u_` was
+/// also the start of every closure record of a function called `u`.
+pub const UNION_RECORD: &str = "__closure_0u_";
+
 impl Debug for Attribute {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(&format!("{}:{}", self.name, self.typedef))
@@ -5351,6 +5357,13 @@ impl Definition {
     #[must_use]
     pub fn label(&self) -> &str {
         if self.made { &self.name } else { "" }
+    }
+
+    /// Is this the UNION closure record of a fn field (`@FR-L-CapOwn`): the one record that
+    /// every lambda written into that field shares ([`UNION_RECORD`])?
+    #[must_use]
+    pub fn is_union_record(&self) -> bool {
+        self.label().starts_with(UNION_RECORD)
     }
 
     /// `#native "symbol"` extern symbol, or empty.
