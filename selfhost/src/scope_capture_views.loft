@@ -1,0 +1,153 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn`, `@FR-B-Copy`: a captured vector copied out of its container has a backing local,
+// as a captured literal has.
+//
+// `vars = o.f.items; g = fn(n) { vars[n] }; o.f.items += [x]` copies the elements where the bind
+// stands.  The record of `g` takes over the store its capture names, and every release the frame
+// places around it (a build only some paths reach, one in a loop, an exit ahead of it) is decided
+// by the backing the local borrows.  A copy made in a buffer the local does not name was released
+// by the frame and again by the record.  So the copy is written here as the literal is, ahead of
+// every analysis that reads backings:
+//
+// `OpDatabase(__vdb_N); vars = __vdb_N.0; vars += o.f.items`.
+//
+// Part of the scope and lifetime tracker (`@I60`).
+
+use binds;
+use ir;
+use ir_fill_loop;
+use ir_pass_tree;
+use opt_vr_leaves;
+use scope_args;
+use scope_arm_binds;
+use scope_capture_binds;
+use scope_fn;
+use scope_move_elide;
+use scope_scan;
+use scope_view_walk;
+use vp_census;
+
+struct Copies {
+  // Per variable the container of a view to copy, -1 for none.
+  views: vector<integer>,
+  // The locals a copy was written for, in the order of the text.
+  told: vector<integer>,
+  // The backings made, declared at the body's head.
+  minted: vector<integer>
+}
+
+// Write the copy of each captured vector view the body disturbs in a backing of its own.
+pub fn own_backing_per_copy(b: ir::Bundle, vw: scope_view_walk::VWCache, d_nr: integer, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+  if env_variable("LOFT_NO_CAPTURED_COPY_BACKING") != null {
+    return code;
+  }
+  asked = [for x in f.variables if is_asked(b, f, x#index) { x#index }];
+  if len(asked) == 0 {
+    return code;
+  }
+  found = scope_view_walk::collect_views_on(vw, b, d_nr, code, f);
+  views = [for c in found { if scope_fn::has(asked, c#index) { c } else { -1 } }];
+  if len([for c in views if c >= 0 { 1 }]) == 0 {
+    return code;
+  }
+  c = Copies { views: views, told: [], minted: [] };
+  out = scope_arm_binds::declared(walk(b, code, f, c), c.minted);
+  if len(c.told) > 0 {
+    rows = scope_view_walk::vp_census_table(b, code, f, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position, cw_done: ops.cw_done, cw_mask: ops.cw_mask);
+    for v in c.told {
+      scope_scan::vp_census_row(rows[v] ?? "", f, v);
+      if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
+        eprintln("[materialise] {b.data.definitions[d_nr]!.name[2..]} `{scope_fn::name(f, v)}` out of `{scope_fn::name(f, views[v]!)}`");
+      }
+    }
+  }
+  out
+}
+
+// A droppable vector is not asked: its elements stay their container's, whose hook runs for them.
+fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+}
+
+fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, c: Copies) -> ir::Node {
+  match n {
+    NdSet { var: v, inner } => {
+      if (c.views[v] ?? -1) >= 0 {
+        made = copied(b, v, inner, f, c);
+        if made != null {
+          if !scope_fn::has(c.told, v) {
+            c.told += [v];
+          }
+          return made!;
+        }
+      }
+      return ir::NdSet { var: v, inner: walk(b, inner, f, c) };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for k in kids { walk(b, k, f, c) }])
+}
+
+// The statement that builds `v` a store and copies the elements of the place `rhs` into it; null
+// for a value that is no place in a local container.
+//
+// A bind that reads `v` itself (`vars = vars[0]!.kids`) copies twice: its source may lie in the
+// very store the bind builds anew, in a loop, so it is read out first.
+fn copied(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function, c: Copies) -> ir::Node? {
+  container = binds::projection_container_var(b, rhs);
+  if container == null || scope_fn::unspan(rhs) is NdVar {
+    return null;
+  }
+  t = scope_fn::tp(f, v);
+  elem = match scope_fn::base(t) { TyVector { inner } => inner, _ => return null };
+  wv = scope_args::wrapper_of(b, elem);
+  if wv == null {
+    return null;
+  }
+  row = ir_fill_loop::vector_element_type(b, elem);
+  if row < 0 || row == 65535 {
+    return null;
+  }
+  w = scope_capture_binds::backing(f, wv!.wrapper);
+  c.minted += [w];
+  // What the bind viewed it no longer does; another bind's backing stays.
+  deps = [for d in scope_fn::deps(f, v) if d != container! && scope_fn::fn_label(f, d).starts_with("__vdb_") { d }];
+  deps += [w];
+  f.variables[v].type_def = [scope_move_elide::with_deps(t, deps)];
+  // A nullable vector's null is carried along.
+  fill = if t is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+  items: vector<ir::Node> = [];
+  source = rhs;
+  if scope_fn::reads_var(rhs, v) {
+    ahead = scope_capture_binds::backing(f, wv!.wrapper);
+    c.minted += [ahead];
+    items += [built(b, ahead, wv!), empty(b, ahead), scope_fn::op(b, fill, [elements(b, ahead, wv!), source, ir::NdInt { n: row }])];
+    source = elements(b, ahead, wv!);
+  }
+  items += [
+    built(b, w, wv!),
+    ir::NdSet { var: v, inner: elements(b, w, wv!) },
+    empty(b, w),
+    scope_fn::op(b, fill, [ir::NdVar { n: v }, source, ir::NdInt { n: row }])
+  ];
+  ir::NdInsert { items: items }
+}
+
+fn built(b: ir::Bundle, w: integer, wv: scope_args::Wrapper) -> ir::Node {
+  scope_fn::op(b, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: wv.row }])
+}
+
+fn elements(b: ir::Bundle, w: integer, wv: scope_args::Wrapper) -> ir::Node {
+  scope_fn::op(b, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, ir::NdInt { n: wv.vec_row }])
+}
+
+fn empty(b: ir::Bundle, w: integer) -> ir::Node {
+  scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+}

@@ -92,6 +92,7 @@ mod capture_adoption;
 mod capture_binds;
 mod capture_copy;
 mod capture_home;
+mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod closure_keep;
@@ -1047,6 +1048,14 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         loop_captures::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
+        capture_views::own_backing_per_copy(
+            d_nr,
+            &mut orig_code,
+            &mut orig_vars,
+            data,
+            database,
+            disturbed,
+        );
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
