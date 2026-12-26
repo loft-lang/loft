@@ -244,9 +244,28 @@ impl Parser {
             Value::Call(d, _) if self.data.def(*d).name() == "OpGetField" => tail,
             _ => return None,
         };
+        if let Some(held) = self.held_record_root(v) {
+            return Some(held);
+        }
         let roots = crate::use_analysis::view_root_slots(&self.data, v)?;
         match roots.as_slice() {
             [r] if *r < self.vars.count() => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// The work-ref that holds the record a member is read out of, for a member of a record no
+    /// variable names (`boxed(i)!.w`, `boxed(i)!.s.v`: `Parser::hold_member_of_temp`).
+    pub(super) fn held_record_root(&self, read: &Value) -> Option<u16> {
+        match read.unspan() {
+            Value::Return(inner) => self.held_record_root(inner),
+            Value::Call(d, args) if self.data.def(*d).name() == "OpGetField" => {
+                self.held_record_root(args.first()?)
+            }
+            Value::Block(bl) if bl.name == "inline ref" => match bl.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            },
             _ => None,
         }
     }
