@@ -2257,7 +2257,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   }
   shape = binds::first_bind_shape(tp);
   callee = binds::callee_of(g.b, g.defs, value);
-  if record_like(shape) && callee != null && binds::is_loft_defined(def_of(g, callee!)) {
+  if record_like(shape) && callee != null && binds::loft_defined(g.b, callee!) {
     jb = own::named_join_base(own::ownership_of(g.b, g.ops, g.d, value));
     if binds::join_record(shape) != null && !var.view_elided && jb != null {
       reserve_ref_slot(g, v);

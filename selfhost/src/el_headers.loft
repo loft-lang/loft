@@ -8,6 +8,7 @@ use ir;
 use load;
 use lib_ids;
 use per_file;
+use own;
 use el;
 use el_types;
 use el_schema;
@@ -43,6 +44,13 @@ pub struct WritesLine {
   pub params: vector<integer>,
 }
 
+// What a function answers (`@returns <i> <kind> <base> <delivery>`, and the lines after it for the
+// same function: `@never_mints <i>` and `@buffer <i> <bits>`).
+pub struct ReturnsLine {
+  pub idx: integer,
+  pub answer: own::Answer,
+}
+
 pub struct CallsLine {
   pub idx: integer,
   pub own_key: text,
@@ -72,6 +80,7 @@ pub struct LoadedHeader {
   pub api: text,
   pub bodied: vector<integer>,
   pub writes: vector<WritesLine>,
+  pub returns: vector<ReturnsLine>,
   pub calls: vector<CallsLine>,
   pub facts: vector<FactLine>,
   pub guard_free: vector<integer>,
@@ -138,6 +147,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     api: "",
     bodied: [],
     writes: [],
+    returns: [],
     calls: [],
     facts: [],
     guard_free: [],
@@ -193,6 +203,27 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       if len(ns) >= 2 {
         h.writes += [WritesLine { idx: ns[0]!, params: [for k in 1..len(ns) { ns[k]! }] }];
       }
+    } else if line.starts_with("@returns ") {
+      ns = parse_space_ints(line[9..line.size()]);
+      if len(ns) == 4 {
+        h.returns += [ReturnsLine { idx: ns[0]!, answer: own::Answer { kind: ns[1]!, base: ns[2]!, delivery: ns[3]!, never_mints: false, buffers: 0 } }];
+      }
+    } else if line.starts_with("@never_mints ") {
+      minted_nowhere = parse_space_ints(line[13..line.size()]);
+      for rl in h.returns {
+        if minted_nowhere.contains(rl.idx) {
+          h.returns[rl#index].answer.never_mints = true;
+        }
+      }
+    } else if line.starts_with("@buffer ") {
+      ns = parse_space_ints(line[8..line.size()]);
+      if len(ns) == 2 {
+        for rl in h.returns {
+          if rl.idx == ns[0]! {
+            h.returns[rl#index].answer.buffers = ns[1]!;
+          }
+        }
+      }
     } else if line.starts_with("@calls ") {
       words = [for w in line[7..line.size()].split(' ') if w != "" { w }];
       if len(words) >= 2 {
@@ -221,7 +252,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     } else if line.starts_with("@guard_free ") {
       h.guard_free = parse_space_ints(line[12..line.size()]);
     } else if line.starts_with("@") {
-      // Other optional `@` directives (`@value`, `@holders`, `@returns`, `@params`, `@buffer`, `@shared`, `@vector`, `@keyed`).
+      // Other optional `@` directives (`@value`, `@holders`, `@params`, `@shared`, `@vector`, `@keyed`).
     } else {
       h.type_keys += [line];
     }
@@ -717,7 +748,7 @@ pub fn try_place_library(
     }];
   }
 
-  // Record `@bodied`, `@writes`, `@calls`, `@fact`.
+  // Record `@bodied`, `@writes`, `@returns`, `@calls`, `@fact`.
   for bi in hdr.bodied {
     if bi >= 0 && bi < len(placed_own) {
       pd = placed_own[bi]!;
@@ -732,6 +763,15 @@ pub fn try_place_library(
       for p in wl.params {
         per_file::note_written_elsewhere(e.placed, pd, p);
       }
+    }
+  }
+  for rl in hdr.returns {
+    if rl.idx >= 0 && rl.idx < len(placed_own) {
+      pd = placed_own[rl.idx]!;
+      while len(e.b.data.answers_elsewhere) <= pd {
+        e.b.data.answers_elsewhere += [0];
+      }
+      e.b.data.answers_elsewhere[pd] = own::pack_answer(rl.answer);
     }
   }
 

@@ -621,7 +621,7 @@ fn ncc_join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) ->
     return false;
   }
   subject_is_user_call = match scope_fn::unspan(rhs) {
-    NdCall { def_nr } => binds::is_loft_defined(b.data.definitions[def_nr]!),
+    NdCall { def_nr } => binds::loft_defined(b, def_nr),
     NdCallRef => true,
     _ => false
   };
@@ -970,7 +970,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       NdSet { inner } => match scope_fn::unspan(inner) {
         NdCall { def_nr } => {
           cd = b.data.definitions[def_nr]!;
-          !cd.name.starts_with("Op") && binds::is_loft_defined(cd) && own::returns_borrowed_view(cd)
+          !cd.name.starts_with("Op") && binds::loft_defined(b, def_nr) && own::returns_borrowed_view(cd)
         },
         _ => false
       },
@@ -1018,7 +1018,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   // (@PLN162); a delegating tail (loft#1273) and a one-path borrow, the oracle's `Join`
   // (loft#1881).  Past the deps proxy (`@FR-O-Proxy`), the oracle decides, and lifting names an
   // unbound result so the sweep can free it (@PLN155 phase 2; loft#1202).
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(b, fn_nr) {
     guard_body(s, fn_nr);
   }
   monomorph_returns_a_borrow = (def.name.starts_with("t_") || is_inst) && own::returns_borrowed_view(def);
@@ -1075,7 +1075,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     }
   }
   // An owned vector or keyed collection returned by value.
-  if binds::is_loft_defined(def) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
+  if binds::loft_defined(b, fn_nr) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
     return reopt(opt, with_deps(returned, []));
   }
   // loft#490 — a native constructor: a struct-enum or a vector minted fresh.

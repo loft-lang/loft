@@ -541,7 +541,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       match c {
         NdCall { def_nr: fn_nr, args } => {
           d = b.data.definitions[fn_nr];
-          if d == null || !binds::is_loft_defined(d!) {
+          if d == null || !binds::loft_defined(b, fn_nr) {
             continue;
           }
           for arg in args {
@@ -577,7 +577,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     // A loft-defined callee, a `t_` method or generic monomorph among them (@PLN85
     // generic-tuple-return-fix.md); the predicate lives in one place, so this decision and
     // codegen's copy-or-adopt name the same callees (loft#810).
-    if fn_nr != null && binds::is_loft_defined(b.data.definitions[fn_nr!]!) {
+    if fn_nr != null && binds::loft_defined(b, fn_nr!) {
       callee = b.data.definitions[fn_nr!]!;
       adopts_fresh_store = binds::return_adopts_fresh_store(callee);
       scope_scan::oracle_guard(s, unspanned);
@@ -1633,7 +1633,7 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   match value {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
-      if d == null || !binds::is_loft_defined(d!) {
+      if d == null || !binds::loft_defined(b, def_nr) {
         return -1;
       }
       if len(d!.returned) > 0 {
@@ -1922,7 +1922,7 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
   }
   if unspanned is NdCall || unspanned is NdCallRef {
     fn_nr = binds::callee_of(b, scope_scan::defs(s, b), unspanned);
-    if fn_nr != null && binds::is_loft_defined(b.data.definitions[fn_nr!]!) {
+    if fn_nr != null && binds::loft_defined(b, fn_nr!) {
       if scope_fn::has(s.displaced_owned, ov) || (!binds::return_adopts_fresh_store(b.data.definitions[fn_nr!]!) && view_elision_bind(s, b, f, v, unspanned) < 0) {
         return true;
       }
@@ -2197,7 +2197,7 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
+      if (binds::loft_defined(b, def_nr) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
       rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);

@@ -834,6 +834,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t84, "source_labels", vec_source_labels);
     let vec_walk_replaced = db.vector(t0);
     db.field(t84, "walk_replaced", vec_walk_replaced);
+    let vec_answers_elsewhere = db.vector(t0);
+    db.field(t84, "answers_elsewhere", vec_answers_elsewhere);
     let t136 = db.vector(t80);
     let _ = t136; // may be unused
     let t137 = db.vector(t81);

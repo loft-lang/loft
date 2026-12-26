@@ -1312,7 +1312,7 @@ fn branch_arm_borrows_a_frame_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
     },
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr]!;
-      if !binds::is_loft_defined(d) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
+      if !binds::loft_defined(b, def_nr) || !scope_fn::is_record(d.returned[0] ?? ir::TyVoid) {
         return false;
       }
       base = match scope_scan::ownership(s, b, u) {

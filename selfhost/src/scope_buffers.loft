@@ -391,7 +391,7 @@ fn feeds_optional_in(b: ir::Bundle, n: ir::Node, av: integer) -> boolean {
   match n {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
-      if d != null && binds::is_loft_defined(d!) && ((d!.returned[0] ?? ir::TyVoid) is TyOptional) {
+      if d != null && binds::loft_defined(b, def_nr) && ((d!.returned[0] ?? ir::TyVoid) is TyOptional) {
         for a in args {
           if is_var(a, av) {
             return true;
@@ -423,7 +423,7 @@ fn call_uses(b: ir::Bundle, n: ir::Node, av: integer) -> integer {
   match n {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
-      if d != null && binds::is_loft_defined(d!) {
+      if d != null && binds::loft_defined(b, def_nr) {
         for a in args {
           if match scope_fn::unspan(a) { NdVar { n: x } => x == av, _ => false } {
             k += 1;
@@ -460,7 +460,7 @@ fn call_result_walk(b: ir::Bundle, n: ir::Node, av: integer, out: vector<integer
     NdSet { var: x, inner } => match scope_fn::unspan(inner) {
       NdCall { def_nr: d, args } => {
         dd = b.data.definitions[d];
-        if dd != null && binds::is_loft_defined(dd!) && !scope_fn::has(out, x) {
+        if dd != null && binds::loft_defined(b, d) && !scope_fn::has(out, x) {
           for a in args {
             y = ir_pass_tree::var_of(a);
             if y != null && y! == av && !scope_fn::has(out, x) {

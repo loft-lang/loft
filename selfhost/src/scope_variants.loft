@@ -2156,7 +2156,7 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
     return whole;
   }
   match u {
-    NdCall { def_nr: c, args } => if !is_projection(b, c) && c >= 0 && c < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[c]!) {
+    NdCall { def_nr: c, args } => if !is_projection(b, c) && c >= 0 && c < len(b.data.definitions) && binds::loft_defined(b, c) {
       return (c != g && !binds::may_return_a_borrow(b, ops, c)) || (whole && copies_call_leaf(b, g, c, args));
     },
     // A call through a function value answers a store this body owns (S7's premise).
@@ -2233,7 +2233,7 @@ fn borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer) -> vector<integer> 
 fn collect_borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer, n: ir::Node, out: &vector<integer>) {
   match n {
     NdCall { def_nr: c } => if !contains(out, c) && !is_projection(b, c) && c >= 0 && c < len(b.data.definitions)
-      && binds::is_loft_defined(b.data.definitions[c]!) && (c == f || binds::may_return_a_borrow(b, ops, c)) {
+      && binds::loft_defined(b, c) && (c == f || binds::may_return_a_borrow(b, ops, c)) {
       out += [c];
     },
     _ => {}

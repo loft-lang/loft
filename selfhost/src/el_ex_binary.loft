@@ -576,7 +576,7 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     // loft#2738: an `OpCoroutineNext` subject is held as owned, so no inline lift releases its default.
     // loft#2739: the advance's `__ncc` holder owns its result, so the frame frees no default it never owned.
-    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::is_loft_defined(el::def(e, def_nr)) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
+    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::loft_defined(e.b, def_nr) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),
     NdBlock { block } => len(block[0].operators) > 0 && every_tail_is_an_owned_call(e, block[0].operators[-1]!),

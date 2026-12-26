@@ -347,7 +347,7 @@ fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) ->
     return false;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) {
+  if !binds::loft_defined(b, fn_nr) {
     return false;
   }
   rt = returned_of(def);
@@ -564,7 +564,7 @@ fn mints_behind_offer(b: ir::Bundle, node: ir::Node, buf: integer, under_offer: 
       if def_nr == database && on_buf(args, buf) {
         return under_offer;
       }
-      if def_nr >= 0 && def_nr < defs_len(b) && binds::is_loft_defined(b.data.definitions[def_nr]!) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
+      if def_nr >= 0 && def_nr < defs_len(b) && binds::loft_defined(b, def_nr) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
         return false;
       }
     },
@@ -759,7 +759,7 @@ fn chain_block(b: ir::Bundle, op: ir::Node, buf_var: integer) -> Target? {
           },
           _ => return null
         }
-        if g < 0 || g >= defs_len(b) || !binds::is_loft_defined(b.data.definitions[g]!) {
+        if g < 0 || g >= defs_len(b) || !binds::loft_defined(b, g) {
           return null;
         }
         g_buf = binds::hidden_return_buffer_attr(b.data.definitions[g]!);
@@ -1070,7 +1070,7 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
     return st0;
   }
   def = cx.b.data.definitions[d]!;
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(cx.b, d) {
     return fail(cx, "the local or the buffer is handed to a loft-defined call");
   }
   if def.name.starts_with("OpFreeRef") {
@@ -1827,7 +1827,7 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   if def.name.starts_with("OpFreeRef") {
     return lfail(cx, "a free names the local or the buffer outside the turn's end");
   }
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(cx.b, d) {
     // A scalar read of the local may be an argument; the local itself may not.
     for a in args {
       if !lchild(cx, a#index, a) {

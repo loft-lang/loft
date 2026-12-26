@@ -510,7 +510,7 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
     cx.after_move = true;
     return true;
   }
-  loft_defined = d >= 0 && d < len(cx.b.data.definitions) && binds::is_loft_defined(cx.b.data.definitions[d]!);
+  loft_defined = d >= 0 && d < len(cx.b.data.definitions) && binds::loft_defined(cx.b, d);
   for a in args {
     i = a#index;
     if is_var(a, cx.vdb) {
