@@ -306,6 +306,38 @@ pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   }
 }
 
+// The vector return buffer behind the value `rhs` DELIVERS: `call_buffer_of` read through the value
+// block that answers it — `{#ncr _ncr_N = f(…, __ref_M); <check>; _ncr_N }`, what `f(…) ?? return`
+// and `f(…)!` bind — from its last operator, or from the bind of the local that operator names.
+// -1 for a join, whose arms deliver a buffer each.
+pub fn delivered_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => delivered_by_last(block[0].operators, f),
+    NdInsert { items } => delivered_by_last(items, f),
+    _ => call_buffer_of(rhs, f)
+  }
+}
+
+fn delivered_by_last(ops: vector<ir::Node>, f: ir::Function) -> integer {
+  if len(ops) == 0 {
+    return -1;
+  }
+  last = len(ops) - 1;
+  t = match scope_fn::unspan(ops[last]!) { NdVar { n: x } => x, _ => -1 };
+  if t < 0 {
+    return delivered_buffer_of(ops[last]!, f);
+  }
+  for i in 0..last {
+    match scope_fn::unspan(ops[last - 1 - i]!) {
+      NdSet { var, inner } => if var == t {
+        return delivered_buffer_of(inner, f);
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
 // The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub fn materialised_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(rhs) {

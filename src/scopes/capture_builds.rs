@@ -492,12 +492,13 @@ pub(crate) fn capture_build_backings(
                     );
                 }
                 // A call that delivers into a hidden return buffer (`c = mk(5)` lowers to
-                // `c = n_mk(5, __ref_1)`) is backed by that buffer: it is the store a build
+                // `c = n_mk(5, __ref_1)`, and `c = mk(5) ?? return` to a block around that call)
+                // is backed by that buffer: it is the store a build
                 // over `c` holds.  Left unrecorded, the type dep answered instead — the buffer
                 // of the LAST such call — so a rebind after the build had the frame keep the
                 // build-time buffer's free and give up the new one's, which nobody adopted
                 // (loft#1862, one vector store per rebind).
-                _ if let Some(b) = super::backings::call_buffer_of(rhs, function)
+                _ if let Some(b) = super::backings::delivered_buffer_of(rhs, function)
                     .or_else(|| super::backings::materialised_buffer_of(rhs, function)) =>
                 {
                     latest.insert(*v, b);
@@ -2370,7 +2371,7 @@ fn arm_written_joins(
             if let Value::Set(x, rhs) = n.unspan()
                 && *x == v
             {
-                let owner = super::backings::call_buffer_of(rhs, function)
+                let owner = super::backings::delivered_buffer_of(rhs, function)
                     .or_else(|| super::backings::materialised_buffer_of(rhs, function))
                     .or_else(|| super::backings::literal_backing_of(rhs, function, data));
                 last = Some((std::ptr::from_ref(n), owner));

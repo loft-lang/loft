@@ -1456,7 +1456,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   held_before = scope_scan::get(w.latest, v);
   roots: vector<integer> = [];
   viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!, w.materialised);
-  cb = scope_backings::call_buffer_of(rhs, f);
+  cb = scope_backings::delivered_buffer_of(rhs, f);
   if cb < 0 {
     cb = scope_backings::materialised_buffer_of(rhs, f);
   }
@@ -1868,7 +1868,7 @@ fn last_set_walk(n: ir::Node, v: integer, f: ir::Function, get_field: integer, l
   match n {
     NdSet { var: x, inner: rhs } => if x == v {
       ls.node = idx;
-      ls.owner = scope_backings::call_buffer_of(rhs, f);
+      ls.owner = scope_backings::delivered_buffer_of(rhs, f);
       if ls.owner < 0 {
         ls.owner = scope_backings::materialised_buffer_of(rhs, f);
       }
