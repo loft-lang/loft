@@ -6,6 +6,7 @@
 // this module, since `ir::Bundle`'s parts are not public outside the package.
 
 use ir;
+use lazy_drivers;
 
 // Return `elaborated` carrying `image`'s non-IR metadata (constants, sidecars, host facts), leaving
 // `image` untouched so a shared `std` bundle can be reused across any number of files in a batch.
@@ -21,8 +22,9 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.reflect = image.reflect;
   elaborated.tls_lines = image.tls_lines;
   elaborated.sql_plans = image.sql_plans;
-  elaborated.lazy_drivers = image.lazy_drivers;
-  elaborated.lazy_refusal = image.lazy_refusal;
+  lazy = lazy_drivers::drivers(elaborated);
+  elaborated.lazy_drivers = lazy.list;
+  elaborated.lazy_refusal = lazy.refusal;
   elaborated.open_world = image.open_world;
   elaborated.consts = image.consts;
   // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.

@@ -3,6 +3,7 @@
 lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
 lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
 lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
+lib/loft_ir/src/lazy_drivers.loft	`Data::lazy_fetch_drivers` alone; the rest of `src/data.rs` is ported in other files
 lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
 lib/loft_ir/src/loft_ir.loft	port only: the package entry
 lib/loft_ir/src/type_json.loft	a type as the JSON line a header holds; the rest of `src/ir_schema.rs`, whose text it writes, is not ported

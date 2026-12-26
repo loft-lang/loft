@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! A program's lazy drivers (`Data::lazy_fetch_drivers`): the loft functions that fetch a missing
+//! key of a collection bound to a scheme the runtime has no driver for, each by the element type it
+//! serves.  Both backends ask here which driver a miss reaches and whether its shape is usable.
+
+use ir;
+use binds;
+
+const WANTED = "fn lazy_fetch…(coll: <a keyed collection>, source: text, key_int: integer, key_text: text) -> integer";
+
+pub struct Drivers {
+  pub list: vector<ir::ImageLazyDriver>,
+  // Why the program's drivers are refused, "" where they are not.
+  pub refusal: text
+}
+
+// The element a keyed collection holds, -1 for any other type.
+fn keyed_element(t: ir::TypeT) -> integer {
+  match binds::base(t) {
+    TyHash { n, names: _, dep: _ } => n,
+    TyIndex { n, keys: _, dep: _ } => n,
+    TySorted { n, keys: _, dep: _ } => n,
+    TyRadix { n, names: _, dep: _ } => n,
+    TyTrie { n, key: _, dep: _ } => n,
+    _ => -1
+  }
+}
+
+fn typed(a: ir::Attribute) -> ir::TypeT {
+  a.typedef[0] ?? ir::TyVoid
+}
+
+// `Data::is_lazy_driver_candidate`: `lazy_fetch`, or a `lazy_fetch_…` whose first written parameter
+// is a keyed collection.
+fn is_candidate(def: ir::Definition) -> boolean {
+  if def.def_type != 1 {
+    return false;
+  }
+  if def.name == "n_lazy_fetch" {
+    return true;
+  }
+  if !def.name.starts_with("n_lazy_fetch_") {
+    return false;
+  }
+  for a in def.attributes {
+    if !a.hidden {
+      return keyed_element(typed(a)) >= 0;
+    }
+  }
+  false
+}
+
+pub fn drivers(b: ir::Bundle) -> Drivers {
+  out = Drivers { list: [], refusal: "" };
+  for def in b.data.definitions {
+    if !is_candidate(def) {
+      continue;
+    }
+    nm = binds::original_name(def);
+    shown: vector<ir::TypeT> = [for a in def.attributes if !a.hidden { typed(a) }];
+    if len(shown) != 4 {
+      return Drivers { list: [], refusal: "`{nm}` takes {len(shown)} parameter(s); a lazy driver is `{WANTED}`" };
+    }
+    d = keyed_element(shown[0]!);
+    if d < 0 {
+      return Drivers { list: [], refusal: "`{nm}`'s first parameter must be the keyed COLLECTION it fills; a lazy driver is `{WANTED}`" };
+    }
+    if !(binds::base(shown[1]!) is TyText) || !(binds::base(shown[2]!) is TyInteger) || !(binds::base(shown[3]!) is TyText) {
+      return Drivers { list: [], refusal: "`{nm}`'s parameters after the collection must be `source: text, key_int: integer, key_text: text`; a lazy driver is `{WANTED}`" };
+    }
+    if !(binds::base(def.returned[0] ?? ir::TyVoid) is TyInteger) {
+      return Drivers { list: [], refusal: "`{nm}` must answer an integer — 1 inserted, 0 absent; a lazy driver is `{WANTED}`" };
+    }
+    element = b.data.definitions[d]!.name;
+    for o in out.list {
+      if o.element == element {
+        other = binds::original_name(b.data.definitions[o.d]!);
+        return Drivers { list: [], refusal: "`{other}` and `{nm}` are both lazy drivers for {element}; one collection type has one driver" };
+      }
+    }
+    out.list += [ir::ImageLazyDriver { element: element, d: def#index }];
+  }
+  out
+}
