@@ -14498,6 +14498,14 @@ impl Data {
             })
     }
 
+    /// Does a header carry `d`'s body: one a caller copies ([`Self::body_travels`]), or a lambda
+    /// of a generic's instance?  A function value names that lambda, and the dispatcher that
+    /// calls it is the link unit's, so the program that places the file writes a copy of its own.
+    #[must_use]
+    pub fn body_carried(&self, d_nr: u32) -> bool {
+        self.body_travels(d_nr) || self.def(d_nr).synthetic == Some("lambda_instance")
+    }
+
     /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up
     /// in the instance's OWN source, the template's library, where the instance is made.  The
     /// source being parsed need not import the name: a qualified call (`gl::wrap(7)`, @C98)

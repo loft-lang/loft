@@ -108,6 +108,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   if !e.default && env_variable("LOFT_NO_HEADER_SWEEP") == null {
     e.header_sweep = 1;
     e.swept_fns = [];
+    e.forward_constants = [];
     e.bodied_ahead = [];
     e.mention_defs = [];
     e.mentions = [];
@@ -360,10 +361,21 @@ pub fn record_deferred_lambda_fields(e: el::El) {
   el_head_cells::record_deferred_lambda_fields(e);
 }
 
+// `Parser::read_forward_constant` (`@FR-F-Order`, `@FR-H-ConstRecord`): a constant the header sweep
+// read before the type or function its value names was declared.  The body sweep reads it again, so
+// that it has its type, and the vector it is built in is registered, before the layouts are made
+// and before pass 2 reads a use (loft#3068).
+fn is_forward_constant(e: el::El, it: integer) -> boolean {
+  match e.p.nodes[it] {
+    SConst { name } => e.forward_constants.contains(el::def_nr(e, name)),
+    _ => false
+  }
+}
+
 fn top_item(e: el::El, it: integer) {
   // `@FR-F-Order` — the body sweep reads function bodies; every other item was read whole by
   // the header sweep.
-  if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) {
+  if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) && !is_forward_constant(e, it) {
     return;
   }
   // The declaration's own line, for a refusal met outside any statement.
@@ -434,7 +446,13 @@ fn top_item(e: el::El, it: integer) {
       }
     },
     SStruct { at, value, name, tvars, fields } => { el_def_fields::parse_struct(e, at, value, name, tvars, fields); },
-    SConst { at, name, tp, value } => { el_def_types::parse_constant(e, at, name, tp, value); },
+    SConst { at, name, tp, value } => {
+      el_def_types::parse_constant(e, at, name, tp, value);
+      cd = el::def_nr(e, name);
+      if e.header_sweep == 1 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT && el_types::has_unknown(el::def(e, cd).returned[0] ?? ir::TyVoid) {
+        e.forward_constants += [cd];
+      }
+    },
     _ => { el::refuse(e, "item"); }
   }
 }

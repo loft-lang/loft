@@ -11415,7 +11415,7 @@ impl FnWriter<'_> {
                     format!(
                         "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp_c})",
                         as_ref(val)?,
-                        tp_c = self.cx.type_number(tp)
+                        tp_c = self.cx.parse_number(tp)
                     ),
                     K::Ref,
                 )));
@@ -11569,7 +11569,7 @@ impl FnWriter<'_> {
                     format!(
                         "loft_record_from_text(cx, loft_ptypes, {}, {tp_c})",
                         as_view(v)?,
-                        tp_c = self.cx.type_number(tp)
+                        tp_c = self.cx.parse_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -12336,7 +12336,8 @@ impl FnWriter<'_> {
         } else {
             "loft_drop_leave"
         };
-        Ok(E::new(format!("{f}(cx, {}, {tp})", as_ref(r)?), K::Void))
+        let tp_c = self.cx.type_number(tp);
+        Ok(E::new(format!("{f}(cx, {}, {tp_c})", as_ref(r)?), K::Void))
     }
 
     fn ref_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
