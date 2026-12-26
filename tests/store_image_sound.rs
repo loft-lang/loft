@@ -859,10 +859,10 @@ fn main() {
 ///
 /// Expected, fixed in advance, on both backends: the sound image loads as
 /// `n 3 len 3 sum 24`; a reference moved onto `data`'s numbers (byte 8 of its record: the
-/// first number, 15728640, read as `S.v`) is refused with the target's vector named; one
+/// first number, 15728640, read as `S.v`) is refused, no `S` being kept there; one
 /// with no room for its 16-byte target is refused with that reason; and a ring of 6000
 /// references, longer than the walk's nesting limit, loads (`sum 17997000`, 0 + … + 5999):
-/// a target is walked once, after the value that names it.
+/// a target is judged once, after every value has its record.
 ///
 /// @falsified-at: a66fe8d98d — `--interpret onto_numbers` loaded the image and panicked at
 ///   src/store.rs:4678 on a store bound (`rec=15728640`) instead of refusing it; the same
@@ -882,8 +882,13 @@ fn a_stored_reference_is_walked_as_its_target_type() {
     let pick = u32_at(&image, 28) as usize;
     let pick_words = u32_at(&image, pick * 8);
     let cells: [(&str, u32, u32, &str); 3] = [
-        ("onto_numbers", data, 8, "is not a record"),
-        ("onto_numbers_later", data, 16, "is not a record"),
+        ("onto_numbers", data, 8, "no value of its type is kept"),
+        (
+            "onto_numbers_later",
+            data,
+            16,
+            "no value of its type is kept",
+        ),
         (
             "no_room",
             pick as u32,
@@ -1136,7 +1141,7 @@ fn main() {
 /// `sum 199990000` (0 + … + 19999) and the nest of 20000 vectors with `v 19999`; converted by
 /// a program with a new field each, the list sums `399980000` and every one of the 20000 nest
 /// records has the name made from its own number.  The list of 3 whose last node names the
-/// first one's `next` again is refused as `records that name each other`.
+/// first one's `next` again is refused, its record being held by two values.
 ///
 /// @falsified-at: 4f8ea80fb8 — `--interpret list20000.store` answered `loaded false`
 ///   (`nested more than 4096 deep`), as did the nest, on both backends.
@@ -1190,7 +1195,7 @@ fn a_value_is_loaded_however_deep_it_nests() {
             let (out, err) = loft(&dir, backend, program, image, mode);
             assert_eq!(out, want, "{backend} {program} {image}\n{err}");
             assert!(
-                image != "ring.store" || err.contains("records that name each other"),
+                image != "ring.store" || err.contains("is held by two values"),
                 "{backend} {program}: the ring is refused as one\n{err}"
             );
         }
@@ -1401,16 +1406,122 @@ fn a_layout_that_does_not_hold_together_refuses_the_conversion() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// `@FR-S-Sound`, `@FR-H-Removed` — a value holding a reference to a removed record is sound, and
-/// is saved.
+const HELD_WRITER: &str = r#"struct R { k: integer, w: text }
+struct S { t: text }
+struct N { v: integer, next: N? }
+struct G { all: vector<R>, by: hash<R[k]> }
+struct W { a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }
+
+fn main() {
+  w = W { a: "first", b: "other", nums: [0, 0], more: [3, 4], rows: [S { t: "row" }], g: G { }, h: G { } };
+  w.c = N { v: 5, next: N { v: 6, next: null } };
+  w.d = N { v: 7, next: N { v: 8, next: null } };
+  for i in 0..3 { w.g.all += [R { k: i, w: "g{i}" }]; w.h.all += [R { k: 10 + i, w: "h{i}" }]; }
+  println("wrote {store_persist_copy(w, "held.store")}");
+}
+"#;
+
+const HELD_READER: &str = r#"struct R { k: integer, w: text }
+struct S { t: text }
+struct N { v: integer, next: N? }
+struct G { all: vector<R>, by: hash<R[k]> }
+struct W { a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }
+
+fn main() {
+  w = W { a: "", b: "", g: G { }, h: G { } };
+  if !store_load(w, env_variable("IMG") ?? "") { println("loaded false"); return; }
+  w.g.by[1]!.w = "changed";
+  println("loaded true {w.a} {w.b} {w.nums} {w.more} {w.rows[0]!.t} {w.c!.next!.v} {w.d!.next!.v} {w.g.all[1]!.w} {w.h.by[11]!.w}");
+}
+"#;
+
+/// `@FR-S-Sound` — a record of an image has one holder.
 ///
-/// Expected, fixed in advance, on both backends: the reference reads null, so the value verifies,
-/// is saved, and reads null in the loaded copy, which holds the five records left.
+/// The walk asked of each number whether it names a record that is large enough, and not
+/// whether another value names that record too.  Two values of one record then loaded, and a
+/// write through the one changed the other: a text of `rows` read what was written to `nums`.
 ///
-/// @falsified-at: 1e05a8bf55 — `store_verify` answered false on both backends, and the
-/// interpreter's save false with the earlier file left in place (release 2026.12.0 saved it).
+/// The root's payload is at byte 16, every slot four bytes: `a`, `b`, `nums`, `more`, `rows`,
+/// `c`, `d`, then `g` and `h`, each its array and its table.  An array record holds its
+/// elements' record numbers from byte 8.
+///
+/// Expected, fixed in advance, on both backends: the image as written loads, its elements
+/// shared by the array and the table of one `G` (the write through `by` is read through
+/// `all`); each copy with one number changed is refused, the line saying `is held by two
+/// values`.
+///
+/// @falsified-at: 0801bff7fe — on both backends seven of the eight copies loaded (`texts`
+///   answered `first first`, `children` `6 6`) and `tables` ended the program on a missing key.
 #[test]
-fn a_reference_to_a_removed_record_is_saved_as_null() {
+fn a_record_two_values_hold_refuses_the_load() {
+    let dir = std::env::temp_dir().join(format!("loft_image_held_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), HELD_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), HELD_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true", "{err}");
+    let image = fa::read(dir.join("held.store")).expect("the image");
+    let sidecar = fa::read(dir.join("held.store.dschema")).expect("its sidecar");
+    let slot = |n: usize| 16 + 4 * n;
+    let [g_all, h_all] = [7, 9].map(|n| u32_at(&image, slot(n)) as usize * 8);
+    // Each cell: the slot that is changed, and the one whose record it names then.
+    let cells: [(&str, usize, usize); 8] = [
+        ("texts", slot(1), slot(0)),
+        ("vectors", slot(3), slot(2)),
+        ("vectors_of_two_types", slot(4), slot(2)),
+        ("children", slot(6), slot(5)),
+        ("arrays", slot(9), slot(7)),
+        ("tables", slot(10), slot(8)),
+        ("elements_of_two_structs", h_all + 8, g_all + 8),
+        ("an_element_twice", g_all + 12, g_all + 8),
+    ];
+    for (tag, at, from) in cells {
+        let mut changed = image.clone();
+        changed.copy_within(from..from + 4, at);
+        assert_ne!(changed, image, "{tag}: the cell changes the image");
+        fa::write(dir.join(format!("{tag}.store")), &changed).expect("an image");
+        fa::write(dir.join(format!("{tag}.store.dschema")), &sidecar).expect("a sidecar");
+    }
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (out, err) = loft(&dir, backend, "read.loft", "held.store", "");
+        assert_eq!(
+            out, "loaded true first other [0,0] [3,4] row 6 8 changed h1",
+            "{backend}: the image as written\n{err}"
+        );
+        for (tag, _, _) in cells {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{tag}.store"), "");
+            assert_eq!(
+                out, "loaded false",
+                "{backend} {tag}: the image is refused\n{err}"
+            );
+            assert!(
+                err.contains("is held by two values"),
+                "{backend} {tag}: and the refusal says why\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-S-Sound`, `@FR-S-Pair`, `@FR-H-Removed` — a save answers true exactly when it wrote an
+/// image a load takes.
+///
+/// Expected, fixed in advance, on both backends.  A reference to a removed record reads null, so
+/// the value holding it verifies, is saved, and reads null in the loaded copy, which holds the
+/// five records left.
+/// A reference to a struct kept inside another one cannot be carried: the save answers false and
+/// leaves the earlier file, which the load reads back.
+///
+/// @falsified-at: 055e1772ac — removed: `store_verify` answered false on both backends and the
+/// interpreter's save false; inline: the C build's save answered true and the load refused the
+/// file (`loaded false`).
+#[test]
+fn a_save_answers_true_for_what_a_load_takes() {
     let removed = r#"
 struct R { k: integer, w: text }
 struct G { all: vector<R>, by: hash<R[k]>, pick: reference<R>? }
@@ -1425,16 +1536,33 @@ fn main() {
   println("loaded {store_load(h, "a.store")} {len(h.all)} {h.pick == null} {store_verify(h)}");
 }
 "#;
+    let inline = r#"
+struct P { x: integer, y: integer }
+struct R { p: P, n: integer }
+struct G { all: vector<R>, whole: reference<R>?, at: reference<P>? }
+fn main() {
+  g = G { };
+  for i in 0..3 { g.all += [R { p: P { x: i, y: 2 * i }, n: i }]; }
+  g.whole = g.all[1];
+  println("saved {store_persist_copy(g, "a.store")}");
+  g.at = g.all[2].p;
+  println("saved {store_persist_copy(g, "a.store")}");
+  h = G { };
+  println("loaded {store_load(h, "a.store")} {len(h.all)} {h.whole?.p.y ?? -1}");
+}
+"#;
     let dir = std::env::temp_dir().join(format!("loft_image_save_{}", std::process::id()));
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(&dir).expect("scratch");
-    fa::write(dir.join("save.loft"), removed).unwrap();
-    for backend in ["--interpret", "--native"] {
-        let (out, err) = loft(&dir, backend, "save.loft", "", "");
-        assert_eq!(
-            out, "saved true\nsaved true true\nloaded true 5 true true",
-            "{backend}\n{err}"
-        );
+    for (program, read_back) in [
+        (removed, "saved true true\nloaded true 5 true true"),
+        (inline, "saved false\nloaded true 3 2"),
+    ] {
+        fa::write(dir.join("save.loft"), program).unwrap();
+        for backend in ["--interpret", "--native"] {
+            let (out, err) = loft(&dir, backend, "save.loft", "", "");
+            assert_eq!(out, format!("saved true\n{read_back}"), "{backend}\n{err}");
+        }
     }
     let _ = fa::remove_dir_all(&dir);
 }
@@ -1444,10 +1572,10 @@ fn main() {
 /// that value once had a removed record there.
 ///
 /// Expected, fixed in advance, on both backends: of the copies whose reference names record 0 to
-/// 199, a value that removed six records of its own takes those a fresh value takes and no other:
-/// the null, the six that name one of the image's records, and two whose record has room for one.
+/// 199, a load takes the null (0) and the six that name one of the image's six records, so 7, into
+/// a value that removed six records of its own before.
 ///
-/// Falsified with the C load leaving the target's removed set in place for the walk: 26 taken.
+/// Falsified with the C load leaving the target's removed set in place for the walk: 25 taken.
 #[test]
 fn a_load_does_not_read_the_removed_records_of_its_target() {
     let program = r#"
@@ -1462,17 +1590,14 @@ fn main() {
     return;
   }
   took = 0;
-  fresh = 0;
   gone = 0;
   for i in 0..200 {
     h = full();
     for k in 0..6 { h.pick = h.by[k]; h.by[k] = null; }
     if h.pick == null { gone += 1; }
     if store_load(h, "c{i}.store") { took += 1; }
-    n = G { };
-    if store_load(n, "c{i}.store") { fresh += 1; }
   }
-  println("gone {gone} fresh {fresh} took {took}");
+  println("gone {gone} took {took}");
 }
 "#;
     let dir = std::env::temp_dir().join(format!("loft_image_target_{}", std::process::id()));
@@ -1497,7 +1622,7 @@ fn main() {
     for backend in ["--interpret", "--native"] {
         let (out, err) = loft(&dir, backend, "p.loft", "", "read");
         let tail: String = err.lines().rev().take(4).collect::<Vec<_>>().join("\n");
-        assert_eq!(out, "gone 200 fresh 9 took 9", "{backend}\n{tail}");
+        assert_eq!(out, "gone 200 took 7", "{backend}\n{tail}");
     }
     let _ = fa::remove_dir_all(&dir);
 }

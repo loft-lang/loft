@@ -2009,6 +2009,17 @@ impl Parser {
                 continue;
             }
             self.lexer.to(self.vars.var_source(v_nr));
+            if self.linked_captures.contains(&(lambda, name.clone())) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot link the captured parameter '{name}', which may be null, inside a \
+closure — a new record given through the link would reach the caller, where a rebind of a \
+parameter is local to this function. Use '{name}' by its own name in the closure, or copy it \
+into a local first (`own = {name}`) and link that."
+                );
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -2378,7 +2389,12 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
-            collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            collect_mutated_captures(
+                &mut self.data,
+                d_nr,
+                &self.captured_names,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
+            );
             self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
@@ -2927,7 +2943,12 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
-            collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            collect_mutated_captures(
+                &mut self.data,
+                d_nr,
+                &self.captured_names,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
+            );
             self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
@@ -12108,16 +12129,87 @@ fn capture_written(data: &crate::data::Data, lambda_d_nr: u32, name: &str) -> bo
     let vars = def.variables();
     let mut written = crate::fxhash::FxHashSet::default();
     let mut cache = crate::fxhash::FxHashMap::default();
-    crate::parser::find_written_vars(def.code(), data, vars, &mut written, &mut cache);
+    let body = through_the_links(def.code(), vars, data);
+    crate::parser::find_written_vars(&body, data, vars, &mut written, &mut cache);
     written
         .iter()
         .any(|&v| v < vars.count() && vars.name(v) == name)
+}
+
+/// `@FR-B-Ref-Alias` — `body` with every link local (`l = &o`, `q = &o.p`) spelled as the place it
+/// names, so a walk that asks what the body writes finds a write through a link as a write of
+/// `o`.  A link bound more than once stands for each of its places in turn.
+fn through_the_links(
+    body: &Value,
+    vars: &crate::variables::Function,
+    data: &crate::data::Data,
+) -> Value {
+    // The place a bind of `l` links: `&x` of a variable is its slot (`OpCreateStack(x)`).
+    let linked = |l: u16, value: &Value| -> Option<Value> {
+        let slot = match value.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == "OpCreateStack" => args.first(),
+            _ => None,
+        };
+        let place = slot.unwrap_or(value);
+        ((slot.is_some() || vars.is_amp_link(l))
+            && place.is_place_read(data)
+            && !place.reads_var(l))
+        .then(|| place.clone())
+    };
+    let mut places: std::collections::HashMap<u16, Vec<Value>> = std::collections::HashMap::new();
+    body.walk(&mut |n| {
+        if let Value::Set(l, value) = n
+            && let Some(place) = linked(*l, value)
+        {
+            places.entry(*l).or_default().push(place);
+        }
+    });
+    let turns = places.values().map(Vec::len).max().unwrap_or(0);
+    if turns == 0 {
+        return body.clone();
+    }
+    let mut out = Vec::new();
+    for turn in 0..turns {
+        let mut one = body.clone();
+        one.map_nodes(&mut |n| {
+            // The bind itself writes nothing; any other value is written through the link.
+            let whole = match n {
+                Value::Set(l, value) => Some((*l, (**value).clone())),
+                Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
+                    match args.get(1).map(Value::unspan) {
+                        Some(Value::Var(l)) => Some((*l, args[0].clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some((l, value)) = whole
+                && let Some(p) = places.get(&l)
+            {
+                *n = match p[turn % p.len()].base_var() {
+                    Some(root) if matches!(n, Value::Call(..)) || linked(l, &value).is_none() => {
+                        Value::Set(root, Box::new(value))
+                    }
+                    _ => Value::Null,
+                };
+            }
+            // A link of a link names what that one names: at most one step for each link.
+            for _ in 0..places.len() {
+                let Value::Var(l) = n else { break };
+                let Some(p) = places.get(l) else { break };
+                *n = p[turn % p.len()].clone();
+            }
+        });
+        out.push(one);
+    }
+    Value::Insert(out)
 }
 
 fn collect_mutated_captures(
     data: &mut crate::data::Data,
     lambda_d_nr: u32,
     captures: &[(String, Type)],
+    rebound: &[String],
 ) {
     // The candidates are the lambda's CAPTURES: the closure record's attributes once
     // `synthesize_closure_record` has built it, else the parser's capture list for this lambda
@@ -12139,7 +12231,7 @@ fn collect_mutated_captures(
     if captured_names.is_empty() {
         return;
     }
-    let body = data.def(lambda_d_nr).code().clone();
+    let body = through_the_links(data.def(lambda_d_nr).code(), &variables, data);
     // Resolve the closure-param's var slot — it's the `__closure`
     // argument added at lambda parse time (vectors.rs:417-421).
     // In the body's IR, captured-name reads are
@@ -12163,6 +12255,12 @@ fn collect_mutated_captures(
         data,
         &mut mutated,
     );
+    // A link to a capture that may be null counts as a write of it, and the body holds none.
+    for name in rebound {
+        if captured_names.contains(name) && !mutated.contains(name) {
+            mutated.push(name.clone());
+        }
+    }
     data.definitions[lambda_d_nr as usize].mutated_captures = mutated;
 }
 

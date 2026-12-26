@@ -161,15 +161,6 @@ prefix.  Callers that manage their own length tracking (e.g. GLB chunks
 with the count in the outer header) continue to use this form and read
 with `f#read(N) as text` / `f#read(N) as vector<T>`.
 
-**Retained caveat (@P293)**: `u32`/`i32` values ≥ 2³¹ round-trip via
-raw bytes but read back as negative i64 in loft expressions.
-
-**Known limitation**: `q = f#read as Struct` leaks one record per read.
-This is a pre-existing general loft ownership bug — `x = { …; struct_temp }`
-leaks the temp store even with no file I/O (function returns and direct
-struct literals are clean; only the inline-block-returning-a-struct form
-leaks).  Tracked separately as an ownership-model issue.
-
 Guard: `tests/binary_io_matrix.rs`, on both backends.
 
 ### Directories
@@ -224,7 +215,7 @@ records the layout they were written under.  `store_persist_copy` writes one and
 
 | Function | Description |
 |----------|-------------|
-| `store_persist_copy(r: reference, path: text) -> boolean` | Writes an image of `r` and leaves the live collection where it is — nothing moves, so every reference stays valid, and writes after the call do not reach the file.  The image is REBUILT, each record in its collection's own order (key order for a `trie`), which is what makes a paged prefix query cheap: 4.9 requests / 0.32 MB against 19.9 / 1.28 MB for the store's bytes as they stood, on a 74,692-word vocabulary.  Sized to its content.  A `reference<T>` to a record in the same collection names the same record in the image; one into another store cannot be carried, and the call answers `false`, as it does on an I/O error. @PLN134 |
+| `store_persist_copy(r: reference, path: text) -> boolean` | Writes an image of `r` and leaves the live collection where it is — nothing moves, so every reference stays valid, and writes after the call do not reach the file.  The image is REBUILT, each record in its collection's own order (key order for a `trie`), which is what makes a paged prefix query cheap: 4.9 requests / 0.32 MB against 19.9 / 1.28 MB for the store's bytes as they stood, on a 74,692-word vocabulary.  Sized to its content.  A `reference<T>` to a record in the same collection names the same record in the image; one into another store, or to a struct kept inside another one (`g.at = r.pos`; point at `r` instead) cannot be carried: the call answers `false` and writes nothing, as it does on an I/O error. @PLN134 |
 | `store_load(r: reference, path: text) -> boolean` | Copies the image at `path` into the empty collection `r`; works on every backend, wasm included.  A file whose `.dschema` records an older layout is converted in memory — every added field takes its default, which may read the record through `$` — and the file is left as it is.  Before it adopts the file it walks the record numbers and lengths inside it (the walk `store_verify` runs), so a crafted, corrupt or edited file is refused, never read outside its own data; a `.guard` beside it that does not match is reported on stderr and the file read.  Returns `false` on a missing, truncated, wrong-format or unsound file and on a change the conversion cannot carry (the reason on stderr). |
 | `store_load_url(r: reference, url: text, sha256: text, schema_sha256: text = "") -> boolean` | Fetches a whole store image over `http(s)://` or `file://`, verifies its SHA-256 against `sha256` (and `.dschema` against `schema_sha256` when given) before loading into `r`; returns `false` on any fetch, hash, or layout failure. |
 | `store_load_url_trusted(r: reference, url: text) -> boolean` | Loads a whole store image over `http(s)://` or `file://` from a trusted origin without a SHA-256 pin, still validating structure and `.dschema` layout. |

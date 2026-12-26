@@ -551,6 +551,12 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       write for a summary closed over the call graph), carried as `@fact`, read back by
       `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
       the header's own;
+    - `hands_on` is the parameters a function hands to a call through a function value, itself
+      or through a callee, as their positions (`@fact <n> hands_on 0 2`); a function that hands
+      none on writes no line.  Which function such a call runs is no fact of the body, so the
+      caller counts what it handed over as written, and its plain binds of a place in it take
+      their copies (`@FR-B-Copy`, `use_analysis::hand_ons`).  Guard:
+      `a_placed_callee_answers_what_it_hands_to_a_function_value` (`tests/per_file_build.rs`);
     - a fact can have readers before the scope pass and after it (`disturbed_params_map`
       answers the parser's reshape refusals and the scope pass), so the header carries the
       final body's answer, and beside it, under `<name>@p`, the body-as-parsed answer where

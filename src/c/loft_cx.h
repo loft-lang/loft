@@ -25,7 +25,11 @@
 typedef struct loft_cx loft_cx;
 /* `loft_vc_prepare`: one field of a struct that the load walk visits — its place in the record,
  * its type and what the walk does with it (`LOFT_VC_TEXT` or `LOFT_VC_WALK`). */
-typedef struct { uint32_t pos; uint16_t type; uint16_t target; uint8_t kind; } loft_vc_field;
+typedef struct { uint32_t pos; uint16_t type; uint16_t target; uint16_t group; uint8_t kind; } loft_vc_field;
+/* The field a value is the whole of: field `field` (from 1) of struct value `value`, in the
+ * linked group `group` of that struct, whose collections share their elements.  All 0 for a
+ * value that is no field, or whose field is in no group. */
+typedef struct { uint32_t value; uint16_t group, field; } loft_vc_place;
 
 typedef struct { const char *p; size_t len; } loft_str;
 typedef struct { char *p; size_t len; size_t cap; } loft_text;
@@ -122,6 +126,13 @@ typedef struct loft_slab_blk { struct loft_slab_blk *prev; size_t cap, used; } l
  * base block — handed back to the context that started it at the job's end and handed to the
  * worker in the same place of the next loop (plans/244 C3, `loft_cx_alloc_out`): free memory,
  * no value, read by the starter only after the join (`@FR-C-Own`, `@FR-C-Adopt`). */
+/* What each site — a source file and line — logged from one context, by its hash
+ * (`loft_log_admit`).  A `par` worker's goes to its starter at the join. */
+typedef struct {
+    struct loft_log_rate *at;
+    uint32_t n, cap;
+} loft_log_counts;
+
 typedef struct loft_cx_alloc {
     char **tp_blocks[LOFT_TP_CLASSES];
     unsigned tp_n[LOFT_TP_CLASSES], tp_cap[LOFT_TP_CLASSES];
@@ -285,6 +296,11 @@ struct loft_cx {
     int par_sharing;
     struct loft_store_t *par_caller;
     uint32_t par_caller_n;
+    /* the logger (`loft_log.h`): what each site logged from this context, and this context's own
+     * handle on the log file, opened in generation `log_gen` of it */
+    loft_log_counts log_counts;
+    void *log_f;
+    uint64_t log_gen;
     /* the index (`loft_btree.h`) */
     loft_bt_hint bt_hints[LOFT_BT_HINTS];
     /* the engine host (`loft_engine.h`) */
@@ -332,6 +348,14 @@ struct loft_cx {
     /* How deep the walk is on its stack, the records it entered since its root, and the values
      * it left for later (`loft_vc_walk`). */
     uint32_t vc_depth, vc_records;
+    /* `(S-Sound)`: who holds each record of an image, by the record's number in block order
+     * (`loft_vc_index_of`); 0 for one not met yet, NULL for a walk over a value in use.
+     * `vc_values` numbers the struct values walked, and `vc_at` is the place of the value now
+     * walked. */
+    struct loft_vc_held_s *vc_held;
+    uint32_t *vc_rank;
+    uint32_t vc_values;
+    loft_vc_place vc_at;
     struct loft_vc_deeper_s *vc_deep;
     uint32_t vc_deep_n, vc_deep_cap;
     /* `(S-Sound)`: the places stored references name, each with the type the reference reads

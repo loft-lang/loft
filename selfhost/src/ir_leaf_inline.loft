@@ -1124,7 +1124,7 @@ fn calls_a_leaf(n: ir::Node, caller: integer, leaf_of: vector<integer>) -> boole
 pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
   lambdas_only = b.open_world;
   if env_on("LOFT_NO_INLINE_LEAF")
-    || (b.open_world && !ir::inline_open_lambdas())
+    || (b.open_world && (env_variable("LOFT_INLINE_OPEN_LAMBDAS") ?? "").trim() == "0")
     || (lambdas_only && env_on("LOFT_NO_INLINE_OPEN_LAMBDA"))
     || observes_entries
     || profiled() {

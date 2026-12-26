@@ -2852,38 +2852,56 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
 // pass only; the partners (each `buf * 65536 + partner`) are recorded in `vars.rot_partners`,
 // whose null-inits the preamble places beside their buffers'.
 pub fn rotate_loop_retbufs(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
-  rotate_in(e, vars, body, false)
+  held: vector<ir::Node> = [];
+  rotate_in(e, vars, body, false, held)
 }
 
-fn rotate_in(e: el::El, vars: el_vars::Vars, n: ir::Node, in_loop: boolean) -> ir::Node {
+fn rotate_in(e: el::El, vars: el_vars::Vars, n: ir::Node, in_loop: boolean, held: vector<ir::Node>) -> ir::Node {
   match n {
-    NdLoop { block } => { b = block[0]; b.operators = rotate_list(e, vars, b.operators, true); ir::NdLoop { block: [b] } },
-    NdBlock { block } => { b = block[0]; b.operators = rotate_list(e, vars, b.operators, in_loop); ir::NdBlock { block: [b] } },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { rotate_in(e, vars, x, in_loop) }] },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { rotate_in(e, vars, x, in_loop) }] },
-    NdIf { cond, t, f } => ir::NdIf { cond: rotate_in(e, vars, cond, in_loop), t: rotate_in(e, vars, t, in_loop), f: rotate_in(e, vars, f, in_loop) },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rotate_in(e, vars, inner, in_loop) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: rotate_in(e, vars, inner, in_loop) },
-    NdReturn { inner } => ir::NdReturn { inner: rotate_in(e, vars, inner, in_loop) },
-    NdDrop { inner } => ir::NdDrop { inner: rotate_in(e, vars, inner, in_loop) },
+    NdLoop { block } => { b = block[0]; b.operators = rotate_list(e, vars, b.operators, true, held); ir::NdLoop { block: [b] } },
+    NdBlock { block } => { b = block[0]; b.operators = rotate_list(e, vars, b.operators, in_loop, held); ir::NdBlock { block: [b] } },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { rotate_in(e, vars, x, in_loop, held) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { rotate_in(e, vars, x, in_loop, held) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: rotate_in(e, vars, cond, in_loop, held), t: rotate_in(e, vars, listed_arm(e, vars, t, in_loop, held), in_loop, held), f: rotate_in(e, vars, listed_arm(e, vars, f, in_loop, held), in_loop, held) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rotate_in(e, vars, inner, in_loop, held) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rotate_in(e, vars, inner, in_loop, held) },
+    NdReturn { inner } => ir::NdReturn { inner: rotate_in(e, vars, inner, in_loop, held) },
+    NdDrop { inner } => ir::NdDrop { inner: rotate_in(e, vars, inner, in_loop, held) },
     _ => n
   }
 }
 
-fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: boolean) -> vector<ir::Node> {
+// The exchange is two statements, so the bind it follows stands in a list.  The bind may be of a
+// temp (`v = maybe(v) ?? f(v)`), which only the walk knows.
+fn listed_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, in_loop: boolean, held: vector<ir::Node>) -> ir::Node {
+  if !in_loop || len(self_feeding_call(e, vars, arm, held)) != 2 {
+    return arm;
+  }
+  ir::NdBlock { block: [ir::Block { name: "branch bind", operators: [arm], result: [ir::TyVoid], scope: 0, var_size: 0 }] }
+}
+
+fn rotate_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, in_loop: boolean, held: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
     st = if in_loop { bind_where_value_is(e, vars, op) } else { op };
-    o = rotate_in(e, vars, st, in_loop);
+    if in_loop {
+      note_held_call(vars, st, held);
+    }
+    o = rotate_in(e, vars, st, in_loop, held);
     out += [o];
     if !in_loop {
       continue;
     }
-    tb = self_feeding_call(e, vars, o);
+    tb = self_feeding_call(e, vars, o, held);
     if len(tb) != 2 {
       continue;
     }
     target = tb[0]!;
+    // `@FR-O-Owner` — a vector whose elements have a drop cascade is not rotated: its rebind
+    // takes the buffer aside before the call (`Scopes::producer_owned_rebind`).
+    if el_types::type_owns(e, el_types::base(el_vars::tp(vars, target)), []) {
+      continue;
+    }
     buf = tb[1]!;
     partner = -1;
     for rp in vars.rot_partners {
@@ -2909,6 +2927,8 @@ const LEAVES_OTHER = 2;
 // loop-carried bind whose VALUE is a branch or a block with a self-feeding call where its value
 // is (`v = if c { f(v) } else { v }`) binds at each place the value is, so that call is the plain
 // `t = f(t, …)` the rotation reads and the buffer it is handed is never the store `t` lives in.
+// A `??` holds its call in a temp (`{ t = f(v); if t? { t } else { v } }`): the arm that answers the
+// temp answers the call, and is the one arm whose store is the call's buffer.
 // A value with no such call, or with a leaf `value_leaves` does not name, stays as it is.
 fn bind_where_value_is(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> ir::Node {
   match stmt {
@@ -2922,7 +2942,9 @@ fn bind_where_value_is(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> ir::No
       if !shaped {
         return stmt;
       }
-      if value_leaves(e, vars, var, inner) != LEAVES_FEED {
+      held: vector<ir::Node> = [];
+      held_calls(vars, inner, held);
+      if value_leaves(e, vars, var, inner, held) != LEAVES_FEED {
         return stmt;
       }
       bind_leaves(var, inner)
@@ -2931,10 +2953,53 @@ fn bind_where_value_is(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> ir::No
   }
 }
 
+// `Parser::held_calls`: every call a compiler temp holds on the way to a value of `v` (`__ncc_N =
+// f(x)` ahead of the branch of a `??`), as the bind that holds it.
+fn held_calls(vars: el_vars::Vars, v: ir::Node, held: vector<ir::Node>) {
+  match el_ir::unspan(v) {
+    NdBlock { block } => {
+      for op in block[0].operators {
+        note_held_call(vars, op, held);
+      }
+      if len(block[0].operators) > 0 {
+        held_calls(vars, block[0].operators[-1]!, held);
+      }
+    },
+    NdIf { cond: _, t, f } => {
+      held_calls(vars, t, held);
+      held_calls(vars, f, held);
+    },
+    _ => {}
+  }
+}
+
+fn note_held_call(vars: el_vars::Vars, stmt: ir::Node, held: vector<ir::Node>) {
+  match el_ir::unspan(stmt) {
+    NdSet { var, inner } => {
+      if el_vars::is_compiler_generated(vars, var) && el_ir::unspan(inner) is NdCall {
+        held += [el_ir::clone_node(stmt)];
+      }
+    },
+    _ => {}
+  }
+}
+
+// The call the compiler temp `t` holds; null for any other variable.
+fn held_by(t: integer, held: vector<ir::Node>) -> ir::Node {
+  found = ir::NdNull;
+  for h in held {
+    match el_ir::unspan(h) {
+      NdSet { var, inner } => { if var == t { found = el_ir::unspan(inner); } },
+      _ => {}
+    }
+  }
+  found
+}
+
 // `Parser::value_leaves`, folded: over the expressions whose value a block or a branch answers
 // (a block's last expression, both arms of an `if`), is one a self-feeding call (LEAVES_FEED)
 // and is every other one a call, a variable or a leaf that leaves the statement?
-fn value_leaves(e: el::El, vars: el_vars::Vars, target: integer, v: ir::Node) -> integer {
+fn value_leaves(e: el::El, vars: el_vars::Vars, target: integer, v: ir::Node, held: vector<ir::Node>) -> integer {
   leaf = el_ir::unspan(v);
   match leaf {
     NdBlock { block } => {
@@ -2945,18 +3010,20 @@ fn value_leaves(e: el::El, vars: el_vars::Vars, target: integer, v: ir::Node) ->
           _ => { last = op; }
         }
       }
-      value_leaves(e, vars, target, last)
+      value_leaves(e, vars, target, last, held)
     },
     NdIf { cond: _, t, f } => {
-      a = value_leaves(e, vars, target, t);
-      b = value_leaves(e, vars, target, f);
+      a = value_leaves(e, vars, target, t, held);
+      b = value_leaves(e, vars, target, f, held);
       if a > b { a } else { b }
     },
     NdCall { def_nr: _, args: _ } => {
-      if len(self_feeding_call(e, vars, ir::NdSet { var: target, inner: leaf })) == 2 { LEAVES_FEED } else { LEAVES_NONE }
+      if len(self_feeding_call(e, vars, ir::NdSet { var: target, inner: leaf }, held)) == 2 { LEAVES_FEED } else { LEAVES_NONE }
+    },
+    NdVar { n: _ } => {
+      if len(self_feeding_call(e, vars, ir::NdSet { var: target, inner: leaf }, held)) == 2 { LEAVES_FEED } else { LEAVES_NONE }
     },
     NdCallRef { var: _, args: _ } => LEAVES_NONE,
-    NdVar { n: _ } => LEAVES_NONE,
     NdReturn { inner: _ } => LEAVES_NONE,
     NdBreak { n: _ } => LEAVES_NONE,
     NdContinue { n: _ } => LEAVES_NONE,
@@ -3013,16 +3080,18 @@ fn bind_arm(target: integer, arm: ir::Node) -> ir::Node {
 
 // `self_feeding_call`: `[target, buffer]` where the statement binds a vector local to a loft
 // call that both reads it and writes into a caller-held `__ref_N` return buffer; empty else.
-fn self_feeding_call(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> vector<integer> {
+// A temp of `held` stands for the call it holds.
+fn self_feeding_call(e: el::El, vars: el_vars::Vars, stmt: ir::Node, held: vector<ir::Node>) -> vector<integer> {
   target = -1;
   value = ir::NdNull;
   match el_ir::unspan(stmt) {
     NdSet { var, inner } => { target = var; value = el_ir::unspan(inner); },
     _ => { return []; }
   }
-  if vars.vars[target].argument || vars.vars[target].caller_hidden_buf || !(el_vars::tp(vars, target) is TyVector) {
+  if vars.vars[target].argument || vars.vars[target].caller_hidden_buf || !(el_types::base(el_vars::tp(vars, target)) is TyVector) {
     return [];
   }
+  value = match value { NdVar { n: t } => held_by(t, held), _ => value };
   match value {
     NdCall { def_nr, args } => {
       fname = el::def(e, def_nr).name;

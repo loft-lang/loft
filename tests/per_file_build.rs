@@ -744,6 +744,121 @@ fn unit_built_with(
     (cut, alone)
 }
 
+/// `@FR-F-Order` (@PLN253 5d) — a library file with a parse error answers from its own job as
+/// the whole build answers: the same diagnostics, at the same place, and the same exit code (3),
+/// for a file on its own and for a member of a `use` cycle, after an earlier good build and from a fresh state.
+/// @falsified-at 7c012dcf8f: after a good build the job's failure ended the program with 1.
+#[test]
+fn a_library_that_does_not_parse_answers_alone_as_in_a_whole_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("parse_error");
+    let run = |per_file: &str| {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", per_file)
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            // A whole build names a library file by the path its first `use` found it at,
+            // absolute or from the working directory; a job always has the absolute one.
+            String::from_utf8_lossy(&out.stderr)
+                .trim_end()
+                .replace(&format!("{}/", dir.display()), ""),
+        )
+    };
+    for (file, warm) in [
+        ("lib/b.loft", true),
+        ("lib/c.loft", true),
+        ("lib/b.loft", false),
+    ] {
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        for (name, text) in [
+            (
+                "lib/a.loft",
+                "use b;\nuse c;\npub fn f(n: integer) -> integer {\n  if n <= 0 {\n    return \
+                 c::zero();\n  }\n  b::g(n - 1)\n}\n",
+            ),
+            (
+                "lib/b.loft",
+                "use a;\npub fn g(n: integer) -> integer {\n  a::f(n) + 1\n}\n",
+            ),
+            ("lib/c.loft", "pub fn zero() -> integer {\n  0\n}\n"),
+            (
+                "main.loft",
+                "use a;\nfn main() {\n  println(\"{a::f(3)}\");\n}\n",
+            ),
+        ] {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        if warm {
+            assert_eq!(run("1").1.trim(), "3", "the good build answers");
+        }
+        edit(&dir, file, "pub fn ", "fn oops( {\npub fn ");
+        let whole = run("0");
+        assert_eq!(whole.0, Some(3), "{file}: {}", whole.2);
+        assert!(whole.2.contains("error"), "{file}: {}", whole.2);
+        assert_eq!(run("1"), whole, "{file}, after a good build: {warm}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN253 B4) — a unit names a vector's wrapper by its element's identity.  Two
+/// files declare a `Named` each, and the wrapper of the first the build meets is the plain
+/// `main_vector<Named>`: `ld`'s is the second in the whole build and the first in its own job,
+/// so the recipe before its type's extern line differed.  Answers by hand: `lc` 0+1+2 and 3
+/// elements, 6; `ld` 10+11+12 and 3, 36.
+/// @falsified-at 7c012dcf8f: `ld`'s cut says `struct main_vector<Named>#ld::Named`, its unit
+/// built alone `struct main_vector<Named>`.
+#[test]
+fn a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("wrapper_name");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let library = |from: &str| {
+        format!(
+            "struct Named {{ n: integer, t: text }}\n\
+             fn fill(out: &vector<Named>, k: integer) {{\n  for i in 0..k {{\n    \
+             out += [Named {{ n: i + {from}, t: \"c{{i}}\" }}];\n  }}\n}}\n\
+             fn made(k: integer) -> vector<Named> {{\n  v: vector<Named> = [];\n  \
+             fill(v, k);\n  v\n}}\n\
+             pub fn total(k: integer) -> integer {{\n  s = 0;\n  for x in made(k) {{\n    \
+             s += x.n;\n  }}\n  s + len(made(k))\n}}\n"
+        )
+    };
+    fa::write(dir.join("lib/lc.loft"), library("0")).expect("write a source");
+    fa::write(dir.join("lib/ld.loft"), library("10")).expect("write a source");
+    fa::write(
+        dir.join("whole.loft"),
+        "use lc;\nuse ld;\nfn main() {\n  println(\"{lc::total(3)} {ld::total(3)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "6 36");
+    for file in ["lc", "ld"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        assert!(
+            cut.contains("struct main__vector_3c"),
+            "{file}'s unit gives no wrapper's recipe"
+        );
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
 /// whatever name the type table gives the record, and a file's lambdas are numbered by the file
 /// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The
@@ -2059,6 +2174,77 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
     assert!(
         cut == alone,
         "`obj`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-B-Copy`, `@FR-B-View` (loft#3021) — `c = o.a` stays a view of `o.a` only while nothing
+/// writes that place, and a callee that hands its parameter to a function value may write it.
+/// Which parameters a placed callee hands on is no fact its declaration shows, so its header
+/// says it (`hands_on`), through a callee of its own as well: `us`, built alone, takes the
+/// copies the whole build takes.  A function that hands nothing on carries no such line.
+/// Answers by hand: `keeps` and `deep` answer the 1 that `o.a.n` held at the bind, `o` then
+/// holds 9, and `reads` answers 9 + 1 with `o` unchanged.
+/// @falsified-at the `hands_on` fact left out of the headers: `us`'s unit differs from its cut.
+#[test]
+fn a_placed_callee_answers_what_it_hands_to_a_function_value() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("hands_on");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ap.loft",
+            "pub struct In { pub n: integer }\n\npub struct Out { pub a: In, pub k: integer }\n\n\
+             pub fn apply(k: integer, o: Out, f: fn(Out)) {\n  if k > 0 { f(o); }\n}\n\n\
+             pub fn onward(o: Out, f: fn(Out)) {\n  apply(o.k, o, f);\n}\n\n\
+             pub fn peek(o: Out) -> integer {\n  o.a.n + o.k\n}\n",
+        ),
+        (
+            "lib/us.loft",
+            "use ap;\n\nfn set(o: ap::Out) {\n  o.a.n = 9;\n}\n\n\
+             pub fn keeps(o: ap::Out) -> integer {\n  c = o.a;\n  ap::apply(1, o, set);\n  c.n\n}\n\n\
+             pub fn deep(o: ap::Out) -> integer {\n  c = o.a;\n  ap::onward(o, set);\n  c.n\n}\n\n\
+             pub fn reads(o: ap::Out) -> integer {\n  c = o.a;\n  k = ap::peek(o);\n  k - o.k + c.n - c.n + 1\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use us;\nuse ap;\n\nfn mk() -> ap::Out {\n  ap::Out { a: ap::In { n: 1 }, k: 1 }\n}\n\n\
+             fn main() {\n  o = mk();\n  a = us::keeps(o);\n  p = mk();\n  b = us::deep(p);\n  \
+             println(\"{a} {o.a.n} {b} {p.a.n} {us::reads(p)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "1 9 1 9 10");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "us", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`us`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let keys: String = fa::read_dir(dir.join("hdr"))
+        .expect("read the headers")
+        .into_iter()
+        .map(|e| e.file_name().unwrap_or_default().to_string())
+        .filter(|n| n.starts_with("ap.hdr") && n.ends_with(".keys"))
+        .map(|n| fa::read_to_string(dir.join("hdr").join(n)).expect("read the keys"))
+        .collect();
+    let hands: Vec<&str> = keys.lines().filter(|l| l.contains(" hands_on ")).collect();
+    assert_eq!(
+        hands.len(),
+        2,
+        "`apply` and `onward` alone hand on: {hands:?}"
+    );
+    assert!(
+        hands[0].ends_with(" hands_on 1") && hands[1].ends_with(" hands_on 0"),
+        "each names the parameter it hands on: {hands:?}"
     );
     let _ = fa::remove_dir_all(&dir);
 }

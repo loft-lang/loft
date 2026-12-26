@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_TEXT_TIMELINE=fail
 //
 // Every text buffer a frame mints is released: by the frame, or by the caller it is
 // delivered to.  @FR-F-Call says a frame frees the locals it owns when it drops, and

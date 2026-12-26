@@ -59,6 +59,7 @@ _CLOSURES_MEMO = {}
 _PROG_MEMO = {}
 _FILE_LOCKS = {}
 _STD_DIGEST = ""
+_TOOLS_BY = ""
 # `(kind, key)` of every stage record this process wrote: what `lil_check --cache-report` counts
 # as filled this run rather than carried from an earlier one.
 _WRITTEN = set()
@@ -71,6 +72,14 @@ def enabled():
 def keep_stages():
     """`LOFT_LIL_KEEP_STAGES`: stage records keyed on the stages' inputs, not the Rust binary."""
     return os.environ.get("LOFT_LIL_KEEP_STAGES", "") not in ("", "0")
+
+
+def set_tools_by(commit):
+    """The commit whose loft built the tools in place of the one checked: part of every stage key,
+    so that no verdict of such tools is taken for one of tools the checked loft built."""
+    global _TOOLS_BY
+    with _MEMO_LOCK:
+        _TOOLS_BY = commit
 
 
 def set_std_digest(digest):
@@ -242,7 +251,7 @@ def closures(root, loft, env):
         loft_sig = (loft_abs, 0, 0)
     sw = _relevant_switches(env)
     keep = keep_stages()
-    memo_key = (os.path.abspath(root), loft_sig, sw, keep, _STD_DIGEST if keep else "")
+    memo_key = (os.path.abspath(root), loft_sig, sw, keep, _STD_DIGEST if keep else "", _TOOLS_BY)
     with _MEMO_LOCK:
         cached = _CLOSURES_MEMO.get(memo_key)
     if cached is not None:
@@ -264,6 +273,8 @@ def closures(root, loft, env):
         stage_d = hs.hexdigest()[:24]
     else:
         stage_d = oracle_d
+    if _TOOLS_BY:
+        stage_d = _sha256_bytes(f"{stage_d} by {_TOOLS_BY}".encode("utf-8"))[:24]
 
     libs = scratch.selfhost_lib_dirs(root)
     psw = _parser_switches(env)
@@ -919,8 +930,9 @@ def image_pair_sha(path, prefix=b""):
     return h.hexdigest()[:24]
 
 
-def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=""):
-    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, cached when deterministic."""
+def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False):
+    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, with `native`
+    of the program `loft` compiles, cached when deterministic."""
     cl = closures(root, loft, cenv)
     pk = prog_digest(path, libs)
     sw_keys = tuple(
@@ -930,15 +942,15 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
             "LOFT_NATIVE_CACHE_DIR", "LOFT_STDLIB_UNIT_DIR",
         )
     )
-    mode = "script" if is_script else "tests"
+    mode = ("script" if is_script else "tests") + ("-native" if native else "")
     key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
     cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
     hit = _read_zlib_pickle(cpath)
     if hit is not None:
         return hit
-    flag = "--interpret" if is_script else "--tests"
+    flags = [*(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
-        p = subprocess.run([loft, flag, path], capture_output=True, text=True, errors="replace",
+        p = subprocess.run([loft, *flags, path], capture_output=True, text=True, errors="replace",
                            env=cenv, timeout=timeout, cwd=cwd)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:

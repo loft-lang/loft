@@ -1064,12 +1064,8 @@ taken = it#next ?? 0;            // 10
 
 doubled = [1, 2, 3].map(|x| { x * 2 });    // [2, 4, 6] — a vector, built at once
 
-// The lazy form is a generator: nothing runs until an item is asked for.
-fn lazy_map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
-    #ends "self ends"
-    for x in self { yield f(x); }
-}
-big = squares(1000000).lazy_map(|x| { x + 1 });
+// Over a generator map is lazy: nothing runs until an item is asked for.
+big = squares(1000000).map(|x| { x + 1 });
 only = big#next ?? 0;            // 2 — one square was made, not a million
 ```
 
@@ -1346,15 +1342,15 @@ A 'for' loop over a text value visits one character at a time, even when charact
 ```rust
   result = "";
   positions = [];
-  nexts = [];
+  ends = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#after];
+    ends += [c#after];
     if c#index >= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");
   assert("{positions}" == "[0,1,2,3,7]", "Character positions was {positions}");
-  assert("{nexts}" == "[1,2,3,7,8]", "Character nexts was {nexts}");
+  assert("{ends}" == "[1,2,3,7,8]", "Character ends was {ends}");
 ```
 
 === Searching inside text
@@ -2039,6 +2035,8 @@ filter(v, pred)    — keep only elements for which pred returns true
 reduce(v, init, f) — combine all elements into a single value, starting from init
 ```
 
+Over a vector or a keyed collection 'map' and 'filter' answer a new vector; over a generator they answer a generator, which takes one item at a time.
+
 ```rust
 fn triple(x: integer) -> integer {
   x * 3
@@ -2205,7 +2203,7 @@ This creates 16 identical copies in one expression. See the Struct page for exam
 
 A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.
 
-Exactly one thing stays local: replacing the WHOLE value. Writing 'v = \[7, 7\]' inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers 'warning\[dead-assignment\]' and 'warning\[never-read\]'). Mark the parameter '&' when you want that replacement to reach the caller as well.
+Exactly one thing a plain parameter does not take: replacing the WHOLE value. Writing 'v = \[7, 7\]' inside the function is refused, and the error names both cures: give the new vector a name of its own ('next = \[7, 7\]'), which leaves the caller's alone, or mark the parameter '&' when the replacement should reach the caller.
 
 ```
 fn replace_all(v: &vector<integer>) { v = [7, 7]; }   // caller sees the new vector
@@ -2224,7 +2222,7 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
   assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
-  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
+  assert(len(kept) == 3 and kept[0] == 1, "a new value with a name of its own stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&'");
@@ -2261,7 +2259,7 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   assert(product == 120, "reduce product: {product}");
 ```
 
-You can chain these calls: filter first, then map, then reduce. Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any accumulator type (such as 'text'), and all three also accept keyed collections ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator\<T\>' generators.
+You can chain these calls: filter first, then map, then reduce. Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any accumulator type (such as 'text'), and all three also accept keyed collections ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator\<T\>' generators. Over a generator 'map' and 'filter' are lazy: they answer a generator.
 
 ```rust
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
@@ -2318,7 +2316,7 @@ fn dimmed(self: Colour) -> Colour {
 
 === Returning a struct in place
 
-Write '-\> &StructName' when a helper should return an existing record inside one of its parameters instead of a fresh copy. Every exit of the body must name a place in that same parameter. Calling the helper then reaches the element itself: writing a field or passing the call to another function updates the container in place, and a plain bind 'p = first\_product(shelf)' views that element just as 'p = shelf\[0\]' does. Changing an existing '-\> Product' helper to '-\> &Product' turns callers' plain binds from independent copies into views, so use '-\> &Product' when reaching the stored record is what callers want.
+Write '-\> &StructName' when a helper should return an existing record inside one of its parameters instead of a fresh copy. Every exit of the body must name a place in that same parameter. Calling the helper then reaches the element itself: writing a field or passing the call to another function updates the container in place, and a plain bind 'p = first\_product(shelf)' copies that element, just as 'p = shelf\[0\]' does. Write 'p = &first\_product(shelf)' to link it. Use '-\> &Product' when reaching the stored record is what callers want.
 
 ```rust
 fn first_product(items: vector<Product>) -> &Product {
@@ -2361,33 +2359,33 @@ struct Area {
 
 Prefix a struct with 'value' to give it value (copy) semantics and zero heap overhead: it is stored inline inside a record or vector element, exactly like a plain integer. Reading one out of a field or element yields an independent COPY — writing to that copy never changes the original. Use a 'value struct' for small wrapper types (a point, a colour, a timestamp) that should be as cheap as the number they wrap.
 
-A plain (reference) struct differs only when you read one OUT of somewhere. Two spellings look alike, so it is worth keeping them apart:
+A plain struct is copied by a bind in the same way. What differs is what a function shares, so it is worth keeping these apart:
 
-- Binding a whole value COPIES it, always. After 'b = a' the two names are
+- A plain bind COPIES, always. After 'b = a' the two names are
 
 ```
 independent, and writing 'b' never changes 'a'. The copy goes all the way
 down, including nested structs and vectors.
 ```
 
-- Reading a struct-typed field or element gives you a VIEW: 'w = o.inner'
+- That holds for a field or an element too: after 'w = o.inner' or 'c = v\[i\]',
 
 ```
-and 'c = v[i]' name the record in place, so 'w.n = 42' changes 'o.inner'
-too. A view is not a copy — it points at the interior of what you read it
-from. (A vector-typed field is a whole value, so 'av = bx.v' copies.)
+writing 'w.n = 42' leaves 'o.inner' as it was, and 'av = bx.v' copies the
+vector. To change the original, write through its path ('o.inner.n = 42') or
+link it.
 ```
 
-- Write '&' when you want a live link where a bind would copy: 'b = &a' and
+- Write '&' when you want a live link where a bind would copy: 'b = &a',
 
 ```
-'av = &bx.v' both write through to the source.
+'av = &bx.v', 'w = &o.inner' and 'c = &v[i]' all write through to the source.
 ```
 
 - ⚠ The same expression can COPY in one position and ALIAS in another. 'av = bx.v'
 
 ```
-copies, because binding a whole value always copies — but 'f(bx.v)' hands the
+copies, because a plain bind always copies — but 'f(bx.v)' hands the
 field itself to the function, and a heap parameter shares what it is given (see
 the Vector page), so the function writes through to 'bx.v'. Binding is the copy;
 passing is not. Read the position, not just the expression.
@@ -2402,7 +2400,7 @@ value struct Point {
 
 === A struct that contains itself
 
-A field may have the struct's own type: a tree node holds its children. Write the field nullable — 'left: Tree?' — so a branch can end. A 'Tree' that must always hold another 'Tree' would never end, and the compiler refuses it: "'Tree.left: Tree' makes every Tree contain another Tree — make it 'Tree?'". A child is a value like any other field. Reading 't.left' gives a view, writing it copies the new subtree in, 'null' removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use 'reference\<Tree\>' instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: 'l = &t.left; if l { ... }'. The test narrows 'l' to a present 'Tree'; a plain 'l = t.left' would be a copy of the child.
+A field may have the struct's own type: a tree node holds its children. Write the field nullable — 'left: Tree?' — so a branch can end. A 'Tree' that must always hold another 'Tree' would never end, and the compiler refuses it: "'Tree.left: Tree' makes every Tree contain another Tree — make it 'Tree?'". A child is a value like any other field. Binding 't.left' copies the child, '&t.left' links it, writing it copies the new subtree in, 'null' removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use 'reference\<Tree\>' instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: 'l = &t.left; if l { ... }'. The test narrows 'l' to a present 'Tree'; a plain 'l = t.left' would be a copy of the child.
 
 ```rust
 struct Tree {
@@ -2663,7 +2661,7 @@ Writing null removes a subtree.
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
 ```
 
-What an update costs depends on whether the old value is still wanted. Stored back into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by '&' and write its fields: that never copies.
+What an update costs depends on whether the old value is still wanted. Stored back into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. A function that should change the record it is handed writes its fields: a plain parameter shares the caller's record, so that never copies.
 
 ```rust
   apple = Product { stock: apple.stock - 1, ..apple };
@@ -2672,7 +2670,7 @@ What an update costs depends on whether the old value is still wanted. Stored ba
 
 === Comparing structs
 
-'==' compares what two structs hold, field by field — a plain struct and a value struct alike, with no 'OpEq' to write. To ask whether two names are the SAME record, put '&' on both sides.
+'==' compares what two structs hold, field by field — a plain struct and a value struct alike, and nothing has to be written for it. To ask whether two names are the SAME record, put '&' on both sides.
 
 ```rust
   twin = Product {name: "Pear", price: 90, stock: 3 };
@@ -6107,9 +6105,9 @@ A 'for' loop drives the generator forward automatically. The body runs once per 
 
 Calling a generator runs none of its body; each advance runs exactly one more slice, up to the next 'yield', on both backends.
 
-=== Manual advance with next() and exhausted()
+=== Manual advance with \#next and exhausted()
 
-Call 'next(gen)' yourself when you need fine-grained control.
+Write 'gen\#next' to take one value yourself when you need fine-grained control.
 
 === Generators with parameters
 
@@ -6266,11 +6264,11 @@ Squares via for loop with index tracking.
   assert(trace.steps == 6, "the body ran once per value asked for: {trace.steps}");
 ```
 
-=== Manual advance with next() and exhausted()
+=== Manual advance with \#next and exhausted()
 
-'exhausted' is true once an advance has run off the END of the body — not once the last value has been handed out.  After the third value here there are no more values, and 'exhausted' is still false; it takes one more 'next' to discover the end, and that call answers null.
+'exhausted' is true once an advance has run off the END of the body — not once the last value has been handed out.  After the third value here there are no more values, and 'exhausted' is still false; it takes one more '\#next' to discover the end, and that step answers null.
 
-So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 'for', or stop on the null that 'next' answers.
+So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 'for', or stop on the null that '\#next' answers.
 
 ```rust
   gen = count_up(10, 13);
@@ -7195,7 +7193,7 @@ An operation inside a hole that cannot produce a value yields null rather than s
 
 Everything above joins the pieces into one `text`.  When the type you assign to says so, the format string \*\*builds that type instead\*\*, and the type is told which bytes you wrote and which came from a value.
 
-A type opts in by defining `lit` (for your bytes) and one `hole\_…` method per value kind it accepts: `hole\_text`, `hole\_int`, `hole\_float`, `hole\_single`, `hole\_boolean`, `hole\_character`.  There is no new syntax — the type you assign to decides — and plain `text` is unchanged.
+A type opts in by defining `operator lit` (for your bytes) and one `operator hole\_…` per value kind it accepts: `hole\_text`, `hole\_int`, `hole\_float`, `hole\_single`, `hole\_boolean`, `hole\_character`.  There is no new syntax — the type you assign to decides — and plain `text` is unchanged.
 
 ```rust
   who = "ada";
@@ -7225,14 +7223,7 @@ Each kind goes to its own method, so the type sees the real type.
   assert(q3.shape() == "<id=>< name=>[7][ada]", "an integer hole calls hole_int");
 ```
 
-The type is taken from an annotated binding, a struct-literal field or the function's declared return type.  A call argument does NOT target — `db.db\_rows("… {name}")` is an ordinary text and reports `expected Query, got text` — so route through a local:
-
-```
-  q: SqlText = "SELECT id FROM users WHERE name = {name}";
-  db.db_rows(q)
-```
-
-A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.
+The type is taken from an annotated binding, a struct-literal field, a call argument or the function's declared return type.  So `db.db\_rows("SELECT id FROM users WHERE name = {name}")` builds the parameter's type, with no local in between. A format spec on a target's hole is a compile error, because the value is handed to the type rather than rendered: there is nothing for a width to pad.
 
 ```rust
 }
@@ -7340,7 +7331,7 @@ So read `&` on a parameter as "this function may hand you back a different value
 
 === Forwarding carries it through
 
-The forwarder needs the `&` as much as the function it calls.  Its own body never assigns to the parameter, so the `&` can look unnecessary — but it is what carries the inner replacement out.  Written `fn forward\_replace(b: Box)` the assertion below fails — and the compiler says why: the replacement lands in the forwarder's own `b`, which nothing reads after the call (`warning\[dead-assignment\]`).
+The forwarder needs the `&` as much as the function it calls.  Its own body never assigns to the parameter, so the `&` can look unnecessary — but it is what carries the inner replacement out.  Written `fn forward\_replace(b: Box)` the program does not compile: a plain parameter is not handed to a `&` parameter, and the error names the cure, `b: &Box`.
 
 ```rust
   deep = Box { items: [Item { val: 1 }] };
@@ -7699,7 +7690,7 @@ Point loft at the file:
 
 It finds every function marked '\#test', runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.
 
-The name does not matter: 'test\_double\_doubles' could as well be called 'doubles'. A function without the mark is a helper, whatever it is called. (Older code names its tests 'test\_…' and has no marks. This release still runs those, and tells you to mark them; 'loft fix --apply' writes the marks.)
+The name does not matter: 'test\_double\_doubles' could as well be called 'doubles'. A function without the mark is a helper, whatever it is called.
 
 There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a 'main' and no tests. Once one '\#test' appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.
 
@@ -8354,7 +8345,7 @@ pub interface Printable {
 }
 ```
 
-Types that format in `"{x}"` and convert with `x as text`. Every scalar, `text`, struct, enum, variant and `vector` satisfies `Printable` with the built-in rendering; a type's own `operator to\_text(self: T) -\> text` (or `operator to\_text(self: T, spec: text) -\> text`) replaces it for `"{x}"` and `x as text`. `"{x:j}"` always writes the built-in JSON form.  A struct with a plain `fn to\_text` does not satisfy it until that is written with `operator`; a `hash` or a `sorted` has no text rendering and does not satisfy it.
+Types that format in `"{x}"` and convert with `x as text`. Every scalar, `text`, struct, enum, variant, `vector` and keyed collection satisfies `Printable` with the built-in rendering; a type's own `operator to\_text(self: T) -\> text` (or `operator to\_text(self: T, spec: text) -\> text`) replaces it for `"{x}"` and `x as text`. `"{x:j}"` always writes the built-in JSON form.  A struct with a plain `fn to\_text` does not satisfy it until that is written with `operator`.
 
 == Math
 
@@ -9137,13 +9128,13 @@ Does the vector hold `value`?  Compared by content, as `==` compares every type;
 pub fn min_of < T: Ordered > (v: const vector<T>) -> T?
 ```
 
-Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op \<).
+Smallest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with `\<`).
 
 ```rust
 pub fn max_of < T: Ordered > (v: const vector<T>) -> T?
 ```
 
-Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (op \<).
+Largest element in a vector, or null when the vector is empty (the type is honest about the empty case).  Works on any Ordered type (one with `\<`).
 
 ```rust
 pub fn sum < T: Addable > (v: const vector<T>, init: T? = null) -> T
@@ -9173,7 +9164,7 @@ Insert `elem` at `index`, moving the elements from there one place up: `insert(v
 pub fn sort < T: Ordered > (self: vector<T>)
 ```
 
-Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `\<` (`Ordered`) — a struct defining `op \<` sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.
+Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `\<` (`Ordered`) — a struct defining `operator compare` sorts by it — and is stable: elements that compare equal keep their order.  A null element sorts first.
 
 ```rust
 pub fn sort_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K)
@@ -9234,7 +9225,7 @@ pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want:
 ```
 
 Assert that two values are equal, naming BOTH of them when they are not.
-`assert(got == want, "…")` puts the expected value in the CONDITION, so a failure says what was got and leaves the reader to recover what was wanted by reading the expression. This says both.  Works on any type that is `Equatable` (op ==) and `Printable` (to\_text) — every built-in scalar, and a user type defining both.
+`assert(got == want, "…")` puts the expected value in the CONDITION, so a failure says what was got and leaves the reader to recover what was wanted by reading the expression. This says both.  Works on any type that is `Equatable` (every type is) and `Printable`: every scalar, `text`, struct, enum, `vector` and keyed collection, with nothing to define.
 Failure behaves exactly as `assert` does, because it IS `assert`: the run aborts (and in `--production` logs an error instead), and the reported position is the CALLER's, not this function's.  The file and line are injected by the compiler; do not pass them manually.
 
 ```rust
@@ -9547,7 +9538,7 @@ pub fn store_persist_copy(r: const reference, path: text) -> boolean fs#update
 Write an image of `r` to `path`, laid out for PAGING, and keep the live collection as it is. Use this to save a collection and for a file another program (or a browser) will READ — a vocabulary, a map, any shipped dataset — where what matters is how few pages a query touches.
 The image is a rebuilt copy, with each record placed in its collection's own order — key order for a `trie` — so one prefix is one run of pages. Records in the live store sit where they were INSERTED; written as they are, a 20-record prefix query on a 74,692-word vocabulary read 22 requests and 1.25 MB, against 4 and 0.26 MB from the rebuilt image.
 The live collection is untouched: nothing moves, so every reference you hold stays valid, and writes after this do not reach the file. Write it again to save a later state; `store\_load` reads it back. words: trie\<Word\[w\]\> = \[\] for w in vocabulary() { words += \[Word { w: w }\] } store\_persist\_copy(words, "vocab.store")   // ship this file // a reader pages it: store\_load\_prefix(local, "vocab.store", "kerk", 20)
-A `reference\<T\>` to a record in the same collection is carried: it names the same record in the image.  Returns `false` on an I/O or format error, and for a collection the image cannot carry — one holding a reference into another store. The image is sized to its content, with none of the growth slack the live store keeps.  Beside it goes its layout (`\<path\>.dschema`).  A guard (`\<path\>.guard`, the SHA-256 of both files) is not written here: whoever wants one writes it, and a load then says when the file differs from the one it was written for.
+A `reference\<T\>` to a record in the same collection is carried: it names the same record in the image.  Returns `false` on an I/O or format error, and for a collection the image cannot carry: one holding a reference into another store, or to a struct kept inside another one (`g.at = r.pos`: point at `r` and read its `pos`). Nothing is written then. The image is sized to its content, with none of the growth slack the live store keeps.  Beside it goes its layout (`\<path\>.dschema`).  A guard (`\<path\>.guard`, the SHA-256 of both files) is not written here: whoever wants one writes it, and a load then says when the file differs from the one it was written for.
 
 ```rust
 pub fn store_load(r: reference, path: text) -> boolean fs#read
@@ -10087,10 +10078,10 @@ pub interface Steps {
 }
 ```
 
-A type a `for` steps and `next(x)` takes one item from: it declares `operator next`, which answers its item or `null` at the end.  A generic over a cursor bounds on it:
+A type a `for` steps and `x\#next` takes one item from: it declares `operator next`, which answers its item or `null` at the end.  A generic over a cursor bounds on it:
 ```loft fn firsts\<C: Steps\>(c: C) -\> iterator\<C.Item\> { for x in c { yield x; } } ```
-\*\*Any source a `for` walks becomes a cursor with `as iterator\<T\>`\*\* — a vector, a slice, a range, a plain enum, a text (`iterator\<character\>`), a `sorted`, `index`, `hash`, `spatial` or `trie` — and gives the same items in the same order.  A cursor is one place every holder shares: `next(it)` takes one item, `peek(it)` answers the next item and leaves it there, and a `for x in it` goes on from where `next` left it.  What else a cursor answers is written in its type: `iterator\<T\[\#index\]\>` (`it\#index`, the position of the item last taken), `\[\#count\]` (`it\#count`, items taken so far), `\[\#remove\]` (`it\#remove` removes the item last taken from the collection), `\[\#last\]` (`it\#last` in a loop over it), and a parameter `c: iterator\<T\[\#break\]\>` may end its caller's loop over `c` with `c\#break`.
-```loft v = \[10, 20, 30\]; it = v as iterator\<integer\[\#index\]\>; first = next(it);        // 10, it\#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 ```
+\*\*Any source a `for` walks becomes a cursor with `as iterator\<T\>`\*\* — a vector, a slice, a range, a plain enum, a text (`iterator\<character\>`), a `sorted`, `index`, `hash`, `spatial` or `trie` — and gives the same items in the same order.  A cursor is one place every holder shares: `it\#next` takes one item, `peek(it)` answers the next item and leaves it there, and a `for x in it` goes on from where `it\#next` left it.  What else a cursor answers is written in its type: `iterator\<T\[\#index\]\>` (`it\#index`, the position of the item last taken), `\[\#count\]` (`it\#count`, items taken so far), `\[\#remove\]` (`it\#remove` removes the item last taken from the collection), `\[\#last\]` (`it\#last` in a loop over it), and a parameter `c: iterator\<T\[\#break\]\>` may end its caller's loop over `c` with `c\#break`.
+```loft v = \[10, 20, 30\]; it = v as iterator\<integer\[\#index\]\>; first = it\#next;         // 10, it\#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 ```
 
 == Lazy map and filter
 

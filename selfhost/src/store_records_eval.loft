@@ -2006,9 +2006,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     bracket_nid: r.bracket_nid,
     bracket_stores: [for bs in r.bracket_stores { bs }],
     freed_temps: r.freed_temps,
-    par_sources: [for ps in r.par_sources {
-      ParSource { val: Val { pts: [for q in ps.val.pts { q }], corr: [for c in ps.val.corr { c }] }, worker: ps.worker }
-    }],
+    par_left_found: [for f in r.par_left_found { f }],
     member_tuple: r.member_tuple,
     identity_operand: false,
     pairs: r.pairs,

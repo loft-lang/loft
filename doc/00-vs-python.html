@@ -503,12 +503,8 @@ taken = it#next ?? <span class="nm">0</span>;            <span class="cm">// 10<
 
 doubled = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].map(|x| { x * <span class="nm">2</span> });    <span class="cm">// [2, 4, 6] — a vector, built at once</span>
 
-<span class="cm">// The lazy form is a generator: nothing runs until an item is asked for.</span>
-<span class="kw">fn</span> lazy_map&lt;T, U&gt;(self: iterator&lt;T&gt;, f: <span class="kw">fn</span>(T) -&gt; U) -&gt; iterator&lt;U&gt; {
-    #ends <span class="st">"self ends"</span>
-    <span class="kw">for</span> x <span class="kw">in</span> self { <span class="kw">yield</span> f(x); }
-}
-big = squares(<span class="nm">1000000</span>).lazy_map(|x| { x + <span class="nm">1</span> });
+<span class="cm">// Over a generator map is lazy: nothing runs until an item is asked for.</span>
+big = squares(<span class="nm">1000000</span>).map(|x| { x + <span class="nm">1</span> });
 only = big#next ?? <span class="nm">0</span>;            <span class="cm">// 2 — one square was made, not a million</span></code></pre>
 </div>
 <div>

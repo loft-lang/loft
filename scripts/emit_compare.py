@@ -469,6 +469,7 @@ def main():
     here = {k: v for k, v in os.environ.items() if k != "LOFT_LIB_PATH"}
     env = {**scratch.shared_native_env(ROOT, loft, here), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
     tools = {"loft": loft, "form": o.form, "std": os.path.join(ROOT, "target", "selfhost-tools", "std.store")}
+    scratch.allow_offered_loft()
     for t in TOOL_OF.values():
         src, tenv, opts = scratch.tool_spec(ROOT, t, env)
         tools["tier"] = "ship" if opts["ship"] else "semantics (-O1)"

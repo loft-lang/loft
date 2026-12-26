@@ -1,0 +1,930 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — the scope and lifetime tracker.  Which place an expression names: the variable it is
+// rooted at, the field and the element reads between them, for a value a binding views
+// (`@FR-B-View`), for the source a loop's variable steps over (`@FR-I-Item`) and for the record
+// or collection an operator is handed.  The twin of `scopes::places`; the view walk
+// (`scope_view_walk`) reads the answers.
+
+use ir;
+use scope_fn;
+use scope_args;
+use binds;
+use opt_vr_disturb;
+use own;
+use cgen_types;
+use scope_call_writes::(Env, StepPlace);
+
+const ANY = 4294967295;
+const MAXD = 255;
+
+pub fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
+  if i >= len(args) {
+    return null;
+  }
+  match scope_fn::unspan(args[i]!) {
+    NdInt { n } => n,
+    _ => null
+  }
+}
+
+// `grown_containers`' field offset of an `OpNewRecord(parent, tp, fld)`: -1 when the type or
+// the field cannot be read.
+pub fn new_record_offset(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>, fld: integer) -> integer {
+  record_field_offset(b, f, args, 1, fld)
+}
+
+// The same for a growth that names its record's type at `tp_arg` (`OpFillKeyed`: 3).
+pub fn record_field_offset(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>, tp_arg: integer, fld: integer) -> integer {
+  tp = -1;
+  match scope_fn::unspan(args[0]!) {
+    NdVar { n: c } => {
+      td = type_def_nr(scope_fn::tp(f, c));
+      tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
+    },
+    _ => {
+      tp = int_arg(args, tp_arg) ?? -1;
+    }
+  }
+  if tp < 0 || tp >= len(b.types) || len(b.types[tp].parts) == 0 {
+    return -1;
+  }
+  fields: vector<ir::DbField> = match b.types[tp].parts[0]! { PtStruct { fields } => fields, PtEnumValue { fields } => fields, _ => [] };
+  if fld < 0 || fld >= len(fields) { -1 } else { fields[fld]!.position }
+}
+
+pub fn type_def_nr(t: ir::TypeT) -> integer {
+  match scope_fn::base(t) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  }
+}
+
+// A place a value views: the root variable, the field (`ANY` the whole variable), the depth.
+pub struct VPlace {
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
+}
+
+pub struct ElemIdx {
+  pub run: integer,
+  pub idx: integer,
+}
+
+// `use_analysis::projection_walk_depth`'s `ncr` peel: a `!` unwrap is the read it bound when
+// that read is a place-returning call, or when the unwrap BORROWS (its type carries deps); one
+// with no deps holds a value of its own, not a place (`@FR-B-View`, loft#2932).
+fn discharges_a_borrow(b: ir::Bundle, bl: ir::Block) -> boolean {
+  if len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+    return true;
+  }
+  match scope_fn::unspan(bl.operators[0] ?? ir::NdNull) {
+    NdSet { inner: rhs } => {
+      prc = match scope_fn::unspan(rhs) { NdBlock { block } => place_ref_inner_vw(block[0]!), _ => ir::NdNull };
+      inner = if prc is NdNull { scope_fn::unspan(rhs) } else { prc };
+      match inner {
+        NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+pub fn root_elem_idx(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
+  cur = value;
+  has_i = false;
+  root_i = 0;
+  run_since = ANY;
+  for _ in 0..100000 {
+    u = scope_fn::unspan(cur);
+    match u {
+      NdBlock { block } => {
+        bl = block[0]!;
+        if bl.name == "ncr" && len(bl.operators) > 0 && discharges_a_borrow(b, bl) {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: tmp, inner: rhs } => {
+              last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+              if last_ok {
+                cur = rhs;
+                continue;
+              }
+            },
+            _ => {}
+          }
+        }
+        return null;
+      },
+      NdCall { def_nr, args } => {
+        name = scope_args::def_name(b, def_nr);
+        if (name == "OpRefFromChildRec" || name == "OpSlotTag") && len(args) > 0 {
+          cur = args[0]!;
+          continue;
+        }
+        if !(own::is_projection_op(b, def_nr) || name == "OpGetVectorNullable" || name == "OpVectorRefNullable") {
+          return null;
+        }
+        if name == "OpGetField" {
+          off = int_arg(args, 1);
+          if off != null {
+            run_since = if run_since == ANY { off! } else { run_since + off! };
+          }
+        } else {
+          last_i = if name != "OpGetRecord" && len(args) > 0 { int_arg(args, len(args) - 1) } else { null };
+          if last_i != null {
+            has_i = true;
+            root_i = last_i!;
+          } else {
+            has_i = false;
+          }
+          run_since = ANY;
+        }
+        if len(args) == 0 {
+          return null;
+        }
+        first = args[0]!;
+        dv = discharged_variable(first);
+        next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
+        match next {
+          NdVar => return if has_i { ElemIdx { run: run_since, idx: root_i } } else { null },
+          _ => { cur = next; },
+        }
+      },
+      _ => return null,
+    }
+  }
+  null
+}
+
+// `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
+// reads as projections, since `v[i]` is typed `τ?` (`@FR-N-Index`); null for no place.  The
+// depth tells a view a growth of `vv[0]` moves (`vv[0][0]`) from the element slot `a = vv[0]`
+// that re-reads the repointed handle (`@FR-B-View-Depth`).
+pub fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
+  view_source_place_depth_at(b, value, 0)
+}
+
+fn place_ref_inner_vw(bl: ir::Block) -> ir::Node {
+  if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+    return ir::NdNull;
+  }
+  k = len(bl.operators) - 2;
+  while k >= 0 {
+    match scope_fn::unspan(bl.operators[k]!) {
+      NdSet { inner: c } => {
+        cu = scope_fn::unspan(c);
+        if (cu is NdCall) || (cu is NdCallRef) {
+          return cu;
+        }
+      },
+      _ => {}
+    }
+    k -= 1;
+  }
+  ir::NdNull
+}
+
+fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: integer) -> VPlace? {
+  if call_depth > 8 {
+    return null;
+  }
+  cur = value;
+  field = ANY;
+  elems = 0;
+  in_run = false;
+  slot_vars: vector<integer> = [];
+  slot_reads: vector<ir::Node> = [];
+  for _ in 0..100000 {
+    u = scope_fn::unspan(cur);
+    if elems > 0 || field != ANY {
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in, as a parameter is.
+      cap = own::captured_place(b, u);
+      if cap != null {
+        return VPlace { v: cap!.v, f: if field == ANY { cap!.f } else { cap!.f + field }, depth: elems };
+      }
+    }
+    match u {
+      NdBlock { block } => {
+        bl = block[0]!;
+        if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: stmp, inner: sread } => {
+              slot_vars += [stmp];
+              slot_reads += [sread];
+              cur = bl.operators[1]!;
+              continue;
+            },
+            _ => {}
+          }
+        }
+        prc = place_ref_inner_vw(bl);
+        if !(prc is NdNull) {
+          cur = prc;
+          continue;
+        }
+        if bl.name == "ncr" && len(bl.operators) > 0 && discharges_a_borrow(b, bl) {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: tmp, inner: rhs } => {
+              last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+              if last_ok {
+                cur = rhs;
+                continue;
+              }
+            },
+            _ => {}
+          }
+        }
+        return null;
+      },
+      NdIf { cond, t, f } => {
+        sv = own::variant_check_subject(b, t, f);
+        if sv != null {
+          return VPlace { v: sv!, f: field, depth: elems };
+        }
+        if binds::tag_read_payload(b, cond, t, f) {
+          cur = t;
+          continue;
+        }
+        return null;
+      },
+      NdCall { def_nr, args } => {
+        name = scope_args::def_name(b, def_nr);
+        if name == "OpWalkVec" {
+          if len(args) == 0 {
+            return null;
+          }
+          wfirst = args[0]!;
+          wdv = discharged_variable(wfirst);
+          wnext = if wdv is NdNull { scope_fn::unspan(wfirst) } else { wdv };
+          match wnext {
+            NdVar { n: wc } => return if elems > 0 || field != ANY { VPlace { v: wc, f: field, depth: elems } } else { null },
+            _ => { cur = wnext; continue; }
+          }
+        }
+        if name == "OpRefFromChildRec" && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: cd } => if cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref {
+              cur = args[0]!;
+              continue;
+            },
+            _ => {}
+          }
+        }
+        if name == "OpSlotTag" && len(args) > 0 && !own::holds_no_store(b, args[0]!) {
+          is_ret_ref = match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref,
+            _ => false
+          };
+          if !is_ret_ref {
+            elems = if elems < 255 { elems + 1 } else { 255 };
+            in_run = false;
+          }
+          cur = args[0]!;
+          continue;
+        }
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+          return place_return_vplace(b, def_nr, args, field, elems, in_run, call_depth + 1);
+        }
+        if !(own::is_projection_op(b, def_nr) || name == "OpGetVectorNullable" || name == "OpVectorRefNullable") {
+          return null;
+        }
+        if name == "OpGetField" {
+          off = int_arg(args, 1);
+          if off != null {
+            field = if in_run && field != ANY { field + off! } else { off! };
+          }
+          in_run = true;
+        } else {
+          elems = if elems < 255 { elems + 1 } else { 255 };
+          in_run = false;
+        }
+        if len(args) == 0 {
+          return null;
+        }
+        first = args[0]!;
+        dv = discharged_variable(first);
+        next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
+        match next {
+          NdVar { n } => {
+            rebound = ir::NdNull;
+            for sv2 in slot_vars {
+              if sv2 == n {
+                rebound = slot_reads[sv2#index]!;
+                break;
+              }
+            }
+            if !(rebound is NdNull) {
+              cur = rebound;
+              continue;
+            }
+            return VPlace { v: n, f: field, depth: elems };
+          },
+          _ => { cur = next; },
+        }
+      },
+      // `@FR-B-Copy` — a tuple local's member is a place inside the tuple, as a field is inside
+      // a record (loft#2880).  The member index is not added: two members read as one place.
+      NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null {
+        return VPlace { v: t, f: field, depth: elems };
+      } else {
+        return null;
+      },
+      _ => return null,
+    }
+  }
+  null
+}
+
+// `@FR-B-RefType-Return` (`use_analysis::place_return_walk`): compose the outer projection chain
+// with a `-> &T` call's return projections rooted at its borrowed parameter.
+fn place_return_vplace(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, outer_field: integer, outer_elems: integer, outer_in_run: boolean, call_depth: integer) -> VPlace? {
+  if call_depth > 8 {
+    return null;
+  }
+  cdef = b.data.definitions[fn_nr]!;
+  rdeps = scope_fn::depend(cdef.returned[0] ?? ir::TyVoid);
+  p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+  if p < 0 || p >= len(args) {
+    return null;
+  }
+  arg = scope_fn::unspan(args[p]!);
+  match arg {
+    NdCall { def_nr: cs, args: cargs } => if scope_args::def_name(b, cs) == "OpCreateStack" && len(cargs) > 0 {
+      arg = scope_fn::unspan(cargs[0]!);
+    },
+    _ => {}
+  }
+  cplaces: vector<VPlace> = [];
+  if len(cdef.code) > 0 {
+    collect_callee_param_vplaces(b, cdef.code[0]!, p, call_depth, cplaces);
+  }
+  cal_field = ANY;
+  cal_elems = 0;
+  if len(cplaces) > 0 {
+    first_f = cplaces[0]!.f;
+    same_f = true;
+    for cp in cplaces {
+      if cp.f != first_f {
+        same_f = false;
+      }
+      if cp.depth > cal_elems {
+        cal_elems = cp.depth;
+      }
+    }
+    cal_field = if same_f { first_f } else { ANY };
+  }
+  comb_elems = if cal_elems + outer_elems < 255 { cal_elems + outer_elems } else { 255 };
+  comb_field = if cal_elems > 0 {
+    cal_field
+  } else if cal_field == ANY {
+    outer_field
+  } else if outer_field == ANY {
+    cal_field
+  } else if outer_in_run {
+    cal_field + outer_field
+  } else {
+    cal_field
+  };
+  dv = discharged_variable(arg);
+  arg_u = if dv is NdNull { arg } else { dv };
+  match arg_u {
+    NdVar { n: c } => return VPlace { v: c, f: comb_field, depth: comb_elems },
+    _ => {}
+  }
+  bp = view_source_place_depth_at(b, arg_u, call_depth + 1);
+  if bp == null {
+    return null;
+  }
+  final_elems = if bp!.depth + comb_elems < 255 { bp!.depth + comb_elems } else { 255 };
+  final_field = if bp!.depth > 0 {
+    bp!.f
+  } else if bp!.f == ANY {
+    comb_field
+  } else if comb_field == ANY {
+    bp!.f
+  } else {
+    bp!.f + comb_field
+  };
+  VPlace { v: bp!.v, f: final_field, depth: final_elems }
+}
+
+fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: integer, call_depth: integer, out: vector<VPlace>) {
+  if call_depth > 8 {
+    return;
+  }
+  env = Env { vars: [], vals: [], steps: [] };
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { env.vars += [sv]; env.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(ops) - 1;
+      #decreases k
+      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 && !(scope_fn::unspan(ops[k]!) is NdReturn) {
+        collect_leaf_param_vplace(b, ops[k]!, param_var, env, call_depth, 0, out);
+      }
+    },
+    _ => {}
+  }
+  walk_return_vplaces(b, code, param_var, env, call_depth, out);
+}
+
+fn walk_return_vplaces(b: ir::Bundle, n: ir::Node, param_var: integer, env: Env, call_depth: integer, out: vector<VPlace>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner } => collect_leaf_param_vplace(b, inner, param_var, env, call_depth, 0, out),
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    walk_return_vplaces(b, c, param_var, env, call_depth, out);
+  }
+}
+
+fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, env: Env, call_depth: integer, step: integer, out: vector<VPlace>) {
+  if step > 12 {
+    return;
+  }
+  u = scope_fn::unspan(val);
+  match u {
+    NdNull => {},
+    NdIf { t, f } => {
+      collect_leaf_param_vplace(b, t, param_var, env, call_depth, step + 1, out);
+      collect_leaf_param_vplace(b, f, param_var, env, call_depth, step + 1, out);
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
+      for op in ops {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(ops) - 1;
+      #decreases k
+      while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 {
+        collect_leaf_param_vplace(b, ops[k]!, param_var, inner, call_depth, step + 1, out);
+      }
+    },
+    NdInsert { items } => {
+      inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
+      for op in items {
+        match scope_fn::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { inner.vars += [sv]; inner.vals += [rhs]; },
+          _ => {}
+        }
+      }
+      k = len(items) - 1;
+      #decreases k
+      while k >= 0 && (scope_fn::unspan(items[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 {
+        collect_leaf_param_vplace(b, items[k]!, param_var, inner, call_depth, step + 1, out);
+      }
+    },
+    NdVar { n: v } => {
+      if v == param_var {
+        out += [VPlace { v: param_var, f: ANY, depth: 0 }];
+      } else {
+        k = len(env.vars) - 1;
+        while k >= 0 {
+          if env.vars[k]! == v {
+            collect_leaf_param_vplace(b, env.vals[k]!, param_var, env, call_depth, step + 1, out);
+            return;
+          }
+          k -= 1;
+        }
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      nm = scope_args::def_name(b, d);
+      if (nm == "OpVarRef" || nm == "OpGetStackRef" || nm == "OpGetSlotRef") && len(args) > 0 {
+        collect_leaf_param_vplace(b, args[0]!, param_var, env, call_depth, step + 1, out);
+        return;
+      }
+      vp = view_source_place_depth_at(b, u, call_depth);
+      if vp != null {
+        if vp!.v == param_var {
+          out += [vp!];
+        } else {
+          k = len(env.vars) - 1;
+          while k >= 0 {
+            if env.vars[k]! == vp!.v {
+              bp = view_source_place_depth_at(b, env.vals[k]!, call_depth);
+              if bp != null && bp!.v == param_var {
+                ce = if bp!.depth + vp!.depth < 255 { bp!.depth + vp!.depth } else { 255 };
+                cf = if bp!.depth > 0 { bp!.f } else if bp!.f == ANY { vp!.f } else if vp!.f == ANY { bp!.f } else { bp!.f + vp!.f };
+                out += [VPlace { v: param_var, f: cf, depth: ce }];
+              }
+              return;
+            }
+            k -= 1;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+// `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
+fn discharged_variable(v: ir::Node) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncr" && len(bl.operators) == 2 {
+        ok_test = match scope_fn::unspan(bl.operators[0]!) { NdIf { f } => scope_fn::unspan(f) is NdNull, _ => false };
+        if ok_test && (scope_fn::unspan(bl.operators[1]!) is NdVar) {
+          return scope_fn::unspan(bl.operators[1]!);
+        }
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull,
+  }
+}
+
+// `@FR-I-Item`, `@FR-B-View`: the places each
+// step variable reads out of, one element read below the collection its `OpStep` /
+// `OpStepKey` steps or its nullable element read indexes.  Read off the step's `Set`, where
+// the parser registers it while it builds that `Set`.
+pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<StepPlace> {
+  out: vector<StepPlace> = [];
+  step_sets_in(b, code, f, code, out);
+  out
+}
+
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if own::is_loop_step_view(f, var) {
+      step_reads_in(b, f, code, inner, var, out);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    step_sets_in(b, c, f, code, out);
+  }
+}
+
+// The value a held loop source `_vector_N` is first bound to: the loop's source expression
+// (`src_exprs`), which the parser hands `register_loop_step_view` beside the step's own reads.
+fn first_set_of(n: ir::Node, v: integer) -> ir::Node {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var == v {
+      return inner;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = first_set_of(c, v);
+    if !(r is NdNull) {
+      return r;
+    }
+  }
+  ir::NdNull
+}
+
+fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, step: integer, out: vector<StepPlace>) {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      name = scope_args::def_name(b, def_nr);
+      if (name == "OpGetVectorNullable" || name == "OpVectorRefNullable") && len(args) > 0 {
+        add_step_place(b, f, code, args[0]!, step, out);
+      } else if (name == "OpStep" || name == "OpStepKey") && len(args) >= 2 {
+        add_step_place(b, f, code, args[1]!, step, out);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    step_reads_in(b, f, code, c, step, out);
+  }
+}
+
+// `add_expr`: a sorted, hash, spatial or trie range reads its collection argument; the place is
+// `named_place_depth`'s (a bare variable is the whole of it, `OpWalkVec` peeled) one element
+// read deeper.
+fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<StepPlace>) {
+  inner = scope_fn::unspan(e);
+  // The parser registers the places before `isolate_replaced_walk_sources`
+  // steps the walk through `if __walk_rep_N == 0 { source } else { __walk_cp_N }`: the
+  // places are the source's.
+  match inner {
+    NdIf { t, f: el } => match scope_fn::unspan(el) {
+      NdVar { n: cp } => if scope_fn::fn_label(f, cp).starts_with("__walk_cp_") {
+        inner = scope_fn::unspan(t);
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  match inner {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_radix_sorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
+        inner = scope_fn::unspan(args[0]!);
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdVar { n: held } => if held >= 0 && held < len(f.variables) && (f.variables[held]!.iteration_source || f.variables[held]!.walk_scratch || scope_fn::fn_label(f, held).contains("hash_scratch")) {
+      src = first_set_of(code, held);
+      from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
+      if !(src is NdNull) && !from_copy {
+        add_step_place(b, f, code, src, step, out);
+        return;
+      }
+    },
+    _ => {}
+  }
+  p: VPlace? = match inner {
+    NdVar { n: c } => VPlace { v: c, f: ANY, depth: 0 },
+    _ => view_source_place_depth(b, inner)
+  };
+  if p == null {
+    return;
+  }
+  elems = p!.depth + 1;
+  for o in out {
+    if o.var == step && o.v == p!.v && o.f == p!.f {
+      if elems > o.depth {
+        out[o#index].depth = elems;
+      }
+      return;
+    }
+  }
+  out += [StepPlace { var: step, v: p!.v, f: p!.f, depth: elems }];
+}
+
+// Every place the value of a `Set` views (the twin
+// of `ir_elem_pairs`', whose place type is private there).  Read only by the walk that names
+// views to materialise: the copy a branch-valued binding needs is made per arm, which is
+// `@FR-O-Complete`'s per-path fact, not one verdict for the whole `Set`.
+pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<VPlace> {
+  out: vector<VPlace> = [];
+  view_place_in(b, value, f, Env { vars: [], vals: [], steps: [] }, 0, out);
+  out
+}
+
+// Both arms of a branch name their places, and two fields of one container stay two places:
+// `@FR-B-Disturb` ends a place, and a disturbance of a third field ends neither.  A place in a
+// compiler-generated container (a vector literal's backing) is a mint here, since nothing in the
+// program can disturb it.
+#long "inherited"
+pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+  if depth > 16 || len(out) >= 8 {
+    return;
+  }
+  u = scope_fn::unspan(value);
+  match u {
+    NdIf { t, f: e } => {
+      view_place_in(b, t, f, env, depth + 1, out);
+      view_place_in(b, e, f, env, depth + 1, out);
+      return;
+    },
+    NdBlock { block } => {
+      prc = place_ref_inner_vw(block[0]!);
+      if !(prc is NdNull) {
+        view_place_in(b, prc, f, env, depth + 1, out);
+        return;
+      }
+      block_tail_place(b, block[0]!.operators, f, env, depth, out);
+      return;
+    },
+    NdInsert { items } => {
+      block_tail_place(b, items, f, env, depth, out);
+      return;
+    },
+    NdCallRef { var: fv, args } => {
+      ret_ref = match scope_fn::base(scope_fn::tp(f, fv)) {
+        TyFunction { consts } => ((consts >> 32) & 1) != 0,
+        _ => false
+      };
+      if ret_ref {
+        for arg in args {
+          arg_in = scope_fn::unspan(arg);
+          match arg_in {
+            NdCall { def_nr: cs, args: cargs } => if scope_args::def_name(b, cs) == "OpCreateStack" && len(cargs) > 0 {
+              arg_in = cargs[0]!;
+            },
+            _ => {}
+          }
+          ap = opt_vr_disturb::named_place(b, arg_in);
+          if ap.v >= 0 && !scope_fn::is_hidden_container(f, ap.v) {
+            ed = if ap.depth < 1 { 1 } else { ap.depth };
+            merged_cr = false;
+            for o in out {
+              if o.v == ap.v && o.f == ap.f {
+                if ed > o.depth {
+                  out[o#index].depth = ed;
+                }
+                merged_cr = true;
+              }
+            }
+            if !merged_cr {
+              out += [VPlace { v: ap.v, f: ap.f, depth: ed }];
+            }
+          }
+        }
+        return;
+      }
+    },
+    NdCall { def_nr: d_nr, args } => {
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) {
+        view_place_in(b, args[0]!, f, env, depth + 1, out);
+        return;
+      }
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.returned_ref {
+        cdef = b.data.definitions[d_nr]!;
+        rdeps = scope_fn::depend(cdef.returned[0] ?? ir::TyVoid);
+        p_idx = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+        if p_idx >= 0 && p_idx < len(args) {
+          bp = opt_vr_disturb::call_arg_place(b, args[p_idx]!);
+          if bp.v >= 0 && !scope_fn::is_hidden_container(f, bp.v) {
+            cplaces: vector<VPlace> = [];
+            if len(cdef.code) > 0 {
+              collect_callee_param_vplaces(b, cdef.code[0]!, p_idx, 0, cplaces);
+            }
+            if len(cplaces) == 0 {
+              ed0 = if bp.depth < 1 { 1 } else { bp.depth };
+              merged0 = false;
+              for o in out {
+                if o.v == bp.v && o.f == bp.f {
+                  if ed0 > o.depth {
+                    out[o#index].depth = ed0;
+                  }
+                  merged0 = true;
+                }
+              }
+              if !merged0 {
+                out += [VPlace { v: bp.v, f: bp.f, depth: ed0 }];
+              }
+            } else {
+              sd = binds::out_of_line_def(b, cdef.returned[0] ?? ir::TyVoid);
+              slot_place = sd != null && len([for ca in cdef.attributes if binds::slot_link_def(b, ca.typedef[0] ?? ir::TyVoid) == sd { 1 }]) > 0;
+              for cp in cplaces {
+                eff_d = if slot_place && cp.f == ANY && cp.depth < 1 { 1 } else { cp.depth };
+                comp = opt_vr_disturb::compose(bp, cp.f, eff_d);
+                merged_c = false;
+                for o in out {
+                  if o.v == comp.v && o.f == comp.f {
+                    if comp.depth > o.depth {
+                      out[o#index].depth = comp.depth;
+                    }
+                    merged_c = true;
+                  }
+                }
+                if !merged_c {
+                  out += [VPlace { v: comp.v, f: comp.f, depth: comp.depth }];
+                }
+              }
+            }
+          }
+        }
+        return;
+      }
+    },
+    NdVar { n: x } => {
+      // A loop's step variable views the places its step reads (`loop_step_view_places`).
+      stepped = false;
+      for sp in env.steps {
+        if sp.var == x {
+          stepped = true;
+          merged = false;
+          for o in out {
+            if o.v == sp.v && o.f == sp.f {
+              if sp.depth > o.depth {
+                out[o#index].depth = sp.depth;
+              }
+              merged = true;
+            }
+          }
+          if !merged {
+            out += [VPlace { v: sp.v, f: sp.f, depth: sp.depth }];
+          }
+        }
+      }
+      if stepped {
+        return;
+      }
+      k = len(env.vars) - 1;
+      while k >= 0 {
+        if env.vars[k]! == x {
+          view_place_in(b, env.vals[k]!, f, env, depth + 1, out);
+          return;
+        }
+        k -= 1;
+      }
+      return;
+    },
+    _ => {}
+  }
+  p = view_source_place_depth(b, u);
+  if p == null {
+    return;
+  }
+  c = p!.v;
+  if scope_fn::is_compiler_generated(f, c) && env_variable("LOFT_NO_TEMP_VIEW_PLACE") == null {
+    tk = len(env.vars) - 1;
+    #decreases tk
+    while tk >= 0 {
+      if env.vars[tk]! == c {
+        sub: vector<VPlace> = [];
+        view_place_in(b, env.vals[tk]!, f, env, depth + 1, sub);
+        for sp in sub {
+          sd = if sp.depth + p!.depth > MAXD { MAXD } else { sp.depth + p!.depth };
+          found = false;
+          for o in out {
+            if o.v == sp.v && o.f == sp.f {
+              if sd > o.depth {
+                out[o#index].depth = sd;
+              }
+              found = true;
+              break;
+            }
+          }
+          if !found {
+            out += [VPlace { v: sp.v, f: sp.f, depth: sd }];
+          }
+        }
+        return;
+      }
+      tk -= 1;
+    }
+  }
+  // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
+  // parameter's shadow): a member read off it is the author's projection (loft#2880).
+  made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
+  // `@FR-P-Cap-View` — a read rooted at a match capture, or at a temp borrowing a vector, names that place.
+  through_cap = scope_fn::is_pattern_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+  if scope_fn::is_hidden_container(f, c) && !through_cap && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
+    return;
+  }
+  for o in out {
+    if o.v == c && o.f == p!.f {
+      if p!.depth > o.depth {
+        out[o#index].depth = p!.depth;
+      }
+      return;
+    }
+  }
+  out += [VPlace { v: c, f: p!.f, depth: p!.depth }];
+}
+
+fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+  k = len(ops) - 1;
+  #decreases k
+  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+    k -= 1;
+  }
+  if k < 0 {
+    return;
+  }
+  inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
+  for o in ops {
+    match scope_fn::unspan(o) {
+      NdSet { var, inner: val } => {
+        inner.vars += [var];
+        inner.vals += [val];
+      },
+      _ => {}
+    }
+  }
+  view_place_in(b, ops[k]!, f, inner, depth + 1, out);
+}
+
+// The bytes of the record view `v` names; unknown reads as
+// everything.
+pub fn view_size(b: ir::Bundle, f: ir::Function, v: integer) -> integer {
+  d = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) ?? -1;
+  if d < 0 || d >= len(b.data.definitions) {
+    return ANY;
+  }
+  type_size(b, b.data.definitions[d]!.known_type)
+}
+
+pub fn type_size(b: ir::Bundle, kt: integer) -> integer {
+  if kt < 0 || kt >= len(b.types) { ANY } else { b.types[kt]!.size }
+}

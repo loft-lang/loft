@@ -527,6 +527,8 @@ pub struct El {
   pub header_sweep: integer = 0,
   // `Parser::swept_fns`: the function the header sweep declared for each `fn`, by file and node.
   pub swept_fns: hash<SweptFn[key]>,
+  // `Parser::forward_constants`: the constants whose type the header sweep could not know.
+  pub forward_constants: vector<integer>,
   // `Parser`'s step lowering (C23-R9): `c#next` reaches the step a written `next(c)` would, and
   // only the written call is refused (`el_ex_null::refuse_step_by_name`).
   pub stepping: boolean,

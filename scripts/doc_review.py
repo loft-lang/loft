@@ -111,17 +111,19 @@ def repo_make_targets():
 
 
 def repo_flags():
-    """Real CLI flags declared in src/*.rs (None if absent) — for ref resolution."""
+    """The flags of loft (src/*.rs) and of the script that installs it (None if absent)."""
     out = set()
     for f in glob.glob("src/*.rs"):
         out |= set(re.findall(r'"(--[a-z][a-z0-9-]+)"', open(f, encoding="utf-8", errors="replace").read()))
+    for f in glob.glob("scripts/install.sh"):
+        out |= set(re.findall(r"^\s*(--[a-z][a-z0-9-]+)\)", open(f, encoding="utf-8").read(), re.M))
     return out or None
 
 
 # A command whose own flags are not `loft` CLI flags.  For `cargo run … -- <args>`,
 # flags after ` -- ` go to the binary and are checked when the binary is `loft`.
 FOREIGN_CMD = re.compile(
-    r"^\s*(?:\$\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*"
+    r"^\s*(?:\$\s+)?(?:\w+=\$\(|(?:[A-Z_][A-Z0-9_]*=\S*\s+)*)"
     r"(?:cargo|rustc|rustup|git|gh|python3?|npm|vsce|code|apt|brew|curl|valgrind|gdb|lldb)\b"
 )
 CARGO_RUN_LOFT = re.compile(
@@ -134,11 +136,17 @@ def code_refs(lines):
     fences) — prose like "make sense" and foreign tool commands are ignored, so
     resolution has no false hits."""
     targets, flags = set(), set()
-    fenced = False
+    fenced, foreign = False, False
     for l in lines:
         if l.strip().startswith("```"):
-            fenced = not fenced
+            fenced, foreign = not fenced, False
             continue
+        # A line that continues a foreign command (`\` at the end of the one before) is its own.
+        goes_on = fenced and l.rstrip().endswith("\\")
+        if foreign:
+            foreign = goes_on
+            continue
+        foreign = goes_on and bool(FOREIGN_CMD.match(l))
         for span in ([l] if fenced else CODE_SPAN.findall(l)):
             targets |= set(MAKE_CMD.findall(span))
             if FOREIGN_CMD.match(span):

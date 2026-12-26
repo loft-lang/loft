@@ -3684,3 +3684,28 @@ pub fn wasm_host_log(msg: &str) {
     #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))))]
     let _ = msg;
 }
+
+/// Whole seconds of a clock that only goes up, from a start of its own: for a question asked often.
+/// On Linux the kernel's coarse clock, a few milliseconds late and a quarter of the cost of
+/// [`std::time::Instant::now`].
+#[cfg(target_os = "linux")]
+#[inline]
+#[must_use]
+pub fn coarse_seconds() -> u64 {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the clock writes the one `timespec` it is handed.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_COARSE, &raw mut t) };
+    t.tv_sec as u64
+}
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn coarse_seconds() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
+}

@@ -573,6 +573,8 @@ pub struct PagedReader<P: PageProvider> {
     /// The image predates sidecar version 3: a text record holding one NUL byte is the null
     /// text (`@FR-L-Null-Text`).  Set by the layout gate.
     pub legacy_nul: bool,
+    /// The words the entry now copied has taken so far ([`PagedReader::take`]).
+    taken: u64,
     provider: P,
     page_size: usize,
     /// `page_idx -> page bytes` (always `page_size` long; the last page is
@@ -653,6 +655,7 @@ impl<P: PageProvider> PagedReader<P> {
         Self {
             trie_v1: false,
             legacy_nul: false,
+            taken: 0,
             provider,
             page_size: page_size.max(1),
             pages: std::collections::HashMap::new(),
@@ -1041,6 +1044,18 @@ impl<P: PageProvider> PagedReader<P> {
     pub fn extent_of(&self, rec: u32, size: i32) -> Option<u32> {
         let end = (u64::from(rec) + u64::from(size.unsigned_abs())) * 8;
         (rec != 0 && size > 0 && end <= self.size()).then_some(size.unsigned_abs())
+    }
+
+    /// An entry's copy starts: nothing of it is taken yet.
+    pub fn begin_entry(&mut self) {
+        self.taken = 0;
+    }
+
+    /// `@FR-S-Paged` — whether the entry now copied may take `words` more.  Each record has one
+    /// holder (`@FR-S-Sound`), so an entry is never larger than the image it lies in.
+    pub fn take(&mut self, words: u32) -> bool {
+        self.taken += u64::from(words);
+        self.taken * 8 <= self.size()
     }
 
     /// The record's size word and the word beside it (a string's or a vector's length), read

@@ -47,7 +47,7 @@ use el_ex_object;
 use el_ex_place;
 use scope_par_writes;
 use el_ex_substitute;
-use el_ex_match_check;
+use el_ex_match_checks;
 use el_ex_cover;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
@@ -640,6 +640,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         alts: vector<el_ex_pattern::VAlt> = [];
         cap_proof: vector<el_vars::Proven> = [];
         arm_cov: vector<text> = [];
+        arm_discs: vector<integer> = [];
         // A variant pattern's field sub-patterns' test, folded as a guard is.
         fcond: ir::Node? = null;
         // `A | w: B =>`: an arm's name stands before its first alternative and holds whichever one
@@ -696,6 +697,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           alts = va!.alts;
           fcond = va!.fcond;
           arm_cov = va!.covered;
+          arm_discs = va!.discs;
         } else if e.first_pass && el_types::is_unknown(st) {
           // (`subject_unresolved`: on the first pass a subject whose enum is not typed yet still
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
@@ -793,6 +795,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         // `if <pattern> <guard> else false`; a guarded arm covers nothing, a guarded `_` is its
         // guard alone.
+        arm_facts = el_ex_proof::fact_mark(vars);
+        if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
+          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+        }
         ug: ir::Node? = null;
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
@@ -800,7 +806,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
           }
           ug = g.code;
-          el_ex_match_check::record_guard(e, guard!, g.code);
+          el_ex_match_checks::record_guard(e, guard!, g.code);
           // A pattern's field tests come first: `if <field test> <guard> else false`.
           gt = if fcond != null { el_ir::v_if(fcond!, g.code, ir::NdBoolean { b: false }) } else { g.code };
           // An arm with bindings binds them in the guard's own block (`binding_guard`, a
@@ -835,9 +841,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         was_unsettled = unsettled(result);
         expected = if was_unsettled || el_ex_if::open_tuple_arm(e, result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         facts = el_ex_proof::assume_guard(e, vars, ug);
+        if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
+          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+        }
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
+        forget_facts(vars, arm_facts);
         // An untyped `[]` arm is read against the match's vector type (`parse_vector` with the
         // arm's expectation): built as an empty vector of its element, in a store of its own.
         // (At the body's tail, before any arm settled the match, the function's declared vector
@@ -1500,7 +1510,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, tgx.tp)}");
           }
           tg = tgx.code;
-          el_ex_match_check::record_guard(e, guard!, tgx.code);
+          el_ex_match_checks::record_guard(e, guard!, tgx.code);
         }
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         b = el_ex_pattern::empty_vector_arm(e, vars, body, expected) ?? el_ex_pattern::arm_body(e, vars, body, expected);
@@ -2031,7 +2041,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
           }
           ug = g.code;
-          el_ex_match_check::record_guard(e, guard!, g.code);
+          el_ex_match_checks::record_guard(e, guard!, g.code);
         }
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         facts = el_ex_proof::assume_guard(e, vars, ug);
@@ -2664,7 +2674,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, agx.tp)}");
             }
             ag = agx.code;
-            el_ex_match_check::record_guard(e, guard!, agx.code);
+            el_ex_match_checks::record_guard(e, guard!, agx.code);
           }
           aexpected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
           // (The body is read outside cursor mode, `outside_cursor_mode`: a match it holds is
@@ -2787,7 +2797,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
             el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
           }
-          el_ex_match_check::record_guard(e, guard!, g.code);
+          el_ex_match_checks::record_guard(e, guard!, g.code);
           gc = if len(binds) > 0 { el_ir::v_block(binds + [g.code], ir::TyBoolean, "match_guard") } else { g.code };
           cond = if cond == null { gc } else { el_ir::v_if(cond!, gc, ir::NdBoolean { b: false }) };
           binds = [];
@@ -3518,7 +3528,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     }
     // `parse_subrule_slice_element`.  A rule answering `S?` stores its record as `S` does, so
     // the answer's type is read through the `?` (`@FR-N-Shape`).
-    el_ex_match_check::record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, k > 0 || ruled);
+    el_ex_match_checks::record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, k > 0 || ruled);
     rt = el_types::without_deps(el_types::base(el::def(e, rule).returned[0] ?? ir::TyVoid));
     // (A record is absent as the null sentinel, a plain integer as its own null.)
     int_rule = match rt { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };

@@ -104,7 +104,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `linked-group-same-key` | advice | Two members of one linked collection group are the same kind over the same key (`{ terrains: hash<Kind[kd]>, things: hash<Kind[kd]> }`). They are one record set, so the second holds exactly what the first holds: almost always two tables meant to be separate that share an element type. Fires adjacent or apart; quiet on a different key, a different kind, a vector beside an index, and different element types. | Give one field its own element type, or remove the second: it answers what the first does. | C C · `@F7` |
 | `needless-reference-parameter` | warning | A `&` on a tuple parameter that is never written. | Drop the `&`. | M · `@F21` |
 | `needless-const-parameter` | warning | `const` on a primitive parameter that is never modified. | Drop the `const`. | M · `@F18` |
-| `const-to-plain-parameter` | error | A `const` value (or a view of one) is passed to a record or collection parameter that is not declared `const` — of a declared function, of a function reference's type, or of a builtin's callback (the elements of a `const` collection); a plain heap parameter names the caller's value, so the callee could write it. | Declare the parameter `const` if the callee only reads it (`fn(const T)` for a function type), or pass a local copy (@C124). | M · `@F18` |
+| `const-to-plain-parameter` | error | A `const` value (or a view of one) is passed to a record or collection parameter that is not declared `const` — of a declared function, of a function reference's type, or of a builtin's callback (the elements of a `const` collection); a plain heap parameter names the caller's value, so the callee could write it. | Declare the parameter `const` if the callee only reads it (`fn(const T)` for a function type), or pass a local copy (@C124). | C · `@F18` |
 | `slow-reference-parameter` | advice | A `&` parameter that is only read — double-indirect on every access, and field mutation already propagates without it. | Drop the `&` unless you reassign the whole binding. | C · `@F21` |
 | `retired-operator-function` | error | A program's `fn OpLt`, `OpAdd`, `OpIndex`, `OpConv…` (any operator's internal name): a function's name is lower case, `Op…` included (C23-R6, `@FR-Op-Std`), and no operator, `[]`, `as` or bound would reach it (@C132).  The refusal names the form it was meant for. | Write the `operator` method it meant (`operator compare`, `plus`, `minus`, `times`, `negate`, `to_<type>`); for `OpEq` / `OpNe` / `OpNot` or a name no type can define, a lower-case method called by name. | C · `@F37` `@F5` |
 | `hook-written-as-fn` | error | `fn OpDrop(self: T)` or `fn OpCopy(self: T)`: no hook (C23-R1, `@FR-Op-Hook`) — compiled as a plain function it would be a release the compiler never calls. | Write `operator drop` or `operator copy` (`loft fix --apply` makes the edit). | M · `@F115` |
@@ -286,45 +286,30 @@ code index landed first — prose is free to change, the code is not.
 | spells an `edit` | a fix that knows the rewrite but not where it goes |
 | verifies | a fix that does not clear its own diagnostic, or that breaks something else |
 
-**How much the second gate rejects, today.** `spells an edit` is not a rare exclusion — it is
-the one that decides the whole of `loft fix`'s reach. Of the 25 codes marked `M` above,
-`loft fix` acts on six: `unknown-function`, `unknown-field`, `unknown-variable`,
-`format-unescaped-brace`, `superseded-call` and `redundant-coalesce`.
-(`cast-constant-out-of-range` and `text-parse-may-fail` carry edits too, on their conditional
-tier.) The rest are omissions rather than decisions, and several are pure deletions at a span
-the compiler already knows — `unreachable-code`, `empty-parallel-block`,
-`needless-const-parameter`.
+**The second gate decides `loft fix`'s reach.** A code marked `M` whose fix spells no edit is
+seen by `--explain` alone.  `EDIT_BLOCKED` in `tests/e1_code_set.rs` lists those codes, each with
+what stops it; every other `M` code spells one.  A conditional fix may carry an edit too
+(`cast-constant-out-of-range`, `text-parse-may-fail`): it is reported, never written.
 
-`redundant-coalesce` is the first WARNING-level fix in that list, and how it got there is the
-pattern for the rest (loft#1003). Its blocker was real — *"the diagnostic fires BEFORE the
-default is parsed, so its end is not yet known at the emit site"* — but that is a reason to
-spell the edit LATER, not a reason to have none. The notice keeps its own position and
-`Diagnostics::set_fix_edit` attaches the span once the default has an end. Every remaining row
-that gives the same reason can close the same way.
+Where the end of the span is not known when the diagnostic is raised, the edit is attached
+later: `Diagnostics::set_fix_edit` takes the diagnostic's index once the parser has passed the
+end, as `redundant-coalesce` does for a default it has yet to parse.
 
-⚠ **And it changed how a fix is VERIFIED.** The check used to ask whether ANY diagnostic with
-this code remained, which made two instances mask each other: a file with two redundant `??`s
-verified neither, because whichever fix was applied the other still answered yes. That is not a
-hypothetical — one instance is a demo, two is what real code looks like — and it only surfaced
-once a code that fires OFTEN carried an edit. It is a count now: a fix clears when its tally
-drops by one, whichever instance it was.
-That is now a GATE rather than a note. `every_mechanical_fix_is_applicable_or_listed`
-(`tests/e1_code_set.rs`) drives `loft fix` itself over each code's trigger program and requires
-that a code whose `--explain` output offers a fix with no `needs:` clause is one `loft fix` can
-name — or carries a row in `EDIT_BLOCKED` saying what stops it. Both directions are red: a
-missing row, and a row for a code that has since graduated. The twenty above are that list, each
-with its reason, so a missing edit is a decision on record instead of a silence; several say
-outright that they SHOULD carry an edit and name what is missing (a span the emit site has not
-captured). `redundant-coalesce` graduated off that list first and is the worked example for
-the others.
+**A fix is verified by a count.** It clears when the number of diagnostics with its code drops by
+one, so two instances of one code in a file do not mask each other.
 
-The scan is scoped to each code's own diagnostic block, from its header to the next. A trigger
-program often reports more than the code it was written for — the `double-move` probe also
-raises `avoidable-copy` — and reading the whole output attributes one code's mechanical fix to
-another, which is exactly how the first version of this gate failed on a code already listed.
+The list is a gate.  `every_mechanical_fix_is_applicable_or_listed` (`tests/e1_code_set.rs`)
+drives `loft fix` itself over each code's trigger program and requires that a code whose
+`--explain` output offers a fix with no `needs:` clause is one `loft fix` can name, or has a row
+in `EDIT_BLOCKED`.  Both directions are red: a missing row, and a row for a code that has since
+gained an edit.
 
-`superseded-call` is worth naming separately, because it is the only advice with an edit and
-it is REJECTED every time it fires. The edit is a bare rename, and the stdlib's only
+The scan is scoped to each code's own diagnostic block, from its header to the next.  A trigger
+program often reports more than the code it was written for (the `double-move` probe also raises
+`avoidable-copy`), and the whole output would attribute one code's mechanical fix to another.
+
+`superseded-call` is worth naming separately, because it is REJECTED every time
+it fires. The edit is a bare rename, and the stdlib's only
 `#superseded` symbol has a successor of different arity — `sum_of(v)` is a shim over
 `sum(v, 0)`, and `sum` has no default for `init`, so the renamed call does not compile. The
 verification is right; the edit is under-specified.

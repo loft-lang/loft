@@ -67,6 +67,8 @@ make lil-diff P=prog.loft                # loft in loft against Rust: every debu
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
 scripts/integration.py update            # merge integration-ready, fetch its built loft and check tools
+scripts/integration.py check             # the short check of what you changed, before you name your cut; the
+                                         #   full build, suite and scan run on GitHub, on `integration`
 scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
@@ -254,13 +256,13 @@ src/main.rs            CLI; loads default/ then user file
    later red that does not hold auto-merge waits on that branch for the NEXT PR
    ([DEVELOPMENT.md § The PR cycle](doc/claude/DEVELOPMENT.md#the-pr-cycle)).
 5. **While a PR is unmerged, branch from the TIP of that in-flight work, not from `main`** — new
-   work almost always needs what is still in the open PR; rebase the stack onto `main` after it
-   merges.  That couples the stack to the PR's merge clock, so keep the PR mergeable.  Branch
+   work almost always needs what is still in the open PR; get current by MERGING
+   `integration-ready` (`scripts/integration.py update`), never `main`, never by a rebase.  Branch
    names: `<host>-work`, the monthly release branch `YYYY-MM`, a specific name only for a
    substantial plan.
 6. **Before opening a PR and before requesting merge, verify the head is current on `origin/main`**
-   (`git fetch`; `git merge-base --is-ancestor origin/main <head>`). `mergeStateStatus: BEHIND`
-   merges as BLOCKED even when `mergeable=MERGEABLE` — rebase + re-push first.
+   (`git fetch`; `git merge-base --is-ancestor origin/main <head>`). `BEHIND` merges as BLOCKED:
+   the merger joins `main` into the pass, and the PR is cut from a ready commit.
 
 ## Debugging policy
 
@@ -429,7 +431,7 @@ Networked runs: `LOFT_NET_PROFILE` (PERFORMANCE.md § LOFT_NET_PROFILE).
 [SLOT_MATRIX.md](doc/claude/SLOT_MATRIX.md) every operand position with every form of expression, generated ·
 [RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) · [TEST_ENVIRONMENTS.md](doc/claude/TEST_ENVIRONMENTS.md) ·
 [LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) ·
-[DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
+[LOFT_IN_LOFT_WORKFLOW.md](doc/claude/LOFT_IN_LOFT_WORKFLOW.md) a change in both halves, from update to cut · [DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
 [NATIVE_SWITCHES.md](doc/claude/NATIVE_SWITCHES.md) / [BOTH_BACKEND_SWITCHES.md](doc/claude/BOTH_BACKEND_SWITCHES.md) ·
 [PROFILING.md](doc/claude/PROFILING.md) · [PERFORMANCE.md](doc/claude/PERFORMANCE.md) / [PROFILE_ORACLE.md](doc/claude/PROFILE_ORACLE.md) ·
 [REWRITE_REASONS.md](doc/claude/REWRITE_REASONS.md) which rewrites say why, and what is owed ·

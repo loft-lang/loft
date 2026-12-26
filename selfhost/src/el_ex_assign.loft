@@ -3111,7 +3111,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     // (A record literal written through the link is built into it — `parse_object` with the link
     // as `dest` — so on the first pass a field literal's element temp borrows the link: `["s"]`.)
     x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { el_ex_assign_link::link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
-    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [] } } else { ir::TyReference { n: link_rd, dep: [] } };
+    rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: link_rd, dep: [v] } };
     // C18 step 4, `@C185`, `@FR-F-ParamRef`: a whole write `p = val` through a `&R` / `&R?` /
     // `&E` / `&E?` parameter copies INTO the linked record instead of swapping the parameter's
     // handle, and so does a choice through any link (loft#3013).
@@ -3325,9 +3325,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, klist, kops!) }, ir::TyVoid);
   }
-  if e.p.nodes[rhs!] is SVecLit {
+  urhs_lit = el_ex_base::unparen(e, rhs!);
+  if e.p.nodes[urhs_lit] is SVecLit {
     ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if !el_types::is_unknown(vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
-    return el_ex_literal::vector_into(e, vars, v, rhs!, ve_hint);
+    return el_ex_literal::vector_into(e, vars, v, urhs_lit, ve_hint);
   }
   // (A keyed local is filed record by record from a vector of its own, `comprehension_filed`,
   // its old store released after the build reads it.)
@@ -3570,6 +3571,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(ir::NdNull, ir::TyVoid);
     }
     x = ex(rx!.code, el_types::with_deps(rx!.tp, kept_deps));
+  }
+  // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
+  // as a variable, whose type is the record's.
+  if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
+    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
+  }
+  if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)

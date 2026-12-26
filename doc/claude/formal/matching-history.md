@@ -38,7 +38,7 @@
   element and a slice element had each their own literal reader, which handed the text to the
   expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
   is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
-  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3030-a-pattern-is-read-the-same-at-every-position.loft`.
+  the suite's `rules/matching/P-Position/a-pattern-is-read-the-same-at-every-position.loft`.
 * **D-match-29** *(opened 2026-12-25, CLOSED 2026-12-26, loft#3030)* — `(P-Position)`.  What the
   two entries above and the `null` pattern left refused: a name before a tested value in a field
   and after a slice's rest; a parenthesised group in a slice element and over an enum arm; a

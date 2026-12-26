@@ -60,6 +60,11 @@ pub(crate) const FACT_PAR_WRITE: &str = "par_write";
 /// The `&` parameters a call removes from, closed over calls
 /// (`disturbance::removed_params_map`).
 pub(crate) const FACT_REMOVES: &str = "removes";
+
+/// The parameters the function hands to a call through a function value, itself or through a
+/// callee (`use_analysis::hands_to_a_value_call`): which function runs is no fact of its body,
+/// so the caller counts what it handed over as written (`@FR-B-Copy`).
+pub(crate) const FACT_HANDS_ON: &str = "hands_on";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -353,6 +358,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_KEEPS_CLOSURE,
         compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_HANDS_ON,
+        compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
     },
     Fact {
         name: FACT_REMOVES,

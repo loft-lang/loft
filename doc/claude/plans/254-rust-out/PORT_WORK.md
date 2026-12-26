@@ -109,6 +109,10 @@ The probes are under `../246-port-rule-citations/probes/`.
 | 4 | loft-lang/loft#3036, `owed-probes/b0_18_bang.loft` — `b = a !;` | `Expect token ;` | accepted, prints `5` |
 | 5 | loft-lang/loft#3037, `owed-probes/b2_8b_deep.loft` — a chain of 3,000 `+` | `expression nesting too deep: more than 300 levels` | exit 245, nothing printed.  At 310 terms the port now refuses as Rust does |
 | 6 | loft-lang/loft#3037, `owed-probes/b3_12_depth.loft` — 1,200 nested `[` | the same refusal | `call stack overflow` inside its own parser (`vector_lit`) |
+| 7 | A library's private `type Handle = integer`, used as a number outside its file: `v[0]! + 1`, `v.sort()`, `sum(v)` | `` `Handle` is abstract outside `units` `` (@C140, `src/parser/abstract_alias.rs`) | the check is not there at all, so nothing is refused; read in the source, not run |
+
+Row 7 is a whole feature, owed before the cut, and nobody has started it.  Its cells are the
+refused programs of `tests/pub_visibility.rs`; it has no issue.
 
 Rows 5 and 6 are one cause: the depth is counted on the operator chain and not where the parser
 descends.  Two findings of the same reading are cured since: the write to an out-of-line tuple

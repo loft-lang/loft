@@ -3,7 +3,7 @@
 // @NAME: Coroutines
 // @TITLE: Lazy sequences with generators and yield
 // @FR-G-Next: a generator's body runs only as far as each value asked for.
-// @FR-G-Done: past the last value `next` is null, and a used generator stays empty.
+// @FR-G-Done: past the last value `#next` is null, and a used generator stays empty.
 // @FR-G-Delegate: `yield from` forwards the inner generator's values in place.
 // @FR-G-For: a `for` over a generator stops at a `break` or when it is done.
 // A generator function produces values one at a time.
@@ -19,8 +19,8 @@
 // ## The body really is suspended
 // Calling a generator runs none of its body; each advance runs exactly one
 // more slice, up to the next 'yield', on both backends.
-// ## Manual advance with next() and exhausted()
-// Call 'next(gen)' yourself when you need fine-grained control.
+// ## Manual advance with #next and exhausted()
+// Write 'gen#next' to take one value yourself when you need fine-grained control.
 // ## Generators with parameters
 // A generator function may take any parameters, including text.
 // Parameter values are preserved across yields so the generator can
@@ -139,14 +139,14 @@ fn main() {
   }
   assert(trace.steps == 6, "the body ran once per value asked for: {trace.steps}");
 
-  // ## Manual advance with next() and exhausted()
+  // ## Manual advance with #next and exhausted()
   // 'exhausted' is true once an advance has run off the END of the body — not
   // once the last value has been handed out.  After the third value here
   // there are no more values, and 'exhausted' is still false; it takes one more
-  // 'next' to discover the end, and that call answers null.
+  // '#next' to discover the end, and that step answers null.
   //
   // So 'while !exhausted(g)' runs one iteration too many.  Drive the generator
-  // with 'for', or stop on the null that 'next' answers.
+  // with 'for', or stop on the null that '#next' answers.
   gen = count_up(10, 13);
   a = gen#next;
   b = gen#next;

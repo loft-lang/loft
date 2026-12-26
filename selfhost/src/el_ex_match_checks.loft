@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: what a `match` is checked for once the second pass is over — a
-// guard that writes the subject it tests, and a sub-rule that is not well formed or not pure
-// (`@FR-WF-Term`, `@FR-WF-Pure`).  The matcher records the sites; `check_match_post_pass2` reads them
-// (`@F29`).
+// Expression elaboration, part: what a `match` is held to once the whole program is read: a guard
+// writes nothing its subject is read from, and a sub-rule consumes before it calls itself.
+// Part of pattern matching (`@F29`) and sequence patterns (`@F99`).
 use el_ex_base::*;
 use ir;
 use syntax::*;

@@ -210,7 +210,7 @@ fn visible_param_bits(def: ir::Definition, skip_visible: integer) -> integer {
 }
 
 // op_writes_first_arg
-fn op_writes_first_arg(name: text) -> boolean {
+pub fn op_writes_first_arg(name: text) -> boolean {
   starts_with(name, "OpSet")
     || starts_with(name, "OpPush")
     || starts_with(name, "OpAppendStack")
@@ -240,7 +240,7 @@ fn op_writes_first_arg(name: text) -> boolean {
 }
 
 // op_writes_second_arg
-fn op_writes_second_arg(name: text) -> boolean {
+pub fn op_writes_second_arg(name: text) -> boolean {
   name == "OpCopyRecord" || name == "OpRemove" || name == "OpReplaceKeyed" || name == "OpIndexGroup"
 }
 

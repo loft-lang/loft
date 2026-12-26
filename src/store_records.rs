@@ -132,6 +132,15 @@ impl SInfo {
 
 type Pts = BTreeSet<Pt>;
 
+/// A `par` loop's results while its body runs (`State::par_open`): whether they are references
+/// (`n_parallel_queue_ref`), the vector it iterates and its worker.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct ParQueue {
+    refs: bool,
+    input: Val,
+    worker: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct State {
     /// A variable missing from the map points nowhere (null).
@@ -170,6 +179,11 @@ struct State {
     /// The `&` variables a record was just installed behind, on every path here (`param_install`,
     /// the place held null): it holds no value yet, so the write into it replaces none.
     installed: BTreeSet<u16>,
+    /// The `par` loops this path is inside, innermost last, from each `n_parallel_queue…` until
+    /// its `n_parallel_buf_drop…`.  The lowering drops a loop's results on every way out of it
+    /// (`@FR-O-Complete`, loft#3054), so a join keeps the side with more still open: they were
+    /// left standing on that path.
+    par_open: Vec<ParQueue>,
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
@@ -899,6 +913,11 @@ fn join_state(a: &State, b: &State) -> State {
         emptied: a.emptied.intersection(&b.emptied).copied().collect(),
         set_aside: a.set_aside.union(&b.set_aside).copied().collect(),
         installed: a.installed.intersection(&b.installed).copied().collect(),
+        par_open: if a.par_open.len() < b.par_open.len() {
+            b.par_open.clone()
+        } else {
+            a.par_open.clone()
+        },
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
@@ -1536,9 +1555,9 @@ struct Run<'a> {
     /// `@FR-F-Ret`).  The fault is the caller's, in another frame, which the heap graphs of
     /// this one do not follow, so they veto none of them.
     caller_contract_found: BTreeSet<Finding>,
-    /// The `par` loops being read, innermost last: the iterated vector and the worker, from
-    /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
-    par_sources: Vec<(Val, u32)>,
+    /// Exits reached with a `par` loop's results standing (`State::par_open`): a buffer, which
+    /// the heap graphs do not follow, so they veto none of them.
+    par_left_found: BTreeSet<Finding>,
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
@@ -1638,6 +1657,7 @@ impl Run<'_> {
             || self.relay_end_found.contains(f)
             || self.sibling_write_found.contains(f)
             || self.caller_contract_found.contains(f)
+            || self.par_left_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -2073,7 +2093,7 @@ fn run_fn<'a>(
         relay_end_found: BTreeSet::new(),
         sibling_write_found: BTreeSet::new(),
         caller_contract_found: BTreeSet::new(),
-        par_sources: Vec::new(),
+        par_left_found: BTreeSet::new(),
         member_tuple: false,
         releasing: false,
         identity_operand: false,

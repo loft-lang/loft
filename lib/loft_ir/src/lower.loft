@@ -2357,7 +2357,9 @@ fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &
       }
       if earlier {
         seen += [d];
-        out += "#{d}";
+        de = b.data.definitions[d]!;
+        owner = if de.def_type == 4 && de.parent >= 0 { "{b.data.definitions[de.parent]!.name}::" } else { "" };
+        out += "#{owner}{declared_identity(b, d) ?? dnm}";
       }
       return;
     }
@@ -2922,10 +2924,20 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // The S1 join (`@FR-O-Move`): a call handed `v` itself as its buffer whose answer may be an
   // argument's store joins on that argument, its stashed free after.
   s1_join = s1 && stash && (u is NdCall) && callee != null;
+  captured_call = !owned_ref && !witnessed && !buffer_kept && !s1 && !reads_v && !rhs_is_new_record
+    && binds::captured_call_bind(b, l.defs, f, var, x);
   if (owned_ref || buffer_kept) && (!s1 || s1_join)
       && (!stash || s1_join || (!reads_v && is_call && callee != null))
       && !(u is NdVar) && !v.view_elided && jb != null && jb! != var && join_rec != null {
     arm = "R1";
+  } else if !owned_ref && !witnessed && !buffer_kept && binds::captured_whole_copy(b, f, var, x) >= 0 {
+    arm = "R2c";
+  } else if captured_call {
+    if jb != null && jb! != var && join_rec != null {
+      arm = "R1";
+    } else if !binds::return_adopts_fresh_store(binds::def(b, callee!)) && !binds::adopts_minted_at_bind(b, l.own_ops, f, var, x) {
+      arm = "R2b";
+    }
   } else if (owned_ref || witnessed || buffer_kept) && !s1 {
     cd = binds::def(b, callee ?? l.def_nr);
     fresh = copies_into_fresh(rb);
@@ -2949,7 +2961,8 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2c";
     } else if owned_ref && hd != null
         && (!reads_v || (stash && !binds::reads_var_unless_exiting(x, var)))
-        && !rhs_is_new_record && binds::is_copyable_projection(b, x) {
+        && !rhs_is_new_record && binds::is_copyable_projection(b, x)
+        && !binds::hands_up_the_callers_place(b, l.def_nr, f, var, x) {
       arm = "R2d";
     } else if owned_ref && stash && reads_v && !rhs_is_new_record && hd != null
         && binds::answers_a_view_to_copy(b, l.own_ops, l.def_nr, f, x) {
@@ -2982,7 +2995,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   } else if pre {
     emit(l, Load, KRef, slot, 0);
     // `displaced_witness_enabled` (default on): the projection's container, else the buffer.
-    witness = binds::projection_container_var(b, x) ?? buffer_w;
+    dw_env = env_variable("LOFT_NO_DISPLACED_WITNESS") ?? "";
+    proj_w = if dw_env == "" || dw_env == "0" { binds::projection_container_var(b, x) } else { null };
+    witness = proj_w ?? buffer_w;
     if witness != null && env_variable("LOFT_NO_SOLE_WITNESS") == null
       && binds::sole_witness(b, l.def_nr, f, var, x, witness!) {
       witness = null;
@@ -3003,7 +3018,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     // A join: bound or copied by the store it comes back in.  A stashed rebind still names its
     // old store, which the copy arm would refill: reset first, the stash keeps it for its free.
     note(l, "R1");
-    if stash {
+    if stash || captured_call {
       init_ref(l, slot);
     }
     value(l, b, x, KRef);
@@ -3265,7 +3280,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       return;
     }
   }
-  if hd != null && binds::has_no_deps(t) && binds::owner_witness(f, var) == null && binds::is_copyable_projection(b, x) {
+  if hd != null && binds::first_bind_copies_projection(b, f, var, x) {
     note_first(l, b, f, var, x, "", "F4");
     elem_copy(l, b, var, x, hd!, binds::value_can_exit(x));
     return;
@@ -3377,6 +3392,11 @@ fn push_join_witness(l: Lowering, b: ir::Bundle, base: integer) -> vector<intege
   if m != null && len(m!) > 0 {
     value(l, b, ir::NdTupleGet { var: base, idx: m![0]! }, KRef);
     return m![1..];
+  }
+  // A `&` link's slot names a stack cell: the record it links is the witness (@FR-C-Ref).
+  if binds::base(binds::tp(fn_of(b, l.def_nr), base)) is TyRefVar {
+    value(l, b, ir::NdVar { n: base }, KRef);
+    return [];
   }
   emit(l, Load, KRef, slot_of(l, base), 0);
   []

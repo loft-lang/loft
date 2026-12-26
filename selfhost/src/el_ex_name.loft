@@ -644,7 +644,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   raw_subj = el_ir::unspan(x.code);
   rep = repeatable_place(e, raw_subj);
   stable = raw_subj;
-  if (captures && !(raw_subj is NdVar)) || (len(resolved) > 1 && !rep) {
+  if (captures || len(resolved) > 1) && !rep {
     tmp = el_vars::create_unique(vars, "is_subj", stp);
     el_vars::set_defined(vars, tmp);
     cond += [el_ir::v_set(tmp, x.code)];
@@ -845,6 +845,11 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         }
       },
       NdCall { def_nr, args } => {
+        // `@FR-L-CapHeap` — a capture is read out of the closure record at a fixed offset: the
+        // lambda's name for the value, as a variable is the frame's.
+        if el::def(e, def_nr).name == "OpGetDbRef" {
+          return len(args) == 2 && el_ir::unspan(args[0]!) is NdVar && el_ir::unspan(args[1]!) is NdInt;
+        }
         if !el_ex_base::projection_op(el::def(e, def_nr).name) || len(args) == 0 {
           return false;
         }

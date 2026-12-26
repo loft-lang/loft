@@ -24,6 +24,20 @@ pub struct ArmedVar {
   pub val: text,
 }
 
+pub struct ArmedRun {
+  pub ship: boolean,
+  pub vars: vector<ArmedVar>,
+  pub unsets: vector<text>,
+}
+
+pub struct ArmedFail {
+  pub interp_only: boolean,
+  pub ship: boolean,
+  pub vars: vector<ArmedVar>,
+  pub unsets: vector<text>,
+  pub expected: text,
+}
+
 pub struct Selector {
   pub path: text,
   pub has_filter: boolean,
@@ -51,6 +65,9 @@ pub struct Annotations {
   pub frame_limit: integer,
   pub script: boolean,
   pub armed: vector<ArmedVar>,
+  pub armed_runs: vector<ArmedRun>,
+  pub armed_fails: vector<ArmedFail>,
+  pub fresh_process: boolean,
 }
 
 struct Pending {
@@ -86,6 +103,9 @@ pub fn empty_annotations() -> Annotations {
     frame_limit: 0,
     script: false,
     armed: [],
+    armed_runs: [],
+    armed_fails: [],
+    fresh_process: false,
   }
 }
 
@@ -203,17 +223,66 @@ fn is_upper_env_name(k: text) -> boolean {
   true
 }
 
-fn parse_armed(rest: text, ann: Annotations) {
-  for tok in split_ws(rest) {
-    eq = tok.find("=") ?? -1;
-    if eq > 0 && eq + 1 < tok.size() {
-      k = tok[0..eq];
-      v = tok[eq + 1..tok.size()];
-      if is_upper_env_name(k) {
-        ann.armed += [ArmedVar { key: k, val: v }];
+fn parse_armed_fail(rest: text, ann: Annotations) {
+  sep = rest.find(" -- ");
+  spec_s = if sep != null { rest[0..sep!] } else { rest };
+  exp_s = if sep != null { rest[sep! + 4..rest.size()].trim() } else { "" };
+  af = ArmedFail { interp_only: false, ship: false, vars: [], unsets: [], expected: exp_s };
+  for tok in split_ws(spec_s) {
+    if tok == "--interpret-only" {
+      af.interp_only = true;
+    } else if tok == "--ship" {
+      af.ship = true;
+    } else if tok.starts_with("!") && tok.size() > 1 {
+      uk = tok[1..tok.size()];
+      if is_upper_env_name(uk) {
+        af.unsets += [uk];
+      }
+    } else {
+      eq = tok.find("=") ?? -1;
+      if eq > 0 {
+        k = tok[0..eq];
+        v = tok[eq + 1..tok.size()];
+        if is_upper_env_name(k) {
+          af.vars += [ArmedVar { key: k, val: v }];
+        }
       }
     }
   }
+  ann.armed_fails += [af];
+}
+
+fn parse_armed(rest: text, ann: Annotations) {
+  run = ArmedRun { ship: false, vars: [], unsets: [] };
+  for tok in split_ws(rest) {
+    if tok == "default" {
+      continue;
+    }
+    if tok == "--ship" {
+      run.ship = true;
+      continue;
+    }
+    if tok.starts_with("!") && tok.size() > 1 {
+      uk = tok[1..tok.size()];
+      if is_upper_env_name(uk) {
+        run.unsets += [uk];
+      }
+      continue;
+    }
+    eq = tok.find("=") ?? -1;
+    if eq > 0 && eq + 1 <= tok.size() {
+      k = tok[0..eq];
+      v = tok[eq + 1..tok.size()];
+      if is_upper_env_name(k) {
+        av = ArmedVar { key: k, val: v };
+        run.vars += [av];
+        if len(ann.armed_runs) == 0 && !run.ship {
+          ann.armed += [av];
+        }
+      }
+    }
+  }
+  ann.armed_runs += [run];
 }
 
 fn annotation_comment(comment: text, line_nr: integer, in_header: boolean, ann: Annotations, p: &Pending) {
@@ -264,8 +333,12 @@ fn annotation_comment(comment: text, line_nr: integer, in_header: boolean, ann: 
         ann.frame_limit = n;
       }
     }
+  } else if comment.starts_with("@ARMED_FAIL:") {
+    parse_armed_fail(comment[12..comment.size()], ann);
   } else if comment.starts_with("@ARMED:") {
     parse_armed(comment[7..comment.size()], ann);
+  } else if comment == "@FRESH_PROCESS" || comment.starts_with("@FRESH_PROCESS ") || comment.starts_with("@FRESH_PROCESS\t") {
+    ann.fresh_process = true;
   }
 }
 

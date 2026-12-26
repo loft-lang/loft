@@ -81,6 +81,11 @@ pub struct VecLink {
   pub b: integer
 }
 
+pub struct LoopLenBound {
+  pub lv: integer,
+  pub key: text
+}
+
 // A work ref and the syntax node it was minted at.
 pub struct RefSite {
   pub nr: integer,
@@ -383,6 +388,7 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
+  pub loop_len_bounds: vector<LoopLenBound> = [],
   // The locals holding a count of a text's characters (`el_length::track_char_count`)
   pub char_count_locals: vector<integer> = [],
   // The syntax node of the body being elaborated
@@ -719,6 +725,7 @@ pub struct Vars {
   pub lambda_hint: ir::TypeT = ir::TyVoid,
   // the local a `+` chain of vectors is bound to (`a = v + w` builds into it), or -1
   pub concat_dest: integer = -1,
+  pub append_dest: integer = -1,
   // The vector literal a bind's value chain starts with (`t = [..].map(f)`): Rust's first pass
   // builds it into the bound local, so its element temp is minted before its accumulator.
   pub recv_literal: integer = -1,
@@ -1420,9 +1427,9 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
   if !all {
     return;
   }
-  for pv in v.proven {
-    if el_ir::mentions(pv.place, nr) > 0 {
-      pv.place = ir::NdNull;
+  for pvi in 0..len(v.proven) {
+    if el_ir::mentions(v.proven[pvi]!.place, nr) > 0 {
+      v.proven[pvi].place = ir::NdNull;
     }
   }
   for b in v.bounded {
@@ -1710,6 +1717,9 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // `Function::append(other)`: this table takes over the one a definition kept from the pass
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
+  if kept.name != "" && !starts_with(kept.name, "n_") {
+    v.name = kept.name;
+  }
   v.vars = [];
   v.target_mentions = [];
   v.place_reads = [];
@@ -1799,6 +1809,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.loop_len_bounds = [];
   v.char_count_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
@@ -2537,10 +2548,21 @@ pub fn push_loop(v: Vars, lv: integer) {
   v.loop_writes += [set_writes_aside(v)];
 }
 
+pub fn loop_len_bound(v: Vars, lv: integer) -> text {
+  out = "";
+  for lb in v.loop_len_bounds {
+    if lb.lv == lv {
+      out = lb.key;
+    }
+  }
+  out
+}
+
 // The innermost open loop closed: its `x#count` counter, or -1 where its body asked for none.
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  v.loop_len_bounds = [for lb in v.loop_len_bounds if lb.lv != lv { lb }];
   if len(v.loop_writes) > 0 {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];

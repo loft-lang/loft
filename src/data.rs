@@ -667,6 +667,31 @@ impl Value {
         }
     }
 
+    /// The result type of each block this value comes out of as its tail: the block, then its
+    /// last operation, through both arms of an `if`.
+    pub fn tail_results(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        match self {
+            Value::Block(bl) => {
+                f(&mut bl.result);
+                if let Some(last) = bl.operators.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::If(_, t, e) => {
+                t.tail_results(f);
+                e.tail_results(f);
+            }
+            Value::Insert(xs) => {
+                if let Some(last) = xs.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::Return(inner) => inner.tail_results(f),
+            Value::Span(b) => b.1.tail_results(f),
+            _ => {}
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -5310,7 +5335,7 @@ impl Definition {
     ///   helpers return values for assignment.
     ///
     /// `src/main.rs`'s shipped native entry-point generator asks the same question about the
-    /// `test_*` naming rule and says so in as many words: *"a generated entry point that runs a
+    /// tests of a program without `main` and says so in as many words: *"a generated entry point that runs a
     /// different SET than the interpreter is a backend divergence the suite reads as a wrong
     /// answer."*  This is that sentence applied to the two TEST harnesses.
     /// Declared in `default/` — the standard library.
@@ -7450,6 +7475,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         .collect()
 }
 
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between
@@ -7871,6 +7929,20 @@ impl Data {
         }
         let c_tp = self.def(c_nr).known_type();
         if c_tp == u16::MAX { None } else { Some(c_tp) }
+    }
+
+    /// Take `table`, a definition table read back from a cached image, in place of this one.
+    /// How this run compiles — the modes its caller set before the load — stays: an image
+    /// records what was parsed, not what for.
+    pub fn take_table(&mut self, table: Data) {
+        *self = Data {
+            limits: self.limits,
+            open_world: self.open_world,
+            inline_open_lambdas: self.inline_open_lambdas,
+            per_file: self.per_file,
+            observes_entries: self.observes_entries,
+            ..table
+        };
     }
 
     #[must_use]
@@ -15637,17 +15709,6 @@ impl Data {
         self.name_type(&self.vector_wrapper_name(elm), source)
     }
 
-    /// The name of the record that wraps a vector of `elm` in a store of its own,
-    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
-    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
-    /// is not unique: a program may declare a `File` beside the standard library's.  So each
-    /// type inside `elm` whose name was first bound to another TYPE adds `#<its def>` (a
-    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves
-    /// a program's `struct E` its plain one):
-    /// the first definition of a name (the standard library's, which is parsed first) keeps
-    /// the plain wrapper, and a later one of the same name gets its own instead of reusing a
-    /// wrapper whose element has another layout.  A name only one definition carries stays
-    /// plain, so every other wrapper is spelled as before.
     /// Is definition `d` a type a value can have — a struct, an enum or one of its variants,
     /// or a named type — and so a type a vector wrapper can be made for?
     fn is_type_def(&self, d: u32) -> bool {
@@ -15659,6 +15720,16 @@ impl Data {
         })
     }
 
+    /// The name of the record that wraps a vector of `elm` in a store of its own,
+    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
+    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
+    /// is not unique: a program may declare a `File` beside the standard library's.  So the
+    /// first definition of a name (the standard library's, which is parsed first) keeps the
+    /// plain wrapper, and each type inside `elm` whose name was first bound to another TYPE adds
+    /// `#<its identity>` ([`Data::declared_identity`], a variant's enum before it): never a
+    /// definition's number, which follows what else the program holds (`@FR-F-Order`).  A
+    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves a
+    /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
         let mut name = format!("main_vector<{}>", elm.name(self));
@@ -15690,7 +15761,12 @@ impl Data {
                 seen.push(*d);
                 let _ = {
                     use std::fmt::Write as _;
-                    write!(name, "#{d}")
+                    let def = &self.definitions[*d as usize];
+                    let owner = match self.definitions.get(def.parent as usize) {
+                        Some(e) if def.def_type == DefType::EnumValue => format!("{}::", e.name),
+                        _ => String::new(),
+                    };
+                    write!(name, "#{owner}{}", self.declared_identity(*d))
                 };
             }
             false

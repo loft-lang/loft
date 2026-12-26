@@ -1768,6 +1768,11 @@ pub struct Parser {
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
     swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// Where each constant starts whose type the header sweep could not know, naming a type or a
+    /// function declared below it: the body sweep reads it again, every header declared.
+    forward_constants: HashSet<(u16, u32, u32)>,
+    /// The constant just read was one of those (`Parser::note_swept_item` takes it).
+    untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -1933,6 +1938,8 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// The (lambda, name) pairs among them that a link made (`l = &u`, `u` a captured `S?`).
+    pub(crate) linked_captures: std::collections::HashSet<(u32, String)>,
     /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
     /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
     /// `LOFT_VP_CENSUS` is on.
@@ -2564,7 +2571,7 @@ mod call_args;
 mod calls;
 mod closure_flow;
 pub(crate) use closure_flow::closure_keeps_fact;
-mod closures;
+pub(crate) mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 pub(crate) use closures::{ParamWalk, callee_param_whole_writes};
 mod binder_assign;
@@ -2746,6 +2753,8 @@ impl Parser {
             header_sweep: 0,
             swept_fns: HashMap::new(),
             swept_items: HashMap::new(),
+            forward_constants: HashSet::new(),
+            untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
@@ -3081,6 +3090,7 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
@@ -4303,7 +4313,7 @@ impl Parser {
             {
                 self.test_mark = false;
                 self.routine_marks.clear();
-                if !self.step_over_item() {
+                if !(self.read_forward_constant() || self.step_over_item()) {
                     break;
                 }
                 continue;
@@ -4886,6 +4896,9 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // A reordering writes every place of the collection.
+        || name == "OpReverseVector"
+        || name == "OpSortVector"
         // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
         // move) write the field they claim, reset or move into — a callee that writes its
         // parameter's child only through one of them still writes that parameter

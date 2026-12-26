@@ -187,6 +187,16 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
   null
 }
 
+// `@FR-B-Ref-Write` — a write through a link to a record of ONE variant (`vb`) is a store into that
+// place, which has no room for another variant.
+pub fn refuse_other_variant(e: el::El, vb: ir::TypeT, got: ir::TypeT) -> boolean {
+  if e.first_pass || el_types::variant_parent(e, vb) < 0 || el_types::is_unknown(got) || got is TyNull || el_types::is_equal(e, el_types::without_deps(vb), el_types::without_deps(el_types::base(got))) {
+    return false;
+  }
+  el_convert::field_store_refusal(e, got, vb, "", e.at);
+  true
+}
+
 fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: ir::TypeT, vb: ir::TypeT, rhs: integer) -> Ex {
   sed = el_types::struct_enum_def(vb);
   if e.p.nodes[rhs] is SNull {
@@ -575,7 +585,7 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
   if !whole && !by_arm && (absent || vars.vars[v].argument || !names_no_fresh_record(e, x.code)) {
     return null;
   }
-  rec_tp = if is_senum { ir::TyEnum { n: rd, is_ref: true, dep: [] } } else { ir::TyReference { n: rd, dep: [] } };
+  rec_tp = if is_senum { ir::TyEnum { n: rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: rd, dep: [v] } };
   place = LinkPlace { v: v, rd: rd, rec_tp: rec_tp, nullable: nullable, absent: absent, bound: el_ex_place::binds_inside(e, vars, x.code, ir::NdVar { n: v }) };
   if by_arm { write_arms(e, vars, place, x.code) } else { write_into(e, vars, place, x.code) }
 }

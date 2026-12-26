@@ -237,7 +237,7 @@ fn p379_two_libs_same_struct_name() {
         production: true,
         ..Default::default()
     };
-    state.database.logger = Some(Arc::new(Mutex::new(Logger::new(config, None))));
+    state.database.logger = Some(Arc::new(Logger::new(config, None)));
     state.execute("main", &p.data);
     assert!(
         !state.database.had_fatal,
@@ -280,7 +280,7 @@ fn manifest_dep_multifile_use_order() {
         production: true,
         ..Default::default()
     };
-    state.database.logger = Some(Arc::new(Mutex::new(Logger::new(config, None))));
+    state.database.logger = Some(Arc::new(Logger::new(config, None)));
     state.execute("main", &p.data);
     assert!(
         !state.database.had_fatal,
@@ -328,7 +328,7 @@ fn forward_module_type_gets_a_slot() {
         production: true,
         ..Default::default()
     };
-    state.database.logger = Some(Arc::new(Mutex::new(Logger::new(config, None))));
+    state.database.logger = Some(Arc::new(Logger::new(config, None)));
     state.execute("main", &p.data);
     assert!(
         !state.database.had_fatal,
@@ -376,7 +376,7 @@ fn module_names_the_entry_type_in_an_expression() {
         production: true,
         ..Default::default()
     };
-    state.database.logger = Some(Arc::new(Mutex::new(Logger::new(config, None))));
+    state.database.logger = Some(Arc::new(Logger::new(config, None)));
     state.execute("main", &p.data);
     assert!(
         !state.database.had_fatal,

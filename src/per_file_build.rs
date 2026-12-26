@@ -252,6 +252,9 @@ pub(crate) enum Stop {
     /// The C backend refused a library file's unit, saying why: the whole build answers for
     /// the program, as it would have been asked to.
     Refused(String),
+    /// A library file's process refused it: its diagnostics and its exit code, which are the
+    /// program's own answer, as in a whole build.
+    Diagnosed(String, i32),
     /// Anything else, said as it is to be printed.
     Failed(String),
 }
@@ -491,7 +494,7 @@ fn build_level(
             Err(e) if job.lone => {
                 if trace() {
                     let msg = match &e {
-                        Stop::Refused(s) | Stop::Failed(s) => s.as_str(),
+                        Stop::Refused(s) | Stop::Diagnosed(s, _) | Stop::Failed(s) => s.as_str(),
                     };
                     let why = msg
                         .lines()
@@ -896,9 +899,11 @@ fn run_job(
         if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {
             return Err(Stop::Refused(why));
         }
-        return Err(Stop::Failed(
-            String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
-        ));
+        let why = String::from_utf8_lossy(&ran.stderr).trim_end().to_string();
+        return Err(match ran.status.code() {
+            Some(code) => Stop::Diagnosed(why, code),
+            None => Stop::Failed(why),
+        });
     }
     // A trace asked of the run is asked of its jobs: what a job's front end says reaches the
     // terminal, each line marked `job: ` — a job parses its own files on purpose, and its trace

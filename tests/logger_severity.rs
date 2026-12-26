@@ -10,7 +10,7 @@
 extern crate loft;
 
 use loft::file_access as fa;
-use loft::logger::{Logger, RuntimeLogConfig, Severity};
+use loft::logger::{LogContext, Logger, RuntimeLogConfig, Severity};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -51,8 +51,14 @@ fn cleanup(path: &PathBuf) {
 /// `log_warn` writes a line containing "WARN" when the level is Info (which accepts Warn+).
 #[test]
 fn logger_warn_appears_at_info_level() {
-    let (mut lg, path) = logger_with_tmpfile(Severity::Info);
-    lg.log(Severity::Warn, "test.loft", 42, "something unexpected");
+    let (lg, path) = logger_with_tmpfile(Severity::Info);
+    lg.log(
+        &mut LogContext::default(),
+        Severity::Warn,
+        "test.loft",
+        42,
+        "something unexpected",
+    );
     drop(lg);
     let out = read_log(&path);
     cleanup(&path);
@@ -73,8 +79,14 @@ fn logger_warn_appears_at_info_level() {
 /// `log_error` writes a line containing "ERROR".
 #[test]
 fn logger_error_appears() {
-    let (mut lg, path) = logger_with_tmpfile(Severity::Info);
-    lg.log(Severity::Error, "app.loft", 7, "something went wrong");
+    let (lg, path) = logger_with_tmpfile(Severity::Info);
+    lg.log(
+        &mut LogContext::default(),
+        Severity::Error,
+        "app.loft",
+        7,
+        "something went wrong",
+    );
     drop(lg);
     let out = read_log(&path);
     cleanup(&path);
@@ -88,8 +100,14 @@ fn logger_error_appears() {
 /// Messages below the configured level are suppressed.
 #[test]
 fn logger_level_filter_suppresses_info_at_warn_level() {
-    let (mut lg, path) = logger_with_tmpfile(Severity::Warn);
-    lg.log(Severity::Info, "test.loft", 1, "routine info");
+    let (lg, path) = logger_with_tmpfile(Severity::Warn);
+    lg.log(
+        &mut LogContext::default(),
+        Severity::Info,
+        "test.loft",
+        1,
+        "routine info",
+    );
     drop(lg);
     let out = read_log(&path);
     cleanup(&path);
@@ -102,8 +120,9 @@ fn logger_level_filter_suppresses_info_at_warn_level() {
 /// `log_warn` is suppressed when the default level is Error.
 #[test]
 fn logger_warn_suppressed_at_error_level() {
-    let (mut lg, path) = logger_with_tmpfile(Severity::Error);
+    let (lg, path) = logger_with_tmpfile(Severity::Error);
     lg.log(
+        &mut LogContext::default(),
         Severity::Warn,
         "test.loft",
         2,
@@ -130,11 +149,12 @@ fn logger_rate_limiting_suppresses_excess() {
         daily_rotation: false,
         ..RuntimeLogConfig::default()
     };
-    let mut lg = Logger::new(config, None);
+    let lg = Logger::new(config, None);
+    let mut at = LogContext::default();
     // Same (file, line) key — 3rd message should be suppressed.
-    lg.log(Severity::Warn, "rate.loft", 10, "msg 1");
-    lg.log(Severity::Warn, "rate.loft", 10, "msg 2");
-    lg.log(Severity::Warn, "rate.loft", 10, "msg 3 suppressed");
+    lg.log(&mut at, Severity::Warn, "rate.loft", 10, "msg 1");
+    lg.log(&mut at, Severity::Warn, "rate.loft", 10, "msg 2");
+    lg.log(&mut at, Severity::Warn, "rate.loft", 10, "msg 3 suppressed");
     drop(lg);
     let out = read_log(&path);
     cleanup(&path);
@@ -158,12 +178,17 @@ fn logger_rate_limiting_suppresses_excess() {
 fn logger_production_mode_writes_no_file() {
     let lg = Logger::production();
     assert!(
-        lg.config.production,
+        lg.config().production,
         "production() must set RuntimeLogConfig.production"
     );
     // log_path is the default, but file is None so nothing gets written.
-    let mut lg = lg;
-    lg.log(Severity::Error, "prod.loft", 1, "should not crash");
+    lg.log(
+        &mut LogContext::default(),
+        Severity::Error,
+        "prod.loft",
+        1,
+        "should not crash",
+    );
     // No assertion on file contents: production mode deliberately does not open one.
 }
 
@@ -179,7 +204,8 @@ fn logger_from_missing_config_uses_defaults() {
     let expected_dir = main.parent().unwrap().join(".loft");
     let expected_log = expected_dir.join("log.txt");
     assert_eq!(
-        lg.config.log_path, expected_log,
+        lg.config().log_path,
+        expected_log,
         "default log path should be <main_dir>/.loft/log.txt"
     );
 }
@@ -199,16 +225,24 @@ fn logger_size_rotation_creates_backup() {
         max_files: 3,
         ..RuntimeLogConfig::default()
     };
-    let mut lg = Logger::new(config, None);
+    let lg = Logger::new(config, None);
+    let mut at = LogContext::default();
     // Write a long first line so current_size passes 50 bytes.
     lg.log(
+        &mut at,
         Severity::Info,
         "rot.loft",
         1,
         "first-message-padding-to-exceed-fifty-bytes",
     );
     // Second call sees current_size >= 50 → triggers rotate(), then writes.
-    lg.log(Severity::Info, "rot.loft", 2, "second-after-rotation");
+    lg.log(
+        &mut at,
+        Severity::Info,
+        "rot.loft",
+        2,
+        "second-after-rotation",
+    );
     drop(lg);
 
     let stem = fa::file_stem(&path).unwrap();

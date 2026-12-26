@@ -4,7 +4,6 @@ port	lib/loft_vm/src/state.loft
 registered	@C85	the port's shifts are their operators' `#loft` templates (default/01_code.loft), generated into the runner's fill.loft
 registered	@C94	the port's integer division and remainder are their operators' `#loft` templates (default/01_code.loft), generated into the runner's fill.loft
 registered	loft#2024	the port's integer power is its operator's `#loft` template (default/01_code.loft), generated into the runner's fill.loft
-registered	@FR-E-Report	the port's C half keeps the overflow report where it picks an integer operator's checked helper; the runner's operators are `#loft` templates	lib/loft_cgen/src/cgen_fn.loft
 registered	E0502	a Rust borrow-check constraint on a `#rust` body; the port has no `#rust` bodies
 registered	E0277	a Rust type error the host's generic text compare avoids; the port's text operands are one type
 registered	@FR-F-Spec	the port formats on the shared C runtime (`crt::append_text`, `crt::append_int`, `crt::append_float`)

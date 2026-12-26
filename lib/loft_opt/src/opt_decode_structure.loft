@@ -900,6 +900,30 @@ pub fn parse_return(b: ir::Bundle, p: Producer, ops: vector<ir::Node>) -> RetFor
       NdReturn { inner: _ } => continue,
       NdIf { cond: _, t: _, f: _ } => continue,
       NdInsert { items: _ } => continue,
+      NdBlock { block: sb } => {
+        if sb[0]!.name != "slice into" || len(sb[0]!.operators) == 0 {
+          return no_form();
+        }
+        // `@FR-R-SliceInto` into a byte-string field: a slot only the built value answers.
+        slast = sb[0]!.operators[len(sb[0]!.operators) - 1]!;
+        sargs = call_args(slast);
+        if call_def(slast) < 0 || call_name(b, slast) != "OpSliceVector" || len(sargs) != 5 {
+          return no_form();
+        }
+        ga0 = call_args(sargs[0]!);
+        if call_def(sargs[0]!) < 0 || call_name(b, sargs[0]!) != "OpGetField" || len(ga0) < 3 || !value_field(b, p, ga0[0]!) {
+          return no_form();
+        }
+        svtp = int_of(ga0[2]!);
+        if svtp == null || svtp < 0 || svtp > 65535 {
+          return no_form();
+        }
+        if !has_elem(p, svtp) {
+          slots += 1;
+          f.slot = SLOT_BUILT;
+        }
+        continue;
+      },
       NdCall { def_nr, args: _ } => nm = op_name(b, def_nr),
       _ => return no_form(),
     }
