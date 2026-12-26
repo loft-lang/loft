@@ -596,6 +596,10 @@ for the record inside `v`: after `v.remove(0)` it read the next element, after a
 that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
 moves or is written, as `v[0]!.inner` always was.
 
+**A `match` can be handed straight to a call.**  In `f(match g(x) { A { v } => v, _ => d })` the
+value `g` answered was released before `f` read `v`, so `f` worked on freed memory and could answer a
+wrong number.  The same goes for a `match` written into a literal or in front of `.method()`.
+
 **A `return` in a loop releases the text a later line read.**  In a loop that starts with
 `if r == "end" { return n; }`, a text read further down through `v[0]!`, `f(r) ?? continue` or a
 block `{ … }` was left in memory by the interpreter, one per call.

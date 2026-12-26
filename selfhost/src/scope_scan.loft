@@ -1670,6 +1670,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
       }
     }
   }
+  subjects: vector<integer> = if hoisted_ref < 0 && s.scope >= 1 { home_match_subjects(s, b, bl, f) } else { [] };
   result = bl.result[0] ?? ir::TyVoid;
   def_returned = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
   is_body_return = s.scope == 0 && len(bl.operators) > 0 && !(result is TyVoid) && !(def_returned is TyVoid);
@@ -1724,7 +1725,84 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   if hoisted_ref >= 0 {
     return ir::NdInsert { items: [scope_fn::v_set(hoisted_ref, ir::NdNull), block] };
   }
+  if len(subjects) > 0 {
+    items: vector<ir::Node> = [for w in subjects { scope_fn::v_set(w, ir::NdNull) }];
+    items += [block];
+    return ir::NdInsert { items: items };
+  }
   block
+}
+
+// `@FR-O-Borrow`: a `match` that hands out a view of its subject (`f(match g(x) { A { v } => v, … })`)
+// keeps the subject for whoever reads the view: homed at the scope around the block, it is released
+// at that scope's end.  Left in the block, it was released before the call, the literal or the append
+// read the view.  A bind makes the same home itself (`scan_set`'s reserved deps).  Answers what it
+// homed, for the null in front of the block.  `LOFT_NO_MATCH_SUBJECT_HOME=1` leaves it in the block.
+//
+// (Only a subject bound from a call: whether that bind copies is decided as the block is scanned,
+// and any other subject is a view of what is bound outside.)
+fn home_match_subjects(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> vector<integer> {
+  homed: vector<integer> = [];
+  result = bl.result[0] ?? ir::TyVoid;
+  if !is_block_heap(result) || env_variable("LOFT_NO_MATCH_SUBJECT_HOME") != null {
+    return homed;
+  }
+  subjects: vector<integer> = [];
+  for op in bl.operators { called_subjects(b, f, op, subjects); }
+  if len(subjects) == 0 {
+    return homed;
+  }
+  pending: vector<integer> = scope_fn::depend(result);
+  seen: vector<integer> = [];
+  #ends "each round takes one local that was not seen; a function has finitely many"
+  while len(pending) > 0 {
+    d = pending[-1]!;
+    pending = pending[..len(pending) - 1];
+    v = mapped(s, d);
+    if v < 0 || v >= scope_fn::count(f) || scope_fn::has(seen, v) {
+      continue;
+    }
+    seen += [v];
+    if scope_fn::has(subjects, d) && is_block_heap(scope_fn::tp(f, v)) && !in_scope(s, v) && !scope_fn::is_skip_free(f, v) {
+      set_scope_of(s, v, s.scope);
+      s.var_order += [v];
+      // (A path that skips the block still reaches the release.)
+      if s.cond_in_scope {
+        s.entry_inits += [v];
+      }
+      homed += [v];
+    }
+    pending += scope_fn::depend(scope_fn::tp(f, v));
+  }
+  homed
+}
+
+// The `match` subjects bound from a call in `n`.
+fn called_subjects(b: ir::Bundle, f: ir::Function, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if scope_fn::fn_label(f, var).starts_with("_match_subj") {
+      by_call = match scope_fn::unspan(inner) {
+        NdCall { def_nr } => !(b.data.definitions[def_nr]!.name.starts_with("Op")),
+        NdCallRef => true,
+        _ => false
+      };
+      if by_call {
+        out += [var];
+      }
+    },
+    _ => {}
+  }
+  for kid in scope_fn::children(n) { called_subjects(b, f, kid, out); }
+}
+
+// A record, a payload enum or a plain vector: what a value block hands out as a view.
+fn is_block_heap(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyReference => true,
+    TyVector => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  }
 }
 
 // Does `binds_the_callees_minted_store` reach its callee's summary

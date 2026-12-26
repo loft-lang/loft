@@ -778,6 +778,11 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                let subjects = if hoisted_ref.is_none() && self.scope >= 1 {
+                    self.home_match_subjects(bl, function, data)
+                } else {
+                    Vec::new()
+                };
                 // The function body block (scope 0 → 1) with a non-void
                 // result needs is_return=true so frees land between the
                 // tail expression and the Return, not after it.
@@ -888,6 +893,13 @@ impl Scopes<'_> {
                     // 1. Zone-2 slot assignment sees Set(w, Null) at the outer scope level.
                     // 2. get_free_vars at the outer scope emits OpFreeRef(w) on block exit.
                     Value::Insert(vec![v_set(w, Value::Null), block])
+                } else if !subjects.is_empty() {
+                    let mut ops: Vec<Value> = subjects
+                        .into_iter()
+                        .map(|w| v_set(w, Value::Null))
+                        .collect();
+                    ops.push(block);
+                    Value::Insert(ops)
                 } else {
                     block
                 }

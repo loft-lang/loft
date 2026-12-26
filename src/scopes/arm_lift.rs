@@ -454,6 +454,73 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-O-Borrow` — a `match` that hands out a view of its subject (`f(match g(x) { A { v } =>
+    /// v, … })`) keeps the subject for whoever reads the view: homed here, at the scope around
+    /// the block, it is released at that scope's end.  Left in the block, it was released before
+    /// the call, the literal or the append read the view.  A bind makes the same home itself
+    /// (`scan_set`'s reserved deps).  Answers what it homed, for the null in front of the block.
+    /// `LOFT_NO_MATCH_SUBJECT_HOME=1` leaves the subject in the block.
+    ///
+    /// (Only a subject bound from a call: whether that bind copies is decided as the block is
+    /// scanned, and any other subject is a view of what is bound outside.)
+    pub(super) fn home_match_subjects(
+        &mut self,
+        bl: &crate::data::Block,
+        function: &Function,
+        data: &Data,
+    ) -> Vec<u16> {
+        fn called(node: &Value, function: &Function, data: &Data, out: &mut Vec<u16>) {
+            if let Value::Set(v, rhs) = node.unspan()
+                && match rhs.unspan() {
+                    Value::Call(d, _) => !data.def(*d).name().starts_with("Op"),
+                    Value::CallRef(_, _) => true,
+                    _ => false,
+                }
+                && function.label(*v).starts_with("_match_subj")
+            {
+                out.push(*v);
+            }
+            node.for_each_child(&mut |child| called(child, function, data, out));
+        }
+        let mut homed = Vec::new();
+        if !is_heap(bl.result.base())
+            || crate::env_once!(std::env::var_os("LOFT_NO_MATCH_SUBJECT_HOME").is_some())
+        {
+            return homed;
+        }
+        let mut subjects = Vec::new();
+        for op in &bl.operators {
+            called(op, function, data, &mut subjects);
+        }
+        if subjects.is_empty() {
+            return homed;
+        }
+        let mut pending: Vec<u16> = bl.result.depend().clone();
+        let mut seen: Vec<u16> = Vec::new();
+        while let Some(d) = pending.pop() {
+            let v = *self.var_mapping.get(&d).unwrap_or(&d);
+            if v >= function.count() || seen.contains(&v) {
+                continue;
+            }
+            seen.push(v);
+            if subjects.contains(&d)
+                && is_heap(function.tp(v).base())
+                && !self.var_scope.contains_key(&v)
+                && !function.is_skip_free(v)
+            {
+                self.var_scope.insert(v, self.scope);
+                self.var_order.push(v);
+                // (A path that skips the block still reaches the release.)
+                if self.cond_in_scope {
+                    self.entry_inits.push(v);
+                }
+                homed.push(v);
+            }
+            pending.extend(function.tp(v).depend());
+        }
+        homed
+    }
+
     fn walk_pre_lift(&mut self, node: &Value, function: &mut Function, data: &Data) {
         if let Value::Set(ov, rhs) = node.unspan() {
             let v = *self.var_mapping.get(ov).unwrap_or(ov);
@@ -1500,4 +1567,12 @@ fn holds_return(node: &Value) -> bool {
     let mut found = false;
     node.for_each_child(&mut |child| found = found || holds_return(child));
     found
+}
+
+/// A record, a payload enum or a plain vector: what a value block hands out as a view.
+fn is_heap(tp: &Type) -> bool {
+    matches!(
+        tp,
+        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+    )
 }
