@@ -3293,6 +3293,20 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
         todo += [lib];
       }
     }
+    // A library placed from its header has no import of its own here: the header says its `use`s.
+    for b in e.placed_binds {
+      if b.source == s {
+        for path in b.uses {
+          canon = el::absolute(path);
+          for sf in e.source_files {
+            if sf.source != s && !seen.contains(sf.source) && el::absolute(sf.name) == canon {
+              seen += [sf.source];
+              todo += [sf.source];
+            }
+          }
+        }
+      }
+    }
   }
   seen
 }
