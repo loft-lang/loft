@@ -1028,6 +1028,11 @@ made, so a deep recursion grew in memory.
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
 
+**An arm that returns on every path leaves the other arms alone.**  In
+`cost = match kind { 1 => { if member { return 5; } else { return 6; } }, _ => 7 + kind }` the
+interpreter answered null for every other `kind`; a compiled program was right.  A record handed
+back straight from such a `match` was right in 2026.12.0, every other form was wrong there too.
+
 **A loop's item keeps its value when the body replaces the record it came from.**  In
 `for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,
 the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
