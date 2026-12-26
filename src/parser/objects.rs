@@ -7016,7 +7016,13 @@ impl Parser {
         } else {
             self.demote_five_ops(h, off, tp, &view)
         };
-        let mut fresh = prelude.to_vec();
+        // A record that is not there holds no variant to put away (loft#3076).
+        let kept_where_absent = |op: &&Value| {
+            !matches!(op.unspan(), Value::If(_, held, _)
+                if matches!(held.unspan(), Value::If(_, _, reset)
+                    if matches!(reset.unspan(), Value::Block(b) if b.name == "held_variant_reset")))
+        };
+        let mut fresh: Vec<Value> = prelude.iter().filter(kept_where_absent).cloned().collect();
         fresh.push(self.cl(
             "OpSetInt4",
             &[Value::Var(h), Value::Int(off), Value::Int(0)],
