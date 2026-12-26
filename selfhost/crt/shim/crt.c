@@ -1539,18 +1539,23 @@ int64_t loft_crt_log_on(int64_t sev, const char *f, int64_t flen) {
     return loft_log_on(cx, sev, loft_crt_str(cx, f, flen));
 }
 
+/* The logger as a program starts with it, for the next program of this process: its settings are
+ * read again, and what this context counted and opened is released.  No other thread logs. */
 void loft_crt_log_reset(void) {
-    if (loft_lg.f) {
-        fflush(loft_lg.f);
-        fclose(loft_lg.f);
-    }
-    free(loft_lg.conf);
-    free(loft_lg.path);
+    loft_cx *cx = &loft_main_cx;
+    loft_log_conf *cf = loft_log_settings(cx);
+    loft_log_end(cx);
+    cx->log_gen = 0;
+    free(loft_lg.file);
     free(loft_lg.base);
-    for (size_t i = 0; i < loft_lg.nlevels; i++) free(loft_lg.levels[i].key);
-    free(loft_lg.levels);
-    for (size_t i = 0; i < loft_lg.nrates; i++) free(loft_lg.rates[i].file);
-    free(loft_lg.rates);
+    while (cf) {
+        loft_log_conf *earlier = cf->earlier;
+        for (size_t i = 0; i < cf->nlevels; i++) free(cf->levels[i].key);
+        free(cf->levels);
+        free(cf->path);
+        free(cf);
+        cf = earlier;
+    }
     memset(&loft_lg, 0, sizeof loft_lg);
 }
 
