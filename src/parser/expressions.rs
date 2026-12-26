@@ -6900,6 +6900,18 @@ use a separate collection or add after the loop"
         if op == "=" && !self.amp_pending && (dense_place || matches!(to.unspan(), Value::Var(_))) {
             self.read_through_tag(code, &mut s_type);
         }
+        // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1
+        // met it as a variable, whose type is the record's.
+        if op == "="
+            && self.amp_pending
+            && let Value::Var(link) = *to.unspan()
+            && self.tagged_for_dense(&s_type, self.vars.tp(link))
+        {
+            let mut held = s_type.clone();
+            if self.read_through_tag(code, &mut held) {
+                s_type = held.base().clone();
+            }
+        }
         // `@FR-B-Scope`, loft#1700 — a bind after the name's block ended, at a type its old
         // binding refuses, is a new binding with a variable of its own.  Split HERE, as soon
         // as the value's type is known and before any route chooses by the target's type: a
@@ -7374,6 +7386,18 @@ use a separate collection or add after the loop"
                 *code = Value::Var(self.promote_text_param(p));
             }
             let stack_src = match *code.unspan() {
+                // `@FR-L-CapHeap` — a captured record is read out of the closure on pass 2, so
+                // the link is a view of that record, as a link to a field of it is.
+                Value::Var(src) if self.is_captured_record(src) => {
+                    // One that may be null can get another record, by its name or through the
+                    // link: it is one variable for both, as one the closure writes whole is.
+                    if matches!(self.vars.tp(src), Type::Optional(_)) {
+                        let name = self.vars.name(src).to_string();
+                        self.linked_captures.insert((self.context, name));
+                        self.note_captured_rebind(src, "=");
+                    }
+                    None
+                }
                 Value::Var(src)
                     if is_scalar(self.vars.tp(src))
                         || matches!(
@@ -7613,7 +7637,8 @@ use a separate collection or add after the loop"
         // `RefVar` over the bare `DbRef`, every read went through a deref with nothing behind
         // it — the write was lost on the interpreter, a field panicked, and `--native` did not
         // compile.  A tuple place arrives read WITH its address (`tuple_unbox`), and the link
-        // names that record (`@FR-T-Ref-Src`).
+        // names that record (`@FR-T-Ref-Src`).  A captured record is read out of the closure
+        // (`@FR-L-CapHeap`), and pass 1, which met it as a variable, typed the link as one's.
         let mut place_linked = false;
         if amp_unlowered {
             let place = Self::stored_tuple_dest(code).unwrap_or_else(|| code.clone());
@@ -7632,8 +7657,8 @@ use a separate collection or add after the loop"
                 _ => None,
             };
             if let Some(record) = record
-                && !matches!(place.unspan(), Value::Var(_))
-                && place.is_place_read(&self.data)
+                && !matches!(*place.unspan(), Value::Var(v) if !self.is_captured_record(v))
+                && (place.is_place_read(&self.data) || self.reads_a_capture_whole(&place))
                 && let Some(root) = place.base_var()
             {
                 let view = record.base().clone().depending(root);
@@ -8719,7 +8744,14 @@ use a separate collection or add after the loop"
         // A wrong-typed FIELD store, reported at the one point every store
         // form still reaches. The checks further down cover a scalar target only, and
         // a `text` or collection target returns before them, so this is the chokepoint.
-        if self.field_store_mismatch(op, var_nr, f_type, &s_type) {
+        // A write through a link to a record of ONE variant (`@FR-B-Ref-Write`) is a store into
+        // that place too: it has no room for another variant.
+        let through_variant = var_nr != u16::MAX
+            && !rhs_link
+            && self.vars.is_amp_link(var_nr)
+            && self.variant_parent_enum(f_type).is_some();
+        let store_nr = if through_variant { u16::MAX } else { var_nr };
+        if self.field_store_mismatch(op, store_nr, f_type, &s_type) {
             if matches!(s_type, Type::Null) {
                 // The only mismatch a bare `null` can be here is a `fn(…)` target (every
                 // other null-taking target is exempted in `field_store_mismatch`), and

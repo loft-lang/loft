@@ -1933,6 +1933,8 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// The (lambda, name) pairs among them that a link made (`l = &u`, `u` a captured `S?`).
+    pub(crate) linked_captures: std::collections::HashSet<(u32, String)>,
     /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
     /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
     /// `LOFT_VP_CENSUS` is on.
@@ -3080,6 +3082,7 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),

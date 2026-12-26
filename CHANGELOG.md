@@ -564,10 +564,22 @@ skipped every other element, and an insert gave the new element again and again.
 one record under two captured names read missing values from a `sorted`, `index` or `hash`.  The
 walk now gives each element once, as it does in a function handed the record twice, and a `sort`
 or `reverse` of the walked list through the other name stops the program instead of mixing up
-the walk.
+the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
+different lists are sorted freely.
 
 **A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
 the compiler with an internal error, or lost the write where `q` was bound a second time.
+
+**A link to a captured record works in a lambda.**  `f = fn() { l = &o; l.k = 9; }` lost the write,
+read other bytes or stopped the program; it now writes `o`, as it does outside a lambda.  A
+record that may be null can be linked too, and one given to it through the link is seen by the
+function around the lambda.  Only a captured *parameter* that may be null is refused: use it by
+its own name in the lambda, or copy it into a local first.  A `&` parameter that a lambda writes
+only through a link is no longer refused as never modified.
+
+**A link to a field of one enum variant takes no other variant.**  With `a: A` a field, `l = &h.a;
+l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
+the field the enum's type if it must hold either.
 
 **Logging from several threads.**  Workers of a `par` loop that log at once shared one unguarded
 table in a compiled program, and records could be lost or mixed.  Each thread now counts

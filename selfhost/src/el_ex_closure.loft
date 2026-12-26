@@ -548,7 +548,13 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // (A record the lambda writes whole is shared as a read one is: the write builds into the
         // record the capture points at — `plain_capture_write`.)
         // (An `S?` or `E?` the lambda REPLACES lives in a cell — `el_cell::nullable_record`.)
-        rec_cell = el_cell::nullable_record(e, ct) && rebinds_a_name(e, body!, c);
+        // One the lambda LINKS (`l = &u`) can get another record through the link, so it lives there
+        // too; a parameter would hand that record to the caller, where a rebind is local.
+        linked_opt = el_cell::nullable_record(e, ct) && links_a_name(e, body!, c);
+        if linked_opt && !e.first_pass && cv >= 0 && vars.vars[cv].argument && !hidden_param(e, vars, cv) && !rebinds_a_name(e, body!, c) {
+          el::diag_error(e, -1, "Cannot link the captured parameter '{c}', which may be null, inside a closure — a new record given through the link would reach the caller, where a rebind of a parameter is local to this function. Use '{c}' by its own name in the closure, or copy it into a local first (`own = {c}`) and link that.");
+        }
+        rec_cell = linked_opt || el_cell::nullable_record(e, ct) && rebinds_a_name(e, body!, c);
         if !rec_cell && writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && (record_type(e, ct) && !(ct is TyOptional) || el_convert::struct_enum(el_types::base(ct)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null) {
           caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
           continue;
@@ -813,7 +819,7 @@ fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body:
   code = def.code[0] ?? ir::NdNull;
   // (The captures the body writes — Rust's placeholders, which this port does not make — asked
   // by name, then the variables the walk finds written.)
-  out: vector<text> = [for mc in caps if writes_rooted(e, body, mc.name, keyed_only: keyed_kind(el_types::base(mc.tp)) && !(el_types::base(mc.tp) is TyVector)) || (el_types::base(mc.tp) is TyFunction && calls_name(e, body, mc.name)) { mc.name }];
+  out: vector<text> = [for mc in caps if writes_rooted(e, body, mc.name, keyed_only: keyed_kind(el_types::base(mc.tp)) && !(el_types::base(mc.tp) is TyVector)) || (el_types::base(mc.tp) is TyFunction && calls_name(e, body, mc.name)) || writes_a_link(e, body, mc.name) { mc.name }];
   if el_ir::is_null(code) {
     return out;
   }
@@ -826,7 +832,96 @@ fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body:
     }
   }
   walk_mutations(e, code, cand, cp, f, out);
+  for lc in cand {
+    ls = links_of(e, body, lc);
+    through: vector<text> = [];
+    if len(ls) > 0 {
+      walk_ref_args(e, code, ls, f, through);
+    }
+    if len(through) > 0 {
+      mark_mutated(lc, cand, out);
+    }
+  }
   out
+}
+
+// Which arguments of the call `n` meet a `&` parameter.
+fn ref_params(e: el::El, n: ir::Node, f: ir::Function) -> vector<boolean> {
+  match n {
+    NdCall { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) { [for pa in el::def(e, def_nr).attributes { (pa.typedef[0] ?? ir::TyVoid) is TyRefVar }] } else { [] },
+    NdCallRef { var: crv } => if crv >= 0 && crv < len(f.variables) {
+      match el_types::base(f.variables[crv]!.type_def[0] ?? ir::TyVoid) { TyFunction { args: fps } => [for fp in fps { el_types::base(fp) is TyRefVar }], _ => [] }
+    } else { [] },
+    _ => []
+  }
+}
+
+// The names in `links` handed to a `&` parameter under `n`.
+fn walk_ref_args(e: el::El, n: ir::Node, links: vector<text>, f: ir::Function, out: vector<text>) {
+  match n {
+    NdCall { args } => mark_ref_args(e, args, ref_params(e, n, f), links, -1, f, out),
+    NdCallRef { args } => mark_ref_args(e, args, ref_params(e, n, f), links, -1, f, out),
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    walk_ref_args(e, ch, links, f, out);
+  }
+}
+
+// `through_the_links` (`@FR-B-Ref-Alias`): the names the body at `n` binds as a link to a place of
+// `name` (`l = &o`, `q = &o.p`, `m = &l`).
+fn links_of(e: el::El, body: integer, name: text) -> vector<text> {
+  found: vector<text> = [name];
+  before = 0;
+  #decreases len(e.p.nodes) - len(found)
+  while before < len(found) {
+    before = len(found);
+    add_links(e, body, found);
+  }
+  found[1..]
+}
+
+fn add_links(e: el::El, n: integer, found: vector<text>) {
+  match e.p.nodes[n] {
+    SAssign { op, target, e: rhs } => if op == "=" && rhs != null {
+      to = match e.p.nodes[target] { SName { name: ln, member: lm } => if lm == "" { ln } else { "" }, _ => "" };
+      if to != "" && !found.contains(to) && found.contains(linked_root(e, rhs!)) {
+        found += [to];
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    add_links(e, c, found);
+  }
+}
+
+// The name a `&place` at `n` is rooted at, or "".
+fn linked_root(e: el::El, n: integer) -> text {
+  at = match e.p.nodes[n] { SUnary { op, e: ue } => if op == "&" { ue ?? -1 } else { -1 }, _ => -1 };
+  #ends "each round steps to a place's base, a syntax child"
+  while at >= 0 {
+    match e.p.nodes[at] {
+      SName { name, member } => { return if member == "" { name } else { "" }; },
+      SIndex { e: ie } => { at = ie ?? -1; },
+      SMember { e: me, call } => { at = if call { -1 } else { me ?? -1 }; },
+      SParen { e: pe } => { at = pe ?? -1; },
+      SPostfix { op: pop, e: pe } => { at = if pop == "!" { pe ?? -1 } else { -1 }; },
+      _ => { at = -1; }
+    }
+  }
+  ""
+}
+
+// Does the body write a capture named `name` through a link it makes?  The bind of a link writes
+// nothing.
+fn writes_a_link(e: el::El, body: integer, name: text) -> boolean {
+  for l in links_of(e, body, name) {
+    if writes_rooted(e, body, l, binds: false) {
+      return true;
+    }
+  }
+  false
 }
 
 fn mark_mutated(name: text, cand: vector<text>, out: vector<text>) {
@@ -935,16 +1030,11 @@ fn walk_mutations(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir
       }
       // `@FR-F-ParamRef` — a capture handed to a `&` parameter is a write the closure makes, as
       // `n += 1` in its body is (P17-G7).
-      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
-        mark_ref_args(e, args, [for pa in el::def(e, def_nr).attributes { (pa.typedef[0] ?? ir::TyVoid) is TyRefVar }], cand, cp, f, out);
-      }
+      mark_ref_args(e, args, ref_params(e, n, f), cand, cp, f, out);
       for a in args { walk_mutations(e, a, cand, cp, f, out); }
     },
-    NdCallRef { var: crv, args } => {
-      crefs: vector<boolean> = if crv >= 0 && crv < len(f.variables) {
-        match el_types::base(f.variables[crv]!.type_def[0] ?? ir::TyVoid) { TyFunction { args: fps } => [for fp in fps { el_types::base(fp) is TyRefVar }], _ => [] }
-      } else { [] };
-      mark_ref_args(e, args, crefs, cand, cp, f, out);
+    NdCallRef { args } => {
+      mark_ref_args(e, args, ref_params(e, n, f), cand, cp, f, out);
       for a in args { walk_mutations(e, a, cand, cp, f, out); }
     },
     NdInsert { items } => { for a in items { walk_mutations(e, a, cand, cp, f, out); } },
@@ -1051,7 +1141,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
   }
   if e.first_pass {
-    note_value_capture_writes(e, d, caps);
+    note_value_capture_writes(e, d, caps, body);
     rd = build_closure_record(e, vars, rec_nm, caps, body, written, d: d);
     e.b.data.definitions[d].closure_record = rd;
     if rd >= 0 && e.context >= 0 {
@@ -1745,7 +1835,7 @@ fn capture_written(e: el::El, d: integer, name: text) -> boolean {
 // writes the parameter it is handed), with a `&V` it captures and those its nested lambdas wrote
 // through it — handed to the enclosing definition: a capture a nested lambda writes is written by every lambda that
 // relays it.  Pass 1, before the record is built; a nested lambda's record is built first.
-fn note_value_capture_writes(e: el::El, d: integer, caps: vector<el::Capture>) {
+fn note_value_capture_writes(e: el::El, d: integer, caps: vector<el::Capture>, body: integer) {
   if d < 0 {
     return;
   }
@@ -1761,6 +1851,17 @@ fn note_value_capture_writes(e: el::El, d: integer, caps: vector<el::Capture>) {
       }
     }
     walk_handoffs(e, code, cand, cp, def.variables, opt_length::new_cache(e.b), handed);
+    // (A link handed over is its place handed over, `through_the_links`.)
+    for c in caps {
+      ls = links_of(e, body, c.name);
+      through: vector<text> = [];
+      if len(ls) > 0 {
+        walk_handoffs(e, code, ls, -1, def.variables, opt_length::new_cache(e.b), through);
+      }
+      if len(through) > 0 {
+        mark_mutated(c.name, cand, handed);
+      }
+    }
   }
   for c in caps {
     vs = match el_types::base(c.tp) { TyReference { n } => e.value_structs.contains(n), _ => false };
@@ -2331,7 +2432,8 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
 // `walk_for_mutations` on a placeholder: does the body write `name` — assigned whole, or a part of
 // it written through an index or a field (`seen[x] += 1`, `s.f = v`: the accessor chain's
 // root)?  Apart from `writes_a_name`, which decides the cells and asks the whole name only.
-fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false) -> boolean {
+// `binds: false` leaves out the bind of a link (`name = &place`).
+fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false, binds: boolean = true) -> boolean {
   // (A store with an `else` writes its PLACE through `_store_target_N` (`parse_store_else`), a
   // variable of its own the IR walk does not root at the capture: its target is no write of
   // it — the value and the arm are still read.)
@@ -2339,16 +2441,16 @@ fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false)
     SStmt { e: se, orelse } => {
       if orelse != null && se != null && match e.p.nodes[se!] { SAssign { target: st } => !(e.p.nodes[st] is SName), _ => false } {
         match e.p.nodes[se!] {
-          SAssign { e: sv } => { if sv != null && writes_rooted(e, sv!, name, keyed_only: keyed_only) { return true; } },
+          SAssign { e: sv } => { if sv != null && writes_rooted(e, sv!, name, keyed_only: keyed_only, binds: binds) { return true; } },
           _ => {}
         }
-        return writes_rooted(e, orelse!, name, keyed_only: keyed_only);
+        return writes_rooted(e, orelse!, name, keyed_only: keyed_only, binds: binds);
       }
     },
     _ => {}
   }
   target = match e.p.nodes[n] {
-    SAssign { op: aop, target: t } => if keyed_only && aop == "+=" && e.p.nodes[t] is SName { -1 } else { t },
+    SAssign { op: aop, target: t, e: tv } => if (keyed_only && aop == "+=" || !binds && tv != null && linked_root(e, tv!) != "") && e.p.nodes[t] is SName { -1 } else { t },
     _ => -1
   };
   #ends "each round steps to an index's or member's base, a syntax child: the walk reaches a name or -1"
@@ -2361,7 +2463,7 @@ fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false)
     }
   }
   for c in el_length::children(e, n) {
-    if writes_rooted(e, c, name, keyed_only: keyed_only) {
+    if writes_rooted(e, c, name, keyed_only: keyed_only, binds: binds) {
       return true;
     }
   }
@@ -2433,6 +2535,27 @@ pub fn rebinds_a_name(e: el::El, n: integer, name: text) -> boolean {
   }
   for c in el_length::children(e, n) {
     if rebinds_a_name(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the body at `n` bind a link to `name` (`l = &name`)?
+fn links_a_name(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SAssign { op, e: rhs } => if op == "=" && rhs != null {
+      match e.p.nodes[rhs!] {
+        SUnary { op: uop, e: ue } => if uop == "&" && ue != null && match e.p.nodes[ue!] { SName { name: un, member: um } => um == "" && un == name, _ => false } {
+          return true;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if links_a_name(e, c, name) {
       return true;
     }
   }

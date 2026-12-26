@@ -187,6 +187,16 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
   null
 }
 
+// `@FR-B-Ref-Write` — a write through a link to a record of ONE variant (`vb`) is a store into that
+// place, which has no room for another variant.
+pub fn refuse_other_variant(e: el::El, vb: ir::TypeT, got: ir::TypeT) -> boolean {
+  if e.first_pass || el_types::variant_parent(e, vb) < 0 || el_types::is_unknown(got) || got is TyNull || el_types::is_equal(e, el_types::without_deps(vb), el_types::without_deps(el_types::base(got))) {
+    return false;
+  }
+  el_convert::field_store_refusal(e, got, vb, "", e.at);
+  true
+}
+
 fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: ir::TypeT, vb: ir::TypeT, rhs: integer) -> Ex {
   sed = el_types::struct_enum_def(vb);
   if e.p.nodes[rhs] is SNull {

@@ -3571,6 +3571,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     x = ex(rx!.code, el_types::with_deps(rx!.tp, kept_deps));
   }
+  // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
+  // as a variable, whose type is the record's.
+  if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
+    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
+  }
+  if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
