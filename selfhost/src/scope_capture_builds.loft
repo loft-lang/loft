@@ -1012,37 +1012,34 @@ fn present(s: scope_scan::Scopes, r: integer) -> ir::Node {
   }
 }
 
-fn slot_holds(s: scope_scan::Scopes, r: integer, slot: LeaverSlot) -> ir::Node {
-  holds: ir::Node = ir::NdBoolean { b: true };
-  n = len(slot.path);
-  if slot.ret >= 0 && n >= 2 {
-    holds = ir::NdIf {
+// Does `slot` hold record `r` on this run?  `at` captors are read, the outermost last: each is
+// present and holds the one before it, and the exit hands the outermost out.
+fn slot_holds(s: scope_scan::Scopes, r: integer, slot: LeaverSlot, at: integer) -> ir::Node {
+  if at == 0 {
+    if slot.ret < 0 || len(slot.path) < 2 {
+      return ir::NdBoolean { b: true };
+    }
+    return ir::NdIf {
       cond: ir::NdCall {
         def_nr: s.ops.distinct_store,
-        args: [ir::NdVar { n: slot.path[n - 2]! }, ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: slot.ret }] }]
+        args: [ir::NdVar { n: slot.path[len(slot.path) - 2]! }, ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: slot.ret }] }]
       },
       t: ir::NdBoolean { b: false },
-      f: holds
+      f: ir::NdBoolean { b: true }
     };
   }
-  inner = r;
-  for captor in slot.path {
-    if captor#index % 2 != 0 {
-      continue;
-    }
-    held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: captor }, ir::NdInt { n: slot.path[captor#index + 1]! }] };
-    holds = ir::NdIf {
-      cond: present(s, captor),
-      t: ir::NdIf {
-        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: inner }, held] },
-        t: ir::NdBoolean { b: false },
-        f: holds
-      },
-      f: ir::NdBoolean { b: false }
-    };
-    inner = captor;
+  captor = slot.path[2 * at - 2]!;
+  inner = if at == 1 { r } else { slot.path[2 * at - 4]! };
+  held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: captor }, ir::NdInt { n: slot.path[2 * at - 1]! }] };
+  ir::NdIf {
+    cond: present(s, captor),
+    t: ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: inner }, held] },
+      t: ir::NdBoolean { b: false },
+      f: slot_holds(s, r, slot, at - 1)
+    },
+    f: ir::NdBoolean { b: false }
   }
-  holds
 }
 
 // loft#2281, `@FR-L-CapOne`: release `v`'s
@@ -1082,7 +1079,7 @@ pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vecto
     slots = captors[k / 2 - 1]!.slots;
     si = len(slots) - 1;
     while si >= 0 {
-      detach = ir::NdIf { cond: slot_holds(s, r, slots[si]!), t: ir::NdNull, f: detach };
+      detach = ir::NdIf { cond: slot_holds(s, r, slots[si]!, len(slots[si]!.path) / 2), t: ir::NdNull, f: detach };
       si -= 1;
     }
     out += [ir::NdIf { cond: present_r, t: detach, f: ir::NdNull }];
