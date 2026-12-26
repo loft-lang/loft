@@ -2566,6 +2566,27 @@ impl Function {
         without_binding_number(self.name(var_nr))
     }
 
+    /// [`Self::written_name`], and for the result of a `par` loop the name its clause gives it:
+    /// the loop's local is `_r_par1` where the author wrote `par(r = …)`.  For a message only.
+    #[must_use]
+    pub fn shown_name(&self, var_nr: u16) -> &str {
+        let name = self.written_name(var_nr);
+        // Asked of the KIND: the row stands for the author's name, so it counts as named by them.
+        if self
+            .variables
+            .get(var_nr as usize)
+            .is_none_or(|v| v.kind == NameKind::Written)
+        {
+            return name;
+        }
+        name.strip_prefix('_')
+            .and_then(|rest| rest.rsplit_once("_par"))
+            .filter(|(written, nr)| {
+                !written.is_empty() && !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit())
+            })
+            .map_or(name, |(written, _)| written)
+    }
+
     /// Move `var_nr`, which has a scope already, to `scope` — for a pass that hoists the
     /// variable's declaration out of a loop (`opt::loop_record`), whose intervals and slots it
     /// then lays out again.

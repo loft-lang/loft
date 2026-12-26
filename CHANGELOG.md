@@ -573,6 +573,8 @@ any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be
 hook of `r` never ran.  It now runs at the end of each round, as for `r = make(x)` at the head of
 an ordinary body, unless the body moved `r` away.  After a `break` or a `return` the results not
 yet reached run theirs where the loop ends, in order.  A body may also give `r` another value.
+So a program whose hooks never ran now runs them, and one that reads `r` after moving it
+(`k += [r]; print(r.id)`) is refused, as the ordinary loop already was.
 
 **A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
 `for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner

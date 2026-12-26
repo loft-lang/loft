@@ -384,7 +384,7 @@ impl Flow<'_> {
                 self.found.push(SpentRead {
                     pos: self.pos,
                     line: self.line,
-                    name: self.func.name(v).to_string(),
+                    name: self.func.shown_name(v).to_string(),
                     moved_line,
                     tp: self.func.tp(v).base().heap_def_nr().unwrap_or(u32::MAX),
                 });

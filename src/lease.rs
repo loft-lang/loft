@@ -473,7 +473,7 @@ impl<'a> Frame<'a> {
         // A capture is copied out of the closure record, a name the author never wrote.
         ((!self.func.is_compiler_generated(var) || self.func.is_argument(var))
             && self.func.label(var) != "__closure")
-            .then(|| self.func.name(var))
+            .then(|| self.func.shown_name(var))
     }
 
     /// The rule read off the line, for one value a copy may produce.

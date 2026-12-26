@@ -64,6 +64,12 @@ escapes.
                state), then  for a in src par(b=worker(a), N) { body }  is OBSERVABLY EQUAL to
                the sequential  for a in src { b := worker(a) ; body }  — same b values, same
                order, same result — for every N.  N is a performance knob, not a semantic one.
+               b is a local of the body there and here: its value is released at the end of its
+               round (`(H-Drop)`), and one the body moved is its new owner's and is spent
+               (`(H-Spent)`).  The one difference is a loop left early (`break`, `return`): the
+               workers have made the rows no round reached, which the sequential loop never
+               makes.  They are released where the loop ends, in row order, before anything
+               outside the loop is.
   (C-ParInput) the body of a `par` loop writes nothing its workers read — the source and every
                context argument, by any name of the place (a link, a `&` hand-off, a field or
                element write, a closure it calls that writes a name held in a cell): such a
