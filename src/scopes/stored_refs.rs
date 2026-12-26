@@ -768,6 +768,10 @@ fn run(
         first_set: HashMap::default(),
         last_set: HashMap::default(),
         last_order: HashMap::default(),
+        staged: HashMap::default(),
+        replaced: None,
+        made_in: HashMap::default(),
+        binds: std::cell::OnceCell::new(),
         assignments: 0,
         holds: HashMap::default(),
         found: Vec::new(),
@@ -880,6 +884,18 @@ struct Walk<'a> {
     /// The order of each variable's latest assignment among all assignments walked so far:
     /// which of two variables took its current value last.
     last_order: HashMap<u16, usize>,
+    /// A temp a stored reference was staged in, with the value it was bound to
+    /// (`Parser::stage_reference`): the reference written from it is any that value answers.
+    staged: HashMap<u16, Value>,
+    /// The local whose reference the statement being walked writes anew, with the temporaries
+    /// that are refilled nowhere but in that statement ([`Self::refilled_with`]).
+    replaced: Option<(u16, Vec<u16>)>,
+    /// The variable a list literal's element was made in (`_elm_1 = OpNewRecord(k, …)`).  A
+    /// literal a function answers is built in its return buffer, while the element's type still
+    /// names the temporary the literal was written for.
+    made_in: HashMap<u16, u16>,
+    /// Per variable, the variables its values are places of ([`Self::viewed`]), read once.
+    binds: std::cell::OnceCell<HashMap<u16, Option<Vec<u16>>>>,
     /// The assignments walked so far.
     assignments: usize,
     /// The references each local holder carries, for the copies made of it.
@@ -910,7 +926,16 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// `v = rhs`: the value of `v` begins here, and a record copied in brings its references.
     fn set(&mut self, v: u16, rhs: &Value, line: u32) {
+        let around = self.replaced.take();
+        let homes = self.refilled_with(v, rhs);
         self.node(rhs, line);
+        self.replaced = (!homes.is_empty()).then_some((v, homes));
+        self.bring(v, rhs, line);
+        self.replaced = around;
+    }
+
+    /// The references `v = rhs` brings into `v`, once `rhs` is walked.
+    fn bring(&mut self, v: u16, rhs: &Value, line: u32) {
         self.assigned(v);
         if matches!(self.function.tp(v).base(), Type::Reference(_, _)) {
             let wrote = if self.is_null(rhs) {
@@ -928,8 +953,73 @@ impl Walk<'_> {
             self.copy(rhs, &Value::Var(v), line);
         }
         // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
+        // A callee that answers its argument on one path only (`if c { h } else { H { … } }`)
+        // brings what its fresh result holds as well.
+        let refused = self.out.refusals.len();
         if !self.answered_args(rhs).is_empty() {
             self.copy(rhs, &Value::Var(v), line);
+        }
+        if self.out.refusals.len() == refused {
+            self.view_bind(v, rhs, line);
+        }
+    }
+
+    /// `@FR-H-RefHome` — `k = xs[0]!` views a holder and `k = cp(h)` takes the record a call
+    /// built in its return buffer: `k` carries what that holder does, for as long as `k` lasts.
+    /// A buffer's value ends with the loop pass, while a `k` declared outside the loop is read
+    /// after it.
+    fn view_bind(&mut self, v: u16, rhs: &Value, line: u32) {
+        let fresh = matches!(rhs.unspan(), Value::Call(d, _)
+            if !self.data.def(*d).name().starts_with("Op"));
+        // A value with no reference in it (`q = b.point`) carries none.
+        if !crate::data::type_holds_stored_ref(self.data, self.function.tp(v)) {
+            return;
+        }
+        // A field read out of a record that ends here is copied: `k` has no deps to say where
+        // its references came from.  The copy stands in the value (`k = f(h).h`), or in a
+        // temporary that is the tail of a block (`k = Bag { h: h }.h`).
+        let copied = matches!(
+            rhs.unspan(),
+            Value::Block(_) | Value::Insert(_) | Value::Call(..)
+        );
+        if !fresh && !copied && self.function.tp(v).depend().is_empty() {
+            return;
+        }
+        let Some(viewed) = self.source(rhs).filter(|&r| r != v) else {
+            return;
+        };
+        let Ok(vars) = self.chain(viewed) else {
+            return;
+        };
+        // A field at a fixed place (`k = b.h`) brings the references of that field alone, each at
+        // its own offset, so a later `k.doc = o` replaces the one it brought.
+        let field = self.fixed_place(rhs).zip(
+            self.record_type(rhs)
+                .map(|t| self.database.size(t))
+                .filter(|&size| size > 0),
+        );
+        let mut holds: Vec<Hold> = Vec::new();
+        for w in vars.into_iter().filter(|&w| w != v) {
+            for hold in self.holds.get(&w).into_iter().flatten() {
+                let at = match (field, hold.at) {
+                    (Some(((r, off), size)), Some((hv, a))) if hv == r => {
+                        if a < off || a >= off.saturating_add(size) {
+                            continue;
+                        }
+                        Some((v, a - off))
+                    }
+                    _ => None,
+                };
+                let hold = Hold { at, ..hold.clone() };
+                if !holds.contains(&hold) {
+                    holds.push(hold);
+                }
+            }
+        }
+        if let Some(lasts) = self.holder_life(v)
+            && !holds.is_empty()
+        {
+            self.carry(v, &lasts, holds, "", false, None, line);
         }
     }
 
@@ -976,7 +1066,22 @@ impl Walk<'_> {
                     self.pos.pop();
                 }
             }
-            Value::Set(v, rhs) => self.set(*v, rhs, line),
+            Value::Set(v, rhs) => {
+                if let Value::Call(d, args) = rhs.unspan()
+                    && self.data.def(*d).name() == "OpRefAlias"
+                    && self.hidden(*v)
+                    && let [source] = args.as_slice()
+                {
+                    self.staged.insert(*v, source.clone());
+                }
+                if let Value::Call(d, args) = rhs.unspan()
+                    && self.data.def(*d).name() == "OpNewRecord"
+                    && let Some(within) = args.first().and_then(|a| self.root(a))
+                {
+                    self.made_in.insert(*v, within);
+                }
+                self.set(*v, rhs, line);
+            }
             Value::Call(d, args) => {
                 for a in args {
                     self.node(a, line);
@@ -991,12 +1096,7 @@ impl Walk<'_> {
                         }
                     }
                     "OpSetDbRef" if args.len() == 3 => {
-                        self.writes += 1;
-                        let site = Site {
-                            ordinal: self.writes - 1,
-                            value: &args[2],
-                        };
-                        self.write(&args[0], &args[1], site, line);
+                        self.reference_write(args, line);
                     }
                     "OpCopyRecord" if args.len() == 3 => self.copy(&args[0], &args[1], line),
                     // A whole collection copied into another — `out.items = v`, `out.items +=
@@ -1027,6 +1127,22 @@ impl Walk<'_> {
         }
     }
 
+    /// A stored reference written into a field: `OpSetDbRef(holder, byte, value)`.
+    fn reference_write(&mut self, args: &[Value], line: u32) {
+        self.writes += 1;
+        let site = Site {
+            ordinal: self.writes - 1,
+            value: &args[2],
+        };
+        let around = self.replaced.take();
+        if let Value::Var(v) = args[0].unspan() {
+            let homes = self.refilled_with(*v, &args[2]);
+            self.replaced = (!homes.is_empty()).then_some((*v, homes));
+        }
+        self.write(&args[0], &args[1], site, line);
+        self.replaced = around;
+    }
+
     fn stmts(&mut self, stmts: &[Value], line: u32) {
         let mut cur = line;
         for s in stmts {
@@ -1034,6 +1150,119 @@ impl Walk<'_> {
                 cur = *n;
             }
             self.node(s, cur);
+        }
+    }
+
+    /// `@FR-H-RefHome` — the temporaries whose record `v = value`, or `v.r = value`, in a loop
+    /// may leave in `v` although the next pass refills them: that pass runs the same
+    /// statement, which writes the reference anew.  So it holds for a temporary filled nowhere
+    /// else, for a record built in it (`xs[i]?`, `xs[i] ?? P { … }`: what a call answered is
+    /// released at the end of the pass), and only while nothing reads the old reference after the refill: neither the
+    /// value itself nor another name.
+    fn refilled_with(&self, v: u16, value: &Value) -> Vec<u16> {
+        if self.hidden(v)
+            || self.function.is_argument(v)
+            || !self.owned_record(v)
+            || !self.path.iter().any(|b| self.loops.contains(b))
+            || !crate::data::type_holds_stored_ref(self.data, self.function.tp(v))
+        {
+            return Vec::new();
+        }
+        let mut leaves = false;
+        value.walk(&mut |n| {
+            leaves |= matches!(n, Value::Return(_) | Value::Break(_) | Value::Continue(_));
+        });
+        // `v = f(v, …)`: the callee is handed the old value, so its body is asked.
+        let kept = match value.unspan() {
+            Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
+                let callee = self.data.def(*d);
+                let params = callee.variables.arguments();
+                args.iter().enumerate().any(|(i, a)| match a.unspan() {
+                    Value::Var(w) if *w == v => !params
+                        .get(i)
+                        .is_some_and(|&p| self.reads_values(callee.code(), p, false, None)),
+                    _ => !self.reads_values(a, v, false, None),
+                })
+            }
+            other => !self.reads_values(other, v, false, None),
+        };
+        let code = self.data.def(self.d_nr).code();
+        if leaves || kept || !self.reads_values(code, v, true, Some(value)) {
+            return Vec::new();
+        }
+        let fills = |code: &Value, home: u16| {
+            let mut n = 0usize;
+            code.walk(&mut |x| match x {
+                Value::Var(w) if *w == home => n += 1,
+                Value::Set(w, r) if *w == home && !matches!(r.unspan(), Value::Null) => n += 1,
+                _ => {}
+            });
+            n
+        };
+        let mut homes: Vec<u16> = Vec::new();
+        value.walk(&mut |n| {
+            if let Value::Var(w) = n
+                && self.hidden(*w)
+                && !homes.contains(w)
+            {
+                homes.push(*w);
+            }
+        });
+        homes.retain(|&w| self.only_literal_mints(w) && fills(code, w) == fills(value, w));
+        homes
+    }
+
+    /// Does `node` read `v` for plain values only, so that no other name gets a reference of
+    /// it?  With `through`, a value may be read through such a reference (`v.r.n`).  `skip` is
+    /// the assignment being judged.  A call reads values when it answers no record and no other
+    /// argument can hold a reference.  A use this does not know answers no, which can only refuse.
+    fn reads_values(&self, node: &Value, v: u16, through: bool, skip: Option<&Value>) -> bool {
+        let is_v = |n: &Value| matches!(n.unspan(), Value::Var(w) if *w == v);
+        match node.unspan() {
+            Value::Var(w) => *w != v,
+            Value::Set(w, rhs)
+                if *w == v && skip.is_some_and(|s| std::ptr::eq(s, rhs.as_ref())) =>
+            {
+                true
+            }
+            Value::Call(d, args) => {
+                let def = self.data.def(*d);
+                let plain = !matches!(
+                    def.returned().base(),
+                    Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _)
+                ) && !crate::data::type_holds_stored_ref(self.data, def.returned());
+                args.iter().enumerate().all(|(i, a)| {
+                    let read = if is_v(a) {
+                        true
+                    } else if let Value::Call(g, from) = a.unspan()
+                        && through
+                        && self.data.def(*g).name() == "OpGetDbRef"
+                        && from.first().is_some_and(is_v)
+                    {
+                        plain
+                    } else {
+                        return self.reads_values(a, v, through, skip);
+                    };
+                    read && if def.name().starts_with("Op") {
+                        i == 0 && plain && def.name() != "OpCopyRecord" && known_op(def.name(), i)
+                    } else {
+                        through
+                            && plain
+                            && def.attributes().iter().enumerate().all(|(o, other)| {
+                                o == i
+                                    || !crate::data::type_holds_stored_ref(
+                                        self.data,
+                                        &other.typedef,
+                                    )
+                            })
+                    }
+                })
+            }
+            other => {
+                let mut ok = true;
+                other.for_each_child(&mut |c| ok &= self.reads_values(c, v, through, skip));
+                ok
+            }
         }
     }
 
@@ -1115,6 +1344,14 @@ impl Walk<'_> {
     /// What a reference write leaves in its field: the local whose record it names, null,
     /// or a record of anything else.  `h.r = g.r` may name any record `g` holds.
     fn wrote(&self, value: &Value) -> Vec<Wrote> {
+        let mut all: Vec<Wrote> = Vec::new();
+        for v in self.answers(value) {
+            all.extend(self.wrote_by(&v));
+        }
+        all
+    }
+
+    fn wrote_by(&self, value: &Value) -> Vec<Wrote> {
         if self.is_null(value) {
             return vec![Wrote::Null];
         }
@@ -1446,8 +1683,32 @@ impl Walk<'_> {
                     _ => None,
                 })
             }
+            // An arm with statements of its own (`xs[i] ?? { …; mk(i) }`) answers its tail.
+            Value::Block(b) => b.operators.last().and_then(|t| self.home(t)),
+            Value::Insert(ops) => ops.last().and_then(|t| self.home(t)),
             other => self.root(other),
         }
+    }
+
+    /// The variable whose references a copy of `value` brings: its [`Self::home`], and for a
+    /// field or an element read out of a call's answer (`f(h).h`, `f(h).hs[0]!`) the buffer that
+    /// answer is delivered in.
+    fn source(&self, value: &Value) -> Option<u16> {
+        let mut at = value.unspan();
+        while let Value::Call(d, args) = at
+            && matches!(
+                self.data.def(*d).name(),
+                "OpGetField"
+                    | "OpVectorRef"
+                    | "OpGetVector"
+                    | "OpGetVectorNullable"
+                    | "OpGetRecord"
+            )
+            && let Some(base) = args.first()
+        {
+            at = base.unspan();
+        }
+        self.home(at)
     }
 
     /// `v` and every variable its deps reach, or the parameter among them: then the place
@@ -1460,7 +1721,11 @@ impl Walk<'_> {
             if self.function.is_argument(cur) {
                 return Err(cur);
             }
-            for d in self.function.tp(cur).depend() {
+            let lies_in = match self.made_in.get(&cur) {
+                Some(&within) => vec![within],
+                None => self.function.tp(cur).depend(),
+            };
+            for d in lies_in {
                 if d < self.function.count() && !seen.contains(&d) {
                     seen.push(d);
                 }
@@ -1474,14 +1739,16 @@ impl Walk<'_> {
     /// of, or past this frame when that is a parameter.  A return buffer is the exception: it
     /// holds what the call that fills it wrote until the next call refills it — one pass of the
     /// innermost loop around that call, as [`Self::home_life`] answers for a temporary — and a
-    /// copy of it into a longer-lived place is judged where it is copied.
+    /// copy of it into a longer-lived place is judged where it is copied.  So is the store a
+    /// local collection is built in (`__vdb_N`): it is made anew where the collection is.
     fn holder_life(&self, h: u16) -> Option<Life> {
         match self.chain(h) {
             Err(p) => Some(Life::Caller(p)),
             Ok(vars) => vars
                 .iter()
                 .filter_map(|&v| {
-                    if self.function.label(v).starts_with("__ref") {
+                    let label = self.function.label(v);
+                    if label.starts_with("__ref") || label.starts_with("__vdb") {
                         self.home_life(v)
                     } else {
                         self.first_set.get(&v).cloned()
@@ -1499,9 +1766,102 @@ impl Walk<'_> {
     /// assignment with nothing emptied, so its value lasts one pass of the innermost loop
     /// between its declaring block and the assignment.  An expression's own block (a
     /// literal's) ends nothing: the temporary it fills is declared outside it.
+    ///
+    /// A place's own name (`for s in xs`, `s = &xs[i]`, the temporary of `xs[i]!`) holds no
+    /// record: what it names lasts as long as the variable that owns it ([`Self::viewed`]).
     fn home_life(&self, home: u16) -> Option<Vec<u32>> {
+        let mut owners = Vec::new();
+        self.owners_of(home, &mut vec![], &mut owners);
+        owners
+            .into_iter()
+            .map(|o| self.own_life(o))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max_by_key(Vec::len)
+    }
+
+    /// The variables that own what `v` names: `v` itself, or those its places are read from.
+    fn owners_of(&self, v: u16, seen: &mut Vec<u16>, out: &mut Vec<u16>) {
+        if seen.contains(&v) {
+            return;
+        }
+        seen.push(v);
+        match self.viewed(v) {
+            Some(roots) => {
+                for r in roots {
+                    self.owners_of(r, seen, out);
+                }
+            }
+            None => out.push(v),
+        }
+    }
+
+    /// The variables `v` views, when it names places and every value it is given is one of
+    /// another variable; `None` when one may be a record of its own (a call's answer, a
+    /// literal).  A plain `s = xs[i]!` is a copy (`@FR-B-Copy`): the scope pass reads the place
+    /// through it only where nothing writes either, so its record ends with `s`.  A shape this
+    /// does not know is `None` too, which can only refuse.
+    fn viewed(&self, v: u16) -> Option<Vec<u16>> {
+        let names_places = self.is_unwrap(v)
+            || self.function.is_amp_link(v)
+            || (self.function.was_loop_var(v) && !self.function.copy_bound(v));
+        if !names_places || self.function.is_argument(v) || self.function.tp(v).depend().is_empty()
+        {
+            return None;
+        }
+        let binds = self.binds.get_or_init(|| {
+            let mut all: HashMap<u16, Option<Vec<u16>>> = HashMap::default();
+            self.data.def(self.d_nr).code().walk(&mut |n| {
+                if let Value::Set(w, rhs) = n
+                    && !matches!(rhs.unspan(), Value::Null)
+                {
+                    let mut roots = Vec::new();
+                    let known = self.place_roots(rhs, &mut roots) && !roots.contains(w);
+                    let entry = all.entry(*w).or_insert_with(|| Some(Vec::new()));
+                    match entry {
+                        Some(list) if known => list.extend(roots),
+                        _ => *entry = None,
+                    }
+                }
+            });
+            all
+        });
+        binds.get(&v)?.clone().filter(|roots| !roots.is_empty())
+    }
+
+    /// The temporary an `xs[i]!` or `xs[i] ?? d` tests for null.
+    fn is_unwrap(&self, v: u16) -> bool {
+        self.function.label(v).starts_with("_ncr_")
+    }
+
+    /// Adds the variables the place `value` lies in; `false` when it may be no place.
+    fn place_roots(&self, value: &Value, out: &mut Vec<u16>) -> bool {
+        match value.unspan() {
+            Value::Var(v) | Value::TupleGet(v, _) => {
+                out.push(*v);
+                true
+            }
+            Value::Call(d, args) => {
+                let name = self.data.def(*d).name();
+                // An iteration step answers the element of the collection it walks.
+                let at = usize::from(matches!(name, "OpStep" | "OpStepKey"));
+                (at == 1 || crate::use_analysis::names_a_place(self.data, *d))
+                    && args.get(at).is_some_and(|a| self.place_roots(a, out))
+            }
+            // A nullable field reads as its payload or the null reference, which names nothing.
+            Value::If(_, t, f) => [t, f]
+                .into_iter()
+                .all(|arm| self.is_null(arm) || self.place_roots(arm, out)),
+            Value::Block(b) => b.operators.last().is_some_and(|t| self.place_roots(t, out)),
+            Value::Insert(ops) => ops.last().is_some_and(|t| self.place_roots(t, out)),
+            _ => false,
+        }
+    }
+
+    /// How long the value now in `home`, which owns it, lasts.
+    fn own_life(&self, home: u16) -> Option<Vec<u32>> {
         let declared = self.first_set.get(&home)?;
-        if !self.hidden(home) {
+        if !self.hidden(home) && !self.is_unwrap(home) {
             return Some(declared.clone());
         }
         let assigned = self.last_set.get(&home)?;
@@ -1605,18 +1965,43 @@ impl Walk<'_> {
         let Some(lasts) = self.holder_life(h) else {
             return;
         };
+        let answers = self.answers(value);
+        // Only the written value itself can be built where the holder lies; an arm of a choice
+        // cannot, so it is kept another way or refused.
+        if answers.len() != 1 || &answers[0] != value.unspan() {
+            for a in &answers {
+                self.write_answer((holder, pos), h, &lasts, a, field.clone(), None, line);
+            }
+            return;
+        }
+        self.write_answer((holder, pos), h, &lasts, value, field, Some(site), line);
+    }
+
+    /// One value a stored reference may take, with the holder `(place, byte)` it is written to.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the write's own facts, read once by its caller"
+    )]
+    fn write_answer(
+        &mut self,
+        (holder, pos): (&Value, &Value),
+        h: u16,
+        lasts: &Life,
+        value: &Value,
+        field: String,
+        site: Option<Site>,
+        line: u32,
+    ) {
+        let direct = matches!(holder.unspan(), Value::Var(_));
         // `h.r = g.r` — the record is the one `g`'s reference names, so `h` takes `g`'s holds.
         if let Some(src) = self.reference_read(value) {
-            let holds = self.holds_of(src);
-            self.carry(
-                h,
-                &lasts,
-                holds,
-                "",
-                matches!(holder.unspan(), Value::Var(_)),
-                None,
-                line,
-            );
+            let mut holds = self.holds_of(src);
+            // A parameter's reference names what its caller put there, not the parameter's own
+            // record: the caller judges what its argument carries, as for a copy.
+            for hold in &mut holds {
+                hold.carried |= hold.param.is_some();
+            }
+            self.carry(h, lasts, holds, "", direct, None, line);
             return;
         }
         let Some(home) = self.home(value) else {
@@ -1625,7 +2010,8 @@ impl Walk<'_> {
         let Some(mut hold) = self.hold_for(home, field) else {
             return;
         };
-        hold.root = matches!(value.unspan(), Value::Var(_));
+        // A field at a fixed place of the home's record is refilled with it, as the record is.
+        hold.root = self.fixed_place(value).is_some();
         if let (Some((v, off)), Value::Int(pos)) = (self.fixed_place(holder), pos.unspan()) {
             hold.at = u16::try_from(i64::from(off) + i64::from(*pos))
                 .ok()
@@ -1638,8 +2024,40 @@ impl Walk<'_> {
                 .and_then(|p| self.database.reference_field_target(kt, p, written))
                 .unwrap_or(u16::MAX);
         }
-        let direct = matches!(holder.unspan(), Value::Var(_));
-        self.carry(h, &lasts, vec![hold], "", direct, Some(site), line);
+        self.carry(h, lasts, vec![hold], "", direct, site, line);
+    }
+
+    /// The values `value` may answer: itself, or what each arm of a choice answers, or what the
+    /// temp it was staged in was bound to (`Parser::stage_reference`), or what a hidden view names.
+    fn answers(&self, value: &Value) -> Vec<Value> {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                let mut out = self.answers(t);
+                out.extend(self.answers(f));
+                out
+            }
+            Value::Block(b)
+                if matches!(b.operators.last().map(Value::unspan), Some(Value::If(..))) =>
+            {
+                self.answers(&b.operators[b.operators.len() - 1])
+            }
+            Value::Var(v) if self.staged.contains_key(v) => self.answers(&self.staged[v]),
+            Value::Var(v) if self.hidden(*v) && !self.function.label(*v).starts_with("__ref") => {
+                let deps: Vec<u16> = self
+                    .function
+                    .tp(*v)
+                    .depend()
+                    .into_iter()
+                    .filter(|d| d != v && *d < self.function.count())
+                    .collect();
+                if deps.is_empty() {
+                    vec![Value::Var(*v)]
+                } else {
+                    deps.into_iter().map(Value::Var).collect()
+                }
+            }
+            other => vec![other.clone()],
+        }
     }
 
     /// What a holder holds when its reference names a record of `home`: the parameter whose
@@ -1764,6 +2182,17 @@ impl Walk<'_> {
                 (Some(_), Life::Block(_)) => kept.push(hold),
                 (None, _) => {
                     if Self::outlives(lasts, &hold.home_path) {
+                        if let Some((v, homes)) = &self.replaced
+                            && *v == h
+                            && homes.contains(&hold.home)
+                        {
+                            // Only `v` itself may name the record: the path of no block refuses
+                            // every other name it is copied to.
+                            let mut hold = hold;
+                            hold.home_path.push(u32::MAX);
+                            kept.push(hold);
+                            continue;
+                        }
                         let mut evacuated = false;
                         match self.resolve(h, lasts, &hold, site) {
                             Resolution::Refuse => {
@@ -1822,13 +2251,28 @@ impl Walk<'_> {
             }
             return;
         }
-        let (Some(s), Some(d)) = (self.root(src), self.root(dst)) else {
+        // A call's fresh result carries what the callee put into its return buffer.
+        let (Some(s), Some(d)) = (self.source(src), self.root(dst)) else {
             return;
         };
         let mut holds = self.holds_of(s);
+        // A record with no reference in it brings none, whatever else its source holds.
+        if self
+            .record_type(dst)
+            .is_some_and(|t| !crate::schema_sidecar::holds_stored_refs_in(self.database, t))
+        {
+            holds.clear();
+        }
         // A copy of the whole variable keeps each reference at the same offset of the copy.
         // A collection's elements land at no fixed place of the copy.
-        let whole = matches!(src.unspan(), Value::Var(_)) && self.record_type(src).is_some();
+        // A literal's temporary is the tail of the block that builds it.
+        let mut tail = src.unspan();
+        while let Value::Block(b) = tail
+            && let Some(last) = b.operators.last()
+        {
+            tail = last.unspan();
+        }
+        let whole = matches!(tail, Value::Var(_)) && self.record_type(tail).is_some();
         let dst_at = self.fixed_place(dst);
         if let Some((dv, doff)) = dst_at
             && !self.hidden(dv)
@@ -1938,27 +2382,32 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            let (Some(h), Some(home)) = (self.root(ha), self.home(ma)) else {
+            let Some(h) = self.root(ha) else {
                 continue;
             };
             let Some(lasts) = self.holder_life(h) else {
                 continue;
             };
-            let holds = if link.carried {
-                // The callee copies what the argument carries: its holds, as a copy here would.
-                let mut holds = self.holds_of(home);
-                for hold in &mut holds {
-                    hold.at = None;
-                    hold.carried |= hold.param.is_some();
+            // An argument that is a choice (`(a ?? b).f()`) hands on any record it may answer.
+            let homes: Vec<u16> = self
+                .answers(ma)
+                .iter()
+                .filter_map(|m| self.home(m))
+                .collect();
+            let mut holds: Vec<Hold> = Vec::new();
+            for home in homes {
+                if link.carried {
+                    // The callee copies what the argument carries: its holds, as a copy here would.
+                    for mut hold in self.holds_of(home) {
+                        hold.at = None;
+                        hold.carried |= hold.param.is_some();
+                        holds.push(hold);
+                    }
+                } else if let Some(mut hold) = self.hold_for(home, link.field.clone()) {
+                    hold.root = link.root;
+                    holds.push(hold);
                 }
-                holds
-            } else {
-                let Some(mut hold) = self.hold_for(home, link.field.clone()) else {
-                    continue;
-                };
-                hold.root = link.root;
-                vec![hold]
-            };
+            }
             if holds.is_empty() {
                 continue;
             }
@@ -2276,7 +2725,7 @@ impl Walk<'_> {
         } else {
             format!("the `{field}` field inside `{}`", self.function.name(named))
         };
-        let home_name = if self.hidden(home) {
+        let home_name = if self.hidden(home) || self.is_unwrap(home) {
             "a temporary".to_string()
         } else {
             format!("`{}`", self.function.name(home))

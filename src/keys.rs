@@ -3164,6 +3164,15 @@ pub fn ref_home_disabled() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_REF_HOME"))
 }
 
+/// `@FR-H-RefSet` — `LOFT_NO_STAGED_REFERENCE=1` stages a `reference<T>` field of a literal as any
+/// record field is, a copy of the record the value names (`Parser::stage_reference`): the holder
+/// then names a record that ends with the frame.
+#[must_use]
+pub fn staged_reference_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_STAGED_REFERENCE"))
+}
+
 /// @PLN155 phase 2b — which readers DECLINE on `Own::Unknown` instead of keeping the answer
 /// they gave when the fail-open still spelled itself `Owned`?
 ///
