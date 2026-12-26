@@ -940,6 +940,21 @@ impl Parser {
         }
     }
 
+    /// Does a branch of `tail` end in the buffer `w` itself?
+    fn some_end_answers(tail: &Value, w: u16) -> bool {
+        match tail.unspan() {
+            Value::Var(v) => *v == w,
+            Value::Return(inner) => Self::some_end_answers(inner, w),
+            Value::If(_, t, f) => Self::some_end_answers(t, w) || Self::some_end_answers(f, w),
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| Self::some_end_answers(l, w)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| Self::some_end_answers(l, w)),
+            _ => false,
+        }
+    }
+
     /// Vector counterpart of [`materialize_return_into`]: copy a return
     /// site's vector value into the fn's one buffer by element append —
     /// `{ OpClearVector(w); OpAppendVector(w, <orig>, rec_tp); w }` — the
@@ -951,6 +966,29 @@ impl Parser {
     pub(super) fn materialize_vector_return_into(&mut self, elm: &Type, tail: &mut Value, w: u16) {
         if let Value::Return(inner) = tail {
             return self.materialize_vector_return_into(elm, inner, w);
+        }
+        // `@FR-F-Ret` — an end that answers `w` has filled it already: copied, it
+        // would be appended to itself.  Beside an end that has not, each is delivered on its own.
+        if Self::some_end_answers(tail, w) {
+            match tail {
+                Value::Span(b) => self.materialize_vector_return_into(elm, &mut b.1, w),
+                Value::If(_, t, f) => {
+                    self.materialize_vector_return_into(elm, t, w);
+                    self.materialize_vector_return_into(elm, f, w);
+                }
+                Value::Block(bl) => {
+                    if let Some(last) = bl.operators.last_mut() {
+                        self.materialize_vector_return_into(elm, last, w);
+                    }
+                }
+                Value::Insert(ops) => {
+                    if let Some(last) = ops.last_mut() {
+                        self.materialize_vector_return_into(elm, last, w);
+                    }
+                }
+                _ => {}
+            }
+            return;
         }
         let rec_tp = self.append_elem_tp(elm);
         let orig = std::mem::replace(tail, Value::Null);
