@@ -557,7 +557,10 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     }
   }
   if (ctx.is_plain_fn || lambda_reserved) && heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {
-    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: {b(is_work_ref)} }}", buf_attr);
+    // (A ref the return reads a field of, `mk(i)!.w`, holds the whole record: it is copied from.)
+    mid = if ctx.site == MID_RETURN { ctx.tail_ir } else { null };
+    reads_field = returns_own_field || (mid != null && field_base_var(e, mid!) == v);
+    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: {b(is_work_ref && !reads_field)} }}", buf_attr);
   }
   if nullable_vector_local && !ctx.is_plain_fn && buf_attr < 0 {
     return says("AwaitReservedBuffer", -1);

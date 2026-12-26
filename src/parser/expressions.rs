@@ -5887,6 +5887,10 @@ use a separate collection or add after the loop"
             self.fix_place_before_value(code, to);
         }
         self.prefix_tuple_snapshot(code, outer_snapshot);
+        if let Some(held) = self.held_record.take() {
+            let bind = std::mem::replace(code, Value::Null);
+            *code = Value::Insert(vec![held, bind]);
+        }
         let value_fact = std::mem::take(&mut self.operand_fact);
         self.check_assignment(op, to, &place_fact, &value_fact);
         let taken = std::mem::replace(&mut self.assign_target_taken, outer_taken);
@@ -6891,6 +6895,13 @@ use a separate collection or add after the loop"
             let local = self.vars.name(*v).to_string();
             self.refuse_enum_as_number(&s_type, &declared, &local, &rhs_pos);
             s_type = crate::data::I64.clone();
+        }
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && *v < self.vars.count()
+            && !self.vars.is_argument(*v)
+        {
+            self.name_rebound_record(*v, code, &mut s_type);
         }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
         // built into it (`Parser::sandbox_built`); one other assignment anywhere in the body

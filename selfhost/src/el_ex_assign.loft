@@ -1855,7 +1855,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
-  r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  r = el_ex_member::with_held_record(e, assignment_inner(e, vars, at, fixed, op, target, rhs));
   if self_pushed {
     e.lambda_self_targets = e.lambda_self_targets[0..len(e.lambda_self_targets) - 1];
   }
@@ -2120,7 +2120,7 @@ fn keyed_group_member(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: integer, rhs: integer) -> Ex {
-  assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v)
+  el_ex_member::with_held_record(e, assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v))
 }
 
 // `@FR-B-Ref-Repoint`: a local linked to a field at one `&` bind and to a variable at another
@@ -3490,6 +3490,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  if op == "=" && v >= 0 && !vars.vars[v].argument {
+    x = el_ex_member::name_rebound_record(e, vars, v, x);
+  }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
   // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a
   // block whose value lives in a store it mints (a comprehension, a `map`): the buffer is the

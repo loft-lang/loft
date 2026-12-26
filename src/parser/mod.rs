@@ -1316,6 +1316,11 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
+    /// The bind of a call's record to a work-ref that the assignment being lowered reads a
+    /// member of; it goes in front of that assignment (`name_rebound_record`).
+    pub(crate) held_record: Option<Value>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2903,6 +2908,8 @@ impl Parser {
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             pass1_unresolved: 0,
             pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
+            collection_binds: crate::fxhash::FxHashMap::default(),
+            held_record: None,
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),

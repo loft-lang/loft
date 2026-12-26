@@ -922,7 +922,11 @@ impl Parser {
                 // one store as its input and its output, and a callee that answers its
                 // argument clears the buffer before copying it in, so it answers `[]`
                 // (loft#2690).  Copied instead, the call fills its own buffer first.
-                substitute: is_work_ref && !a1b_site && !Self::buffer_call_reads(body, v, buf_var),
+                // Nor a ref the return reads a FIELD of (`mk(i)!.w`): it holds the whole record.
+                substitute: is_work_ref
+                    && !a1b_site
+                    && !returns_own_field
+                    && !Self::buffer_call_reads(body, v, buf_var),
             };
         }
         // loft#2233's twin in a lambda: with no buffer to bind to, `Grow` would make the

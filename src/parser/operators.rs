@@ -35,6 +35,127 @@ impl Parser {
                         Some(Value::Block(bl)) if bl.name == "Object"))
     }
 
+    /// `@FR-B-View`, `@FR-H-FreeTwice` — a member read straight out of a record no variable names
+    /// (`mk(1)!.s`, `(if c { mk(1)! } else { B { … } }).s`) is read out of a work-ref that holds
+    /// the record, as the written-out `w = mk(1)!; w.s` is, and borrows it.  The record's own
+    /// temporaries end in the scopes that made them; typed as an owner, the bound member released
+    /// the store its temporary releases too, or read it after that release.  Answers the work-ref.
+    ///
+    /// A call's answer needs none of this (the scope pass lifts it into a local), nor does a
+    /// `??`, whose temporary is the statement's (`Scopes::ncc_statement_scope`).  A record member
+    /// of a literal is copied out ([`Self::projects_a_literal_temp`]), and one that owns a
+    /// droppable is a lease (`@FR-H-Lease`), which its own arms decide.
+    /// `LOFT_NO_TEMP_MEMBER_HOLD=1` leaves every one an owner.
+    fn hold_member_of_temp(
+        &mut self,
+        code: &mut Value,
+        holder: &Type,
+        member: &Type,
+    ) -> Option<u16> {
+        if !member.depend().is_empty()
+            || !crate::data::is_dbref(member.base())
+            || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_MEMBER_HOLD").is_some())
+        {
+            return None;
+        }
+        let Type::Reference(rec, held) = holder.base() else {
+            return None;
+        };
+        if !held.is_empty() || self.data.owns_droppable(*rec) {
+            return None;
+        }
+        let record_member = matches!(member.base(), Type::Reference(_, _));
+        let Value::Call(pd, args) = code.unspan() else {
+            return None;
+        };
+        if self.data.def(*pd).name() != "OpGetField"
+            || !args.first().is_some_and(|a| match a.unspan() {
+                Value::If(..) => true,
+                Value::Block(bl) => match bl.name {
+                    "Object" => !record_member,
+                    name => name != "ncc" && !name.starts_with("inline ref"),
+                },
+                _ => false,
+            })
+        {
+            return None;
+        }
+        self.hold_projected(code, holder)
+    }
+
+    /// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
+    /// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures.  Bound
+    /// once, the local views the lifted answer; otherwise it has no one lift to view, and released
+    /// the store each lift releases.  So it is lowered as the spelling that names the record,
+    /// `t = mk(2); x = t.v`: the call is bound to a work-ref ahead of the statement
+    /// (`held_record`) and the member is copied out of it.  Pass 1 counts the binds.
+    pub(crate) fn name_rebound_record(&mut self, local: u16, code: &mut Value, member: &mut Type) {
+        let site = (self.context, local);
+        if self.first_pass {
+            *self.collection_binds.entry(site).or_insert(0) += 1;
+        }
+        if (self.collection_binds.get(&site).is_none_or(|&n| n < 2)
+            && !self.vars.is_captured(local))
+            || !crate::data::is_collection(member.base())
+            || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_MEMBER_COPY").is_some())
+        {
+            return;
+        }
+        let mut read = code;
+        while let Value::Span(spanned) = read {
+            read = &mut spanned.1;
+        }
+        let Value::Call(pd, args) = read else {
+            return;
+        };
+        if self.data.def(*pd).name() != "OpGetField" || args.is_empty() {
+            return;
+        }
+        let (w, record) = match args[0].unspan() {
+            Value::Call(fd, _)
+                if self.data.loft_defined(*fd)
+                    && !self.data.def(*fd).returned_ref
+                    && matches!(self.data.def(*fd).returned(), Type::Reference(_, _)) =>
+            {
+                let holder = self.data.def(*fd).returned().without_deps();
+                (
+                    self.vars.work_refs(&holder, &mut self.lexer),
+                    args[0].clone(),
+                )
+            }
+            // A member of a discharge or a choice is held already (`hold_member_of_temp`).
+            Value::Block(bl) if bl.name == "inline ref" => match bl.operators.as_slice() {
+                [Value::Set(w, record), Value::Var(tail)] if w == tail => (*w, (**record).clone()),
+                _ => return,
+            },
+            _ => return,
+        };
+        args[0] = Value::Var(w);
+        *member = member.with_deps(&crate::data::Deps::frame1(w));
+        self.held_record = Some(v_set(w, record));
+    }
+
+    /// Read the member `code` projects out of a work-ref that holds the projected record.
+    fn hold_projected(&mut self, code: &mut Value, holder: &Type) -> Option<u16> {
+        let mut read = code;
+        while let Value::Span(spanned) = read {
+            read = &mut spanned.1;
+        }
+        let Value::Call(_, args) = read else {
+            return None;
+        };
+        let holder = holder.base().clone();
+        let w = self.vars.work_refs(&holder, &mut self.lexer);
+        self.vars.mark_inline_ref(w);
+        let record = std::mem::replace(&mut args[0], Value::Null);
+        args[0] = v_block(
+            vec![v_set(w, record), Value::Var(w)],
+            holder.with_deps(&crate::data::Deps::frame1(w)),
+            "inline ref",
+        );
+        Some(w)
+    }
+
     /// `@FR-H-Elide` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
     /// projects a member (of type `d_nr`, owning a droppable) straight out of a user function's
     /// fresh record, bind that record to a work-ref that adopts it and read the member where it
@@ -3817,7 +3938,11 @@ impl Parser {
                         self.tuple_member_not_a_literal(code);
                     }
                 } else {
+                    let holder_tp = t.clone();
                     t = self.field(code, t);
+                    if let Some(w) = self.hold_member_of_temp(code, &holder_tp, &t) {
+                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                    }
                 }
                 // If the method returned an owned ref and more chaining follows, capture
                 // it in a work-ref so scopes.rs emits OpFreeRef at end-of-scope.
