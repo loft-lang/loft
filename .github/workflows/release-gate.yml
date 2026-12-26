@@ -8,16 +8,16 @@ name: Release gate
 # 03:00 UTC daily has STARTED anywhere between 03:34 and 14:45 (measured over
 # 2026-08-16..09-04).  They also test whatever `main` is at that moment, never the
 # commit about to be tagged.  And a PR's CI is deliberately narrower than the
-# nightly — its macOS and Windows legs are placeholders, the stdlib round-trip and the
-# differential oracle are off its path, and seven jobs are advisory (visible, never
-# required) — so a change can be green on every PR and red on the legs that only run
+# nightly — its macOS and Windows legs are placeholders, the differential oracle is
+# off its path, and seven jobs are advisory (visible, never required) — so a change
+# can be green on every PR and red on the legs that only run
 # after the merge.  A release needs the other answer: THIS commit, EVERY leg, NOW.
 #
 # What it runs: six nightlies, called as reusable workflows, so this file cannot
 # drift from what the nightly actually tests.  Each takes the path its own
-# `workflow_dispatch` takes — every OS, the round-trip pair and the oracle in
-# `ci.yml`; every sanitizer and invariant gate in `miri.yml`; every shipped library
-# against this tree, on both backends (`revalidate-libs.yml`); the threaded browser leg
+# `workflow_dispatch` takes — every OS in `ci.yml`, with the differential oracle when the
+# gate runs on its schedule; every sanitizer and invariant gate in `miri.yml`; every shipped
+# library against this tree, on both backends (`revalidate-libs.yml`); the threaded browser leg
 # (`browser-threads.yml`); the reproducible-build check (`repro-build.yml`); and the
 # APPLICATIONS built with loft — every package of moros, dryopea, crawler and the
 # economy model, on both backends (`consumer-main-health.yml`, loft#1653).  The apps
