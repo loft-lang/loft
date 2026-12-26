@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "mariadb"
 version = "0.0.1"
 

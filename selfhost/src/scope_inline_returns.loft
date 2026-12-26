@@ -966,17 +966,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   // A `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`).
   if bname == "ncr" && is_record_type(bpeel) && len(scope_fn::depend(bpeel)) == 0 && len(bops) > 0 && !env_set("LOFT_NO_NCR_LIFT") {
-    borrowing_call = match scope_fn::unspan(bops[0]!) {
-      NdSet { inner } => match scope_fn::unspan(inner) {
-        NdCall { def_nr } => {
-          cd = b.data.definitions[def_nr]!;
-          !cd.name.starts_with("Op") && binds::is_loft_defined(cd) && own::returns_borrowed_view(cd)
-        },
-        _ => false
-      },
-      _ => false
-    };
-    if borrowing_call {
+    if discharges_a_view(b, bname, bops) {
       return reopt(bopt, with_deps(bpeel, []));
     }
   }
@@ -1091,4 +1081,24 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     }
   }
   null
+}
+
+// Does the `!` discharge block (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) call a function that may
+// answer a VIEW of an argument?  Its temporary is then bound inside the block by the join or copy
+// arm and nothing frees it, so an inline read lifts it; one of a callee answering a fresh record
+// is owned and freed by the scope already (`inline_returns::discharges_a_view`).
+fn discharges_a_view(b: ir::Bundle, name: text, ops: vector<ir::Node>) -> boolean {
+  if name != "ncr" || len(ops) == 0 {
+    return false;
+  }
+  match scope_fn::unspan(ops[0]!) {
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => {
+        cd = b.data.definitions[def_nr]!;
+        !cd.name.starts_with("Op") && binds::is_loft_defined(cd) && own::returns_borrowed_view(cd)
+      },
+      _ => false
+    },
+    _ => false
+  }
 }

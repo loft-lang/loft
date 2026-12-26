@@ -201,6 +201,7 @@ impl Parser {
     /// a string is a value with `?` where the author's characters were — a Windows path's
     /// `\a` — and the run then fails on what it should have declared.
     pub(super) fn report_manifest_errors(&mut self) {
+        self.judge_own_manifest();
         let pending = self.manifest_errors.take();
         for e in pending {
             if self.reported_manifest_errors.contains(&e) {
@@ -214,6 +215,101 @@ impl Parser {
             self.lexer.pos_diagnostic(Level::Error, &at, &e.message);
             self.reported_manifest_errors.push(e);
         }
+    }
+
+    /// The manifest of the package the program lies in, held against the list of names
+    /// ([`crate::manifest_names`]), once.  Its author is the one reader who can change it, so a
+    /// package reached by `use` is never judged, and neither is a published release in the
+    /// registry cache.  A dependency nothing on this machine answers is held against the
+    /// registry's index as it lies here; without an index nothing is said, and nothing is
+    /// fetched.
+    fn judge_own_manifest(&mut self) {
+        if self.default || self.judged_own_manifest {
+            return;
+        }
+        self.judged_own_manifest = true;
+        let Some(root) = crate::resolution_scope::project_root(&self.database.source_dir) else {
+            return;
+        };
+        #[cfg(feature = "registry")]
+        if crate::registry_index::is_published_release_dir(&root) {
+            return;
+        }
+        let toml = root.join("loft.toml");
+        let Ok(content) = crate::file_access::read_to_string(&toml) else {
+            return;
+        };
+        let file = crate::lexer::FileName::from(&*toml.to_string_lossy());
+        let judged = crate::manifest_names::judge(&content);
+        for f in judged.findings {
+            let at = Position {
+                file,
+                line: f.line,
+                pos: f.col,
+            };
+            self.lexer
+                .pos_diagnostic_coded(Level::Error, &at, f.code, &f.message);
+        }
+        #[cfg(feature = "registry")]
+        {
+            let open: Vec<_> = judged
+                .wanted
+                .into_iter()
+                .filter(|w| !self.dependency_answered(&root, &w.name))
+                .collect();
+            if open.is_empty() {
+                return;
+            }
+            let Some(names) = crate::registry_index::package_names() else {
+                return;
+            };
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            for w in open {
+                if names.contains(&w.name.as_str()) {
+                    continue;
+                }
+                let at = Position {
+                    file,
+                    line: w.line,
+                    pos: w.col,
+                };
+                self.lexer.pos_diagnostic_coded(
+                    Level::Error,
+                    &at,
+                    "unknown-dependency",
+                    &crate::manifest_names::unknown_dependency(&w.name, &names),
+                );
+            }
+        }
+    }
+
+    /// Something on this machine answers dependency `name` where the resolution looks: a
+    /// package or a file of that name in a library directory, beside the project, or a cached
+    /// release.
+    #[cfg(feature = "registry")]
+    fn dependency_answered(&self, root: &std::path::Path, name: &str) -> bool {
+        let mut dirs = vec![root.join("lib")];
+        dirs.extend(root.parent().map(std::path::Path::to_path_buf));
+        dirs.extend(
+            crate::registry_index::cache_dir()
+                .parent()
+                .map(|d| d.join("lib")),
+        );
+        dirs.extend(
+            self.flag_lib_dirs
+                .iter()
+                .chain(&self.lib_dirs)
+                .map(std::path::PathBuf::from),
+        );
+        if let Some(v) = env::var_os("LOFT_LIB") {
+            dirs.extend(env::split_paths(&v));
+        }
+        dirs.iter().any(|d| {
+            crate::file_access::exists(d.join(name))
+                || crate::file_access::exists(d.join(format!("{name}.loft")))
+        }) || crate::registry_index::installed_packages()
+            .iter()
+            .any(|(n, _, _)| n == name)
     }
 
     pub(super) fn lib_path(&mut self, id: &str) -> String {

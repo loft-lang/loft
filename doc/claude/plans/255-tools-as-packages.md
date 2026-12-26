@@ -25,12 +25,13 @@ tool starts from GitHub's build too: an edit costs the files it reaches, not the
 
 - **Effort:** M (`E1` S, `E2` XS, `E3` S, `E4` S, `E5` S, `E6` S, `E7` S, `E8` M, `E9` S, `E10` S, `P2` S, `P3` S for each tool, `P4` S,
   `P5` XS for each tool, `P6` S)
-- **Design:** ~ (`E1`–`E7`, `E9` and `P2`–`P3` set, `E8` after its probe; `P4` waits for Q1)
+- **Design:** ~ (`E1`–`E7`, `E9` and `P2`–`P4` set, `E8` after its probe)
 
 ## The invariant
 
-**A tool's facts have one home: its package's `loft.toml`.**  Its name, entry program and build
-tier are read from there by every script and by the workflow, and nowhere restated.  Three rules
+**A tool's facts have one home: its package.**  Its name and entry program (`loft.toml`) and its
+build tier (`scripts.toml`) are read from there by every script and by the workflow, and nowhere
+restated.  Three rules
 follow from it or stand beside it:
 
 - **Identity is content.**  A build is named by everything it was made from
@@ -48,8 +49,8 @@ has no use for them.
 - **A package can hold a program and its tests today.**  A package whose entry file has a `main`
   runs with `loft src/<name>.loft`, interpreted and with `--native`, and `loft test` runs its
   tests.
-- **An unknown `[program]` table is ignored** by the manifest reader, silently, so `P1` needs no
-  change to loft.  The reverse side is Q1: a mistyped key in it is silent too.
+- **`[library] entry` may name a file outside the package**, and `loft build native` builds it, so
+  a tool whose program lies in `selfhost/` needs no change to loft.
 - **A build from GitHub starts and is found here.**  All four tools of one `main` commit were
   fetched and placed under the keys the check asks for; an edited source, a new file beside the
   runtime and a compiler built from other sources are each refused.
@@ -124,9 +125,14 @@ name = "cgen"
 version = "0.1.0"
 loft = ">=2026.12"
 
-[program]
+[library]
 entry = "../../selfhost/front/cgen.loft"   # the program to build
-tier = "ship"                              # "semantics" (the default) or "ship"
+```
+
+`tools/cgen/scripts.toml`, read by our scripts alone, says how GitHub builds what it offers:
+
+```toml
+tier = "ship"                              # or "semantics"
 ```
 
 It lies in `tools/<name>/` beside `README.md` (what it does, how to run it, what its output
@@ -149,7 +155,7 @@ means) and `tests/`.  The programs stay where they are until their package needs
 | **E10** — one build of loft and the tools for every system from Ubuntu 24.04 up | each tool passes its own tests on 24.04 before it is offered, and nothing offered asks for a newer glibc than that system has (`tool_cache_test.py`); on 26.10 they write the same C and give the same `lil_check` verdicts as builds linked there | Done |
 | **P2** — `cgen`: README, tests, and the workflow offers a build only when its tests pass | a `cgen` with a seeded defect fails its own tests and is not offered; the C it writes for a fixed set of programs is unchanged | Done: with a product written as a sum in the C, `tools/cgen/tests/records.loft` fails |
 | **P3a** — `lil_vm` · **P3b** — `lil_elab` · **P3c** — `lil_middle`: README and tests | per tool: a seeded defect in its layer turns its own tests red without the corpus run; `lil_check` gives the verdicts it gave | Done.  Each defect turned the tool's own tests red: `lil_vm` a remainder that takes the sign of the divisor (`values.loft`), `lil_elab` a default argument given as null (`names.loft`), `lil_middle` a closing block of a returning scope without its frees (its one test) |
-| **P4** — loft reads `[program]`: in the loft implementation first, then its Rust twin | a wrong key or tier in it is refused by name on both; every published manifest reads as before | Blocked on Q1 |
+| **P4** — a tool names its program with `[library] entry`, as every package does | a wrong key or tier in `scripts.toml` is refused by name; the keys of the tools whose program lies in `selfhost/` are the same before and after | Done: loft needs no change |
 | **P5** — further tools, first `tools/fmt` and `tools/indexer` | each arrives as a directory alone: a diff that also touches a script or the workflow fails the phase | Done: both are a manifest, a README and tests, and each tool's tests go red on a defect put in it |
 | **P6** — the crossing pass | the cells below, each run on a machine without a build and on one with a stale build | Done: no cell takes an older build, and each says where its tool came from (`tool_cache_test.py`, class `Crossing`; offline, an uncommitted edit and not logged in also against GitHub itself) |
 
@@ -160,10 +166,10 @@ a build GitHub no longer keeps · a tool whose tests cannot run there (it is nev
 
 ## Open design questions
 
-- **Q1 — Is `[program]` part of loft's documented manifest?**  With it, any package can say it is a
-  program, and `loft install` could one day install tools.  It is then a documented format that
-  has to be kept.  Without it, the table stays a convention of our scripts, checked by them.
-  Recommended: decide after `P2`, when two tools have used it.
+- **Q1 — Does a package say it is a program in a table of its own?**  Decided by the owner: no, it
+  uses `[library] entry`.  The format then has one way to name the starting file, which it already
+  had, and nothing new has to be kept.  The tier is no fact of the package but of how we build it,
+  so it stands in `scripts.toml`, which loft never reads.
 
 ## Cross-arc dependencies
 
@@ -179,7 +185,7 @@ a build GitHub no longer keeps · a tool whose tests cannot run there (it is nev
 
 - [COMMANDS.md](../COMMANDS.md) — a line for `scripts/lil_tools_fetch.py` and the local override
 - [DEBUG_LOFT_IN_LOFT.md](../DEBUG_LOFT_IN_LOFT.md) — where the check's tools come from
-- [PACKAGES.md](../PACKAGES.md) § the manifest — `[program]`, with `P4`
+- [PACKAGES.md](../PACKAGES.md) § the manifest — a program's `[library] entry`
 - `tools/<name>/README.md` — one for each tool
 - [ROADMAP.md](../ROADMAP.md) — this plan's row
 

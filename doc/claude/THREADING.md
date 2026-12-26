@@ -396,6 +396,12 @@ for b#index in 0..par_len {
 }
 ```
 
+The results are the loop's own: `par_len` owns the buffer they lie in and drops it on every way
+out of the loop (`@FR-O-Complete`).  A row's `operator drop` runs at the end of its round, as that
+of a local bound at the head of the body would; the rows a `break` or a `return` leaves unread run
+theirs where the loop ends, in their order (`@FR-H-Drop`).  A body that gives `b` another value
+works on a copy of the row, for the row's store is the queue's to free.
+
 ### Supported return types
 
 `integer`, `float`, `single`, `boolean`, inline `enum`, `text`, `struct`/reference types,

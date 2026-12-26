@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# Read by this repository's scripts alone (`selfhost/bench/scratch.py`), never by loft.
+
+# How GitHub builds the tool it offers: "semantics" or "ship".
+tier = "semantics"

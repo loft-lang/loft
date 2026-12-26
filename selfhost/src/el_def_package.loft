@@ -37,18 +37,6 @@ use per_file;
 use el_headers;
 use semver;
 
-fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
-  if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
-    return;
-  }
-  for bu in e.placed.bare_uses {
-    if bu.into_source == into_src && bu.qual == qual && bu.lib_source == lib_src {
-      return;
-    }
-  }
-  e.placed.bare_uses += [per_file::PlacedUse { into_source: into_src, qual: qual, lib_source: lib_src }];
-}
-
 fn note_placed_import(e: el::El, into_src: integer, lib_src: integer, name: text, bind: text, public: boolean) {
   if !e.placed.per_file || lib_src < 0 || into_src == lib_src {
     return;
@@ -161,7 +149,7 @@ fn use_decl(e: el::El, it: integer) {
         return;
       }
       usrc = el::get_source(e, ub!.id);
-      note_placed_use(e, e.source, if alias != "" { alias } else { ub!.id }, usrc);
+      el_headers::note_placed_use(e, e.source, if alias != "" { alias } else { ub!.id }, usrc);
       uimports: vector<el::ImportName> = [];
       for un in names {
         match e.p.nodes[un] {
@@ -195,7 +183,7 @@ fn use_decl(e: el::El, it: integer) {
       return;
     }
     ksrc = el::get_source(e, key);
-    note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
+    el_headers::note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
     kimports: vector<el::ImportName> = [];
     for kn in names {
       match e.p.nodes[kn] {
@@ -223,7 +211,7 @@ fn use_decl(e: el::El, it: integer) {
         return;
       }
       ksrc = el::get_source(e, key);
-      note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
+      el_headers::note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
@@ -265,7 +253,7 @@ fn use_decl(e: el::El, it: integer) {
   if alias != "" {
     el::use_alias(e, alias, src);
   }
-  note_placed_use(e, e.source, if alias != "" { alias } else { lib }, src);
+  el_headers::note_placed_use(e, e.source, if alias != "" { alias } else { lib }, src);
   imports: vector<el::ImportName> = [];
   for n in names {
     match e.p.nodes[n] {
@@ -534,7 +522,8 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   ""
 }
 
-// A TOML string or single-line string array (`"a"` or `["a", "b"]`).
+// `manifest::split_list`: the names of a comma-separated string (`"a, b"`), or of a single-line
+// string array (`["a", "b"]`).
 fn toml_string_list(v: text) -> vector<text> {
   out: vector<text> = [];
   s = v.trim();
@@ -554,14 +543,16 @@ fn toml_string_list(v: text) -> vector<text> {
     }
     return out;
   }
-  u = toml_unquote(s);
-  if u != "" {
-    out += [u];
+  for part in toml_unquote(s).split(',') {
+    u = part.trim();
+    if u != "" {
+      out += [u];
+    }
   }
   out
 }
 
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional_libs` of `f`'s package
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
 // once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
 pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
@@ -574,7 +565,7 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
   toml = "{pkg_dir}/loft.toml";
   c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
   c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
-  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional_libs"));
+  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
   if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
     return;
   }
@@ -982,16 +973,19 @@ fn toml_has_keys(path: text, section: text) -> boolean {
 }
 
 // `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
-fn home_dir() -> text {
+pub fn home_dir() -> text {
   h = env_variable("LOFT_HOME") ?? "";
   if h == "" { env_variable("HOME") ?? "." } else { h }
 }
 
 // Whether the registry cache holds any version of `id` (`<home>/.loft/registry/<id>-<v>`), which
 // Rust's `probe_cache_newest` / `probe_auto_install` would answer and this port does not.
-fn registry_has(id: text) -> boolean {
+pub fn registry_has(id: text) -> boolean {
   for ent in file("{home_dir()}/.loft/registry").files() {
-    if starts_with(file_name_of(ent.path), "{id}-") {
+    // A package name may hold a dash; a version begins with a digit.
+    dir = file_name_of(ent.path);
+    first = dir.byte_at(size(id) + 1) ?? 0;
+    if starts_with(dir, "{id}-") && first >= 48 && first <= 57 {
       return true;
     }
   }
@@ -1109,7 +1103,7 @@ pub fn package_key(f: text) -> text {
       if name == "" {
         return "";
       }
-      entry = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "entry"));
+      entry = toml_unquote(toml_raw("{d}/loft.toml", "[library]", 0, "entry"));
       if entry == "" {
         entry = "src/{name}.loft";
       }
@@ -1131,7 +1125,7 @@ pub fn package_key(f: text) -> text {
 }
 
 // `packages::script_dir`: everything before the last `/`.
-fn script_dir(f: text) -> text {
+pub fn script_dir(f: text) -> text {
   i = size(f) - 1;
   while i >= 0 && f[i] != '/' {
     i -= 1;

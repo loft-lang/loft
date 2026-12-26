@@ -3542,10 +3542,6 @@ impl Parser {
             self.first_pass,
         );
         self.vars = Function::new(&fn_name, self.lexer.pos().file.as_str());
-        // Var numbers are per-function, so a stale `len(X)` binding from the previous body
-        // would attach to an unrelated local here.
-        self.len_bound_locals.clear();
-        self.char_count_locals.clear();
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
@@ -8906,8 +8902,6 @@ impl Parser {
         let saved_type_vars =
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
-        let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
-        let saved_char_counts = std::mem::take(&mut self.char_count_locals);
         self.context = tmpl_nr;
         self.fn_has_body = true;
         self.parse_depth = 0;
@@ -9041,8 +9035,6 @@ impl Parser {
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
-        self.len_bound_locals = saved_len_bound;
-        self.char_count_locals = saved_char_counts;
         self.context = saved_context;
     }
 

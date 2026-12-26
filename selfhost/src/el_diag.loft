@@ -42,6 +42,8 @@ struct SynDiagState {
   known_globals: vector<text>,
   skip_scope_name: text,
   lambda_live_floor: integer = 0,
+  // The `f#index` node an assignment writes: its refusal names `#after`.
+  written_index: integer = -1,
 }
 
 fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -628,6 +630,19 @@ fn emit_loop_word_err(cx: el::El, at: integer, word: text) {
   el::diag_error(cx, at, "`{word}` is the loop's own state, read and never written: it takes no `=`, no `&` argument and no `&` link — copy it into a local of your own (`i = {word}`); to jump through a vector, walk it with `while` and an index you keep");
 }
 
+// `@FR-I-LoopWord` — the `f` of `f#offset` where `f` is a File, or `""`: the word answers where the
+// last read started and is no place (`Parser::refuse_file_offset_write`).
+fn file_offset_of(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, idx: integer) -> text {
+  match p.nodes[idx]! {
+    SVarAttr { var, attr, arg, tp } => if attr == "offset" && arg == null && tp == null && syn_var_is_file(b, def, var) { var } else { "" },
+    _ => ""
+  }
+}
+
+fn emit_file_offset_err(cx: el::El, at: integer, var: text) {
+  el::diag_error(cx, at, "`{var}#offset` is where the last read started and cannot be set; to move the position, use `{var}#after = …`");
+}
+
 // A loop word handed to a `&` parameter of a function the program calls by name.
 fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, at: integer, cf: integer, args: vector<integer>, st: SynDiagState) {
   fnm = match cx.p.nodes[cf]! { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
@@ -1042,6 +1057,10 @@ fn walk_fn_syn_diags(
               if lwa != "" {
                 emit_loop_word_err(cx, uat, lwa);
               }
+              foa = file_offset_of(cx.p, b, def, inner_u!);
+              if foa != "" {
+                emit_file_offset_err(cx, uat, foa);
+              }
             }
             prev_skip = st.skip_scope_name;
             if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
@@ -1119,6 +1138,14 @@ fn walk_fn_syn_diags(
       if lw != "" {
         emit_loop_word_err(cx, at, lw);
       }
+      fo = file_offset_of(cx.p, b, def, target);
+      if fo != "" {
+        emit_file_offset_err(cx, at, fo);
+      }
+      match tnd {
+        SVarAttr { var: iv, attr: ia } => if ia == "index" && syn_var_is_file(b, def, iv) { st.written_index = target; },
+        _ => {}
+      }
       // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
       // Note: repointing a `&` link variable (`x = &other` when `x` is in `amp_vars`) reaims `x` and does not mutate a `const` target,
       // and a `const` parameter is never the target of `=` (`@FR-F-ParamNoAssign`), which refuses it first.
@@ -1192,6 +1219,10 @@ fn walk_fn_syn_diags(
               lwa = loop_word_of(cx.p, b, def, inner_u!, st);
               if lwa != "" {
                 emit_loop_word_err(cx, uat, lwa);
+              }
+              foa = file_offset_of(cx.p, b, def, inner_u!);
+              if foa != "" {
+                emit_file_offset_err(cx, uat, foa);
               }
             }
             prev_skip = st.skip_scope_name;
@@ -1319,7 +1350,9 @@ fn walk_fn_syn_diags(
           el::diag_error(cx, at, "`{var}#next` is a loop's word; the position the next read or write lands at in a File is `{var}#after`");
         }
       } else if attr == "index" && is_file && !st.loop_vars.contains(var) {
-        el::diag_error(cx, at, "`{var}#index` is a loop's word; where the last read started in a File is `{var}#offset`");
+        // A write can only mean the position, which is `#after`.
+        what = if st.written_index == idx { "the position the next read or write lands at in a File is `{var}#after`" } else { "where the last read started in a File is `{var}#offset`" };
+        el::diag_error(cx, at, "`{var}#index` is a loop's word; {what}");
       } else if attr == "index" && !st.loop_vars.contains(var) && !is_file_or_cur {
         el::diag_error(cx, at, "`{var}#index` is only available on an active `for` loop variable");
       } else if (attr == "count" || attr == "first") && !st.loop_vars.contains(var) && !(attr == "count" && is_cursor) {
@@ -3302,6 +3335,20 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
       if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
         seen += [lib];
         todo += [lib];
+      }
+    }
+    // A library placed from its header has no import of its own here: the header says its `use`s.
+    for b in e.placed_binds {
+      if b.source == s {
+        for path in b.uses {
+          canon = el::absolute(path);
+          for sf in e.source_files {
+            if sf.source != s && !seen.contains(sf.source) && el::absolute(sf.name) == canon {
+              seen += [sf.source];
+              todo += [sf.source];
+            }
+          }
+        }
       }
     }
   }

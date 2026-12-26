@@ -23,6 +23,22 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
+dependency was passed over without a word; in your own package it is now an error, with the name
+you probably meant.  A name that a later loft brought, and that changes how the package is built,
+also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
+
+**A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
+value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
+and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
+`a %= b?` between numbers.  To give the answer a default, write `(a / b)?` or `a / b ?? 1`.
+
+**The size of a number read from a file is the number's own.**  `f#read(4) as integer` always
+answered null, since an `integer` takes 8 bytes, and `f#read(8) as i32` read 4 bytes and dropped
+4.  A written size that is not the type's is now refused.  Leave it out (`f#read as integer`), name
+the type of that size (`f#read as i32`), and skip bytes with `f#after += 4`.  A size the program
+computes works as before, and so do reads of a text, a struct or a list.
+
 **A library's private type is followed through every generic.**  For a `type Handle = integer` that
 a library keeps to itself, `sort(v)` was refused and `v.sort_by(|x| { x })` was not, though both
 compare the numbers behind it.  A type variable with a bound now refuses such a value wherever it
@@ -247,7 +263,8 @@ text cursor, `c#next` is now `c#after` — the byte offset past the character la
 (`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
 is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
 Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
-loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+loop walks is the loop's position, as on every other loop variable.  `f#offset` answers and cannot
+be set: `f#offset = 6` is refused, and `f#after = 6` moves the position.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
 **The standard library's private names are yours.**  A name the standard library keeps
@@ -480,6 +497,17 @@ no longer told to drop its `&`.
 
 ### New
 
+**`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
+too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
+`#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
+such a place with `s[0..i]`; for a number of characters, write `s[0..i].len()`.  The opposite
+warning, for `s[0..len(t)]`, no longer fires on a function value's own parameter.
+
+**A `match` arm without its comma is refused in those words.**  `Dot => println("d");`, or an arm
+followed by the next one on a new line, was reported as `Expect token ,` and then as stray braces.
+The message now says that the arms of a `match` are separated by a comma, once per arm, and that
+an arm with a `{ … }` body needs none.
+
 **An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
 to compile each library to C before the program ran: 48 seconds for a guide over seven map
 libraries that itself takes four.  It now runs a library's compiled form when there is one, and
@@ -611,6 +639,12 @@ where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
 now refused there, as before a call's answer.
 
+**A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
+boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
+and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm
+such as `2 => made(2)!`: the record the arm answered was already released when the caller read it.
+Each is now kept until its last reader is done.
+
 **A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
 for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
 that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
@@ -624,6 +658,15 @@ walk now gives each element once, as it does in a function handed the record twi
 or `reverse` of the walked list through the other name stops the program instead of mixing up
 the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
 different lists are sorted freely.
+
+**A function may answer a part of a document it parsed in the same line.**
+`fn first(raw: text) -> JsonValue { json_parse(raw).item(0) }` stopped the program with "a store was
+freed twice"; so did `field`, a `return` of such a part, and an `if` whose arms are such parts.  The
+function now answers a copy of the part.
+
+**A record named on a function's last line is released.**  Where an earlier `return` answered
+another call (`if bad { return failed(); } … out`) and texts were added to two of the record's
+lists, every call left one record behind, and its `operator drop` did not run.
 
 **A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
 the compiler with an internal error, or lost the write where `q` was bound a second time.
@@ -659,6 +702,14 @@ any default after the `??`, and so did `v = next(v ?? [])` for a `v` that may be
 `#break` or `#continue` of a loop around it left the `par` loop's results in place, and an outer
 `par` loop then read them as its own; records and vectors leaked as well.
 
+**A `par` loop's result runs its `operator drop`.**  In `for x in v par(r = make(x), 4) { … }` the
+hook of `r` never ran.  It now runs at the end of each round, as for `r = make(x)` at the head of
+an ordinary body, unless the body moved `r` away.  After a `break` or a `return` the results not
+yet reached run theirs where the loop ends, in order.  A body may also give `r` another value.
+So a program whose hooks never ran now runs them, and one that reads `r` after moving it
+(`k += [r]; print(r.id)`) is refused, as the ordinary loop already was: read `r` before
+`k += [r]`.
+
 **A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
 `for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
 loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.
@@ -687,9 +738,10 @@ ended in a segmentation fault; it now stops the program with the assertion's mes
 **A variant without fields that has a method of its own is no longer lost.**  With
 `enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
 printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
-value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
-for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
-rest of that store loads as it was, and what you save from now on is right.
+value you wrote.  **If you saved such values, save them again:** a file written by 2026.12.0 or
+earlier holds `null` for each of them, and its method answers `null` where that release answered
+another variant's.  Which variant it was is not in the file, so it cannot be recovered.  A variant
+without a method of its own and the rest of the file read right, as does what you save from now on.
 
 **A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
 `struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
@@ -1175,6 +1227,11 @@ made, so a deep recursion grew in memory.
 
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
+
+**An arm that returns on every path leaves the other arms alone.**  In
+`cost = match kind { 1 => { if member { return 5; } else { return 6; } }, _ => 7 + kind }` the
+interpreter answered null for every other `kind`; a compiled program was right.  A record handed
+back straight from such a `match` was right in 2026.12.0, every other form was wrong there too.
 
 **A loop's item keeps its value when the body replaces the record it came from.**  In
 `for k in x.sub { x = y; s += "{k.n} "; }`, where `x.sub` holds more records of the type of `x`,

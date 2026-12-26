@@ -11,10 +11,13 @@
 use ir;
 use per_file;
 use cgen;
+use cgen_bodies;
+use cgen_tls;
 use crt;
 use process;
 use lil_test_ann;
 use lil_test_run;
+use lil_tls;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -350,6 +353,9 @@ fn resolve_c_library_facts(b: ir::Bundle) {
 
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
   resolve_c_library_facts(b);
+  if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+    b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
+  }
   missing = "";
   rt = cgen::runtime(runtime_dir, missing);
   if rt == null {
@@ -376,24 +382,17 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
 }
 
 // Emit compiled standard-library bodies (`--emit-c-bodies <out.c>`).
-pub fn emit_stdlib_bodies_file(std: ir::Bundle, runtime_dir: text, out_c: text) -> integer {
-  missing = "";
-  rt = cgen::runtime(runtime_dir, missing);
-  if rt == null {
-    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
-    return 2;
+pub fn emit_stdlib_bodies_file(std: ir::Bundle, _runtime_dir: text, out_c: text) -> integer {
+  unit = cgen_bodies::emit_bodies(std);
+  if unit.refused != "" {
+    eprintln("cgen: not carried: {unit.refused}");
+    return 3;
   }
-  unit = cgen::emit_program(std, rt!);
   out_dir = lil_test_run::parent_dir(out_c);
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  body = if unit.code != "" {
-    unit.code
-  } else {
-    "/* loft stdlib compiled C bodies */\n"
-  };
-  if !file(out_c).write(body).ok() {
+  if !file(out_c).write(unit.code).ok() {
     eprintln("loft: cannot write {out_c}");
     return 2;
   }
@@ -420,7 +419,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   c_src = raw_c ?? "";
   flags = cc_flags(tier);
   shims = find_package_c_shims(prog_path, lib_dirs);
-  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src];
+  unit_links = cgen_tls::link_inputs(c_src);
+  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src] + unit_links;
   for sh in shims {
     key_parts += [sh, file(sh).content() ?? ""];
   }
@@ -586,9 +586,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     if !failed {
       largs = if msvc {
-        msvc_args(flags) + objs + ["/Fe{tmp_exe}"]
+        msvc_args(flags) + objs + unit_links + ["/Fe{tmp_exe}"]
       } else {
-        flags + objs + link_libs + ["-o", tmp_exe]
+        flags + objs + unit_links + link_libs + ["-o", tmp_exe]
       };
       run_res = make_cmd(cc, largs).run(timeout: timeout_ms);
     }
@@ -601,9 +601,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     _ = rmdir(split_dir);
   } else {
     cargs = if msvc {
-      msvc_args(flags + ["-I{runtime_dir}"]) + [c_path] + shims + ["/Fe{tmp_exe}"]
+      msvc_args(flags + ["-I{runtime_dir}"]) + [c_path] + shims + unit_links + ["/Fe{tmp_exe}"]
     } else {
-      flags + ["-I{runtime_dir}", c_path] + shims + link_libs + ["-o", tmp_exe]
+      flags + ["-I{runtime_dir}", c_path] + shims + unit_links + link_libs + ["-o", tmp_exe]
     };
     run_res = make_cmd(cc, cargs).run(timeout: timeout_ms);
   }
@@ -789,6 +789,9 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       continue;
     }
     b = compiled!;
+    if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+      b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
+    }
     is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
     unit = if is_script {
       cgen::emit_program_placed(b, placed, rt!)

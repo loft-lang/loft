@@ -112,9 +112,10 @@ the last link of each tool, its tests and the check that nothing asks for a newe
 from it.  To move to a newer one, change that line; nothing older is supported.  The tools' C is
 compiled on Ubuntu 26.10, so on a machine with its C compiler the offered objects serve an edit.
 
-Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
-and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
-its directory, with a `README.md` and `tests/`: a build is offered only when those tests pass on
+Each tool's name and program (`[library] entry`) are stated in `tools/<name>/loft.toml`, its tier
+in `scripts.toml` beside it, which only our scripts read; the scripts and the workflow take them
+from there (`scratch.tools`).  Adding a tool is adding its directory, with both files, a
+`README.md` and `tests/`: a build is offered only when those tests pass on
 it.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
 semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
 three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.

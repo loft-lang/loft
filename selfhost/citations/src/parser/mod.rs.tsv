@@ -37,7 +37,6 @@ registered	@FR-E-Asgn	The port's rebuild watch builds a literal apart when a col
 registered	@FR-R-InPlaceLiteral	The port's rebuild watch builds a literal apart when a collection field reads the local it re-initialises.	selfhost/src/el_ex_into.loft
 registered	loft#756	The port mints a variable for a name in a tuple destructuring's left side, beside the issue.	selfhost/src/el_ex_object.loft
 registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	loft#2188	A plain local's right-hand side bound as an owned copy on the first pass is the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
 registered	@PLN115	The port keeps no resolution index: a parameter's declaration an editor looks up is recorded by the Rust host.

@@ -8,7 +8,7 @@
 [package]
 name        = "engine_host"
 version     = "0.1.0"
-loft        = ">=0.8"
+loft        = ">=2026.6.0"
 description = "Multiplayer tick-loop, WebSocket/UDP lane transport, and live hot-swap host surface."
 
 [library]

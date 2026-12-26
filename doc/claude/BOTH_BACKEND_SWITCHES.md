@@ -836,6 +836,13 @@ and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_l
 results, and every sweep that ends it drops them.  The records report a leak ("the results of a
 `par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
 
+**`LOFT_NO_PAR_ROW_HOOK=1`** (`@FR-H-Drop`, `@FR-C-Det`, default-ON, the scope pass, BOTH backends)
+runs no `operator drop` for the rows of a `par` loop.  The cure is `Scopes::hooked_par_rows`: a
+round's end runs the hook of its row, as the end of an ordinary loop's body does for the local
+`r = worker(x)`, and where the loop ends `Scopes::par_unreached` runs those of the rows no round
+reached.  The store itself stays the queue's, so the records see no fault with the switch on; guard
+`loft-suite/rules/heap/H-Drop/3053-…`.
+
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
 the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
 seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and

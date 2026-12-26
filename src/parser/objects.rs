@@ -2289,6 +2289,100 @@ impl Parser {
         self.is_file_var_type(self.vars.tp(var_nr))
     }
 
+    /// The assignment operator the parser stands before, when it is one.
+    fn peek_assignment(&mut self) -> Option<&'static str> {
+        ["=", "+=", "-=", "*=", "/=", "%="]
+            .into_iter()
+            .find(|op| self.lexer.peek_token(op))
+    }
+
+    /// Takes an assignment to a File's word that no program can set, value and all, so the one
+    /// mistake gives one error.  Answers whether there was one.
+    fn take_assignment(&mut self, t: &mut Type) -> bool {
+        let Some(op) = self.peek_assignment() else {
+            return false;
+        };
+        self.lexer.has_token(op);
+        let mut dropped = Value::Null;
+        let _ = self.expression(&mut dropped);
+        *t = Type::Void;
+        true
+    }
+
+    /// `@FR-I-LoopWord` — a File answers where its last read started; its position is `#after`.
+    pub(crate) fn refuse_file_offset_write(&mut self, var_nr: u16) {
+        if self.first_pass {
+            return;
+        }
+        let name = self.vars.written_name(var_nr).to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{name}#offset` is where the last read started and cannot be set; to move the \
+             position, use `{name}#after = …`"
+        );
+    }
+
+    /// `@FR-L-ReadSize` — `f#read(n) as T` of a number type whose size is not the constant `n`
+    /// can answer only null, or drop bytes the program asked for.  `width` is what the form
+    /// without a size reads.
+    fn refuse_read_size(
+        &mut self,
+        var_nr: u16,
+        written: &str,
+        tp: &Type,
+        width: Option<i64>,
+        size: &Value,
+    ) {
+        if self.first_pass || !matches!(tp.base(), Type::Integer(_) | Type::Float | Type::Single) {
+            return;
+        }
+        let (Some(width), Some(n)) = (width, self.const_int(size)) else {
+            return;
+        };
+        if n == width {
+            return;
+        }
+        let name = self.vars.written_name(var_nr).to_string();
+        let other = match (matches!(tp.base(), Type::Integer(_)), n) {
+            (true, 1) => "u8",
+            (true, 2) => "u16",
+            (true, 4) => "i32",
+            (true, 8) => "integer",
+            (false, 4) => "single",
+            (false, 8) => "float",
+            _ => "",
+        };
+        let plural = |k: i64| if k == 1 { "" } else { "s" };
+        let or = if other.is_empty() {
+            String::new()
+        } else {
+            format!(", or `{name}#read as {other}` for {n} byte{}", plural(n))
+        };
+        let skip = if n > width {
+            format!("; `{name}#after += {}` skips bytes", n - width)
+        } else {
+            String::new()
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            code = "read-size-not-type-size",
+            "`{written}` takes {width} byte{}, not {n}; use `{name}#read as {written}`{or}{skip}",
+            plural(width)
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("leave the size out — `{name}#read as {written}`"),
+            condition: Some(format!(
+                "the file holds a `{written}` there — otherwise name the type of {n} bytes"
+            )),
+            edit: None,
+            concept: "file I/O",
+            concept_ref: "@F40",
+        });
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn file_op(&mut self, code: &mut Value, t: &mut Type, var_nr: u16) {
         self.vars.in_use(var_nr, true);
@@ -2317,6 +2411,10 @@ impl Parser {
             // `f#offset` (C23-R11): where the last read started, the `current` field at offset 8.
             *code = self.cl("OpGetInt", &[Value::Var(var_nr), Value::Int(8)]);
             *t = crate::data::I64.clone();
+            if self.take_assignment(t) {
+                self.refuse_file_offset_write(var_nr);
+                *code = Value::Null;
+            }
         } else if self.lexer.has_keyword("after") {
             // `f#after` (C23-R9): where the next read or write lands, the `next` field at offset
             // 16; `f#after = pos` seeks (`call_to_set_op`).
@@ -2328,11 +2426,12 @@ impl Parser {
             // `#next` and `#index` were a File's two positions; a loop has both words, so a File
             // reads them as `#after` and `#offset`, one meaning per word.
             let word = self.lexer.has_identifier().unwrap_or_default();
-            let now = if word == "next" { "after" } else { "offset" };
-            let what = if word == "next" {
-                "the position the next read or write lands at"
+            // A write can only mean the position, which is `#after`.
+            let after = word == "next" || self.peek_assignment().is_some();
+            let (now, what) = if after {
+                ("after", "the position the next read or write lands at")
             } else {
-                "where the last read started"
+                ("offset", "where the last read started")
             };
             let name = self.vars.written_name(var_nr).to_string();
             if !self.first_pass {
@@ -2344,12 +2443,7 @@ impl Parser {
             }
             *code = Value::Int(0);
             *t = crate::data::I64.clone();
-            if self.lexer.peek_token("=") {
-                self.lexer.has_token("=");
-                let mut dropped = Value::Null;
-                let _ = self.expression(&mut dropped);
-                *t = Type::Void;
-            }
+            self.take_assignment(t);
         } else if self.lexer.has_keyword("read") {
             // Size argument is optional: `f#read(n) as T` reads n bytes,
             // `f#read as T` derives n from T's fixed byte width.  Bare
@@ -2379,8 +2473,10 @@ impl Parser {
             } else {
                 None
             };
+            let mut written_type = String::new();
             let (read_type, db_tp, inferred_size) = if has_cast {
                 if let Some(type_name) = self.lexer.has_identifier() {
+                    written_type.clone_from(&type_name);
                     // Capture the alias def_nr so size(N) can pick Parts::Int.
                     let alias_nr = self.data.def_nr(&type_name);
                     let tp = self
@@ -2545,6 +2641,9 @@ impl Parser {
             // otherwise inferred from the cast type.  Bare `f#read`
             // with no `as T` or with a variable-width cast (`as text`)
             // is a parse error.
+            if has_explicit_size {
+                self.refuse_read_size(var_nr, &written_type, &read_type, inferred_size, &n_code);
+            }
             if !has_explicit_size {
                 if let Some(n) = inferred_size {
                     n_code = Value::Int(n as i32);
@@ -5213,6 +5312,7 @@ impl Parser {
                 crate::variables::VarName::written(&format!("{id}#index")),
                 &self.count_type(),
             );
+            let index_var = self.vars.renew_counter(index_var);
             self.vars.defined(index_var);
             self.lexer.token("in");
             let loop_nr = self.vars.start_loop();
@@ -5787,7 +5887,7 @@ impl Parser {
                 {
                     crate::parser::operators::vec_key(&largs[0], &self.data)
                 }
-                Value::Var(n) => self.len_bound_locals.get(n).copied(),
+                Value::Var(n) => self.vars.len_bound_locals.get(n).copied(),
                 _ => None,
             };
             if let Some(vk) = vk {
@@ -6005,10 +6105,11 @@ impl Parser {
         let ivar = if name == "$" || name == "_" {
             self.create_unique("index", &in_type.clone())
         } else {
-            self.create_var(
+            let counter = self.create_var(
                 crate::variables::VarName::written(&format!("{name}#index")),
                 &in_type,
-            )
+            );
+            self.vars.renew_counter(counter)
         };
         let mut ls = Vec::new();
         // A `rev(...)` wrapping a slice subscript (`rev(v[2..5])`) arrives via the

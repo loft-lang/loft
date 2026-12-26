@@ -2382,10 +2382,613 @@ fn heap_delivery_note(d: ir::Definition) -> text {
   "borrows {names.join(", ")} (view returned)"
 }
 
+// ── Temporal UAF overlays of `introspect --show-ownership` (@PLN103, @PLN35, loft#759) ──
+
+pub struct UafPair {
+  pub store: integer,
+  pub via: integer,
+}
+
+pub struct UafDep {
+  pub store: integer,
+  pub views: vector<integer>,
+}
+
+pub struct UafFreeOps {
+  pub fr: vector<integer>,
+  pub ft: integer,
+  pub fif: vector<integer>,
+  pub db: integer,
+}
+
+fn uaf_set_add(s: vector<integer>, x: integer) -> vector<integer> {
+  if has(s, x) {
+    return s;
+  }
+  out = s + [x];
+  out.sort();
+  out
+}
+
+fn uaf_set_rem(s: vector<integer>, x: integer) -> vector<integer> {
+  [for v in s if v != x { v }]
+}
+
+fn uaf_set_inter(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  [for v in a if has(b, v) { v }]
+}
+
+fn uaf_set_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  out = a;
+  for v in b {
+    out = uaf_set_add(out, v);
+  }
+  out
+}
+
+fn uaf_pair_push(out: vector<UafPair>, store: integer, via: integer) {
+  for p in out {
+    if p.store == store && p.via == via {
+      return;
+    }
+  }
+  out += [UafPair { store: store, via: via }];
+}
+
+fn uaf_deref_read(node: ir::Node, target: integer, in_call: boolean) -> boolean {
+  n = bare(node);
+  hit = match n {
+    NdVar { n: x } => in_call && x == target,
+    NdTupleGet { var: x, idx: _ } => x == target,
+    NdFnRefDnr { n: x } => x == target,
+    NdCallRef { var: x, args: _ } => x == target,
+    NdIter { var: x, create: _, next: _, init: _ } => x == target,
+    NdFnRef { def_nr: _, var: w, t: _ } => w == target,
+    _ => false,
+  };
+  if hit {
+    return true;
+  }
+  child_in_call = in_call || (n is NdCall) || (n is NdCallRef);
+  match n {
+    NdBlock { block } => {
+      for c in block[0]!.operators {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdLoop { block } => {
+      for c in block[0]!.operators {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdInsert { items } => {
+      for c in items {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdTuple { items } => {
+      for c in items {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdParallel { arms } => {
+      for c in arms {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdCall { def_nr: _, args } => {
+      for c in args {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdCallRef { var: _, args } => {
+      for c in args {
+        if uaf_deref_read(c, target, child_in_call) { return true; }
+      }
+    }
+    NdSet { var: _, inner } => { return uaf_deref_read(inner, target, child_in_call); }
+    NdTuplePut { var: _, idx: _, inner } => { return uaf_deref_read(inner, target, child_in_call); }
+    NdReturn { inner } => { return uaf_deref_read(inner, target, child_in_call); }
+    NdDrop { inner } => { return uaf_deref_read(inner, target, child_in_call); }
+    NdYield { inner } => { return uaf_deref_read(inner, target, child_in_call); }
+    NdIf { cond, t, f } => {
+      return uaf_deref_read(cond, target, child_in_call)
+        || uaf_deref_read(t, target, child_in_call)
+        || uaf_deref_read(f, target, child_in_call);
+    }
+    NdIter { var: _, create, next, init } => {
+      return uaf_deref_read(create, target, child_in_call)
+        || uaf_deref_read(next, target, child_in_call)
+        || uaf_deref_read(init, target, child_in_call);
+    }
+    _ => {}
+  }
+  false
+}
+
+pub fn check_reads(node: ir::Node, freed: vector<integer>, dependents: vector<UafDep>, out: vector<UafPair>) {
+  if len(freed) == 0 {
+    return;
+  }
+  for s in freed {
+    for d in dependents {
+      if d.store == s {
+        for v in d.views {
+          if uaf_deref_read(node, v, false) {
+            uaf_pair_push(out, s, v);
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn scan_uaf(
+  node: ir::Node,
+  freed: vector<integer>,
+  dependents: vector<UafDep>,
+  free_ref: integer,
+  op_db: integer,
+  out: vector<UafPair>
+) -> vector<integer> {
+  cur = freed;
+  n = bare(node);
+  match n {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        cur = scan_uaf(op, cur, dependents, free_ref, op_db, out);
+      }
+      return cur;
+    }
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        cur = scan_uaf(op, cur, dependents, free_ref, op_db, out);
+      }
+      return cur;
+    }
+    NdInsert { items } => {
+      for op in items {
+        cur = scan_uaf(op, cur, dependents, free_ref, op_db, out);
+      }
+      return cur;
+    }
+    NdIf { cond, t, f } => {
+      cur = scan_uaf(cond, cur, dependents, free_ref, op_db, out);
+      ft = scan_uaf(t, cur, dependents, free_ref, op_db, out);
+      fe = scan_uaf(f, cur, dependents, free_ref, op_db, out);
+      return uaf_set_inter(ft, fe);
+    }
+    NdReturn { inner } => { return scan_uaf(inner, cur, dependents, free_ref, op_db, out); }
+    NdDrop { inner } => { return scan_uaf(inner, cur, dependents, free_ref, op_db, out); }
+    NdYield { inner } => { return scan_uaf(inner, cur, dependents, free_ref, op_db, out); }
+    NdCall { def_nr: op, args } => {
+      if op == free_ref {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null {
+            cur = uaf_set_add(cur, sv!);
+          }
+        }
+        return cur;
+      }
+      if op == op_db {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null {
+            cur = uaf_set_rem(cur, sv!);
+          }
+        }
+        return cur;
+      }
+    }
+    _ => {}
+  }
+  check_reads(n, cur, dependents, out);
+  cur
+}
+
+fn sort_uaf_pairs(xs: vector<UafPair>) -> vector<UafPair> {
+  out: vector<UafPair> = [];
+  for p in xs {
+    ins: vector<UafPair> = [];
+    placed = false;
+    for q in out {
+      if q.store == p.store && q.via == p.via {
+        placed = true;
+      } else if !placed && (p.store < q.store || (p.store == q.store && p.via < q.via)) {
+        ins += [p];
+        placed = true;
+      }
+      ins += [q];
+    }
+    if !placed {
+      ins += [p];
+    }
+    out = ins;
+  }
+  out
+}
+
+pub fn free_before_dependent_read(b: ir::Bundle, d_nr: integer) -> vector<UafPair> {
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return [];
+  }
+  vars = def.variables;
+  free_ref = def_nr(b, "OpFreeRef");
+  op_db = def_nr(b, "OpDatabase");
+  n = len(vars.variables);
+  reaches: vector<vector<integer>> = [];
+  for v in 0..n {
+    ds: vector<integer> = [];
+    for dep in depend_of(vars.variables[v]!.type_def[0] ?? ir::TyVoid) {
+      if dep != MAX && (dep & 32768) == 0 && dep != v {
+        ds = uaf_set_add(ds, dep);
+      }
+    }
+    reaches += [ds];
+  }
+  changed = true;
+  #ends "reaches[v] is bounded by 0..n, a finite set of variables"
+  while changed {
+    changed = false;
+    for v in 0..n {
+      cur_r = reaches[v]!;
+      for m in cur_r {
+        if m >= 0 && m < n {
+          for a in reaches[m]! {
+            if !has(reaches[v]!, a) {
+              reaches[v] = uaf_set_add(reaches[v]!, a);
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+  }
+  dependents: vector<UafDep> = [];
+  for s in 0..n {
+    views: vector<integer> = [];
+    for v in 0..n {
+      if has(reaches[v]!, s) {
+        views += [v];
+      }
+    }
+    if len(views) > 0 {
+      dependents += [UafDep { store: s, views: views }];
+    }
+  }
+  if len(dependents) == 0 {
+    return [];
+  }
+  out: vector<UafPair> = [];
+  _ = scan_uaf(def.code[0]!, [], dependents, free_ref, op_db, out);
+  sort_uaf_pairs(out)
+}
+
+pub fn uaf_free_ops(b: ir::Bundle) -> UafFreeOps {
+  fr: vector<integer> = [];
+  for nm in ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn"] {
+    nr = def_nr(b, nm);
+    if nr != UMAX {
+      fr += [nr];
+    }
+  }
+  fif: vector<integer> = [];
+  nr_if = def_nr(b, "OpFreeRefIfDistinct");
+  if nr_if != UMAX {
+    fif += [nr_if];
+  }
+  UafFreeOps {
+    fr: fr,
+    ft: def_nr(b, "OpFreeText"),
+    fif: fif,
+    db: def_nr(b, "OpDatabase")
+  }
+}
+
+fn uaf_is_free_op(node: ir::Node, fops: UafFreeOps) -> boolean {
+  match bare(node) {
+    NdCall { def_nr: d, args: _ } => has(fops.fr, d) || d == fops.ft || has(fops.fif, d),
+    _ => false,
+  }
+}
+
+fn uaf_last_value_op(ops: vector<ir::Node>, fops: UafFreeOps) -> ir::Node? {
+  i = len(ops) - 1;
+  #decreases i + 1
+  while i >= 0 {
+    op = ops[i]!;
+    if !uaf_is_free_op(op, fops) && !(bare(op) is NdLine) {
+      return op;
+    }
+    i -= 1;
+  }
+  null
+}
+
+fn uaf_collect_last_set(v: integer, node: ir::Node, found: vector<ir::Node>) {
+  match node {
+    NdSet { var: t, inner: rhs } => {
+      if t == v && !(bare(rhs) is NdNull) {
+        if len(found) == 0 {
+          found += [rhs];
+        } else {
+          found[0] = rhs;
+        }
+      }
+      uaf_collect_last_set(v, rhs, found);
+    }
+    NdBlock { block } => { for o in block[0]!.operators { uaf_collect_last_set(v, o, found); } }
+    NdLoop { block } => { for o in block[0]!.operators { uaf_collect_last_set(v, o, found); } }
+    NdInsert { items } => { for o in items { uaf_collect_last_set(v, o, found); } }
+    NdCall { def_nr: _, args } => { for o in args { uaf_collect_last_set(v, o, found); } }
+    NdCallRef { var: _, args } => { for o in args { uaf_collect_last_set(v, o, found); } }
+    NdTuple { items } => { for o in items { uaf_collect_last_set(v, o, found); } }
+    NdParallel { arms } => { for o in arms { uaf_collect_last_set(v, o, found); } }
+    NdIf { cond, t, f } => {
+      uaf_collect_last_set(v, cond, found);
+      uaf_collect_last_set(v, t, found);
+      uaf_collect_last_set(v, f, found);
+    }
+    NdReturn { inner } => { uaf_collect_last_set(v, inner, found); }
+    NdDrop { inner } => { uaf_collect_last_set(v, inner, found); }
+    NdYield { inner } => { uaf_collect_last_set(v, inner, found); }
+    NdTuplePut { var: _, idx: _, inner } => { uaf_collect_last_set(v, inner, found); }
+    NdIter { var: _, create, next, init } => {
+      uaf_collect_last_set(v, create, found);
+      uaf_collect_last_set(v, next, found);
+      uaf_collect_last_set(v, init, found);
+    }
+    NdSpan { pos: _, inner } => { uaf_collect_last_set(v, inner, found); }
+    _ => {}
+  }
+}
+
+fn uaf_ret_alias_sources(
+  node: ir::Node,
+  code: ir::Node,
+  fops: UafFreeOps,
+  seen: vector<integer>,
+  out: vector<integer>
+) {
+  match bare(node) {
+    NdVar { n: v } => {
+      if !has(seen, v) {
+        seen += [v];
+        found: vector<ir::Node> = [];
+        uaf_collect_last_set(v, code, found);
+        if len(found) > 0 {
+          uaf_ret_alias_sources(found[0]!, code, fops, seen, out);
+        } else if !has(out, v) {
+          out += [v];
+        }
+      }
+    }
+    NdIf { cond: _, t, f } => {
+      uaf_ret_alias_sources(t, code, fops, seen, out);
+      uaf_ret_alias_sources(f, code, fops, seen, out);
+    }
+    NdBlock { block } => {
+      last = uaf_last_value_op(block[0]!.operators, fops);
+      if last != null {
+        uaf_ret_alias_sources(last!, code, fops, seen, out);
+      }
+    }
+    NdLoop { block } => {
+      last = uaf_last_value_op(block[0]!.operators, fops);
+      if last != null {
+        uaf_ret_alias_sources(last!, code, fops, seen, out);
+      }
+    }
+    NdInsert { items } => {
+      last = uaf_last_value_op(items, fops);
+      if last != null {
+        uaf_ret_alias_sources(last!, code, fops, seen, out);
+      }
+    }
+    _ => {}
+  }
+}
+
+pub fn scan_rsf(
+  node: ir::Node,
+  code: ir::Node,
+  ops: UafFreeOps,
+  freed: vector<integer>,
+  out: vector<integer>
+) -> vector<integer> {
+  cur = freed;
+  match bare(node) {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        cur = scan_rsf(op, code, ops, cur, out);
+      }
+    }
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        cur = scan_rsf(op, code, ops, cur, out);
+      }
+    }
+    NdInsert { items } => {
+      for op in items {
+        cur = scan_rsf(op, code, ops, cur, out);
+      }
+    }
+    NdSet { var: _, inner } => {
+      cur = scan_rsf(inner, code, ops, cur, out);
+    }
+    NdIf { cond, t, f } => {
+      cur = scan_rsf(cond, code, ops, cur, out);
+      ft = scan_rsf(t, code, ops, cur, out);
+      fe = scan_rsf(f, code, ops, cur, out);
+      cur = uaf_set_inter(ft, fe);
+    }
+    NdCall { def_nr: d, args } => {
+      if has(ops.fr, d) {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null {
+            cur = uaf_set_add(cur, sv!);
+          }
+        }
+      } else if has(ops.fif, d) || d == ops.db {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null {
+            cur = uaf_set_rem(cur, sv!);
+          }
+        }
+      }
+    }
+    NdReturn { inner: r } => {
+      seen: vector<integer> = [];
+      sources: vector<integer> = [];
+      uaf_ret_alias_sources(r, code, ops, seen, sources);
+      for s in sources {
+        if has(cur, s) && !has(out, s) {
+          out += [s];
+        }
+      }
+    }
+    NdDrop { inner: r } => {
+      seen: vector<integer> = [];
+      sources: vector<integer> = [];
+      uaf_ret_alias_sources(r, code, ops, seen, sources);
+      for s in sources {
+        if has(cur, s) && !has(out, s) {
+          out += [s];
+        }
+      }
+    }
+    _ => {}
+  }
+  cur
+}
+
+pub fn return_source_freed(b: ir::Bundle, d_nr: integer) -> vector<integer> {
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return [];
+  }
+  out: vector<integer> = [];
+  _ = scan_rsf(def.code[0]!, def.code[0]!, uaf_free_ops(b), [], out);
+  out.sort();
+  out
+}
+
+fn uaf_is_ref_param(vars: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(vars.variables) && ((vars.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
+}
+
+fn uaf_work_ref_args(rhs: ir::Node, vars: ir::Function, out: vector<integer>) {
+  match bare(rhs) {
+    NdCall { def_nr: _, args } => {
+      for arg in args {
+        av: integer? = match bare(arg) {
+          NdVar { n } => n,
+          NdSet { var: n, inner: _ } => n,
+          _ => null,
+        };
+        if av != null && av! >= 0 && av! < len(vars.variables) {
+          lb = var_label(vars, av!);
+          if lb.starts_with("__ref_") || lb.starts_with("__rref_") {
+            out += [av!];
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+pub fn scan_rpf(
+  node: ir::Node,
+  vars: ir::Function,
+  ops: UafFreeOps,
+  published: vector<integer>,
+  out: vector<integer>
+) -> vector<integer> {
+  cur = published;
+  match bare(node) {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        cur = scan_rpf(op, vars, ops, cur, out);
+      }
+    }
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        cur = scan_rpf(op, vars, ops, cur, out);
+      }
+    }
+    NdInsert { items } => {
+      for op in items {
+        cur = scan_rpf(op, vars, ops, cur, out);
+      }
+    }
+    NdSet { var: v, inner: rhs } => {
+      cur = scan_rpf(rhs, vars, ops, cur, out);
+      if uaf_is_ref_param(vars, v) {
+        buffers: vector<integer> = [];
+        uaf_work_ref_args(rhs, vars, buffers);
+        for buf in buffers {
+          cur = uaf_set_add(cur, buf);
+        }
+      }
+    }
+    NdIf { cond, t, f } => {
+      cur = scan_rpf(cond, vars, ops, cur, out);
+      pt = scan_rpf(t, vars, ops, cur, out);
+      pe = scan_rpf(f, vars, ops, cur, out);
+      cur = uaf_set_union(pt, pe);
+    }
+    NdCall { def_nr: d, args } => {
+      if has(ops.fr, d) {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null && has(cur, sv!) && !has(out, sv!) {
+            out += [sv!];
+          }
+        }
+      } else if has(ops.fif, d) || d == ops.db {
+        if len(args) > 0 {
+          sv = var_of(bare(args[0]!));
+          if sv != null {
+            cur = uaf_set_rem(cur, sv!);
+          }
+        }
+      }
+    }
+    NdReturn { inner: r } => { cur = scan_rpf(r, vars, ops, cur, out); }
+    NdDrop { inner: r } => { cur = scan_rpf(r, vars, ops, cur, out); }
+    _ => {}
+  }
+  cur
+}
+
+pub fn ref_param_publish_freed(b: ir::Bundle, d_nr: integer) -> vector<integer> {
+  def = b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return [];
+  }
+  out: vector<integer> = [];
+  _ = scan_rpf(def.code[0]!, def.variables, uaf_free_ops(b), [], out);
+  out.sort();
+  out
+}
+
 // The ownership lines of `loft introspect`.  When `ret_shows` is empty (`ownership_report`),
 // emits verdict lines only (`compare/reports.loft`); when populated (`introspect`), includes
-// the `⚠` text-return orphan overlay and the `delivery:` line.
-pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, ret_shows: vector<text>, fn_filter: vector<text>, all_fns: boolean) -> text {
+// the `⚠` text-return orphan and UAF overlays, the `delivery:` line, and the lifetime report
+// lines for each shown function.
+pub fn ownership_report_ext(
+  b: ir::Bundle,
+  build_lines: vector<text>,
+  ret_shows: vector<text>,
+  fn_filter: vector<text>,
+  all_fns: boolean,
+  lifetime_lines: vector<text> = []
+) -> text {
   ops = ops_of(b);
   with_overlays = len(ret_shows) > 0;
   r = "# store ownership is backend-shared (interp + native lower the same verdict)\n";
@@ -2424,9 +3027,26 @@ pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, ret_shows:
       r += "  {v#index:<4} {arg:<4} {v.name:<22} {rendered}\n";
     }
     if with_overlays {
+      for up in free_before_dependent_read(b, d_nr) {
+        vn = var_name(vars, up.via);
+        sn = var_name(vars, up.store);
+        r += "  ⚠ UAF: `{vn}` is read AFTER `OpFreeRef({sn})` — `{vn}` views the freed store (backing={sn}); free-before-dependent-read\n";
+      }
+      for rs in return_source_freed(b, d_nr) {
+        sn = var_name(vars, rs);
+        r += "  ⚠ UAF: `{sn}` is a RETURN SOURCE freed by a plain `OpFreeRef` before the return — the caller reads a freed store (use OpFreeRefIfDistinct); return-source-free\n";
+      }
+      for rp in ref_param_publish_freed(b, d_nr) {
+        sn = var_name(vars, rp);
+        r += "  ⚠ UAF: `{sn}` was PUBLISHED through a `&` parameter, then freed by a plain `OpFreeRef` — the caller reads and writes a freed store (use OpFreeRefIfDistinct); ref-param-publish-free\n";
+      }
       dnote = heap_delivery_note(d);
       if dnote != "" {
         r += "  delivery: {ret_shows[d_nr] ?? ""}  — {dnote}\n";
+      }
+      ll = lifetime_lines[d_nr] ?? "";
+      if ll != "" {
+        r += ll;
       }
     }
     r += "\n";

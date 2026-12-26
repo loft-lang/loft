@@ -128,6 +128,21 @@ pub struct StaleInstance {
   pub bounds: vector<ir::TypeT>
 }
 
+// The library names that placing `source` bound: the files its header's `@use`s loaded, each
+// under a short name, and the other names (`@alias`) it gave a library.  `uses` holds every
+// file its `@use`s name, loaded by it or not: what it reaches (`@FR-F-Reach`).
+pub struct PlacedBinds {
+  pub source: integer,
+  pub uses: vector<text>,
+  pub loads: vector<PlacedLoad>,
+  pub names: vector<UseSource>
+}
+
+pub struct PlacedLoad {
+  pub name: text,
+  pub path: text
+}
+
 // A `use` short name or alias and the source it names (`Data::use_names`).
 // `SourceLabel` and `SourceFile` keep their own element types so `labels` and `source_files`
 // do not join `use_names` in one record set (`@FR-Col-Group`).
@@ -817,8 +832,13 @@ pub struct El {
   // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  pub bind_sites: vector<text> = [],
+  pub bind_counts: vector<integer> = [],
+  // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being
+  // lowered reads a member of (at most one); it goes in front of that assignment.
+  pub held_record: vector<ir::Node> = [],
   pub par_deferred: vector<DeferredPar>,
-  pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
@@ -889,10 +909,24 @@ pub struct El {
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],
+  // What each library placed from its header bound, for the next pass, which starts with no
+  // library name (`reset_uses`).
+  pub placed_binds: vector<PlacedBinds> = [],
   pub late_call_edges: vector<text> = [],
+  pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
   pub ship: boolean = false
+}
+
+// The type numbers in the bodies a header brought (definitions `from..to`), as places in the
+// header's keys: `el_headers::settle_rows` gives them this program's numbers.
+pub struct PlacedRows {
+  pub from: integer,
+  pub to: integer,
+  pub label: text,
+  pub keys: vector<text>,
+  pub types: vector<ir::DbType>
 }
 
 pub struct DeferredPar {

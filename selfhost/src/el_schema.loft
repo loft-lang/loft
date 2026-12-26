@@ -1624,6 +1624,16 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
   if c < 0 {
     return -1;
   }
+  if field {
+    for k in keys {
+      immutable(e, n, k);
+    }
+  }
+  keyed_row(e, kind, c, keys)
+}
+
+// The same, over the element's store type.
+pub fn keyed_row(e: el::El, kind: text, c: integer, keys: vector<text>) -> integer {
   nm = "{kind}<{e.b.types[c].name}[";
   nrs: vector<integer> = [];
   for k in keys {
@@ -1634,9 +1644,6 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
     f = field_nr(e, key_owner(e, c), k);
     if f >= 0 {
       nrs += [f];
-    }
-    if field {
-      immutable(e, n, k);
     }
   }
   nm += "]>";
@@ -1826,6 +1833,16 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
   if c < 0 {
     return -1;
   }
+  if field {
+    for k in keys {
+      immutable(e, n, k.name);
+    }
+  }
+  sorted_row(e, kind, c, keys)
+}
+
+// The same, over the element's store type.
+pub fn sorted_row(e: el::El, kind: text, c: integer, keys: vector<ir::SortKey>) -> integer {
   nm = "{kind}<{e.b.types[c].name}[";
   nrs: vector<ir::KeyField> = [];
   for k in keys {
@@ -1839,9 +1856,6 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
     f = field_nr(e, key_owner(e, c), k.name);
     if f >= 0 {
       nrs += [ir::KeyField { nr: f, asc: k.asc }];
-    }
-    if field {
-      immutable(e, n, k.name);
     }
   }
   nm += "]>";
@@ -1909,6 +1923,18 @@ pub fn int_part(e: el::El, spec: ir::IntegerSpec, alias: integer, nullable: bool
 // function value (its definition number, stored as an `i32`).
 pub fn int_store(e: el::El, min: integer, nullable: boolean) -> integer {
   narrow_part(e, "int<{min},{nullable}>", ir::PtInt { start: min, nullable: nullable }, 4)
+}
+
+// The row of a narrow part by its kind's name, as a unit's recipe gives it: -1 for another kind.
+pub fn narrow_row(e: el::El, kind: text, m: integer, nullable: boolean) -> integer {
+  match kind {
+    "byte" => narrow_part(e, byte_name(m, nullable), ir::PtByte { start: m, nullable: nullable }, 1),
+    "short" => narrow_part(e, "short<{m},{nullable}>", ir::PtShort { start: m, nullable: nullable }, 2),
+    "shortraw" => narrow_part(e, "short_raw<{m},{nullable}>", ir::PtShortRaw { start: m, nullable: nullable }, 2),
+    "int" => narrow_part(e, "int<{m},{nullable}>", ir::PtInt { start: m, nullable: nullable }, 4),
+    "intraw" => narrow_part(e, "int_raw<{m},{nullable}>", ir::PtIntRaw { start: m, nullable: nullable }, 4),
+    _ => -1
+  }
 }
 
 fn byte_name(m: integer, nullable: boolean) -> text {
@@ -2075,7 +2101,7 @@ pub fn schema_type(e: el::El, name: text) -> integer {
 // `Stores::structure`: a new struct type, not yet sized (`u16::MAX`), its number its position.
 // `Stores::structure`: a record type of that name, an enum variant's (`ord` > 0) carrying its
 // ordinal.
-fn structure(e: el::El, name: text, ord: integer) -> integer {
+pub fn structure(e: el::El, name: text, ord: integer) -> integer {
   num = len(e.b.types);
   e.b.types += [ir::DbType {
     name: name,
@@ -2125,7 +2151,7 @@ fn keyed_part(e: el::El, t: integer) -> boolean {
 // of them keyed, are routes to one record set — each member lists the others both ways
 // (`other_indexes`), the new one led by the view marker `NO_TYPE`, and a keyed member arriving
 // last joins the members that were independent before it.
-fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
+pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
   fields = struct_fields(e, s);
   num = len(fields);
   others: vector<integer> = [];
@@ -2183,7 +2209,7 @@ fn link_field(fields: vector<ir::DbField>, f: integer, other: integer) {
   }
 }
 
-fn set_field_nullable(e: el::El, s: integer, f: integer) {
+pub fn set_field_nullable(e: el::El, s: integer, f: integer) {
   fields = struct_fields(e, s);
   fields[f].nullable = true;
   set_fields(e, s, fields);
@@ -2274,7 +2300,7 @@ fn is_record(t: ir::DbType) -> boolean {
 
 // `Stores::finish`, for the struct types: every one not sized yet is laid out.
 #long "inherited"
-fn finish(e: el::El) {
+pub fn finish(e: el::El) {
   // `@C145`, `@FR-H-LongRef`: a linked record — one a pointer field names, the element of a
   // keyed field (`hash`, `index`, `radix`, `trie`), or of a field in a linked group — has every
   // `vector` field of it laid out by id (`array<T>`, its records pushed out, the element marked

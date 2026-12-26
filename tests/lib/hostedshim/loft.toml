@@ -1,7 +1,7 @@
 [package]
 name    = "hostedshim"
 version = "0.1.0"
-loft    = ">=0.8"
+loft    = ">=2026.8.20260803"
 
 [library]
 entry   = "src/hostedshim.loft"

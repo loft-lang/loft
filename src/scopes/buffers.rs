@@ -59,13 +59,16 @@ pub(super) fn tail_calls(v: &Value) -> Vec<&Value> {
 /// loft#2219 — the call a diverging `??` block delivers: `{ t = call(…); if !t { return };
 /// t }` (`x = f() ?? return`, also `break` / `continue`) yields its temp `t`, set from the
 /// call at the block's top level, so the binding adopts what the call answered, as it does
-/// for a branch's tail call.  `None` for any other block.
+/// for a branch's tail call.  A block that ends in such a block (`x = { k = i; mk(k)! }`)
+/// hands on what that one yields.  Empty for any other block.
 pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
     let Value::Block(bl) = v.unspan() else {
         return Vec::new();
     };
-    let Some(Value::Var(t)) = bl.operators.last().map(Value::unspan) else {
-        return Vec::new();
+    let t = match bl.operators.last().map(Value::unspan) {
+        Some(Value::Var(t)) => t,
+        Some(inner @ Value::Block(_)) => return coalesce_tail_calls(inner),
+        _ => return Vec::new(),
     };
     bl.operators
         .iter()

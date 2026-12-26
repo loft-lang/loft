@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @PLN254 Part 7 row 6 — `#superseded` declared in an imported library emits `advice[superseded-call]`
+// when called from entry-project source, and stays silent under `LOFT_NO_STEER=1`.
+// @ARGS: --lib lib/process/src
+
+use process;
+
+#test
+fn test_library_superseded_function_steers_entry_caller() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  lib_dir = "{root}/doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/lib";
+  main_src = "{root}/doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/main.loft";
+  assert(exists(driver), "missing {driver}");
+  assert(exists(main_src), "missing {main_src}");
+
+  c1: process::Command = "python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  r1 = c1.run(timeout: 120000);
+  combined = "{r1.stdout}\n{r1.stderr}";
+  assert(r1.code == 0, "expected exit 0, got {r1.code}: {combined}");
+  assert(combined.contains("superseded-call"), "expected superseded-call advice, got: {combined}");
+  assert(combined.contains("`stale` is superseded — use `fresh`"), "expected successor `fresh` in message, got: {combined}");
+
+  py_no_steer = "import os, subprocess, sys; os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
+  c2: process::Command = "python3 -c {py_no_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  r2 = c2.run(timeout: 120000);
+  combined2 = "{r2.stdout}\n{r2.stderr}";
+  assert(r2.code == 0, "expected exit 0 under LOFT_NO_STEER=1, got {r2.code}: {combined2}");
+  assert(!combined2.contains("superseded-call"), "expected LOFT_NO_STEER=1 to silence advice, got: {combined2}");
+}

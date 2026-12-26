@@ -91,6 +91,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     split_from: [],
     split_count: [],
     par_rows: [],
+    par_hooked: [],
+    par_unreached: [],
     mentions: var_mentions_in(orig_code),
     sunk: [for x in sunk { x }],
     written_out_v: [],
@@ -253,11 +255,13 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
           mb = scope_scan::new_buffer_var(s, function, mb_tp);
           scope_scan::set_scope_of(s, mb, 1);
           scope_scan::put(s.materialise_buffers, v, mb);
+          scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, mb);
         },
         _ => if scope_fn::is_keyed(vtp_m) && !function.variables[v]!.amp_link && len(scope_fn::deps(function, v)) > 0 {
           mb = scope_scan::new_buffer_var(s, function, scope_fn::without_deps(vtp_m));
           scope_scan::set_scope_of(s, mb, 1);
           scope_scan::put(s.materialise_buffers, v, mb);
+          scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, mb);
         }
       }
     }
@@ -394,6 +398,9 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   pairs = scope_handoff::per_path_handoffs(held_code);
   for p in scope_handoff::loop_self_stopping_copies(s, b, held_code, function) {
     scope_scan::set_add(pairs, p);
+  }
+  if env_variable("LOFT_NO_PAR_ROW_HOOK") == null {
+    hooked_par_rows(s, b, held_code, function, scope_fn::def_nr(b, "n_parallel_buf_get_ref"));
   }
   stopped: vector<integer> = [];
   for p in pairs {
@@ -692,6 +699,25 @@ fn par_row_binds(n: ir::Node, row: integer, whole: vector<integer>) {
   }
   for c in scope_fn::children(n) {
     par_row_binds(c, row, whole);
+  }
+}
+
+// `@FR-H-Drop`, loft#3053 — the variables bound to a row of a `par` loop that owns its rows (the row
+// count is all they view) and whose type runs a hook at its end.  A worker's answer that is the
+// caller's own record views that record too, and the caller releases it.
+// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
+fn hooked_par_rows(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, row: integer) {
+  match scope_fn::unspan(n) {
+    NdSet { var: v, inner } => {
+      ds = scope_fn::deps(f, v);
+      if reads_par_row(inner, row) && len(ds) == 1 && scope_fn::fn_label(f, ds[0]!).starts_with("_par_len_") && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != opt_names::NONE {
+        scope_scan::set_add(s.par_hooked, v);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    hooked_par_rows(s, b, c, f, row);
   }
 }
 

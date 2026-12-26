@@ -5,6 +5,7 @@
 
 use ir;
 use lib_ids;
+use binds;
 
 // Prefix of the diagnostic a lone-member build emits when a cross-file call cycle requires
 // building its `use` cycle group together (@PLN249 B18).
@@ -175,6 +176,9 @@ pub struct PlacedState {
   // layout found over the whole program (`program_layouts`).
   pub link_homes: vector<integer>,
   pub ref_targets: vector<integer>,
+  // The functions a body other files' units copy names (`Data::copied_callees`): private or not,
+  // another unit calls them.
+  pub copied_callees: vector<integer>,
 }
 
 pub fn empty_placed_state() -> PlacedState {
@@ -197,6 +201,7 @@ pub fn empty_placed_state() -> PlacedState {
     applied_imports: [],
     link_homes: [],
     ref_targets: [],
+    copied_callees: [],
   }
 }
 
@@ -351,12 +356,189 @@ pub fn has_loft_body(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
   st.bodied_elsewhere.contains(d)
 }
 
+// Does `d`'s body travel in its header (`Data::body_travels`)?  Generics, type templates, constants,
+// hoisted defaults, and functions with a `&text` parameter the program wrote: a caller makes its own
+// instance of those.  A hidden parameter (a work buffer) is the compiler's, and sends no body: the
+// database type numbers in a body are this program's own.
+pub fn body_travels(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  // DefType: Generic = 9, TypeTemplate = 11, Constant = 8, Function = 1.
+  if def.def_type == 9 || def.def_type == 11 || def.def_type == 8 {
+    return true;
+  }
+  if def.def_type != 1 {
+    return false;
+  }
+  if len(def.type_params) > 0 || def.name.starts_with("n___dflt_") || def.name.find("___dflt_") != null {
+    return true;
+  }
+  for a in def.attributes {
+    if a.hidden {
+      continue;
+    }
+    match a.typedef[0] ?? ir::TyVoid {
+      TyRefVar { inner } => {
+        if inner is TyText {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+// `Data::body_carried`: does a header carry `d`'s body — one a caller copies, or a lambda of a
+// generic's instance?  A function value names that lambda, and the dispatcher that calls it is the
+// link unit's, so the program that places the file writes a copy of its own.
+pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
+  body_travels(b, d) || b.data.definitions[d]!.synthetic == "lambda_instance"
+}
+
+// `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
+// `instance_of` is the template of a generic TYPE's instance, and no function has one.
+pub fn is_instance(def: ir::Definition) -> boolean {
+  binds::split_key_kind(def.name) == binds::KEY_INSTANCE
+}
+
+// `Definition::is_made_for_calls`: made for the calls that need it — a generic's instance, a
+// lambda of one, a function's store instance (`@st`) — so each unit that calls it holds a copy.
+pub fn is_made_for_calls(def: ir::Definition) -> boolean {
+  is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
+}
+
+// A function's copy for one call shape (`n_two@st1`, `rewrite@cp4`): its origin's header does not
+// hold it, and a program that calls that shape makes its own.
+pub fn is_call_twin(def: ir::Definition) -> boolean {
+  def.def_type == 1 && (def.name.find("@st") != null || def.name.find("@cp") != null)
+}
+
+// `Data::is_synthesized_cascade`: a drop or copy cascade the compiler wrote.
+pub fn is_synthesized_cascade(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  def.def_type == 1 && (def.name.ends_with("_OpDropAll") || def.name.ends_with("_OpDropAllExcept") || def.name.ends_with("_OpCopyAll"))
+}
+
+fn unwrapped(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => unwrapped(inner),
+    TyRewritten { inner } => unwrapped(inner),
+    _ => t,
+  }
+}
+
+fn type_def_of(t: ir::TypeT) -> integer {
+  match unwrapped(t) {
+    TyReference { n, dep: _ } => n,
+    TyEnum { n, is_ref: _, dep: _ } => n,
+    _ => -1,
+  }
+}
+
+// A type no file declares: a wrapper, a tuple's record, a generic type's instance, the captures
+// of a lambda in a generic's instance.
+fn is_spelled_type_def(b: ir::Bundle, t: integer) -> boolean {
+  t >= 0 && t < len(b.data.definitions) && (b.data.definitions[t]!.name.find("<") != null || b.data.definitions[t]!.synthetic == "closure_instance")
+}
+
+// `Data::is_cascade_of_spelled_type`: whichever file names such a type first makes it, so its
+// cascade is no one file's, and each unit that calls it holds a copy.
+pub fn is_cascade_of_spelled_type(b: ir::Bundle, d: integer) -> boolean {
+  if !is_synthesized_cascade(b, d) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if len(def.attributes) == 0 {
+    return false;
+  }
+  t = type_def_of(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
+  is_spelled_type_def(b, t) || (t >= 0 && t < len(b.data.definitions) && b.data.definitions[t]!.def_type == 4 && is_spelled_type_def(b, b.data.definitions[t]!.parent))
+}
+
+// The operands of one operator that are a definition's number written as an integer.
+pub struct NumberArg {
+  pub op: integer,
+  pub at: integer,
+  // The operator's name, where a pending marker decides the operand (`Parser::pending_holder`).
+  pub marked: text,
+}
+
+// `Data::def_number_args`: the constant `OpConstRef` reads, the worker a `par` loop's runtime
+// entry starts, and the operators a pending marker is written on.
+pub fn def_number_args(b: ir::Bundle) -> hash<NumberArg[op]> {
+  out: hash<NumberArg[op]> = [];
+  for d in b.data.definitions {
+    if d.name == "OpConstRef" {
+      out += [NumberArg { op: d#index, at: 0, marked: "" }];
+    } else if d.name == "OpNot" || d.name == "OpSizeofRef" {
+      out += [NumberArg { op: d#index, at: -1, marked: d.name }];
+    } else if d.name.starts_with("n_parallel_") && ir::is_stdlib_source(d.position.file) {
+      for a in d.attributes {
+        if a.name == "func" || a.name == "fold" {
+          out += [NumberArg { op: d#index, at: a#index, marked: "" }];
+          break;
+        }
+      }
+    }
+  }
+  out
+}
+
+fn bare(n: ir::Node) -> ir::Node {
+  match n { NdSpan { pos: _, inner } => bare(inner), _ => n }
+}
+
+fn is_marker(args: vector<ir::Node>, k: integer, marker: integer) -> boolean {
+  match bare(args[k]!) { NdInt { n } => n == marker, _ => false }
+}
+
+// The operand of a call of `op` that is a definition's number, or -1.  A marked call names the
+// type variable its instance binds (`Parser::pending_holder`).
+pub fn number_operand(nums: hash<NumberArg[op]>, op: integer, args: vector<ir::Node>) -> integer {
+  row = nums[op];
+  if row != null && row.at >= 0 {
+    return if row.at < len(args) { row.at } else { -1 };
+  }
+  marked = if row == null { "" } else { row.marked };
+  if marked == "OpNot" && len(args) == 3 {
+    return if is_marker(args, 1, -2147483641) { 2 } else { -1 };
+  }
+  if marked == "OpSizeofRef" && len(args) == 2 {
+    return if is_marker(args, 0, -2147483647) { 1 } else { -1 };
+  }
+  if len(args) == 14 && is_marker(args, 5, -2147483647) {
+    return 6;
+  }
+  // (A `to_text` over the variable: its value, its buffer, the marker and the variable.)
+  if len(args) == 4 && is_marker(args, 2, -2147483641) {
+    return 3;
+  }
+  if op == 0 && len(args) == 5 && is_marker(args, 0, -2147483641) {
+    return 1;
+  }
+  -1
+}
+
+// How many leading operands of a deferred block are definition numbers: the open instance a read,
+// a write or a literal is of, and the two files an overload call names, each by a definition.
+pub fn number_operands_of_block(name: text) -> integer {
+  if name == "tvfield" || name == "tvfieldset" || name == "tvobject" { 1 } else if name == "tvselect" { 2 } else { 0 }
+}
+
+// The number a bare integer operand holds, or -1.
+pub fn number_of(n: ir::Node) -> integer {
+  match n { NdInt { n: v } => v, _ => -1 }
+}
+
 pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.name.starts_with("Op") || st.package_sources.contains(def.source)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || st.copied_callees.contains(d) || st.package_sources.contains(def.source)
 }
 
 pub fn is_written_elsewhere(st: PlacedState, d: integer, p: integer) -> boolean {
@@ -493,6 +675,9 @@ pub fn format_placed(st: PlacedState) -> text {
   if len(st.ref_targets) > 0 {
     lines += ["ref_targets\t{join_ints(st.ref_targets)}"];
   }
+  if len(st.copied_callees) > 0 {
+    lines += ["copied_callees\t{join_ints(st.copied_callees)}"];
+  }
   for sl in st.source_labels {
     lines += ["label\t{sl.source}\t{esc_field(sl.label)}"];
   }
@@ -550,6 +735,8 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
       st.link_homes = parse_ints(cols[1] ?? "");
     } else if tag == "ref_targets" {
       st.ref_targets = parse_ints(cols[1] ?? "");
+    } else if tag == "copied_callees" {
+      st.copied_callees = parse_ints(cols[1] ?? "");
     } else if tag == "written_elsewhere" {
       t = (cols[1] ?? "").trim();
       if t != "" {

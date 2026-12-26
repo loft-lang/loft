@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/manifest_judge.loft
+port	selfhost/src/el_manifest.loft
+port	selfhost/src/manifest_names.loft
+registered	tests/manifest_judge_test.loft	the cases themselves, which this file reads and the port runs
