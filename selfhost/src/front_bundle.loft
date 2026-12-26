@@ -55,6 +55,11 @@ pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
   snap = ir::empty_bundle();
   snap.data.definitions = [for d in b.data.definitions { d }];
   snap.types = [for t in b.types { t }];
+  // What the headers say of the functions placed from them: without it a placed callee reads as a
+  // native here, and a check that asks what it does to its arguments finds nothing.
+  snap.data.answers_elsewhere = [for n in b.data.answers_elsewhere { n }];
+  snap.data.params_elsewhere = [for n in b.data.params_elsewhere { n }];
+  snap.data.facts_elsewhere = [for f in b.data.facts_elsewhere { f }];
   snap
 }
 

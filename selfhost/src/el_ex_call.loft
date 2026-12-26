@@ -1492,7 +1492,7 @@ pub fn fresh_native_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
       def = el::def(e, def_nr);
-      (def.rust != "" || (((def.code[0] ?? ir::NdNull) is NdNull) && (starts_with(def.name, "n_") || starts_with(def.name, "t_")))) && def.def_type == el::DT_FUNCTION && !starts_with(def.name, "Op")
+      (def.rust != "" || (binds::native_callee(e.b, def_nr) && (starts_with(def.name, "n_") || starts_with(def.name, "t_")))) && def.def_type == el::DT_FUNCTION && !starts_with(def.name, "Op")
     },
     _ => false
   }
