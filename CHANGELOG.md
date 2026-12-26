@@ -1033,6 +1033,12 @@ a slice inside another match kept one small buffer per call on the interpreter.
 the write to `x` released the record `k` lies in, so `k.n` answered another record's value in that
 round.  2026.12.0 was right.  `k` now keeps its value to the end of the round.
 
+**A loop over a field of a nullable local keeps the collection it walks.**  In
+`for k in x!.sub { x = mk(50); s += "{k.n} "; }`, with `x: K?`, the loop went on over the new value
+of `x`, so the first round was right and the next ones read the other record's elements.
+2026.12.0 was right.  The loop now goes on over the collection it started with, as
+`for k in x.sub` does.
+
 **A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
 `k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
 the function released the record the closure still reads, so the closure answered another

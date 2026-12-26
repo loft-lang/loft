@@ -229,6 +229,23 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
+// `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
+pub fn discharged_variable(v: ir::Node) -> ir::Node {
+  match unspan(v) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncr" && len(bl.operators) == 2 {
+        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => unspan(f) is NdNull, _ => false };
+        if ok_test && (unspan(bl.operators[1]!) is NdVar) {
+          return unspan(bl.operators[1]!);
+        }
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull,
+  }
+}
+
 // A value-struct parameter's shadow is the
 // parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {

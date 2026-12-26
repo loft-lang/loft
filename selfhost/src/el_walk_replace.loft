@@ -31,6 +31,7 @@ use el_ex_generic;
 use el_dispatch;
 use el_walk_places;
 use el_walk_rec::*;
+use scope_fn;
 use own;
 
 pub fn no_rewrite() -> WalkRewrite {
@@ -77,6 +78,8 @@ pub fn place_of(e: el::El, vars: el_vars::Vars, node: ir::Node) -> ReplacePlace 
           return place_of(e, vars, rhs_v);
         }
       }
+      // The unwrap of a whole local checks the local itself and binds no temp.
+      match scope_fn::discharged_variable(inner) { NdVar { n: local } => return ReplacePlace { valid: true, root: local, steps: [] }, _ => {} }
       // A field of an OPEN instance (`Parser::TV_FIELD`): the generic body's spelling of a field.
       if bl.name == "tvfield" && len(bl.operators) == 3 {
         open = match el_ir::unspan(bl.operators[0]!) { NdInt { n } => n, _ => -1 };

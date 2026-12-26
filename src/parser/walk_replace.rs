@@ -51,6 +51,10 @@ impl Parser {
         {
             return self.replace_place_of(rhs);
         }
+        // The unwrap of a whole local checks the local itself and binds no temp.
+        if let Some(local) = crate::use_analysis::discharged_variable(inner) {
+            return self.replace_place_of(local);
+        }
         match inner {
             // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
             // other spelling of `OpGetField`, so a generic body's walk over `q.items` and its
