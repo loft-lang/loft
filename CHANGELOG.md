@@ -568,6 +568,15 @@ or `reverse` of the walked list through the other name stops the program instead
 the walk.  Sort the list before the walk, or walk a copy (`c = o.items; for x in c { … }`); two
 different lists are sorted freely.
 
+**A function may answer a part of a document it parsed in the same line.**
+`fn first(raw: text) -> JsonValue { json_parse(raw).item(0) }` stopped the program with "a store was
+freed twice"; so did `field`, a `return` of such a part, and an `if` whose arms are such parts.  The
+function now answers a copy of the part.
+
+**A record named on a function's last line is released.**  Where an earlier `return` answered
+another call (`if bad { return failed(); } … out`) and texts were added to two of the record's
+lists, every call left one record behind, and its `operator drop` did not run.
+
 **A link to a nullable field's record works in a lambda.**  `q = &o.o!` with `o` captured stopped
 the compiler with an internal error, or lost the write where `q` was bound a second time.
 
