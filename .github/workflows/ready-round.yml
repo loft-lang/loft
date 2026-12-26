@@ -13,18 +13,13 @@ name: Round on integration-ready (reports, holds nothing back)
 
 on:
   workflow_dispatch:
-  # GitHub starts a workflow by name only once it has run: a push that changes this file runs the
-  # job `known`, which does nothing else.
-  push:
-    branches: [integration]
-    paths: ['.github/workflows/ready-round.yml']
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ready-round-${{ github.event_name }}
+  group: ready-round
   cancel-in-progress: false
 
 env:
@@ -32,18 +27,9 @@ env:
   LOFT_SUITE_DIR: loft-suite
 
 jobs:
-  known:
-    # @windows-exempt: nothing is built
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: echo "this workflow can be started now"
-
   start:
     # @windows-exempt: decides whether the Linux round runs
     name: may a round start
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -3131,12 +3131,7 @@ that variable, field or element by its own name"
             // fills only its own lambda's, which are the attributes of that lambda's own record.
             // Filled by name from this scope, another lambda's capture would be taken too
             // wherever a local happens to share its name.
-            let own_rec = if self
-                .data
-                .def(closure_rec_d)
-                .label()
-                .starts_with("__closure_u_")
-            {
+            let own_rec = if self.data.def(closure_rec_d).is_union_record() {
                 let lambda = &self.data.def(d_nr).name;
                 let bare = lambda.strip_prefix("n_").unwrap_or(lambda);
                 self.data
@@ -4144,7 +4139,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         for lam in lambdas {
             let rec = self.data.def(lam).closure_record();
-            if rec == u32::MAX || self.data.def(rec).label().starts_with("__closure_u_") {
+            if rec == u32::MAX || self.data.def(rec).is_union_record() {
                 continue;
             }
             let mut slots: Vec<(String, u32)> = Vec::new();
@@ -4758,8 +4753,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // A lambda written into a fn field beside others keeps the union record pass 1
             // gave it (loft#1874, `Parser::unite_field_closure_records`).
             let current = self.data.def(lambda_d_nr).closure_record();
-            let united =
-                current != u32::MAX && self.data.def(current).label().starts_with("__closure_u_");
+            let united = current != u32::MAX && self.data.def(current).is_union_record();
             if record_d_nr != u32::MAX && !united {
                 self.data.definitions[lambda_d_nr as usize].closure_record = record_d_nr;
             }

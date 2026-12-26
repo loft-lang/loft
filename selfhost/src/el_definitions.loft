@@ -2108,7 +2108,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
     // A fn field's UNION record (loft#1874) is left alone: its captures keep the record's
     // static adoption, and the lambda's own record is no longer the one it builds.
     lam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
-    if lam >= 0 && el::def(e, lam).closure_record >= 0 && el::def(e, lam).closure_record != el::NONE && starts_with(ir::def_label(el::def(e, el::def(e, lam).closure_record)), "__closure_u_") {
+    if lam >= 0 && el::def(e, lam).closure_record >= 0 && el::def(e, lam).closure_record != el::NONE && starts_with(ir::def_label(el::def(e, el::def(e, lam).closure_record)), "__closure_0u_") {
       continue;
     }
     slots: vector<el::Capture> = [];
