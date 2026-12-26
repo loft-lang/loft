@@ -389,6 +389,63 @@ fn rule_display_name(e: el::El, d_nr: integer) -> text {
 }
 
 // `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must be pure; each impure one is refused once.
+// A cycle of sub-rules: where the call that closes it stands, and the rules from the one it
+// returns to back to itself.
+struct RuleCycle { at: integer, rules: vector<integer> }
+
+struct RuleWalk {
+  edges: vector<el::SubruleEdge>,
+  path: vector<integer>,
+  done: vector<integer>,
+  cycles: vector<RuleCycle>
+}
+
+fn walk_rule_cycles(w: RuleWalk, rule: integer) {
+  w.path += [rule];
+  for i in 0..len(w.edges) {
+    if w.edges[i]!.from_def != rule || w.edges[i]!.consuming {
+      continue;
+    }
+    to = w.edges[i]!.callee;
+    first = -1;
+    for r in w.path {
+      if r == to && first < 0 {
+        first = r#index;
+      }
+    }
+    if first >= 0 {
+      if len([for j in 0..i if !w.edges[j]!.consuming && w.edges[j]!.from_def == rule && w.edges[j]!.callee == to { 1 }]) == 0 {
+        w.cycles += [RuleCycle { at: w.edges[i]!.at, rules: [for k in first..len(w.path) { w.path[k]! }] + [to] }];
+      }
+    } else if !w.done.contains(to) {
+      walk_rule_cycles(w, to);
+    }
+  }
+  w.path = [for k in 0..len(w.path) - 1 { w.path[k]! }];
+  w.done += [rule];
+}
+
+// `@FR-P-Rule`: only a call that can run before any token is read recurses without progress, so
+// a cycle of those is refused; a call after a token ends its danger.
+fn subrule_cycles(edges: vector<el::SubruleEdge>) -> vector<RuleCycle> {
+  w = RuleWalk { edges: edges, path: [], done: [], cycles: [] };
+  starts: vector<integer> = [];
+  for x in edges {
+    if !x.consuming && !starts.contains(x.from_def) {
+      starts += [x.from_def];
+    }
+  }
+  sort(starts);
+  for s in starts {
+    if !w.done.contains(s) {
+      walk_rule_cycles(w, s);
+    }
+  }
+  w.cycles
+}
+
+// `@FR-P-Rule`, `@FR-WF-Pure`: a sub-rule a cursor `match` invokes must not call itself before
+// it reads a token, and must be pure; each impure one outside a refused cycle is refused once.
 fn check_subrule_wellformedness(e: el::El) {
   edges = e.subrule_edges;
   e.subrule_edges = [];
@@ -396,6 +453,14 @@ fn check_subrule_wellformedness(e: el::El) {
     return;
   }
   checked: vector<integer> = [];
+  for cy in subrule_cycles(edges) {
+    way = "";
+    for r in cy.rules {
+      way += if way == "" { rule_display_name(e, r) } else { " -> {rule_display_name(e, r)}" };
+      checked += [r];
+    }
+    el::diag_error(e, cy.at, "sub-rule `{rule_display_name(e, cy.rules[0]!)}` is left-recursive ({way}): a cursor `match` invokes a sub-rule before consuming any input, so this cycle would recurse forever");
+  }
   pure_memo: vector<integer> = [];
   for edge in edges {
     if checked.contains(edge.callee) {

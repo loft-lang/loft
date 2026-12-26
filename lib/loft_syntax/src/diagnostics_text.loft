@@ -1,0 +1,138 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — a diagnostic as a person reads it: what is said, where, the source line and a caret under the
+// place.  The form of one line each is `diagnostics::to_compact`.
+use diagnostics;
+
+const RED = "\x1b[31m";
+const YELLOW = "\x1b[33m";
+const BLUE = "\x1b[34m";
+const BOLD = "\x1b[1m";
+const PLAIN = "\x1b[0m";
+const ERRORS_FORM = "LOFT_ERRORS";
+const EXPLAIN = "LOFT_EXPLAIN";
+
+// How to write them: for a person, and with the colours of a terminal.
+pub struct Look {
+  pub pretty: boolean,
+  pub colored: boolean,
+  // Is what to write instead shown under each?
+  pub explain: boolean = false,
+}
+
+// `terminal`: is it a terminal that shows them?
+pub fn look(terminal: boolean) -> Look {
+  Look { pretty: (env_variable(ERRORS_FORM) ?? "").trim() != "compact", colored: terminal, explain: env_variable(EXPLAIN) != null }
+}
+
+struct Source {
+  path: text,
+  lines: vector<text>,
+}
+
+fn line_of(kept: &vector<Source>, path: text, nr: integer) -> text? {
+  at = -1;
+  for s in kept { if s.path == path { at = s#index; } }
+  if at < 0 {
+    at = len(kept);
+    kept += [Source { path: path, lines: (file(path).content() ?? "").split('\n') }];
+  }
+  l = kept[at]!.lines[nr - 1] ?? return null;
+  // (The end of a file that ends its last line is no line.)
+  if nr == len(kept[at]!.lines) && l == "" { null } else if l.ends_with("\r") { l[0..size(l) - 1] } else { l }
+}
+
+// Where byte `at` of `line` is shown, a tab as four spaces.
+fn shown_at(line: text, at: integer) -> integer {
+  n = 0;
+  for c in line {
+    if c#index >= at { break; }
+    n += if c == '\t' { 4 } else { 1 };
+  }
+  n
+}
+
+fn spaces(n: integer) -> text { "{"":n}" }
+
+fn paint(look: const Look, color: text) -> text { if look.colored { color } else { "" } }
+
+// What to write instead, a line each: the rewrite, what taking it affirms, where to read more.
+fn fixes(e: const diagnostics::DiagEntry, look: const Look) -> text {
+  out = "";
+  for f in e.fixes {
+    out += "  {paint(look, BOLD)}fix{paint(look, PLAIN)}  {f.title}   ";
+    for w in f.edit { out += "{if w.len == 0 { "insert" } else { "write" }} `{w.text}`   "; }
+    if f.condition != "" { out += "needs: {f.condition}   "; }
+    out += "[{f.door}]\n";
+  }
+  out
+}
+
+fn told(e: const diagnostics::DiagEntry, look: const Look, kept: &vector<Source>) -> text {
+  color = if e.level >= diagnostics::DG_ERROR { RED } else if e.level == diagnostics::DG_WARNING { YELLOW } else { BLUE };
+  label = if e.level == diagnostics::DG_DEBUG { "note" } else { diagnostics::level_name(e.level).to_lowercase() };
+  code = if e.code == "" { "" } else { "[{e.code}]" };
+  open = paint(look, color);
+  bold = paint(look, BOLD);
+  end = paint(look, PLAIN);
+  out = "{open}{bold}{label}{code}{end}{bold}: {e.message}{end}\n";
+  if e.file == "" || e.line == 0 {
+    return out;
+  }
+  // A diagnostic that knows only its line has its caret under the statement.
+  out += if e.col == 0 { "  --> {e.file}:{e.line}\n" } else { "  --> {e.file}:{e.line}:{e.col}\n" };
+  line = line_of(kept, e.file, e.line) ?? return out;
+  gutter = spaces(size("{e.line}"));
+  at = if e.col == 0 { size(line) - size(line.trim_start()) } else { e.col - 1 };
+  out += "{gutter} |\n{e.line} | {line.replace("\t", "    ")}\n{gutter} | {spaces(shown_at(line, at))}{open}^{end}\n";
+  if look.explain { out += fixes(e, look); }
+  out
+}
+
+// One of them alone.
+pub fn entry_text(e: const diagnostics::DiagEntry, look: const Look) -> text {
+  kept: vector<Source> = [];
+  told(e, look, kept)
+}
+
+// A warning where an error stands already says nothing new.
+fn covered(all: const vector<diagnostics::DiagEntry>, e: const diagnostics::DiagEntry, before: integer) -> boolean {
+  if e.level != diagnostics::DG_WARNING && e.level != diagnostics::DG_ADVICE {
+    return false;
+  }
+  for o in all {
+    if o#index >= before { break; }
+    if o.level >= diagnostics::DG_ERROR && o.file == e.file && o.line == e.line && o.col == e.col { return true; }
+  }
+  false
+}
+
+// All that is to be told, "" for nothing; without `warnings` the errors alone.
+pub fn shown(all: const vector<diagnostics::DiagEntry>, look: const Look, warnings: boolean) -> text {
+  out = "";
+  kept: vector<Source> = [];
+  errors = 0;
+  fixable = 0;
+  for e in all {
+    if e.level == diagnostics::DG_DEBUG || (!warnings && e.level < diagnostics::DG_ERROR) { continue; }
+    if !look.pretty {
+      out += "{diagnostics::to_compact(e)}\n";
+      continue;
+    }
+    if covered(all, e, e#index) { continue; }
+    if e.level >= diagnostics::DG_ERROR { errors += 1; }
+    if len(e.fixes) > 0 { fixable += 1; }
+    if out != "" && warnings { out += "\n"; }
+    out += told(e, look, kept);
+    if !warnings { out += "\n"; }
+  }
+  if fixable > 0 && warnings && !look.explain {
+    out += "\n{paint(look, BOLD)}note{paint(look, PLAIN)}: {fixable} diagnostic{if fixable == 1 { " above suggests" } else { "s above suggest" }} what to write instead — re-run with `--explain`\n";
+  }
+  if errors > 0 && warnings {
+    out += "\n{paint(look, RED)}{paint(look, BOLD)}error{paint(look, PLAIN)}{paint(look, BOLD)}: aborting due to {errors} previous {if errors == 1 { "error" } else { "errors" }}{paint(look, PLAIN)}\n";
+  }
+  out
+}

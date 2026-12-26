@@ -204,6 +204,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
 // Execute a single already-fetched opcode `op` (after `s.code_pos` has moved past the 1- or 2-byte
 // opcode header) and run any triggered native / `par` dispatch.
 pub fn exec_fetched_op(img: ir::RunImage, s: state::State, op: integer, ctx: StepCtx) -> boolean {
+  if s.watch && crt::watch_step(s.code_pos) > 0 {
+    s.tell_strict();
+  }
   if !fill::execute(s, op) {
     s.unknown = op;
     s.stop("not carried");
@@ -222,7 +225,7 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   ctx = new_step_ctx(img);
   #ends "the interpreted code reaches end when its entry frame returns, or a stop sets s.stopped"
   while s.code_pos != end && !s.stopped {
-    if trace || verify_room {
+    if trace || verify_room || s.watch {
       if trace {
         first = crt::get_u8(s.code, s.code_pos);
         slot = if first == 255 { 255 + crt::get_u8(s.code, s.code_pos + 1) } else { first };
@@ -231,6 +234,9 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
       op = s.code_u8();
       if op == 255 {
         op = 255 + s.code_u8();
+      }
+      if s.watch && crt::watch_step(s.code_pos) > 0 {
+        s.tell_strict();
       }
       if !fill::execute(s, op) {
         s.unknown = op;
@@ -359,6 +365,7 @@ pub fn run_main(img: ir::RunImage, s: state::State) -> boolean {
   s.code_pos = end;
   s.fn_call(img.main, 0, img.starts[img.main] ?? 0);
   run_to(img, s, end);
+  s.tell_strict();
   s.fault == ""
 }
 
@@ -747,5 +754,6 @@ pub fn run_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) ->
   }
   run_to(img, s, ef.end_pc);
   finish_def(b, s, d, ef);
+  s.tell_strict();
   s.fault == ""
 }

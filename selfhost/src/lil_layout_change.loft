@@ -1,0 +1,466 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — what a store goes through that was written under one layout and is read under another: each
+// change the load makes, and each it cannot make (`@FR-L-Upgrade-Routine`).  The words are those of
+// the runtime that does it (`loft_upgrade.h`).
+use lil_layout_text;
+
+pub struct Refusal {
+  // The field, from the name of a stored type (`World.items[].x`).
+  pub at: text,
+  pub why: text,
+}
+
+pub struct Changes {
+  pub made: vector<text>,
+  pub refused: vector<Refusal>,
+}
+
+// An `upgrade` routine by the names of its structs: the type it finishes and the old fields it reads.
+pub struct Routine {
+  pub item: text,
+  pub old: text,
+}
+
+struct Walk {
+  old: lil_layout_text::Layout,
+  new: lil_layout_text::Layout,
+  routines: vector<Routine>,
+  out: Changes,
+  // The pairs met, as `old:new`, and the structs a routine reads that were looked at.
+  met: vector<text>,
+  projected: vector<text>,
+}
+
+// A value and how it is held: in place, in a record of its own, or in the payload of a nullable.
+struct Held {
+  tp: integer,
+  how: text,
+}
+
+fn refuse(w: Walk, at: text, why: text) -> boolean {
+  w.out.refused += [Refusal { at: at, why: why }];
+  false
+}
+
+fn say(w: Walk, change: text) { w.out.made += [change]; }
+
+fn word_of(name: text, form: text) -> text {
+  match form {
+    "base" => match name {
+      "text" => "text",
+      "boolean" => "boolean",
+      "character" => "character",
+      "single" => "a float",
+      "float" => "a float",
+      _ => "an integer"
+    },
+    "struct" => "a struct",
+    "enumvalue" => "an enum variant",
+    "enum" => "an enum",
+    "vector" => "a vector",
+    "array" => "a vector",
+    "sorted" => "a sorted",
+    "ordered" => "a sorted",
+    "hash" => "a hash",
+    "index" => "an index",
+    "spatial" => "a spatial",
+    "trie" => "a trie",
+    "dbref12" => "a reference",
+    "childrec" => "an out-of-line record",
+    _ => "an integer"
+  }
+}
+
+fn word(k: const lil_layout_text::Kind) -> text { word_of(k.name, k.form) }
+
+fn change_why(o: const lil_layout_text::Kind, n: const lil_layout_text::Kind) -> text {
+  if word(o) == word(n) { "holds {word(o)}, which an upgrade does not convert" } else { "changes from {word(o)} to {word(n)}" }
+}
+
+struct Range {
+  low: integer,
+  high: integer,
+  nullable: boolean,
+}
+
+// The whole numbers a type can hold; null for one that is not a number.
+fn range_of(k: const lil_layout_text::Kind) -> Range? {
+  spare = if k.nullable { 1 } else { 0 };
+  match k.form {
+    "base" => if k.name == "integer" || k.name == "long" { Range { low: -9223372036854775807, high: 9223372036854775807, nullable: true } } else { null },
+    "byte" => Range { low: k.start, high: k.start + 255 - spare, nullable: k.nullable },
+    "short" => Range { low: k.start, high: k.start + 65534, nullable: k.nullable },
+    "shortraw" => Range { low: k.start, high: k.start + 65535 - spare, nullable: k.nullable },
+    "int4" => Range { low: -2147483647, high: 2147483647, nullable: k.nullable },
+    "int4raw" => Range { low: 0, high: 4294967295 - spare, nullable: k.nullable },
+    _ => null
+  }
+}
+
+fn is_word(c: integer) -> boolean {
+  (c >= 'a' as integer && c <= 'z' as integer) || (c >= 'A' as integer && c <= 'Z' as integer) || (c >= '0' as integer && c <= '9' as integer) || c == '_' as integer
+}
+
+// `name` without the libraries in front of its types: which of two of one name has one depends on what
+// else the program loads.  A type's own name starts with a capital, a library's does not.
+fn unqualified(name: text) -> text {
+  out = "";
+  at = 0;
+  #decreases size(name) - at
+  while at < size(name) {
+    end = at;
+    #decreases size(name) - end
+    while end < size(name) && is_word(name.byte_at(end)) { end += 1; }
+    if end == at {
+      end = at + 1;
+      out += name[at..end];
+    } else {
+      c = name.byte_at(at);
+      library = c == '_' as integer || (c >= 'a' as integer && c <= 'z' as integer);
+      if library && name[end..size(name)].starts_with("::") {
+        end += 2;
+      } else {
+        out += name[at..end];
+      }
+    }
+    at = end;
+  }
+  out
+}
+
+fn same_type(a: text, b: text) -> boolean { a == b || unqualified(a) == unqualified(b) }
+
+fn is_closure(name: text) -> boolean {
+  name[(name.rfind("::") ?? -2) + 2..size(name)].starts_with("__closure_")
+}
+
+// All that a value of type `tp` is made of, as text: the same on both sides when a value of the one is
+// a value of the other, byte for byte.
+fn all_of(l: const lil_layout_text::Layout, side: text, tp: integer) -> text {
+  todo = [tp];
+  seen: vector<integer> = [];
+  lines: vector<text> = [];
+  #ends "a type is looked at once and there are as many as the layout has"
+  while len(todo) > 0 {
+    t = todo[len(todo) - 1]!;
+    todo.remove(len(todo) - 1);
+    if t < 0 || seen.contains(t) { continue; }
+    seen += [t];
+    k = l.kinds[t]!;
+    lines += [k.line];
+    // A reference names a record by a number that the load gives anew, and a file is a handle of the
+    // program that wrote it.
+    if k.form == "dbref12" || k.name == "File" { lines += ["@{side}"]; }
+    for p in k.parts {
+      todo += [p.tp];
+      if p.nullable { lines += ["{k.name}.{p.name}?"]; }
+      if p.target >= 0 { lines += ["{k.name}.{p.name}->{l.kinds[p.target]!.name}"]; }
+    }
+    todo += [k.elem];
+    for v in k.variant_types { todo += [v]; }
+  }
+  lines.sort();
+  lines.join("\n")
+}
+
+fn is_leaf(k: const lil_layout_text::Kind) -> boolean {
+  if k.form == "enum" {
+    for t in k.variant_types { if t >= 0 { return false; } }
+    return true;
+  }
+  ["base", "byte", "short", "int4", "shortraw", "int4raw"].contains(k.form)
+}
+
+fn readable(k: const lil_layout_text::Kind) -> boolean {
+  match k.form {
+    "hash" => ["2", "3", "4", "5"].contains(k.placement),
+    "trie" => k.placement == "" || k.placement == "2",
+    "index" => k.placement == "2",
+    "spatial" => k.placement == "",
+    _ => true
+  }
+}
+
+// Whether a value of old type `o` becomes one of new type `n`; `at` names it.  A `whole` value may be
+// taken as it is.
+fn pair(w: Walk, o: integer, n: integer, at: text, whole: boolean) -> boolean {
+  key = "{o}:{n}";
+  if whole && w.met.contains(key) {
+    return true;
+  }
+  if o < 0 || n < 0 || w.old.kinds[o]!.form == "" || w.new.kinds[n]!.form == "" {
+    return refuse(w, at, "the layout does not describe this type");
+  }
+  ok = w.old.kinds[o]!;
+  nk = w.new.kinds[n]!;
+  if !readable(ok) {
+    token = if ok.placement == "" { "1" } else { ok.placement };
+    return refuse(w, at, "the store's {word(ok)} was written by a build that lays it out differently (placement {token}), which this build cannot read");
+  }
+  w.met += [key];
+  if ok.name == nk.name && (whole || is_leaf(ok)) && all_of(w.old, "old", o) == all_of(w.new, "new", n) {
+    return true;
+  }
+  converted(w, o, n, at)
+}
+
+fn converted(w: Walk, o: integer, n: integer, at: text) -> boolean {
+  ok = w.old.kinds[o]!;
+  nk = w.new.kinds[n]!;
+  if (ok.form == nk.form && ["struct", "enumvalue", "enum"].contains(ok.form)) && !same_type(ok.name, nk.name) {
+    return refuse(w, at, "now holds a `{nk.name}` where the store holds a `{ok.name}`");
+  }
+  if ok.form == nk.form && (ok.form == "struct" || ok.form == "enumvalue") {
+    return record(w, o, n, at) && finished_by_routine(w, o, n, at);
+  }
+  if ok.form == "enum" && nk.form == "enum" {
+    return variants(w, ok, nk, at);
+  }
+  if ok.name == "single" && nk.name == "float" {
+    say(w, "{at}: widened from single to float");
+    return true;
+  }
+  if word(ok) == "a vector" && word(nk) == "a vector" {
+    if ok.form != nk.form {
+      elem = w.new.kinds[nk.elem]!.name;
+      say(w, if nk.form == "array" { "{at}: each `{elem}` moves into a record of its own, because a keyed collection over `{elem}` now exists" } else { "{at}: each `{elem}` moves back inline, because no keyed collection over `{elem}` is left" });
+    }
+    return pair(w, ok.elem, nk.elem, "{at}[]", true);
+  }
+  if len(ok.keys) > 0 && len(nk.keys) > 0 {
+    return keyed(w, ok, nk, at);
+  }
+  if ok.form == "childrec" || nk.form == "childrec" {
+    was = held(w.old, o);
+    now = held(w.new, n);
+    if was != null && now != null {
+      on = w.old.kinds[was!.tp]!.name;
+      nn = w.new.kinds[now!.tp]!.name;
+      if same_type(on, nn) && !is_closure(on) {
+        return moved(w, was!, now!, nn, at);
+      }
+    }
+  }
+  if ok.form == "dbref12" && nk.form == "dbref12" {
+    return true;
+  }
+  number(w, ok, nk, at)
+}
+
+fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text) -> boolean {
+  was = range_of(ok);
+  now = range_of(nk);
+  if was == null || now == null {
+    captured = ok.form == "childrec" && nk.form == "childrec" && ok.elem >= 0 && is_closure(w.old.kinds[ok.elem]!.name);
+    return refuse(w, at, if captured { "the variables this function captures changed, so it can no longer be read back" } else { change_why(ok, nk) });
+  }
+  if now!.low > was!.low || now!.high < was!.high {
+    return refuse(w, at, "narrows from `{ok.name}` to `{nk.name}`: a stored value may not fit");
+  }
+  if was!.nullable && !now!.nullable {
+    return refuse(w, at, "`{nk.name}` cannot hold null, and the stored `{ok.name}` can");
+  }
+  say(w, "{at}: widened from `{ok.name}` to `{nk.name}`");
+  true
+}
+
+fn held(l: const lil_layout_text::Layout, t: integer) -> Held? {
+  k = l.kinds[t]!;
+  if k.form == "childrec" {
+    return Held { tp: k.elem, how: "out" };
+  }
+  if k.form != "enum" {
+    return null;
+  }
+  if !k.name.starts_with("__nullable<") {
+    return Held { tp: t, how: "inline" };
+  }
+  for v in k.variant_types {
+    if v >= 0 {
+      for p in l.kinds[v]!.parts {
+        if p.name == "payload" { return Held { tp: p.tp, how: "tagged" }; }
+      }
+    }
+  }
+  null
+}
+
+fn moved(w: Walk, was: const Held, now: const Held, name: text, at: text) -> boolean {
+  if !pair(w, was.tp, now.tp, at, true) {
+    return false;
+  }
+  if was.how != "out" {
+    say(w, "{at}: the `{name}` moves into a record of its own, because it can now hold itself");
+  } else if now.how != "out" {
+    say(w, "{at}: the `{name}` moves back inline, because it can no longer hold itself");
+  }
+  true
+}
+
+fn key_names(l: const lil_layout_text::Layout, k: const lil_layout_text::Kind) -> text {
+  parts = l.kinds[k.elem]!.parts;
+  names: vector<text> = [];
+  for nr in k.keys {
+    name = if nr < len(parts) { parts[nr]!.name } else { "#{nr}" };
+    names += [if k.down[nr#index] ?? false { "-{name}" } else { name }];
+  }
+  names.join(", ")
+}
+
+fn keyed(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text) -> boolean {
+  if word(ok) != word(nk) {
+    return refuse(w, at, change_why(ok, nk));
+  }
+  if !pair(w, ok.elem, nk.elem, "{at}[]", true) {
+    return false;
+  }
+  was = key_names(w.old, ok);
+  now = key_names(w.new, nk);
+  if was != now { say(w, "{at}: rebuilt under the key [{now}] (was [{was}])"); }
+  true
+}
+
+fn variants(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text) -> boolean {
+  for v in ok.variants {
+    now = -1;
+    for x in nk.variants { if x == v { now = x#index; } }
+    if now < 0 {
+      say(w, "{nk.name}.{v} removed: such a value becomes null");
+      continue;
+    }
+    ot = ok.variant_types[v#index]!;
+    nt = nk.variant_types[now]!;
+    if ot >= 0 && nt >= 0 {
+      if !pair(w, ot, nt, "{at}.{v}", true) { return false; }
+    } else if ot != nt {
+      return refuse(w, "{at}.{v}", "a variant gains or loses its fields");
+    }
+  }
+  for v in nk.variants {
+    if !ok.variants.contains(v) { say(w, "{nk.name}.{v} added"); }
+  }
+  true
+}
+
+fn routine_of(w: const Walk, item: text) -> text {
+  for r in w.routines { if r.item == item { return r.old; } }
+  ""
+}
+
+// What the struct that a routine reads takes from the old record: a field of it that the store has not
+// is given its default.
+fn finished_by_routine(w: Walk, o: integer, n: integer, at: text) -> boolean {
+  item = w.new.kinds[n]!.name;
+  old = routine_of(w, item);
+  if old == "" || w.projected.contains(item) {
+    return true;
+  }
+  w.projected += [item];
+  reads = lil_layout_text::named(w.new, old);
+  if reads < 0 {
+    return refuse(w, "{at} (upgrade)", "an upgrade routine's `old` is not a struct");
+  }
+  for f in w.new.kinds[reads]!.parts {
+    if !lil_layout_text::part_is_data(f) { continue; }
+    here = "{at} (upgrade).{f.name}";
+    if f.tp >= 0 && w.new.kinds[f.tp]!.form == "dbref12" {
+      return refuse(w, here, "`{old}.{f.name}` is a reference, which an upgrade routine cannot read from the old store");
+    }
+    was = data_part(w.old.kinds[o]!.parts, f.name);
+    if was >= 0 && !pair(w, w.old.kinds[o]!.parts[was]!.tp, f.tp, here, false) {
+      return false;
+    }
+  }
+  true
+}
+
+fn data_part(parts: const vector<lil_layout_text::Part>, name: text) -> integer {
+  for p in parts {
+    if p.name == name && lil_layout_text::part_is_data(p) { return p#index; }
+  }
+  -1
+}
+
+// The first field that holds the records of field `at` and that the store has; -1 when that is itself,
+// or none.
+fn filed_through(old: const vector<lil_layout_text::Part>, new: const vector<lil_layout_text::Part>, at: integer) -> integer {
+  first = -1;
+  all = [at];
+  for g in new[at]!.group { all += [g]; }
+  for m in all {
+    if m >= 0 && m < len(new) && data_part(old, new[m]!.name) >= 0 && (first < 0 || m < first) { first = m; }
+  }
+  if first == at { -1 } else { first }
+}
+
+// The fields a struct gains and loses.  Both at once looks like a new name for the same thing, whose
+// values would be lost, unless a routine carries them.
+fn came_and_went(w: Walk, name: text, old: const vector<lil_layout_text::Part>, new: const vector<lil_layout_text::Part>, at: text) -> boolean {
+  came = [for f in new if lil_layout_text::part_is_data(f) && data_part(old, f.name) < 0 { f.name }];
+  went = [for f in old if lil_layout_text::part_is_data(f) && data_part(new, f.name) < 0 { f.name }];
+  if len(came) > 0 && len(went) > 0 {
+    if routine_of(w, name) == "" {
+      return refuse(w, at, "`{name}` loses {went.join(", ")} and gains {came.join(", ")} in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one");
+    }
+    say(w, "{name} loses {went.join(", ")} and gains {came.join(", ")}: its `upgrade` routine converts it");
+  }
+  for f in new {
+    if !came.contains(f.name) || !lil_layout_text::part_is_data(f) { continue; }
+    from = filed_through(old, new, f#index);
+    say(w, if from < 0 { "{name}.{f.name} added: filled with its default" } else { "{name}.{f.name} added: built from the records {name}.{new[from]!.name} holds" });
+  }
+  for f in went { say(w, "{name}.{f} removed: its values are not kept"); }
+  true
+}
+
+fn record(w: Walk, o: integer, n: integer, at: text) -> boolean {
+  name = w.new.kinds[n]!.name;
+  old = w.old.kinds[o]!.parts;
+  new = w.new.kinds[n]!.parts;
+  if !came_and_went(w, name, old, new, at) {
+    return false;
+  }
+  ok = true;
+  for f in new {
+    was = data_part(old, f.name);
+    if !lil_layout_text::part_is_data(f) || was < 0 || filed_through(old, new, f#index) >= 0 { continue; }
+    from = old[was]!;
+    here = "{at}.{f.name}";
+    if from.tp >= 0 && w.old.kinds[from.tp]!.form == "dbref12" && !same_target(w, name, from, f, here) {
+      ok = false;
+    } else if !pair(w, from.tp, f.tp, here, len(f.group) == 0) {
+      ok = false;
+    }
+  }
+  ok
+}
+
+fn same_target(w: Walk, name: text, old: const lil_layout_text::Part, new: const lil_layout_text::Part, at: text) -> boolean {
+  if old.target < 0 {
+    return refuse(w, at, "the store's recorded layout does not say what `{name}.{old.name}` points at — it was written before stores recorded it; load and save it once with the program that wrote it");
+  }
+  was = w.old.kinds[old.target]!.name;
+  now = if new.target < 0 { "#65535" } else { w.new.kinds[new.target]!.name };
+  if was != now {
+    return refuse(w, at, "now points at a `{now}` where the stored references point at a `{was}`");
+  }
+  true
+}
+
+// From each of `roots` that both layouts have, by name.
+pub fn between(old: lil_layout_text::Layout, new: lil_layout_text::Layout, roots: const vector<text>, routines: vector<Routine>) -> Changes {
+  all = Changes { made: [], refused: [] };
+  for r in roots {
+    o = lil_layout_text::named(old, r);
+    n = lil_layout_text::named(new, r);
+    if o < 0 || n < 0 { continue; }
+    w = Walk { old: old, new: new, routines: routines, out: Changes { made: [], refused: [] }, met: [], projected: [] };
+    _ = pair(w, o, n, r, true);
+    for m in w.out.made { if !all.made.contains(m) { all.made += [m]; } }
+    all.refused += w.out.refused;
+  }
+  all
+}

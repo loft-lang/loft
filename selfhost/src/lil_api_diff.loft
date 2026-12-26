@@ -1,0 +1,300 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — is a release a drop-in for an older one?  Two surfaces (`Member`) are compared by what a
+// caller can observe: every public item still there and unchanged, with additions, is a drop-in;
+// what an existing use can see is a break, and is named.
+//
+// Three changes read differently and no caller sees them: an aggregate that gains a method, a
+// function that gains a trailing parameter with a default (COMPATIBILITY.md § Per-surface), and a
+// receiver written `self` where it was `both`.  An added FIELD is seen, by whatever reads the whole
+// record (its JSON, a print, a reflection walk).
+//
+// A sealed type — one a caller reads but cannot name — is its shape, not its name: the shape is put
+// into each public signature that mentions it, and only public items are compared.
+
+pub struct Member {
+  pub name: text,
+  pub kind: text,
+  pub sealed: boolean,
+  pub signature: text
+}
+
+struct Signature {
+  params: vector<text>,
+  returns: text
+}
+
+struct Plain {
+  sig: text,
+  open: vector<text> // the fields that carried `pub`
+}
+
+struct Part {
+  name: text,
+  tp: text
+}
+
+const FALLS_BACK = " = default";
+const BETWEEN = " · ";
+
+// An item as one line of a baseline, `<name> · <kind> · public|sealed · <signature>`.
+pub fn line(m: const Member) -> text {
+  "{m.name} · {m.kind} · {if m.sealed { "sealed" } else { "public" }} · {m.signature}"
+}
+
+pub fn from_line(t: text) -> Member? {
+  p: vector<text> = [];
+  rest = t;
+  for _ in 0..3 {
+    at = rest.find(BETWEEN) ?? return null;
+    p += [rest[0..at]];
+    rest = rest[at + size(BETWEEN)..size(rest)];
+  }
+  Member { name: p[0]!, kind: p[1]!, sealed: p[2]! == "sealed", signature: rest }
+}
+
+// How `new` breaks what used `old`, one line for each; none for a drop-in.
+pub fn breaks(old: const vector<Member>, new: const vector<Member>) -> vector<text> {
+  // A type the old surface sealed and the new one publishes is compared by its shape on both sides:
+  // the old signatures have the shape in them.
+  was_sealed = [for m in old if m.sealed { m.name }];
+  published = [for m in new if !m.sealed && was_sealed.contains(m.name) { m.name }];
+  before = shapes(old, []);
+  after = shapes(new, published);
+  out: vector<text> = [];
+  for m in old {
+    if m.sealed {
+      continue;
+    }
+    i = index_of(new, m.name, m.kind);
+    if i < 0 {
+      out += ["removed {m.kind} `{m.name}`"];
+      continue;
+    }
+    was = without_pub(inlined(m.signature, before, 0));
+    now_is = without_pub(inlined(new[i]!.signature, after, 0));
+    left = [for f in now_is.open { f }];
+    for f in was.open {
+      at = -1;
+      for l in left {
+        if l == f {
+          at = l#index;
+          break;
+        }
+      }
+      if at >= 0 {
+        left[at] = "";
+      } else if now_is.sig.contains("{f}:") {
+        out += ["changed {m.kind} `{m.name}` — `{f}` is no longer `pub`"];
+      }
+    }
+    if now_is.sig != was.sig {
+      why = if ["fn", "method", "operator"].contains(m.kind) { signature_break(was.sig, now_is.sig) } else { aggregate_break(was.sig, now_is.sig) };
+      if why != "" {
+        out += ["changed {m.kind} `{m.name}` — {why}"];
+      }
+    }
+  }
+  out
+}
+
+fn index_of(all: const vector<Member>, name: text, kind: text) -> integer {
+  for m in all {
+    if !m.sealed && m.name == name && m.kind == kind {
+      return m#index;
+    }
+  }
+  -1
+}
+
+// The types whose shape stands for their name.
+fn shapes(all: const vector<Member>, also: const vector<text>) -> vector<Part> {
+  [for m in all if m.sealed || also.contains(m.name) { Part { name: m.name, tp: m.signature } }]
+}
+
+fn word_byte(b: integer) -> boolean {
+  b >= 128 || b >= 48 && b <= 57 || b >= 65 && b <= 90 || b == 95 || b >= 97 && b <= 122
+}
+
+fn word_end(t: text, from: integer) -> integer {
+  i = from;
+  #decreases size(t) - i
+  while i < size(t) && word_byte(t.byte_at(i)) {
+    i += 1;
+  }
+  i
+}
+
+// `sig` with each name of `known` replaced by its shape, to a depth that ends a type that holds itself.
+fn inlined(sig: text, known: const vector<Part>, depth: integer) -> text {
+  if depth > 16 || len(known) == 0 {
+    return sig;
+  }
+  out = "";
+  i = 0;
+  #decreases size(sig) - i
+  while i < size(sig) {
+    to = word_end(sig, i);
+    if to == i {
+      out += sig[i..i + 1];
+      i += 1;
+      continue;
+    }
+    word = sig[i..to];
+    i = to;
+    shape = "";
+    found = false;
+    for k in known {
+      if k.name == word {
+        found = true;
+        shape = k.tp;
+        break;
+      }
+    }
+    out += if found { inlined(shape, known, depth + 1) } else { word };
+  }
+  out
+}
+
+// A signature without the marks of its `pub` fields, and those fields in order.
+fn without_pub(sig: text) -> Plain {
+  out = Plain { sig: "", open: [] };
+  i = 0;
+  #decreases size(sig) - i
+  while i < size(sig) {
+    to = max(word_end(sig, i), i + 1);
+    if sig[i..to] == "pub" && to < size(sig) && sig.byte_at(to) == 32 {
+      out.open += [sig[to + 1..word_end(sig, to + 1)]];
+      i = to + 1;
+    } else {
+      out.sig += sig[i..to];
+      i = to;
+    }
+  }
+  out
+}
+
+// `t` cut at the commas that stand in no bracket.  The `>` of a function type's `->` closes none.
+fn parts_of(t: text) -> vector<text> {
+  out: vector<text> = [];
+  depth = 0;
+  from = 0;
+  before = 0;
+  for i in 0..size(t) {
+    b = t.byte_at(i);
+    if b == 40 || b == 60 || b == 91 || b == 123 {
+      depth += 1;
+    } else if b == 41 || b == 93 || b == 125 || b == 62 && before != 45 {
+      depth = max(depth - 1, 0);
+    } else if b == 44 && depth == 0 {
+      out += [t[from..i].trim()];
+      from = i + 1;
+    }
+    before = b;
+  }
+  if t[from..size(t)].trim() != "" {
+    out += [t[from..size(t)].trim()];
+  }
+  out
+}
+
+// `(a: integer, b: hash<x, y>) -> R` as its parameters and its answer.
+fn signature_parts(sig: text) -> Signature? {
+  if !sig.starts_with("(") {
+    return null;
+  }
+  depth = 0;
+  for i in 0..size(sig) {
+    b = sig.byte_at(i);
+    if b == 40 {
+      depth += 1;
+    } else if b == 41 {
+      depth -= 1;
+      if depth == 0 {
+        rest = sig[i + 1..size(sig)].trim();
+        return if rest.starts_with("->") { Signature { params: parts_of(sig[1..i]), returns: rest[2..size(rest)].trim() } } else { null };
+      }
+    }
+  }
+  null
+}
+
+fn receiver(param: text) -> text {
+  if param.starts_with("both:") { "self{param[4..size(param)]}" } else { param }
+}
+
+// Why a function's change is seen by a caller; "" for a list that only gained optional parameters
+// at its end.  At the END, because parameters bind by place: one put before another takes its value.
+fn signature_break(old: text, new: text) -> text {
+  o = signature_parts(old);
+  n = signature_parts(new);
+  if o == null || n == null {
+    return "shape changed";
+  }
+  if o!.returns != n!.returns {
+    return "return type `{o!.returns}` became `{n!.returns}`";
+  }
+  if len(n!.params) < len(o!.params) {
+    return "parameters dropped from {len(o!.params)} to {len(n!.params)}";
+  }
+  for p in o!.params {
+    now_is = n!.params[p#index]!;
+    if now_is != p && (p#index > 0 || receiver(now_is) != receiver(p)) {
+      return "parameter {p#index + 1} `{p}` became `{now_is}`";
+    }
+  }
+  needed = [for p in n!.params if p#index >= len(o!.params) && !p.ends_with(FALLS_BACK) { "`{p}`" }];
+  if len(needed) == 0 { "" } else { "added required parameter(s) {needed.join(", ")}" }
+}
+
+fn members_of(sig: text) -> vector<Part>? {
+  t = sig.trim();
+  if !t.starts_with("{{") || !t.ends_with("}}") {
+    return null;
+  }
+  out: vector<Part> = [];
+  for p in parts_of(t[1..size(t) - 1]) {
+    at = p.find(":") ?? -1;
+    if at < 0 {
+      return null;
+    }
+    out += [Part { name: p[0..at].trim(), tp: p[at + 1..size(p)].trim() }];
+  }
+  out
+}
+
+fn part_type(all: const vector<Part>, name: text) -> text? {
+  for p in all {
+    if p.name == name {
+      return p.tp;
+    }
+  }
+  null
+}
+
+// Why a type's change is seen: a member gone or of another type, or a field more.
+fn aggregate_break(old: text, new: text) -> text {
+  o = members_of(old);
+  n = members_of(new);
+  if o == null || n == null {
+    return "shape changed";
+  }
+  why: vector<text> = [];
+  for p in o! {
+    now_is = part_type(n!, p.name);
+    if now_is == null {
+      why += ["removed `{p.name}`"];
+    } else if now_is! != p.tp {
+      why += ["`{p.name}` changed type"];
+    }
+  }
+  added = [for p in n! if p.tp != "fn" && part_type(o!, p.name) == null { "`{p.name}`" }];
+  k = len(added);
+  if k > 0 {
+    named = if k == 1 { "field {added[0]!}" } else { "fields {added[0..k - 1].join(", ")} and {added[k - 1]!}" };
+    why += ["added {named}: a whole-record read (JSON, printing, a reflection walk) now carries {if k == 1 { "it" } else { "them" }}"];
+  }
+  why.join("; ")
+}

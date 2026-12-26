@@ -2470,6 +2470,87 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   ex(el_ir::v_block(setup + [m.code], m.tp, "stream match"), m.tp)
 }
 
+fn literal_kind(e: el::El, item: integer) -> text {
+  lit = match e.p.nodes[item] { PLit { e: le } => le ?? -1, _ => -1 };
+  if lit < 0 {
+    return "null";
+  }
+  match e.p.nodes[lit] {
+    SString { at: _ } => "text",
+    SInt { at: _ } => "integer",
+    SFloat { at: _ } => "float",
+    SBool { at: _ } => "boolean",
+    SChar { at: _ } => "character",
+    _ => "value"
+  }
+}
+
+// Whether a literal slice element is of the element's kind (Rust's `slice_literal_compatible`); one
+// that is not has been refused.
+fn literal_fits(e: el::El, item: integer, element: ir::TypeT) -> boolean {
+  kind = literal_kind(e, item);
+  fits = match el_types::base(element) {
+    TyInteger => kind == "integer",
+    TyFloat => kind == "float" || kind == "integer",
+    TySingle => kind == "float" || kind == "integer",
+    TyText => kind == "text",
+    TyCharacter => kind == "character",
+    TyBoolean => kind == "boolean",
+    _ => true
+  };
+  if fits || kind == "value" || kind == "null" {
+    return true;
+  }
+  if !e.first_pass {
+    el::error_past(e, el::past_node(e, item), "a {kind} literal cannot match a {el_convert::source_type_name(e, element)} slice element");
+  }
+  false
+}
+
+fn no_lexeme(e: el::El, item: integer, element: ir::TypeT) {
+  if e.first_pass {
+    return;
+  }
+  kind = literal_kind(e, item);
+  el::error_past(e, el::past_node(e, item), "{el_convert::source_type_name(e, element)} has no `#lexeme` field a {kind} literal can match — mark a field `#lexeme` or write the variant pattern");
+}
+
+// `@FR-P-Rest`: the first variable-length part takes every element the fixed ones leave.
+fn second_rest(e: el::El, item: integer, second: text, first: text) {
+  if !e.first_pass {
+    el::error_past(e, el::past_node(e, item), "a slice pattern holds one variable-length part, and `{second}` is a second one after `{first}` — the first already takes every element the fixed ones leave; drop one of them");
+  }
+}
+
+// A typed rest as it is written, `xs:integer*`.
+fn rest_text(e: el::El, item: integer) -> text {
+  out = "";
+  for i in e.p.nodes[item].at..el::past_node(e, item) {
+    out += match e.p.src[i]! { Ident { name } => name, _ => lex::spell(e.p.src[i]!) };
+  }
+  out
+}
+
+// A typed rest (`xs: integer*`) names the element's own type; one that names another is refused.
+fn repeats_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) -> boolean {
+  match e.p.nodes[item] {
+    PCap { name: cn, pat: cp } => {
+      match e.p.nodes[cp ?? item] {
+        PQuant { quant, pat: qp } => {
+          named = match e.p.nodes[qp ?? item] { PName { name: qn, member: qm, braces: qb } => if qm == "" && !qb { qn } else { "" }, _ => "" };
+          if sed < 0 && named != "" && named != "_" && el_types::type_var(e, element) < 0 && named != el_convert::source_type_name(e, element) && named != el_types::elem_name(e, element) && el::def_nr(e, named) >= 0 {
+            el::error_past(e, el::past_node(e, item), "a scalar repetition `{cn}:{named}{quant}` must match the vector's element type {el_convert::source_type_name(e, element)}");
+            return false;
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  true
+}
+
 pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
   if sed < 0 {
     return -1;
@@ -2727,8 +2808,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           // its own.)
           aarm_cursor = vars.cursor;
           vars.cursor = [];
+          ataken = [for tv in vars.cursor_taken { tv }];
+          if len(aarm_cursor) > 0 && len([for apn2 in pats if !pattern_takes(e, apn2) { 1 }]) == 0 {
+            vars.cursor_taken += [aarm_cursor[0]!];
+          }
           ab = el_ex_pattern::empty_vector_arm(e, vars, body, aexpected) ?? el_ex_pattern::arm_body(e, vars, body, aexpected);
           vars.cursor = aarm_cursor;
+          vars.cursor_taken = ataken;
           if !e.first_pass && match el_ir::unspan(ab.code) { NdBlock { block: aobk } => aobk[0].name == "Object", _ => false } && el_types::base(ab.tp) is TyReference {
             ab = ex(ab.code, el_types::without_deps(ab.tp));
           }
@@ -2857,8 +2943,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         arm_cursor = vars.cursor;
         vars.cursor = [];
+        taken = [for tv in vars.cursor_taken { tv }];
+        if len(arm_cursor) > 0 && pattern_takes(e, pn) {
+          vars.cursor_taken += [arm_cursor[0]!];
+        }
         b = el_ex_pattern::empty_vector_arm(e, vars, body, expected) ?? el_ex_pattern::arm_body(e, vars, body, expected);
         vars.cursor = arm_cursor;
+        vars.cursor_taken = taken;
         // (A record literal's arm is typed as the record: the literal's work ref is its block's
         // own, not the arm's — `slice_binding: ref(P)` around `Object: ref(P)["__ref_p2_1"]`.)
         if !e.first_pass && match el_ir::unspan(b.code) { NdBlock { block: obk } => obk[0].name == "Object", _ => false } && el_types::base(b.tp) is TyReference {
@@ -3574,7 +3665,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     }
     // `parse_subrule_slice_element`.  A rule answering `S?` stores its record as `S` does, so
     // the answer's type is read through the `?` (`@FR-N-Shape`).
-    el_ex_match_checks::record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, k > 0 || ruled);
+    el_ex_match_checks::record_subrule_edge(e, if grp >= 0 { grp } else { el0 }, rule, total > 0 || vars.cursor_taken.contains(cur[0]!));
     rt = el_types::without_deps(el_types::base(el::def(e, rule).returned[0] ?? ir::TyVoid));
     // (A record is absent as the null sentinel, a plain integer as its own null.)
     int_rule = match rt { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
@@ -3909,16 +4000,23 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   binds: vector<ir::Node> = [];
   has_rest = false;
   rest = "";
+  // The rest as it is written, for the message on a second one.
+  rest_as = "";
   plus_rest = 0;
   head_n = 0;
   tail_n = 0;
   for el0 in elems {
     if slice_rest(e, el0) {
+      spelled = match e.p.nodes[el0] { PRest { name: rn } => "..{rn}", _ => rest_text(e, el0) };
+      if !repeats_the_element(e, el0, elm, sed) {
+        return null;
+      }
       if has_rest {
-        el::refuse(e, "a slice pattern with two rests");
+        second_rest(e, el0, spelled, rest_as);
         return null;
       }
       has_rest = true;
+      rest_as = spelled;
       match e.p.nodes[el0] {
         PRest { name } => { rest = name; },
         // (`xs: integer+` is the rest that holds one element at least: the length test counts it.)
@@ -3950,10 +4048,13 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     if lit >= 0 && sed >= 0 {
       pn = lexeme_lit_pattern(e, sed, pn);
       if pn < 0 {
-        el::refuse(e, "a slice pattern literal over this element");
+        no_lexeme(e, np.pat, elm);
         return null;
       }
     } else if lit >= 0 && np.name == "" {
+      if !literal_fits(e, pn, elm) {
+        return null;
+      }
       // A bare literal is compared where the element stands.
       conds += [el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), el_ex_assign::expression(e, vars, lit)).code];
       continue;
@@ -4104,4 +4205,24 @@ fn subject_place_root(e: el::El, n: ir::Node) -> integer {
     }
   }
   -1
+}
+
+// `slice_consumes`: does the slice pattern `pn` read a fixed element, so that an arm it heads
+// takes at least one token?  A sub-rule may answer without taking one.
+fn pattern_takes(e: el::El, pn: integer) -> boolean {
+  elems: vector<integer> = match e.p.nodes[pn]! { PSlice { elems: se } => se, _ => [] };
+  for x in elems {
+    if subrule_of(e, x) != -1 || subrule_group(e, x) >= 0 {
+      continue;
+    }
+    fixed = match e.p.nodes[x]! {
+      PRest { name: _ } => false,
+      PGroup { quant } => quant == "" || quant == "+",
+      _ => true
+    };
+    if fixed {
+      return true;
+    }
+  }
+  false
 }

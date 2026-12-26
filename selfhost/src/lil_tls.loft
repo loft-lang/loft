@@ -8,6 +8,7 @@ use loft_cgen;
 use ir;
 use cgen_tls;
 use process;
+use lil_shim;
 
 fn archiver_program() -> text {
   ar = env_variable("LOFT_AR") ?? (env_variable("AR") ?? "");
@@ -62,7 +63,7 @@ pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
       cargs += ["-DLOFT_WIDTH32"];
     }
     cargs += ["-c", src, "-o", obj];
-    cmds += [process::command(cc, cargs)];
+    cmds += [lil_shim::command(cc, cargs)];
   }
   batch = tls_jobs();
   at = 0;
@@ -71,19 +72,26 @@ pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
   while at < len(cmds) && failed_msg == "" {
     end = if at + batch < len(cmds) { at + batch } else { len(cmds) };
     slice: vector<process::Command> = [for k in at..end { cmds[k]! }];
-    runs = process::run_all(slice, timeout: 120000);
-    for r in runs {
-      if !r.ok {
+    started: vector<process::Process> = [for c in slice { c.start() }];
+    for p in started {
+      if !p.wait(120000) {
+        p.stop();
+      }
+      if (p.code != 0 || p.error != "") && failed_msg == "" {
+        // What the compiler says of it is read from a run of its own.
+        r = slice[p#index]!.run(timeout: 120000);
+        if r.ok {
+          continue;
+        }
         said = "{r.stdout}{r.stderr}".trim();
         failed_msg = if said != "" { "did not compile.\n{said}" } else { "did not compile" };
-        break;
       }
     }
     at = end;
   }
   if failed_msg == "" {
     staged_ar = "{stage}/libloft_tls.a";
-    ar_res = process::command(ar_prog, ["rcs", staged_ar] + objs).run(timeout: 60000);
+    ar_res = lil_shim::command(ar_prog, ["rcs", staged_ar] + objs).run(timeout: 60000);
     if !ar_res.ok || !exists(staged_ar) {
       said = "{ar_res.stdout}{ar_res.stderr}".trim();
       failed_msg = if said != "" { "archiver failed: {said}" } else { "archiver `{ar_prog}` failed" };

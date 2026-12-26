@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Cap-Deny`: a sandboxed script is refused at load where the compiler cannot prove that it
+// ends: a `while` over a flag, over a counter that never moves, moves only sometimes, or by a step
+// that is no constant, or toward a bound that moves too; a function that comes back to itself; a
+// call that aborts the program.  So is one whose memory is over the profile's budget, or grows with
+// an input the profile gives no size for, and a text that grows without a cap.
+//
+// CHANNEL: the refusals at load; the policy is in the `loft.toml` beside this file.
+//
+// @EXPECT_ERROR: the call cycle `itself → itself` is unbounded
+// @EXPECT_ERROR: the call cycle `one → other → one` is unbounded
+// @EXPECT_ERROR: profile `open`: peak heap grows as O(n^2) but max_input_n is unset
+// @EXPECT_ERROR: profile `small`: sandboxed worst-case peak heap ~16000000 bytes (16 · 1000^2) exceeds data_budget 8000
+// @EXPECT_ERROR: profile `short`: a dynamic string grows unboundedly in a loop
+
+// @EXPECT_ERROR: sandboxed `flag_loop` contains a `while` loop with no provable bound
+fn flag_loop(go: boolean) -> integer {
+  x = 0;
+  #ends "never proven"
+  while go { x += 1; }
+  x
+}
+
+// @EXPECT_ERROR: sandboxed `never_steps` contains a `while` loop with no provable bound
+fn never_steps(n: integer) -> integer {
+  i = 0;
+  seen = 0;
+  #ends "never proven"
+  while i < n { seen += 1; }
+  seen
+}
+
+// @EXPECT_ERROR: sandboxed `steps_sometimes` contains a `while` loop with no provable bound
+fn steps_sometimes(n: integer) -> integer {
+  i = 0;
+  #ends "never proven"
+  while i < n {
+    if n > 3 { i += 1; }
+  }
+  i
+}
+
+// @EXPECT_ERROR: sandboxed `moving_bound` contains a `while` loop with no provable bound
+fn moving_bound(n: integer) -> integer {
+  i = 0;
+  end = n;
+  #ends "never proven"
+  while i < end {
+    i += 1;
+    end += 1;
+  }
+  i
+}
+
+// @EXPECT_ERROR: sandboxed `step_of_a_local` contains a `while` loop with no provable bound
+fn step_of_a_local(n: integer, step: integer) -> integer {
+  i = 0;
+  #ends "never proven"
+  while i < n { i += step; }
+  i
+}
+
+#recursive "n goes down"
+fn itself(n: integer) -> integer {
+  if n <= 0 { 0 } else { itself(n - 1) + 1 }
+}
+
+#recursive "n goes down"
+fn one(n: integer) -> integer {
+  if n <= 0 { 0 } else { other(n - 1) }
+}
+
+#recursive "n goes down"
+fn other(n: integer) -> integer {
+  one(n)
+}
+
+// @EXPECT_ERROR: sandboxed `checks` calls `assert`, which faults the script
+fn checks(n: integer) -> integer {
+  assert(n > 0, "n");
+  n
+}
+
+// @EXPECT_ERROR: sandboxed `gives_up` calls `panic`, which faults the script
+fn gives_up(n: integer) -> integer {
+  if n > 3 { panic("no"); }
+  n
+}
+
+fn keeps_all(n: integer) -> integer {
+  v: vector<integer> = [];
+  for i in 0..n {
+    for j in 0..n { v += [i + j]; }
+  }
+  len(v)
+}
+
+fn keeps_some(n: integer) -> integer {
+  v: vector<integer> = [];
+  for i in 0..n { v += [i]; }
+  len(v)
+}
+
+fn joins(n: integer) -> integer {
+  t = "";
+  for i in 0..n {
+    if i > 0 { t += ","; }
+  }
+  size(t)
+}

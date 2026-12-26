@@ -1,0 +1,303 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — a layout as `sidecars` writes it, read back into the types it describes: the dump, one line a
+// type, and the facts beside it.
+
+pub struct Part {
+  pub name: text,
+  pub at: integer,
+  // A type of the layout, -1 for none.
+  pub tp: integer,
+  pub nullable: boolean,
+  // What a stored `reference` points at, -1 where nothing says.
+  pub target: integer,
+  // The other fields whose keyed collection holds the same records.
+  pub group: vector<integer>,
+}
+
+pub struct Kind {
+  pub name: text,
+  // Its line of the dump; "" for a type that is only named.
+  pub line: text,
+  // The word its form starts with: `struct`, `enum`, `enumvalue`, `hash`, …
+  pub form: text,
+  pub parts: vector<Part>,
+  // The variants of an enum, each with its type in `variant_types` (-1: it has no fields).
+  pub variants: vector<text>,
+  pub variant_types: vector<integer>,
+  pub elem: integer,
+  // The fields of a key by number; `down` for those that run backwards.
+  pub keys: vector<integer>,
+  pub down: vector<boolean>,
+  // Of a number kept in fewer bytes.
+  pub start: integer,
+  pub nullable: boolean,
+  // How a build laid out a keyed collection.
+  pub placement: text,
+}
+
+pub struct Layout {
+  pub kinds: vector<Kind>,
+  // Why it cannot be read, "" when it can.
+  pub problem: text,
+}
+
+const NOTHING = "#65535";
+
+pub fn part_is_data(p: const Part) -> boolean {
+  p.name != "enum" && p.at != 65535 && !p.name.starts_with("#")
+}
+
+pub fn named(l: const Layout, name: text) -> integer {
+  for k in l.kinds {
+    if k.name == name {
+      return k#index;
+    }
+  }
+  -1
+}
+
+fn a_kind(name: text, line: text) -> Kind {
+  Kind { name: name, line: line, form: "", parts: [], variants: [], variant_types: [], elem: -1, keys: [], down: [], start: 0, nullable: false, placement: "" }
+}
+
+// The parts of `s` between the `, ` that no bracket holds: a type's name has commas of its own.
+fn split_top(s: text) -> vector<text> {
+  out: vector<text> = [];
+  depth = 0;
+  from = 0;
+  last = 0;
+  for i in 0..size(s) {
+    c = s.byte_at(i);
+    if c == '<' as integer || c == '[' as integer || c == '(' as integer || c == '{' as integer {
+      depth += 1;
+    } else if (c == '>' as integer && last != '-' as integer) || c == ']' as integer || c == ')' as integer || c == '}' as integer {
+      depth -= 1;
+    } else if c == ',' as integer && depth == 0 && i + 1 < size(s) && s.byte_at(i + 1) == ' ' as integer {
+      out += [s[from..i]];
+      from = i + 2;
+    }
+    last = c;
+  }
+  if s != "" { out += [s[from..size(s)]]; }
+  out
+}
+
+// Where the `>` stands that closes the `<` before `s`, -1 for none.
+fn closing(s: text) -> integer {
+  depth = 0;
+  last = 0;
+  for i in 0..size(s) {
+    c = s.byte_at(i);
+    if c == '<' as integer || c == '[' as integer || c == '(' as integer || c == '{' as integer {
+      depth += 1;
+    } else if (c == '>' as integer && last != '-' as integer) || c == ']' as integer || c == ')' as integer || c == '}' as integer {
+      if depth == 0 {
+        return i;
+      }
+      depth -= 1;
+    }
+    last = c;
+  }
+  -1
+}
+
+// The text of `s` between `from` and the next `to`, null when either is not there.
+fn between(s: text, from: text, to: text) -> text? {
+  a = s.find(from) ?? return null;
+  rest = s[a + size(from)..size(s)];
+  b = rest.find(to) ?? return null;
+  rest[0..b]
+}
+
+fn fail(l: Layout, k: const Kind, why: text) {
+  if l.problem == "" { l.problem = "type `{k.name}`: {why}"; }
+}
+
+fn type_of(l: Layout, k: const Kind, name: text) -> integer {
+  if name == NOTHING {
+    return -1;
+  }
+  at = named(l, name);
+  if at < 0 { fail(l, k, "names `{name}`, which the dump does not describe"); }
+  at
+}
+
+fn read_parts(l: Layout, k: Kind, inner: text) {
+  for f in split_top(inner) {
+    here = f.find("@") ?? -1;
+    colon = if here < 0 { -1 } else { f[here..size(f)].find(":") ?? -1 };
+    if colon < 0 {
+      fail(l, k, "field `{f}` has no position and type");
+      return;
+    }
+    place = f[here + 1..here + colon] as integer?;
+    if place == null {
+      fail(l, k, "field `{f}` position is not a number");
+      return;
+    }
+    tp = type_of(l, k, f[here + colon + 1..size(f)]);
+    k.parts += [Part { name: f[0..here], at: place!, tp: tp, nullable: false, target: -1, group: [] }];
+  }
+}
+
+// `[0, 2]`, or `[(0, true), (2, false)]` where a key has a direction.
+fn read_keys(l: Layout, k: Kind, inner: text) {
+  if !inner.starts_with("[") || !inner.ends_with("]") {
+    fail(l, k, "malformed keys");
+    return;
+  }
+  for one in split_top(inner[1..size(inner) - 1]) {
+    down = one.ends_with(", false)");
+    digits = if one.starts_with("(") { one[1..one.find(",") ?? size(one)] } else { one };
+    nr = digits as integer?;
+    if nr == null {
+      fail(l, k, "a key is not a field number");
+      return;
+    }
+    k.keys += [nr!];
+    k.down += [down];
+  }
+}
+
+fn read_form(l: Layout, k: Kind, s: text) {
+  stop = size(s);
+  for c in ["{{", "[", "<", "("] {
+    i = s.find(c) ?? stop;
+    if i < stop { stop = i; }
+  }
+  k.form = s[0..stop];
+  rest = s[stop..size(s)];
+  if k.form == "base" || k.form == "dbref12" {
+    return;
+  }
+  if k.form == "struct" && rest.ends_with("}}") {
+    read_parts(l, k, rest[1..size(rest) - 1]);
+  } else if k.form == "enumvalue" && rest.contains("]{{") && rest.ends_with("}}") {
+    read_parts(l, k, rest[(rest.find("]{{") ?? 0) + 2..size(rest) - 1]);
+  } else if k.form == "enum" && rest.ends_with("}}") {
+    // (Which of them are types is known once every line is read.)
+    k.variants = split_top(rest[1..size(rest) - 1]);
+  } else if ["byte", "short", "int4", "shortraw", "int4raw"].contains(k.form) {
+    start = (between(rest, "start=", ",") ?? "") as integer?;
+    if start == null {
+      fail(l, k, "malformed narrow integer");
+      return;
+    }
+    k.start = start!;
+    k.nullable = rest.ends_with("null=true)");
+  } else if k.form == "childrec" && rest.ends_with(">") {
+    k.elem = type_of(l, k, rest[1..size(rest) - 1]);
+  } else if ["vector", "array", "sorted", "ordered", "hash", "index", "spatial", "trie"].contains(k.form) && rest.starts_with("<") {
+    close = closing(rest[1..size(rest)]);
+    if close < 0 {
+      fail(l, k, "unbalanced `<`");
+      return;
+    }
+    inner = rest[1..close + 1];
+    args = rest[close + 2..size(rest)];
+    k.placement = between("{args})", ",placement=", ")") ?? "";
+    k.placement = k.placement[0..k.placement.find(",") ?? size(k.placement)];
+    if k.form == "trie" {
+      bracket = inner.rfind("[") ?? 0;
+      k.elem = type_of(l, k, inner[0..bracket]);
+      read_keys(l, k, inner[bracket..size(inner)]);
+    } else {
+      k.elem = type_of(l, k, inner);
+      if k.form != "vector" && k.form != "array" {
+        read_keys(l, k, between(args, "keys=", ",elem_size=") ?? "");
+      }
+    }
+  } else {
+    fail(l, k, "unknown parts `{s}`");
+  }
+}
+
+// A variant's type: one that says which (`Item=src1::Item`), else the variant of its own name, and that
+// only when every variant of the enum has one.  An enum of values has none.
+fn read_variants(l: Layout, k: Kind) {
+  types: vector<integer> = [];
+  names: vector<text> = [];
+  all = true;
+  for v in k.variants {
+    eq = v.find("=") ?? -1;
+    tn = if eq < 0 { v } else { v[eq + 1..size(v)] };
+    names += [if eq < 0 { v } else { v[0..eq] }];
+    t = named(l, tn);
+    fits = t >= 0 && (l.kinds[t]!.line.contains("\tenumvalue[{v#index + 1}]") || (l.kinds[t]!.form == "struct" && len(l.kinds[t]!.parts) > 0 && l.kinds[t]!.parts[0]!.name == "enum"));
+    if !fits { all = false; }
+    types += [if fits { t } else { -1 }];
+  }
+  k.variants = names;
+  k.variant_types = if all { types } else { [for _ in names { -1 }] };
+}
+
+fn read_fact(l: Layout, line: text) {
+  tab = line.find("\t") ?? size(line);
+  what = line[0..tab];
+  fact = line[tab + 1..size(line)] ?? "";
+  if fact == "linked" {
+    return;
+  }
+  dot = what.rfind(".") ?? -1;
+  at = if dot < 0 { -1 } else { named(l, what[0..dot]) };
+  if at < 0 {
+    l.problem = "no field `{what}`";
+    return;
+  }
+  // (A type that is pointed at and not held has a name alone.)
+  target = -1;
+  if fact.starts_with("target=") {
+    tn = fact[7..size(fact)];
+    if named(l, tn) < 0 { l.kinds += [a_kind(tn, "")]; }
+    target = named(l, tn);
+  }
+  for p in l.kinds[at]!.parts {
+    if p.name == what[dot + 1..size(what)] {
+      put_fact(l.kinds[at]!.parts[p#index]!, fact, target);
+      return;
+    }
+  }
+  l.problem = "no field `{what}`";
+}
+
+fn put_fact(p: Part, fact: text, target: integer) {
+  if target >= 0 {
+    p.target = target;
+  } else if fact.starts_with("group=") {
+    p.group = [for g in fact[6..size(fact)].split(',') { g as integer ?? -1 }];
+  } else {
+    p.nullable = p.nullable || fact == "nullable";
+  }
+}
+
+pub fn read(dump: text, facts: text) -> Layout {
+  l = Layout { kinds: [], problem: "" };
+  if !dump.starts_with("@endian\tlittle\n") {
+    l.problem = if dump == "" { "the dump is empty" } else { "the dump was written on another host" };
+    return l;
+  }
+  rows = [for r in dump.split('\n') if r != "" && !r.starts_with("@endian\t") { r }];
+  forms: vector<text> = [];
+  for r in rows {
+    cols = r.split('\t');
+    if len(cols) != 3 || !cols[1]!.starts_with("size=") {
+      l.problem = "not a layout line: `{r}`";
+      return l;
+    }
+    if named(l, cols[0]!) >= 0 {
+      l.problem = "the type `{cols[0]!}` is described twice";
+      return l;
+    }
+    l.kinds += [a_kind(cols[0]!, r)];
+    forms += [cols[2]!];
+  }
+  for f in forms { read_form(l, l.kinds[f#index]!, f); }
+  for f in forms { if f.starts_with("enum{{") { read_variants(l, l.kinds[f#index]!); } }
+  for line in facts.split('\n') {
+    if line != "" && l.problem == "" { read_fact(l, line); }
+  }
+  l
+}

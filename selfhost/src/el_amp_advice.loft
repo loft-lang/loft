@@ -710,6 +710,12 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
         tok = param_toks[pn#index]!;
       }
     }
-    el::diag_error(e, tok, "Parameter '{a.name}' has & but is never modified; remove the &");
+    // A `&` tuple parameter that is only read is a warning, any other an error.
+    linked = el_types::base(el_types::peel_link(a.typedef[0] ?? ir::TyVoid));
+    if linked is TyTuple || match linked { TyReference { n: ln } => starts_with(el::def(e, ln).name, "__tuple<"), _ => false } {
+      el::diag_warn(e, "needless-reference-parameter", tok, "Parameter '{a.name}' does not need to be a reference");
+    } else {
+      el::diag_error(e, tok, "Parameter '{a.name}' has & but is never modified; remove the &");
+    }
   }
 }

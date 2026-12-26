@@ -1,0 +1,429 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the C signature a `#c` binding declares, `#c "PQstatus" "int(void*)"`, and the one place it
+// is understood: the front end checks the declaration by it, the C writer and the interpreter lay out
+// the call by it.  Nothing at run time can tell a wrong signature from a right one — the call answers
+// a plausible number — so what passes `check` passes everything.
+
+use crt;
+use ir;
+use binds;
+
+// The most C arguments a binding takes (`c-binding-not-interpretable`).
+pub MAX_ARITY = 32;
+
+// What a C type's width depends on: the machine the program is for.
+pub struct Target {
+  // Bits of a C `long`: 64, and 32 on Windows and in WebAssembly.
+  pub long_bits: integer,
+  // Whether a plain `char` has a sign: not on ARM.
+  pub char_signed: boolean,
+  // Bits of `loft_int` and `loft_float`: 32 under `--width 32`.
+  pub loft_bits: integer,
+}
+
+// The machine this runs on, as its own C compiler has it.
+pub fn host() -> Target {
+  Target { long_bits: crt::c_long_bits(), char_signed: crt::c_char_signed(), loft_bits: 64 }
+}
+
+// A C type: `kind` is "void", "int", "ptr" or "float".  A pointer's element is `ebytes` wide, 0 for a
+// pointee of no C scalar (a `void*`).
+pub struct CType {
+  pub kind: text,
+  pub bits: integer,
+  pub signed: boolean,
+  pub konst: boolean,
+  pub pointee: text,
+  pub ebytes: integer,
+  pub efloat: boolean,
+}
+
+fn scalar(kind: text, bits: integer, signed: boolean) -> CType {
+  CType { kind: kind, bits: bits, signed: signed, konst: false, pointee: "", ebytes: 0, efloat: false }
+}
+
+pub fn spelling(self: const CType) -> text {
+  if self.kind == "void" {
+    "void"
+  } else if self.kind == "ptr" {
+    "{if self.konst { "const " } else { "" }}{self.pointee} *"
+  } else if self.kind == "float" {
+    "{self.bits}-bit float"
+  } else {
+    "{if self.signed { "signed" } else { "unsigned" }} {self.bits}-bit integer"
+  }
+}
+
+// `s` with one space between its words.
+fn words(s: text) -> text {
+  [for w in s.split(' ') if w.trim() != "" { w.trim() }].join(" ")
+}
+
+fn parse_type(src: text, on: const Target, why: &text) -> CType? {
+  s = src.trim();
+  if s.ends_with("*") {
+    base = s[..s.size() - 1].trim();
+    konst = base.starts_with("const ");
+    pointee = if konst { base["const ".size()..].trim() } else { base };
+    if pointee == "" {
+      why = "a pointer needs a pointee type, e.g. `void*` or `const char*`";
+      return null;
+    }
+    p = scalar("ptr", 64, false);
+    p.konst = konst;
+    p.pointee = pointee;
+    none = "";
+    e = parse_type(pointee, on, none);
+    if e != null && (e.kind == "int" || e.kind == "float") {
+      p.ebytes = e.bits / 8;
+      p.efloat = e.kind == "float";
+    }
+    return p;
+  }
+  n = words(s);
+  if n == "void" {
+    scalar("void", 0, false)
+  } else if n == "char" {
+    scalar("int", 8, on.char_signed)
+  } else if ["signed char", "int8_t"].contains(n) {
+    scalar("int", 8, true)
+  } else if ["unsigned char", "uint8_t", "_Bool", "bool"].contains(n) {
+    scalar("int", 8, false)
+  } else if ["short", "short int", "signed short", "int16_t"].contains(n) {
+    scalar("int", 16, true)
+  } else if ["unsigned short", "unsigned short int", "uint16_t"].contains(n) {
+    scalar("int", 16, false)
+  } else if ["int", "signed", "signed int", "int32_t"].contains(n) {
+    scalar("int", 32, true)
+  } else if ["unsigned", "unsigned int", "uint32_t"].contains(n) {
+    scalar("int", 32, false)
+  } else if ["long", "long int", "signed long"].contains(n) {
+    scalar("int", on.long_bits, true)
+  } else if ["unsigned long", "unsigned long int"].contains(n) {
+    scalar("int", on.long_bits, false)
+  } else if ["long long", "long long int", "signed long long", "ssize_t", "intptr_t", "ptrdiff_t", "int64_t"].contains(n) {
+    scalar("int", 64, true)
+  } else if ["unsigned long long", "unsigned long long int", "size_t", "uintptr_t", "uint64_t"].contains(n) {
+    scalar("int", 64, false)
+  } else if n == "loft_int" || n == "loft_uint" {
+    scalar("int", on.loft_bits, n == "loft_int")
+  } else if n == "float" || n == "double" {
+    scalar("float", if n == "float" { 32 } else { 64 }, false)
+  } else if n == "loft_float" {
+    scalar("float", on.loft_bits, false)
+  } else {
+    why = "`{n}` is not a C type this binding understands. Allowed: the C integer types (char, short, int, long, long long, size_t, the int*_t / uint*_t family), any pointer (`void*`, `const char*`), `void`, and `float`/`double` — which then need a shim. A struct passed by value, or a type from a header, has to go through an ANSI-C shim that presents it as one of these";
+    null
+  }
+}
+
+// A signature taken apart: the return and the parameters, each as written and as a type.
+pub struct Signature {
+  pub symbol: text,
+  pub ret: CType,
+  pub ret_text: text,
+  pub params: vector<CType>,
+  pub texts: vector<text>,
+}
+
+// `return(params)`; null with the reason in `why`.
+pub fn parse(symbol: text, written: text, on: const Target, why: &text) -> Signature? {
+  t = written.trim();
+  open = t.find("(") ?? -1;
+  if open < 0 {
+    why = "`{t}` is not a C signature — expected `<return>(<params>)`, e.g. `int(void*)`";
+    return null;
+  }
+  if !t.ends_with(")") {
+    why = "`{t}` is missing its closing `)` — expected `<return>(<params>)`, e.g. `int(void*)`";
+    return null;
+  }
+  reason = "";
+  ret_text = t[..open].trim();
+  ret = parse_type(ret_text, on, reason);
+  if ret == null {
+    why = "in the return type of `{t}`: {reason}";
+    return null;
+  }
+  inner = t[open + 1..t.size() - 1].trim();
+  params: vector<CType> = [];
+  texts: vector<text> = [];
+  if inner != "" && inner != "void" {
+    for piece in inner.split(',') {
+      p = piece.trim();
+      if p == "..." {
+        why = "a variadic C function cannot be bound directly — the call site must set the ABI's vector-register count, which a fixed caller does not. Wrap it in an ANSI-C shim with a fixed parameter list and bind that";
+        return null;
+      }
+      c = parse_type(p, on, reason);
+      if c == null {
+        why = "in parameter `{p}` of `{t}`: {reason}";
+        return null;
+      }
+      if c.kind == "void" {
+        why = "`void` is not a parameter type in `{t}` — write `()` for no parameters";
+        return null;
+      }
+      params += [c];
+      texts += [p];
+    }
+  }
+  Signature { symbol: symbol, ret: ret, ret_text: ret_text, params: params, texts: texts }
+}
+
+// How a loft type crosses into C: "scalar", "text", "vector" (its element in `ebytes` / `efloat`,
+// `ebytes` 0 for a record), "real" (a float of a `#c_twin`, which only a compiled program calls) or
+// "refused", for the reason in `why`.
+pub struct Shape {
+  pub kind: text,
+  pub ebytes: integer,
+  pub efloat: boolean,
+  pub why: text,
+}
+
+fn shape(kind: text, why: text) -> Shape {
+  Shape { kind: kind, ebytes: 0, efloat: false, why: why }
+}
+
+fn elements(ebytes: integer, efloat: boolean) -> Shape {
+  Shape { kind: "vector", ebytes: ebytes, efloat: efloat, why: "" }
+}
+
+// The bytes a vector element of `spec` is stored in (`element_storage_size`, nullable).
+fn stored_width(spec: ir::IntegerSpec) -> integer {
+  if spec.forced_size > 0 {
+    return spec.forced_size;
+  }
+  codes = spec.max - spec.min + 2;
+  if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 }
+}
+
+pub fn shape_of(t: ir::TypeT, twin: boolean) -> Shape {
+  match t {
+    TyOptional { inner } => {
+      if twin && (inner is TyInteger || inner is TyFloat || inner is TySingle) {
+        return shape_of(inner, true);
+      }
+      shape("refused", "a nullable value cannot cross into C — C has no null model, so the sentinel would arrive as an ordinary number or a fault. Discharge it first (`?? 0`, `x?`, or a `match`) and declare the parameter non-null")
+    },
+    TyInteger { spec: _ } => shape("scalar", ""),
+    TyBoolean => shape("scalar", ""),
+    TyCharacter => shape("scalar", ""),
+    TyEnum { n: _, is_ref: _, dep: _ } => shape("scalar", ""),
+    TyText { dep: _ } => shape("text", ""),
+    TyVector { inner, dep: _ } => match inner {
+      TyInteger { spec } => {
+        bytes = stored_width(spec);
+        if bytes >= 4 || spec.min == 0 {
+          elements(bytes, false)
+        } else {
+          shape("refused", "a `vector<i8>` or `vector<i16>` cannot cross — loft stores narrow SIGNED elements as `val - min`, so a loft `0` is the byte `128`, and C would read every value shifted. Use `vector<i32>` or `vector<integer>`, `vector<u8>` / `vector<u16>` if the values are unsigned, or declare the C parameter `void*` if you really mean raw bytes")
+        }
+      },
+      TyBoolean => elements(1, false),
+      TyCharacter => elements(4, false),
+      TyFloat => elements(8, true),
+      TySingle => elements(4, true),
+      TyReference { n: _, dep: _ } => elements(0, false),
+      TyText { dep: _ } => shape("refused", "a `vector<text>` cannot cross — its elements are loft's own heap handles, not `char *` pointers, so C dereferences a store offset as an address (measured: SIGSEGV). Pass one `text` at a time, or have C read the bytes through a `void*`"),
+      TyOptional { inner: _ } => shape("refused", "a vector of nullable elements cannot cross — loft's null is an ordinary number over there, so C reads a sentinel as data. Declare the element non-null"),
+      _ => shape("refused", "this vector's elements have no C representation. A vector crosses as a pointer into loft's own element bytes, so each element must be one C value: an integer (`integer`, `i32`, `u32`, `u16`, `u8`), `boolean`, `character`, `float` or `single` — or a record of such fields, against `void*`"),
+    },
+    TyFloat => real(twin),
+    TySingle => real(twin),
+    TyReference { n: _, dep: _ } => shape("refused", "a reference to a loft record cannot cross — records live in a store that may move them. Pass the fields it needs as scalars, or have C own the object and pass its handle as an `integer`"),
+    _ => shape("refused", "this type has no C representation. Only integers, boolean, character, text, vectors and C-owned handles (as `integer`) cross a `#c` boundary"),
+  }
+}
+
+fn real(twin: boolean) -> Shape {
+  if twin {
+    shape("real", "")
+  } else {
+    shape("refused", "a float cannot cross directly — it travels in an SSE register the caller does not touch. Pass it by POINTER through an ANSI-C shim: a 1-element `vector<float>` crosses as `(const double*, int64_t)`, and C's writes through a `double*` are visible to loft")
+  }
+}
+
+// The ways a loft parameter of shape `s` can take C parameters from `c` on: "s" (a scalar), "t" (a
+// text's pointer), "vc" (a vector's pointer and count), "v" (its pointer alone).  A vector is taken
+// only at a pointer to its own element layout, or an opaque one (@C108).
+pub fn options(s: const Shape, sig: const Signature, c: integer) -> vector<text> {
+  kind = if c < len(sig.params) { sig.params[c]!.kind } else { "" };
+  if s.kind == "real" {
+    return if kind == "float" { ["s"] } else { [] };
+  }
+  if s.kind == "scalar" {
+    return if kind == "int" || kind == "ptr" { ["s"] } else { [] };
+  }
+  if kind != "ptr" {
+    return [];
+  }
+  if s.kind == "text" {
+    return ["t"];
+  }
+  p = sig.params[c]!;
+  if s.kind != "vector" || (p.ebytes != 0 && (p.ebytes != s.ebytes || p.efloat != s.efloat)) {
+    return [];
+  }
+  if c + 1 < len(sig.params) && sig.params[c + 1]!.kind == "int" { ["vc", "v"] } else { ["v"] }
+}
+
+pub fn slots(o: text) -> integer {
+  if o == "vc" { 2 } else { 1 }
+}
+
+// One option per loft parameter that takes the C parameters exactly; null where no reading does.
+pub fn plan(shapes: const vector<Shape>, sig: const Signature) -> vector<text>? {
+  p = len(shapes);
+  a = len(sig.params);
+  // `ways[i * (a + 1) + c]`: the readings of loft parameters `i..` against the C ones from `c`,
+  // counted to 2.
+  ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
+  ways[p * (a + 1) + a] = 1;
+  for ir in 0..p {
+    i = p - 1 - ir;
+    for c in 0..a + 1 {
+      w = 0;
+      for o in options(shapes[i]!, sig, c) {
+        nc = c + slots(o);
+        if nc <= a {
+          w += ways[(i + 1) * (a + 1) + nc]!;
+        }
+      }
+      ways[i * (a + 1) + c] = if w > 2 { 2 } else { w };
+    }
+  }
+  if ways[0]! == 0 {
+    return null;
+  }
+  out: vector<text> = [];
+  c = 0;
+  for s in shapes {
+    k = s#index;
+    pick = "";
+    for o in options(s, sig, c) {
+      nc = c + slots(o);
+      if pick == "" && nc <= a && ways[(k + 1) * (a + 1) + nc]! > 0 {
+        pick = o;
+      }
+    }
+    c += slots(pick);
+    out += [pick];
+  }
+  out
+}
+
+// What is wrong at each position of a declaration no reading fits: `params` the loft types as their
+// reader writes them.
+fn mismatches(sig: const Signature, shapes: const vector<Shape>, params: const vector<text>) -> vector<text> {
+  errs: vector<text> = [];
+  c = 0;
+  for s in shapes {
+    nr = s#index + 1;
+    name = params[s#index] ?? "";
+    here = if c < len(sig.params) { sig.params[c]!.spelling() } else { "nothing — the signature ends here" };
+    kind = if c < len(sig.params) { sig.params[c]!.kind } else { "" };
+    if s.kind == "real" && kind != "float" {
+      errs += ["loft parameter {nr} is a float, but C position {c + 1} is {here}"];
+    } else if s.kind == "scalar" && kind != "int" && kind != "ptr" {
+      errs += ["parameter {nr} is `{name}` in loft but `{here}` in C — a scalar needs a C integer type, or a pointer if it is a handle"];
+    } else if s.kind == "text" && kind != "ptr" {
+      errs += ["parameter {nr} is `{name}` in loft but `{here}` in C — a text crosses as a NUL-terminated `const char*`"];
+    } else if s.kind == "vector" {
+      if kind != "ptr" {
+        errs += ["parameter {nr} is `{name}` in loft, so C parameter {c + 1} must be the element pointer, not `{here}`"];
+      } else {
+        want = sig.params[c]!;
+        if want.ebytes != 0 && (want.ebytes != s.ebytes || want.efloat != s.efloat) {
+          so = if want.ebytes == s.ebytes {
+            "the same width read as {if want.efloat { "floats" } else { "integers" }}, so every element arrives as a different number — eight integer bytes read as a `double` are a denormal, not the integer"
+          } else {
+            "striding {want.ebytes} bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector"
+          };
+          errs += ["parameter {nr} is `{name}` — {s.ebytes}-byte {if s.efloat { "float" } else { "integer" }} elements — but C parameter {c + 1} is `{here}`, {so}. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque"];
+        }
+      }
+      if c + 1 < len(sig.params) && sig.params[c + 1]!.kind == "int" {
+        c += 1;
+      }
+    }
+    c += 1;
+  }
+  errs
+}
+
+// Everything wrong with a binding: `params` and `ret` its loft types, `names` and `ret_name` those as
+// their reader writes them; `twin` for a `#c_twin`.
+pub fn check(sig: const Signature, params: const vector<ir::TypeT>, names: const vector<text>, ret: ir::TypeT, ret_name: text, twin: boolean) -> vector<text> {
+  errs: vector<text> = [];
+  if !twin {
+    for p in sig.params {
+      if p.kind == "float" {
+        errs += ["parameter {p#index + 1} is a {p.bits}-bit float, which travels in an SSE register the caller does not write. Wrap `{sig.symbol}` in an ANSI-C shim that takes it by POINTER instead, and bind that — a loft `vector<float>` crosses as a pointer plus a count, so a 1-element vector carries a scalar"];
+      }
+    }
+  }
+  shapes = [for t in params { shape_of(t, twin) }];
+  for s in shapes {
+    if s.kind == "refused" {
+      errs += ["parameter {s#index + 1} cannot be bound: {s.why}"];
+    }
+  }
+  if len(errs) == 0 {
+    least = len(shapes);
+    most = least + len([for s in shapes if s.kind == "vector" { 1 }]);
+    n = len(sig.params);
+    if n < least || n > most {
+      errs += [if least == most {
+        "the C signature takes {n} parameter(s), the loft declaration needs {least} (a `text` is one `const char*`)"
+      } else {
+        "the C signature takes {n} parameter(s), the loft declaration needs between {least} and {most} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it"
+      }];
+    } else if plan(shapes, sig) == null {
+      errs += mismatches(sig, shapes, names);
+    }
+  }
+  wrong = result(sig, ret, ret_name);
+  if wrong != "" {
+    errs += [wrong];
+  }
+  errs
+}
+
+fn is_string(c: const CType) -> boolean {
+  c.kind == "ptr" && c.pointee.ends_with("char")
+}
+
+// What is wrong with the answer, "" for nothing.  A float comes back where one cannot be passed, and a
+// null `char*` is an honest `text?`.
+fn result(sig: const Signature, ret: ir::TypeT, ret_name: text) -> text {
+  c = sig.ret;
+  if ret is TyVoid {
+    return if c.kind == "void" { "" } else { "the loft declaration returns nothing but the C signature returns `{c.spelling()}`" };
+  }
+  if c.kind == "void" {
+    return "the loft declaration returns `{ret_name}` but the C signature returns `void`";
+  }
+  bare = binds::base(ret);
+  if c.kind == "float" {
+    fits = if c.bits == 32 { bare is TySingle } else { bare is TyFloat };
+    return if fits { "" } else { "the C signature returns a {c.bits}-bit float, so the loft declaration must return `{if c.bits == 32 { "single" } else { "float" }}`, not `{ret_name}`" };
+  }
+  if bare is TyFloat || bare is TySingle {
+    return "the loft declaration returns `{ret_name}` but the C signature returns `{c.spelling()}` — a float comes back only from a C `float` or `double`";
+  }
+  s = if bare is TyText && is_string(c) { shape("text", "") } else { shape_of(ret, false) };
+  if s.kind == "refused" {
+    return "the return type cannot be bound: {s.why}";
+  }
+  if s.kind == "scalar" || (s.kind == "text" && is_string(c)) {
+    return "";
+  }
+  if s.kind == "text" && c.kind == "ptr" {
+    return "`{sig.symbol}` returns `{c.pointee}*`, which cannot come back as a loft `text` — spell the return `char*` if it really is a C string, or bind it as an `integer` if it is an opaque handle";
+  }
+  "the loft declaration returns `{ret_name}` but the C signature returns `{c.spelling()}`"
+}

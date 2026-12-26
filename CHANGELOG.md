@@ -666,6 +666,14 @@ where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
 now refused there, as before a call's answer.
 
+**A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
+`if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every
+pass, so a long-running program grew.  Compiled programs were right.
+
+**`const P = S { … };` works in a program without `main`.**  A file of definitions alone that spelled
+such a constant with the word `const` was refused with "Expect token ;"; without the word it was
+accepted.
+
 **A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
 boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
 and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm
@@ -683,6 +691,14 @@ moves or is written, as `v[0]!.inner` always was.
 **A nullable value built up in a loop and returned no longer stops the program.**
 `g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
 it is given, stopped with *a store was freed twice* on both backends.
+
+**A `match` can be handed straight to a call.**  In `f(match g(x) { A { v } => v, _ => d })` the
+value `g` answered was released before `f` read `v`, so `f` worked on freed memory and could answer a
+wrong number.  The same goes for a `match` written into a literal or in front of `.method()`.
+
+**A `return` in a loop releases the text a later line read.**  In a loop that starts with
+`if r == "end" { return n; }`, a text read further down through `v[0]!`, `f(r) ?? continue` or a
+block `{ … }` was left in memory by the interpreter, one per call.
 
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk

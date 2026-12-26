@@ -13,6 +13,7 @@ use ir;
 use per_file;
 use lil_test_run;
 use lil_c_driver;
+use lil_shim;
 
 const ESP_PARTITIONS = "# Name,   Type, SubType, Offset,   Size,   Flags\nnvs,      data, nvs,     0x19000,  16K,\nphy_init, data, phy,     0x1F000,  4K,\napp,      app,  factory, 0x20000,  8128K,\n";
 
@@ -93,7 +94,9 @@ pub fn build_native_wasm(
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  shims = lil_c_driver::find_package_c_shims(file_name, lib_dirs);
+  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(tmp_c).content() ?? ""));
+  inc = "{tmp_c}.inc";
+  staged = len(shims) > 0 && lil_shim::stage(inc, shims, shims, rt_dir);
   sysroot = env_variable("WASI_SYSROOT") ?? (if exists("/usr/share/wasi-sysroot") { "/usr/share/wasi-sysroot" } else { "" });
   opt = if ship { "-O3" } else { "-O2" };
 
@@ -115,6 +118,9 @@ pub fn build_native_wasm(
   if !ship {
     cargs += ["-DLOFT_CALL_CHAIN"];
   }
+  if staged {
+    cargs += ["-I{inc}"];
+  }
   if keep_names {
     cargs += ["-g", "-fno-inline"];
   }
@@ -122,6 +128,7 @@ pub fn build_native_wasm(
 
   cmd = lil_c_driver::make_cmd(clang_bin, cargs);
   r = cmd.run(timeout: 180000);
+  lil_shim::clear(inc);
   _ = delete(tmp_c);
   if !r.ok {
     eprintln("loft: --native-wasm: `{clang_bin}` failed for target `{tgt}`:\n{r.stderr}");
@@ -240,7 +247,7 @@ pub fn build_native_esp(
   if rc_em != 0 {
     return rc_em;
   }
-  shims = lil_c_driver::find_package_c_shims(file_name, lib_dirs);
+  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(app_c).content() ?? ""));
   srcs: vector<text> = ["\"loft_app.c\""];
   for sh in shims {
     bn = lil_test_run::base_name(sh);

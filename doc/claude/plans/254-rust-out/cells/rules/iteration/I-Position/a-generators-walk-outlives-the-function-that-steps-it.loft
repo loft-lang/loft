@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-I-Position`: a walk inside a generator belongs to the generator.  A function that steps it
+// from inside a walk of its own and returns ends its own walk only: the generator goes on from
+// where it stood, whoever steps it next.
+//
+// CHANNEL: the assertions and the leak gate.
+fn each(v: vector<integer>) -> iterator<integer> {
+  for x in v { yield x; }
+}
+
+fn step_inside_a_walk(g: iterator<integer>) -> integer {
+  for _ in [1, 2, 3] {
+    return g#next ?? -1;
+  }
+  -2
+}
+
+#test
+fn test_stepped_by_two_functions_in_turn() {
+  g = each([10, 20, 30, 40]);
+  a = step_inside_a_walk(g);
+  b = g#next ?? -1;
+  c = step_inside_a_walk(g);
+  d = g#next ?? -1;
+  e = step_inside_a_walk(g);
+  assert("{a} {b} {c} {d} {e}" == "10 20 30 40 -1", "{a} {b} {c} {d} {e}");
+}

@@ -1,0 +1,722 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft compat` (COMPATIBILITY.md): does this package keep what it promises?  It names the
+// oldest release it is a drop-in for (`api_compatible_with`) and the oldest whose stored data it reads
+// (`data_compatible_with`); each published release is compared with the package as it stands.
+//
+// How a release's source becomes what a user sees of it is the caller's (`Reader`), so that nothing
+// here needs a compiler.
+use lil_api_diff;
+use lil_advisory;
+use lil_install;
+use lil_manifest;
+use lil_registry_cache;
+use lil_release;
+use process;
+
+pub struct Side {
+  // Why the source could not be read.
+  pub problem: text,
+  pub members: vector<lil_api_diff::Member>,
+  // The bytes of its records, a line a type, and which of their fields may be absent.
+  pub dump: text,
+  pub schema: text,
+  // Both as the layout file of a baseline.
+  pub sidecar: text,
+}
+
+pub struct Tools {
+  // The surface of the package whose entry file this is.
+  pub read: fn(text) -> Side,
+  // Do the tests of the package in this directory pass?
+  pub passes: fn(text) -> boolean,
+}
+
+pub struct Compared {
+  pub breaks: vector<text>,
+  pub reshaped: vector<text>,
+}
+
+const LAYOUT = "\n--layout--\n";
+const FACTS = "--facts--\n";
+const SUBS = ["api", "test", "check", "levels", "floor", "width32"];
+const BUDGET = 600;
+
+// ---- Two surfaces ----------------------------------------------------------------------------
+
+fn row_of(rows: const vector<text>, name: text) -> text {
+  for r in rows {
+    if r.starts_with("{name}\t") {
+      return r;
+    }
+  }
+  ""
+}
+
+// A hash written under an older placement that this loft reads as it is, as its own.
+fn as_own(row: text) -> text {
+  if !row.contains("\thash<") {
+    return row;
+  }
+  for old in ["2", "3", "4"] {
+    if row.ends_with(",placement={old})") {
+      return "{row[0..size(row) - 2]}5)";
+    }
+  }
+  row
+}
+
+// The types whose stored form differs.  One the other side does not have is the surface's business.
+fn reshaped(old: const Side, new: const Side) -> vector<text> {
+  if old.dump == new.dump {
+    return if old.schema != "" && new.schema != "" && old.schema != new.schema { ["@schema"] } else { [] };
+  }
+  before = [for r in old.dump.split('\n') { as_own(r) }];
+  out: vector<text> = [];
+  for r in new.dump.split('\n') {
+    name = r[0..r.find("\t") ?? continue];
+    was = row_of(before, name);
+    if was != "" && was != r {
+      out += [name];
+    }
+  }
+  out
+}
+
+pub fn compared(old: const Side, new: const Side) -> Compared {
+  Compared { breaks: lil_api_diff::breaks(old.members, new.members), reshaped: reshaped(old, new) }
+}
+
+fn json_list(all: const vector<text>) -> text { "[{[for a in all { json_string(a).to_json() }].join(",")}]" }
+
+pub fn verdict(c: const Compared, as_json: boolean) -> text {
+  if as_json {
+    api = if len(c.breaks) == 0 { "superset" } else { "break" };
+    layout = if len(c.reshaped) == 0 { "stable" } else { "changed" };
+    return "{{\"api\":{{\"verdict\":\"{api}\",\"broken\":{json_list(c.breaks)}}},\"layout\":{{\"verdict\":\"{layout}\",\"types\":{json_list(c.reshaped)}}}}}";
+  }
+  out = if len(c.breaks) == 0 { "API: drop-in — the new surface is a superset (additions only)." } else { "API: BREAK — {len(c.breaks)} symbol(s):" };
+  for b in c.breaks {
+    out += "\n  - {b}";
+  }
+  out + if len(c.reshaped) == 0 { "\nLayout: stable." } else { "\nLayout: CHANGED — {len(c.reshaped)} type(s) reshaped: {c.reshaped.join(", ")}" }
+}
+
+// ---- A baseline kept beside the source ----------------------------------------------------------
+
+pub fn baseline(s: const Side) -> text {
+  "# loft api-surface baseline v1 — regenerate on release: `loft api-surface <file> --emit-baseline`\n{[for m in s.members { "{lil_api_diff::line(m)}\n" }].join("")}{LAYOUT[1..size(LAYOUT)]}{s.sidecar}"
+}
+
+pub fn read_baseline(t: text) -> Side? {
+  at = t.find(LAYOUT) ?? return null;
+  sidecar = t[at + size(LAYOUT)..size(t)];
+  from = sidecar.find("\n--\n") ?? return null;
+  if !sidecar.starts_with("LOFT-DSCHEMA v") {
+    return null;
+  }
+  out = Side { problem: "", members: [], dump: "", schema: "", sidecar: sidecar };
+  for l in t[0..at].split('\n') {
+    m = lil_api_diff::from_line(l);
+    if m != null {
+      out.members += [m!];
+    }
+  }
+  for l in sidecar[0..from].split('\n') {
+    if l.starts_with("schema=") {
+      out.schema = l[7..size(l)];
+    }
+  }
+  rest = sidecar[from + 4..size(sidecar)];
+  out.dump = rest[0..rest.find(FACTS) ?? size(rest)];
+  out
+}
+
+// ---- What a package declares -------------------------------------------------------------------
+
+fn one_version(v: text) -> boolean {
+  parts = v[0..v.find("-") ?? size(v)].split('.');
+  len(parts) == 3 && lil_release::is_exact(v)
+}
+
+fn floor_problem(field: text, value: text, version: text, means: text) -> text {
+  if value == "" {
+    return "`{field}` is not declared.  It is {means}.\n    For a first release the value is this release itself:\n      {field} = \"{version}\"\n    Otherwise name the oldest own release the claim still holds for.";
+  }
+  if !one_version(value) {
+    return "`{field} = \"{value}\"` is not a bare version.  A floor names ONE release (`\"0.3.0\"`), never a range — the claim is verified by fetching that release and running its own tests, and a range names nothing to fetch.";
+  }
+  if lil_release::compare(value, version) > 0 { "`{field} = \"{value}\"` is newer than this release ({version}), so it claims compatibility with a version that does not exist yet." } else { "" }
+}
+
+// What keeps the package out of the registry: it must say what it promises on all three sides.
+pub fn level_problems(m: const lil_manifest::Manifest, running: text) -> vector<text> {
+  all = [
+    floor_problem("api_compatible_with", m.api_floor, m.version, "the oldest release of this package whose public API this one is still a drop-in for"),
+    floor_problem("data_compatible_with", m.data_floor, m.version, "the oldest release of this package whose stored or wire data this one still reads"),
+    if m.loft == "" { "`loft` is not declared.  It is which loft this package needs, and unlike the other two it is a RANGE — the loft you build and test it with:\n      loft = \">={running}\"" } else { "" }
+  ];
+  [for p in all if p != "" { p }]
+}
+
+fn run_levels(m: const lil_manifest::Manifest, running: text) -> integer {
+  if m.version == "" {
+    eprintln("loft compat levels: `loft.toml` has no [package] version");
+    return 2;
+  }
+  wrong = level_problems(m, running);
+  if len(wrong) == 0 {
+    println("compat levels `{m.name}` {m.version}: loft = {m.loft}, api_compatible_with = {m.api_floor}, data_compatible_with = {m.data_floor}");
+    return 0;
+  }
+  eprintln("loft compat levels: `{m.name}` {m.version} cannot be registered: a package must declare all three compatibility levels first.\n\n{[for p in wrong { "  • {p}\n\n" }].join("")}  These are the three axes an upgrade can hurt a consumer on — the platform, its\n  call sites, its stored data — and a consumer cannot ask your package a question.\n  Declaring a floor is what enters the contract; raising one later is how you\n  declare a break, and it should read like the promise withdrawal it is.\n  See doc/claude/COMPATIBILITY.md.");
+  1
+}
+
+// The floor a break is held against: a changed surface the API's; a reshaped record either of the two —
+// the data's behind an unchanged surface, and the API's where its new field is itself that break.
+pub struct Floors {
+  pub api: text,
+  pub data: text,
+}
+
+pub fn floors_of(m: const lil_manifest::Manifest) -> Floors {
+  Floors { api: m.api_floor, data: if m.data_floor == "" { m.api_floor } else { m.data_floor } }
+}
+
+fn under(floor: text, v: text) -> boolean { floor != "" && lil_release::compare(v, floor) < 0 }
+
+// Does the package still promise anything about release `v`?
+fn promised(f: const Floors, v: text) -> boolean { !(under(f.api, v) && under(f.data, v)) }
+
+pub fn violates(f: const Floors, v: text, api_broke: boolean, layout_broke: boolean) -> boolean {
+  (api_broke && !under(f.api, v)) || (layout_broke && !under(f.data, v) && !under(f.api, v))
+}
+
+struct Raise {
+  api: boolean,
+  data: boolean,
+}
+
+fn to_raise(r: const Raise) -> text {
+  if r.api && r.data { "`api_compatible_with` and `data_compatible_with`" } else if r.data { "`data_compatible_with`" } else { "`api_compatible_with`" }
+}
+
+// ---- The releases ------------------------------------------------------------------------------
+
+struct Work {
+  name: text,
+  own: text,
+  root: text,
+  o: lil_install::Options,
+  source: lil_install::Source,
+}
+
+fn dir_of(w: const Work, v: text) -> text { "{lil_registry_cache::cache_in(w.o.home)}/{w.name}-{v}" }
+
+fn cached(w: const Work, v: text) -> boolean { exists("{dir_of(w, v)}/loft.toml") }
+
+pub fn entry_of(root: text) -> text {
+  m = lil_manifest::read(file("{root}/loft.toml").content() ?? "");
+  "{root}/{if m.entry == "" { "src/{m.name}.loft" } else { m.entry }}"
+}
+
+fn by_version(all: &vector<text>, v: text) {
+  at = len(all);
+  for a in all {
+    c = lil_release::compare(v, a);
+    if a == v {
+      return;
+    }
+    if c < 0 {
+      at = a#index;
+      break;
+    }
+  }
+  all.insert(at, v);
+}
+
+// The other releases unpacked here, oldest first.
+fn here(w: const Work) -> vector<text> {
+  out: vector<text> = [];
+  for p in lil_registry_cache::installed_in(lil_registry_cache::cache_in(w.o.home)) {
+    if p.name == w.name && p.version != w.own && exists("{p.path}/loft.toml") {
+      by_version(out, p.version);
+    }
+  }
+  out
+}
+
+// "" when release `v` is unpacked here or now is.  It is fetched under the rules of an install, and
+// writes no lock: the package is not a user of its own older releases.
+fn fetched(w: const Work, v: text) -> text {
+  if cached(w, v) {
+    return "";
+  }
+  aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{now()}-{ticks()}";
+  if !mkdir_all(aside) {
+    return "cannot make {aside}";
+  }
+  o = lil_install::Options { home: w.o.home, url: w.o.url, project: aside, allow_unsigned: w.o.allow_unsigned, refresh: w.o.refresh, offline: w.o.offline, prereleases: true, allow_stale: w.o.allow_stale, lock_path: "{aside}/loft.lock", running: w.o.running, keys: w.o.keys };
+  r = lil_install::install_one(w.source, w.name, v, o);
+  _ = delete("{aside}/loft.lock");
+  _ = rmdir(aside);
+  if r.problem != "" { r.problem } else if cached(w, v) { "" } else { "it was not unpacked" }
+}
+
+struct Withdrawn {
+  version: text,
+  why: text,
+}
+
+// The releases an advisory forbids: none can be fetched, and no user can still rely on one.
+fn withdrawn(w: const Work, all: const vector<text>) -> vector<Withdrawn> {
+  if !w.source.feed.there {
+    return [];
+  }
+  out: vector<Withdrawn> = [];
+  strict = (env_variable("LOFT_STRICT_SECURITY") ?? "-") != "-";
+  waived = [for x in (env_variable("LOFT_SECURITY_OVERRIDE") ?? "").split(',') { x.trim() }];
+  for v in all {
+    a = lil_advisory::assess(w.source.feed.feed, w.name, v, strict, waived);
+    if a.refusal != "" {
+      out += [Withdrawn { version: v, why: a.refusal }];
+    }
+  }
+  out
+}
+
+fn why_withdrawn(all: const vector<Withdrawn>, v: text) -> text {
+  for w in all {
+    if w.version == v {
+      return w.why;
+    }
+  }
+  ""
+}
+
+// The nearest newer release that can be compared and is not yet, else the nearest older.
+fn in_place_of(v: text, all: const vector<text>, taken: const vector<text>, gone: const vector<Withdrawn>) -> text {
+  older = "";
+  past = false;
+  for a in all {
+    if a == v {
+      past = true;
+    } else if !taken.contains(a) && why_withdrawn(gone, a) == "" {
+      if past {
+        return a;
+      }
+      older = a;
+    }
+  }
+  older
+}
+
+// ---- `compat check` ------------------------------------------------------------------------------
+
+// Every release, for the gate a release goes through: what cannot be shown in time, or cannot be
+// fetched, is not verified, and that is a failure.
+fn check_whole(w: const Work, all: const vector<text>, f: const Floors, t: const Tools) -> integer {
+  budget = (env_variable("LOFT_COMPAT_BUDGET") ?? "") as integer ?? BUDGET;
+  began = now();
+  println("compat check `{w.name}` --full: verifying all {len(all)} release(s), budget {budget}s");
+  entry = entry_of(w.root);
+  new = t.read(entry);
+  if new.problem != "" {
+    eprintln("compat check `{w.name}` --full: cannot read this package's own surface ({entry}: {new.problem}) — nothing was verified");
+    return 2;
+  }
+  violated: vector<text> = [];
+  declared: vector<text> = [];
+  unreadable: vector<text> = [];
+  unfetched: vector<text> = [];
+  below = 0;
+  checked = 0;
+  raise = Raise { api: false, data: false };
+  gone = withdrawn(w, all);
+  // Oldest first: that is the end a floor is a claim about, and nobody else looks at it.
+  for v in all {
+    why_gone = why_withdrawn(gone, v);
+    if why_gone != "" {
+      println("  {v}: withdrawn, not compared ({why_gone})");
+      continue;
+    }
+    if (now() - began) / 1000 >= budget {
+      eprintln("\ncompat check `{w.name}` --full: BUDGET EXCEEDED after {checked} of {len(all)} release(s) — {len(all) - checked} never checked.\n  This release claims more than it proved, so the claim is NOT verified and this is a failure rather than a partial pass.\n  Narrow the claim (raise `api_compatible_with`, which shrinks the window) or split the suite. Raise the ceiling with LOFT_COMPAT_BUDGET=<seconds> only when the window is genuinely that large.");
+      return 1;
+    }
+    if !promised(f, v) && !cached(w, v) {
+      below += 1;
+      continue;
+    }
+    why = fetched(w, v);
+    if why != "" {
+      println("  {v}: NOT FETCHED ({why})");
+      unfetched += [v];
+      continue;
+    }
+    old = t.read(entry_of(dir_of(w, v)));
+    if old.problem != "" {
+      unreadable += [v];
+      continue;
+    }
+    checked += 1;
+    c = compared(old, new);
+    api = len(c.breaks) > 0;
+    layout = len(c.reshaped) > 0;
+    said = if !api && !layout {
+      "drop-in"
+    } else if violates(f, v, api, layout) {
+      violated += [v];
+      if api && !under(f.api, v) { raise.api = true; }
+      if layout && !under(f.data, v) { raise.data = true; }
+      if api && layout { "BREAK (API and layout)" } else if layout { "BREAK (layout)" } else { "BREAK (API)" }
+    } else {
+      declared += [v];
+      "DECLARED BREAK (below the floor)"
+    };
+    println("  {v}: {said}");
+  }
+  if len(unreadable) > 0 {
+    println("  note: {len(unreadable)} release(s) could not be read and were NOT verified: {unreadable.join(", ")}");
+  }
+  if below > 0 {
+    println("  {below} release(s) below the declared floors are not cached and were not compared");
+  }
+  if len(declared) > 0 {
+    println("  {len(declared)} release(s) below the declared floor differ, as declared: {declared.join(", ")}");
+  }
+  if len(unfetched) > 0 {
+    eprintln("\ncompat check `{w.name}` --full: {len(unfetched)} published release(s) at or above the declared floor could not be fetched, so the claim is NOT verified: {unfetched.join(", ")}\n  Fetch them (`loft install {w.name}@<version>`) and run this again.");
+    return 1;
+  }
+  if len(violated) > 0 {
+    eprintln("\ncompat check `{w.name}` --full: {len(violated)} release(s) at or above the declared floor are NOT drop-in: {violated.join(", ")}\n  Either restore compatibility, or raise {to_raise(raise)} past them to declare the break.");
+    return 1;
+  }
+  println("compat check `{w.name}` --full: whole claim verified in {(now() - began) / 1000}s ({checked} release(s))");
+  0
+}
+
+// The releases one run looks at: the newest, the declared floor, and one between them that differs
+// from run to run and is named (`LOFT_COMPAT_SAMPLE` asks for that one again).
+pub fn sample_of(all: const vector<text>, floor: text, pinned: text, draw: integer) -> vector<text> {
+  out = [all[len(all) - 1]!];
+  if all.contains(floor) && !out.contains(floor) {
+    out += [floor];
+  }
+  between = [for v in all if !out.contains(v) { v }];
+  if len(between) > 0 {
+    out += [if between.contains(pinned) { pinned } else { between[draw % len(between)]! }];
+  }
+  out
+}
+
+fn run_check(w: Work, m: const lil_manifest::Manifest, full: boolean, t: const Tools) -> integer {
+  f = floors_of(m);
+  all = here(w);
+  unpacked = len(all);
+  if w.source.problem == "" {
+    pkg = lil_release::package_of(w.source.index, w.name);
+    if pkg != null {
+      for r in pkg!.releases {
+        if r.version != w.own && !r.yanked && r.deprecated == "" {
+          by_version(all, r.version);
+        }
+      }
+    }
+  } else {
+    // Which releases there are is not known, so what is compared is not the claim.
+    if full || unpacked == 0 {
+      eprintln("compat check `{w.name}`: the registry could not be read ({w.source.problem}), so the releases this package promises to stay compatible with are not known — nothing was verified ({unpacked} cached).");
+      return 1;
+    }
+    println("compat check `{w.name}`: the registry could not be read ({w.source.problem}); comparing against the {unpacked} cached release(s) only");
+  }
+  if len(all) == 0 {
+    println("compat check `{w.name}`: the registry lists no other release and none is cached — nothing to compare against");
+    return 0;
+  }
+  if full {
+    return check_whole(w, all, f, t);
+  }
+  picked = sample_of(all, f.api, env_variable("LOFT_COMPAT_SAMPLE") ?? "", now() + ticks());
+  drawn = picked[len(picked) - 1]!;
+  if drawn != all[len(all) - 1]! && drawn != f.api {
+    println("compat check `{w.name}`: sampled interior release {drawn} (pin with LOFT_COMPAT_SAMPLE={drawn})");
+  }
+  gone = withdrawn(w, all);
+  looked: vector<text> = [];
+  for v in picked {
+    why = why_withdrawn(gone, v);
+    if why == "" {
+      looked += [v];
+      continue;
+    }
+    other = in_place_of(v, all, looked + picked, gone);
+    if other == "" {
+      println("compat check `{w.name}`: {v} is withdrawn ({why}); no release takes its place");
+    } else {
+      println("compat check `{w.name}`: {v} is withdrawn ({why}); comparing {other} in its place");
+      looked += [other];
+    }
+  }
+  rest = len(all) - len(looked);
+  println("compat check `{w.name}`: {len(looked)} of {len(all)} release(s) sampled{if rest > 0 { " — {rest} not looked at this run" } else { "" }}");
+  violated: vector<text> = [];
+  declared: vector<text> = [];
+  unfetched: vector<text> = [];
+  raise = Raise { api: false, data: false };
+  new = t.read(entry_of(w.root));
+  for v in looked {
+    why = fetched(w, v);
+    if why != "" {
+      println("  {v}: NOT FETCHED ({why})");
+      if promised(f, v) {
+        unfetched += [v];
+      }
+      continue;
+    }
+    old = t.read(entry_of(dir_of(w, v)));
+    unread = if old.problem != "" { old.problem } else { new.problem };
+    if unread != "" {
+      println("  {v}: could not read ({unread})");
+      continue;
+    }
+    c = compared(old, new);
+    api = len(c.breaks) > 0;
+    layout = len(c.reshaped) > 0;
+    println("  {v}: {if api { "API BREAK" } else { "api ok" }}, {if layout { "DATA BREAK" } else { "data ok" }}");
+    if violates(f, v, api, layout) {
+      violated += [v];
+      if api && !under(f.api, v) { raise.api = true; }
+      if layout && !under(f.data, v) { raise.data = true; }
+    } else if api || layout {
+      declared += [v];
+    }
+  }
+  if f.api == "" {
+    println(if len(violated) + len(declared) == 0 { "  `{w.name}` declares no `api_compatible_with`. Nothing is enforced: add one naming the oldest release this is still a drop-in for, and this becomes a promise consumers can rely on." } else { "  advisory only: `{w.name}` declares no `api_compatible_with`, so no promise was made to break. Declare one to have this enforced." });
+    return 0;
+  }
+  // (Raising a floor turns a failure into an announcement, never into silence.)
+  if len(declared) > 0 {
+    println("  DECLARED BREAK — `{w.name}` no longer works with {declared.join(", ")} (floors: API {f.api}, data {f.data}). Consumers on those releases keep resolving to the last version that suits them; this is the supported move, but it is a promise withdrawn, not a free one.");
+  }
+  if len(unfetched) > 0 {
+    println("  FAIL — {len(unfetched)} published release(s) `{w.name}` still promises to work with could not be fetched, so nothing was compared against them: {unfetched.join(", ")}");
+    return 1;
+  }
+  if len(violated) > 0 {
+    println("  FAIL — `{w.name}` claims to be a drop-in for >= {f.api}, but breaks against {violated.join(", ")}. Either restore compatibility, or raise {to_raise(raise)} past the release you broke — declaring the break is the supported move, hiding it is not.");
+    return 1;
+  }
+  0
+}
+
+// ---- `compat test` and `compat floor` --------------------------------------------------------------
+
+pub enum Tested {
+  DropIn,
+  Broke,
+  // Its own tests fail on its own source: they say nothing of this package.
+  Unverifiable,
+  CouldNotRun,
+}
+
+fn copy_all(from: text, to: text) -> boolean {
+  if !is_dir(from) {
+    return write_bytes(to, read_bytes(from) ?? return false);
+  }
+  if !mkdir_all(to) {
+    return false;
+  }
+  for n in list_dir(from) ?? [] {
+    // (What a build left there would be tested in place of the source beside it.)
+    if ![".", "..", ".loft", "native-auto", "target"].contains(n) && !copy_all("{from}/{n}", "{to}/{n}") {
+      return false;
+    }
+  }
+  true
+}
+
+// The source of one package with the tests of another.  The directory has the package's name, by which
+// a test finds it.
+fn staged(source: text, tests: text, to: text) -> boolean {
+  if !mkdir_all(to) {
+    return false;
+  }
+  for item in ["loft.toml", "src", "native", "c"] {
+    if exists("{source}/{item}") && !copy_all("{source}/{item}", "{to}/{item}") {
+      return false;
+    }
+  }
+  copy_all("{tests}/tests", "{to}/tests")
+}
+
+// The tests a release was published with, first on its own source — it may no longer pass on this loft —
+// and then on this package.
+fn tested(w: const Work, v: text, t: const Tools) -> Tested {
+  published = dir_of(w, v);
+  if !is_dir("{published}/tests") {
+    eprintln("loft compat: `{w.name}` {v} ships no tests/ — nothing to check against");
+    return CouldNotRun;
+  }
+  base = "{temp_dir() ?? "."}/loft-compat-{w.name}-{now()}-{ticks()}";
+  passes = t.passes;
+  made = staged(published, published, "{base}/control/{w.name}") && staged(w.root, published, "{base}/subject/{w.name}");
+  own = made && passes("{base}/control/{w.name}");
+  ours = own && passes("{base}/subject/{w.name}");
+  c: process::Command = "rm -rf {process::path(base)}";
+  _ = c.run();
+  if !made {
+    eprintln("loft compat: cannot copy the packages to {base}");
+    return CouldNotRun;
+  }
+  println("compat: `{w.name}` — {v} tests against the working tree");
+  if !own {
+    println("  UNVERIFIABLE — the {v} tests do not pass against {v} own source on this loft, so they cannot judge anything. The corpus is stale (a language change since it was written), not the working tree broken.");
+    return Unverifiable;
+  }
+  if !ours {
+    println("  BREAK — the {v} tests pass against {v} but FAIL against the working tree. Behaviour a released version promised has changed. Either fix it, or raise `api_compatible_with` past {v} to declare the break.");
+    return Broke;
+  }
+  println("  drop-in — the {v} tests still pass against the working tree.");
+  DropIn
+}
+
+// How far back this package reaches, from the newest release here until the first that differs: a floor
+// is a claim about every release from it on.
+fn run_floor(w: const Work, with_tests: boolean, t: const Tools) -> integer {
+  all = here(w);
+  if len(all) == 0 {
+    println("compat floor `{w.name}`: no earlier release installed, so this release is the only thing it can claim to be a drop-in for.\n\n  api_compatible_with  = \"{w.own}\"\n  data_compatible_with = \"{w.own}\"\n\n  That is the correct FIRST declaration, not a placeholder: it is true, and it becomes meaningful the moment a later release keeps it.");
+    return 0;
+  }
+  entry = entry_of(w.root);
+  new = t.read(entry);
+  if new.problem != "" {
+    eprintln("loft compat floor: cannot read THIS package's own surface ({entry}): {new.problem}\n  Nothing was measured — fix the working tree first.  No floor is being claimed, and none should be until this parses.");
+    return 2;
+  }
+  println("compat floor `{w.name}` {w.own}: walking {len(all)} installed release(s), newest first");
+  floor = "";
+  unjudged: vector<text> = [];
+  for k in 0..len(all) {
+    v = all[len(all) - 1 - k]!;
+    old = t.read(entry_of(dir_of(w, v)));
+    c = if old.problem == "" { compared(old, new) } else { Compared { breaks: [], reshaped: [] } };
+    stop = if old.problem != "" {
+      "its published source no longer parses — cannot be verified"
+    } else if len(c.breaks) > 0 {
+      "API break — {c.breaks.join("; ")}"
+    } else if len(c.reshaped) > 0 {
+      "DATA break — stored layout reshaped"
+    } else if with_tests && is_dir("{dir_of(w, v)}/tests") {
+      // (Tests that cannot judge lower no floor: they say something of the loft of their day.)
+      match tested(w, v, t) {
+        Broke => "its published tests FAIL against this tree — released behaviour changed",
+        DropIn => "",
+        _ => {
+          unjudged += [v];
+          ""
+        }
+      }
+    } else {
+      ""
+    };
+    if stop != "" {
+      println("  {v}: STOP — {stop}");
+      break;
+    }
+    println("  {v}: drop-in");
+    floor = v;
+  }
+  if len(unjudged) > 0 {
+    println("  note: the behaviour axis could not judge {unjudged.join(", ")} — their suites no longer pass against their OWN source on this loft, which is a fact about the corpus, not about compatibility. The API and layout axes still verified them.");
+  }
+  if floor == "" {
+    println("\ncompat floor `{w.name}`: reaches back to nothing — the newest earlier release already differs, so this release can only claim itself.\n\n  api_compatible_with  = \"{w.own}\"\n  data_compatible_with = \"{w.own}\"\n\n  That is a DECLARED break, which is allowed: the registry keeps the older releases installable, so a consumer that cannot follow stays where it is.");
+    return 0;
+  }
+  axes = if with_tests { "API surface, stored layout, and each release's own tests" } else { "API surface and stored layout (pass --with-tests to add the behaviour axis)" };
+  println("\ncompat floor `{w.name}`: reaches back to {floor}, verified on {axes}.\n\n  api_compatible_with  = \"{floor}\"\n  data_compatible_with = \"{floor}\"\n\n  Check `data_compatible_with` by hand before pasting: it is about STORED data, and a release can keep every signature while changing what it computes over a file somebody already has.");
+  0
+}
+
+// ---- The command ---------------------------------------------------------------------------------
+
+fn run_against(w: const Work, m: const lil_manifest::Manifest, sub: text, asked: text, as_json: boolean, t: const Tools) -> integer {
+  // (No other release is taken when none is named: a verdict would be about a promise nobody made.)
+  v = if asked == "" { m.api_floor } else { asked };
+  if v == "" {
+    eprintln("loft compat: `{m.name}` declares no `api_compatible_with`, so there is no claim to check. Add one naming the oldest release this is still a drop-in for, or pass a version explicitly.");
+    return 2;
+  }
+  if !cached(w, v) {
+    eprintln("loft compat: `{m.name}` {v} is not available locally — install it first (`loft install {m.name}@{v}`).\nIf it cannot be installed at all, the claim naming it is unverifiable, which is itself the finding: a floor must name a release that still exists.");
+    return 2;
+  }
+  if sub == "test" {
+    return match tested(w, v, t) { CouldNotRun => 2, _ => 0 };
+  }
+  old = t.read(entry_of(dir_of(w, v)));
+  new = t.read(entry_of(w.root));
+  unread = if old.problem != "" { old.problem } else { new.problem };
+  if unread != "" {
+    eprintln("loft compat: {unread}");
+    return 2;
+  }
+  c = compared(old, new);
+  if as_json {
+    println(verdict(c, true));
+    return 0;
+  }
+  println("compat: `{m.name}` working tree vs published {v}\n{verdict(c, false)}");
+  f = floors_of(m);
+  for axis in [["api_compatible_with ", f.api, if len(c.breaks) > 0 { "broke" } else { "" }], ["data_compatible_with", f.data, if len(c.reshaped) > 0 { "broke" } else { "" }]] {
+    own = if axis[2]! != "" && axis[1]! == v { ", and broken above: name {if m.version == "" { "this release" } else { m.version }} (`loft compat check` fails until it does)" } else { "" };
+    println("  {axis[0]!} = {if axis[1]! == "" { "<unset>" } else { axis[1]! }}   — declared{own}");
+  }
+  0
+}
+
+// `loft compat <api|test|check|levels|floor|width32> [<version>] [--json] [--with-tests] [--full]
+// [--allow-unsigned]`, for the package in `o.project`.
+pub fn run(args: const vector<text>, o: lil_install::Options, t: const Tools) -> integer {
+  words = [for a in args if !a.starts_with("--") { a }];
+  sub = words[0] ?? "";
+  if !SUBS.contains(sub) {
+    eprintln("loft compat: usage: loft compat <{SUBS.join("|")}> [<version>] [--json] [--with-tests] [--full] [--allow-unsigned]");
+    return 2;
+  }
+  said = file("{o.project}/loft.toml").content();
+  if said == null {
+    eprintln("loft compat: no `loft.toml` here — run this from a package root, since the comparison is against a published release of THIS package");
+    return 2;
+  }
+  m = lil_manifest::read(said!);
+  if m.name == "" {
+    eprintln("loft compat: `loft.toml` has no [package] name");
+    return 2;
+  }
+  if sub == "width32" {
+    println(if m.width32 { "{m.name}: declares width32 — its tests run under --width 32" } else { "{m.name}: does not declare width32" });
+    return if m.width32 { 0 } else { 1 };
+  }
+  if sub == "levels" {
+    return run_levels(m, o.running);
+  }
+  if args.contains("--allow-unsigned") {
+    o.allow_unsigned = true;
+  }
+  nothing = lil_install::only_index(lil_install::Index { index: json_null(), problem: "not asked", fell_back: false, too_old: "", warning: "" });
+  w = Work { name: m.name, own: m.version, root: o.project, o: o, source: if sub == "check" { lil_install::source(o) } else { nothing } };
+  if sub == "check" {
+    return run_check(w, m, args.contains("--full"), t);
+  }
+  if sub == "floor" { run_floor(w, args.contains("--with-tests"), t) } else { run_against(w, m, sub, words[1] ?? "", args.contains("--json"), t) }
+}

@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft search`: what a source offers is read whole (`lil_api_items`), and a package is found by
+// its name, by what it says of itself and by what its functions do, the best answer first
+// (`lil_search`).
+use lil_api_items;
+use lil_search;
+use lil_release;
+
+fn rules() -> lil_release::Rules { lil_release::Rules { running: "2026.12.0", prereleases: false } }
+
+fn release(version: text, api: text, more: text) -> text {
+  "\"{version}\": {{\"url\": \"u\", \"sha256\": \"s\", \"size\": 1, \"loft\": \"\", \"published\": \"p\"{more}, \"api\": [{api}]}}"
+}
+
+fn offer(sig: text, doc: text) -> text { "{{\"sig\": \"{sig}\", \"doc\": \"{doc}\"}}" }
+
+fn package(name: text, says: text, releases: text) -> text {
+  "\"{name}\": {{\"description\": \"{says}\", \"versions\": {{{releases}}}}}"
+}
+
+fn listed(packages: text) -> JsonValue { json_parse("{{\"schema_version\": 1, \"packages\": {{{packages}}}}}") }
+
+fn found(i: const JsonValue, std: const vector<lil_search::Offer>, query: text) -> text {
+  f = lil_search::search(i, std, query, rules());
+  "{if f.closest { "closest " } else { "" }}{[for h in f.hits { "{h.name}:{h.tier}:{len(h.offers)}" }].join(" ")}"
+}
+
+fn sigs(src: text) -> text { [for i in lil_api_items::callable(src) { i.sig }].join("|") }
+
+#test
+fn test_a_declaration_is_read_whole() {
+  assert(sigs("pub fn a(x: integer,\n         y: text)\n    -> text {{\n  \"{{\"\n}}\npub fn b();\n") == "pub fn a(x: integer, y: text) -> text|pub fn b()", sigs("pub fn a(x: integer,\n         y: text)\n    -> text {{\n  \"{{\"\n}}\npub fn b();\n"));
+  s = sigs("pub struct Rect {{\n  pub x: float, // the left\n  y: vector<text>,\n  w: fn(a: integer, b: integer) -> text\n}}\npub enum E {{ A, B {{ c: integer, d: text }} }}\n");
+  assert(s == "pub struct Rect {{ x: float, y: vector<text>, w: fn(a: integer, b: integer) -> text }}|pub enum E {{ A, B {{ c: integer, d: text }} }}", s);
+  s = sigs("pub interface Shape\n{{\n  fn area(self: Self) -> float\n  fn name(self: Self) -> text;\n}}\npub value struct D {{ t: integer }}\npub type N = integer;\n");
+  assert(s == "pub interface Shape {{ fn area(self: Self) -> float, fn name(self: Self) -> text }}|pub value struct D {{ t: integer }}|pub type N = integer", s);
+}
+
+#test
+fn test_a_brace_in_a_literal_is_no_structure() {
+  s = sigs("pub fn a(x: text = \"){{\", y: character = '{{') -> text;\n  // pub fn no();\nfn hidden() {{}}\npub N = 3; // a count\n");
+  assert(s == "pub fn a(x: text = \"){{\", y: character = '{{') -> text", s);
+}
+
+#test
+fn test_a_comment_goes_with_what_it_is_above() {
+  src = "// Not this.\n\n// --- Sums ---\n// Adds.\n// Twice.\n#pure\npub fn a();\npub fn b(); // Behind.\n// Lost.\nfn c() {{}}\npub fn d();\npub struct S {{\n  // the first\n  x: integer, // and its own\n  y: integer, // the second\n}}\n";
+  parts = lil_api_items::sections(src);
+  assert(len(parts) == 1 && parts[0]!.name == "Sums", "{parts:j}");
+  items = parts[0]!.items;
+  docs = [for i in items { i.doc.join("/") }].join("|");
+  assert(docs == "Adds./Twice.|Behind.||", docs);
+  told = [for m in items[3]!.members { "{m.text}={m.said}" }].join("|");
+  assert(told == "x: integer=the first|y: integer=the second", told);
+  assert(items[3]!.head == "pub struct S", items[3]!.head);
+}
+
+#test
+fn test_a_word_is_found_where_one_begins() {
+  for p in [["rects_overlap", "overlap"], ["WsMessage", "message"], ["sha256", "256"], ["PNG load/save", "load"], ["één dag", "dag"]] {
+    assert(lil_search::starts_a_word(p[0]!, p[1]!), "{p:j}");
+  }
+  for p in [["updates", "date"], ["candidate", "date"], ["a", ""], ["da", "date"]] {
+    assert(!lil_search::starts_a_word(p[0]!, p[1]!), "{p:j}");
+  }
+  assert([for t in ["arguments", "class", "gls"] { lil_search::stem(t) }].join(" ") == "argument class gls", "the plural");
+}
+
+#test
+fn test_functions_the_standard_library_and_what_a_package_says() {
+  i = listed(package("crypto", "hashing", release("0.1.0", offer("pub fn sha256(d: vector<u8>) -> text", "SHA-256 digest"), "")));
+  std = [lil_search::Offer { sig: "pub fn starts_with(self: text, p: text) -> boolean", doc: "prefix test" }];
+  assert(found(i, std, "sha256") == "crypto:2:1", found(i, std, "sha256"));
+  assert(found(i, std, "starts_with") == "stdlib:2:1", found(i, std, "starts_with"));
+  assert(found(i, std, "Crypto") == "crypto:0:0", found(i, std, "Crypto"));
+  assert(found(i, std, "cry") == "crypto:1:0", found(i, std, "cry"));
+  assert(found(i, std, "hashing") == "crypto:2:0", found(i, std, "hashing"));
+  assert(found(i, std, "") == "crypto:2:0", found(i, std, ""));
+  assert(found(i, std, "nonexistent_xyz") == "", found(i, std, "nonexistent_xyz"));
+  // Every word counts, wherever in the offer it stands.
+  assert(found(i, std, "digest vector") == "crypto:2:1" && found(i, std, "sha256 xml") == "closest crypto:2:1", found(i, std, "sha256 xml"));
+}
+
+#test
+fn test_the_best_answer_comes_first_not_the_first_name() {
+  i = listed([
+    package("assets", "content packs", release("0.1.0", offer("pub fn refresh(p: text)", "Formats the pack; updates it."), "")),
+    package("time", "Date/time arithmetic", release("0.1.0", [offer("pub fn day(t: integer) -> integer", "The day of the month."), offer("pub fn format_date(t: integer) -> text", "The date as YYYY-MM-DD.")].join(", "), "")),
+    package("arguments", "CLI argument parsing", release("0.1.0", offer("pub fn flag(a: Args, name: text)", "A boolean flag."), "")),
+  ].join(", "));
+  assert(found(i, [], "date") == "time:2:1", found(i, [], "date"));
+  assert(found(i, [], "format date") == "time:2:1", found(i, [], "format date"));
+  f = lil_search::search(i, [], "day format", rules());
+  assert(f.closest && f.hits[0]!.offers[0]!.sig == "pub fn day(t: integer) -> integer", "{f:j}");
+  assert(found(i, [], "arguments parsing") == "arguments:2:0", found(i, [], "arguments parsing"));
+  assert(found(i, [], "command line arguments").starts_with("closest arguments:"), found(i, [], "command line arguments"));
+}
+
+#test
+fn test_what_is_printed_is_of_the_newest_release_and_five_at_most() {
+  six = [for k in 1..7 { offer("pub fn draw{k}(p: Pen)", "Draws.\\nSlowly.") }].join(", ");
+  i = listed(package("pen", "a pen", [release("0.1.0", offer("pub fn draw_old()", ""), ""), release("0.2.0", six, ", \"triggers\": [{{\"name\": \"ink\"}}]"), release("0.3.0-rc", offer("pub fn draw_next()", ""), ", \"prerelease\": true")].join(", ")));
+  f = lil_search::search(i, [], "draw", rules());
+  out = lil_search::lines(f, true, "draw");
+  assert(out[0] == "pen 0.2.0 ⚡auto-use — a pen" && out[1] == "    pub fn draw1(p: Pen)" && out[2] == "        Draws.", out.join("\n"));
+  assert(len(out) == 13 && out[11] == "    … 1 more — `loft api pen` lists them all" && out[12] == "    → loft install pen", out.join("\n"));
+  j = lil_search::as_json(f.hits);
+  assert(j.len() == 6 && j.item(5).field("signature").as_text() == "pub fn draw6(p: Pen)" && j.item(5).field("get").as_text() == "loft install pen", j.to_json());
+  j = lil_search::as_json(lil_search::search(i, [], "", rules()).hits);
+  assert(j.len() == 1 && j.item(0).field("signature").kind() == "JNull" && j.item(0).field("doc").as_text() == "a pen", j.to_json());
+}

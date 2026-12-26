@@ -452,6 +452,20 @@ pub fn wrapper_def_of(e: el::El, t: ir::TypeT, nm: text) -> integer {
   if nm == "" { -1 } else { el::def_nr(e, wrapper_name(e, t, nm)) }
 }
 
+// The row an element of type `t` is stored by, `nm` its name: a record's or an enum's own — two
+// libraries may each declare one of the same name — and any other's by the name; -1 for none.
+pub fn elem_row(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  own_def = match el_types::base(t) {
+    TyReference { n } => if el_types::type_var(e, el_types::base(t)) < 0 { n } else { -1 },
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if own_def >= 0 && el::def(e, own_def).known_type != NO_TYPE {
+    return el::def(e, own_def).known_type;
+  }
+  if nm == "" { -1 } else { schema_type(e, nm) }
+}
+
 pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   match t {
     TyReference { n } => if n >= 0 && el_types::type_var(e, t) < 0 && el::def(e, n).known_type != NO_TYPE {

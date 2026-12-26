@@ -19,7 +19,7 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
 ## The elaborator and the port
 
 1. **Other hidden variables** (`__disp`): `2929-a-closure-a-branch-may-share-is-borrowed-by-the-records-that-stay`,
-   where Rust makes one `__disp` more (`scope_capture_builds.loft`, waiting on `loft#3021`);
+   where Rust makes one `__disp` more (`scope_capture_builds.loft`);
    and `cgen`'s `-> const &T?` positional reader twins (`#2714`) on
    `tests/scripts/a-decoded-value-is-read-at-its-position.loft`.
 

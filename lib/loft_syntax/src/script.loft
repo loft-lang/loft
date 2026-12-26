@@ -388,6 +388,26 @@ fn is_top_level_const(core: text) -> boolean {
   i < n && (core.byte_at(i) == 61 || core.byte_at(i) == 58)
 }
 
+// Does the item at `core` end at its `;`, past any `}` of its value?  A constant does: `LIMITS = L {
+// … };`, and the same behind `const` or `pub const`.
+fn ends_at_semicolon(core: text) -> boolean {
+  rest = after_word(core, "pub");
+  valued = after_word(rest, "const");
+  valued != rest || is_top_level_const(rest)
+}
+
+// `core` past the word `word` and the blanks after it, or as it is where it starts otherwise.
+fn after_word(core: text, word: text) -> text {
+  i = word.size();
+  if !core.starts_with(word) || i >= core.size() || !is_ascii_ws(core.byte_at(i)) {
+    return core;
+  }
+  while i < core.size() && is_ascii_ws(core.byte_at(i)) {
+    i += 1;
+  }
+  core[i..]
+}
+
 // `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#endless`) is a
 // loose statement: the marker speaks for the loop below it, which runs in the script's `main`.
 fn starts_loop_mark(item: text) -> boolean {
@@ -552,7 +572,7 @@ pub fn split_top_level(src: text) -> vector<TopItem> {
     // A loop marker and the loop below it are ONE item: the statement scan starts at the
     // loop, or the newline after the marker would end the item there.
     from = loop_mark_end(src, start);
-    i = scan_item_end(src, if from < 0 { start } else { from }, !is_def_item(rest), is_top_level_const(strip_leading_annotations(rest)));
+    i = scan_item_end(src, if from < 0 { start } else { from }, !is_def_item(rest), ends_at_semicolon(strip_leading_annotations(rest)));
     if i <= start {
       break;
     }

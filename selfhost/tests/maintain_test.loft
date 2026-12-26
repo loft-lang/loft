@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft maintain-registry` (`lil_maintain`, @I77): on the machine that holds the key it signs without
+// asking, and on any other it changes nothing.
+//
+// CHANNEL: what the script it runs is given, and the exit code.
+use crt;
+use lil_maintain;
+
+fn told(home: text, args: vector<text>, log: text) -> text {
+  crt::unset_env("LOFT_REGISTRY_SIGNER");
+  assert(lil_maintain::run(args, home) == 5, "the script's exit code");
+  (file(log).content() ?? "").trim()
+}
+
+fn test_who_holds_the_key_signs_and_nobody_else() {
+  d = "{temp_dir() ?? "."}/loft-maintain-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/trust-root");
+  script = "{d}/script.sh";
+  log = "{d}/log";
+  _ = file(script).write("echo \"$LOFT_REGISTRY_SIGNER|$*\" > '{log}'\nexit 5\n");
+  crt::set_env("LOFT_MAINTAIN_REGISTRY_SCRIPT", script);
+  assert(told(d, ["one"], log) == "|--dry-run one", file(log).content() ?? "");
+  assert(told(d, ["--yes"], log) == "|--yes", "as it was asked");
+  _ = file("{d}/trust-root/registry-signing-key.bin").write("k");
+  assert(told(d, ["one"], log) == "file|--yes one", file(log).content() ?? "");
+  assert(told(d, ["--dry-run"], log) == "file|--dry-run", "only looking");
+  crt::set_env("LOFT_REGISTRY_SIGNER", "ssh");
+  _ = lil_maintain::run([], d);
+  assert((file(log).content() ?? "").trim() == "ssh|--yes", "a signer that was named");
+  crt::unset_env("LOFT_REGISTRY_SIGNER");
+  crt::unset_env("LOFT_MAINTAIN_REGISTRY_SCRIPT");
+}

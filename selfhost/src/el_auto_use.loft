@@ -1,0 +1,214 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — `@FR-Disp-Trigger` applied: a file with no `use` loads the library that provides a method
+// it calls, a type it names or a builder it calls bare (`el_triggers`).  The copy read for its
+// names is the copy a `use` would load, so the program's own package answers first, then each
+// dependency it declares, then the library directories, and last the registry's catalogue.
+use el;
+use el_def_package;
+use el_triggers;
+
+// The names of the file being read that no definition in reach answers.  Asked once: on a later
+// pass the builder's own library has defined it.
+fn file_wants(e: el::El) -> el_triggers::Wanted {
+  for f in e.auto_use.files {
+    if f.path == e.file {
+      return f.wants;
+    }
+  }
+  w = el_triggers::wanted(e.p.src);
+  w.builders = [for b in w.builders if el::def_nr(e, "n_{b}") < 0 { b }];
+  e.auto_use.files += [el_triggers::FileWants { path: e.file, wants: w }];
+  w
+}
+
+fn package_name(dir: text) -> text {
+  el_def_package::toml_unquote(el_def_package::toml_raw("{dir}/loft.toml", "[package]", 0, "name"))
+}
+
+// What the package in `dir` answers for; nothing unless its manifest opts in.
+fn surface_of(dir: text, name: text) -> el_triggers::Surface {
+  toml = "{dir}/loft.toml";
+  if name == "" || !starts_with(el_def_package::toml_raw(toml, "[triggers]", 0, "enabled"), "true") {
+    return el_triggers::Surface {};
+  }
+  entry = el_def_package::toml_unquote(el_def_package::toml_raw(toml, "[library]", 0, "entry"));
+  f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{name}.loft" };
+  el_triggers::derive(file(f).content() ?? "", el_def_package::toml_string_list(el_def_package::toml_raw(toml, "[triggers]", 0, "builders")))
+}
+
+fn first_package(dirs: vector<text>, dep: text) -> text {
+  for l in dirs {
+    entry = el_def_package::manifest_entry_in(l, dep);
+    if entry != "" {
+      return el_def_package::package_root(entry);
+    }
+  }
+  ""
+}
+
+// The copy of `dep` that a `use` in the package at `own` loads, found by path alone: nothing is
+// loaded, queued or fetched.  "" where none is here yet.
+fn dependency_root(e: el::El, own: text, dep: text) -> text {
+  hit = first_package(e.flag_lib_dirs, dep);
+  if hit != "" {
+    return hit;
+  }
+  by_path = el_def_package::path_dep_entry(own, dep);
+  if by_path == "" {
+    v = el_def_package::locked_version("{own}/loft.lock", dep);
+    pinned = "{el_def_package::registry_dir()}/{dep}-{v}";
+    if v != "" && exists("{pinned}/loft.toml") {
+      return pinned;
+    }
+  }
+  hit = first_package([own, "{own}/lib"], dep);
+  if hit != "" {
+    return hit;
+  }
+  if by_path != "" {
+    return el_def_package::package_root(by_path);
+  }
+  hit = first_package(library_dirs(e), dep);
+  if hit != "" {
+    return hit;
+  }
+  range = el_def_package::declared_range("{own}/loft.toml", dep);
+  published = starts_with("{el::absolute(own)}/", "{el::absolute(el_def_package::registry_dir())}/");
+  v = el_def_package::newest_cached(dep, el_def_package::cached_versions(dep), if range == "" { [] } else { [range] }, if published { el_def_package::range_floor(range) } else { "" });
+  if v == "" { "" } else { "{el_def_package::registry_dir()}/{dep}-{v}" }
+}
+
+// The two lists `use` searches after the declared copies, one step.
+fn library_dirs(e: el::El) -> vector<text> {
+  e.lib_dirs + el_def_package::search_dirs("LOFT_ELAB_LIB") + el_def_package::search_dirs("LOFT_LIB")
+}
+
+// Every package the directories hold: one itself, or each of its own that has a manifest.  A
+// hidden entry is a cache or a history, never a package.
+fn packages_in(dirs: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for l in dirs {
+    found = if exists("{l}/loft.toml") { [l] } else { [for ent in file(l).files() if !starts_with(el_def_package::file_name_of(ent.path), ".") && exists("{ent.path}/loft.toml") { ent.path }] };
+    for d in found {
+      if !out.contains(d) {
+        out += [d];
+      }
+    }
+  }
+  out
+}
+
+fn read_packages(e: el::El) {
+  if e.auto_use.ready {
+    return;
+  }
+  e.auto_use.ready = true;
+  own = el_def_package::package_root(e.file);
+  if own != "" {
+    name = package_name(own);
+    el_triggers::add(e.auto_use.near, surface_of(own, name), name);
+    for dep in el_def_package::toml_keys("{own}/loft.toml", "[dependencies]") {
+      dir = dependency_root(e, own, dep);
+      if dir != "" {
+        found = package_name(dir);
+        el_triggers::add(e.auto_use.near, surface_of(dir, found), found);
+      }
+    }
+  }
+  names: vector<text> = [];
+  surfaces: vector<el_triggers::Surface> = [];
+  for dir in packages_in(library_dirs(e)) {
+    name = package_name(dir);
+    names += [name];
+    surfaces += [surface_of(dir, name)];
+  }
+  el_triggers::add_step(e.auto_use.near, names, surfaces);
+}
+
+// The catalogue's names, from the small file derived beside the registry's index; one that was
+// derived from another index says nothing (the command line derives it again).
+fn read_catalogue(e: el::El) {
+  if e.auto_use.catalogue_ready {
+    return;
+  }
+  e.auto_use.catalogue_ready = true;
+  dir = el_def_package::registry_dir();
+  index = "{dir}/index.json";
+  json = file("{dir}/triggers.json").content() ?? "";
+  if json != "" && el_triggers::is_derived_from(json, file(index).size, mtime(index)) {
+    e.auto_use.catalogue = el_triggers::from_sidecar(json);
+  }
+}
+
+// The package a name is loaded from.  A type only a declared or a directory's package answers:
+// the catalogue lists none.
+fn chosen(e: el::El, kind: text, name: text) -> text {
+  near = el_triggers::provider(e.auto_use.near, kind, name);
+  if near != "" || kind == el_triggers::TYPE_NAME {
+    return near;
+  }
+  read_catalogue(e);
+  el_triggers::provider(e.auto_use.catalogue, kind, name)
+}
+
+// Load what the file reaches for, each library once; a type or a builder is then imported by
+// name, as `use pkg::(name);` would, and nothing else of the library is.
+pub fn reach(e: el::El) {
+  w = file_wants(e);
+  if len(w.methods) == 0 && len(w.types) == 0 && len(w.builders) == 0 {
+    return;
+  }
+  read_packages(e);
+  for m in w.methods {
+    package = chosen(e, el_triggers::METHOD, m);
+    if package != "" && !el::use_exists(e, package) {
+      _ = el_def_package::reach_by_name(e, package);
+    }
+  }
+  for t in w.types {
+    import_named(e, el_triggers::TYPE_NAME, t);
+  }
+  for b in w.builders {
+    import_named(e, el_triggers::BUILDER, b);
+  }
+}
+
+fn import_named(e: el::El, kind: text, name: text) {
+  package = chosen(e, kind, name);
+  if package == "" || !el_def_package::reach_by_name(e, package) {
+    return;
+  }
+  lib = el::get_source(e, package);
+  if lib != e.source {
+    e.pending += [el::PendingImport { for_source: e.source, lib_source: lib, star: false, names: [el::ImportName { name: name, bind: name }], public: false }];
+  }
+}
+
+// Why the method `name` on a `receiver` is not there although a library provides it: two of them
+// do and nothing chooses, or one does and nothing loaded it — the file declares a method of that
+// name itself, or writes its own `use` lines.  "" when no library is the answer, or the program
+// uses it already.
+pub fn unloaded_method(e: el::El, receiver: text, name: text) -> text {
+  read_packages(e);
+  package = chosen(e, el_triggers::METHOD, name);
+  if package == "" {
+    both = el_triggers::provider(e.auto_use.near, el_triggers::CONTESTED, name);
+    if both == "" {
+      both = el_triggers::provider(e.auto_use.catalogue, el_triggers::CONTESTED, name);
+    }
+    if both == "" {
+      return "";
+    }
+    each = both.split(',');
+    if len([for p in each if el::use_exists(e, p) { p }]) > 0 {
+      return "";
+    }
+    return "`{name}` is provided by both {join([for p in each { "`{p}`" }], " and ")} — write {join([for p in each { "`use {p}::*;`" }], " or ")} to say which";
+  }
+  if el::use_exists(e, package) {
+    return "";
+  }
+  "{receiver} has no method `{name}` — the library `{package}` provides a `{name}` method: write `use {package}::*;` to use it"
+}

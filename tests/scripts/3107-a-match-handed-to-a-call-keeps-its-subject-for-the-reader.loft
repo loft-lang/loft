@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
+//
+// loft#3107.  A `match` that hands out a view of its subject, written straight into a call's
+// argument, a literal or a receiver: the subject, a copy of what `bare` answers, was released as the
+// match ended and the reader read freed memory.
+//
+// @FR-O-Borrow: the view does not outlive the subject, so the subject lives to the end of the scope
+// around the match, as it does where the match is bound to a name first.
+//
+// Axes: who reads the view (an argument, a method's receiver, a literal's element, a literal's
+// field, an append); whether the match runs at all (behind `&&`); once, in a loop, and beside a
+// `return` that leaves out of an arm.
+//
+// @falsified-at: 1cde92b4 — "USE AFTER FREE" on the interpreter, and
+//   natively 4944 for 4950 in every cell that hands the match to a call
+
+enum Node { Leaf { n: integer }, Span { inner: Node }, Set { inner: Node }, Call { f: integer, args: vector<Node> } }
+
+struct Holder { q: Node }
+
+// What stands inside the spans.
+fn bare(n: Node) -> Node {
+  at = n;
+  #ends "each round steps one span down a finite tree"
+  while at is Span {
+    match at { Span { inner } => { at = inner; }, _ => {} }
+  }
+  at
+}
+
+fn total(n: Node) -> integer {
+  match bare(n) {
+    Leaf { n } => n,
+    Call { args } => { t = 0; for a in args { t += total(a); } t },
+    _ => -1000
+  }
+}
+
+fn sum_up(self: Node) -> integer { total(self) }
+
+fn many(k: integer) -> Node {
+  args: vector<Node> = [];
+  for i in 0..100 { args += [Call { f: i, args: [Leaf { n: i + k }] }]; }
+  Span { inner: Set { inner: Call { f: 1, args: args } } }
+}
+
+fn or_leave(n: Node) -> integer {
+  total(match bare(n) { Set { inner } => inner, Leaf { n } => { return n; }, _ => n })
+}
+
+fn test_an_argument_and_a_receiver() {
+  y = many(0);
+  assert(total(match bare(y) { Set { inner } => inner, _ => y }) == 4950, "an argument");
+  assert((match bare(y) { Set { inner } => inner, _ => y }).sum_up() == 4950, "a receiver");
+  bound = match bare(y) { Set { inner } => inner, _ => y };
+  assert(total(bound) == 4950, "bound first");
+}
+
+fn test_a_literal_and_an_append() {
+  y = many(0);
+  v = [match bare(y) { Set { inner } => inner, _ => y }];
+  h = Holder { q: match bare(y) { Set { inner } => inner, _ => y } };
+  v += [match bare(y) { Set { inner } => inner, _ => y }];
+  assert(total(v[0]!) == 4950, "an element: {total(v[0]!)}");
+  assert(total(h.q) == 4950, "a field: {total(h.q)}");
+  assert(total(v[1]!) == 4950, "an append: {total(v[1]!)}");
+}
+
+fn test_once_a_round_and_on_some_rounds() {
+  sums = "";
+  for i in 0..3 {
+    y = many(i);
+    if i != 1 && total(match bare(y) { Set { inner } => inner, _ => y }) > 0 {
+      sums += "{total(match bare(y) { Set { inner } => inner, _ => y })} ";
+    }
+  }
+  assert(sums == "4950 5150 ", "{sums}");
+}
+
+fn test_an_arm_that_leaves() {
+  assert(or_leave(many(0)) == 4950, "handed on");
+  assert(or_leave(Leaf { n: 4 }) == 4, "left");
+}

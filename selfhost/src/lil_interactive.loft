@@ -8,6 +8,7 @@
 use ir;
 use per_file;
 use lil_test_run;
+use loft_version;
 
 fn session_file_path() -> text {
   hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? "";
@@ -132,7 +133,7 @@ pub fn run_repl(std: ir::Bundle, fresh: boolean, lib_dirs: vector<text>, project
     }
   }
 
-  eprintln("loft 2026.12.0 REPL — type `:help` for commands, `:quit` to exit.");
+  eprintln("loft {loft_version::LOFT_VERSION} REPL — type `:help` for commands, `:quit` to exit.");
   pending = "";
   in_q: vector<text> = [];
   eof = false;

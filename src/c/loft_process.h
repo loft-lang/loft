@@ -846,9 +846,13 @@ static void loft_run_until(loft_cx *cx, loft_words *w, const char *in, size_t in
 /* ── Started programs and line cursors, by the handle the library holds ── */
 
 typedef struct { int64_t h; loft_pid pid; } loft_started;
+typedef struct { int64_t h, code; } loft_ended;
 LOFT_STATE loft_started *loft_started_tab LOFT_INIT(0);
 LOFT_STATE size_t loft_nstarted LOFT_INIT(0);
 LOFT_STATE int64_t loft_next_started LOFT_INIT(1);
+/* The started programs that ended before anyone asked (`loft_started_sweep`): their codes. */
+LOFT_STATE loft_ended *loft_ended_tab LOFT_INIT(0);
+LOFT_STATE size_t loft_nended LOFT_INIT(0);
 
 static loft_started *loft_started_find(loft_cx *cx, int64_t h) {
     for (size_t i = 0; i < loft_nstarted; i++)
@@ -858,6 +862,32 @@ static loft_started *loft_started_find(loft_cx *cx, int64_t h) {
 
 static void loft_started_drop(loft_cx *cx, loft_started *s) {
     *s = loft_started_tab[--loft_nstarted];
+}
+
+/* The code of a program let go of, asked for once: 1 and `*code` when `h` is one. */
+static int loft_ended_take(loft_cx *cx, int64_t h, int64_t *code) {
+    for (size_t i = 0; i < loft_nended; i++) {
+        if (loft_ended_tab[i].h != h) continue;
+        *code = loft_ended_tab[i].code;
+        loft_ended_tab[i] = loft_ended_tab[--loft_nended];
+        return 1;
+    }
+    return 0;
+}
+
+/* Every started program that has ended is let go of, its code kept.  A program that starts one
+ * after another and never asks held each in the process table until its own end, and on Windows
+ * could start no more after 256. */
+static void loft_started_sweep(loft_cx *cx) {
+    for (size_t i = loft_nstarted; i-- > 0;) {
+        loft_started *s = &loft_started_tab[i];
+        if (!loft_child_exited(cx, s->pid, 0)) continue;
+        loft_ended_tab = (loft_ended *) realloc(loft_ended_tab, (loft_nended + 1) * sizeof *loft_ended_tab);
+        if (!loft_ended_tab) { fputs("loft: out of memory\n", stderr); abort(); }
+        loft_ended_tab[loft_nended].h = s->h;
+        loft_ended_tab[loft_nended++].code = loft_child_reap(cx, s->pid);
+        loft_started_drop(cx, s);
+    }
 }
 
 /* A cursor over ONE stream of a running program (`lines()`): each `next` reads that pipe up to a
@@ -985,6 +1015,7 @@ static void loft_proc_start(loft_cx *cx, loft_words *w, loft_proc_answer *a) {
         loft_proc_say(cx, a, -1, 0, loft_proc_empty);
         return;
     }
+    loft_started_sweep(cx);
     loft_child c;
     loft_text why = { 0, 0, 0 };
     if (!loft_spawn(cx, w->v, w->len, w->n, 0, 0, 0, &c, &why)) {
@@ -1201,6 +1232,13 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
             return;
         }
         loft_started *s = loft_started_find(cx, h);
+        int64_t left = 0;
+        if (!s && loft_ended_take(cx, h, &left)) {
+            char code[32];
+            snprintf(code, sizeof code, "%lld", (long long) left);
+            loft_proc_say(cx, a, 1, code, 0);
+            return;
+        }
         if (!s) {
             a->code = -1;
             return;
@@ -1218,11 +1256,17 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
         a->code = s && !loft_child_exited(cx, s->pid, 0);
     } else if (LOFT_OP("stop")) {
         loft_started *s = loft_proc_number(cx, w, 0, &h) ? loft_started_find(cx, h) : 0;
+        char code[32];
+        int64_t left = 0;
+        if (!s && loft_ended_take(cx, h, &left)) {
+            snprintf(code, sizeof code, "%lld", (long long) left);
+            loft_proc_say(cx, a, 1, code, 0);
+            return;
+        }
         if (!s) {
             a->code = 0;
             return;
         }
-        char code[32];
         snprintf(code, sizeof code, "%lld", (long long) loft_child_stop(cx, s->pid));
         loft_started_drop(cx, s);
         loft_proc_say(cx, a, 1, code, 0);

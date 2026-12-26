@@ -1,0 +1,143 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — `loft layout accept` and `loft layout check`, and the step of `loft package` that records what
+// a release stores.
+use diagnostics;
+use ir;
+use lil_layout_base;
+use lil_test_run;
+use per_file;
+
+const CODE = "layout-upgrade-refused";
+const USAGE = "loft layout: usage: loft layout <accept|check> <file.loft>";
+
+fn program(std: ir::Bundle, path: text) -> lil_layout_base::Program? {
+  entry = lil_test_run::canonical_path(path);
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc);
+  if b == null {
+    return null;
+  }
+  lil_layout_base::program_of(b!, entry)
+}
+
+// `layout-upgrade-refused`: what a store of the last release would lose, said at the type it is in, so
+// that it is seen while the change is made and not when the release is.  Without a baseline there is
+// nothing to ask.
+pub fn warn(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text) {
+  project = lil_layout_base::project_of(entry);
+  if !exists(lil_layout_base::file_of(project)) && !exists("{project}/.loft/layout.lock") {
+    return;
+  }
+  r = lil_layout_base::upgrades(lil_layout_base::program_of(b, entry));
+  if r == null {
+    return;
+  }
+  if r!.problem != "" {
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{lil_layout_base::file_of(project)}: {r!.problem}", entry, 1, 1);
+    return;
+  }
+  for x in r!.refused {
+    item = x.at[0..x.at.find(".") ?? size(x.at)];
+    item = item[0..item.find("[") ?? size(item)];
+    pos = ir::Position { file: entry, line: 1, pos: 1 };
+    for def in b.data.definitions {
+      if def.name == item { pos = def.position; }
+    }
+    diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "a store written by the last release cannot be upgraded to this build: {x.why}", pos.file, pos.line, pos.pos);
+  }
+}
+
+// The build of a running program's next instance: may it be swapped in for the one that asks, whose
+// world `LOFT_CHECK_WORLD` describes?  Its errors say why not, and that one goes on.
+pub fn can_take_over(b: ir::Bundle, path: text) -> boolean {
+  world = env_variable("LOFT_CHECK_WORLD") ?? "";
+  if world == "" {
+    return true;
+  }
+  r = lil_layout_base::takes_over(lil_layout_base::program_of(b, lil_test_run::canonical_path(path)), world);
+  if r == null {
+    return true;
+  }
+  if r!.problem != "" {
+    eprintln("loft-live: this build cannot take over the running world — {r!.problem}");
+    return false;
+  }
+  eprintln("loft-live: the running world converts to this build:");
+  for m in r!.made { eprintln("  {m}"); }
+  true
+}
+
+fn accept(p: lil_layout_base::Program) -> integer {
+  types = 0;
+  t = lil_layout_base::recorded(p, types);
+  if !file(lil_layout_base::file_of(p.project)).write(t).ok() {
+    eprintln("loft layout: could not write baseline: {lil_layout_base::file_of(p.project)}");
+    return 1;
+  }
+  println("loft layout: recorded baseline ({types} user types)");
+  0
+}
+
+fn check(p: lil_layout_base::Program, shown: text) -> integer {
+  r = lil_layout_base::upgrades(p);
+  if r == null {
+    if lil_layout_base::kept(p.project) == null { println("loft layout: no baseline yet — run `loft layout accept {shown}`."); }
+    return 0;
+  }
+  if r!.problem != "" {
+    eprintln("loft layout: {r!.problem}");
+    return 1;
+  }
+  println("loft layout: a store written with the baseline layout upgrades as follows");
+  for m in r!.made { println("  {m}"); }
+  for x in r!.refused { println("  refused: {x.why}"); }
+  if len(r!.refused) > 0 { 1 } else { 0 }
+}
+
+pub fn run(std: ir::Bundle, args: const vector<text>) -> integer {
+  if len(args) < 2 {
+    eprintln(USAGE);
+    return 1;
+  }
+  sub = args[0]!;
+  path = args[1]!;
+  if sub == "upgrade" {
+    eprintln("loft layout: this loft cannot upgrade a store file yet; a program that loads the store converts it");
+    return 1;
+  }
+  if sub != "accept" && sub != "check" {
+    eprintln("loft layout: unknown subcommand `{sub}` (use `accept` or `check`)");
+    return 1;
+  }
+  if !exists(path) {
+    eprintln("loft layout: file {path} not found");
+    return 1;
+  }
+  p = program(std, path);
+  if p == null {
+    eprintln("loft layout: {path} does not compile");
+    return 1;
+  }
+  if sub == "accept" { accept(p!) } else { check(p!, path) }
+}
+
+// The baseline of a package as it is released, whose program is `entry`: "" when it is
+// recorded, else why a store of the last release would be lost.
+pub fn release(std: ir::Bundle, entry: text) -> text {
+  p = program(std, entry);
+  if p == null {
+    return "{entry} does not compile";
+  }
+  r = lil_layout_base::upgrades(p!);
+  if r != null {
+    if r!.problem != "" { return r!.problem; }
+    if len(r!.refused) > 0 {
+      return "a store the last release wrote cannot be upgraded to this one\n{[for x in r!.refused { "  refused: {x.why}" }].join("\n")}";
+    }
+  }
+  if accept(p!) == 0 { "" } else { "the layout baseline was not recorded" }
+}

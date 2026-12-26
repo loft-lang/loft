@@ -556,7 +556,7 @@ impl Stores {
                 .to_owned()
         };
         // `@FR-Path-Refuse` — a refused path is absent.
-        let Some(resolved) = self.resolve_path(&raw) else {
+        let Some(resolved) = self.resolve_path_read(&raw) else {
             fill_absent(self.store_mut(file), file);
             return false;
         };
@@ -616,7 +616,7 @@ impl Stores {
     #[cfg(not(host_fs))]
     pub fn get_dir(&mut self, file_path: &str, result: &DbRef) -> bool {
         // #255 / @PLN9: re-home a relative dir path against the program anchor.
-        let Some(resolved) = self.resolve_path(file_path) else {
+        let Some(resolved) = self.resolve_path_read(file_path) else {
             return false;
         };
         if let Ok(entries) = crate::file_access::read_dir(crate::file_access::at(&resolved)) {
@@ -704,7 +704,7 @@ impl Stores {
     pub fn get_png(&mut self, file_path: &str, result: &DbRef) -> bool {
         // #255 / @PLN9: re-home against the program anchor.  Outside the project
         // reads as absent, like any other file (`@FR-Path-Refuse`).
-        let Some(resolved) = self.resolve_path(file_path) else {
+        let Some(resolved) = self.resolve_path_read(file_path) else {
             return false;
         };
         let store = self.store_mut(result);
@@ -825,7 +825,7 @@ impl Stores {
         // #255 / @PLN9: re-home a relative dir path against the program anchor.
         // Outside the project reads as absent — the same NULL a missing
         // directory gives (`@FR-Path-Refuse`).
-        let Some(resolved) = self.resolve_path(path) else {
+        let Some(resolved) = self.resolve_path_read(path) else {
             return DbRef::NULL;
         };
         // @PLN102 H4 — a MISSING / non-directory path lists as NULL (the null
@@ -869,7 +869,7 @@ impl Stores {
         // #255 / @PLN9: re-home against the program anchor.  Outside the
         // project reads as absent — the same NULL a missing file gives
         // (`@FR-Path-Refuse`).
-        let Some(resolved) = self.resolve_path(path) else {
+        let Some(resolved) = self.resolve_path_read(path) else {
             return DbRef::NULL;
         };
         // @PLN102 H4 — a MISSING / unreadable file reads as NULL (the null vector),
@@ -922,7 +922,7 @@ impl Stores {
     pub fn fs_file_map(&mut self, path: &str) -> DbRef {
         #[cfg(all(feature = "mmap", not(host_fs)))]
         {
-            let Some(resolved) = self.resolve_path(path) else {
+            let Some(resolved) = self.resolve_path_read(path) else {
                 return DbRef::NULL;
             };
             let Ok(file) = crate::file_access::open(crate::file_access::at(&resolved)) else {

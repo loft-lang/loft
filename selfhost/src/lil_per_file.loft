@@ -473,7 +473,7 @@ fn sh_quote(v: text) -> text {
   "'{escaped}'"
 }
 
-fn self_exe_path() -> text {
+pub fn self_exe_path() -> text {
   ov = env_variable("LOFT_SELF_EXE") ?? "";
   if ov != "" && exists(ov) {
     return ov;
