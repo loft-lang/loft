@@ -619,6 +619,10 @@ the field the enum's type if it must hold either.
 released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
 closures that both change one number are refused, as they are outside a loop.
 
+**A closure that keeps a loop's variable keeps the list it came from.**  After
+`for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
+All of them now run, once, also for a list with no name of its own (`for x in made()`).
+
 **A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
 what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
 record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.

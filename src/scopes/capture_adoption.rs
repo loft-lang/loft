@@ -3414,7 +3414,7 @@ pub(super) fn record_adopts_capture(
                 caps.iter().all(|(c, _)| *c != v)
                     && caps
                         .iter()
-                        .any(|(c, _)| function.label(*c).starts_with("_build_src_"))
+                        .any(|(c, _)| super::capture_builds::is_build_snapshot(function, *c))
             })
     });
     if redirected_to_snapshot {

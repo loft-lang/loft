@@ -4882,6 +4882,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let walk_src = self.extract_walk_source(&expr, &in_type);
         let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
+        let named_source = self.name_loop_source(&id, &mut expr, &mut in_type);
         if matches!(in_type, Type::Vector(_, _)) {
             let vec_var = self.create_unique("vector", &in_type);
             // The loop iterates THIS temp, so its identity is load-bearing: materialising it
@@ -5080,6 +5081,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             None
         };
+        if let Some(bind) = named_source {
+            fill = Value::Insert(vec![bind, fill]);
+        }
         let loop_state_var = self.vars.loop_state_var(for_var);
         let walk_rw = Self::build_walk_rewrite(
             walk_src,

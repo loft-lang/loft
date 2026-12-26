@@ -17,6 +17,9 @@ use scope_capture_adoption;
 use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
+use own;
+use opt_names;
+use store_records_unbuilt;
 
 struct Slot {
   record: integer,
@@ -570,7 +573,7 @@ fn collect_written_slots(n: ir::Node, rb: Rebound, released: vector<integer>, ou
   }
 }
 
-fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
+fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: integer, rb: Rebound) -> ir::Node {
   old = slot_read(s, rb);
   others: vector<ir::Node> = [ir::NdVar { n: c }];
   for bk in backings_for(rb.backings, c) {
@@ -579,6 +582,14 @@ fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
     }
   }
   test: ir::Node = ir::NdCall { def_nr: rb.op_free_ref, args: [old] };
+  // `@FR-H-Drop` — a value with hooks runs them first, and the slot lets go of it: the build
+  // then copies the record it displaces to run ITS hooks (`scope_drops`), and that copy must
+  // find the slot empty.
+  hooks = store_records_unbuilt::release_cascade_nr(b, vars[c]!.type_def[0] ?? ir::TyVoid);
+  if hooks != opt_names::NONE {
+    clear: vector<ir::Node> = [ir::NdVar { n: s.record }, ir::NdInt { n: s.off }, ir::NdCall { def_nr: rb.op_null_sentinel, args: [] }];
+    test = ir::NdInsert { items: [ir::NdCall { def_nr: hooks, args: [old] }, test, ir::NdCall { def_nr: rb.op_set_dbref, args: clear }] };
+  }
   k = len(others) - 1;
   while k >= 0 {
     test = v_if(ir::NdCall { def_nr: rb.op_distinct, args: [old, others[k]!] }, test, ir::NdNull);
@@ -607,9 +618,9 @@ fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
 }
 
 // Let-go point 2.
-fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
+fn release_on_rebuild(b: ir::Bundle, vars: vector<ir::Variable>, n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: release_on_rebuild(inner, in_loop, rb) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: release_on_rebuild(b, vars, inner, in_loop, rb) },
     _ => {}
   }
   inner = in_loop || (n is NdLoop);
@@ -618,11 +629,11 @@ fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
     match m {
       NdBlock { block } => {
         bl = block[0]!;
-        m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(bl.operators, rb))] };
+        m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(b, vars, bl.operators, rb))] };
       },
       NdLoop { block } => {
         bl = block[0]!;
-        m = ir::NdLoop { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(bl.operators, rb))] };
+        m = ir::NdLoop { block: [ir_pass_tree::with_operators(bl, expand_rebuild_ops(b, vars, bl.operators, rb))] };
       },
       _ => {}
     }
@@ -631,14 +642,14 @@ fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { release_on_rebuild(ch, inner, rb) }])
+  ir_pass_tree::with_children(m, [for ch in kids { release_on_rebuild(b, vars, ch, inner, rb) }])
 }
 
-fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
+fn expand_rebuild_ops(b: ir::Bundle, vars: vector<ir::Variable>, ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
     for p in slots_written_by(op, rb) {
-      out += [release_unless_named(p.s, p.c, rb)];
+      out += [release_unless_named(b, vars, p.s, p.c, rb)];
     }
     out += [op];
   }
@@ -648,16 +659,16 @@ fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
 // Let-go point 4: the record's cascade
 // stays the statement right before its free and the releases follow it, so the cascade placed
 // before a record's free is found there and runs once (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
-fn release_confined_at_end(code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
+fn release_confined_at_end(vars: vector<ir::Variable>, code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
   if len(rb.confined) == 0 {
     return code;
   }
-  wrap_outside_confined(code, rb, b, ops)
+  wrap_outside_confined(vars, code, rb, b, ops)
 }
 
-fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops) -> ir::Node {
+fn wrap_outside_confined(vars: vector<ir::Variable>, n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb, b, sops) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(vars, inner, rb, b, sops) },
     NdLoop => return n,
     _ => {}
   }
@@ -676,7 +687,7 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_sc
               for entry in rb.slots {
                 for s in entry.ss {
                   if s.record == w! && has_slot(rb.confined, s) {
-                    extra += [release_unless_named(s, entry.c, rb)];
+                    extra += [release_unless_named(b, vars, s, entry.c, rb)];
                   }
                 }
               }
@@ -702,7 +713,7 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_sc
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb, b, sops) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(vars, ch, rb, b, sops) }])
 }
 
 fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {
@@ -1026,8 +1037,8 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     rb = facts!;
     code = d.code[0]!;
     code = detach_held_backing(code, rb);
-    code = release_on_rebuild(code, false, rb);
-    code = release_confined_at_end(code, rb, b, ops);
+    code = release_on_rebuild(b, d.variables.variables, code, false, rb);
+    code = release_confined_at_end(d.variables.variables, code, rb, b, ops);
     leaving = leaving_records(code, d.variables, rb);
     if len(leaving) > 0 {
       code = keep_leaving_captures(code, rb, leaving);

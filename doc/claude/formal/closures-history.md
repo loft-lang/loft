@@ -1265,7 +1265,17 @@ never carried it.
   both says nothing unless it makes the captured value itself (`capture_adoption::loop_makes`).  Two
   that both write one scalar are refused, as `@C74` refuses them outside a branch.  Guards
   `L-CapOne/3067-…`, `L-CapWrite/3067-…`.
-* **D-clo-56, narrowed** *(2026-12-26; loft#3010)* — `(L-CapOwn)` in a loop: a closure kept past its pass that
+* **D-clo-56** *(CLOSED 2026-12-26; loft#3055)* — `(L-CapOne)` over a loop variable: a closure that captured
+  only `x` of `for x in v` owned the element, so the hooks of the others never ran.  `x` is a place in
+  `v` as `x = &v[i]` is, and `Function::viewed_values` now reaches `v` through the loop's hidden
+  variable.  A walked vector with no name and with hooks is bound first (`Parser::name_loop_source`),
+  so the loop is the one a programmer would write over a local; a value a rebuilt closure replaces
+  runs its hooks there (`rebound_captures::release_unless_named`).  Tried and dropped: naming the
+  loop's own temporary, which met the rules for a loop over a call and broke nested and `par` loops.
+  Beside it, a closure over a `hash`, `sorted` or `index` ran the element's hook once on the
+  collection's header (`(H-Drop-Not)`).  Guards `L-CapOne/3055-…`,
+  `L-CapOwn/a-closure-over-a-keyed-collection-runs-no-hook`.
+* **D-clo-56, narrowed** *(CLOSED in part 2026-12-26; loft#3010)* — `(L-CapOwn)` in a loop: a closure kept past its pass that
   captured `v` from outside the loop beside a value of the pass left `v` to the frame and to its record,
   freed twice.  Every pass now gives its closure a copy of `v` (`src/scopes/loop_captures.rs`), and a
   program that could tell the copy is refused.  Two causes beside it: a captured local bound again from
@@ -1273,7 +1283,6 @@ never carried it.
   frame's exit released the record of the closure it was returning (`free_vars::built_records`,
   `(L-CapKeep)`).  Tried and dropped: a slot the frame fills at its exit, and the frame's record taking
   over at run time.  Guards `L-CapOwn/3010-…`, `L-CapOwn/3010b-…`, `B-Copy/3010c-…`, `L-CapKeep/3010d-…`.
-  The closure over the loop variable alone is loft#3055.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written

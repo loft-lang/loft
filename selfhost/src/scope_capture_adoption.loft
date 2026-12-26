@@ -2932,7 +2932,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
         if cv == v {
           has_v = true;
         }
-        if scope_fn::fn_label(f, cv).starts_with("_build_src_") {
+        if scope_capture_builds::is_build_snapshot(f, cv) {
           has_snap = true;
         }
       }
