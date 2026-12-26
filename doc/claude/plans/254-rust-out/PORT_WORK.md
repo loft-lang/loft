@@ -180,12 +180,13 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | read |
 | 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | read |
 | 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | the callers searched |
-| 5 | Splitting into units leaves the two heading comments of the link directives behind, where the Rust takes them along (`cgen_units.loft`) | read |
+| 5 | Splitting into units left the two heading comments of the link directives behind (`cgen_units.loft`) | **done**, with the tests of `units.rs` and `split.rs` in `selfhost/tests/cgen_units_test.loft` and `cgen_split_test.loft` |
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | read |
-| 7 | A JSON number of more than 399 bytes is cut before it is read (`loft_jp_scan_number`) | read |
+| 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
+| 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
 
 **Done when** row 1 refuses the path (R18: `\` is an error on every host) and has a
-cell, rows 2 to 4 have a producer or a runner that needs no Rust, and rows 5 to 7 are probed.
+cell, rows 2 to 4 have a producer or a runner that needs no Rust, and row 6 is probed.
 
 ## Part 8 — The tool's safeguards the port does not have
 
