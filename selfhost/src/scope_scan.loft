@@ -2445,6 +2445,11 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     return null;
   }
   temps = scope_capture_adoption::join_arm_holders(f, s.capture_build_backing, c);
+  for t in scope_capture_adoption::viewed_temp_holders(b, f, c, list_of(s.lift_viewers, c)) {
+    if !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
   buffers: vector<integer> = [];
   for e in s.capture_build_backing.buffer_adopted {
     hit = false;

@@ -2897,3 +2897,20 @@ pub fn join_arm_holders(f: ir::Function, builds: scope_capture_builds::CaptureBu
   }
   out
 }
+
+// `@FR-L-CapOwn`: the compiler temps capture `c` only VIEWS after a second bind through `!` or
+// `??`: the `__lift_N` that holds the copy of a place (`k = b.o!`, `lifts`), the buffer of a call
+// the place is read out of (`k = mk().o!`) and a `??` subject (`k = mk() ?? d`), which `c`'s deps
+// name.  The frame releases each at its end, under a record that leaves.  Not a temp whose value
+// owns a droppable: its hook runs where the temp is released.
+pub fn viewed_temp_holders(b: ir::Bundle, f: ir::Function, c: integer, lifts: vector<integer>) -> vector<integer> {
+  out = [for t in lifts if scope_fn::fn_label(f, t).starts_with("__lift_") { t }];
+  for t in scope_fn::deps(f, c) {
+    if t != c && t < scope_fn::count(f) && (scope_fn::fn_label(f, t).starts_with("__ref_") || scope_fn::fn_label(f, t).starts_with("__ncc_"))
+      && !scope_fn::is_argument(f, t) && !scope_fn::is_skip_free(f, t)
+      && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, t))) != null && len(scope_fn::deps(f, t)) == 0 {
+      out += [t];
+    }
+  }
+  [for t in out if !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, t)) { t }]
+}
