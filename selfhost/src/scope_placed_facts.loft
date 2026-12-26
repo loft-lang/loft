@@ -19,6 +19,7 @@ use ir_elem_pairs;
 use ir_loop_records;
 use scope_args;
 use scope_capture_takeover;
+use scope_host_store;
 use scope_link_reaim;
 use scope_nested_refs;
 use scope_par_safety;

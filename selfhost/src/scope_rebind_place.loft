@@ -925,7 +925,7 @@ struct Cx {
 
 // The variable that receives `callee`'s parameter `k`, a record of type `td` handed by value; -1 for
 // none.
-fn param_var(callee: &ir::Definition, k: integer, td: integer) -> integer {
+fn param_var(callee: ir::Definition, k: integer, td: integer) -> integer {
   attr = callee.attributes[k]!;
   t = attr.typedef[0] ?? ir::TyVoid;
   if attr.hidden || scope_fn::base(t) is TyRefVar || own::heap_def_nr(t) != td {
@@ -942,7 +942,7 @@ fn param_var(callee: &ir::Definition, k: integer, td: integer) -> integer {
 // `callee_safe` for a callee whose body is in another file's unit: the answer its header carries.
 // A token `<k>:<n>` says the call is safe for parameter `k` (`-`: no parameter) asked up to `n`
 // callees deep.
-fn placed_safe(callee: &ir::Definition, answer: text, k: integer, td: integer, depth: integer) -> boolean {
+fn placed_safe(callee: ir::Definition, answer: text, k: integer, td: integer, depth: integer) -> boolean {
   hb = binds::hidden_return_buffer_attr(callee);
   if hb == null || own::heap_def_nr(callee.attributes[hb!]!.typedef[0] ?? ir::TyVoid) != td {
     return false;
