@@ -471,6 +471,9 @@ result = match direction {
 }
 ```
 
+In every `match` a comma follows each arm; it may be left out after the last arm and after an arm
+whose body is a `{ … }` block (`@FR-M-Sep`).
+
 **Enum match:** each arm names a variant. All variants must be covered or a `_` wildcard
 must be present. The `_` comes last: an arm written after it, or after any unguarded arm
 that takes every value (a bare name, `x: _`, a tuple pattern of only names and `_`), is refused,

@@ -10,6 +10,11 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Every kind of `match` asks for the comma after an arm (loft#3126)
+
+`match_arm_separator` is the one reader of what follows an arm: the struct, tuple and `_ if` paths
+called a reader that let the comma, and over a tuple the `;`, go unreported.
+
 ### Each context counts what it logged
 
 Workers that log at once shared one unguarded table, file handle and settings in the C runtime, and

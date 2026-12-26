@@ -46,6 +46,17 @@ stands in the call.  Give the key through the library: `v.sort_by(|x| { units::i
 generic that answers a tuple or a cursor of such values keeps their type too, so `h + 1` on one is
 refused as it is on the value itself.
 
+**Every arm of a `match` ends in a comma, or in a `{ … }` block.**  A `match` over a struct or a
+tuple, and an arm after `_ if …`, did not ask for the comma, and over a tuple a `;` passed too.
+They are now refused as in every other `match`.  Write the comma; the last arm needs none (#3126):
+
+```
+match p {
+  Pt { x: 0, y } => y,
+  Pt { x, y } => x + y
+}
+```
+
 **The key of a record is not written through a lookup.**  With `h: hash<K[n]>`, `h[1]!.n = 9`
 left the record filed under 1, where `h[9]` does not find it, and it put a `sorted` out of order.
 It is now refused, as it was through a `&` link, and so is the write through a function that
