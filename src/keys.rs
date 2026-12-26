@@ -4078,6 +4078,15 @@ pub fn kept_capture_witness() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
 }
 
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` — a captured local bound after an early null keeps the plain
+/// bind (`bind_lowering::captured_arm`): `k = j` leaves `k` in the store `j` views, and the
+/// closure record and that store's owner both free it (`@FR-B-Copy`, `@FR-L-CapHeap`).
+#[must_use]
+pub fn captured_bind_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
+}
+
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
 /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
 /// frame's arm release free the same store.

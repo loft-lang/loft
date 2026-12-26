@@ -2880,7 +2880,7 @@ impl State {
                 // would refill in place — the store may be a view into another record.  Reset
                 // to the sentinel, the copy mints a store of its own, as the C writer's join
                 // does; the stash on the stack keeps the old store for its free after.
-                if stash_old_for_post_free {
+                if stash_old_for_post_free || rb.captured_bind {
                     let pos = stack.var_pos(v);
                     stack.add_op("OpInitRefSentinel", self);
                     self.code_add(pos);
@@ -2914,9 +2914,11 @@ impl State {
                 }
                 return;
             }
-            // A captured local's projection copy (`bind_lowering::re_arm`) is decided outside the
-            // owner gate, which a captured local never passes (`@FR-L-CapHeap`).
+            // A captured local's copy (`bind_lowering::captured_arm`, and `re_arm`'s projection
+            // copy) is decided outside the owner gate, which a captured local never passes
+            // (`@FR-L-CapHeap`).
             if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
+                || rb.captured_bind
                 || matches!(rb.arm, ReArm::ElementCopy { .. })
             {
                 // when the value is a call whose return is tied to a passed
