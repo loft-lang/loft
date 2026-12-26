@@ -6114,10 +6114,10 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
+/// loft#3110, `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
 /// program: the build that places the library writes its header again, and the next one places
 /// it from that.  The answers are by hand: `wide` doubles.
-/// @falsified-at b406db84d2 (the third build answers "Unknown library 'shape'").
+/// @falsified-at 7a55ad76c6 (the third build answers "Unknown library 'shape'").
 #[test]
 fn a_librarys_module_keeps_its_name_in_every_build() {
     let loft = env!("CARGO_BIN_EXE_loft");
