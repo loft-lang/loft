@@ -390,6 +390,31 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `h[k]!.f`, `w.o!.f`) naming no place (`use_analysis::projection_walk_depth`), so a view bound
   through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
   d[i].code[0] = y; c` reads `y`.
+- **`LOFT_NO_CALL_PART_COPY=1`** (`@FR-B-Copy`, scope pass and the copy's lowering, BOTH backends)
+  leaves a bind of a part of a call's answer (`x = at(v, 0).o`) a view where another bind made `x`
+  an owner: `x` and the temporary of the answer release one store.
+- **`LOFT_NO_DISCHARGED_STEP=1`** (`@FR-B-Copy`, parse time, BOTH backends) reads the local a path
+  starts at as the whole value of the bind when a `?` or `!` follows it: `e = x?.sub[0]`, with `e`
+  of the type of `x`, copies nothing and both names release one store.
+- **`LOFT_NO_PLACE_REBIND_ENDS=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) lets a view into a
+  record local survive the local's rebind to a place (`x = mk(); k = x.sub[0]!; x = o.sub[0]`): `k`
+  reads the store the rebind released.
+- **`LOFT_NO_INNER_STORE_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) keeps a plain bind of a
+  place in a store that ends before the name does (a call's answer, a local of an inner block, the
+  item of a loop over a call) a view: `for i in 0..2 { r = mk(i); x = r.sub[0]; } x` reads a
+  released record (`ViewWalk::end_inner_stores`).
+- **`LOFT_NO_TUPLE_NAME_PLACE=1`** (`@FR-B-Copy`, `@FR-P-Cap-View`, scope pass, BOTH backends)
+  leaves the names a destructure or a tuple pattern takes out of a tuple naming no place of it:
+  `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.
+- **`LOFT_NO_UNWRAPPED_MEMBER_COPY=1`** (`@FR-T-Cons`, parse time, BOTH backends) puts a place read
+  through `!`, `?` or `??` into a tuple as it is: `t = (y.b!, 2); t.0.n = 9` writes into `y`.
+- **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
+  view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
+  3 into `k.o`.
+- **`LOFT_NO_CHOICE_PLACE=1`** (`@FR-B-View`, `@FR-B-Disturb`, `@FR-B-Copy`, scope pass and the
+  copy's lowering, BOTH backends) leaves a part read out of a choice (`(v[0] ?? d).inner`,
+  `(if c { a } else { b }).inner`) naming no place (`use_analysis::projects_from_choice`), so the
+  binding stays an alias: after `v.remove(0)` it reads the record that moved up.
 
 ## Lowering: branches, locals and counted loops
 
@@ -674,6 +699,16 @@ member (`t.0 = x`) that may answer a store something else owns is copied in, as 
 first bisect step for a caller's value that changes through a tuple, or a store released twice
 beside one.
 
+**A value no name owns has a holder in a tuple (default-ON, both backends):** in `t = ((mk(5), 2),
+1)` and `t.0 = (mk(7), 3)` the record, enum or keyed collection a call answers is bound to a work
+ref of the frame first (`__ref_p2_N`), which frees it once and runs its hooks, as `k = mk(5); ((k,
+2), 1)` does, and so is what an `if`, a `match`, a block or `!` hands a member at any depth (`(if c
+{ K { … } } else { mk(5) }, 2)`); a tuple releases its own members only (`@FR-H-Free`,
+`Parser::hold_unowned_members`). So is what a call only hands back (`(id(k), 2)`), which the bind
+copies (`@FR-T-Cons`). A value whose type names an owner already (a `??`, a joined branch) and a
+vector, which fills a buffer of the frame, take none. **`LOFT_NO_TUPLE_MEMBER_HOLD=1`** leaves the
+call as it is: the first bisect step for a leak or a second release beside a nested tuple.
+
 **The counted loop's second counter (@PLN157 § V-ab, default-ON, both backends):** a
 `for i in a..b` whose start is not a literal runs a hidden `next` counter seeded AT `a`
 (tested, yielded into `i#index`, then stepped) instead of a null-encoded counter that asked
@@ -803,6 +838,25 @@ caller frees again.  The cure is `ViewWalk::binds_record` and
 leaf that projects a store into its one `__ret_copy`.  The records report it as use after end
 and a second free; guard
 `loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
+
+**`LOFT_NO_PAR_EXIT_DROP=1`** (`@FR-C-Par`, `@FR-O-Complete`, default-ON, the scope pass, BOTH
+backends) drops a `par` loop's results past its last row alone, so a `return`, a `?? return` or
+a break of a loop around it leaves them standing: an outer `par` loop then reads the wrong rows,
+and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_len` owns the
+results, and every sweep that ends it drops them.  The records report a leak ("the results of a
+`par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
+
+**`LOFT_NO_PAR_PACK=1`** (`@FR-C-Adopt`, default-ON, at lowering, BOTH backends) hands over a store
+per row of a `par` loop whose worker answers a record or a vector, so a loop of more rows than the
+store table has numbers stops.  The cure is `variants::par_packed_type`: each worker packs its rows
+into one store; guard `loft-suite/rules/concurrency/C-Adopt/3048-…`.
+
+**`LOFT_NO_PAR_ROW_HOOK=1`** (`@FR-H-Drop`, `@FR-C-Det`, default-ON, the scope pass, BOTH backends)
+runs no `operator drop` for the rows of a `par` loop.  The cure is `Scopes::hooked_par_rows`: a
+round's end runs the hook of its row, as the end of an ordinary loop's body does for the local
+`r = worker(x)`, and where the loop ends `Scopes::par_unreached` runs those of the rows no round
+reached.  The store itself stays the queue's, so the records see no fault with the switch on; guard
+`loft-suite/rules/heap/H-Drop/3053-…`.
 
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
 the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`

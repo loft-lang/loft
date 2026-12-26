@@ -12,6 +12,7 @@
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
 use ir;
+use scope_call_writes;
 use scope_displaced_closure;
 use scope_pass_handover;
 use scope_returned_build;
@@ -74,6 +75,7 @@ use scope_capture_home;
 use scope_capture_views;
 use scope_delivery;
 use scope_capture_copy;
+use scope_loop_captures;
 use scope_value_names;
 use scope_loop_names;
 use scope_arm_binds;
@@ -182,8 +184,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN164 C3 — the callee half of `@FR-B-Disturb`, built once over the parser's bodies as the
   // pre-loop rewrites left them.
   ops.disturbed = scope_view_walk::disturbed_params(b);
-  ops.cw_done = [for _ in 0..len(b.data.definitions) { false }];
-  ops.cw_mask = [for _ in 0..len(b.data.definitions) { 0 }];
+  ops.cw_done = scope_call_writes::memo_done(b);
+  ops.cw_mask = scope_call_writes::memo_mask(b);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
   ref_reach = scope_literal_host::set_ref_reach(b);
   // The definitions with a settled body: the standard library's, and each one laid out below.
@@ -223,8 +225,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       named = scope_value_names::one_name_per_value(b, d.code[0]!, vars);
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.
       copied = scope_capture_copy::own_copy_per_build(b, named, vars, ops);
+      // …and of a value from outside its pass, where nobody can tell the copy (loft#3010).
+      apart = scope_loop_captures::own_copy_per_build(b, copied, vars, ops.cw_done, ops.cw_mask);
       // `@FR-L-CapOwn` — a captured vector copied out of its container has a backing.
-      backed = scope_capture_views::own_backing_per_copy(b, vw, d_nr, copied, vars, ops);
+      backed = scope_capture_views::own_backing_per_copy(b, vw, d_nr, apart, vars, ops);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
       homed = scope_capture_home::one_backing_per_capture(backed, vars, ops);
       jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
@@ -448,9 +452,6 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
   scope_rebound_captures::release_rebound_captures(b, from, settled, ops);
-  // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes that ownership
-  // to another record holding the same store when it is released first.
-  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // loft#682 — which closure captures a record ADOPTS, decided on the settled bodies
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and
   // the displaced-record releases stripped.  A body whose strip reads a record type a refused
@@ -490,6 +491,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       refused += ["{d.name}: capture_adoption::cascade_before_record_frees: a closure record released, its cascade one this pass refused"];
     }
   }
+  // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes that ownership
+  // to another record holding the same store when it is released first.  Asked here, where the
+  // release of a record that leaves on another path runs its cascade too.
+  scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
   scope_rebound_captures::detach_staying_record_backings(b, from, settled, ops);
   scope_leaving_exit::keep_captures_at_loop_returns(b, from, settled, ops);

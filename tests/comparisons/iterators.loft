@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @SUBJECT: iterators
-// @CLAIM: a generator and a cursor made with `as` step with `#next`, and a loop goes on where the step stopped; `peek` looks one item ahead; `map` builds a vector at once, and the lazy form is a generator the program writes.
+// @CLAIM: a generator and a cursor made with `as` step with `#next`, and a loop goes on where the step stopped; `peek` looks one item ahead; `map` over a vector gives a vector, and over a generator it is lazy.
 // @SEEN-FROM: 00-vs-python.html#iterators
 // @FR-I-Cursor: a cursor is a place — a `for` goes on where a `#next` left it.
 // @FR-I-Peek: `peek` answers the item the next step gives and leaves it in the cursor.
-// @FR-I-Map: `map` is the comprehension over the same loop, a fresh vector.
+// @FR-I-Map: `map` gives back the kind it was given: a vector over a vector, a generator over a cursor.
 // @FR-G-Next: a step runs the generator up to its next `yield`.
 // @SCRIPT — the page's block is a top-level window.
 
@@ -24,12 +24,8 @@ taken = it#next ?? 0;            // 10
 
 doubled = [1, 2, 3].map(|x| { x * 2 });    // [2, 4, 6] — a vector, built at once
 
-// The lazy form is a generator: nothing runs until an item is asked for.
-fn lazy_map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
-    #ends "self ends"
-    for x in self { yield f(x); }
-}
-big = squares(1000000).lazy_map(|x| { x + 1 });
+// Over a generator map is lazy: nothing runs until an item is asked for.
+big = squares(1000000).map(|x| { x + 1 });
 only = big#next ?? 0;            // 2 — one square was made, not a million
 
 assert(first == 1 and "{rest}" == "[4,9,16]", "a step, then the loop takes the rest: {first} {rest}");

@@ -97,7 +97,8 @@ pub struct HostTable {
 
 /// The [`HostTable`] layout version; a cdylib refuses a table of another.  10: a hosted unit
 /// and the interpreter tell each other their vector moves (`HostedTable::walk`, `walk_peer`).
-pub const HOST_ABI: u32 = 10;
+/// 11: a hosted unit logs through the interpreter (`HostedTable::log`, `log_on`).
+pub const HOST_ABI: u32 = 11;
 
 /// The `text_len` of a text answer that is the null text (`@FR-L-Null-Text`): its pointer is
 /// not null, because a null `text_ptr` says the call answered no text at all.
@@ -218,6 +219,25 @@ pub struct HostedTable {
         live: *const u32,
         apply: crate::walks::PeerApply,
     ),
+    /// A record a hosted unit logs, of severity `sev` (0 info … 3 fatal): written and counted in
+    /// this context (`Stores::log`), so a program and its libraries share one logger, and a
+    /// `par` worker's counts reach its starter whichever of the two logged.
+    pub log: unsafe extern "C" fn(
+        stores: *mut Stores,
+        sev: u32,
+        msg: *const u8,
+        msg_len: usize,
+        file: *const u8,
+        file_len: usize,
+        line: u32,
+    ),
+    /// Whether a record of severity `sev` from `file` would be written (`Stores::log_on`).
+    pub log_on: unsafe extern "C" fn(
+        stores: *mut Stores,
+        sev: u32,
+        file: *const u8,
+        file_len: usize,
+    ) -> u32,
 }
 
 /// `@FR-C-Boundary` — the store contexts hosted C units keep for one `Stores`, one per unit it called

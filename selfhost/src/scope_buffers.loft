@@ -37,7 +37,8 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
 }
 
 // `{ t = call(…); if !t { return }; t }`, the call a
-// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).
+// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).  A block that
+// ends in such a block (`x = { k = i; mk(k)! }`) hands on what that one yields.
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
@@ -47,6 +48,9 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   k = len(ops);
   if k == 0 {
     return [];
+  }
+  if scope_fn::unspan(ops[k - 1]!) is NdBlock {
+    return coalesce_tail_calls(ops[k - 1]!);
   }
   t = match scope_fn::unspan(ops[k - 1]!) { NdVar { n } => n, _ => -1 };
   if t < 0 {

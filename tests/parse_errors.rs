@@ -6453,7 +6453,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
     code!(
         "enum Arm { A { v: integer }, B { w: integer }, C }
 fn f(e: Arm) -> integer {
@@ -6465,7 +6465,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
 }
 
 // loft#2312 — `(F-Block)` asks a `;` only of a construct that ends in a VALUE.  A `match`

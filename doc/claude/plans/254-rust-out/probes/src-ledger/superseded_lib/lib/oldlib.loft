@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Probe library for @PLN254 Part 7 row 6: `#superseded` declared in an imported library.
+
+pub fn fresh(x: integer) -> integer {
+  x + 1
+}
+
+pub fn stale(x: integer) -> integer {
+  fresh(x)
+} #superseded "fresh"

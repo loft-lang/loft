@@ -563,6 +563,8 @@ fn c_par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: in
 #c "loft_crt_par_row" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer);
 #c "loft_crt_par_row_wide" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_par_pack(io: vector<integer>, tp: integer, size: integer);
+#c "loft_crt_par_pack" "void(int64_t*, int64_t, int64_t, int64_t)"
 fn c_par_row_tuple(store: integer, rec: integer, pos: integer, stk: integer, at: integer, plan: vector<integer>);
 #c "loft_crt_par_row_tuple" "void(int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_group_finish(elem: integer, held: integer, nullable: integer, ps: integer, pr: integer, pp: integer, rs: integer, rr: integer, rp: integer, m: vector<integer>);
@@ -1076,6 +1078,13 @@ pub fn par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: 
 // A `par` row passed wide: `n` bytes of the row copied to stack `at`.
 pub fn par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer) {
   c_par_row_wide(store, rec, pos, stk, at, n);
+}
+
+// A `par` worker's record result `io[0..3]`, of type `tp` and `size` bytes, moved into the store
+// its queue's rows are packed in, `io[3..6]` — made here for the first of them.  Both are written
+// back.
+pub fn par_pack(io: vector<integer>, tp: integer, size: integer) {
+  c_par_pack(io, tp, size);
 }
 
 // A tuple row re-laid out for a worker taking the tuple, by the image's plan
@@ -2942,4 +2951,67 @@ pub fn claim(path: text, wait_ms: integer) -> integer {
 
 pub fn unclaim(h: integer, path: text) {
   c_unclaim(h, path, path.size());
+}
+
+fn c_strict_reset();
+#c "loft_crt_strict_reset" "void()"
+
+fn c_strict_violations() -> integer;
+#c "loft_crt_strict_violations" "int64_t()"
+
+fn c_poison_enabled() -> integer;
+#c "loft_crt_poison_enabled" "int64_t()"
+
+fn c_nstores() -> integer;
+#c "loft_crt_nstores" "int64_t()"
+
+pub fn strict_reset() {
+  c_strict_reset();
+}
+
+pub fn strict_violations() -> integer {
+  c_strict_violations()
+}
+
+pub fn poison_enabled() -> boolean {
+  c_poison_enabled() != 0
+}
+
+pub fn nstores() -> integer {
+  c_nstores()
+}
+
+fn c_log_reset();
+#c "loft_crt_log_reset" "void()"
+
+fn c_live_texts() -> integer;
+#c "loft_crt_live_texts" "int64_t()"
+
+fn c_release_halted_text_slot(store: integer, at: integer);
+#c "loft_crt_release_halted_text_slot" "void(int64_t, int64_t)"
+
+fn c_text_tl_reset();
+#c "loft_crt_text_tl_reset" "void()"
+
+fn c_text_tl_summary();
+#c "loft_crt_text_tl_summary" "void()"
+
+pub fn log_reset() {
+  c_log_reset();
+}
+
+pub fn live_texts() -> integer {
+  c_live_texts()
+}
+
+pub fn release_halted_text_slot(store: integer, at: integer) {
+  c_release_halted_text_slot(store, at);
+}
+
+pub fn text_tl_reset() {
+  c_text_tl_reset();
+}
+
+pub fn text_tl_summary() {
+  c_text_tl_summary();
 }

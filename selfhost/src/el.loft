@@ -78,7 +78,9 @@ pub struct CaptureRead {
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
-// attribute wears the element's `Reference` spelling), with the vector's type.
+// attribute wears the element's `Reference` spelling), with the vector's type.  A keyed collection
+// is spelled so too and kept here: its records' hooks are the author's to run (`@FR-H-Drop-Not`),
+// so the cascade passes over it.
 pub struct SharedVec {
   pub rec: integer,
   pub name: text,
@@ -246,6 +248,15 @@ pub struct GuardCheck {
   pub root: integer,
   pub guard: ir::Node,
   pub at: integer
+}
+
+// `@FR-B-Disturb` — a write into what a call answers by `&`: the record written, the byte in it,
+// where, and the function the write is in.  Whether the record was looked up by its key is asked once every body is final.
+pub struct KeyWriteCheck {
+  pub host: ir::Node,
+  pub offset: integer,
+  pub at: integer,
+  pub def_nr: integer
 }
 
 pub struct FnLinkEdge {
@@ -663,6 +674,7 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
   pub in_return_type: boolean = false,
@@ -830,6 +842,12 @@ pub struct El {
   // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  pub bind_sites: vector<text> = [],
+  pub bind_counts: vector<integer> = [],
+  // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being
+  // lowered reads a member of (at most one); it goes in front of that assignment.
+  pub held_record: vector<ir::Node> = [],
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],

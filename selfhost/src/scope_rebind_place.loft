@@ -88,11 +88,11 @@ fn has_call_pair(code: ir::Node) -> boolean {
   match scope_fn::unspan(code) {
     NdBlock { block } => {
       for op in block[0]!.operators {
-        is = binds_call(op);
-        if was && is {
+        now = binds_call(op);
+        if was && now {
           return true;
         }
-        was = is;
+        was = now;
       }
     },
     _ => {}
@@ -444,7 +444,7 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
   if own::heap_def_nr(at) != td {
     return -1;
   }
-  // On its null path the local holds no record and hands the callee a null buffer, which every
+  // `@FR-N-Shape`: on its null path the local holds no record and hands the callee a null buffer, which every
   // literal exit mints: the callee must meet the null it would have met.
   if (lt is TyOptional) && !(at is TyOptional) {
     return -1;
@@ -1440,7 +1440,7 @@ fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
       },
       NdCall { def_nr, args } => {
         name = scope_args::def_name(cx.b, def_nr);
-        // An update of the parameter, `S { f: e, ..p }`: its base copy into the buffer, ahead of
+        // An update of the parameter, `S { f: e, ..p }` (@PLN236): its base copy into the buffer, ahead of
         // every write, is a record copied onto itself at a rebind site.
         if name == "OpCopyRecord" && !seen_write && len(args) == 3 && cx.p_var >= 0 && is_var(args[0]!, cx.p_var) && is_var(args[1]!, cx.buf_var) {
           continue;

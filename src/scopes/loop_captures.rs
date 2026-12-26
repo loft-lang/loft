@@ -1,0 +1,556 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! loft#3010, `@FR-L-CapOwn` — a closure built in a loop and kept past its pass owns a COPY of a
+//! value it captured from outside the pass.
+//!
+//! `for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }`: `c` is the pass's own, and
+//! the record of `f` takes it over.  `v` is one value for every pass, so the records of several
+//! passes would share it with each other and with the frame, and which of them lets go of it last
+//! is a fact of the run.  Where nobody can tell a copy from the original, each build takes one,
+//! a local of the pass as `c` is: every capture of the record is then its own, and `v` stays the
+//! frame's.  Where somebody can — the value is written after the build, or releasing it runs a
+//! `drop` — the program is refused ([`refusals`]).
+//!
+//! Only a build that needs it copies: one that also captures a value the pass made, in a branch
+//! or ahead of another bind of it, or whose closure two variables from outside the loop keep.
+//! Every other build in a loop shares what it captured, as one outside a loop does.
+//!
+//! `LOFT_NO_LOOP_CAPTURE_COPY=1` shares it in every build and refuses none.
+
+use super::capture_builds::captures_rebound_in_a_loop;
+use super::closure_keep::pass_confined_records;
+use super::kept_closure::{At, Body};
+use super::reshape_refusals::ReshapeRefusal;
+use crate::data::{Block, Data, DefType, Deps, Type, Value, v_if, v_set};
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use crate::use_analysis::{lambda_writes_capture, written_through_locals};
+use crate::variables::Function;
+
+/// The block of a closure build: `OpDatabase(record, …)`, the capture writes, the fn-ref.
+const BUILD: &str = "fn_ref_with_closure";
+/// The block that writes a closure into a struct's field: the record is a child of the struct,
+/// and the one it displaces is released whole ahead of the capture writes.
+const FIELD_BUILD: &str = crate::parser::closures::FN_FIELD_REPLACE;
+
+/// One closure build in a loop.
+struct Build {
+    /// The build's block, by address.
+    node: *const Value,
+    record: u16,
+    /// The captured locals written into the record, each with its slot's offset.
+    captures: Vec<(i32, u16)>,
+    lambda: u32,
+    at: At,
+    /// How many of the body's assignments the text writes ahead of it.
+    after: usize,
+}
+
+/// Why a captured value cannot be copied for each pass.
+enum Why {
+    Written,
+    Drops,
+    Kind,
+}
+
+/// What each build that needs it does with a value from outside its pass.
+#[derive(Default)]
+struct Plan {
+    copies: HashMap<*const Value, Vec<u16>>,
+    refused: Vec<(u32, u16, u16, Why)>,
+}
+
+/// Give each closure built in a loop a copy of the outer values it captures.
+pub(super) fn own_copy_per_build(code: &mut Value, vars: &mut Function, data: &Data) {
+    let plan = plan(code, vars, data);
+    if plan.copies.is_empty() {
+        return;
+    }
+    let mut left = HashSet::default();
+    let mut copied = HashSet::default();
+    place(code, &plan, vars, data, &mut copied);
+    code.walk(&mut |n| left.extend(captured(n, data).map(|(_, x)| x)));
+    for x in copied.difference(&left) {
+        // Every record that captured `x` took a copy: the frame's own again.
+        vars.clear_captured(*x);
+    }
+}
+
+/// The refusals of definition `d_nr`.
+pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+    let def = data.def(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+        return Vec::new();
+    }
+    let vars = &def.variables;
+    let mut told = HashSet::default();
+    plan(&def.code, vars, data)
+        .refused
+        .into_iter()
+        .filter(|(line, _, x, _)| told.insert((*line, *x)))
+        .map(|(line, own, x, why)| {
+            let x = vars.name(x);
+            let read = format!("read what it needs of `{x}` into a variable of the loop first");
+            let (why, cure) = match why {
+                Why::Written => (
+                    format!("`{x}` is written after the closure is made"),
+                    format!(
+                        "copy `{x}` into a variable of the loop first (`own = {x}`) and use that \
+                         in the closure"
+                    ),
+                ),
+                Why::Drops => (format!("releasing `{x}` runs a `drop`"), read),
+                Why::Kind => (format!("`{x}` is not a struct or a vector"), read),
+            };
+            let with = if own == u16::MAX {
+                String::new()
+            } else {
+                format!(" with `{}`, made in the pass", vars.name(own))
+            };
+            ReshapeRefusal {
+                file: def.position.file.to_string(),
+                line: if line == 0 { def.position.line } else { line },
+                message: format!(
+                    "a closure made in this loop cannot be kept after its pass: it captures \
+                     `{x}`, from outside the pass{with}, and {why}, so each pass cannot have a \
+                     copy of its own — {cure}, or make the closure after the loop"
+                ),
+            }
+        })
+        .collect()
+}
+
+/// Read what the builds of `code` do with the values from outside their pass.
+fn plan(code: &Value, vars: &Function, data: &Data) -> Plan {
+    let mut plan = Plan::default();
+    if crate::keys::loop_capture_copy_off()
+        || !(0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
+    {
+        return plan;
+    }
+    let mut body = Body::default();
+    body.walk(code, &At::default(), data);
+    let mut builds = Vec::new();
+    find(code, &At::default(), &mut 0, &mut 0, data, &mut builds);
+    if builds.iter().all(|b| b.at.loops.is_empty()) {
+        return plan;
+    }
+    let confined = pass_confined_records(data, vars, code);
+    let mut rebound = HashSet::default();
+    captures_rebound_in_a_loop(
+        code,
+        data.def_nr("OpSetDbRef"),
+        data.def_nr("OpFnRefClosure"),
+        &mut rebound,
+    );
+    let mut made: HashMap<u16, Vec<At>> = HashMap::default();
+    fills(code, &At::default(), &mut 0, data, &mut made);
+    for b in builds.iter().filter(|b| !b.at.loops.is_empty()) {
+        let Type::Reference(record, _) = vars.tp(b.record).base() else {
+            continue;
+        };
+        if confined.contains(record) {
+            continue;
+        }
+        // The pass's own: a record made in it, or a closure or a cell copied for it.
+        // @FR-O-Proxy asks copy — whether the pass gives its closure a copy of what lies outside it.
+        let own = |x: u16| {
+            crate::data::is_dbref(vars.tp(x).base())
+                && !matches!(vars.tp(x).base(), Type::Vector(..))
+                && vars.tp(x).depend().is_empty()
+                && made
+                    .get(&x)
+                    .is_some_and(|m| m.iter().all(|at| at.in_innermost_of(&b.at)))
+        };
+        let crossed = b
+            .captures
+            .iter()
+            .map(|c| c.1)
+            .find(|x| own(*x) && rebound.contains(x));
+        if crossed.is_none() && !body.kept_twice(b.record, &b.at, b.after, vars) {
+            continue;
+        }
+        for &(_, x) in &b.captures {
+            if own(x) || !shared(x, vars) {
+                continue;
+            }
+            match refused(code, b, x, &builds, vars, data) {
+                Some(why) => {
+                    plan.refused
+                        .push((b.at.line, crossed.unwrap_or(u16::MAX), x, why));
+                }
+                None => plan.copies.entry(b.node).or_default().push(x),
+            }
+        }
+    }
+    plan
+}
+
+/// Is `x` a value in a store of this frame?  What an argument lends is the caller's to release.
+fn shared(x: u16, vars: &Function) -> bool {
+    let mut seen = HashSet::default();
+    let mut work = vec![x];
+    while let Some(v) = work.pop() {
+        if v >= vars.count() || vars.is_argument(v) {
+            return false;
+        }
+        if seen.insert(v) {
+            work.extend(vars.tp(v).depend());
+        }
+    }
+    crate::data::is_dbref(vars.tp(x).base())
+}
+
+/// Could a program tell a copy of `x`, made at build `b`, from the original?
+fn refused(
+    code: &Value,
+    b: &Build,
+    x: u16,
+    builds: &[Build],
+    vars: &Function,
+    data: &Data,
+) -> Option<Why> {
+    match vars.tp(x).base() {
+        Type::Vector(..) | Type::Enum(_, true, _) => {}
+        Type::Reference(d, _) if data.def(*d).label().starts_with("__cell_") => {
+            return Some(Why::Written);
+        }
+        Type::Reference(..) => {}
+        _ => return Some(Why::Kind),
+    }
+    if data.type_owns_droppable_anywhere(vars.tp(x)) {
+        return Some(Why::Drops);
+    }
+    let same = one_store(x, vars);
+    let by_closure = builds.iter().any(|o| {
+        o.captures
+            .iter()
+            .any(|(at, y)| same.contains(y) && lambda_writes_capture(data, o.lambda, *at))
+    });
+    let mut later = Vec::new();
+    let _ = after(code, b.node, x, &mut later);
+    let by_frame = later.iter().any(|n| {
+        written_through_locals(n, data)
+            .iter()
+            .any(|w| same.contains(w))
+    });
+    (by_closure || by_frame).then_some(Why::Written)
+}
+
+/// The locals that may name `x`'s store or a place in it.
+fn one_store(x: u16, vars: &Function) -> HashSet<u16> {
+    let mut same = HashSet::default();
+    let mut work = vec![x];
+    while let Some(v) = work.pop() {
+        if v < vars.count() && same.insert(v) {
+            work.extend(vars.tp(v).depend());
+        }
+    }
+    loop {
+        let before = same.len();
+        for v in 0..vars.count() {
+            if !matches!(vars.tp(v).base(), Type::Function(..))
+                && vars.tp(v).depend().iter().any(|d| same.contains(d))
+            {
+                same.insert(v);
+            }
+        }
+        if same.len() == before {
+            return same;
+        }
+    }
+}
+
+/// The parts of `n` that run after `build` while `x` holds what the build captured: what follows
+/// it, and every loop around it that does not bind `x` itself.  A `break` or a `return` behind the
+/// build skips the rest of what it leaves (`if hit { f = fn() { … }; break; }`).  Answers how many
+/// loops are still being left where `n` holds the build: 0 where the code behind `n` runs next.
+fn after<'a>(n: &'a Value, build: *const Value, x: u16, out: &mut Vec<&'a Value>) -> Option<usize> {
+    let n = n.unspan();
+    if std::ptr::eq(n, build) {
+        return Some(0);
+    }
+    if let Value::If(test, t, f) = n {
+        // One arm never runs behind the other.
+        if after(test, build, x, out).is_some() {
+            out.extend([&**t, &**f]);
+            return Some(0);
+        }
+        return after(t, build, x, out).or_else(|| after(f, build, x, out));
+    }
+    let mut found = None;
+    n.for_each_child(&mut |c| match found {
+        None => found = after(c, build, x, out),
+        Some(0) => {
+            out.push(c);
+            found = match c.unspan() {
+                Value::Break(up) => Some(*up as usize + 1),
+                Value::Return(_) => Some(usize::MAX),
+                _ => found,
+            };
+        }
+        Some(_) => {}
+    });
+    let leaving = found?;
+    if !matches!(n, Value::Loop(_)) {
+        return found;
+    }
+    if leaving == 0
+        && !n.any_node(&mut |m| matches!(m, Value::Set(v, rhs) if *v == x && !matches!(rhs.unspan(), Value::Null)))
+    {
+        out.push(n);
+    }
+    Some(if leaving == usize::MAX {
+        leaving
+    } else {
+        leaving.saturating_sub(1)
+    })
+}
+
+/// The lambda and the record local of the closure build `b` is.
+fn built(b: &Block, data: &Data) -> Option<(u32, u16)> {
+    let last = b.operators.last()?.unspan();
+    if b.name == BUILD {
+        let Value::FnRef(lambda, record, _) = last else {
+            return None;
+        };
+        return Some((u32::try_from(*lambda).ok()?, *record));
+    }
+    if b.name != FIELD_BUILD {
+        return None;
+    }
+    let record = b.operators.iter().find_map(|op| match op.unspan() {
+        Value::Call(_, args) if captured(op.unspan(), data).is_some() => match args[0].unspan() {
+            Value::Var(r) => Some(*r),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let mut lambda = None;
+    last.walk(&mut |n| {
+        if let Value::Set(_, rhs) = n
+            && let Value::Int(d) = rhs.unspan()
+        {
+            lambda = u32::try_from(*d).ok();
+        }
+    });
+    Some((lambda?, record))
+}
+
+/// The closure builds of `n`; `at` as [`Body::walk`] counts loops and assignments.
+fn find(n: &Value, at: &At, loops: &mut u32, sets: &mut usize, data: &Data, out: &mut Vec<Build>) {
+    let n = n.unspan();
+    if matches!(n, Value::Set(..)) {
+        *sets += 1;
+    }
+    if let Value::Block(b) = n
+        && let Some((lambda, record)) = built(b, data)
+    {
+        out.push(Build {
+            node: std::ptr::from_ref(n),
+            record,
+            captures: b
+                .operators
+                .iter()
+                .filter_map(|op| captured(op.unspan(), data))
+                .collect(),
+            lambda,
+            at: at.clone(),
+            after: *sets,
+        });
+    }
+    let mut inside = at.clone();
+    if matches!(n, Value::Loop(_)) {
+        *loops += 1;
+        inside.loops.push(*loops);
+    }
+    n.for_each_child(&mut |c| {
+        if let Value::Line(l) = c.unspan() {
+            inside.line = *l;
+        }
+        find(c, &inside, loops, sets, data, out);
+    });
+}
+
+/// Where each local is given a value: an assignment, or the store a literal is built in.
+fn fills(n: &Value, at: &At, loops: &mut u32, data: &Data, out: &mut HashMap<u16, Vec<At>>) {
+    let n = n.unspan();
+    match n {
+        Value::Set(v, rhs) if !matches!(rhs.unspan(), Value::Null) => {
+            out.entry(*v).or_default().push(at.clone());
+        }
+        Value::Call(d, args) if data.def(*d).name() == "OpDatabase" => {
+            if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                out.entry(*v).or_default().push(at.clone());
+            }
+        }
+        _ => {}
+    }
+    let mut inside = at.clone();
+    if matches!(n, Value::Loop(_)) {
+        *loops += 1;
+        inside.loops.push(*loops);
+    }
+    n.for_each_child(&mut |c| fills(c, &inside, loops, data, out));
+}
+
+/// The slot and the local of a capture write `OpSetDbRef(record, slot, x)`.
+fn captured(n: &Value, data: &Data) -> Option<(i32, u16)> {
+    let Value::Call(d, args) = n else {
+        return None;
+    };
+    if *d != data.def_nr("OpSetDbRef") {
+        return None;
+    }
+    match (args.get(1)?.unspan(), args.get(2)?.unspan()) {
+        (Value::Int(at), Value::Var(x)) => Some((*at, *x)),
+        _ => None,
+    }
+}
+
+/// Put each build's copies ahead of the statement it lies in, and let the build read them.
+fn place(n: &mut Value, plan: &Plan, vars: &mut Function, data: &Data, copied: &mut HashSet<u16>) {
+    let n = n.unspan_mut();
+    let ops = match n {
+        Value::Block(b) | Value::Loop(b) if b.name != BUILD && b.name != FIELD_BUILD => {
+            &mut b.operators
+        }
+        Value::Insert(ops) => ops,
+        other => {
+            other.for_each_child_mut(&mut |c| place(c, plan, vars, data, copied));
+            return;
+        }
+    };
+    let mut at = 0;
+    while at < ops.len() {
+        let mut ahead = Vec::new();
+        take(&mut ops[at], plan, vars, data, copied, &mut ahead);
+        place(&mut ops[at], plan, vars, data, copied);
+        let made = ahead.len();
+        ops.splice(at..at, ahead);
+        at += made + 1;
+    }
+}
+
+/// The builds of statement `n` outside any statement list of its own.
+fn take(
+    n: &mut Value,
+    plan: &Plan,
+    vars: &mut Function,
+    data: &Data,
+    copied: &mut HashSet<u16>,
+    ahead: &mut Vec<Value>,
+) {
+    let n = n.unspan_mut();
+    if let Some(xs) = plan.copies.get(&std::ptr::from_ref(n)) {
+        let mut named: HashMap<u16, u16> = HashMap::default();
+        for &x in xs {
+            named.entry(x).or_insert_with(|| copy(x, vars, data, ahead));
+            copied.insert(x);
+        }
+        if let Value::Block(b) = n {
+            let fresh = b.name == FIELD_BUILD;
+            read_the_copies(&mut b.operators, &named, fresh, vars, data);
+        }
+        return;
+    }
+    if !matches!(n, Value::Block(_) | Value::Loop(_) | Value::Insert(_)) {
+        n.for_each_child_mut(&mut |c| take(c, plan, vars, data, copied, ahead));
+    }
+}
+
+/// Make a build write its copies into the record, which first releases the ones of an earlier
+/// pass it still holds.  A record with a `drop` to run releases all it holds in one step
+/// (`Scopes::displaced_drop`), these with it; so does the write of a field (`fresh`).
+fn read_the_copies(
+    ops: &mut Vec<Value>,
+    named: &HashMap<u16, u16>,
+    fresh: bool,
+    vars: &Function,
+    data: &Data,
+) {
+    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let set = data.def_nr("OpSetDbRef");
+    let mut displaced = Vec::new();
+    for op in ops.iter_mut() {
+        if let Value::Call(d, args) = op.unspan_mut()
+            && *d == set
+            && let [record, slot, held] = args.as_mut_slice()
+            && let Value::Var(x) = held.unspan()
+            && let Some(c) = named.get(x)
+        {
+            *held = Value::Var(*c);
+            if let Value::Var(r) = record.unspan()
+                && !fresh
+                && !data.type_owns_droppable_anywhere(vars.tp(*r))
+            {
+                let old = call("OpGetDbRef", vec![record.clone(), slot.clone()]);
+                let built = v_if(
+                    call("OpRefIsNull", vec![record.clone()]),
+                    Value::Boolean(false),
+                    call("OpConvBoolFromRef", vec![record.clone()]),
+                );
+                // The copy was made on this pass, so the slot never holds it already.
+                let release = call("OpFreeRef", vec![old]);
+                displaced.push(v_if(built, release, Value::Null));
+            }
+        }
+    }
+    if fresh {
+        return;
+    }
+    // The build's own release of what a slot held named the outer value.
+    let mut kept = std::mem::take(ops);
+    kept.retain(|op| {
+        !(matches!(op.unspan(), Value::If(..))
+            && op.any_node(&mut |n| matches!(n, Value::Var(x) if named.contains_key(x))))
+    });
+    displaced.append(&mut kept);
+    *ops = displaced;
+}
+
+/// The statements that copy `x`, into `ahead`; answers the local that holds the copy.
+fn copy(x: u16, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16 {
+    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let kt = |d: u32| Value::Int(i32::from(data.def(d).known_type()));
+    let tp = vars.tp(x).base().clone();
+    let (tp, element) = match tp {
+        Type::Vector(element, _) => (Type::Vector(element.clone(), Deps::none()), Some(element)),
+        Type::Enum(d, held, _) => (Type::Enum(d, held, Deps::none()), None),
+        Type::Reference(d, _) => (Type::Reference(d, Deps::none()), None),
+        other => (other, None),
+    };
+    // Named as the slot it fills: a capture is looked up by its local's name.
+    let name = vars.name(x).to_string();
+    let first = vars.add_temp_var(&name, &tp);
+    let c = vars.copy_variable(first);
+    vars.set_captured(c);
+    // The build that follows gives it to the record on every run: the frame has no release of it.
+    vars.set_skip_free(c);
+    let (from, to) = (Value::Var(x), Value::Var(c));
+    let steps = if let Some(element) = element {
+        let whole = data.def_nr(&data.vector_wrapper_name(&element));
+        vec![
+            call("OpDatabase", vec![to.clone(), kt(whole)]),
+            call("OpSetInt4", vec![to.clone(), Value::Int(0), Value::Int(0)]),
+            call(
+                "OpAppendVector",
+                vec![to, from.clone(), kt(data.type_def_nr(&element))],
+            ),
+        ]
+    } else {
+        let d = tp.heap_def_nr().unwrap_or(u32::MAX);
+        vec![
+            call("OpDatabase", vec![to.clone(), kt(d)]),
+            call("OpCopyRecord", vec![from.clone(), to, kt(d)]),
+        ]
+    };
+    ahead.push(v_set(c, Value::Null));
+    ahead.push(v_if(
+        call("OpConvBoolFromRef", vec![from]),
+        Value::Insert(steps),
+        Value::Null,
+    ));
+    c
+}

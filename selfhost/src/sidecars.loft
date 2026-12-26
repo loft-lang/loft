@@ -324,11 +324,17 @@ fn is_inline_scalar(ts: vector<ir::DbType>, tp: integer) -> boolean {
   }
 }
 
+// `Stores::is_copyable_field`.  A type that holds itself is not copyable: a chain of types longer
+// than there are types has met one twice.
 fn is_copyable_field(ts: vector<ir::DbType>, tp: integer) -> boolean {
+  copyable_below(ts, tp, 0)
+}
+
+fn copyable_below(ts: vector<ir::DbType>, tp: integer, depth: integer) -> boolean {
   if is_inline_scalar(ts, tp) || tp == 5 {
     return true;
   }
-  if tp < 0 || tp >= len(ts) {
+  if tp < 0 || tp >= len(ts) || depth > len(ts) {
     return false;
   }
   match ts[tp]!.parts[0] {
@@ -338,13 +344,13 @@ fn is_copyable_field(ts: vector<ir::DbType>, tp: integer) -> boolean {
       }
       if content >= 0 && content < len(ts) {
         is_rec = match ts[content]!.parts[0] { PtStruct => true, PtEnumValue => true, _ => false };
-        return is_rec && is_copyable_field(ts, content);
+        return is_rec && copyable_below(ts, content, depth + 1);
       }
       false
     },
     PtStruct { fields } => {
       for f in fields {
-        if !is_copyable_field(ts, f.content) {
+        if !copyable_below(ts, f.content, depth + 1) {
           return false;
         }
       }
@@ -352,7 +358,7 @@ fn is_copyable_field(ts: vector<ir::DbType>, tp: integer) -> boolean {
     },
     PtEnumValue { fields } => {
       for f in fields {
-        if !is_copyable_field(ts, f.content) {
+        if !copyable_below(ts, f.content, depth + 1) {
           return false;
         }
       }
@@ -360,7 +366,7 @@ fn is_copyable_field(ts: vector<ir::DbType>, tp: integer) -> boolean {
     },
     PtEnum { values } => {
       for v in values {
-        if v.nr != 65535 && !is_copyable_field(ts, v.nr) {
+        if v.nr != 65535 && !copyable_below(ts, v.nr, depth + 1) {
           return false;
         }
       }

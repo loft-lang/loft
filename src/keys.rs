@@ -1917,7 +1917,8 @@ pub fn no_moved_buffer() -> bool {
 /// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
 /// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds
 /// the branch as one value, and the hooks run once per producer or never (loft#2982); a function
-/// value's droppables run none, and an operand's store stays to the end (loft#2984).
+/// value's droppables run none, and an operand's store stays to the end (loft#2984).  An append of
+/// a branch, `k += r ?? []`, is one append there, and `r` keeps the hooks `k` took (loft#3097).
 pub fn binds_in_arms() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
@@ -3164,6 +3165,15 @@ pub fn ref_home_disabled() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_REF_HOME"))
 }
 
+/// `@FR-H-RefSet` — `LOFT_NO_STAGED_REFERENCE=1` stages a `reference<T>` field of a literal as any
+/// record field is, a copy of the record the value names (`Parser::stage_reference`): the holder
+/// then names a record that ends with the frame.
+#[must_use]
+pub fn staged_reference_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_STAGED_REFERENCE"))
+}
+
 /// @PLN155 phase 2b — which readers DECLINE on `Own::Unknown` instead of keeping the answer
 /// they gave when the fail-open still spelled itself `Owned`?
 ///
@@ -4025,6 +4035,34 @@ pub fn captured_closure_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
 }
 
+/// `LOFT_NO_BUILT_RECORD_LEAVES=1` — an exit's sweep asks the frame's fn-refs who keeps the record
+/// of the closure the returned value builds (`free_vars::built_records`, `@FR-L-CapKeep`).
+#[must_use]
+pub fn built_record_leaves_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_BUILT_RECORD_LEAVES"))
+}
+
+/// `LOFT_NO_CAPTURED_LOCAL_COPY=1` — a captured local rebound from a whole local names that local's
+/// record instead of copying it (`bind_lowering::captured_whole_copy`, `@FR-B-Copy`, loft#3010).
+/// `LOFT_NO_OWNER_WITNESS=1` says so too: it shows the pointer form the witness releases.
+#[must_use]
+pub fn captured_local_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_CAPTURED_LOCAL_COPY") || !owner_witness_enabled())
+}
+
+/// `LOFT_NO_LOOP_CAPTURE_COPY=1` — a closure built in a loop and kept past its pass shares the
+/// outer values it captures instead of owning a copy (`loop_captures`, `@FR-L-CapOwn`, loft#3010).
+/// The two switches of the witness say so too: they show the shared store it releases.
+#[must_use]
+pub fn loop_capture_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        env_set("LOFT_NO_LOOP_CAPTURE_COPY") || !kept_capture_witness() || !owner_witness_enabled()
+    })
+}
+
 /// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
 /// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
 #[must_use]
@@ -4085,6 +4123,61 @@ pub fn kept_record_handover() -> bool {
 pub fn kept_capture_witness() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
+}
+
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` — a captured local bound to a call's answer after an early null
+/// keeps the plain bind (`bind_lowering::captured_call_arm`): `k = part(x)` leaves `k` in `x`'s
+/// store, and the closure record and `x`'s owner both free it (`@FR-B-Copy`, `@FR-L-CapHeap`).
+#[must_use]
+pub fn captured_bind_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
+}
+
+/// `LOFT_NO_UNWRAPPED_MEMBER_COPY=1` — a record read through `!`, `?` or `??` and put into a tuple
+/// (`t.0 = v[0]!`) is taken for a value the expression built and not copied: the tuple and the
+/// source both release it (`Parser::an_arm_answers`, `@FR-T-Cons`).
+#[must_use]
+pub fn unwrapped_member_aliased() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNWRAPPED_MEMBER_COPY"))
+}
+
+/// `LOFT_NO_TUPLE_NAME_PLACE=1` — a name destructured from a tuple, or bound by a tuple pattern,
+/// does not count as a view of the tuple it came from: a write of the tuple's member releases the
+/// record under it (`scopes::view_walk`, `@FR-B-Copy`).
+#[must_use]
+pub fn tuple_name_unread() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_NAME_PLACE"))
+}
+
+/// `LOFT_NO_PLACE_REBIND_ENDS=1` — a view into a record local survives the local's rebind to a
+/// place (`x = mk(); k = x.sub[0]!; x = o.sub[0]; k.n`), and reads the record the rebind released
+/// (`scopes::view_walk::released_by_place`, `@FR-B-Disturb`).
+#[must_use]
+pub fn place_rebind_ends_nothing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_PLACE_REBIND_ENDS"))
+}
+
+/// `LOFT_NO_INNER_STORE_COPY=1` — a plain bind of a variable declared outside a block stays a
+/// view of a store that ends with the block, and reads whatever lies there next
+/// (`scopes::view_walk::end_inner_stores`, `@FR-B-Copy`).
+#[must_use]
+pub fn inner_store_view_kept() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_INNER_STORE_COPY"))
+}
+
+/// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
+/// as its only owner where the fn-ref leaves inside a closure that captured it
+/// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame
+/// frees the capture the returned one goes on reading (`@FR-L-CapOne`).
+#[must_use]
+pub fn captor_leaver_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTOR_LEAVER"))
 }
 
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
@@ -4249,6 +4342,15 @@ pub fn chosen_closure_capture() -> bool {
 pub fn viewed_value_capture() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
+}
+
+/// `LOFT_NO_LOOP_BUILDS_COEXIST=1` — two closures built in opposite arms inside a loop count as
+/// never built on one run (`@FR-L-CapOne`), though two passes run two arms: both own the value
+/// and it is freed twice, and a written scalar both share is not refused.
+#[must_use]
+pub fn loop_builds_coexist() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILDS_COEXIST"))
 }
 
 /// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
@@ -4469,14 +4571,6 @@ pub fn unbox_yield_handover_off() -> bool {
 pub fn c_own_tuple_member_bind() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_C_OWN_TUPLE_MEMBER_BIND"))
-}
-
-/// `LOFT_C_OWN_ELEMENT_COPY=1` — the C writer copies a projection into a rebound record local on
-/// its own test again, not only where `bind_lowering::re_bind` decides the copy (`R2d`).
-#[must_use]
-pub fn c_own_element_copy() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_C_OWN_ELEMENT_COPY"))
 }
 
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,

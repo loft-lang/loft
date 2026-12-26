@@ -1007,7 +1007,7 @@ impl Parser {
             }
             arms.push((pattern_val, arm_code, arm_type, guard_opt));
             if has_wildcard {
-                self.lexer.has_token(","); // optional trailing comma
+                self.optional_arm_separator();
                 // The enum path's twin — a total `_` matches everything, so an arm after it can
                 // never be selected.  Breaking straight to the closing-brace expectation
                 // reported "Expect token }" and then cascaded into four more errors about the

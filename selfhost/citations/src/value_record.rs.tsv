@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_cgen/src/cgen_value.loft
+port	lib/loft_opt/src/opt_tuple_reads.loft
 port	selfhost/src/ir_value_record.loft
 port	selfhost/src/ir_vr_plan.loft
 port	selfhost/src/ir_vr_rewrite.loft

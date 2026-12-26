@@ -112,13 +112,18 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   **Green: a PR can be cut from the commit.**  Red does not take the branch back: the fix goes into
   the next pass, or onto `daily-pr`.
 - **The round only reports** (`.github/workflows/ready-round.yml`): the full loft-in-loft run, and
-  the programs moros, crawler and routing with the libraries they use.  It names what a PR would be
+  the programs moros, crawler and routing with the libraries they use.  It also lists each program
+  that was right on the last release and answers otherwise now (`scripts/release_compare.py`): whoever
+  merges reads that list, and hands on a finding as one program with both answers.  It names what a PR would be
   red on; it makes way for a PR's own run and then does not run.
 - **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
   went, and in its last line whether a PR can be cut from it.
 - **Read those checks before you merge it** (owner):
   `gh api repos/loft-lang/loft/commits/integration-ready/check-runs` lists them; where one that
   concerns your work is red, stay on your own tip until it is green again.
+  **What belongs there (owner):** a check whose red would otherwise cost a whole PR run, and which
+  is short.  Not everything is tested all the time: most checks stay in the PR, and a wide or
+  generated search in the nightly or weekly run ([CI_BUDGET.md](CI_BUDGET.md)).
 - **The workflow moves `integration-ready`**, in its last job.  Where it is behind `integration`,
   a pass is running or it is red, and a red one is fixed first.  One case needs a hand: when that
   job alone is red because GitHub refused its push, the agent that does the joins moves the branch
@@ -131,6 +136,11 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
 - **One pass at a time.**  A push starts a pass on GitHub.  `integration` is
   not pushed again until that pass has finished; work that becomes ready meanwhile is gathered
   into the next one.  After a red pass the next push carries its fix.
+- **A regression on `main` and a high-priority security finding go first, and the pipeline keeps what
+  it holds** (owner): the cure gets its PR directly, by the same steps.  Nothing already on
+  `integration` is taken out; from then on it takes only cures, and newer work waits for the pass
+  after it.  A cure is therefore based on `origin/integration` and pushed to a ref of its own
+  (`refs/keep/<name>`), so nothing newer rides along.
 - **An important fix does not wait for the checks**: `scripts/integration.py push --urgent 'why'` stops
   the checks and the round on `integration-ready` first, so the pass has their machines.  A commit
   whose checks were stopped is not checked, neither green nor red.
@@ -173,7 +183,9 @@ target/release/loft --interpret prog.loft
   ([README](../../README.md)).
 - **They fit the sources they were built from.**  On a branch that changes `src/` or `default/` loft is
   built here (`cargo build --release --bin loft`), and a tool after an edit in what it uses; the
-  script says which one fits and why another does not (`--list`).
+  script says which one fits and why another does not (`--list`).  After an edit of `src/` alone the
+  tools are still downloaded, built by the loft you started from
+  ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
 - **A tool you edit in such a container compiles all its C once**, a few minutes: the offered objects
   are those of the C compiler of Ubuntu 26.10, and an object serves only the compiler that made it.
   The C itself is taken from the offered state.

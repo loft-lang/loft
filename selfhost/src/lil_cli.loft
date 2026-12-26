@@ -18,6 +18,7 @@ use load;
 use per_file;
 use crt;
 use frontend;
+use backslash_path;
 use report;
 use scope;
 use lower;
@@ -930,6 +931,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     }
   }
 
+  bad_p = backslash_path::first_backslash_path([file_name, if test_target_given { tests_dir } else { "" }, project_dir, if path_given { path_dir } else { "" }, emit_c, emit_image, emit_run_image, dist_dir] + lib_dirs);
+  if bad_p != "" {
+    eprintln("loft: {backslash_path::refusal_message(bad_p)}");
+    return 2;
+  }
+
   if ship_build {
     refusal = if has_debug_flag {
       "a shipped page has no debug channel; drop --debug"
@@ -1125,8 +1132,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   } else {
     false
   };
-  if open_world && !has_html {
-    crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", "1");
+  if open_world {
+    crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", if has_html { "0" } else { "1" });
   }
   if has_emit_image {
     return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);

@@ -524,12 +524,28 @@ through calls: what it cannot see, no `deps` can.
   local's member a stored reference was set to; `Parser::refuse_referenced_member_write`
   refuses a whole write of it where the reference may name its record
   (`LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through: the bisect step).
-- `LOFT_NO_REF_HOME=1` withholds all four: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
+- A reference is followed through each value it may take (`Walk::answers`: every arm of a
+  choice, a staged temp, a hidden view), through the reference another holder carries (`h.r`, in
+  the caller too: `ParamPair::carried`), and from a call's answer or a view of a holder into the
+  local or place that takes it (`Walk::view_bind`, `Walk::copy`).
+- *A refilled temporary.* The record `xs[i]?` or `xs[i] ?? mk(i)` makes is refilled by the next
+  pass.  A holder outside the loop keeps it only where that same statement writes the reference
+  anew and nothing reads the old one after the refill (`Walk::refilled_with`,
+  `Walk::reads_values`); its hold then ends in no block, so every other name it is copied to is
+  refused.
+- A name of a place holds no record of its own (a loop variable, a `&` link, the temporary of
+  `xs[i]!`: `Walk::viewed`): what it names lasts as long as the variable that owns the place, of
+  several the one that ends first (`Walk::home_life`).  A plain `s = xs[i]!` is a copy (`(B-Copy)`),
+  whose record ends with `s`.
+- `LOFT_NO_REF_HOME=1` withholds all of it: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a
 pointer field as `OpSetDbRef`.  A record literal reaches it as a record of its own:
 `Parser::reads_a_pointer_field` keeps `(R-InPlaceLiteral)` off a pointer field, whose read is
-the record it points at, not a place of the holder's.
+the record it points at, not a place of the holder's.  A pointer field IN a literal stores the
+record its value names: where the literal's own fields are computed ahead of its first write
+(`(R-InPlaceLiteral)`), `Parser::stage_reference` holds the reference, never a copy of the record
+(`LOFT_NO_STAGED_REFERENCE=1` copies: the bisect step).
 
 **Where `(H-ShortRef)` holds in the code.**
 - *User views.* The scope pass finds the views live across a disturbance

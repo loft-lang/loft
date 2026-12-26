@@ -19,6 +19,8 @@
 //   map(v, f)          — apply f to every element; returns a new vector
 //   filter(v, pred)    — keep only elements for which pred returns true
 //   reduce(v, init, f) — combine all elements into a single value, starting from init
+// Over a vector or a keyed collection 'map' and 'filter' answer a new vector; over a
+// generator they answer a generator, which takes one item at a time.
 fn triple(x: integer) -> integer {
   x * 3
 }
@@ -144,11 +146,11 @@ fn main() {
   // it returns: writing an element, appending, removing, clearing. You do not need
   // to mark the parameter for any of that.
   //
-  // Exactly one thing stays local: replacing the WHOLE value. Writing 'v = [7, 7]'
-  // inside the function gives that function a different vector and leaves the
-  // caller's alone (replacing a plain parameter without reading the new value
-  // triggers 'warning[dead-assignment]' and 'warning[never-read]'). Mark the
-  // parameter '&' when you want that replacement to reach the caller as well.
+  // Exactly one thing a plain parameter does not take: replacing the WHOLE value.
+  // Writing 'v = [7, 7]' inside the function is refused, and the error names both
+  // cures: give the new vector a name of its own ('next = [7, 7]'), which leaves
+  // the caller's alone, or mark the parameter '&' when the replacement should
+  // reach the caller.
   //
   //   fn replace_all(v: &vector<integer>) { v = [7, 7]; }   // caller sees the new vector
   //
@@ -166,7 +168,7 @@ fn main() {
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
   assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
-  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
+  assert(len(kept) == 3 and kept[0] == 1, "a new value with a name of its own stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&'");
@@ -193,6 +195,7 @@ fn main() {
   // Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any
   // accumulator type (such as 'text'), and all three also accept keyed collections
   // ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator<T>' generators.
+  // Over a generator 'map' and 'filter' are lazy: they answer a generator.
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
   assert(result == 18, "filter+map+reduce: {result}");
   joined = nums.filter(is_even_n).reduce("", |acc, x| { "{acc}{x};" });

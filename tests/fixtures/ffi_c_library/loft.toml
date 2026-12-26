@@ -6,7 +6,7 @@
 [package]
 name = "ffi_c_library"
 version = "0.1.0"
-loft = ">=2026.10.0"
+loft = ">=2026.10.20261028"
 
 [library]
 entry = "src/ffi_c_library.loft"

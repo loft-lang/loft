@@ -31,6 +31,7 @@ pub const FACT_APPENDS_ONLY = "appends_only";
 pub const FACT_FORWARDS_FOREIGN = "forwards_foreign";
 pub const FACT_SWAPS = "swaps";
 pub const FACT_WHOLE_REF = "whole_ref";
+// `@FR-R-CompleteWrite`: every field of the return buffer is written before it is answered.
 pub const FACT_BUFFER_COMPLETE = "buffer_complete";
 pub const FACT_DISTURBS = "disturbs";
 pub const FACT_RETURN_PLACES = "return_places";
@@ -38,8 +39,13 @@ pub const FACT_COMPOUND = "compound";
 pub const FACT_DEAD_AT = "dead_at";
 pub const FACT_STORED_PAIRS = "stored_pairs";
 pub const FACT_PAR_WRITE = "par_write";
+// `@FR-R-Rebind`: where a call may fill the caller's own record through the return buffer.
 pub const FACT_REBIND_SAFE = "rebind_safe";
 pub const FACT_REMOVES = "removes";
+// The parameters a function hands to a call through a function value, itself or through a callee
+// (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
+// what it handed over as written (`@FR-B-Copy`).
+pub const FACT_HANDS_ON = "hands_on";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
 pub const FACT_WRITES_BUFFER = "writes_buffer";
@@ -75,6 +81,7 @@ pub const ALL_FACT_NAMES = [
   "rebind_safe",
   "writes_buffer",
   "keeps_closure",
+  "hands_on",
   "returns_non_sentinel",
   "host_answers",
   "vector_writes",
@@ -274,8 +281,9 @@ fn add_answer(out: vector<FactPair>, name: text, answers: vector<text>, d: integ
   }
 }
 
-// Compute the carried `@fact` pairs of loft function `d` for header emission.
-pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, d: integer) -> vector<FactPair> {
+// Compute the carried `@fact` pairs of loft function `d` for header emission; `hands_on` its
+// `FACT_HANDS_ON` parameters.
+pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel::Proof, hands_on: vector<integer>, d: integer) -> vector<FactPair> {
   out: vector<FactPair> = [];
   if d < 0 || d >= len(b.data.definitions) {
     return out;
@@ -354,6 +362,9 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   kept = el_closure_flow::closure_keeps_fact(b, d);
   if kept != "" {
     out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];
+  }
+  if len(hands_on) > 0 {
+    out += [FactPair { name: FACT_HANDS_ON, answer: [for p in hands_on { "{p}" }].join(" ") }];
   }
   add_answer(out, FACT_REMOVES, program.removes, d);
   add_answer(out, FACT_C_REFUSES, program.c_refuses, d);

@@ -62,15 +62,15 @@
 <p>A <code>for</code> loop over a text value visits one character at a time, even when characters span multiple bytes. Two loop helpers give you position information without any extra code: <code>c#index</code> is the byte offset where the current character starts. <code>c#after</code> is the byte offset immediately after the current character ends. This makes it easy to build a byte-offset map or to collect characters starting from a specific position.</p>
 <pre><code>  result = <span class="st">""</span>;
   positions = [];
-  nexts = [];
+  ends = [];
   <span class="kw">for</span> c <span class="kw">in</span> <span class="st">"Hi 😊!"</span> {
     positions += [c#<span class="ty"><a href="stdlib-collections.html">index</a></span>];
-    nexts += [c#after];
+    ends += [c#after];
     <span class="kw">if</span> c#<span class="ty"><a href="stdlib-collections.html">index</a></span> &gt;= <span class="nm">3</span> { result += c; }
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="st">"😊!"</span>, <span class="st">"Character iteration was {result}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{positions}"</span> == <span class="st">"[0,1,2,3,7]"</span>, <span class="st">"Character positions was {positions}"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{nexts}"</span> == <span class="st">"[1,2,3,7,8]"</span>, <span class="st">"Character nexts was {nexts}"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{ends}"</span> == <span class="st">"[1,2,3,7,8]"</span>, <span class="st">"Character ends was {ends}"</span>);</code></pre>
 <h2 id="searching-inside-text">Searching inside text</h2>
 <p>These built-in functions answer common "does this text contain…?" questions. <code>starts_with</code> and <code>ends_with</code> check the boundaries. <code>find</code> returns the byte offset of the first match, or null if not found. <code>contains</code> is true if the needle appears anywhere in the text. All positions are byte offsets, consistent with <code>size()</code> and slicing.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"something"</span>.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"some"</span>), <span class="st">"starts_with"</span>);
@@ -187,15 +187,15 @@ fn main() {
   // starting from a specific position.
   result = "";
   positions = [];
-  nexts = [];
+  ends = [];
   for c in "Hi 😊!" {
     positions += [c#index];
-    nexts += [c#after];
+    ends += [c#after];
     if c#index &gt;= 3 { result += c; }
   }
   assert(result == "😊!", "Character iteration was {result}");
   assert("{positions}" == "[0,1,2,3,7]", "Character positions was {positions}");
-  assert("{nexts}" == "[1,2,3,7,8]", "Character nexts was {nexts}");
+  assert("{ends}" == "[1,2,3,7,8]", "Character ends was {ends}");
   // ## Searching inside text
   // These built-in functions answer common "does this text contain…?" questions.
   // 'starts_with' and 'ends_with' check the boundaries.

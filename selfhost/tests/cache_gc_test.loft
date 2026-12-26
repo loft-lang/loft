@@ -1,0 +1,115 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I86 — Rust-free unit tests for `lil_cache_gc.loft` (`loft#861`, @PLN254 Part 8 `cache prune`).
+// @ARGS: --lib selfhost/src --lib lib/process/src
+use process;
+use lil_cache_gc;
+
+fn clean_tmp(name: text) -> text {
+  d = "{temp_dir()}/loft_lil_cache_gc_{name}";
+  if is_dir(d) {
+    c: process::Command = "rm -rf {process::path(d)}";
+    _ = c.run(timeout: 5000);
+  }
+  assert(mkdir_all(d).ok(), "mkdir {d}");
+  d
+}
+
+fn drop_tmp(d: text) {
+  if is_dir(d) {
+    c: process::Command = "rm -rf {process::path(d)}";
+    _ = c.run(timeout: 5000);
+  }
+}
+
+fn write_zeros(path: text, count: integer) {
+  bs: vector<u8> = [for _ in 0..count { 0 as u8 }];
+  assert(write_bytes(path, bs), "write_bytes {path}");
+}
+
+#test
+fn test_build_cache_drops_only_the_generations_this_loft_cannot_select() {
+  root = clean_tmp("bc");
+  names = ["live-1.0.0", "dead-1.0.0", "dead-2.0.0"];
+  fps = ["42", "7", "9"];
+  for i in 0..3 {
+    rel = "{root}/{names[i]!}/release";
+    assert(mkdir_all(rel).ok(), "mkdir {rel}");
+    write_zeros("{rel}/libx.rlib", 4096);
+    assert(file("{rel}/.loft-build-fp").write(fps[i]!).ok(), "stamp");
+  }
+  area = lil_cache_gc::survey_build_cache(root, "42");
+  assert(area.items == 3, "every tree counted: {area.items}");
+  assert(area.dead_items == 2, "two stale trees: {area.dead_items}");
+  (items, _) = lil_cache_gc::prune(area);
+  assert(items == 2, "pruned 2: {items}");
+  assert(exists("{root}/live-1.0.0"), "live generation stays");
+  assert(!exists("{root}/dead-1.0.0"), "dead-1.0.0 removed");
+  assert(!exists("{root}/dead-2.0.0"), "dead-2.0.0 removed");
+  drop_tmp(root);
+}
+
+#test
+fn test_an_unstamped_build_tree_is_left_alone() {
+  root = clean_tmp("bc_unstamped");
+  rel = "{root}/mystery-1.0.0/release";
+  assert(mkdir_all(rel).ok(), "mkdir {rel}");
+  write_zeros("{rel}/libx.rlib", 128);
+  area = lil_cache_gc::survey_build_cache(root, "42");
+  assert(area.items == 1, "counted: {area.items}");
+  assert(area.dead_items == 0, "unstamped spared: {area.dead_items}");
+  drop_tmp(root);
+}
+
+#test
+fn test_native_auto_keeps_the_window_and_spares_a_foreign_cdylib() {
+  root = clean_tmp("na");
+  auto = "{root}/pkg-1.0.0/native-auto";
+  assert(mkdir_all(auto).ok(), "mkdir {auto}");
+  ext = lil_cache_gc::cdylib_ext();
+  shim = "{auto}/libpkg_shim_abc.{ext}";
+  write_zeros(shim, 1024);
+  tc0: process::Command = "touch -t 202501010000 {process::path(shim)}";
+  _ = tc0.run(timeout: 5000);
+  for i in 0..12 {
+    hex = "{i:02}";
+    p = "{auto}/libloft_auto_pkg_1_0_0_00000000000000{hex}.{ext}";
+    write_zeros(p, 2048);
+    assert(file("{auto}/loft_auto_pkg_1_0_0_00000000000000{hex}.rs").write("//").ok(), "rs");
+    tc: process::Command = "touch -t 2026010100{hex} {process::path(p)}";
+    _ = tc.run(timeout: 5000);
+  }
+  area = lil_cache_gc::survey_native_auto(root, lil_cache_gc::KEEP_ARTIFACTS);
+  assert(area.items == 12, "shim not counted: {area.items}");
+  assert(area.dead_items == 4, "12 built, 8 kept: {area.dead_items}");
+  (freed, _) = lil_cache_gc::prune(area);
+  assert(freed == 4, "pruned 4: {freed}");
+  assert(exists(shim), "foreign [c] shim cdylib must survive");
+  left = 0;
+  for fnm in list_dir(auto) ?? [] {
+    if fnm.starts_with("libloft_auto_") && fnm.ends_with(".{ext}") {
+      left += 1;
+    }
+  }
+  assert(left == lil_cache_gc::KEEP_ARTIFACTS, "newest 8 stay: {left}");
+  assert(!exists("{auto}/loft_auto_pkg_1_0_0_0000000000000000.rs"), "oldest sibling .rs removed");
+  drop_tmp(root);
+}
+
+#test
+fn test_a_missing_root_surveys_as_empty() {
+  missing = "{temp_dir()}/loft_lil_cache_gc_definitely_absent";
+  drop_tmp(missing);
+  a = lil_cache_gc::survey_build_cache(missing, "1");
+  b = lil_cache_gc::survey_native_auto(missing, 8);
+  assert(a.items == 0 && a.bytes == 0 && b.items == 0 && b.bytes == 0, "empty survey");
+}
+
+#test
+fn test_sizes_read_at_the_scale_they_are() {
+  assert(lil_cache_gc::human(0) == "0 B", "0 B: {lil_cache_gc::human(0)}");
+  assert(lil_cache_gc::human(2048) == "2 kB", "2 kB: {lil_cache_gc::human(2048)}");
+  assert(lil_cache_gc::human(5 * 1048576) == "5 MB", "5 MB: {lil_cache_gc::human(5 * 1048576)}");
+  assert(lil_cache_gc::human(2 * 1073741824) == "2.00 GB", "2.00 GB: {lil_cache_gc::human(2 * 1073741824)}");
+}

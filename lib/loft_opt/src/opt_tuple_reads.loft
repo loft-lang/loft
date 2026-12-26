@@ -17,7 +17,7 @@ const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full"
 
 // The parameter positions of `d` at which a tuple the source writes is only read: three or more
 // SCALAR members (a member the callee owns, a text, is freed by it, which the caller's struct
-// still holds).  A function placed from its header answers as that header says (@PLN249).
+// still holds).  A function placed from its header answers as that header says.
 pub fn tuple_read_params(b: ir::Bundle, d: integer) -> vector<integer> {
   placed = own::placed_fact(b, d, "tuple_reads");
   if placed != null {

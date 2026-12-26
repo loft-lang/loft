@@ -26,6 +26,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_ex_place_write;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -1233,6 +1234,10 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
       el::refuse(e, "a compound assignment to a field of a `?` read");
     }
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `@FR-B-Disturb` — the key of a looked-up record is not written through a compound either.
+  if !e.first_pass {
+    el_ex_place_write::refuse_key_of_lookup(e, at, s.code, field_position(e, struct_ref(e, el_types::base(s.tp)), field));
   }
   pl = el_vars::create_unique(vars, "_place", el_types::base(s.tp));
   vars.compiler_named += [pl];

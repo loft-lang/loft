@@ -1275,6 +1275,11 @@ impl Parser {
     /// it from the frame); lambdas of one frame share the name's slot.  A name `into` holds as
     /// another type in the same frame gets `<name>__<lambda>`.  Both are recorded in
     /// [`Self::capture_alias`].
+    ///
+    /// `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a
+    /// captured fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot
+    /// name and the same ending, so it is named after that slot and never on its own: a name
+    /// free in `into` for the half alone would part the two, and the closure read null.
     pub(super) fn merge_closure_attrs(&mut self, into: u32, from: u32, lambda: u32) {
         let frame = self.lambda_frames.get(&lambda).copied().unwrap_or(u32::MAX);
         let attrs: Vec<(String, Type, bool)> = self
@@ -1285,6 +1290,20 @@ impl Parser {
             .map(|a| (a.name.clone(), a.typedef.clone(), a.value_const))
             .collect();
         for (name, tp, value_const) in attrs {
+            let beside = ["__clos", "__own", crate::data::EXIT_SLOT]
+                .iter()
+                .find_map(|end| {
+                    let capture = name.strip_suffix(end)?;
+                    let slot = self.capture_alias.get(&(lambda, capture.to_string()))?;
+                    (self.data.attr(from, capture) != usize::MAX).then(|| format!("{slot}{end}"))
+                });
+            if let Some(slot) = &beside {
+                self.capture_alias
+                    .insert((lambda, name.clone()), slot.clone());
+                if self.data.attr(into, slot) != usize::MAX {
+                    continue;
+                }
+            }
             let at = self.data.attr(into, &name);
             let other_frame = at != usize::MAX
                 && crate::keys::frame_capture_slots()
@@ -1294,7 +1313,9 @@ impl Parser {
                     .get(&(into, name.clone()))
                     .is_some_and(|f| *f != frame);
             let framed = format!("f{frame}__{name}");
-            let slot = if at == usize::MAX {
+            let slot = if let Some(slot) = beside {
+                slot
+            } else if at == usize::MAX {
                 name.clone()
             } else if other_frame {
                 let fa = self.data.attr(into, &framed);

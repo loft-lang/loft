@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F104 — GENERATED from loft-lang/features#104 by tools/features/gen.loft — DO NOT EDIT.
-struct Hex { q: integer, r: integer }
+struct Tile { nr: integer, heights: vector<integer> }
 
 fn main() {
-    world: hash<Hex[q, r]> = [];
-    for i in 0..20000 { world += [Hex { q: i, r: i }] }
+    world: hash<Tile[nr]> = [];
+    for i in 0..2000 { world += [Tile { nr: i, heights: [for j in 0..40 { i + j }] }] }
 
     // …the far side of the map is unloaded, for good…
-    for i in 10000..20000 { world[i, i] = null }
+    for i in 1000..2000 { world[i] = null }
 
     freed = store_reclaim(world);
-    println("still held: {world.len()}");     // still held: 10000
-    println("gave back {freed} bytes");       // a six-figure number here
+    println("still held: {world.len()}");             // still held: 1000
+    println("gave back a part: {freed > 100000}");    // gave back a part: true
 }

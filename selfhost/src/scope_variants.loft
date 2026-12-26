@@ -1600,6 +1600,8 @@ fn apply(gr: Group, st: St) -> St {
   r
 }
 
+// Does a block hold the author's statements, by a line marker or control flow inside it?  A `{ }`
+// block on one line has neither and is known by its name.
 fn holds_statements(ops: vector<ir::Node>) -> boolean {
   for o in ops {
     u = scope_fn::unspan(o);
@@ -1619,7 +1621,7 @@ fn flow_block(fl: Flow, ops: vector<ir::Node>, st0: St) -> St {
     u = scope_fn::unspan(op);
     starts = op is NdLine || op is NdSpan;
     control = u is NdIf || u is NdLoop || u is NdBreak || u is NdContinue || u is NdReturn || match u {
-      NdBlock { block } => holds_statements(block[0]!.operators),
+      NdBlock { block } => block[0]!.name == "block" || holds_statements(block[0]!.operators),
       _ => false
     };
     if starts || control {

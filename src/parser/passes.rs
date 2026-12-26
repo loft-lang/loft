@@ -287,6 +287,7 @@ impl Parser {
             // be asked whether it removes from a `&` parameter.
             crate::timeout::checkpoint_phase("parse/match-guards");
             self.check_match_guards();
+            self.check_key_writes();
             crate::timeout::checkpoint_phase("parse/closure-keeps");
             self.check_closure_keeps();
             crate::timeout::checkpoint_phase("parse/reshape-refusals");
@@ -2364,6 +2365,7 @@ impl Parser {
             self.after_pass2();
             if !default {
                 self.check_match_guards();
+                self.check_key_writes();
                 self.check_closure_keeps();
                 self.check_reshape_under_reference();
                 self.synth_drop_cascades();
@@ -2417,6 +2419,7 @@ impl Parser {
             self.after_pass2();
             if !default {
                 self.check_match_guards();
+                self.check_key_writes();
                 self.check_closure_keeps();
                 self.check_reshape_under_reference();
                 self.synth_drop_cascades();
@@ -2872,6 +2875,7 @@ impl Parser {
         self.after_pass2();
         // @PLN130 F9 (loft#779) — see `parse`.
         self.check_match_guards();
+        self.check_key_writes();
         self.check_closure_keeps();
         self.check_reshape_under_reference();
         self.synth_drop_cascades();
@@ -2939,6 +2943,7 @@ impl Parser {
         self.after_pass2();
         // @PLN130 F9 (loft#779) — see `parse`.
         self.check_match_guards();
+        self.check_key_writes();
         self.check_closure_keeps();
         self.check_reshape_under_reference();
         self.synth_drop_cascades();

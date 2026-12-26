@@ -2,6 +2,5 @@ uncarried	0
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/debug_log.loft
 port	selfhost/src/scope_closure_keep.loft
+port	selfhost/src/store_records.loft
 registered	@PLN120	The resolution table of `--show-resolution`; the port's introspect takes --show-bytecode, --show-slots, --show-types and --show-ownership only (selfhost/front/loft.loft, its usage line).
-registered	@PLN35	An overlay line of `--show-ownership`; the port's ownership_report writes the verdict lines without the overlay lines (lib/loft_ir/src/own.loft header).
-registered	loft#759	An overlay line of `--show-ownership`; the port's ownership_report writes the verdict lines without the overlay lines (lib/loft_ir/src/own.loft header).

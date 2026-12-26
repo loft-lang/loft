@@ -688,6 +688,12 @@ impl Parser {
                         .get(2)
                         .is_some_and(|r| Self::is_repeatable_place(data, r))
             }
+            // `@FR-L-CapHeap` — a capture is read out of the closure record at a fixed offset:
+            // the lambda's name for the value, as a variable is the frame's.
+            Value::Call(d, args) if data.def(*d).name() == "OpGetDbRef" => {
+                matches!(args.as_slice(), [rec, at]
+                    if matches!(rec.unspan(), Value::Var(_)) && matches!(at.unspan(), Value::Int(_)))
+            }
             // The base must be a place, and every other operand — the index, a field's
             // position — free to compute again: `v[step(c)]` is no place to repeat, since each
             // evaluation calls `step` and reads another element (`(E-Once)`, P5-D6).

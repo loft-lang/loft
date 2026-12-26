@@ -19,7 +19,7 @@ use binds;
 use opt_vr_layout;
 use opt_vr_disturb;
 use ir_pass_tree;
-use scope_view_walk;
+use scope_view_places;
 
 pub const NONE = 65535;
 pub const ANY = 4294967295;
@@ -326,7 +326,7 @@ struct VPlace {
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
 // reads as projections; null for no place.
 fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
-  vp = scope_view_walk::view_source_place_depth(b, value);
+  vp = scope_view_places::view_source_place_depth(b, value);
   if vp == null { null } else { VPlace { v: vp!.v, f: vp!.f, depth: vp!.depth } }
 }
 

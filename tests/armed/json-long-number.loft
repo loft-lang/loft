@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN254 Part 7 row 7: `loft_jp_scan_number` must read JSON numbers of more than 399 bytes
+// whole instead of cutting them at byte 399 before `strtod` (which dropped the exponent or
+// trailing digits of >399-byte JSON decimals).
+
+fn repeat_char(ch: text, count: integer) -> text {
+  out = "";
+  for _ in 0..count {
+    out += ch;
+  }
+  out
+}
+
+#test
+fn test_json_numbers_longer_than_399_bytes_keep_their_tail_and_exponent() {
+  zeros410 = repeat_char("0", 410);
+  // 418 bytes: truncated at 399 bytes, `0.000...000` lost `5e411` and parsed as `0.0`.
+  frac_exp = "0.{zeros410}5e411";
+  assert(frac_exp.size() > 400, "length {frac_exp.size()} exceeds 399 bytes");
+  v1 = json_parse(frac_exp);
+  assert(json_errors() == "", "frac_exp parses without error: {json_errors()}");
+  assert(v1.as_number() == 5.0, "frac_exp == 5.0, got {v1.as_number()}");
+
+  // 418 bytes: truncated at 399 bytes, `25000...000` lost `e-410` and overflowed to `HUGE_VAL` (null).
+  int_exp = "25{zeros410}e-410";
+  v2 = json_parse(int_exp);
+  assert(json_errors() == "", "int_exp parses without error: {json_errors()}");
+  assert(v2.as_number() == 25.0, "int_exp == 25.0, got {v2.as_number()}");
+
+  // Negative >400-byte JSON number inside a JSON object/array.
+  neg_in_arr = "[-0.{zeros410}25e410, 1.{zeros410}75]";
+  arr = json_parse(neg_in_arr);
+  assert(json_errors() == "", "array parses: {json_errors()}");
+  assert(arr.item(0).as_number() == -0.25, "arr[0] == -0.25, got {arr.item(0).as_number()}");
+  assert(arr.item(1).as_number() == 1.0, "arr[1] == 1.0, got {arr.item(1).as_number()}");
+}

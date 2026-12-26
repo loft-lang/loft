@@ -191,6 +191,13 @@ A suite cell runs on both backends through `loft --tests` (`make suite`, the req
 - The wasm leg of a corpus file is the C sweep (`scripts/c_sweep.py --wasm` over
   `scripts/corpus_files.sh`), not a test binary.
 
+### Which functions are the tests
+
+`loft --tests` runs the zero-parameter functions marked `#test` on the line before them; a name
+means nothing (`@FR-F-Test`).  A file that marks none has every zero-parameter function run,
+`main` included, so once a file marks one, mark them all: an unmarked `test_…` beside it is a
+helper that never runs.  `tests/wrap.rs` has its own rule (TESTING.md § `tests/wrap.rs`).
+
 ### What a `.loft` test asserts with
 
 **Three asserts: `assert(cond, msg)`, `assert_eq(got, want, what)` and `assert_ne(got,

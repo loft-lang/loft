@@ -551,19 +551,6 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
-    /// @PLN110 3a — locals currently holding a `len(X)` result (`n = len(s)`), so
-    /// `for i in 0..n` carries the same strict-index bound as the inline
-    /// `for i in 0..len(s)`.  The two forms are the same units error, and the
-    /// bound-to-a-local one is what the published `cbor` encoder shipped, so a lint
-    /// that saw only the inline form would have missed the real bug.  Any other
-    /// assignment to the local DROPS its entry, so an unclear binding yields a miss
-    /// rather than a false warning.  Cleared per function.
-    pub(crate) len_bound_locals: HashMap<u16, crate::parser::operators::VecKey>,
-    /// The locals that hold a count of a text's characters: assigned from a
-    /// `len(text)` or a sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read
-    /// from one lands short on multi-byte text (`counts_text_chars`).  Another plain
-    /// assignment drops the local.  Cleared per function.
-    pub(crate) char_count_locals: HashSet<u16>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -698,6 +685,10 @@ pub struct Parser {
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
+    /// `@FR-B-Disturb` — every write into what a call answers by `&`: the record written, the
+    /// byte in it, where, and the function the write is in.  Whether the record was looked up by its
+    /// key is asked of the callee's body once every body is final (`check_key_writes`).
+    pub(crate) key_write_checks: Vec<(Value, i64, crate::lexer::Position, u32)>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
@@ -1149,6 +1140,8 @@ pub struct Parser {
     /// The manifest errors already reported by [`report_manifest_errors`]: each file's parse
     /// reads the manifests again, and an error is the author's to fix once.
     reported_manifest_errors: Vec<crate::manifest::ManifestError>,
+    /// The program's own manifest was held against the list ([`Self::judge_own_manifest`]).
+    judged_own_manifest: bool,
     /// The errors of the manifests this parse read since the last report
     /// ([`Parser::read_manifest`]), each once — the parse's own (`@FR-C-Own`).  A cell, because
     /// a manifest is read from helpers that see the parser through `&`.
@@ -1316,6 +1309,11 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
+    /// The bind of a call's record to a work-ref that the assignment being lowered reads a
+    /// member of; it goes in front of that assignment (`name_rebound_record`).
+    pub(crate) held_record: Option<Value>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -1935,6 +1933,8 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// The (lambda, name) pairs among them that a link made (`l = &u`, `u` a captured `S?`).
+    pub(crate) linked_captures: std::collections::HashSet<(u32, String)>,
     /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
     /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
     /// `LOFT_VP_CENSUS` is on.
@@ -2240,6 +2240,11 @@ pub struct Parser {
     /// names two values and no place at all.  Read at the assignment dispatcher, which
     /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
+    /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
+    /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
+    pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
+    /// The place `/=` or `%=` writes, as written, for the same refusal.
+    pub(crate) divided_place: String,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -2529,7 +2534,7 @@ pub(crate) const OUTPUT_DEFAULT: OutputState = OutputState {
 // Sub-modules
 pub(super) mod abstract_alias;
 pub(super) mod builtins;
-pub(super) mod collections;
+pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
 pub(crate) use definitions::STORE_LOADS;
@@ -2566,7 +2571,7 @@ mod call_args;
 mod calls;
 mod closure_flow;
 pub(crate) use closure_flow::closure_keeps_fact;
-mod closures;
+pub(crate) mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 pub(crate) use closures::{ParamWalk, callee_param_whole_writes};
 mod binder_assign;
@@ -2793,8 +2798,6 @@ impl Parser {
             last_field_target: None,
             param_locks: HashMap::new(),
             sandbox_param_overrides: HashMap::new(),
-            len_bound_locals: HashMap::new(),
-            char_count_locals: HashSet::new(),
             pending_param_locks: Vec::new(),
             pending_param_facts: Vec::new(),
             type_fact: crate::data::AliasFact::Plain,
@@ -2816,6 +2819,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
+            key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
@@ -2901,6 +2905,8 @@ impl Parser {
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             pass1_unresolved: 0,
             pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
+            collection_binds: crate::fxhash::FxHashMap::default(),
+            held_record: None,
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
@@ -3038,6 +3044,7 @@ impl Parser {
             auto_use_catalog_builders: None,
             auto_use_catalog_ambiguous: None,
             reported_manifest_errors: Vec::new(),
+            judged_own_manifest: false,
             manifest_errors: std::cell::RefCell::default(),
             compile_pos: None,
             parsing: false,
@@ -3083,6 +3090,7 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
@@ -3160,6 +3168,8 @@ impl Parser {
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
+            defaulted: None,
+            divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
@@ -4888,6 +4898,9 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // A reordering writes every place of the collection.
+        || name == "OpReverseVector"
+        || name == "OpSortVector"
         // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
         // move) write the field they claim, reset or move into — a callee that writes its
         // parameter's child only through one of them still writes that parameter

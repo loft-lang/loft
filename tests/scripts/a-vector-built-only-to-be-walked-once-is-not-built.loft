@@ -7,6 +7,10 @@
 // (`k_…`) and why.  Each answer is hand-computed over V = [3,1,4,1,5,9,2,6,5,3] (sum 39).
 // @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
 //   rule's reach is pinned by tests/stream_fusion.rs's trace check, which is falsified.
+// @ARMED: default
+// @ARMED: LOFT_NO_STREAM=1
+// @ARMED: --ship
+// @ARMED: --ship LOFT_NO_STREAM=1
 struct P { a: integer }
 struct N { name: text, a: integer }
 struct W { vs: vector<integer> }

@@ -1011,6 +1011,9 @@ nullable-road:  ## @PLN160: where does the nullable lowering leave its dense twi
 lil-diff:  ## Every debug output of P=<prog.loft> from the Rust side and loft in loft, compared [ARGS="--show CH --native …"]
 	@python3 selfhost/bench/lil_diff.py $(P) --loft $(or $(LOFT),$(CURDIR)/target/release/loft) $(ARGS)
 
+skill-claims:  ## The loft-write skill against this loft: every claim as a program, both backends, in seconds
+	@python3 scripts/skill_claims.py $(ARGS)
+
 suite:  ## @PLN193: the language suite beside this checkout (../loft-suite or LOFT_SUITE_DIR) against target/release/loft
 	@python3 $${LOFT_SUITE_DIR:-../loft-suite}/loft-suite run --loft $(or $(LOFT),$(CURDIR)/target/release/loft) $(ARGS)
 

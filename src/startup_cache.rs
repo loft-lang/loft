@@ -52,7 +52,7 @@ pub fn warm_load_stdlib(p: &mut Parser, default_dir: &str) -> bool {
     };
     match crate::ir_read::open_bundle_into(&path.to_string_lossy(), &mut p.database) {
         Ok(data) => {
-            p.data = data;
+            p.data.take_table(data);
             // Recency is USE, so the images a live build keeps loading survive the prune.
             crate::cache::touch_now(&path);
             true
@@ -612,7 +612,7 @@ pub fn warm_load_program(
         match crate::ir_read::open_program_store(&bundle_s) {
             Ok((stores, root, data, schema)) => {
                 p.database.install_schema(schema);
-                p.data = data;
+                p.data.take_table(data);
                 *store_out = Some((stores, root));
                 true
             }
@@ -621,7 +621,7 @@ pub fn warm_load_program(
     } else {
         match crate::ir_read::open_bundle_into(&bundle_s, &mut p.database) {
             Ok(data) => {
-                p.data = data;
+                p.data.take_table(data);
                 true
             }
             Err(_) => false,

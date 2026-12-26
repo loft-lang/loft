@@ -37,7 +37,28 @@ pub struct Delivered {
   pub sources: vector<integer>,
   pub arm_dropped: vector<integer>,
   pub moved_x: integer,
-  pub moved_holders: vector<integer>
+  pub moved_holders: vector<integer>,
+  // `@FR-L-CapKeep` — the closure records the returned value itself builds (`built_records`): the
+  // one that was built leaves with the value.
+  pub built: vector<integer> = []
+}
+
+// The record local of each closure `v` builds and answers (`return fn() { … }`, a local bound to one
+// and returned at once, the arms of a choice between them).  No name holds that record yet when the
+// exit's sweep asks the frame's fn-refs who keeps it, so the sweep would release the closure it
+// returns.  The record of an arm that did not run is null: a build site has a local of its own, and
+// what runs it here leaves the frame.
+fn built_records(v: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(v) {
+    NdFnRef { var } => if var != scope_fn::NONE && env_variable("LOFT_NO_BUILT_RECORD_LEAVES") == null { out += [var]; },
+    NdBlock { block } => built_records(block[0]!.operators[-1] ?? ir::NdNull, out),
+    NdInsert { items } => built_records(items[-1] ?? ir::NdNull, out),
+    NdIf { t, f } => {
+      built_records(t, out);
+      built_records(f, out);
+    },
+    _ => {}
+  }
 }
 
 pub fn no_delivery() -> Delivered {
@@ -341,7 +362,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       }
     }
   }
-  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders });
+  built: vector<integer> = [];
+  if is_return {
+    built_records(expr, built);
+  }
+  ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders, built: built });
   s.arm_released_records = [];
   // loft#2671 — a backing the sweep already releases is that free's; and a buffer guarded against
   // a source that owns nothing needs the join leg's temp to be re-keyed on.

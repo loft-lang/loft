@@ -12,6 +12,5 @@ loft = ">=2026.12"
 git = { path = "../../lib/git" }
 process = { path = "../../lib/process" }
 
-[program]
+[library]
 entry = "src/scan.loft"
-tier = "ship"

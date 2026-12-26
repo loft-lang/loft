@@ -27,11 +27,66 @@ use std::thread;
 // fns are thin wrappers that pass a closure describing the per-worker work.
 // @PLN108: there is exactly ONE clone path (always the read-only borrow) — no
 // byte-copy, no size heuristic, no second `thread::scope` dispatcher.
+//
+// A worker's closure answers a `WorkerEnd`; its result comes out where the starter joins it.
+
+/// What a worker ends with: its result, and what the run is owed of it.  The result comes out
+/// only through [`WorkerEnd::join`], in the starter's thread, so a dispatch form cannot take
+/// one and drop the other (loft#1053, loft#3046).
+#[must_use = "a worker's end is joined into the starter's stores"]
+pub(crate) struct WorkerEnd<R> {
+    result: R,
+    /// The halt a failed `assert` or a `panic` raised in the worker.
+    halt: Option<Box<crate::runtime_error::RuntimeError>>,
+    /// The worker logged a fault a production run continues past: the run exits 1.
+    had_fatal: bool,
+    /// What the worker logged, for the rate limit of each site.
+    log: crate::logger::LogContext,
+}
+
+impl<R> WorkerEnd<(R, Stores)> {
+    /// The end of a worker that ran on `stores` and answers `result`.
+    pub(crate) fn of(mut stores: Stores, result: R) -> Self {
+        WorkerEnd {
+            halt: stores.runtime_error.take(),
+            had_fatal: stores.had_fatal,
+            log: std::mem::take(&mut stores.log),
+            result: (result, stores),
+        }
+    }
+}
+
+impl<R> WorkerEnd<R> {
+    pub(crate) fn map<S>(self, f: impl FnOnce(R) -> S) -> WorkerEnd<S> {
+        WorkerEnd {
+            result: f(self.result),
+            halt: self.halt,
+            had_fatal: self.had_fatal,
+            log: self.log,
+        }
+    }
+
+    /// Take the result, after the join, adding to the starter's `stores` what the worker owed.
+    ///
+    /// A halt stops the WHOLE program, not one arm of it, so the starter raises it as its own;
+    /// a starter that is itself a worker hands it on at its end.  Joined in worker order, the
+    /// first halt is the one kept: which one a reader sees does not depend on the scheduling.
+    pub(crate) fn join(self, stores: &mut Stores) -> R {
+        if let Some(halt) = self.halt
+            && stores.runtime_error.is_none()
+        {
+            stores.raise_runtime_error(halt);
+        }
+        stores.had_fatal |= self.had_fatal;
+        stores.log.join(self.log, stores.logger.as_deref());
+        self.result
+    }
+}
 
 /// Common scope-spawn-collect scaffolding for the parallel runtime.
 ///
 /// Spawns N rayon tasks (N = `min(n_threads, n_rows)`), each running
-/// `f(start, end, worker_stores) -> R` over its row range with a read-only
+/// `f(start, end, worker_stores)` over its row range with a read-only
 /// `clone_for_light_worker` borrow of the parent.  Returns `Vec<R>` in
 /// worker-id order.
 ///
@@ -50,14 +105,14 @@ use std::thread;
 ///   the caller is expected to short-circuit before calling.
 #[cfg(feature = "threading")]
 pub(crate) fn parallel_workers<R, F>(
-    stores: &Stores,
+    stores: &mut Stores,
     n_threads: usize,
     n_rows: usize,
     f: F,
 ) -> Vec<R>
 where
     R: Send,
-    F: Fn(usize, usize, WorkerStores) -> R + Sync,
+    F: Fn(usize, usize, WorkerStores) -> WorkerEnd<R> + Sync,
 {
     // Use rayon's global work-stealing pool
     // instead of `std::thread::scope` per-call.  Per-call cost drops
@@ -71,7 +126,8 @@ where
     // when armed, prove this `par` dispatched across ≥2 workers.
     let trace = WorkerTrace::new();
     let trace_ref = &trace;
-    let out = with_pool(|| {
+    let shared: &Stores = stores;
+    let ended: Vec<WorkerEnd<R>> = with_pool(|| {
         (0..threads)
             .into_par_iter()
             .map(|t| {
@@ -86,13 +142,13 @@ where
                 // Workers never write the parent (@C93 → compile error), so the shared
                 // read-only buffers are race-free.  `WorkerStores: Send` (unsafe impl),
                 // so a borrowed one moves into a rayon task like the copy did.
-                let worker_stores = unsafe { stores.clone_for_light_worker() };
+                let worker_stores = unsafe { shared.clone_for_light_worker() };
                 f(start, end, worker_stores)
             })
             .collect()
     });
     trace.report(stores, "parallel_workers", n_rows, threads);
-    out
+    ended.into_iter().map(|e| e.join(stores)).collect()
 }
 
 /// @PLN117 step 0 — runtime arm switch for the parallel-worker tracer.  The
@@ -266,10 +322,10 @@ pub(crate) fn rayon_pool() -> &'static rayon::ThreadPool {
 /// way, whether loft has threads is decided in ONE place per dispatch shape —
 /// the caller is written once and reads the same in both builds.
 #[cfg(feature = "threading")]
-pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<R>
+pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<WorkerEnd<R>>
 where
     R: Send,
-    F: Fn(usize) -> R + Sync + Send,
+    F: Fn(usize) -> WorkerEnd<R> + Sync + Send,
 {
     use rayon::prelude::*;
     with_pool(|| (0..n_workers).into_par_iter().map(&f).collect())
@@ -278,9 +334,9 @@ where
 /// Sequential [`map_workers`] for a build without threads: same slicing, same
 /// order, same results — just one thread doing all of it.
 #[cfg(not(feature = "threading"))]
-pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<R>
+pub(crate) fn map_workers<R, F>(n_workers: usize, f: F) -> Vec<WorkerEnd<R>>
 where
-    F: Fn(usize) -> R,
+    F: Fn(usize) -> WorkerEnd<R>,
 {
     (0..n_workers).map(f).collect()
 }
@@ -290,14 +346,14 @@ where
 /// `clone_for_light_worker()` snapshot.  Returned `Vec<R>` always has length 1.
 #[cfg(not(feature = "threading"))]
 pub(crate) fn parallel_workers<R, F>(
-    stores: &Stores,
+    stores: &mut Stores,
     _n_threads: usize,
     n_rows: usize,
     f: F,
 ) -> Vec<R>
 where
-    F: FnOnce(usize, usize, WorkerStores) -> R,
+    F: FnOnce(usize, usize, WorkerStores) -> WorkerEnd<R>,
 {
     let worker_stores = unsafe { stores.clone_for_light_worker() };
-    vec![f(0, n_rows, worker_stores)]
+    vec![f(0, n_rows, worker_stores).join(stores)]
 }

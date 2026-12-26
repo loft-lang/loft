@@ -247,6 +247,10 @@ fn collection_copy_handoff(
         return None;
     }
     let dst_deps = function.tp(*dst).depend();
+    // A `par` loop's row is its own backing: nothing else names its store in this frame.
+    if function.is_par_row(*src) {
+        return Some(*src);
+    }
     let backing = function.tp(*src).depend().iter().copied().find(|&b| {
         let name = function.label(b);
         (name.starts_with("__vdb_") || name.starts_with("__ref_"))

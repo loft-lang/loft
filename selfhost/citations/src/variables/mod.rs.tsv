@@ -58,3 +58,4 @@ registered	loft#1543	The port's view walk asks only whether a view is used after
 registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
 registered	loft#1837	the port owes it: a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft

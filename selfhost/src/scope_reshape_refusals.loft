@@ -36,6 +36,7 @@ use opt_vr_disturb;
 use opt_vr_fnvalue;
 use opt_vr_leaves;
 use scope_view_walk;
+use scope_view_places;
 use binds;
 
 // One program shape the compiler refuses, ready to
@@ -104,11 +105,11 @@ fn is_ref_var(f: ir::Function, v: integer) -> boolean {
 // A reference TO the place (depth 0) re-reads the slot a growth repoints; only one INTO it
 // (`@FR-B-Ref-Alias`'s in-versus-to) is moved by the growth.
 fn names_element_in(b: ir::Bundle, value: ir::Node, pv: integer, pf: integer, f: ir::Function) -> boolean {
-  vs = scope_view_walk::view_source_place_depth(b, value);
+  vs = scope_view_places::view_source_place_depth(b, value);
   if vs != null && vs!.depth == 0 {
     return false;
   }
-  for p in scope_view_walk::value_view_places_depth(b, value, f) {
+  for p in scope_view_places::value_view_places_depth(b, value, f) {
     if same_place(p.v, p.f, pv, pf) {
       return true;
     }
@@ -151,7 +152,7 @@ fn enqueue(f: ir::Function, next: integer, pv: integer, tr: Trace) {
 }
 
 fn unresolved_views(b: ir::Bundle, value: ir::Node, pv: integer, f: ir::Function) -> boolean {
-  places = scope_view_walk::value_view_places_depth(b, value, f);
+  places = scope_view_places::value_view_places_depth(b, value, f);
   if len(places) == 0 {
     return true;
   }
@@ -377,7 +378,7 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
       }
       if names_element_in(b, rhs, pv, pf, f) {
         tr.names = true;
-      } else if !place_link_temp && len(scope_view_walk::value_view_places_depth(b, rhs, f)) == 0 {
+      } else if !place_link_temp && len(scope_view_places::value_view_places_depth(b, rhs, f)) == 0 {
         tr.resolved = false;
       }
     }
@@ -388,7 +389,7 @@ fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: i
 // Every place the argument views is the
 // overwritten place itself, at the depth its record sits.
 fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, depth: integer, f: ir::Function) -> boolean {
-  views = scope_view_walk::value_view_places_depth(b, scope_view_walk::arg_target(b, arg), f);
+  views = scope_view_places::value_view_places_depth(b, scope_view_walk::arg_target(b, arg), f);
   if pf == ANY || len(views) == 0 {
     return false;
   }
@@ -459,7 +460,7 @@ fn collect_plain_binds(n: ir::Node, f: ir::Function, written: vector<integer>, s
     NdSpan { inner } => collect_plain_binds(inner, f, written, seen, plain),
     NdSet { var: v, inner } => {
       if scope_fn::has(written, v) {
-        p = scope_view_walk::is_plain_bind(f, v, inner);
+        p = scope_fn::is_plain_bind(f, v, inner);
         k = -1;
         for x in seen {
           if x == v {
@@ -673,7 +674,7 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
       tv = target_var(b, arg);
       // @C187 — an unknown callee is answered for the reference the CALL names: a projection,
       // or a `&` link.  A plain variable is a copy wherever a write can reach it.
-      if !known && tv >= 0 && !(f.variables[tv]!.amp_link || is_place_link(f, tv)) {
+      if !known && tv >= 0 && !(f.variables[tv]!.amp_link || scope_fn::is_place_link(f, tv)) {
         continue;
       }
       if tv >= 0 && scope_fn::has(cx.copies, tv) {
@@ -703,11 +704,6 @@ fn check_call(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, callee: 
       out += [ReshapeRefusal { file: cx.file, line: line, message: message(b, cx, known, cdef_nr, via, pl, k, j, pv, opaque, cleared, arg) }];
     }
   }
-}
-
-// `view_walk::is_place_link`: a local `&` link to a scalar or text place.
-fn is_place_link(f: ir::Function, v: integer) -> boolean {
-  !f.variables[v]!.argument && (scope_fn::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
 }
 
 fn message(b: ir::Bundle, cx: Ctx, known: boolean, cdef_nr: integer, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>, arg: ir::Node) -> text {
@@ -952,7 +948,7 @@ fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line:
     view = e.view;
     d = e.d;
     nm = scope_fn::name(f, view);
-    amp = !scope_fn::fn_label(f, view).starts_with("_plink") && !scope_fn::fn_label(f, view).starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
+    amp = !scope_fn::fn_label(f, view).starts_with("_plink") && !scope_fn::fn_label(f, view).starts_with("__vplace") && (f.variables[view]!.amp_link || scope_fn::is_place_link(f, view));
     nm = scope_fn::written_name(f, view);
     vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
     drops = owns_droppable_cx(b, cx, vt);

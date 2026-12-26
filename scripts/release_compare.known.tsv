@@ -1,0 +1,4 @@
+# Changes since a release that were made on purpose, which `scripts/release_compare.py` keeps quiet.
+# release <tab> program, as the report names it <tab> why (the issue or the changelog's words)
+2026.12.0	tests/docs/features/F106.loft	changelog 2027-01: a plain bind keeps its value whatever writes the place it was taken from
+2026.12.0	tests/scripts/store_iter_scratch.loft	prints the sizes and free blocks of a store, which are no promise

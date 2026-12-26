@@ -5335,7 +5335,7 @@ impl Definition {
     ///   helpers return values for assignment.
     ///
     /// `src/main.rs`'s shipped native entry-point generator asks the same question about the
-    /// `test_*` naming rule and says so in as many words: *"a generated entry point that runs a
+    /// tests of a program without `main` and says so in as many words: *"a generated entry point that runs a
     /// different SET than the interpreter is a backend divergence the suite reads as a wrong
     /// answer."*  This is that sentence applied to the two TEST harnesses.
     /// Declared in `default/` — the standard library.
@@ -6784,7 +6784,9 @@ pub struct Data {
     /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
     /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
     /// drop cascade reads this to walk the vector rather than release one element-typed
-    /// record at the vector's slot (loft#1606).  A placed file's come from its header
+    /// record at the vector's slot (loft#1606).  A keyed collection is spelled the same way and is
+    /// kept here too: its records' hooks are the author's to run (`@FR-H-Drop-Not`), so the cascade
+    /// passes over it.  A placed file's come from its header
     /// (`headers::Header::shared`): a closure record is a declaration, the fact is its body's.
     pub closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
@@ -7482,6 +7484,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         .collect()
 }
 
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between
@@ -7903,6 +7938,20 @@ impl Data {
         }
         let c_tp = self.def(c_nr).known_type();
         if c_tp == u16::MAX { None } else { Some(c_tp) }
+    }
+
+    /// Take `table`, a definition table read back from a cached image, in place of this one.
+    /// How this run compiles — the modes its caller set before the load — stays: an image
+    /// records what was parsed, not what for.
+    pub fn take_table(&mut self, table: Data) {
+        *self = Data {
+            limits: self.limits,
+            open_world: self.open_world,
+            inline_open_lambdas: self.inline_open_lambdas,
+            per_file: self.per_file,
+            observes_entries: self.observes_entries,
+            ..table
+        };
     }
 
     #[must_use]

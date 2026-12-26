@@ -35,6 +35,127 @@ impl Parser {
                         Some(Value::Block(bl)) if bl.name == "Object"))
     }
 
+    /// `@FR-B-View`, `@FR-H-FreeTwice` — a member read straight out of a record no variable names
+    /// (`mk(1)!.s`, `(if c { mk(1)! } else { B { … } }).s`) is read out of a work-ref that holds
+    /// the record, as the written-out `w = mk(1)!; w.s` is, and borrows it.  The record's own
+    /// temporaries end in the scopes that made them; typed as an owner, the bound member released
+    /// the store its temporary releases too, or read it after that release.  Answers the work-ref.
+    ///
+    /// A call's answer needs none of this (the scope pass lifts it into a local), nor does a
+    /// `??`, whose temporary is the statement's (`Scopes::ncc_statement_scope`).  A record member
+    /// of a literal is copied out ([`Self::projects_a_literal_temp`]), and one that owns a
+    /// droppable is a lease (`@FR-H-Lease`), which its own arms decide.
+    /// `LOFT_NO_TEMP_MEMBER_HOLD=1` leaves every one an owner.
+    fn hold_member_of_temp(
+        &mut self,
+        code: &mut Value,
+        holder: &Type,
+        member: &Type,
+    ) -> Option<u16> {
+        if !member.depend().is_empty()
+            || !crate::data::is_dbref(member.base())
+            || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_MEMBER_HOLD").is_some())
+        {
+            return None;
+        }
+        let Type::Reference(rec, held) = holder.base() else {
+            return None;
+        };
+        if !held.is_empty() || self.data.owns_droppable(*rec) {
+            return None;
+        }
+        let record_member = matches!(member.base(), Type::Reference(_, _));
+        let Value::Call(pd, args) = code.unspan() else {
+            return None;
+        };
+        if self.data.def(*pd).name() != "OpGetField"
+            || !args.first().is_some_and(|a| match a.unspan() {
+                Value::If(..) => true,
+                Value::Block(bl) => match bl.name {
+                    "Object" => !record_member,
+                    name => name != "ncc" && !name.starts_with("inline ref"),
+                },
+                _ => false,
+            })
+        {
+            return None;
+        }
+        self.hold_projected(code, holder)
+    }
+
+    /// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
+    /// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures.  Bound
+    /// once, the local views the lifted answer; otherwise it has no one lift to view, and released
+    /// the store each lift releases.  So it is lowered as the spelling that names the record,
+    /// `t = mk(2); x = t.v`: the call is bound to a work-ref ahead of the statement
+    /// (`held_record`) and the member is copied out of it.  Pass 1 counts the binds.
+    pub(crate) fn name_rebound_record(&mut self, local: u16, code: &mut Value, member: &mut Type) {
+        let site = (self.context, local);
+        if self.first_pass {
+            *self.collection_binds.entry(site).or_insert(0) += 1;
+        }
+        if (self.collection_binds.get(&site).is_none_or(|&n| n < 2)
+            && !self.vars.is_captured(local))
+            || !crate::data::is_collection(member.base())
+            || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_MEMBER_COPY").is_some())
+        {
+            return;
+        }
+        let mut read = code;
+        while let Value::Span(spanned) = read {
+            read = &mut spanned.1;
+        }
+        let Value::Call(pd, args) = read else {
+            return;
+        };
+        if self.data.def(*pd).name() != "OpGetField" || args.is_empty() {
+            return;
+        }
+        let (w, record) = match args[0].unspan() {
+            Value::Call(fd, _)
+                if self.data.loft_defined(*fd)
+                    && !self.data.def(*fd).returned_ref
+                    && matches!(self.data.def(*fd).returned(), Type::Reference(_, _)) =>
+            {
+                let holder = self.data.def(*fd).returned().without_deps();
+                (
+                    self.vars.work_refs(&holder, &mut self.lexer),
+                    args[0].clone(),
+                )
+            }
+            // A member of a discharge or a choice is held already (`hold_member_of_temp`).
+            Value::Block(bl) if bl.name == "inline ref" => match bl.operators.as_slice() {
+                [Value::Set(w, record), Value::Var(tail)] if w == tail => (*w, (**record).clone()),
+                _ => return,
+            },
+            _ => return,
+        };
+        args[0] = Value::Var(w);
+        *member = member.with_deps(&crate::data::Deps::frame1(w));
+        self.held_record = Some(v_set(w, record));
+    }
+
+    /// Read the member `code` projects out of a work-ref that holds the projected record.
+    fn hold_projected(&mut self, code: &mut Value, holder: &Type) -> Option<u16> {
+        let mut read = code;
+        while let Value::Span(spanned) = read {
+            read = &mut spanned.1;
+        }
+        let Value::Call(_, args) = read else {
+            return None;
+        };
+        let holder = holder.base().clone();
+        let w = self.vars.work_refs(&holder, &mut self.lexer);
+        self.vars.mark_inline_ref(w);
+        let record = std::mem::replace(&mut args[0], Value::Null);
+        args[0] = v_block(
+            vec![v_set(w, record), Value::Var(w)],
+            holder.with_deps(&crate::data::Deps::frame1(w)),
+            "inline ref",
+        );
+        Some(w)
+    }
+
     /// `@FR-H-Elide` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
     /// projects a member (of type `d_nr`, owning a droppable) straight out of a user function's
     /// fresh record, bind that record to a work-ref that adopts it and read the member where it
@@ -2891,6 +3012,15 @@ impl Parser {
                     let v = *v;
                     self.refuse_loop_word_write(v);
                     self.amp_pending = false;
+                } else if let Value::Call(d, args) = code.unspan()
+                    && self.data.def(*d).name() == "OpGetInt"
+                    && let [Value::Var(file), Value::Int(8)] = args.as_slice()
+                    && self.is_file_var(*file)
+                {
+                    // `p = &f#offset` is a write past it too.
+                    let file = *file;
+                    self.refuse_file_offset_write(file);
+                    self.amp_pending = false;
                 } else if let Some((want, got)) = self.amp_annotation_mismatch(var_tp, &t) {
                     // loft#1639 — `(B-Ref-Intro)` gives the bound variable `&(typeof a)`, so
                     // the link's type comes from the TARGET; `(C-Ref)` converts `τ ↔ &τ` at
@@ -3428,6 +3558,20 @@ impl Parser {
                     *code = Value::Null;
                     return Type::Unknown(0);
                 }
+                let divided = (!self.first_pass
+                    && matches!(operator, "/" | "%")
+                    && Self::is_number(&current_type))
+                .then(|| {
+                    let sign = Position {
+                        line: op_start.0,
+                        pos: op_start.1,
+                        ..operand_pos
+                    };
+                    (
+                        self.lexer.text_between(&operand_pos, &sign),
+                        *self.lexer.peek_pos(),
+                    )
+                });
                 let handled = self.handle_operator(
                     var_tp,
                     code,
@@ -3439,11 +3583,71 @@ impl Parser {
                 );
                 let right_fact = std::mem::take(&mut self.operand_fact);
                 self.operand_fact = self.check_binary(operator, &left_fact, &right_fact);
+                if let Some((left, right_start)) = divided {
+                    self.refuse_defaulted_divisor(operator, left, &right_start, false);
+                }
                 if let Some(value) = handled {
                     return value;
                 }
             }
         }
+    }
+
+    pub(crate) fn is_number(tp: &Type) -> bool {
+        matches!(tp.base(), Type::Integer(_) | Type::Float | Type::Single)
+    }
+
+    /// `@FR-N-Default-Div` — a number's default is 0, which no division takes, so a `?` that
+    /// ends the divisor (`a / b?`, `a /= b?`) can only have been meant for the quotient.
+    /// `(b?)` in brackets says it on purpose.
+    pub(crate) fn refuse_defaulted_divisor(
+        &mut self,
+        operator: &str,
+        left: Option<String>,
+        right_start: &Position,
+        assigns: bool,
+    ) {
+        let Some((start, mark, after, tp)) = self.defaulted.clone() else {
+            return;
+        };
+        // The operand is the whole divisor, or all of it behind a minus sign.
+        let whole = start == *right_start
+            || self.lexer.text_between(right_start, &start).as_deref() == Some("-");
+        if self.first_pass || !whole || after != *self.lexer.peek_pos() || !Self::is_number(&tp) {
+            return;
+        }
+        let owner = self.lexer.text_between(&start, &mark);
+        let right = self.lexer.text_between(right_start, &mark);
+        let sign = operator.trim_end_matches('=');
+        let (owner, cure) = match (left, owner, right) {
+            (Some(l), Some(o), Some(r)) if !l.is_empty() && !r.is_empty() => {
+                let cure = format!("({l} {sign} {r})?");
+                let cure = if assigns {
+                    format!("{l} = {cure}")
+                } else {
+                    cure
+                };
+                (format!("`{o}`"), cure)
+            }
+            _ if assigns => ("the divisor".to_string(), format!("a = (a {sign} b)?")),
+            _ => ("the divisor".to_string(), format!("(a {sign} b)?")),
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            code = "default-as-divisor",
+            "the `?` belongs to {owner}, and its default of 0 cannot be a divisor; write `{cure}`"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("give the answer the default — `{cure}`"),
+            condition: Some(format!(
+                "0 is the right answer when {owner} is missing or 0"
+            )),
+            edit: None,
+            concept: "null coalescing",
+            concept_ref: "@F2",
+        });
     }
 
     pub(crate) fn parse_part(
@@ -3536,8 +3740,11 @@ impl Parser {
             // then re-enter the loop so a following `.`/`[]` chains onto the
             // discharged, now non-null value (`x?.field`).  The lexer's greedy
             // two-char match means `??` never reaches here as two `?` tokens.
+            let mark = *self.lexer.peek_pos();
             if self.lexer.has_token("?") {
                 self.handle_default_fallback(var_tp, code, &mut t);
+                let after = *self.lexer.peek_pos();
+                self.defaulted = Some((operand_start, mark, after, t.without_deps()));
                 self.check_postfix(&recv, step, false, &Value::Null);
                 self.record_type_trace(&t);
                 continue;
@@ -3817,7 +4024,11 @@ impl Parser {
                         self.tuple_member_not_a_literal(code);
                     }
                 } else {
+                    let holder_tp = t.clone();
                     t = self.field(code, t);
+                    if let Some(w) = self.hold_member_of_temp(code, &holder_tp, &t) {
+                        t = t.with_deps(&crate::data::Deps::frame1(w));
+                    }
                 }
                 // If the method returned an owned ref and more chaining follows, capture
                 // it in a work-ref so scopes.rs emits OpFreeRef at end-of-scope.

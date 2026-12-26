@@ -727,6 +727,10 @@ impl Scopes<'_> {
         };
         // Kept for the null-arm join leg below, which releases its sources after this sweep.
         let join_arm_dropped = arm_dropped.clone();
+        let mut built = Vec::new();
+        if is_return {
+            built_records(expr, &mut built);
+        }
         let mut ls = self.get_free_vars(
             function,
             data,
@@ -737,6 +741,7 @@ impl Scopes<'_> {
                 sources: return_sources.clone(),
                 arm_dropped,
                 moved_out,
+                built,
             },
         );
         self.arm_released_records.clear();
@@ -1686,6 +1691,40 @@ pub(super) struct Delivered {
     /// loft#1628 — the local a return copies out and the holders that may hold its record, whose
     /// hooks run only where they hold a DIFFERENT record.  See [`return_moved_holders`].
     pub(super) moved_out: Option<(u16, Vec<u16>)>,
+    /// `@FR-L-CapKeep` — the closure records the returned value itself builds
+    /// ([`built_records`]): the one that was built leaves with the value.
+    pub(super) built: Vec<u16>,
+}
+
+/// The record local of each closure `value` builds and answers (`return fn() { … }`, a local
+/// bound to one and returned at once, the arms of a choice between them).  No name holds that
+/// record yet when the exit's sweep asks the frame's fn-refs who keeps it, so the sweep would
+/// release the closure it returns.  The record of an arm that did not run is null: a build
+/// site has a local of its own, and what runs it here leaves the frame.
+/// `LOFT_NO_BUILT_RECORD_LEAVES=1` answers none.
+fn built_records(value: &Value, out: &mut Vec<u16>) {
+    match value.unspan() {
+        Value::FnRef(_, record, _)
+            if *record != u16::MAX && !crate::keys::built_record_leaves_off() =>
+        {
+            out.push(*record);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                built_records(last, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                built_records(last, out);
+            }
+        }
+        Value::If(_, t, f) => {
+            built_records(t, out);
+            built_records(f, out);
+        }
+        _ => {}
+    }
 }
 
 impl Scopes<'_> {

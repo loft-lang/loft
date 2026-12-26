@@ -1434,6 +1434,16 @@ impl Run<'_> {
         if self.traced {
             self.trace(&Value::Text(format!("exit: {how}")), st);
         }
+        // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
+        if !st.par_open.is_empty() {
+            let detail = format!("a path reaches {how} with the results of a `par` loop standing");
+            self.par_left_found.insert(super::Finding {
+                kind: "leak",
+                site: u32::MAX,
+                detail: detail.clone(),
+            });
+            self.find("leak", u32::MAX, detail);
+        }
         // A store a HIDDEN buffer parameter holds (`OpDatabase(__retbuf)`, `Origin::MintInto`)
         // goes back to the caller through that buffer, which the caller releases: no leak of
         // this frame's.  Without this, minting there read as a leak at every exit where the

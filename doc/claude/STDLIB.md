@@ -587,7 +587,7 @@ Structured file-based output from running loft programs. Logging is configured v
 
 The loft source file and line number are injected by the compiler at each call site — the log record always shows exactly where in the loft code the log call was made.
 
-Rate limiting: at most 5 messages per 60-second window per call site (configurable). Suppressed messages are counted and a notice is emitted when the window resets.
+Rate limiting: at most 5 messages per 60-second window per call site and thread (configurable); a `par` worker's messages count for the thread that started it once the loop ends. Suppressed messages are counted and a notice is emitted when the window resets.
 
 ```
 2026-03-13T14:05:32.417Z WARN  src/compute.loft:142  division result may overflow

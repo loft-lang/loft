@@ -66,7 +66,8 @@ fn prebuild_guard_of(op: &Value, data: &Data) -> Option<u16> {
     let Value::Call(d, args) = then.unspan() else {
         return None;
     };
-    if data.def(*d).name() != "OpFreeRefIfDistinct" {
+    // `OpFreeRef` where the build takes a copy of its own (`scopes::loop_captures`).
+    if !matches!(data.def(*d).name(), "OpFreeRef" | "OpFreeRefIfDistinct") {
         return None;
     }
     let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan) else {

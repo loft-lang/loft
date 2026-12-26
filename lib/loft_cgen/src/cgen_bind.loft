@@ -526,7 +526,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     } else if callee != null && (binds::is_loft_defined(b.data.definitions[callee!]!) || x.placed.bodied_elsewhere.contains(callee!)) {
       cdef = &b.data.definitions[callee!]!;
       if cdef.returned_ref {
-        elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::is_copyable_projection(b, value);
+        elem_copy_first = first && binds::first_bind_copies_projection(b, f, var, value);
         if !(own::is_skip_free(f, var) || (first && (len(own::tp_depend(f, var)) > 0 || elem_copy_first))) {
           call_copy_ok = true;
           call_copy_frees = false;
@@ -592,26 +592,23 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     return;
   }
   hd = own::heap_def_nr(tp);
-  // `element_copy` (+ `TupleElementCopy` on a first bind of `NdTupleGet`).
-  tuple_elem_copy = first && (bare_value is NdTupleGet) && (env_variable("LOFT_C_OWN_TUPLE_MEMBER_BIND") ?? "0") == "0";
-  // `@FR-O-NoDiverge`: a rebind copies only where `re_bind` decides the copy (`R2d`), as the
-  // bytecode does; the step `cur = cur.next` is `R3`, a view (loft#2896).
-  // `LOFT_C_OWN_ELEMENT_COPY=1` copies on the rest of the test alone.
-  decided_copy = first || arm == "R2d" || (env_variable("LOFT_C_OWN_ELEMENT_COPY") ?? "0") != "0";
-  if decided_copy && hd != null && len(own::tp_depend(f, var)) == 0 && (binds::owner_witness(f, var) == null || binds::copies_captured_projection(f, var)) && !own::is_skip_free(f, var) && (tuple_elem_copy || binds::is_copyable_projection(b, value)) {
-    // A rebind copied where the bytecode binds another arm: a store the records never see,
-    // reported under the records checker as the Rust writer's `copy_beside_decision` does.
-    if !first && arm != "R2d" && (env_variable("LOFT_OWN_ORACLE") ?? "") == "check-records" {
-      eprintln("RED {b.data.definitions[d]!.name}: store-diverge {name} (v{var}) copied where the bytecode binds {arm} (@FR-O-NoDiverge)");
-    }
+  // `element_copy` (+ `TupleElementCopy` on a first bind of `NdTupleGet`): whether the bind
+  // copies is the decision the bytecode writer reads too (`F4`, `F5`, `R2d`;
+  // `@FR-O-NoDiverge`), and no test is added here.  The other `R2d`, a value that reads `var`
+  // and answers a view, is `reading_view_copy` below.
+  tuple_elem_copy = first && (bare_value is NdTupleGet) && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && (env_variable("LOFT_C_OWN_TUPLE_MEMBER_BIND") ?? "0") == "0";
+  decided_copy = if first { tuple_elem_copy || binds::first_bind_copies_projection(b, f, var, value) } else { arm == "R2d" && binds::is_copyable_projection(b, value) };
+  if decided_copy && hd != null {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");
+    // (`x = k.sub[0]` with `k` an element of `x`: the source lies in the store displaced.)
+    release = release_aliased_prior(x, w, f, var, value, first, name, ind);
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
     keep_entry_on_null(w, f, var, r, name, first, ind);
     cgen_tables::copy_type(x, bytes);
-    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
+    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});{release}");
     flush(w, ind);
     return;
   }
@@ -640,10 +637,11 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if sd != null && own::copies_as(b, hd!, sd!) {
       bytes = b.data.definitions[hd!]!.known_type;
       sn = w.names[src]!;
+      release = release_aliased_prior(x, w, f, var, value, first, name, ind);
       fresh_unless_owned(x, w, f, var, value, first, name, ind);
       keep_entry_on_null(w, f, var, sn, name, first, ind);
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {sn});");
+      line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {sn});{release}");
       return;
     }
   }

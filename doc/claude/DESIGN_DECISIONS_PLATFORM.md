@@ -685,6 +685,28 @@ misuses `expose` hears it from its own build.  Each read-only source is listed h
 assertion catches a write the compiler let through.
 Records: C178 (the cost this removes), (H-WriteLocked); (R-NoLocks), retired.
 
+## C214 — A package is refused, to its own author, for a name its `loft.toml` may not hold
+
+**Decision.** Every section and name a `loft.toml` may hold stands in one list,
+`index/manifest_names.tsv`, with the loft it came with.  A name that is not on it is an error
+(`unknown-manifest-name`), and so is a dependency without a `path` that neither this machine nor
+the registry's index knows (`unknown-dependency`).  A name that changes how a package is built or
+run also asks that the package's `loft` floor reach the loft it came with
+(`manifest-name-above-floor`); a name that only describes the package (`width32`,
+`description`) does not.  Only the package the program lies in is judged.
+**Why.** A mistyped name was read as if it were not there: `[c] shims` was passed over without a
+word.  Two readers with a list each had already parted: one asked for `optional_libs`.  The
+author can cure it on the spot; a program that uses the package cannot, and a release that is out
+cannot be changed, so neither hears of it.
+**Risk.** A name a reader starts to use without a line in the list is refused to every author.
+`scripts/manifest_names.py check` holds the readers in Rust, in loft and in our scripts against
+the list, both ways.  The index is read as it lies on the machine and never fetched for this, so a
+package published since the last fetch is unknown until the next one, and a program that ran is
+served from its start-up cache: an index that comes later is asked when the program or its
+manifest changes.
+Guards: `selfhost/tests/manifest_judge_test.loft`, whose cases the Rust twin answers too;
+`tests/manifest_names.rs`.
+
 ## C197 — `file_map` trusts other programs not to change the file while its vector lives
 
 **Decision.** `file_map` keeps the file mapped, on every platform, with no check and no copy.

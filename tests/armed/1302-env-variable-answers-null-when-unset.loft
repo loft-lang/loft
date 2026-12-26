@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_1302_SET=hello LOFT_1302_EMPTY= !LOFT_1302_ABSENT
+// @ARMED_FAIL: !LOFT_1302_SET !LOFT_1302_EMPTY !LOFT_1302_ABSENT -- a set variable reads back
+//
+// Swept copy of `tests/fixtures/1302-env-variable-answers-null-when-unset.loft` (loft#1302),
+// carrying its three environment states and its negative harness control in header annotations.
+
+fn a_variable_that_is_not_set_reads_null() {
+  v = env_variable("LOFT_1302_ABSENT");
+  assert(v == null, "an unset variable is null");
+}
+
+fn a_variable_set_to_a_value_reads_it_back() {
+  v = env_variable("LOFT_1302_SET");
+  assert(v == "hello", "a set variable reads back: [{v}]");
+  assert(v != null, "a set variable is not null");
+}
+
+fn a_variable_set_to_the_empty_string_is_not_null() {
+  e = env_variable("LOFT_1302_EMPTY");
+  assert(e != null, "a variable set to the empty string is NOT null");
+  assert(e == "", "…and it is the empty text: [{e}]");
+}
+
+fn the_coalescing_idiom_still_answers_what_it_did() {
+  a = env_variable("LOFT_1302_ABSENT") ?? "";
+  assert(a == "", "unset ?? \"\" is the empty text");
+  s = env_variable("LOFT_1302_SET") ?? "";
+  assert(s == "hello", "set ?? \"\" is the value");
+  e = env_variable("LOFT_1302_EMPTY") ?? "";
+  assert(e == "", "empty ?? \"\" is the empty text");
+}
+
+fn the_whole_environment_still_lists() {
+  seen_set = false;
+  seen_empty = false;
+  seen_absent = false;
+  for e in env_variables() {
+    if e.name == "LOFT_1302_SET" { seen_set = true; }
+    if e.name == "LOFT_1302_EMPTY" { seen_empty = true; }
+    if e.name == "LOFT_1302_ABSENT" { seen_absent = true; }
+  }
+  assert(seen_set, "env_variables lists the set one");
+  assert(seen_empty, "env_variables lists the empty one");
+  assert(!seen_absent, "env_variables does not list the absent one");
+}
+
+pub fn main() {
+  a_variable_that_is_not_set_reads_null();
+  a_variable_set_to_a_value_reads_it_back();
+  a_variable_set_to_the_empty_string_is_not_null();
+  the_coalescing_idiom_still_answers_what_it_did();
+  the_whole_environment_still_lists();
+  println("1302 env ok");
+}

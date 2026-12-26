@@ -1186,6 +1186,9 @@ impl Parser {
                         if let Some(owned) = self.tuple_member_owned_copy(v, &types[i]) {
                             types[i] = owned;
                         }
+                        if let Some(held) = self.hold_unowned_members(v, &types[i], false) {
+                            types[i] = held;
+                        }
                     }
                 }
                 *val = Value::Tuple(values);
@@ -2009,6 +2012,17 @@ impl Parser {
                 continue;
             }
             self.lexer.to(self.vars.var_source(v_nr));
+            if self.linked_captures.contains(&(lambda, name.clone())) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot link the captured parameter '{name}', which may be null, inside a \
+closure — a new record given through the link would reach the caller, where a rebind of a \
+parameter is local to this function. Use '{name}' by its own name in the closure, or copy it \
+into a local first (`own = {name}`) and link that."
+                );
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -2378,7 +2392,12 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
-            collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            collect_mutated_captures(
+                &mut self.data,
+                d_nr,
+                &self.captured_names,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
+            );
             self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
@@ -2927,7 +2946,12 @@ that variable, field or element by its own name"
         // takes the lambda's capture list instead.
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
-            collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            collect_mutated_captures(
+                &mut self.data,
+                d_nr,
+                &self.captured_names,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
+            );
             self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
@@ -4401,9 +4425,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // an arm that returns and the code after it) leave the cell one owner on each run,
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
             let body = self.data.def(parent_d).code().clone();
+            let cell = (self.vars).var(crate::variables::VarName::written(name));
             let coexist = |a: u32, b: u32| {
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
-                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+                    || !crate::scopes::lambdas_are_mutually_exclusive(&self.data, &body, a, b, cell)
             };
             let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
                 capturing[i + 1..]
@@ -4666,12 +4691,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         crate::typedef::lay_out_late(&mut self.data, &mut self.database, closure_rec);
     }
 
-    /// Record that the closure record `rec`'s attribute `name` shares the captured vector of
-    /// type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture shares its
-    /// pointee, as `closure_attr_type` stores it.
+    /// Record that the closure record `rec`'s attribute `name` shares the captured vector or keyed
+    /// collection of type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture
+    /// shares its pointee, as `closure_attr_type` stores it.
     pub(super) fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
         let tp = tp.peel_link();
-        if matches!(tp, Type::Vector(_, _)) {
+        if matches!(tp, Type::Vector(_, _)) || is_keyed(tp) {
             self.data
                 .closure_shared_vectors
                 .insert((rec, name.to_string()), tp.clone());
@@ -4860,6 +4885,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let walk_src = self.extract_walk_source(&expr, &in_type);
         let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
+        let named_source = self.name_loop_source(&id, &mut expr, &mut in_type);
         if matches!(in_type, Type::Vector(_, _)) {
             let vec_var = self.create_unique("vector", &in_type);
             // The loop iterates THIS temp, so its identity is load-bearing: materialising it
@@ -5058,6 +5084,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             None
         };
+        if let Some(bind) = named_source {
+            fill = Value::Insert(vec![bind, fill]);
+        }
         let loop_state_var = self.vars.loop_state_var(for_var);
         let walk_rw = Self::build_walk_rewrite(
             walk_src,
@@ -10421,6 +10450,115 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         Some(member)
     }
 
+    /// `@FR-H-Free`, `@FR-T-Cons` — what a call answers inside a tuple in a tuple
+    /// (`((mk(5), 2), 1)`) is bound to a local of its own first, as `k = mk(5); ((k, 2), 1)`
+    /// writes it: the local releases the value, once, and runs its hooks.  A tuple releases its
+    /// own members only, so such a value had no owner (loft#3086).  So is what a branch or a
+    /// block hands a member at any depth: with a literal in one arm (`(if c { K { … } } else {
+    /// mk(5) }, 2)`) the tuple and the literal's own work ref both freed the record, and a hook
+    /// of a call's never ran.
+    ///
+    /// `val` is a member of a tuple; `nested` says it stands in one that is itself a member.
+    /// Answers the member's type where a call in it is held now.
+    /// `LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves the call as it is.
+    pub(crate) fn hold_unowned_members(
+        &mut self,
+        val: &mut Value,
+        tp: &Type,
+        nested: bool,
+    ) -> Option<Type> {
+        if self.first_pass || crate::env_once!(crate::keys::env_set("LOFT_NO_TUPLE_MEMBER_HOLD")) {
+            return None;
+        }
+        if let Type::Tuple(tps) = tp.base() {
+            let Value::Tuple(members) = val.unspan_mut() else {
+                return None;
+            };
+            if members.len() != tps.len() {
+                return None;
+            }
+            let mut taken = std::mem::take(members);
+            let mut types = tps.clone();
+            let mut held = false;
+            for (m, t) in taken.iter_mut().zip(&mut types) {
+                if let Some(owned) = self.hold_unowned_members(m, t, true) {
+                    *t = owned;
+                    held = true;
+                }
+            }
+            if let Value::Tuple(members) = val.unspan_mut() {
+                *members = taken;
+            }
+            return held.then_some(Type::Tuple(types));
+        }
+        // A call answering a VECTOR fills the buffer this frame handed it, which this frame
+        // frees: held here too, it was freed twice.
+        // Nor is a `T` held: a template cannot say whether its instance is a record, nor whether
+        // the callee hands its argument back.
+        let in_a_store = match tp.base() {
+            Type::Reference(d, _) => !self.data.is_type_var_placeholder(*d),
+            Type::Enum(_, true, _) => true,
+            other => Self::is_keyed_collection_of(other),
+        };
+        // A tuple releases the record a call hands its own member, but not one that a branch or a
+        // block chose: with a literal in another arm, two owners named what one of them freed.
+        // Nor what a call may only hand back (`id(k)`): that is the argument's record.
+        let direct = matches!(val.unspan(), Value::Call(..) | Value::CallRef(..));
+        let borrows = matches!(val.unspan(), Value::Call(d, _)
+            if crate::use_analysis::may_return_a_borrow(&self.data, *d));
+        if (direct && !borrows && !nested) || !in_a_store || !self.brings_an_unowned_value(val) {
+            return None;
+        }
+        // @FR-O-Proxy asks free — a VALUE that names an owner is released by it: a `??`'s temporary, a branch
+        // that joins one, a member held already by the literal inside this one.  A call names
+        // what it was handed, which is no owner of what it answers.
+        if !direct && !tp.depend().is_empty() {
+            return None;
+        }
+        let call = val.unspan().clone();
+        let own = tp.without_deps();
+        // The bind below copies a record a call only hands back; a keyed collection is copied
+        // here, as a write of it into a member is.
+        if borrows && Self::is_keyed_collection_of(tp.base()) {
+            return self.owned_heap_copy(val, call, &own);
+        }
+        let w = self.vars.work_refs_p2(&own, &mut self.lexer);
+        self.change_var_type(w, &own);
+        let member = own.depending(w);
+        *val.unspan_mut() = crate::data::v_block(
+            vec![v_set(w, call), Value::Var(w)],
+            member.clone(),
+            "tuple_member_copy",
+        );
+        Some(member)
+    }
+
+    /// Does `v` hand on what a call answered or a branch chose: the call itself, by name or
+    /// through a function value, an `if`, or a block ending in one or in the local that took it
+    /// (`mb(4)!`)?  Any other value is a local, a copy already made or a literal, each
+    /// with an owner of its own.
+    fn brings_an_unowned_value(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => self.data.loft_defined(*d),
+            Value::CallRef(..) => true,
+            Value::If(..) => true,
+            // A block's own local, copied out where the block ends (`{ k = mk(3); k }`).
+            Value::Block(bl) if bl.name == "materialized_view_return" => true,
+            Value::Block(bl) => match bl.operators.split_last() {
+                Some((last, rest)) => match last.unspan() {
+                    Value::Var(x) => rest.iter().any(|op| {
+                        matches!(op.unspan(), Value::Set(y, from)
+                            if y == x && self.brings_an_unowned_value(from))
+                    }),
+                    _ => self.brings_an_unowned_value(last),
+                },
+                None => false,
+            },
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.brings_an_unowned_value(l)),
+            _ => false,
+        }
+    }
+
     /// `@FR-T-Record`, `@FR-B-Copy` — a heap value WRITTEN into a tuple member (`t.0 = x`) is
     /// copied in, as a struct field's write copies it.  A literal's member may keep a
     /// parameter's alias (`@FR-T-Cons`), and [`Self::tuple_member_owned_copy`] leaves such a
@@ -10462,19 +10600,57 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// hand back what it was given, or a branch or block ending in one?  Any other value is a
     /// construction, a copy already made or a call's own record: nothing else names it.
     fn may_answer_a_borrow(&self, v: &Value) -> bool {
-        match v.unspan() {
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
-                crate::use_analysis::is_projection_op(&self.data, *d)
+                crate::use_analysis::names_a_place(&self.data, *d)
                     || (matches!(self.data.def(*d).def_type, DefType::Function)
                         && crate::use_analysis::may_return_a_borrow(&self.data, *d))
             }
-            Value::If(_, t, e) => self.may_answer_a_borrow(t) || self.may_answer_a_borrow(e),
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|t| self.may_answer_a_borrow(t)),
             _ => false,
+        })
+    }
+
+    /// Does `test` hold for what an arm of `v` ends in?  A parser temporary a block binds and
+    /// answers (`y.sub[0]!` is `{ _ncr_1 = y.sub[0]; …; _ncr_1 }`, `a ?? b` binds `__ncc_1`)
+    /// stands for the value it was bound to.
+    fn an_arm_answers(
+        &self,
+        v: &Value,
+        temps: &[(u16, &Value)],
+        test: &dyn Fn(&Value) -> bool,
+    ) -> bool {
+        match v.unspan() {
+            Value::If(_, t, e) => {
+                self.an_arm_answers(t, temps, test) || self.an_arm_answers(e, temps, test)
+            }
+            // A member copied already: its answer is the copy.
+            Value::Block(bl) if bl.name == "tuple_member_copy" => false,
+            Value::Block(bl) => {
+                let mut inner = temps.to_vec();
+                for op in &bl.operators {
+                    if let Value::Set(x, bound) = op.unspan()
+                        && *x < self.vars.count()
+                        && self.vars.label(*x).starts_with('_')
+                        && !crate::keys::unwrapped_member_aliased()
+                    {
+                        inner.push((*x, bound));
+                    }
+                }
+                bl.operators
+                    .last()
+                    .is_some_and(|tail| self.an_arm_answers(tail, &inner, test))
+            }
+            Value::Var(x) if temps.iter().any(|(t, _)| t == x) => {
+                // What the temporary was bound to was read before it existed.
+                let outer: Vec<(u16, &Value)> =
+                    temps.iter().filter(|(t, _)| t != x).copied().collect();
+                temps
+                    .iter()
+                    .filter(|(t, _)| t == x)
+                    .any(|(_, bound)| self.an_arm_answers(bound, &outer, test))
+            }
+            e => test(e),
         }
     }
 
@@ -10483,17 +10659,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// parser temporary, named with a leading `_`, holds a value the expression built), a
     /// member of a tuple local, or a record projection.  `@FR-T-Cons`.
     fn compound_answers_place(&self, v: &Value) -> bool {
-        match v.unspan() {
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
             Value::TupleGet(b, _) => *b < self.vars.count(),
-            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
-            Value::If(_, t, e) => self.compound_answers_place(t) || self.compound_answers_place(e),
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|t| self.compound_answers_place(t)),
+            Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
             _ => false,
-        }
+        })
     }
 
     /// The COPY half of [`Self::tuple_member_owned_copy`]: rewrite `val` into a block that
@@ -12108,16 +12279,87 @@ fn capture_written(data: &crate::data::Data, lambda_d_nr: u32, name: &str) -> bo
     let vars = def.variables();
     let mut written = crate::fxhash::FxHashSet::default();
     let mut cache = crate::fxhash::FxHashMap::default();
-    crate::parser::find_written_vars(def.code(), data, vars, &mut written, &mut cache);
+    let body = through_the_links(def.code(), vars, data);
+    crate::parser::find_written_vars(&body, data, vars, &mut written, &mut cache);
     written
         .iter()
         .any(|&v| v < vars.count() && vars.name(v) == name)
+}
+
+/// `@FR-B-Ref-Alias` — `body` with every link local (`l = &o`, `q = &o.p`) spelled as the place it
+/// names, so a walk that asks what the body writes finds a write through a link as a write of
+/// `o`.  A link bound more than once stands for each of its places in turn.
+fn through_the_links(
+    body: &Value,
+    vars: &crate::variables::Function,
+    data: &crate::data::Data,
+) -> Value {
+    // The place a bind of `l` links: `&x` of a variable is its slot (`OpCreateStack(x)`).
+    let linked = |l: u16, value: &Value| -> Option<Value> {
+        let slot = match value.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == "OpCreateStack" => args.first(),
+            _ => None,
+        };
+        let place = slot.unwrap_or(value);
+        ((slot.is_some() || vars.is_amp_link(l))
+            && place.is_place_read(data)
+            && !place.reads_var(l))
+        .then(|| place.clone())
+    };
+    let mut places: std::collections::HashMap<u16, Vec<Value>> = std::collections::HashMap::new();
+    body.walk(&mut |n| {
+        if let Value::Set(l, value) = n
+            && let Some(place) = linked(*l, value)
+        {
+            places.entry(*l).or_default().push(place);
+        }
+    });
+    let turns = places.values().map(Vec::len).max().unwrap_or(0);
+    if turns == 0 {
+        return body.clone();
+    }
+    let mut out = Vec::new();
+    for turn in 0..turns {
+        let mut one = body.clone();
+        one.map_nodes(&mut |n| {
+            // The bind itself writes nothing; any other value is written through the link.
+            let whole = match n {
+                Value::Set(l, value) => Some((*l, (**value).clone())),
+                Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
+                    match args.get(1).map(Value::unspan) {
+                        Some(Value::Var(l)) => Some((*l, args[0].clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some((l, value)) = whole
+                && let Some(p) = places.get(&l)
+            {
+                *n = match p[turn % p.len()].base_var() {
+                    Some(root) if matches!(n, Value::Call(..)) || linked(l, &value).is_none() => {
+                        Value::Set(root, Box::new(value))
+                    }
+                    _ => Value::Null,
+                };
+            }
+            // A link of a link names what that one names: at most one step for each link.
+            for _ in 0..places.len() {
+                let Value::Var(l) = n else { break };
+                let Some(p) = places.get(l) else { break };
+                *n = p[turn % p.len()].clone();
+            }
+        });
+        out.push(one);
+    }
+    Value::Insert(out)
 }
 
 fn collect_mutated_captures(
     data: &mut crate::data::Data,
     lambda_d_nr: u32,
     captures: &[(String, Type)],
+    rebound: &[String],
 ) {
     // The candidates are the lambda's CAPTURES: the closure record's attributes once
     // `synthesize_closure_record` has built it, else the parser's capture list for this lambda
@@ -12139,7 +12381,7 @@ fn collect_mutated_captures(
     if captured_names.is_empty() {
         return;
     }
-    let body = data.def(lambda_d_nr).code().clone();
+    let body = through_the_links(data.def(lambda_d_nr).code(), &variables, data);
     // Resolve the closure-param's var slot — it's the `__closure`
     // argument added at lambda parse time (vectors.rs:417-421).
     // In the body's IR, captured-name reads are
@@ -12163,6 +12405,12 @@ fn collect_mutated_captures(
         data,
         &mut mutated,
     );
+    // A link to a capture that may be null counts as a write of it, and the body holds none.
+    for name in rebound {
+        if captured_names.contains(name) && !mutated.contains(name) {
+            mutated.push(name.clone());
+        }
+    }
     data.definitions[lambda_d_nr as usize].mutated_captures = mutated;
 }
 

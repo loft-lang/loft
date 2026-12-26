@@ -283,11 +283,17 @@ impl Parser {
     /// Set/Var pair is left in place — the codegen treats a same-store
     /// `OpCopyRecord` as a no-op, so the IR shape stays uniform with the
     /// direct-return path.
+    pub(crate) fn nrvo_collapse_tail_set(&mut self, l: &mut [Value], ls: &[u16]) {
+        self.nrvo_collapse_tail_set_held(l, ls, false);
+    }
+
+    /// [`Self::nrvo_collapse_tail_set`] over the statements `l`, `held` saying whether a
+    /// statement before them already mentions a local of `ls`.
     #[expect(
         clippy::too_many_lines,
         reason = "numbered steps that all hold or leave the body as it was, over one pair of tail and call"
     )]
-    pub(crate) fn nrvo_collapse_tail_set(&mut self, l: &mut [Value], ls: &[u16]) {
+    fn nrvo_collapse_tail_set_held(&mut self, l: &mut [Value], ls: &[u16], held: bool) {
         if self.first_pass || l.is_empty() || ls.is_empty() {
             return;
         }
@@ -306,8 +312,10 @@ impl Parser {
         //     inner tail to be `Var(cv)` with `cv` in `ls`, so a nested block yielding
         //     anything else — or yielding a local that is not one of the buffers — declines
         //     exactly as it does at this level.
+        let mentions = |ops: &[Value]| ops.iter().any(|o| ls.iter().any(|&v| o.reads_var(v)));
+        let held_before_tail = held || mentions(&l[..last]);
         if let Some(ops) = Self::tail_block_ops(&mut l[last]) {
-            self.nrvo_collapse_tail_set(ops, ls);
+            self.nrvo_collapse_tail_set_held(ops, ls, held_before_tail);
             return;
         }
 
@@ -363,6 +371,7 @@ impl Parser {
             self.suppress_collapsed_workrefs(l, collapsed);
             return;
         }
+        let held = held || mentions(&l[..pen]);
         let prev = l[pen].unspan_mut();
         let Value::Set(slot, rhs) = prev else { return };
         if *slot != cv {
@@ -398,6 +407,13 @@ impl Parser {
         }
         let nm = self.vars.label(work_ref);
         if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
+            return;
+        }
+        // (4c) `cv` holds an earlier value (`x = V { … }; x = f(); x`), and a struct-enum's may be
+        //      another variant than the one the callee answers, whose literal would read those
+        //      bytes as handles of its own (loft#3076): the call keeps its buffer, and its answer
+        //      is copied in.
+        if held && self.variants_own_heap(cv) {
             return;
         }
 

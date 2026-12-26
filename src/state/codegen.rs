@@ -2880,7 +2880,7 @@ impl State {
                 // would refill in place — the store may be a view into another record.  Reset
                 // to the sentinel, the copy mints a store of its own, as the C writer's join
                 // does; the stash on the stack keeps the old store for its free after.
-                if stash_old_for_post_free {
+                if stash_old_for_post_free || rb.captured_bind {
                     let pos = stack.var_pos(v);
                     stack.add_op("OpInitRefSentinel", self);
                     self.code_add(pos);
@@ -2914,10 +2914,12 @@ impl State {
                 }
                 return;
             }
-            // A captured local's projection copy (`bind_lowering::re_arm`) is decided outside the
-            // owner gate, which a captured local never passes (`@FR-L-CapHeap`).
+            // A captured local's copy (`bind_lowering::captured_call_arm`, and `re_arm`'s copy of a
+            // projection or of another whole local) is decided outside the owner gate, which a
+            // captured local never passes (`@FR-L-CapHeap`).
             if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
-                || matches!(rb.arm, ReArm::ElementCopy { .. })
+                || rb.captured_bind
+                || matches!(rb.arm, ReArm::ElementCopy { .. } | ReArm::VarCopy { .. })
             {
                 // when the value is a call whose return is tied to a passed
                 // buffer/param, the callee returns via a hidden __ref_N that is
@@ -3974,7 +3976,8 @@ impl State {
     /// variable's record, or — for a tuple base — its FIRST heap member, since a tuple slot
     /// holds no record of its own (`use_analysis::join_witness_members`, loft#2471).  Answers
     /// the tuple's other heap members, which [`Self::recheck_join_witnesses`] compares after
-    /// the bind.  A PUSH op reads at the PRE-push position, so the offset is taken first.
+    /// the bind.  A base that is a `&` link is read through it ([`Self::push_copy_witness`]): its
+    /// slot names a stack cell, which no answer of the call can equal.
     fn push_join_witness(&mut self, stack: &mut Stack, base: u16) -> Vec<u16> {
         match crate::use_analysis::join_witness_members(&stack.function, base) {
             Some(members) if !members.is_empty() => {
@@ -3982,9 +3985,7 @@ impl State {
                 members[1..].to_vec()
             }
             _ => {
-                let witness_pos = stack.var_pos(base);
-                stack.add_op("OpVarRef", self);
-                self.code_add(witness_pos);
+                self.push_copy_witness(stack, base);
                 Vec::new()
             }
         }

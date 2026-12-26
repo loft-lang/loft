@@ -170,7 +170,7 @@ fn image_of(b: ir::Bundle, images: vector<vector<u8>>, imaged: vector<boolean>, 
     images[tp] = types::default_image(b.types, tp);
     imaged[tp] = true;
   }
-  images[tp]!
+  images[tp] ?? []
 }
 
 // The value a place holds as `access` reads it (`lower::Lowering.var_access`); a frame slot is
