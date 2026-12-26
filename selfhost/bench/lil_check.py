@@ -479,7 +479,13 @@ def _is_legacy_plain(f, suite):
         f.startswith(os.path.join(ROOT, "tests", "scripts") + os.sep)
         or (suite and f.startswith(os.path.abspath(suite) + os.sep))
     )
-    return in_legacy_home and census.plain(f)
+    if not (in_legacy_home and census.plain(f)):
+        return False
+    try:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            return ARMED_LINE_RE.search(fh.read()) is None
+    except OSError:
+        return True
 
 
 def _exec_env_sig(cenv, check_df):

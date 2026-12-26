@@ -626,6 +626,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         alts: vector<el_ex_pattern::VAlt> = [];
         cap_proof: vector<el_vars::Proven> = [];
         arm_cov: vector<text> = [];
+        arm_discs: vector<integer> = [];
         // A variant pattern's field sub-patterns' test, folded as a guard is.
         fcond: ir::Node? = null;
         if sd >= 0 {
@@ -668,6 +669,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           alts = va!.alts;
           fcond = va!.fcond;
           arm_cov = va!.covered;
+          arm_discs = va!.discs;
         } else if e.first_pass && el_types::is_unknown(st) {
           // (`subject_unresolved`: on the first pass a subject whose enum is not typed yet still
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
@@ -765,6 +767,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         // `if <pattern> <guard> else false`; a guarded arm covers nothing, a guarded `_` is its
         // guard alone.
+        arm_facts = el_ex_proof::fact_mark(vars);
+        if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
+          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+        }
         ug: ir::Node? = null;
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
@@ -807,9 +813,13 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         was_unsettled = unsettled(result);
         expected = if was_unsettled || el_ex_if::open_tuple_arm(e, result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         facts = el_ex_proof::assume_guard(e, vars, ug);
+        if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
+          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+        }
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
+        forget_facts(vars, arm_facts);
         // An untyped `[]` arm is read against the match's vector type (`parse_vector` with the
         // arm's expectation): built as an empty vector of its element, in a store of its own.
         // (At the body's tail, before any arm settled the match, the function's declared vector

@@ -1455,7 +1455,7 @@ pub struct VAlt { pub cond: ir::Node, pub binds: vector<ir::Node>, pub fcond: ir
 
 // `alts`: an alternation whose patterns bind fields, one test and binding list per pattern —
 // the arm is emitted once per pattern, as Rust splits it; empty otherwise.
-pub struct VArm { pub cond: ir::Node?, pub binds: vector<ir::Node>, pub aliases: vector<el_vars::VarName>, pub alts: vector<VAlt>, pub fcond: ir::Node?, pub covered: vector<text> = [] }
+pub struct VArm { pub cond: ir::Node?, pub binds: vector<ir::Node>, pub aliases: vector<el_vars::VarName>, pub alts: vector<VAlt>, pub fcond: ir::Node?, pub covered: vector<text> = [], pub discs: vector<integer> = [] }
 
 // `parse_match_inner`'s arm over struct enum `sd`, its subject the local `subj`: each pattern a
 // variant of the enum, the test its ordinal against the record's (`OpGetEnum` at 0); a struct
@@ -1480,11 +1480,15 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
     match e.p.nodes[pn] {
       PWild => {
         r.cond = null;
+        r.discs = [];
         return r;
       },
       // `null` over a nullable struct enum: the reference null, or a record whose tag word is
       // 0 (`if OpRefIsNull(t) true else OpGetInt4(t, 0) == 0`).
       PNull => {
+        if !r.discs.contains(0) {
+          r.discs += [0];
+        }
         if starts_with(el::def(e, sd).name, "__nullable<") && !r.covered.contains("Null") {
           r.covered += ["Null"];
         }
@@ -1504,6 +1508,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
           NdEnum { ord: o } => o,
           _ => 0
         };
+        if !r.discs.contains(ord) {
+          r.discs += [ord];
+        }
         disc = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [subj, ir::NdInt { n: 0 }])]);
         c = el::cl(e, "OpEqInt", [disc, ir::NdInt { n: ord }]);
         r.cond = if r.cond == null { c } else { el_ir::v_if(r.cond!, ir::NdBoolean { b: true }, c) };
