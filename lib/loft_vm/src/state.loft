@@ -1419,11 +1419,14 @@ pub fn local_tag(self: State, of: integer, a: integer) -> integer? {
 // Type `tp`'s default image, derived on its first use.  A type with no row — `u16::MAX`, the
 // type a no-prefill insert carries — has none: `Stores::set_default_value` returns for it.
 pub fn default_of(self: State, tp: integer) -> vector<u8> {
-  if tp < 0 || tp >= len(self.types) || self.types[tp] == null {
-    return [];
+  out: vector<u8> = [];
+  if tp >= 0 && tp < len(self.types) && self.types[tp] != null {
+    self.image_ready(tp);
+    for b in self.images[tp] ?? [] {
+      out += [b];
+    }
   }
-  self.image_ready(tp);
-  self.images[tp] ?? []
+  out
 }
 
 // Type `tp`'s default image derived (`images`), for a caller that reads it in place.

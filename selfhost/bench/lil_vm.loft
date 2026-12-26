@@ -698,11 +698,42 @@ fn main() {
     eprint(debug_log::show_code_str(bn, img, st, cfg, live_sc));
     return;
   }
+  if cmd == "--emit-run-image" {
+    if len(a) < 3 {
+      eprintln("usage: lil_vm --emit-run-image <closed.store> <out.run>");
+      exit(2);
+    }
+    closed_path = a[1] ?? "";
+    out_run = a[2] ?? "";
+    b = load::load(closed_path);
+    if b == null {
+      eprintln("stopped: cannot load closed image {closed_path}");
+      exit(2);
+    }
+    bn = b!;
+    mark_compiled_stdlib(bn);
+    img = ir::empty_run_image();
+    nats = native_table::of(bn);
+    st = bgen_image::stream_debug(bn, nats, true);
+    if st.why != "" {
+      eprintln("stopped: not carried by the bytecode writer in loft: {st.why}");
+      exit(3);
+    }
+    bgen_image::install(bn, img, nats, st);
+    if !load::save_run(img, out_run) {
+      eprintln("stopped: cannot write run image {out_run}");
+      exit(2);
+    }
+    return;
+  }
   if cmd == "introspect" || cmd == "--introspect" {
     sections: vector<text> = [];
     fn_filter: vector<text> = [];
     all_fns = false;
     as_json = false;
+    slots_out = "";
+    bytecode_out = "";
+    types_out = "";
     pos_args: vector<text> = [];
     i = 1;
     while i < len(a) {
@@ -719,6 +750,18 @@ fn main() {
       } else if tok == "--show-ownership" {
         if !sections.contains("ownership") { sections += ["ownership"]; }
         i += 1;
+      } else if tok == "--slots-out" && i + 1 < len(a) {
+        if !sections.contains("slots") { sections += ["slots"]; }
+        slots_out = a[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--bytecode-out" && i + 1 < len(a) {
+        if !sections.contains("bytecode") { sections += ["bytecode"]; }
+        bytecode_out = a[i + 1] ?? "";
+        i += 2;
+      } else if tok == "--types-out" && i + 1 < len(a) {
+        if !sections.contains("types") { sections += ["types"]; }
+        types_out = a[i + 1] ?? "";
+        i += 2;
       } else if tok == "--fn" && i + 1 < len(a) {
         fn_filter += [a[i + 1] ?? ""];
         i += 2;
@@ -750,7 +793,18 @@ fn main() {
     }
     bgen_image::install(bn, img, nats, st);
     live_sc = if exists("{closed_path}.live") { file("{closed_path}.live").content() ?? "" } else { "" };
-    print(debug_log::introspect_report(bn, img, st, sections, fn_filter, all_fns, as_json, live_sc));
+    if slots_out != "" {
+      _ = file(slots_out).write(debug_log::introspect_report(bn, img, st, ["slots"], fn_filter, all_fns, as_json, live_sc));
+    }
+    if bytecode_out != "" {
+      _ = file(bytecode_out).write(debug_log::introspect_report(bn, img, st, ["bytecode"], fn_filter, all_fns, as_json, live_sc));
+    }
+    if types_out != "" {
+      _ = file(types_out).write(debug_log::introspect_report(bn, img, st, ["types"], fn_filter, all_fns, as_json, live_sc));
+    }
+    if slots_out == "" && bytecode_out == "" && types_out == "" {
+      print(debug_log::introspect_report(bn, img, st, sections, fn_filter, all_fns, as_json, live_sc));
+    }
     return;
   }
   if cmd == "--pure" {

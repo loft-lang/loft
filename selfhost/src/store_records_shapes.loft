@@ -2164,16 +2164,52 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     if var0 == null { return; }
     rv = var0!;
     site = UMAX;
-    for sk in stores_of(state_pts(st, rv)) {
+    cur_pts = state_pts(st, rv);
+    for sk in stores_of(cur_pts) {
       if site == UMAX && !skey_older(sk) {
         site = skey_site(sk);
       }
     }
     rn = var_name(r, rv);
+    caller: integer? = null;
+    for p in cur_pts {
+      if caller == null && p.kind == PT_PARAM && !env_on("LOFT_RECORDS_NO_KEYED_REMINT_ENDS") {
+        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        if rv >= 0 && rv < len(fvars) && binds::is_keyed(fvars[rv]!.type_def[0] ?? ir::TyVoid) && iset_has(r.field_views, pair_u16(rv, p.param)) {
+          caller = p.param;
+        }
+      }
+    }
+    containers = r.keyed_ended;
+    r.keyed_ended = [];
     out: vector<Graph> = [];
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
+      how = "the re-mint OpDatabase({rn})";
+      if caller != null {
+        pn = var_name(r, caller!);
+        shape_find(r, "wrong-end", "{how} clears the caller's store `{pn}`");
+        note_step(r, g, true, "{how} clears the caller's store `{pn}`");
+        witness_graph(r, "wrong-end", g);
+      }
+      ended: vector<integer> = [];
+      for y in containers {
+        yt = g_get(g, y);
+        if is_node_tgt(yt) && yt < len(g.nodes) && g.nodes[yt]!.param == VMAX && !iset_has(ended, yt) {
+          shape_free(r, g, yt, how, how);
+          ended = iset_add(ended, yt);
+        }
+      }
       gt = g_get(g, rv);
+      if is_node_tgt(gt) && iset_has(ended, gt) {
+        old = gt;
+        t = mint_node(r, g, site);
+        g_put(g, rv, t);
+        g_kind_put(g, rv, HOLD_OWNS);
+        facts_bind(r, g, rv, t, old);
+        out += [g];
+        continue;
+      }
       if is_node_tgt(gt) {
         replace_walked(r, g, gt, "`{rn}` was made again");
         nd = g.nodes[gt]!;

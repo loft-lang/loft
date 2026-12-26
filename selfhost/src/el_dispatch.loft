@@ -920,7 +920,11 @@ fn holds(members: vector<ir::NameNr>, en: integer, name: text) -> boolean {
 
 // The members a set named `name` carries.
 fn overload_routines(e: el::El, name: text) -> vector<integer> {
-  set = el::def_nr(e, name);
+  set_members(e, el::def_nr(e, name))
+}
+
+// `Data::set_members`: the members of overload set `set`; none when it is no set.
+pub fn set_members(e: el::El, set: integer) -> vector<integer> {
   if set < 0 || el::def(e, set).def_type != el::DT_DYNAMIC {
     return [];
   }
@@ -2814,6 +2818,29 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   if one < 0 { -1 } else { one }
 }
 
+// File `source`, held in a template's body as a definition it declares: `likely` where that is one.
+// A header renumbers every definition a travelling body names, while a file's own number differs
+// per program.  -1 for no file (`Parser::file_member`).
+fn file_member(e: el::El, source: integer, likely: integer) -> ir::Node {
+  if source < 0 {
+    return ir::NdInt { n: -1 };
+  }
+  if likely >= 0 && el::def(e, likely).source == source {
+    return ir::NdInt { n: likely };
+  }
+  for d in e.b.data.definitions {
+    if d.source == source && d.pub_visible {
+      return ir::NdInt { n: d#index };
+    }
+  }
+  ir::NdInt { n: -1 }
+}
+
+// The file `file_member` held as definition `d`, or `none`.
+pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
+  if d >= 0 && d < len(e.b.data.definitions) { el::def(e, d).source } else { none }
+}
+
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
@@ -2843,8 +2870,8 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
     return el_ex_base::ex(ir::NdNull, ret0);
   }
   ops: vector<ir::Node> = [
-    ir::NdInt { n: source },
-    ir::NdInt { n: e.source },
+    file_member(e, source, selected),
+    file_member(e, e.source, e.context),
     ir::NdText { s: name }
   ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }];
   el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)

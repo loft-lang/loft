@@ -129,7 +129,8 @@ data_bridge = "2.3"                # the last release that read older ones — n
                                    # A store that skipped releases).
 
 [library]
-entry = "src/graphics.loft"
+entry = "src/graphics.loft" # the starting file, of a library or a program; it may
+                            # lie outside the package (`../prg/main.loft`)
 placement = "process"       # @PLN119 — run this library in a WORKER PROCESS, so a
                             # crash in it cannot corrupt its consumer's stores.
                             # Consumers are unchanged: same `use`, same typed
@@ -468,8 +469,19 @@ answers `<last release's YYYY.M>.<yyyymmdd of its commit>`, e.g. `2026.10.202610
 release of it, and before the next monthly release, so a library that needs what landed on
 `main` floors on the day — `loft = ">=2026.10.20261005"` — and publishes now: a loft too old <!-- doc-lint: ok -->
 for it skips that version when resolving (`registry_index.rs`), the daily build and the next
-release take it.  `LOFT_VERSION=<v>` at build time stamps a build explicitly; release builds
+release take it.  Where the range holds no older release that loads, `loft install` refuses it and
+names the floor and the running loft.  `LOFT_VERSION=<v>` at build time stamps a build explicitly; release builds
 take theirs from the tag.  Guard: `manifest::tests::a_dated_daily_version_orders_between_its_release_and_the_next`.
+
+**The floor is tested, by `scripts/last_release.py`.**  Library CI builds loft `main`, so a
+package that uses a name newer than the release its floor names passes there and fails for
+every user of that release.  One job therefore installs the last published release, never a
+pre-release, and runs each package's tests on it, interpreted, with the dependencies that
+release resolves.  A floor newer than the release is not tested on it, and the log says so.  A
+release too old to read the `#test` mark runs a copy of the tests without it; any other new
+syntax in a test is red, as it is in the source.  `scripts/registry_maintain.sh` refuses to
+publish a floor older than the last release and names the line to write; a release that is
+already out stays as it is.
 
 ### Cycle detection
 

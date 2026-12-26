@@ -982,7 +982,8 @@ impl Walk<'_> {
             rhs.unspan(),
             Value::Block(_) | Value::Insert(_) | Value::Call(..)
         );
-        // @FR-O-Proxy asks oracle — which record a stored reference came from; frees nothing.
+        // @FR-O-Proxy asks oracle — whether `k` views anything: with an empty list a plain bind
+        // names no holder to carry over.  Nothing is freed here.
         if !fresh && !copied && self.function.tp(v).depend().is_empty() {
             return;
         }
@@ -1806,7 +1807,8 @@ impl Walk<'_> {
         let names_places = self.is_unwrap(v)
             || self.function.is_amp_link(v)
             || (self.function.was_loop_var(v) && !self.function.copy_bound(v));
-        // @FR-O-Proxy asks oracle — `None` can only refuse; it frees nothing.
+        // @FR-O-Proxy asks oracle — whether `v` views another variable's record: with an empty
+        // list it counts as its own, which can only refuse.
         if !names_places || self.function.is_argument(v) || self.function.tp(v).depend().is_empty()
         {
             return None;

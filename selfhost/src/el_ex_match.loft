@@ -241,6 +241,46 @@ pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
   el_vars::create_unique(vars, "match_subj_late", t)
 }
 
+// `Parser::match_arm_separator` (`@FR-M-Sep`): an arm is followed by a comma, which may be left
+// out before the closing `}` and after an arm whose body is a block; a `;` is no separator.
+// `optional`: the match is over a plain struct, whose arms are accepted without the comma, as a
+// `_` arm is (`Parser::optional_arm_separator`; under a guard, over an enum only).
+fn check_arm_separators(e: el::El, arms: vector<integer>, optional: boolean, over_enum: boolean) {
+  for a in arms {
+    body = -1;
+    bare = optional;
+    match e.p.nodes[a] {
+      SArm { pats, guard, body: ab } => {
+        body = ab ?? -1;
+        if len(pats) == 1 && (e.p.nodes[pats[0]!] is PWild) && (guard == null || over_enum) {
+          bare = true;
+        }
+      },
+      _ => {}
+    }
+    if body < 0 {
+      continue;
+    }
+    next = el::past_node(e, body);
+    after = e.p.src[next] ?? End;
+    is_block = e.p.nodes[body] is SBlock;
+    said = if after is Semi {
+      if is_block {
+        "the arms of a `match` are not separated by `;` — remove it: an arm with a `{{ … }}` body needs no separator"
+      } else {
+        "the arms of a `match` are separated by a comma — write `,` instead of `;`"
+      }
+    } else if bare || is_block || after is Comma || after is RBrace {
+      ""
+    } else {
+      "the arms of a `match` are separated by a comma — write `,` after this arm"
+    };
+    if said != "" {
+      el::diag_past(e, diagnostics::DG_ERROR, "", next, said);
+    }
+  }
+}
+
 // (`@FR-T-Chk-Vec`: a match answering into an expected vector hands that type to its `if` arms,
 // `arm_expect`, for as long as its arms are read.)
 pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
@@ -512,6 +552,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
   cs = cursor_shape(e, el_types::base(el_types::peel_link(st)));
   if len(cs) == 3 {
+    check_arm_separators(e, arms, false, false);
     return cursor_match(e, vars, x, cs, arms);
   }
   // A struct enum, or one of its variants, is matched on its record: the ordinal its `enum`
@@ -526,6 +567,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // that is not a place), so a call is made once, not once per binding and test.
   pd0 = struct_ref(e, el_types::base(st));
   plain_struct = !scalar_subject && !enum_subject && sd < 0 && pd0 >= 0 && el::def(e, pd0).def_type == el::DT_STRUCT;
+  // (A tuple's arms take either separator, or none; the arms over a subject this pass cannot type
+  // are asked by the next.)
+  if !(st is TyTuple) && !el_types::is_unknown(st) {
+    check_arm_separators(e, arms, plain_struct, enum_subject || sd >= 0);
+  }
   if (sd >= 0 || plain_struct) && !(el_ir::unspan(x.code) is NdVar) && !getter_place(e, x.code) {
     // Typed as the subject is (`create_unique("match_subj", &subject_type)`): a `w!` block
     // keeps the borrow of the local it answers; a call's answer is typed here without its buffer.

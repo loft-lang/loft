@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_member;
 use el_keyed_assign;
 use el_ex_proof;
 use el_ex_object;
@@ -1216,6 +1217,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
+    el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), pt, x.tp);
     if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3683,6 +3685,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
+  el_ex_binary::refuse_defaulted_divisor(e, op, target, rhs, el::past_node(e, target), sv, x.tp);
   // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
   // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,
@@ -4132,6 +4135,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   }
   el_vars::record_binding(vars, v);
   if e.first_pass && !vars.vars[v].argument {
+    el_ex_member::count_bind(e, v);
     if el_head_cells::names_undeclared_type(e, declared!) {
       atn = match e.p.nodes[tn!] {
         STy { name: tnm } => tnm,
@@ -4385,6 +4389,9 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     _ = el_vars::change_var_type(e, vars, v, vars.sunk_tp);
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), x.code] }, ir::TyVoid);
   }
+  if !vars.vars[v].argument {
+    x = el_ex_member::name_rebound_record(e, vars, v, x);
+  }
   // `@FR-C-Never`: a declared local bound to a value that never arrives is typed so, as an
   // inferred one is — the block then keeps the value alone and drops what follows.
   if !e.first_pass && x.tp is TyNever {
@@ -4397,6 +4404,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     vars.bind_starts = -1;
     return sb;
   }
+  el_ex_assign::note_length_bind(e, vars, v, x.code);
   // A declared local copies a whole record or vector local as an inferred one does.
   if is_nullable_wrapper(e, x.tp) && !el_ex_bind::is_link(e, rhs!) {
     dkept_deps = el_types::deps(x.tp);

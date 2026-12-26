@@ -929,7 +929,7 @@ pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer
 pub fn names_captured_record(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member != "" || el_vars::var(vars, name) >= 0 {
+      if member != "" || (!e.first_pass && el_vars::var(vars, name) >= 0) {
         return false;
       }
       for c in e.captures {

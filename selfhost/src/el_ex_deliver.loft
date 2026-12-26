@@ -263,9 +263,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       tail_store = match tail { NdBlock { block: tb } => literal_backing_store(tb[0]), _ => -1 };
       mids = bl.operators[0..len(bl.operators) - 1];
       // (An early exit answering a constant's view is no store the buffer can be renamed onto:
-      // the tail takes `Bind`, below.)
+      // the tail takes `Bind`, below.  So it does beside an exit whose call filled the buffer
+      // itself: that `return` named the buffer first, `@FR-F-Ret`.)
       cview_exits = el_ex_copy::const_view_returns(e, mids) + el_ex_copy::const_view_deliveries(e, mids, rb);
-      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::null_returns_in(e, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
+      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !answers_through_chain(mids, rb) && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::null_returns_in(e, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
         rename_onto(e, vars, rb, tail_store);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
@@ -2935,6 +2936,17 @@ pub fn chain_answers(n: ir::Node, w: integer) -> boolean {
     NdBlock { block } => block[0].name == "one_buffer_chain" && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) == ir::NdVar { n: w },
     _ => false
   }
+}
+
+// Is there a `return` among `ops`, at any depth, whose call filled the buffer `w` itself?
+fn answers_through_chain(ops: vector<ir::Node>, w: integer) -> boolean {
+  for op in ops {
+    u = el_ir::unspan(op);
+    if match u { NdReturn { inner } => chain_answers(el_ir::unspan(inner), w), _ => false } || answers_through_chain(el_ir::children(u), w) {
+      return true;
+    }
+  }
+  false
 }
 
 // The locals a branch tail's value is reached through, in arm order (`ref_return`'s `ls`): a

@@ -360,6 +360,22 @@ binds as any other: each element is copied (its copy hook runs) before its relea
 is released again at the walk's scope end, which ends the run ("a value was released twice").
 The switch exists so the store checker can be shown to report that defect (`own_sweep.py --cell`).
 
+**A member read out of a call's answer views what is released once (default-ON, both backends,
+`@FR-H-FreeTwice`):** four sites keep a record or a collection member of a call's answer from
+being released beside the answer itself.
+- **`LOFT_NO_TEMP_MEMBER_HOLD=1`** — a member of a discharge or a choice (`f()!.s`,
+  `(if c { f() } else { g() }).v`) is read from the temporary itself instead of a held local that
+  the bind views (`Parser::hold_member_of_temp`).
+- **`LOFT_NO_REBOUND_MEMBER_COPY=1`** — `x = mk(2).v`, for a local another `=` binds or a closure
+  captures, binds the view of a lift instead of copying out of a named record
+  (`Parser::name_rebound_record`).
+- **`LOFT_NO_ARM_DISCHARGE_HOIST=1`** — a discharged call at the tail of a `match` arm is released
+  at the arm's end, before the value it hands out is read.
+- **`LOFT_NO_MOVED_TEMP_PAIRING=1`** — a discharge's temporary that a local takes over keeps the
+  buffer pairing it had (`Scopes::move_buffer_pairing`).
+With one of them on, the store is released twice or read after its release; the switches exist so
+the store checker can be shown to report that (`own_sweep.py --cell`).
+
 ## Instrument: the test ledger
 
 **`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the

@@ -134,6 +134,13 @@ fn any_closure_drop(b: ir::Bundle) -> boolean {
   false
 }
 
+// The hook of the row a `par` loop's index names (`Scopes.par_unreached`).
+pub struct ParUnreached {
+  pub len: integer,
+  pub index: integer,
+  pub hook: ir::Node
+}
+
 // The scope pass's state: the fields of Rust's `Scopes` this port carries.
 pub struct Scopes {
   pub ops: Ops,
@@ -204,6 +211,11 @@ pub struct Scopes {
   // The local that holds a `par` loop's row count owns the buffer of its results: the
   // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
   pub par_rows: vector<integer>,
+  // The variables that hold a row of a `par` loop whose end runs a hook (`hooked_par_rows`,
+  // `@FR-H-Drop`, loft#3053), and the hooks of the rows no round reached, by the local that holds
+  // the row count: the loop's index and the hook on the row it names.
+  pub par_hooked: vector<integer>,
+  pub par_unreached: vector<ParUnreached>,
   pub mentions: vector<integer>,
   pub sunk: vector<integer>,
   // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was
@@ -1695,7 +1707,14 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
   // from a block that ends in a jump: a `return` binds its value before its frees, so the jump's
   // own free of the temp is the one owed (loft#2382).
-  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark) {
+  // `@FR-H-FreeTwice`: a `match` arm that answers `mk(i)!` hands out the record its discharge temp
+  // owns, and that temp is the match block's own: it goes to the enclosing scope as a lift does.
+  // A discharge that is lifted itself is left to its lift.
+  discharged: vector<integer> = [];
+  if !scope_inline_returns::discharges_a_view(b, bl.name, bl.operators) && scope_fn::is_record(result) && len(env_variable("LOFT_NO_ARM_DISCHARGE_HOIST")) == 0 {
+    discharged = [for v in s.var_order if get(s.var_scope, v) == scope && scope_fn::fn_label(f, v).starts_with("_ncr_") && len(scope_fn::deps(f, v)) == 0 && !scope_fn::is_skip_free(f, v) { v }];
+  }
+  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark || len(discharged) > 0) {
     fresh: vector<integer> = [];
     for v in s.lift_vars[lift_watermark..] {
       if get(s.var_scope, v) == scope {
@@ -1707,6 +1726,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
         fresh += [v];
       }
     }
+    fresh += discharged;
     // A `read` block (one full expression) whose value holds no store borrows nothing: what it
     // read dies at its end, which is the read clause.
     borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls) };

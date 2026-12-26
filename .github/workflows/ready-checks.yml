@@ -263,6 +263,9 @@ jobs:
       - name: What a push to main puts on the daily pre-release
         if: always()
         run: python3 scripts/daily_release_test.py
+      - name: What a library's loft floor says about the last release
+        if: always()
+        run: python3 scripts/last_release_test.py
       - name: When weekly work is overdue, and that it opens one issue
         if: always()
         run: python3 scripts/weekly_test.py

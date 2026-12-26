@@ -841,14 +841,45 @@ impl Scopes<'_> {
                 // the outer scope frees the temp instead — is one control never reaches past the
                 // jump.  A `return` binds its value before its frees (`bind_return_temp`), so the
                 // jump's own free of the temp is the one that is owed (loft#2382).
+                // `@FR-H-FreeTwice`: a `match` arm that answers `mk(i)!` hands out the record its
+                // discharge temp owns, and that temp is the match block's own: null-inited at
+                // the block's head, so an arm not taken leaves nothing to release.  It goes to
+                // the enclosing scope as a lift does.  A discharge that is lifted itself is left
+                // to its lift.
+                // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves its release at the block's end, before
+                // the value is read.
+                let discharged: Vec<u16> = if !super::inline_returns::discharges_a_view(bl, data)
+                    && matches!(
+                        bl.result.base(),
+                        Type::Reference(_, _) | Type::Enum(_, true, _)
+                    )
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_DISCHARGE_HOIST").is_some())
+                {
+                    // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it: a
+                    // temp that owns the store its call answered is released by the outer scope.
+                    self.var_order
+                        .iter()
+                        .copied()
+                        .filter(|v| {
+                            self.var_scope.get(v) == Some(&scope)
+                                && function.label(*v).starts_with("_ncr_")
+                                && function.tp(*v).depend().is_empty()
+                                && !function.is_skip_free(*v)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 if !matches!(bl.result, Type::Void | Type::Never)
                     && !is_body_return
                     && (self.lift_vars.len() > lift_watermark
-                        || self.ncc_lifts.len() > ncc_watermark)
+                        || self.ncc_lifts.len() > ncc_watermark
+                        || !discharged.is_empty())
                 {
                     let fresh: Vec<u16> = self.lift_vars[lift_watermark..]
                         .iter()
                         .chain(&self.ncc_lifts[ncc_watermark..])
+                        .chain(&discharged)
                         .copied()
                         .filter(|v| self.var_scope.get(v) == Some(&scope))
                         .collect();

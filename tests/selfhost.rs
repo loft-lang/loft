@@ -43,23 +43,28 @@ selfhost_files! {
     the_selfhost_api_surface_tests_pass => "api_surface_test.loft",
     the_selfhost_api_tests_pass => "api_test.loft",
     the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
+    the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
     the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
+    the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
+    the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
     the_selfhost_cgen_units_tests_pass => "cgen_units_test.loft",
+    the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
     the_selfhost_compat_tests_pass => "compat_test.loft",
+    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
-    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_library_image_tests_pass => "library_image_test.loft",
+    the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
-    the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_loft_version_tests_pass => "loft_version_test.loft",
+    the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_maintain_tests_pass => "maintain_test.loft",
     the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
@@ -69,11 +74,12 @@ selfhost_files! {
     the_selfhost_publish_tests_pass => "publish_test.loft",
     the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
     the_selfhost_registry_cmd_tests_pass => "registry_cmd_test.loft",
-    the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
     the_selfhost_search_tests_pass => "search_test.loft",
     the_selfhost_shim_tests_pass => "shim_test.loft",
+    the_selfhost_superseded_lib_tests_pass => "superseded_lib_test.loft",
     the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
     the_selfhost_triggers_tests_pass => "triggers_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
@@ -107,7 +113,15 @@ fn selfhost_file_passes(file: &str) {
     // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, a `registry_*` file one
     // of `selfhost/src` that reads triggers with the lexer, a `diagnostics_*` file two modules of
     // `loft_syntax`: each compiles those alone, not the package.
-    let module_dirs: &[&str] = if file.starts_with("cgen_") {
+    let module_dirs: &[&str] = if file == "cgen_wide_ledger_test.loft" {
+        &["lib/loft_ir/src", "lib/loft_cgen/src"]
+    } else if file == "lifetime_report_test.loft" {
+        &["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
+    } else if file == "backslash_path_test.loft" {
+        &["selfhost/src", "lib/process/src"]
+    } else if file == "superseded_lib_test.loft" {
+        &["lib/process/src"]
+    } else if file.starts_with("cgen_") {
         &["lib/loft_cgen/src"]
     } else if file.starts_with("diagnostics_") {
         &["lib/loft_syntax/src"]

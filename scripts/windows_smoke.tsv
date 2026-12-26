@@ -194,6 +194,8 @@ scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
 scripts/invariant_sweep.sh	--help
 scripts/join.py	--help
+scripts/last_release.py	--help
+scripts/last_release_test.py	--help
 scripts/late_reads.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
@@ -324,6 +326,7 @@ selfhost/bench/passes_survey.py	--help
 selfhost/bench/run_image_bytecode.py	--help
 selfhost/bench/run_image_libtests.py	--help
 selfhost/bench/run_image_survey.py	--help
+selfhost/bench/run_selfhost_tests.py	--help
 selfhost/bench/scope_survey.py	--help
 selfhost/bench/scratch.py	--help
 selfhost/bench/slowest.py	--help

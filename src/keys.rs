@@ -4316,6 +4316,15 @@ pub fn viewed_value_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
 }
 
+/// `LOFT_NO_LOOP_BUILDS_COEXIST=1` — two closures built in opposite arms inside a loop count as
+/// never built on one run (`@FR-L-CapOne`), though two passes run two arms: both own the value
+/// and it is freed twice, and a written scalar both share is not refused.
+#[must_use]
+pub fn loop_builds_coexist() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILDS_COEXIST"))
+}
+
 /// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
 /// every capture where it shares one (`ArmLetsGo`, `@FR-L-CapOwn`): a store only that record
 /// adopted is then released by nobody.

@@ -46,6 +46,7 @@ use per_file;
 use lib_ids;
 use cgen_units;
 use cgen_link;
+use cgen_wide_ledger;
 
 // A unit, or why it was not written (`refused` is empty for a written unit).
 pub struct Unit {
@@ -270,6 +271,8 @@ pub struct Cx {
   pub per_file: boolean,
   pub placed: per_file::PlacedState,
   pub tp_ids: vector<integer>,
+  // The types a split build's bodies name as a parse's target (`Cx::parse_number`).
+  pub parse_ids: vector<integer>,
   pub fn_ids: vector<integer>,
   pub seed: cgen_link::LinkSeed,
 }
@@ -344,6 +347,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     per_file: placed.per_file,
     placed: placed,
     tp_ids: [],
+    parse_ids: [],
     fn_ids: [],
     seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
   }
@@ -373,8 +377,9 @@ fn empty_body(code: vector<ir::Node>) -> boolean {
 // The unit's defines (`unit_defines`) for a unit that reaches nothing but an empty `main`: no
 // thread, none of the optional runtimes.
 fn unit_defines(shipped: boolean = false) -> text {
+  w32 = if (env_variable("LOFT_WIDTH") ?? "") == "32" { "#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n" } else { "" };
   depth = if shipped || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
-  "#define LOFT_NO_THREADS 1\n{depth}"
+  "{w32}#define LOFT_NO_THREADS 1\n{depth}"
 }
 
 // Always written (`Cx::type_name_table`): the heap ceiling's report names a type by it too.
@@ -438,6 +443,18 @@ pub fn type_number(x: Cx, tp: integer) -> text {
     x.tp_ids += [tp];
   }
   "loft_tp_{type_ident(x, tp)}"
+}
+
+// `Cx::parse_number`: `type_number` of a type a body parses into; its constant says too that the
+// link's parse table needs the type's row (`LinkSeed.parses`).
+pub fn parse_number(x: Cx, tp: integer) -> text {
+  if !x.split_units {
+    return "{tp}";
+  }
+  if tp >= 0 && !x.parse_ids.contains(tp) {
+    x.parse_ids += [tp];
+  }
+  "loft_ptp_{type_ident(x, tp)}"
 }
 
 // `@PLN249` B10a (`Cx::table_suffix`): per-type helper/sidecar suffix (`__<ident>` for user types
@@ -598,7 +615,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
-    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit("{a.written}{bind}")}";
+    prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
+    cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_body}");
+    unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
     tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
@@ -608,7 +627,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   bodies = "";
   empty_function(b, main, decls, bodies);
   written = "{cgen_clibs::tables(b)}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
-  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit(written)}";
+  prog_empty = cgen_tidy::tidy_unit(written);
+  cgen_wide_ledger::write(b, [mi], "{RUNTIME_END}{prog_empty}");
+  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   out += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
   // The finished program names what it uses: what nothing names is not written.
@@ -699,7 +720,9 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
     bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
   }
-  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit("{a.written}{bind}")}";
+  prog_tests = cgen_tidy::tidy_unit("{a.written}{bind}");
+  cgen_wide_ledger::write(b, a.fns, "{RUNTIME_END}{prog_tests}");
+  out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{prog_tests}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
   wrappers = "";
   // The selector in `argv[1]` stands where a program's path stands: taken out before

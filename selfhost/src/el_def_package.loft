@@ -553,7 +553,8 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   ""
 }
 
-// A TOML list: one string with commas (`"a, b"`), or a single-line string array (`["a", "b"]`).
+// `manifest::split_list`: the names of a comma-separated string (`"a, b"`), or of a single-line
+// string array (`["a", "b"]`).
 pub fn toml_string_list(v: text) -> vector<text> {
   out: vector<text> = [];
   s = v.trim();

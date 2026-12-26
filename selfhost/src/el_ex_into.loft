@@ -749,11 +749,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
                 NdBlock { block } => block[0].result[0] ?? el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0],
                 _ => el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0]
               };
-              // (A text read off a record borrows that record; the temp holds a copy of its own,
-              // released at the exit, `@FR-H-Free`.)
-              read_off = if el_types::base(tp) is TyText { match el_ir::unspan(args[-1]) { NdCall { def_nr: tvd, args: tva } => if el::def(e, tvd).name == "OpGetText" && len(tva) > 0 { place_root(e, tva[0]!) } else { -1 }, _ => -1 } } else { -1 };
-              if read_off >= 0 {
-                tp = ir::TyText { dep: [read_off] };
+              // (A text staged off a record is typed as borrowing the record it is read from, the
+              // rebuilt local or one that may share its store; the work variable holds the bytes
+              // and is released like any other.)
+              text_view = el_types::base(tp) is TyText && match el_ir::unspan(args[-1]) { NdCall { def_nr: tvd, args: _ } => el::def(e, tvd).name == "OpGetText", _ => false };
+              if text_view {
+                troot = place_root(e, el_ir::unspan(args[-1]));
+                tp = ir::TyText { dep: [if troot >= 0 { troot } else { v }] };
               }
               tmp = -1;
               soff = match el_ir::unspan(args[1]!) { NdInt { n: son } => son, _ => -1 };
@@ -4173,6 +4175,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     rec0 = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => if nm0 == "" { -1 } else { el_schema::schema_type(e, nm0) } };
     match inner {
       TyInteger { spec } => { if el_types::narrow_width(spec) > 0 { rec0 = el_schema::content_type(e, inner); } },
+      TyOptional { inner: _ } => { if rec0 < 0 { rec0 = el_schema::content_type(e, inner); } },
       _ => {}
     }
     vk0 = vector_store(e, inner, nm0);

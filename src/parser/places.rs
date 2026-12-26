@@ -25,11 +25,12 @@ impl Parser {
     /// variable does ([`Self::create_loop_var`]).
     pub(super) fn create_loop_counter(&mut self, name: &str, suffix: &str) -> u16 {
         let tp = self.count_type();
-        self.vars.add_variable(
+        let counter = self.vars.add_variable(
             crate::variables::VarName::written(&format!("{name}#{suffix}")),
             &tp,
             &mut self.lexer,
-        )
+        );
+        self.vars.renew_counter(counter)
     }
 
     pub(crate) fn create_unique(&mut self, name: &str, var_type: &Type) -> u16 {

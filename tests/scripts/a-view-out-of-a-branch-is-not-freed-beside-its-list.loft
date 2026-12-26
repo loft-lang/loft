@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
+//
+// `m = if len(list) == 0 { Text { … } } else { list[0] }`, in a function that returns early and that
+// handed `list` to code which may run a function value: the list and `m` were both freed at the
+// exit, though `m` only views the list's element.
+//
+// @FR-H-FreeTwice: a store is freed once.  The bind is written out per arm and scanned again, and the
+// second scan kept what the first one said of the value form, where `m` is a copy.
+//
+// Axes: the arm that ran (a fresh record, the element); an early return ahead of the bind and one
+// after it; a list's element and a record's field.
+//
+// @falsified-at: 32765c18 — "a store was freed twice" in `element` and `field`; the same under
+//   LOFT_NO_LATE_OWNER_REFRESH=1
+
+enum Node { Text { s: text }, Num { n: integer }, Pair { l: vector<Node> } }
+
+struct Env { hook: fn(Env) -> integer, n: integer, last: Node }
+
+struct Box { inner: Node }
+
+fn shown(n: Node) -> text {
+  match n {
+    Text { s } => "'{s}'",
+    Num { n } => "{n}",
+    Pair { l } => { out = ""; for x in l { out += "{shown(x)};"; } out }
+  }
+}
+
+fn count(e: Env) -> integer { e.n }
+
+// Takes the list and may run the function value `e` holds.
+fn note(e: Env, l: vector<Node>) { if len(l) > 5 { e.last = Num { n: e.hook(e) }; } }
+
+fn note_box(e: Env, b: Box) { if b.inner is Pair { e.last = Num { n: e.hook(e) }; } }
+
+fn pair(e: Env, l: vector<Node>) -> Node { e.last = Num { n: 3 }; Pair { l: l } }
+
+fn element(e: Env, k: integer, w: boolean) -> Node {
+  list: vector<Node> = [];
+  for i in 0..k { list += [Num { n: i + 5 }]; }
+  note(e, list);
+  if w {
+    size = len(list);
+    if size < 9 {
+      if k == 3 { return Num { n: 0 }; }
+      m = if size == 0 { Text { s: "none" } } else { list[0] };
+      return pair(e, [m, Num { n: size }]);
+    }
+  }
+  pair(e, list)
+}
+
+fn field(e: Env, k: integer, w: boolean) -> Node {
+  b = Box { inner: Num { n: k } };
+  note_box(e, b);
+  if w {
+    size = k + 1;
+    if size < 9 {
+      if k == 3 { return Num { n: 0 }; }
+      m = if k == 0 { Text { s: "none" } } else { b.inner };
+      return pair(e, [m, Num { n: size }]);
+    }
+  }
+  pair(e, [b.inner])
+}
+
+fn env() -> Env { Env { hook: count, n: 1, last: Num { n: 1 } } }
+
+fn test_a_list_element() {
+  e = env();
+  r = "{shown(element(e, 0, true))} {shown(element(e, 2, true))} {shown(element(e, 3, true))} {shown(element(e, 2, false))}";
+  assert(r == "'none';0; 5;2; 0 5;6;", "element: got {r}");
+}
+
+fn test_a_field() {
+  e = env();
+  r = "{shown(field(e, 0, true))} {shown(field(e, 2, true))} {shown(field(e, 3, true))} {shown(field(e, 2, false))}";
+  assert(r == "'none';1; 2;3; 0 2;", "field: got {r}");
+}
+
+fn main() {
+  test_a_list_element();
+  test_a_field();
+}

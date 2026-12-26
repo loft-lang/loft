@@ -510,10 +510,11 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
   }
+  held = hold_member_of_temp(e, vars, ex(code, t), x.tp);
   if e.first_pass {
-    return ex(code, t);
+    return held;
   }
-  chain_hold(e, vars, ex(code, t), more)
+  chain_hold(e, vars, held, more)
 }
 
 // `parse_field`'s struct-enum arm (`find_poly_enum_field`): `e.f` on a value held at its enum
@@ -736,6 +737,134 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
     SMember { e: re, call, args } => re != null && !call && len(args) == 0,
     _ => false
   }
+}
+
+// `@FR-B-View`, `@FR-H-FreeTwice`: a member read straight out of a record no variable names
+// (`mk(1)!.s`, `(if c { mk(1)! } else { B { … } }).s`) is read out of a work ref that holds the
+// record, and borrows it (`Parser::hold_member_of_temp`): the record's own temporaries end in the
+// scopes that made them.  A call's answer is lifted by the scope pass, a `??` has a temporary of
+// the statement's, a record member of a literal is copied out (`chain_hold`), and one of a record
+// that owns a droppable is a lease (`@FR-H-Lease`).
+fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
+  member = el_types::base(x.tp);
+  record_member = member is TyReference;
+  if len(el_types::deps(x.tp)) > 0 || !scope_fn::is_dbref(member) || env_variable("LOFT_NO_TEMP_MEMBER_HOLD") != null {
+    return x;
+  }
+  rec = match el_types::base(holder) { TyReference { n, dep } => if len(dep) == 0 { n } else { -1 }, _ => -1 };
+  if rec < 0 || el_types::owns_droppable(e, rec, []) {
+    return x;
+  }
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !match el_ir::unspan(args[0]!) {
+        NdIf => true,
+        NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") },
+        _ => false
+      } {
+        return x;
+      }
+      hold_projected(vars, x, def_nr, args, rec)
+    },
+    _ => x
+  }
+}
+
+// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
+// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures
+// (`Parser::name_rebound_record`).  Bound once, the local views the lifted answer; otherwise it
+// has no one lift to view.  So it is lowered as the spelling that names the record, `t = mk(2);
+// x = t.v`: the call is bound to a work-ref ahead of the statement (`e.held_record`) and the
+// member is copied out of it.  Pass 1 counts the binds (`count_bind`).
+pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex) -> Ex {
+  site = "{e.context}:{local}";
+  known = -1;
+  for b in e.bind_sites {
+    if b == site {
+      known = b#index;
+      break;
+    }
+  }
+  bound = if known < 0 { 0 } else { e.bind_counts[known]! };
+  if bound < 2 && !vars.captured.contains(local) || !el_types::is_collection(el_types::base(x.tp)) || env_variable("LOFT_NO_REBOUND_MEMBER_COPY") != null {
+    return x;
+  }
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || el::def(e, def_nr).name != "OpGetField" {
+        return x;
+      }
+      w = -1;
+      record = ir::NdNull;
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: fd } => {
+          rec = match el::def(e, fd).returned[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
+          if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd)) {
+            w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
+            record = args[0]!;
+          }
+        },
+        // A member of a discharge or a choice is held already (`hold_member_of_temp`).
+        NdBlock { block } => {
+          if block[0]!.name == "inline ref" && len(block[0]!.operators) == 2 {
+            match block[0]!.operators[0]! {
+              NdSet { var: sv, inner } => {
+                if block[0]!.operators[1]! == (ir::NdVar { n: sv }) {
+                  w = sv;
+                  record = inner;
+                }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+      if w < 0 {
+        return x;
+      }
+      e.held_record = [el_ir::v_set(w, record)];
+      read = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: w }] + args[1..] };
+      code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
+      ex(code, el_types::with_deps(x.tp, [w]))
+    },
+    _ => x
+  }
+}
+
+// One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
+// `v: vector<V> = []` binds as a call's member does.
+pub fn count_bind(e: el::El, local: integer) {
+  site = "{e.context}:{local}";
+  for b in e.bind_sites {
+    if b == site {
+      e.bind_counts[b#index] = e.bind_counts[b#index]! + 1;
+      return;
+    }
+  }
+  e.bind_sites += [site];
+  e.bind_counts += [1];
+}
+
+// The statement `r` with the bind `name_rebound_record` held for it in front.
+pub fn with_held_record(e: el::El, r: Ex) -> Ex {
+  if len(e.held_record) == 0 {
+    return r;
+  }
+  held = e.held_record[0]!;
+  e.held_record = [];
+  ex(ir::NdInsert { items: [held, r.code] }, r.tp)
+}
+
+// Read the member `x` projects out of a work ref that holds the projected record
+// (`Parser::hold_projected`).
+fn hold_projected(vars: el_vars::Vars, x: Ex, def_nr: integer, args: vector<ir::Node>, rec: integer) -> Ex {
+  w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
+  el_vars::mark_inline(vars, w, "hold_projected");
+  record = el_ir::v_block([el_ir::v_set(w, args[0]!), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref");
+  read = ir::NdCall { def_nr: def_nr, args: [record] + args[1..] };
+  code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
+  ex(code, el_types::with_deps(x.tp, [w]))
 }
 
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,

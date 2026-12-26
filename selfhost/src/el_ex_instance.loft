@@ -484,9 +484,12 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
 // second-pass body was read — a template declared below its caller — is filled from that body
 // (loft#1023).
 // Template `g`'s second-pass body is read: this run read it, or it came with the standard
-// library's image (the warm start's templates carry their bodies).
+// library's image (the warm start's templates carry their bodies), or it was placed from its
+// file's header (`Data::final_templates`).
 pub fn has_body(e: el::El, g: integer) -> boolean {
-  e.bodies2.contains(g) || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+  e.bodies2.contains(g)
+    || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+    || (len(el::def(e, g).code) > 0 && e.placed.placed_sources.contains(el::def(e, g).source))
 }
 
 pub fn rebuild_stale(e: el::El) {
@@ -1751,8 +1754,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       ops: vector<ir::Node> = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }];
       b = el_types::base(bound);
       if bl.name == "tvselect" && len(ops) >= 3 {
-        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => ssn, _ => -1 };
-        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => shn, _ => e.source };
+        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => el_dispatch::file_of_member(e, ssn, -1), _ => -1 };
+        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => el_dispatch::file_of_member(e, shn, e.source), _ => e.source };
         sel_name = match el_ir::unspan(ops[2]!) { NdText { s: snm } => snm, _ => "" };
         sel_list: vector<ir::Node> = [];
         sel_tps: vector<ir::TypeT> = [];

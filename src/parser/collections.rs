@@ -363,6 +363,7 @@ impl Parser {
         // iter_var is {id}#next — the post-advance byte position (loop driver).
         // pre_var  is {id}#index — saved to the start position of the current char.
         let index_var = pre_var.unwrap();
+        self.vars.byte_offset_locals.extend([index_var, iter_var]);
         let res_var = self
             .vars
             .unique("for_result", &Type::Character, &mut self.lexer);
@@ -5162,6 +5163,35 @@ use #count instead"
         ))
     }
 
+    /// `@FR-L-CapOne` — `for x in made()` as `v = made(); for x in v`: where the walked vector's
+    /// elements have drop hooks and it is no place in a value that has a name, it is bound to a
+    /// local beside the loop's other companions (`x#source`).  A closure over `x` then captures
+    /// the vector as it does `v` ([`Function::viewed_values`], loft#3055), and the record that
+    /// keeps `x` releases every element's hook.  Answers the bind, to run before the loop, and
+    /// leaves `expr` naming the local.
+    pub(crate) fn name_loop_source(
+        &mut self,
+        id: &str,
+        expr: &mut Value,
+        in_type: &mut Type,
+    ) -> Option<Value> {
+        if !crate::keys::viewed_value_capture()
+            || !matches!(in_type.base(), Type::Vector(..))
+            || Self::is_source_place(expr, &self.data)
+            || !self.data.type_owns_droppable_anywhere(in_type)
+        {
+            return None;
+        }
+        let name = format!("{id}#source");
+        let var = self.create_var(crate::variables::VarName::written(&name), in_type);
+        if !self.first_pass {
+            self.vars.set_type(var, in_type.clone());
+        }
+        self.vars.defined(var);
+        *in_type = in_type.without_deps().depending(var);
+        Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks
     /// it: a `for` statement, a comprehension, a loop inside a format string.  The source is set
     /// into a temp the loop then iterates — its deps on the temp, so the store's own owner frees
@@ -5807,6 +5837,11 @@ use #count instead"
                 snapshot_tp = Self::snapshot_source_tp(&snapshot);
                 fill = snapshot;
             }
+            let named_source = if is_par {
+                None
+            } else {
+                self.name_loop_source(&id, &mut expr, &mut in_type)
+            };
             if matches!(in_type, Type::Vector(_, _)) {
                 let vec_var = self.create_unique("vector", &in_type);
                 // The loop iterates THIS temp — see `Function::iteration_source`.
@@ -6373,6 +6408,10 @@ use #count instead"
                 for_steps.extend(self.release_scratch(hash_scratch_var));
             }
             *code = v_block(for_steps, Type::Void, "For block");
+            if let Some(bind) = named_source {
+                let walk = std::mem::replace(code, Value::Null);
+                *code = v_block(vec![bind, walk], Type::Void, "block");
+            }
         } else {
             diagnostic!(self.lexer, Level::Error, "Expect variable after for");
         }
@@ -7386,6 +7425,27 @@ use #count instead"
         views
     }
 
+    /// `@FR-B-Copy`, loft#3053 — the statements that give the local `b` the value of `row`, a row of
+    /// a `par` queue, as `b = row` written in the body would.  For a body that gives its result
+    /// another value (`r = mk(8)`, `r += […]`): the row's store is the queue's to free, so what
+    /// `b` holds later needs a store of `b`'s own, and `b` has that one from its first value on.
+    fn par_row_to_local(&mut self, b: u16, row: u16, out: &mut Vec<Value>) {
+        let tp = self.vars.tp(b).clone();
+        if !matches!(tp.base(), Type::Vector(_, _)) {
+            out.push(v_set(b, Value::Var(row)));
+            return;
+        }
+        let elem = tp.content();
+        out.extend(self.vector_db(&elem, b));
+        let copy = if matches!(tp, Type::Optional(_)) {
+            "OpReplaceVector"
+        } else {
+            "OpAppendVector"
+        };
+        let rec = Value::Int(self.append_elem_tp(&elem));
+        out.push(self.cl(copy, &[Value::Var(b), Value::Var(row), rec]));
+    }
+
     /// `@FR-O-Opaque` — the worker a `par` queue calls, and its answer's type: a worker answering
     /// a store answers one the queue owns.  Where its answer borrows an argument (the element it
     /// was handed, a context argument) the queue calls its VALUE BODY, which copies the borrowed
@@ -7681,6 +7741,7 @@ use #count instead"
             VarName::written(&format!("{result_name}#index")),
             &self.count_type(),
         );
+        let idx_var = self.vars.renew_counter(idx_var);
         self.vars.defined(idx_var);
         self.vars.in_use(idx_var, true);
 
@@ -7870,7 +7931,9 @@ use #count instead"
             || matches!(&block, Value::Block(bl) if bl.operators.is_empty())
             || matches!(&block, Value::Insert(ops) if ops.is_empty());
         let discard_d_nr = self.data.def_nr("n_parallel_discard");
-        if !self.first_pass && body_is_empty && discard_d_nr != u32::MAX {
+        // (A result whose end runs a hook is not dropped unseen: the loop releases it, loft#3053.)
+        let hooked = self.data.type_owns_droppable_anywhere(ret_type);
+        if !self.first_pass && body_is_empty && !hooked && discard_d_nr != u32::MAX {
             // Build a Discard call with the same arg layout as
             // n_parallel_for (so the native fn pops in the same order).
             // The body and per-element accessor (b/a inline aliases)
@@ -8228,7 +8291,40 @@ use #count instead"
         // stands its own on top of it.  So a text row's bytes are copied: the body may write
         // `b`, and may read it past an inner loop.
         if route_through_queue {
+            // `b` is the program's variable, under a name of the lowering's: what a statement of
+            // the body does with it is what it does with any local.
             if route_ref_queue {
+                self.vars.mark_user_named(b_var);
+            }
+            // A row the body gives another value is moved into a local first.
+            let rebound = route_ref_queue
+                && gives_value(&block, b_var)
+                && matches!(
+                    self.vars.tp(b_var).base(),
+                    Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, true, _)
+                );
+            if rebound {
+                let views = if b_type.depend().is_empty() {
+                    crate::data::Deps::frame(vec![len_var])
+                } else {
+                    crate::data::Deps::frame(b_type.depend())
+                };
+                let row = self.vars.add_variable(
+                    VarName::made(&format!("_{result_name}_row{loop_nr}")),
+                    &b_type.with_deps(&views),
+                    &mut self.lexer,
+                );
+                self.vars.defined(row);
+                self.vars.set_skip_free(row);
+                self.vars.mark_user_named(row);
+                self.vars.in_use(row, true);
+                for d in b_type.depend() {
+                    self.vars.make_independent(b_var, d);
+                }
+                let mut init = vec![v_set(row, get_call.clone())];
+                self.par_row_to_local(b_var, row, &mut init);
+                prepend_statements(&mut block, init);
+            } else if route_ref_queue {
                 // The row is the queue's, which `par_len` holds: `b` views it.
                 self.vars.set_skip_free(b_var);
                 let views = self.vars.tp(b_var).clone();
@@ -8240,12 +8336,8 @@ use #count instead"
             // A call through `b` names it by its variable number, which the use count does
             // not see.
             self.vars.in_use(b_var, true);
-            let init = v_set(b_var, get_call.clone());
-            if let Value::Block(ref mut bl) = block {
-                bl.operators.insert(0, init);
-            } else {
-                let inner = std::mem::replace(&mut block, Value::Null);
-                block = v_block(vec![init, inner], Type::Void, "par row");
+            if !rebound {
+                prepend_statements(&mut block, vec![v_set(b_var, get_call.clone())]);
             }
         } else {
             // A body variable bound to the RESULT as a whole holds what the accessor reads, a
@@ -10658,13 +10750,30 @@ pub(crate) fn rename_var(val: &mut Value, from: u16, to: u16) {
     }
 }
 
+/// Does a statement in `code` give the local `v` a value?
+fn gives_value(code: &Value, v: u16) -> bool {
+    let mut found = false;
+    code.walk(&mut |n| found |= matches!(n, Value::Set(x, _) if *x == v));
+    found
+}
+
+/// `init` in front of the statements of `block`, which becomes a block when it is none.
+fn prepend_statements(block: &mut Value, mut init: Vec<Value>) {
+    if let Value::Block(bl) = block {
+        bl.operators.splice(0..0, init);
+    } else {
+        init.push(std::mem::replace(block, Value::Null));
+        *block = v_block(init, Type::Void, "par row");
+    }
+}
+
 /// Plan-04 B.3 follow-up v2: recursively walk `val` and replace every
 /// `Value::Var(target)` with a clone of `replacement`.  Used by
 /// `build_parallel_for_ir` to inline-expand the par loop variable `b`
 /// to its element-accessor expression, so that `b` is a parse-time
 /// alias rather than a runtime slot.  See
 /// `doc/claude/plans/finished/04-slot-assignment-redesign/b3-par-inline.md`.
-fn replace_var_in_ir(val: &mut Value, target: u16, replacement: &Value) {
+pub(crate) fn replace_var_in_ir(val: &mut Value, target: u16, replacement: &Value) {
     match val {
         Value::Var(v) if *v == target => {
             *val = replacement.clone();

@@ -202,7 +202,7 @@ fn first_pass_record(e: el::El, vars: el_vars::Vars, rec_nm: text, cnames: vecto
     }
     wr = writes_a_name(e, body, [el::Capture { name: c, tp: ct }]);
     shared_coll = el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
-    rec_cell = !el_cell::nullable_record(e, ct) || rebinds_a_name(e, body, c);
+    rec_cell = !el_cell::nullable_record(e, ct) || links_a_name(e, body, c) || rebinds_a_name(e, body, c);
     if wr && rec_cell && !((record_type(e, ct) || el_convert::struct_enum(el_types::base(ct))) && !(ct is TyOptional)) && !shared_coll && el_cell::cell_name(e, ct) != "" {
       rwritten += [c];
     }
@@ -551,8 +551,12 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // One the lambda LINKS (`l = &u`) can get another record through the link, so it lives there
         // too; a parameter would hand that record to the caller, where a rebind is local.
         linked_opt = el_cell::nullable_record(e, ct) && links_a_name(e, body!, c);
-        if linked_opt && !e.first_pass && cv >= 0 && vars.vars[cv].argument && !hidden_param(e, vars, cv) && !rebinds_a_name(e, body!, c) {
-          el::diag_error(e, -1, "Cannot link the captured parameter '{c}', which may be null, inside a closure — a new record given through the link would reach the caller, where a rebind of a parameter is local to this function. Use '{c}' by its own name in the closure, or copy it into a local first (`own = {c}`) and link that.");
+        if linked_opt && cv >= 0 && vars.vars[cv].argument && !hidden_param(e, vars, cv) && !rebinds_a_name(e, body!, c) {
+          if !e.first_pass {
+            el::diag_error(e, -1, "Cannot link the captured parameter '{c}', which may be null, inside a closure — a new record given through the link would reach the caller, where a rebind of a parameter is local to this function. Use '{c}' by its own name in the closure, or copy it into a local first (`own = {c}`) and link that.");
+          }
+          caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+          continue;
         }
         rec_cell = linked_opt || el_cell::nullable_record(e, ct) && rebinds_a_name(e, body!, c);
         if !rec_cell && writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && (record_type(e, ct) && !(ct is TyOptional) || el_convert::struct_enum(el_types::base(ct)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null) {
@@ -1769,11 +1773,11 @@ pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text
   name
 }
 
-// `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector of
-// type `t` (a `&vector<τ>` capture shares its pointee).
+// `note_shared_vector`: closure record `rec`'s attribute `name` shares the captured vector
+// or keyed collection of type `t` (a `&vector<τ>` capture shares its pointee).
 pub fn note_shared_vector(e: el::El, rec: integer, name: text, t: ir::TypeT) {
   vt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
-  if !(vt is TyVector) {
+  if !(vt is TyVector) && !scope_fn::is_keyed(vt) {
     return;
   }
   for sv in e.shared_vecs {
@@ -2014,10 +2018,10 @@ pub fn closure_attr_type(e: el::El, t0: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// A record (struct) type, not a struct enum, a variant or a vector wrapper.
+// A record (struct or struct-enum variant) type, not a struct enum parent or a vector wrapper.
 pub fn record_type(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyReference { n } => el::def(e, n).def_type == el::DT_STRUCT,
+    TyReference { n } => el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null,
     _ => false
   }
 }

@@ -29,6 +29,7 @@ on:
       - 'tests/comparisons/**'
       - 'lib/**'
       - 'tools/*/loft.toml'
+      - 'tools/*/scripts.toml'
       - 'tests/loft-suite.pin'
       - 'Cargo.lock'
       - '.github/workflows/loft-in-loft.yml'
@@ -61,7 +62,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: The tools' cache and their list
         run: python3 selfhost/bench/tool_cache_test.py
-      - name: List the tools (tools/*/loft.toml)
+      - name: List the tools (tools/*/scripts.toml)
         id: list
         run: |
           builds=$(python3 selfhost/bench/scratch.py workflow-builds)

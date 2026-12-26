@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+
+[package]
+name = "named_libs"
+version = "0.1.0"
+loft = ">=2026.12"
+
+[library]
+entry = "src/named_libs.loft"
+
+[c]
+libs = "libfirst.so.1, libsecond.so.2"
+optional-libs = "libthird.so.3, libfourth.so.4"

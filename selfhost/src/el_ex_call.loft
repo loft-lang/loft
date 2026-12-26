@@ -534,6 +534,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if !e.first_pass && def.synthetic == "enum_dispatcher" {
     el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
   }
+  if !e.first_pass && def.name == "t_4text_char_slice" {
+    el_length::warn_char_slice_byte_bound(e, vars, call_site_tok, given);
+  }
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
   // pass types the call by the template's predicted result and leaves it `null`; the second
   // calls the instance, made here when none exists yet.

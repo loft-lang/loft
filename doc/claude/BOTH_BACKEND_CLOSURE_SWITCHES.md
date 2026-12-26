@@ -83,13 +83,22 @@ growing with the square of its fn-refs.  A release that goes wrong only without 
 bind `records_held` does not see.  Guard: `tests/c_emit.rs`,
 `a_kept_record_handover_asks_only_the_names_that_can_hold_the_record`.
 
+**`LOFT_NO_LOOP_BUILDS_COEXIST=1`** (`@FR-L-CapOne`, in the parser and the scope pass, BOTH backends) reads
+two closures built in opposite arms inside a loop as never built on one run.  With it off a loop that
+builds both runs both, on two passes (`builds_exclusive`, `src/scopes/capture_adoption.rs`), unless the
+loop makes the captured value itself.  The bisect step for a second free of a value two closures of a
+loop captured.  Guards: `L-CapOne/3067-…`, `L-CapWrite/3067-…`.
+
 **`LOFT_NO_VIEWED_VALUE_CAPTURE=1`** (`@FR-L-CapOne`, in the parser and the scope pass, BOTH backends) lets
-a lambda that captures a place in a value (`q = &o.i; fn() { q.n }`) capture that name only.  With it
+a lambda that captures a place in a value (`q = &o.i; fn() { q.n }`, or the variable of a
+loop) capture that name only, and leaves a walked vector with no name without one
+(`Parser::name_loop_source`).  With it
 off (`Function::viewed_values`, `src/variables/mod.rs`) the lambda captures `o` as well, and `o`'s slot
 owns the store; a plain bind that can be copied takes its copy instead, where the closure may outlive
 it (`kept_plain_captures`, `src/scopes/view_walk.rs`).  The bisect step for a drop hook that never runs in a value a closure captured a
 place in, for a second free there, and for a refusal that names a value the closure does not
-mention.  Guard: `L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft`.
+mention.  Guards: `L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft`,
+`L-CapOne/3055-a-closure-over-a-loop-variable-owns-the-walked-vector.loft`.
 
 **`LOFT_NO_LENT_CLOSURE_COPY=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) hands a named
 closure itself to a call whose answer nothing names (`f = made(4); either(c, f)()`).  With it off

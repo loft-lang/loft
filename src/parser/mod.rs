@@ -551,19 +551,6 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
-    /// @PLN110 3a — locals currently holding a `len(X)` result (`n = len(s)`), so
-    /// `for i in 0..n` carries the same strict-index bound as the inline
-    /// `for i in 0..len(s)`.  The two forms are the same units error, and the
-    /// bound-to-a-local one is what the published `cbor` encoder shipped, so a lint
-    /// that saw only the inline form would have missed the real bug.  Any other
-    /// assignment to the local DROPS its entry, so an unclear binding yields a miss
-    /// rather than a false warning.  Cleared per function.
-    pub(crate) len_bound_locals: HashMap<u16, crate::parser::operators::VecKey>,
-    /// The locals that hold a count of a text's characters: assigned from a
-    /// `len(text)` or a sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read
-    /// from one lands short on multi-byte text (`counts_text_chars`).  Another plain
-    /// assignment drops the local.  Cleared per function.
-    pub(crate) char_count_locals: HashSet<u16>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -1316,6 +1303,11 @@ pub struct Parser {
     /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
     /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
     pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// How many `=` pass 1 read into each local (function, variable) (`name_rebound_record`).
+    pub(crate) collection_binds: crate::fxhash::FxHashMap<(u32, u16), u32>,
+    /// The bind of a call's record to a work-ref that the assignment being lowered reads a
+    /// member of; it goes in front of that assignment (`name_rebound_record`).
+    pub(crate) held_record: Option<Value>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2242,6 +2234,11 @@ pub struct Parser {
     /// names two values and no place at all.  Read at the assignment dispatcher, which
     /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
+    /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
+    /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
+    pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
+    /// The place `/=` or `%=` writes, as written, for the same refusal.
+    pub(crate) divided_place: String,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
     /// A generic instantiated before its own template appears in this set was built from
@@ -2531,7 +2528,7 @@ pub(crate) const OUTPUT_DEFAULT: OutputState = OutputState {
 // Sub-modules
 pub(super) mod abstract_alias;
 pub(super) mod builtins;
-pub(super) mod collections;
+pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
 pub(crate) use definitions::STORE_LOADS;
@@ -2795,8 +2792,6 @@ impl Parser {
             last_field_target: None,
             param_locks: HashMap::new(),
             sandbox_param_overrides: HashMap::new(),
-            len_bound_locals: HashMap::new(),
-            char_count_locals: HashSet::new(),
             pending_param_locks: Vec::new(),
             pending_param_facts: Vec::new(),
             type_fact: crate::data::AliasFact::Plain,
@@ -2903,6 +2898,8 @@ impl Parser {
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             pass1_unresolved: 0,
             pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
+            collection_binds: crate::fxhash::FxHashMap::default(),
+            held_record: None,
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
@@ -3163,6 +3160,8 @@ impl Parser {
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
+            defaulted: None,
+            divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),

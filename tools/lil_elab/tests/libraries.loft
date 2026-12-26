@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The C libraries a package names in `[c] libs` and `[c] optional-libs`: each name of a comma
+// list arrives in the image apart.
+
+use named_libs;
+
+fn main() {
+  println("{named_libs::own_id() != 0}");
+}

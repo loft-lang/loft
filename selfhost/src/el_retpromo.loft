@@ -493,7 +493,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // is made in the buffer.
   copy_bind = ctx.site == BLOCK_TAIL && syn_param_copy_bind(e, vars, ctx.body, v, n);
   reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2 && !copy_bind;
-  if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && el_types::base(ctx.ret) is TyVector) {
+  // `@FR-F-Ret` — once an earlier exit answered through the buffer (`dep` names it), the signature
+  // tells every caller that the answer is in it: a named record at the tail is copied in as a
+  // vector is, or its own store is freed by nobody (loft#3072).
+  published = buf_attr >= 0 && dep.contains(buf_attr) && env_variable("LOFT_NO_RECORD_TAIL_DELIVERY") == null;
+  if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && (published || el_types::base(ctx.ret) is TyVector)) {
     return says("SkipReassigned", -1);
   }
   if transitive {
@@ -557,7 +561,10 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     }
   }
   if (ctx.is_plain_fn || lambda_reserved) && heap_return(el_types::base(ctx.ret)) && buf_attr >= 0 && buf_var != v {
-    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: {b(is_work_ref)} }}", buf_attr);
+    // (A ref the return reads a field of, `mk(i)!.w`, holds the whole record: it is copied from.)
+    mid = if ctx.site == MID_RETURN { ctx.tail_ir } else { null };
+    reads_field = returns_own_field || (mid != null && field_base_var(e, mid!) == v);
+    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: {b(is_work_ref && !reads_field)} }}", buf_attr);
   }
   if nullable_vector_local && !ctx.is_plain_fn && buf_attr < 0 {
     return says("AwaitReservedBuffer", -1);
