@@ -533,7 +533,8 @@ An owning record local rebound from a value that reads it and answers a view (`x
 copies into a fresh store (`re_arm`, and the C writer's `reading_view_copy`, one test:
 `bind_lowering::answers_a_view_to_copy`); `LOFT_NO_READING_VIEW_COPY=1` binds the view.  A diverging
 coalesce bound in its buffer's own scope (`q = mq(4) ?? return`) frees `q` only where it names a
-store other than the buffer; `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1` frees both.  A null test of a temp's
+store other than the buffer; `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1` frees both.  The same holds where the coalesce ends a
+value block (`x = { f()! }`); `LOFT_NO_NESTED_COALESCE_WITNESS=1` frees both there.  A null test of a temp's
 field (`Holder.parse(t).rows == null`) reads it in place, the temp's lift owning the store;
 `LOFT_NO_NULL_TEST_PROJECTION_VIEW=1` captures it in a work-ref that frees it again.  The records
 read an operator answering a heap value from a text (`OpCastVectorFromText`) as a mint.  A

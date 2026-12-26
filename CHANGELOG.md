@@ -658,6 +658,10 @@ rest of that store loads as it was, and what you save from now on is right.
 `struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
 `ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
 
+**`x = { f()! }` no longer stops the program.**  Where `f` answers a record that may be absent, a
+`f()!` or `f() ?? return` that ended a block, an arm of an `if` or `match` or the body of a
+comprehension stopped with *a store was freed twice* on both backends.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.

@@ -36,12 +36,19 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// `{ t = call(…); if !t { return }; t }`, the call a
-// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).
+// `{ t = call(…); if !t { return }; t }`, the call a block that may leave delivers (a
+// diverging `??`, a `!`), adopted as a branch's tail call is (loft#2219).  Read wherever such a
+// block is the VALUE: the tail of a value block and the arm of a branch, so how the bind is
+// spelled does not decide who releases the store.  Any other tail contributes no call.
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
     NdBlock { block } => { ops = block[0].operators; },
+    NdIf { t, f } => {
+      out = coalesce_tail_calls(t);
+      out += coalesce_tail_calls(f);
+      return out;
+    },
     _ => { return []; }
   }
   k = len(ops);
@@ -50,7 +57,7 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
   t = match scope_fn::unspan(ops[k - 1]!) { NdVar { n } => n, _ => -1 };
   if t < 0 {
-    return [];
+    return coalesce_tail_calls(ops[k - 1]!);
   }
   for op in ops {
     match scope_fn::unspan(op) {

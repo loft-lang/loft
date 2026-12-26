@@ -282,3 +282,11 @@ test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
 **`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
 `return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
 `loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.
+
+A discharge or a diverging coalesce is the bound value wherever it stands: at the tail of a value
+block (`x = { f()! }`), in an arm of an `if` or a `match`, as a comprehension's body
+(`@FR-H-FreeTwice`, `@FR-O-Buffer`; `scopes::buffers::coalesce_tail_calls`), so the local and the
+buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_WITNESS=1`** reads
+the value alone, and both release it.  Guard
+`H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
