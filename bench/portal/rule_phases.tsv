@@ -66,7 +66,6 @@ R-Fuse/field	interp	42	0	0	1253	0
 R-Fuse/jump	interp	61	0	0	12768	0
 R-Fuse/tag	interp	11	0	0	144	0
 R-Fuse/text	interp	61	0	0	2429	0
-R-GuardFree	c	61	0	0	0	1757
 R-GuardedChain	c	34	0	0	0	161
 R-GuardedChain/operators	c	34	0	0	0	586
 R-GuardedChain/versions	c	7	0	0	0	21

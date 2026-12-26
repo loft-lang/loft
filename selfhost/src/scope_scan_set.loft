@@ -701,6 +701,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
           ktp0 = keyed_store_type_of(b, t, unspanned);
           if ktp0 >= 0 {
             keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
+            scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, keyed_copy_tmp);
             f.variables[v].skip_free = true;
             name_the_copy(f, v, keyed_copy_tmp);
             keyed_copy_tp = ktp0;
@@ -712,6 +713,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
             if elem >= 0 && elem != 65535 {
               vtp = ir::TyVector { inner: inner, dep: [] };
               collection_copy_tmp = scope_scan::materialise_buffer(s, f, vtp, v);
+              scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, collection_copy_tmp);
               f.variables[v].skip_free = true;
               name_the_copy(f, v, collection_copy_tmp);
               collection_copy_elem = elem;

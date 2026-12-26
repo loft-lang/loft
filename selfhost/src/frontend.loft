@@ -30,6 +30,7 @@ use el_drop;
 use el_ship_assertions;
 use el_upgrade;
 use scope_by_index;
+use backslash_path;
 
 // The standard library's files, in the order `Parser::parse_dir` reads them.
 pub fn stdlib_files(dir: text) -> vector<text> {
@@ -114,6 +115,10 @@ pub fn standard_library(dir: text) -> el::El {
 pub fn program(e: el::El, f: text) -> boolean {
   e.default = false;
   e.source = el::MAIN_SOURCE;
+  if backslash_path::has_backslash(f) {
+    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, backslash_path::refusal_message(f), f, 1, 1);
+    return false;
+  }
   if !elab_source(e, f) {
     return false;
   }

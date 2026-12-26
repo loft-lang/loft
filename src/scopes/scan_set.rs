@@ -1751,6 +1751,11 @@ impl Scopes<'_> {
             if keyed_view && let Some(ktp) = keyed_type_id(self.database, data, function.tp(v)) {
                 let tp = function.tp(v).without_deps();
                 let tmp = self.materialise_buffer(function, &tp, v);
+                super::capture_builds::note_materialised_backing(
+                    &mut self.capture_build_backing,
+                    v,
+                    tmp,
+                );
                 function.set_skip_free(v);
                 if crate::keys::captured_copy_backing() {
                     function.depend(v, tmp);
@@ -1764,6 +1769,11 @@ impl Scopes<'_> {
                 {
                     let tp = Type::Vector(inner.clone(), Deps::none());
                     let tmp = self.materialise_buffer(function, &tp, v);
+                    super::capture_builds::note_materialised_backing(
+                        &mut self.capture_build_backing,
+                        v,
+                        tmp,
+                    );
                     // The local NAMES the buffer; the buffer owns the store and frees it once
                     // at function exit.  Left owning, the local's own scope-exit `OpFreeRef`
                     // releases the buffer's store — harmless at function scope and fatal in a

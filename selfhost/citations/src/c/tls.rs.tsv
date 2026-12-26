@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_cgen/src/cgen_tls.loft
+port	selfhost/src/lil_tls.loft

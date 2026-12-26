@@ -2114,6 +2114,9 @@ fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: intege
   members = join_witness_members(g, base_var);
   if len(members) > 0 {
     _ = generate(g, ir::NdTupleGet { var: base_var, idx: members[0]! }, false);
+  } else if base(var_of(g, base_var).type_def[0] ?? ir::TyVoid) is TyRefVar {
+    // A `&` link's slot names a stack cell: the record it links is the witness (@FR-C-Ref).
+    _ = generate(g, ir::NdVar { n: base_var }, false);
   } else {
     init_slot(g, base_var, "OpVarRef");
   }

@@ -18,6 +18,7 @@ use load;
 use per_file;
 use crt;
 use frontend;
+use backslash_path;
 use report;
 use scope;
 use lower;
@@ -928,6 +929,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else {
       user_args += [a];
     }
+  }
+
+  bad_p = backslash_path::first_backslash_path([file_name, if test_target_given { tests_dir } else { "" }, project_dir, if path_given { path_dir } else { "" }, emit_c, emit_image, emit_run_image, dist_dir] + lib_dirs);
+  if bad_p != "" {
+    eprintln("loft: {backslash_path::refusal_message(bad_p)}");
+    return 2;
   }
 
   if ship_build {

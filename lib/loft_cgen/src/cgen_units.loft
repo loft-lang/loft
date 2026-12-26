@@ -1020,7 +1020,7 @@ pub fn into_units_exporting(unit: text, runtime_end: text, called_elsewhere: vec
   directives = "";
   kept = "";
   for line in split_lines_inclusive(rest_head) {
-    if line.starts_with("/* link: ") || line.starts_with("/* shim-archive: ") || line.starts_with("/* shim-source: ") || line.starts_with("/* bound: ") {
+    if line.starts_with("/* link: ") || line.starts_with("/* shim-archive: ") || line.starts_with("/* shim-source: ") || line.starts_with("/* bound: ") || line.starts_with("/* `[c] shim` of package ") || line.starts_with("/* `#c` library ") {
       directives += line;
     } else {
       kept += line;

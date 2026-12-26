@@ -306,6 +306,21 @@ pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   }
 }
 
+// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
+pub fn materialised_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdInsert { items } => if len(items) == 2 && (scope_fn::unspan(items[0]!) is NdCall) {
+      match scope_fn::unspan(items[1]!) {
+        NdVar { n: tmp } => if tmp >= 0 && tmp < scope_fn::count(f) && scope_fn::fn_label(f, tmp).starts_with("__lift_") { tmp } else { -1 },
+        _ => -1
+      }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
 // The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`, loft#2984): such a
 // call is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).  -1 for none.
 pub fn value_call_owner(rhs: ir::Node) -> integer {

@@ -1,0 +1,309 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the 32-bit build's wide ledger (`LOFT_WIDE_LEDGER`, @PLN217)
+
+use ir;
+use binds;
+
+pub struct WideEntry {
+  pub key: text,
+  pub function: text,
+  pub class: text,
+  pub what: text,
+  pub count: integer,
+}
+
+fn is_width32_spec(spec: ir::IntegerSpec) -> boolean {
+  if spec.max > 2147483647 {
+    return false;
+  }
+  if spec.forced_size != 0 {
+    return spec.forced_size <= 4;
+  }
+  !(spec.min == -2147483647 && spec.max == 2147483647)
+}
+
+fn is_signed32_template(spec: ir::IntegerSpec) -> boolean {
+  spec.min == -2147483647 && spec.max == 2147483647 && !spec.not_null && spec.forced_size == 0
+}
+
+// Is a value of `tp` held in 64 bits, and by whose choice?
+// Returns `1` when declared wide (`i64`, `u32`, `f64`), `0` when it is the plain `integer`
+// template nobody declared wide (`undeclared`), and `-1` when it is not held in 64 bits (`i32`, `single`, etc.).
+pub fn wide_by_declaration(tp: ir::TypeT) -> integer {
+  match binds::base(tp) {
+    TyInteger { spec } => if !is_width32_spec(spec) {
+      if is_signed32_template(spec) { 0 } else { 1 }
+    } else {
+      -1
+    },
+    TyFloat => 1,
+    _ => -1,
+  }
+}
+
+fn add_entry(entries: &hash<WideEntry[key]>, keys: &vector<text>, function: text, cls: text, what: text) {
+  k = "{function}\t{cls}\t{what}";
+  cur = entries[k];
+  if cur == null {
+    entries += [WideEntry { key: k, function: function, class: cls, what: what, count: 1 }];
+    keys += [k];
+  } else {
+    n = cur!.count + 1;
+    entries += [WideEntry { key: k, function: function, class: cls, what: what, count: n }];
+  }
+}
+
+// Variables and results of `fns` whose body is under the 32-bit regime and which are held in 64 bits.
+pub fn held(b: ir::Bundle, fns: vector<integer>, entries: &hash<WideEntry[key]>, keys: &vector<text>) {
+  for d in fns {
+    if d < 0 || d >= len(b.data.definitions) {
+      continue;
+    }
+    def = b.data.definitions[d]!;
+    if !def.width32 {
+      continue;
+    }
+    rdecl = wide_by_declaration(def.returned[0] ?? ir::TyVoid);
+    if rdecl >= 0 {
+      rcls = if rdecl == 0 { "undeclared" } else { "declared" };
+      add_entry(entries, keys, def.name, rcls, "the result");
+    }
+    for v in def.variables.variables {
+      vdecl = wide_by_declaration(v.type_def[0] ?? ir::TyVoid);
+      if vdecl >= 0 {
+        made = v.name.starts_with("_") || v.name.find("#") != null;
+        vcls = if vdecl == 0 { "undeclared" } else if made { "temp" } else { "declared" };
+        add_entry(entries, keys, def.name, vcls, v.name);
+      }
+    }
+  }
+}
+
+fn is_ident_byte(c: integer) -> boolean {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn is_crossing_prefix(name: text) -> boolean {
+  name != "" && ("loft_w64(cx, ".starts_with(name) || "loft_n32(cx, ".starts_with(name) || "(double) ".starts_with(name))
+}
+
+fn callee_before(body: text, open: integer) -> text {
+  end = open;
+  #decreases end
+  while end > 0 && body.byte_at(end - 1) == 32 {
+    end -= 1;
+  }
+  start = end;
+  #decreases start
+  while start > 0 && is_ident_byte(body.byte_at(start - 1)) {
+    start -= 1;
+  }
+  name = body[start..end];
+  if name == "if" || name == "while" || name == "for" || name == "switch" || name == "return" || name == "sizeof" {
+    ""
+  } else {
+    name
+  }
+}
+
+fn enclosing_call(body: text, at: integer) -> text {
+  depth = 0;
+  i = at;
+  #decreases i
+  while i > 0 {
+    i -= 1;
+    ch = body.byte_at(i);
+    if ch == 34 {
+      #decreases i
+      while i > 0 {
+        i -= 1;
+        if body.byte_at(i) == 34 && (i == 0 || body.byte_at(i - 1) != 92) {
+          break;
+        }
+      }
+    } else if ch == 41 {
+      depth += 1;
+    } else if ch == 40 && depth > 0 {
+      depth -= 1;
+    } else if ch == 40 {
+      name = callee_before(body, i);
+      if name != "" && !is_crossing_prefix(name) {
+        return name;
+      }
+    } else if (ch == 59 || ch == 123 || ch == 125) && depth == 0 {
+      return "";
+    }
+  }
+  ""
+}
+
+fn wrapped_call(body: text, after: integer) -> text {
+  end = after;
+  n = body.size();
+  #decreases n - end
+  while end < n && is_ident_byte(body.byte_at(end)) {
+    end += 1;
+  }
+  if end > after && end < n && body.byte_at(end) == 40 {
+    body[after..end]
+  } else {
+    ""
+  }
+}
+
+fn is_wide_operator(callee: text) -> boolean {
+  if callee.starts_with("LOFT_PLAIN_") {
+    return true;
+  }
+  name = if callee.ends_with("_at") {
+    callee[0..callee.size() - 3]
+  } else if callee.ends_with("_r") {
+    callee[0..callee.size() - 2]
+  } else {
+    callee
+  };
+  name == "loft_add"
+    || name == "loft_sub"
+    || name == "loft_mul"
+    || name == "loft_div"
+    || name == "loft_rem"
+    || name == "loft_neg"
+    || name == "loft_abs"
+    || name == "loft_and"
+    || name == "loft_or"
+    || name == "loft_xor"
+    || name == "loft_shl"
+    || name == "loft_shr"
+    || name == "loft_min"
+    || name == "loft_max"
+}
+
+fn class_of(callee: text) -> text {
+  if callee == "" || callee.ends_with("32") || callee.find("32_") != null || callee.starts_with("INT") || callee.starts_with("UINT") {
+    "value"
+  } else if is_wide_operator(callee) {
+    "op"
+  } else if callee.starts_with("loft_") || callee.starts_with("LOFT_") {
+    "runtime"
+  } else {
+    "call"
+  }
+}
+
+fn definition_name(line: text) -> text {
+  if line == "" {
+    return "";
+  }
+  c0 = line.byte_at(0);
+  if c0 == 32 || c0 == 9 || c0 == 35 || c0 == 47 || c0 == 125 || !line.ends_with("{{") {
+    return "";
+  }
+  open = line.find("(") ?? -1;
+  if open <= 0 {
+    return "";
+  }
+  start = open;
+  #decreases start
+  while start > 0 && is_ident_byte(line.byte_at(start - 1)) {
+    start -= 1;
+  }
+  if start < open { line[start..open] } else { "" }
+}
+
+fn flush_function_body(function: text, body: text, entries: &hash<WideEntry[key]>, keys: &vector<text>) {
+  if function == "" || body == "" {
+    return;
+  }
+  for conv in ["loft_w64(cx, ", "loft_n32(cx, ", "(double) "] {
+    clen = conv.size();
+    conv_short = (conv.split('(')[0] ?? conv).trim_end();
+    if conv == "(double) " {
+      conv_short = "";
+    }
+    pos = 0;
+    blen = body.size();
+    #decreases blen - pos
+    while pos + clen <= blen {
+      rel = body[pos..blen].find(conv) ?? -1;
+      if rel < 0 {
+        break;
+      }
+      at = pos + rel;
+      wrapped = wrapped_call(body, at + clen);
+      raw_callee = if wrapped == "" || wrapped.starts_with("loft_w64") {
+        enclosing_call(body, at)
+      } else {
+        wrapped
+      };
+      callee = if is_crossing_prefix(raw_callee) { "" } else { raw_callee };
+      cls = class_of(callee);
+      what = if cls == "value" { conv_short } else { callee };
+      add_entry(entries, keys, function, cls, what);
+      pos = at + clen;
+    }
+  }
+}
+
+// Count every 32-to-64 and 64-to-32 conversion in `program` (the unit's text after its runtime).
+pub fn crossings_into(program: text, entries: &hash<WideEntry[key]>, keys: &vector<text>) {
+  function = "";
+  body = "";
+  for raw in program.split('\n') {
+    line = if raw.ends_with("\r") { raw[0..raw.size() - 1] } else { raw };
+    dname = definition_name(line);
+    if dname != "" {
+      flush_function_body(function, body, entries, keys);
+      function = dname;
+      body = "";
+      continue;
+    }
+    if line == "}}" {
+      flush_function_body(function, body, entries, keys);
+      function = "";
+      body = "";
+      continue;
+    }
+    if function != "" {
+      body += "{line}\n";
+    }
+  }
+  flush_function_body(function, body, entries, keys);
+}
+
+pub fn render_entries(entries: hash<WideEntry[key]>, keys: vector<text>) -> text {
+  sorted: vector<text> = [for k in keys { k }];
+  sorted.sort();
+  out = "";
+  for k in sorted {
+    e = entries[k];
+    if e != null {
+      out += "{e!.function}\t{e!.class}\t{e!.what}\t{e!.count}\n";
+    }
+  }
+  out
+}
+
+pub fn crossings(program: text) -> text {
+  entries: hash<WideEntry[key]> = [];
+  keys: vector<text> = [];
+  crossings_into(program, entries, keys);
+  render_entries(entries, keys)
+}
+
+// Write the 32-bit wide ledger to `LOFT_WIDE_LEDGER` when `LOFT_WIDTH=32`.
+pub fn write(b: ir::Bundle, fns: vector<integer>, program: text) {
+  if (env_variable("LOFT_WIDTH") ?? "") != "32" {
+    return;
+  }
+  path = env_variable("LOFT_WIDE_LEDGER") ?? "";
+  if path == "" {
+    return;
+  }
+  entries: hash<WideEntry[key]> = [];
+  keys: vector<text> = [];
+  held(b, fns, entries, keys);
+  crossings_into(program, entries, keys);
+  _ = file(path).write(render_entries(entries, keys));
+}

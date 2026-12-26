@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — Rust-free unit tests for `cgen_units.loft` (@PLN249, @PLN254 Part 7 row 5):
+// link directive lines AND their heading comments (`[c] shim` and `#c` library) travel
+// once into the `shared*/` unit rather than riding with an unused typedef that gets dropped.
+// @ARGS: --lib lib/loft_cgen/src
+use cgen_units;
+
+fn count_occ(hay: text, needle: text) -> integer {
+  if needle == "" || hay.size() < needle.size() {
+    return 0;
+  }
+  n = 0;
+  m = needle.size();
+  at = 0;
+  lim = hay.size();
+  #decreases lim - at
+  while at + m <= lim {
+    rel = hay[at..lim].find(needle) ?? -1;
+    if rel < 0 {
+      break;
+    }
+    n += 1;
+    at += rel + m;
+  }
+  n
+}
+
+#test
+fn test_the_link_directives_stay_with_the_shared_unit() {
+  directives = "/* `[c] shim` of package p, 1 sources */\n/* `#c` library m */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
+  ss = cgen_units::split_shared();
+  sf = cgen_units::split_fn();
+  sfe = cgen_units::split_fn_end();
+  su = cgen_units::split_unit();
+  unit = "RT\nEND\n{directives}typedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{ss}int main(void) {{ return n_a(); }}\n{sf}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{sfe}\n";
+  units = cgen_units::into_units_exporting(unit, "END\n", []);
+  assert(!units.contains("lt_9"), "the unnamed typedef is dropped: {units}");
+  raw_parts = units.split_text(su);
+  parts: vector<text> = [for p in raw_parts if p != "" { p }];
+  assert(len(parts) >= 2 && parts[0]!.starts_with("shared*/"), "first unit is shared: {units}");
+  for line in [
+    "/* `[c] shim` of package p, 1 sources */",
+    "/* `#c` library m */",
+    "/* link: /p/libx.a */",
+    "/* shim-archive: /p/libx.a */",
+    "/* shim-source: /p/x.c */",
+    "/* bound: libx.dylib */",
+  ] {
+    assert(count_occ(units, line) == 1, "{line} appears once: {units}");
+    assert(parts[0]!.contains(line), "{line} stays in the shared unit: {parts[0]!}");
+  }
+}
+
+#test
+fn test_a_bodys_parts_are_copies_each_unit_carries() {
+  ss = cgen_units::split_shared();
+  sf = cgen_units::split_fn();
+  sfe = cgen_units::split_fn_end();
+  su = cgen_units::split_unit();
+  raw_bodies = "\nstatic LOFT_COLD void n_helper_cold(void) {{\n}}\n#define HELPER_M 1\nstatic int64_t n_helper_s(void) {{\n  return HELPER_M;\n}}\n#undef HELPER_M\n{sf}a.loft*/\nstatic int64_t n_fa(void) {{\n  n_helper_cold();\n  return n_helper_s();\n}}\n{sfe}\n{sf}b.loft*/\nstatic int64_t n_fb(void) {{\n  return n_helper_s();\n}}\n{sfe}\n";
+  marked = cgen_units::parts_as_copies(raw_bodies);
+  unit = "RT\nEND\nstatic void n_helper_cold(void);\nstatic int64_t n_helper_s(void);\nstatic int64_t n_fa(void);\nstatic int64_t n_fb(void);\n{ss}int main(void) {{ return n_fa() + n_fb(); }}\n{marked}";
+  units = cgen_units::into_units_exporting(unit, "END\n", []);
+  raw_parts = units.split_text(su);
+  unit_a = "";
+  unit_b = "";
+  for p in raw_parts {
+    if p.starts_with("file a.loft*/") { unit_a = p; }
+    if p.starts_with("file b.loft*/") { unit_b = p; }
+  }
+  assert(unit_a.contains("n_helper_cold") && !unit_b.contains("n_helper_cold"), "cold helper carried only by unit a: {units}");
+  assert(unit_a.contains("#define HELPER_M 1") && unit_a.contains("n_helper_s") && unit_a.contains("#undef HELPER_M"), "#define travels with n_helper_s into unit a: {unit_a}");
+  assert(unit_b.contains("#define HELPER_M 1") && unit_b.contains("n_helper_s") && unit_b.contains("#undef HELPER_M"), "#define travels with n_helper_s into unit b: {unit_b}");
+}
