@@ -31,6 +31,9 @@ const DT_FUNCTION = 1;
 const DT_VECTOR = 6;
 const DT_GENERIC = 9;
 
+// `data::MAIN_SOURCE`: the standard library is the source before it.
+const MAIN_SOURCE = 1;
+
 struct DefMapEntry {
   old_d: integer,
   new_d: integer,
@@ -400,10 +403,38 @@ fn stub_key_of(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
 // The key of a definition no type spells: its file's label, a variant's enum (two enums of one
 // file may each have a `Dot`), and its name.
 pub fn variant_key(b: ir::Bundle, label: text, def: ir::Definition) -> text {
+  // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), whichever
+  // file made it first.
+  if per_file::is_instance(def) {
+    return "{INSTANCE}{def.name}";
+  }
   if def.def_type == 4 && def.parent >= 0 && def.parent < len(b.data.definitions) {
     return "{label}::{b.data.definitions[def.parent]!.name}::{def.name}";
   }
   "{label}::{def.name}"
+}
+
+// The key prefix of a generic's instance.
+pub const INSTANCE = "instance:";
+
+// `headers::instance_template`: the template generic instance `def` was made from
+// (`i_<LEN><bindings>_<template>`, a library's with `@<library>` in its bindings), -1 for none.
+fn instance_template(tn: lib_ids::TypeNames, b: ir::Bundle, def: ir::Definition) -> integer {
+  if !per_file::is_instance(def) {
+    return -1;
+  }
+  name = binds::split_key_rest(def.name);
+  spelling = binds::split_key_spelling(def.name);
+  at = spelling.rfind("@");
+  for t in b.data.definitions {
+    if t.name != name || t.def_type != DT_GENERIC {
+      continue;
+    }
+    if if at == null { t.source <= MAIN_SOURCE } else { lib_ids::label_of_source(tn, b, t.source) == spelling[at! + 1..] } {
+      return t#index;
+    }
+  }
+  -1
 }
 
 // The struct `S` of definition `def`, a `__nullable<S>`: -1 for any other definition.
@@ -428,7 +459,9 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st.code = [];
   st.known_type = remap_tp_nr(tm, orig.known_type);
   // A variant of a made enum is found under the enum its reader makes.
-  st.parent = if is_spelled_variant(b, orig) { remap_def_nr(dm, orig.parent) } else { -1 };
+  // An instance keeps its parameter types and names its template, which its reader makes it from.
+  template = instance_template(tn, b, orig);
+  st.parent = if is_spelled_variant(b, orig) { remap_def_nr(dm, orig.parent) } else if template >= 0 { remap_def_nr(dm, template) } else { -1 };
   st.closure_record = -1;
   st.instance_of = if orig.instance_of >= 0 { remap_def_nr(dm, orig.instance_of) } else { -1 };
   st.type_params = [];
@@ -449,7 +482,14 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
     }];
   } else {
     st.returned = [];
-    st.attributes = [];
+    st.attributes = if template < 0 { [] } else {
+      [for a in orig.attributes if !a.hidden {
+        na = a;
+        na.typedef = [for at in a.typedef { remap_type(at, dm) }];
+        na.value = [];
+        na
+      }]
+    };
   }
   fn_empty = orig.variables;
   fn_empty.variables = [];
@@ -860,6 +900,19 @@ pub fn write_header_for_source(
       of = nullable_of(b, b.data.definitions[rd]!);
       if of >= 0 && !ref_defs.contains(of) {
         ref_defs += [of];
+      }
+    }
+    if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) {
+      template = instance_template(tn, b, b.data.definitions[rd]!);
+      if template >= 0 {
+        if !ref_defs.contains(template) {
+          ref_defs += [template];
+        }
+        for a in b.data.definitions[rd]!.attributes {
+          if !a.hidden {
+            for at in a.typedef { collect_refs_type(at, ref_defs, ref_tps); }
+          }
+        }
       }
     }
     if rd >= 0 && rd < len(b.data.definitions) && is_spelled_variant(b, b.data.definitions[rd]!) {

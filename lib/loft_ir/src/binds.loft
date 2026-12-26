@@ -750,6 +750,21 @@ fn source_name_of_key(name: text) -> text {
   key
 }
 
+// The spelling between the length and `rest`: of an instance the types it binds, and `@<library>`
+// where a library declares its template.
+pub fn split_key_spelling(nm: text) -> text {
+  if split_key_kind(nm) == KEY_NONE {
+    return "";
+  }
+  before = nm[0..nm.size() - split_key_rest(nm).size() - 1];
+  start = 2;
+  #decreases before.size() - start
+  while start < before.size() && before[start]! >= '0' && before[start]! <= '9' {
+    start += 1;
+  }
+  before[start..]
+}
+
 pub fn split_key_rest(nm: text) -> text {
   if split_key_kind(nm) == KEY_NONE {
     return "";
