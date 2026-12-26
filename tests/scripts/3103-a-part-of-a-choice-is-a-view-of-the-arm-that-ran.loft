@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3103.  A part read out of a choice, `(v[0] ?? d).inner` or `(if c { a } else { b }).inner`,
+// has no one variable at its root.  The walk that follows a view to its container named none, so
+// the binding stayed an alias: after a removal it read the record that moved up or freed bytes,
+// after an overwrite the new value, and a write through it landed in the collection.
+//
+// @FR-B-View, @FR-B-Disturb: the part is a view of whichever arm ran, and a removal or an
+// overwrite of that arm's container ends it.
+// @FR-B-Copy: what ends a view, or is written through a plain bind, takes a copy first.
+//
+// Every cell stands beside the plain spelling (`v[0]!.inner`) that was right all along.
+//
+// @falsified-at: 1cde92b4 — each cell below that names a choice answers another value there
+
+struct In {
+  n: integer
+}
+
+struct Arm {
+  code: In,
+  list: vector<In>,
+  k: integer
+}
+
+enum Nd {
+  Nul,
+  Va { n: integer },
+  Deep { t: vector<Nd> }
+}
+
+struct Holder {
+  nd: Nd,
+  k: integer
+}
+
+fn arm(i: integer) -> Arm {
+  Arm { code: In { n: i }, list: [In { n: i * 10 }, In { n: i * 10 + 1 }], k: i }
+}
+
+fn arms() -> vector<Arm> {
+  [for i in 1..4 { arm(i) }]
+}
+
+fn test_a_removal_ends_the_view() {
+  v = arms();
+  plain = v[0]!.code;
+  part = (v[0] ?? arm(9)).code;
+  v.remove(0);
+  assert(plain.n == 1, "plain: {plain.n}");
+  assert(part.n == 1, "part: {part.n}");
+}
+
+fn test_an_element_below_the_choice() {
+  v = arms();
+  checked = (v[0] ?? arm(9)).list[1]!;
+  nullable = (v[0] ?? arm(9)).list[1];
+  again = (v[0] ?? arm(9)).list[1] ?? In { n: 5 };
+  whole = (v[0] ?? arm(9)).list;
+  v.remove(0);
+  assert(checked.n == 11, "checked: {checked.n}");
+  assert(nullable!.n == 11, "nullable: {nullable!.n}");
+  assert(again.n == 11, "again: {again.n}");
+  assert("{whole}" == "[{{n:10}},{{n:11}}]", "whole: {whole}");
+}
+
+fn test_an_overwrite_ends_the_view() {
+  v = arms();
+  part = (v[0] ?? arm(9)).code;
+  v[0]!.code = In { n: 70 };
+  assert(part.n == 1, "part: {part.n}");
+}
+
+fn overwritten(first: boolean) -> integer {
+  a = arm(1);
+  b = arm(2);
+  part = (if first { a } else { b }).code;
+  a.code = In { n: 70 };
+  b.code = In { n: 80 };
+  part.n
+}
+
+fn test_both_locals_of_an_if_are_named() {
+  assert(overwritten(true) == 1, "first: {overwritten(true)}");
+  assert(overwritten(false) == 2, "second: {overwritten(false)}");
+}
+
+fn matched(k: integer) -> integer {
+  v = arms();
+  w = arms();
+  part = (match k { 1 => v[1]!, _ => w[2]! }).code;
+  v.remove(0);
+  w.remove(0);
+  part.n
+}
+
+fn test_the_arms_of_a_match() {
+  assert(matched(1) == 2, "first: {matched(1)}");
+  assert(matched(2) == 3, "second: {matched(2)}");
+}
+
+fn test_a_write_through_the_part_stays_there() {
+  v = arms();
+  part = (v[0] ?? arm(9)).code;
+  part.n = 55;
+  assert(part.n == 55, "part: {part.n}");
+  assert(v[0]!.code.n == 1, "collection: {v[0]!.code.n}");
+}
+
+fn test_the_other_arm_is_left_alone() {
+  v = arms();
+  o = arm(6);
+  part = (v[7] ?? o).code;
+  fresh = (v[7] ?? arm(9)).code;
+  v.remove(0);
+  assert(part.n == 6 && o.code.n == 6, "other: {part.n} {o.code.n}");
+  assert(fresh.n == 9, "fresh: {fresh.n}");
+}
+
+// A choice inside an arm: the arm's own copy, released once.
+fn in_an_arm(drop_last: boolean, q: integer) -> text {
+  out: vector<Holder> = [];
+  for i in 0..q {
+    out += [Holder { nd: Va { n: i }, k: i }];
+  }
+  chain = if drop_last { (out[-1] ?? Holder { nd: Nul, k: 0 }).nd } else { Deep { t: [] } };
+  out.remove(out.len() - 1);
+  out += [Holder { nd: Va { n: 100 }, k: 0 }];
+  "{chain}"
+}
+
+fn test_a_choice_inside_an_arm() {
+  for q in 1..4 {
+    assert(in_an_arm(true, q) == "Va {{n:{q - 1}}}", "last of {q}: {in_an_arm(true, q)}");
+    assert(in_an_arm(false, q) == "Deep {{t:[]}}", "made: {in_an_arm(false, q)}");
+  }
+}
+
+fn test_a_rebind_in_a_loop() {
+  v = arms();
+  part = if v.len() > 1 { (v[0] ?? arm(9)).code } else { In { n: 70 } };
+  for i in 1..3 {
+    row = v[i]!;
+    part = if i == 5 { row.code } else { part };
+    v[i]!.code = In { n: 7 };
+  }
+  v.remove(0);
+  assert(part.n == 1, "part: {part.n}");
+}

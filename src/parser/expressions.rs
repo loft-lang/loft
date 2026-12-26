@@ -12724,6 +12724,9 @@ use a separate collection or add after the loop"
         {
             if lhs.chain.is_empty() {
                 self.refuse_referenced_member_write(lhs.root, lhs.leaf_idx);
+                // `@FR-I-Replace` — a member put replaces the value a walk may read.
+                let member = Value::TupleGet(lhs.root, lhs.leaf_idx);
+                self.record_replace_write(&member, "=", &Type::Void);
             }
             let mut rhs = Value::Null;
             // The member-ASSIGNMENT position.  The declared type of the member being

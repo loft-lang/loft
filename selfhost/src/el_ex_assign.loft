@@ -431,7 +431,35 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
       _ => el_ir::v_block([round!, r.code], ir::TyVoid, "round_body")
     };
   }
+  if e.first_pass && (context == "for" || context == "while") {
+    vars.closure_loop = if builds_closure(r.code) { [r.code] } else { [] };
+  }
   r
+}
+
+// Does `n` build a closure?
+fn builds_closure(n: ir::Node) -> boolean {
+  if n is NdFnRef {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if builds_closure(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-L-CapOne` — a loop is no code on pass 1, except one that builds a closure: whether two
+// closures over one written scalar are ever built on the same run is asked there
+// (`reject_shared_mutable_scalar_captures`), of the arms the loop holds.
+fn first_pass_loop(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if !e.first_pass || len(vars.closure_loop) == 0 {
+    return x;
+  }
+  body = vars.closure_loop;
+  vars.closure_loop = [];
+  if x.code is NdNull { ex(el_ir::v_loop(body, "for"), x.tp) } else { x }
 }
 
 #long "inherited"
@@ -1282,6 +1310,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       first = fbt == -1 || (fbt >= 0 && !el_vars::was_defined(vars, fbt) && !vars.vars[fbt].argument);
       e.last_forward_call = "";
       ab = assignment(e, vars, at, fixed, op, target, rhs);
+      if !e.first_pass && op == "=" {
+        el_vars::note_buffer_bind(vars, fbt);
+      }
       if fixed {
         fcv = if op == "=" {
           match e.p.nodes[target] {
@@ -1311,7 +1342,13 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_bind::noted_bind(e, vars, ab, first: first)
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
-    SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) },
+    SLet { fixed, name, amp, tfixed, tp, e: rhs } => {
+      let_bind = if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) };
+      if !e.first_pass {
+        el_vars::note_buffer_bind(vars, el_vars::var(vars, name));
+      }
+      let_bind
+    },
     SCall { at, f, args, targs } => el_ex_member::call_expression(e, vars, at, f, args, targs: targs),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
@@ -1337,8 +1374,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     } else {
       el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
     },
-    SFor { at: _ } => el_ex_loop::for_expr(e, vars, n),
-    SWhile { at, cond, body, mark } => el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null),
+    SFor { at: _ } => first_pass_loop(e, vars, el_ex_loop::for_expr(e, vars, n)),
+    SWhile { at, cond, body, mark } => first_pass_loop(e, vars, el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null)),
     SMatch { subject, arms } => el_ex_match::match_expr(e, vars, subject, arms, node: n),
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
@@ -1450,7 +1487,18 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
-    SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
+    SDestructure { places, e: de } => {
+      parts_bind = el_ex_object::destructure_assign(e, vars, places, de);
+      if !e.first_pass {
+        for dp in places {
+          match e.p.nodes[dp] {
+            SName { name: dpn, member: dpm, made: dpmade } => if dpm == "" { el_vars::note_buffer_bind(vars, el_vars::var(vars, dpn, el_vars::node_kind(dpmade))); },
+            _ => {}
+          }
+        }
+      }
+      parts_bind
+    },
     SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
     SStruct { at: nsa } => {
       if !e.first_pass { el::diag_error(e, nsa, "'struct' definitions must be at file scope, not inside a function or block"); }
@@ -2482,6 +2530,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if tvar >= 0 && (!vars.vars[tvar].argument || scalar_param) && tix >= 0 && tix < len(members) {
         if op == "=" {
           el_ex_into::refuse_referenced_member_write(e, vars, tvar, tix);
+          // `@FR-I-Replace` — a member put replaces the value a walk may read.
+          el_walk_replace::record_write(e, vars, ir::NdTupleGet { var: tvar, idx: tix }, op, ir::TyVoid);
         }
         mt = members[tix]!;
         if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && (op != "=" || !starts_with(el_vars::label(vars, tvar), "__tp_")) && !vars.heap_member_written.contains(tvar) {

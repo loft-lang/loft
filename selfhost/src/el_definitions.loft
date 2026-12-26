@@ -2207,12 +2207,21 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     body_c = e.b.data.definitions[parent]!.code[0] ?? ir::NdNull;
     no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
     second = -1;
+    scalar = el_vars::program_var(vars, sb.name);
+    if scalar < 0 {
+      // Its block has ended: the name is out of reach, the variable is not.
+      for sv in vars.vars {
+        if sv.name == sb.name {
+          scalar = sv#index;
+        }
+      }
+    }
     for ca in capturing {
       if second >= 0 {
         break;
       }
       for cb in capturing[ca#index + 1..] {
-        if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
+        if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(e.b, body_c, ca, cb, scalar)) {
           second = cb;
         }
       }

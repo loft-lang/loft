@@ -285,6 +285,9 @@ pub struct Vars {
   pub ref_sites: vector<RefSite>,
   // The syntax node being elaborated: where a work ref is minted (`lexer.at()` in Rust).
   pub site: integer = -1,
+  // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
+  // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
+  pub closure_loop: vector<ir::Node> = [],
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
   pub capture_ok: boolean = false,
@@ -448,6 +451,9 @@ pub struct Vars {
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
   pub viewed_argument: vector<integer> = [],
+  // The parameters an earlier statement of the second pass bound: a local renamed onto the
+  // return buffer that holds a value already (loft#3076).
+  pub buffer_bound: vector<integer> = [],
   pub referenced_members_seen: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it
@@ -1759,6 +1765,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.mid_params = [];
   v.allocs = [];
   v.viewed_argument = [];
+  v.buffer_bound = [];
   // `append` keeps the inline marks: a work-ref the first pass marked stays marked.
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
@@ -2381,6 +2388,13 @@ pub fn depend(v: Vars, nr: integer, on: integer) {
 // The variable's type replaced.
 pub fn set_type(v: Vars, nr: integer, t: ir::TypeT) {
   v.vars[nr].type_def = [t];
+}
+
+// A bind of `nr` finished: where that is the return buffer, it holds a value from here on.
+pub fn note_buffer_bind(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) && v.vars[nr].argument && !v.buffer_bound.contains(nr) {
+    v.buffer_bound += [nr];
+  }
 }
 
 // `Function::note_bind`: a bind of `nr` finished on the second pass, its borrows remembered.

@@ -415,8 +415,12 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   // The iterated value hoisted into `_vector_N`, borrowing what the source named (`depending`
   // REPLACES the deps: a local source is named itself), and typed so on the second pass.
-  in_type = el_types::base(x.tp);
   orig_x_code = x.code;
+  named_source = if par == null { name_loop_source(e, vars, id, x) } else { null };
+  if named_source != null {
+    x = named_walk(vars, id, x);
+  }
+  in_type = el_types::base(x.tp);
   match x.code {
     NdVar { n } => { in_type = el_types::with_deps(in_type, [n]); },
     _ => {}
@@ -537,7 +541,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     fsteps += [b.code];
     flp = el_ir::v_loop(fsteps, "For loop");
-    return el_ex_null::counted(e, cnt, ex(el_ir::v_block([el_ir::v_set(vec, x.code), el_ir::v_set(idx, ir::NdInt { n: -1 }), flp], ir::TyVoid, "For block"), ir::TyVoid));
+    return after_bind(named_source, el_ex_null::counted(e, cnt, ex(el_ir::v_block([el_ir::v_set(vec, x.code), el_ir::v_set(idx, ir::NdInt { n: -1 }), flp], ir::TyVoid, "For block"), ir::TyVoid)));
   }
   nx = vector_step(e, vec, idx, elem, rev: rev);
   if nx == null {
@@ -562,7 +566,39 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   steps += [b.code];
   lp = el_ir::v_loop(steps, "For loop");
   start = if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } };
-  el_ex_null::counted(e, cnt, ex(el_ir::v_block([el_ir::v_set(vec, x.code), el_ir::v_set(idx, start), lp], ir::TyVoid, "For block"), ir::TyVoid))
+  after_bind(named_source, el_ex_null::counted(e, cnt, ex(el_ir::v_block([el_ir::v_set(vec, x.code), el_ir::v_set(idx, start), lp], ir::TyVoid, "For block"), ir::TyVoid)))
+}
+
+// `Parser::name_loop_source`, `@FR-L-CapOne` — `for x in made()` as `v = made(); for x in v`: where
+// the walked vector's elements have drop hooks and it is no place in a value that has a name, it is
+// bound to a local beside the loop's other companions (`x#source`).  A closure over `x` then
+// captures the vector as it does `v` (`own::viewed_values`, loft#3055), and the record that keeps
+// `x` releases every element's hook.  The bind, to run before the loop, or null.
+fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node? {
+  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null || !(x.tp is TyVector) || el_ex_iter_attr::is_source_place(e, x.code)
+    || !el_types::type_owns_hook(e, x.tp, "#drop", []) {
+    return null;
+  }
+  v = el_vars::add_variable(vars, "{id}#source", x.tp, el_vars::Written);
+  if !e.first_pass {
+    el_vars::set_var_type(vars, v, x.tp);
+  }
+  el_vars::set_defined(vars, v);
+  el_ir::v_set(v, x.code)
+}
+
+// The walk of the local `name_loop_source` bound.
+fn named_walk(vars: el_vars::Vars, id: text, x: Ex) -> Ex {
+  v = el_vars::program_var(vars, "{id}#source");
+  ex(ir::NdVar { n: v }, el_types::with_deps(x.tp, [v]))
+}
+
+// Loop `lp` behind the bind of its source, where it has one.
+fn after_bind(bind: ir::Node?, lp: Ex) -> Ex {
+  if bind == null {
+    return lp;
+  }
+  ex(el_ir::v_block([bind!, lp.code], ir::TyVoid, "block"), ir::TyVoid)
 }
 
 // `coroutine_layout::next_operands` for an element this port carries: the packed size — the
@@ -1719,6 +1755,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   rw: el_ex_for::RangeWalk? = null;
   x = ex(ir::NdNull, ir::TyUnknown { n: 0 });
   vec = -1;
+  named_source: ir::Node? = null;
   elem = ir::TyInteger { spec: i32_spec() };
   if ranged {
     if unordered {
@@ -1881,6 +1918,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el_vars::set_var_type(vars, v, ir::TyNever);
       el_vars::pop_loop(vars);
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
+    named_source = name_loop_source(e, vars, id, x);
+    if named_source != null {
+      x = named_walk(vars, id, x);
+      in_type = el_types::base(x.tp);
     }
     match x.code {
       NdVar { n: sv } => { in_type = el_types::with_deps(in_type, [sv]); },
@@ -2482,7 +2524,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else {
     []
   };
-  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { texted_init } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if user_next { if user_next_held >= 0 { [] } else { [el_ir::v_set(user_next_io, x_code)] } } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { texted_init } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if user_next { if user_next_held >= 0 { [] } else { [el_ir::v_set(user_next_io, x_code)] } } else { [if named_source == null { el_ir::v_set(vec, x_code) } else { ir::NdInsert { items: [named_source!, el_ir::v_set(vec, x_code)] } }, el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
@@ -3623,7 +3665,13 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     el_vars::set_defined(vars, idx);
     _ = el_ex_base::start_loop(e, vars);
     cx = el_ex_assign::expression(e, vars, source);
-    if el_types::base(cx.tp) is TyVector {
+    named_cx = name_loop_source(e, vars, id, cx);
+    if named_cx != null {
+      sv = el_vars::program_var(vars, "{id}#source");
+      st = el_types::base(cx.tp);
+      lt = match st { TyVector { inner } => el_types::with_deps(el_types::without_deps(inner), [sv]), _ => ir::TyVoid };
+      init = [ir::NdInsert { items: [named_cx!, el_ir::v_set(idx, ir::NdInt { n: -1 })] }];
+    } else if el_types::base(cx.tp) is TyVector {
       sv = el_vars::create_unique(vars, "vector", el_types::base(cx.tp));
       el_vars::set_iteration_source(vars, sv);
       if !e.first_pass {

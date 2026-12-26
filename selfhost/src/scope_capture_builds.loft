@@ -1225,7 +1225,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
     of_type = [for ob in builds if match scope_fn::base(scope_fn::tp(f, ob.record_local)) { TyReference { n } => n == record, _ => false } { ob }];
     again = env_variable("LOFT_NO_PASS_HANDOVER") == null && hb.repeated && len([for ob in of_type if ob.rebuilt { 1 }]) > 0;
     by_pass = again && len([for ob in of_type if !ob.repeated { 1 }]) == 0;
-    if !hb.handed && !again && !shares_a_store(f, code, out, builds, hb, record) {
+    if !hb.handed && !again && !shares_a_store(b, f, code, out, builds, hb, record) {
       continue;
     }
     heap: vector<integer> = [];
@@ -1274,7 +1274,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
 // Does another build into a field of record type
 // `record` capture a store `hb`'s record captures (the same local at the same assignment) on a
 // run where `hb` is built too?
-fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: vector<scope_capture_adoption::HandedBuild>, hb: scope_capture_adoption::HandedBuild, record: integer) -> boolean {
+fn shares_a_store(b: ir::Bundle, f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: vector<scope_capture_adoption::HandedBuild>, hb: scope_capture_adoption::HandedBuild, record: integer) -> boolean {
   mine = scope_scan::list_of(out.adopted, hb.record_local);
   for o in builds {
     if o.record_local == hb.record_local {
@@ -1293,7 +1293,7 @@ fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: v
         shared = true;
       }
     }
-    if shared && !scope_capture_adoption::builds_are_mutually_exclusive(code, hb.record_local, o.record_local) {
+    if shared && !scope_capture_adoption::builds_are_mutually_exclusive(b, code, hb.record_local, o.record_local, [for p in mine { p / 65536 }]) {
       return true;
     }
   }
@@ -1423,7 +1423,7 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
 fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v: integer, rhs: ir::Node, out: CaptureBuilds, w: BuildWalk) {
   // A build inside this statement's own right-hand side captures the value the local held
   // BEFORE the assignment: resolved here, against `latest` as it still stands.
-  for t in captures_built_in(b, f, rhs, set_dbref, w.latest, w.materialised) {
+  for t in captures_built_in(b, f, v, rhs, set_dbref, w.latest, w.materialised) {
     scope_scan::set_add(w.built, t.c);
     if t.backing >= 0 {
       record_backing(out, w, t.c, t.backing);
@@ -1563,19 +1563,33 @@ struct Found {
   backing: integer
 }
 
+// `@FR-O-Detach` — is `v` the snapshot a self-reading comprehension, `map` or `filter` takes of
+// the vector it replaces (`v = v.map(|x| { x + v[0] })`)?  The frame owns it and releases it: a
+// closure that reads `v` holds the snapshot in `v`'s slot, and only borrows it.
+pub fn is_build_snapshot(f: ir::Function, v: integer) -> boolean {
+  scope_fn::fn_label(f, v).starts_with("_build_src_")
+}
+
 // The `(record, capture, backing)` of every
 // build inside `rhs`, against a copy of `outer`.
-fn captures_built_in(b: ir::Bundle, f: ir::Function, rhs: ir::Node, set_dbref: integer, outer: vector<integer>, materialised: vector<integer>) -> vector<Found> {
+//
+// A capture bound in there as well is left out (`k = if c { v = mk(); f = fn() { v }; 1 } else
+// { 0 }`): the walk meets its bind before its build, and answered here first, that bind read as one
+// after the build (`@FR-O-Latest`).  Not where it names the store of `target`, the local being
+// assigned: the walk has moved that one on by then.
+fn captures_built_in(b: ir::Bundle, f: ir::Function, target: integer, rhs: ir::Node, set_dbref: integer, outer: vector<integer>, materialised: vector<integer>) -> vector<Found> {
   latest = [for x in outer { x }];
   found: vector<Found> = [];
-  built_in_walk(b, f, rhs, set_dbref, latest, materialised, found);
+  bound_here: vector<integer> = [];
+  built_in_walk(b, f, target, rhs, set_dbref, latest, materialised, bound_here, found);
   found
 }
 
-fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer, latest: vector<integer>, materialised: vector<integer>, found: vector<Found>) {
+fn built_in_walk(b: ir::Bundle, f: ir::Function, target: integer, n: ir::Node, set_dbref: integer, latest: vector<integer>, materialised: vector<integer>, bound_here: vector<integer>, found: vector<Found>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: c, inner: src } => {
+      scope_scan::set_add(bound_here, c);
       roots: vector<integer> = [];
       if own::view_root_slots(b, src, roots) && len(roots) == 1 && bind_views_root(f, c, src, roots[0]!, materialised) {
         scope_scan::put(latest, c, roots[0]!);
@@ -1589,13 +1603,15 @@ fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer
       if record >= 0 && fc >= 0 {
         c = fc / 2;
         bk = if fc % 2 == 1 { -1 } else { scope_scan::get(latest, c) };
-        found += [Found { record: record, c: c, backing: bk }];
+        if !scope_fn::has(bound_here, c) || bk == target {
+          found += [Found { record: record, c: c, backing: bk }];
+        }
       }
     },
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    built_in_walk(b, f, ch, set_dbref, latest, materialised, found);
+    built_in_walk(b, f, target, ch, set_dbref, latest, materialised, bound_here, found);
   }
 }
 
