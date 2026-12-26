@@ -832,8 +832,13 @@ pub struct El {
   // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  pub bind_sites: vector<text> = [],
+  pub bind_counts: vector<integer> = [],
+  // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being
+  // lowered reads a member of (at most one); it goes in front of that assignment.
+  pub held_record: vector<ir::Node> = [],
   pub par_deferred: vector<DeferredPar>,
-  pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
@@ -908,9 +913,20 @@ pub struct El {
   // library name (`reset_uses`).
   pub placed_binds: vector<PlacedBinds> = [],
   pub late_call_edges: vector<text> = [],
+  pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
   pub ship: boolean = false
+}
+
+// The type numbers in the bodies a header brought (definitions `from..to`), as places in the
+// header's keys: `el_headers::settle_rows` gives them this program's numbers.
+pub struct PlacedRows {
+  pub from: integer,
+  pub to: integer,
+  pub label: text,
+  pub keys: vector<text>,
+  pub types: vector<ir::DbType>
 }
 
 pub struct DeferredPar {

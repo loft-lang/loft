@@ -397,6 +397,9 @@ pub struct Vars {
   pub loop_len_bounds: vector<LoopLenBound> = [],
   // The locals holding a count of a text's characters (`el_length::track_char_count`)
   pub char_count_locals: vector<integer> = [],
+  // Their mirror, the locals holding a byte offset into a text, a text loop's `#index` and
+  // `#after` among them
+  pub byte_offset_locals: vector<integer> = [],
   // The syntax node of the body being elaborated
   pub body: integer = -1,
   // `Function::loop_binds`: how many loops have bound each spelling, per pass
@@ -1076,6 +1079,26 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind
     return nr;
   }
   new_var(v, name, t, kind)
+}
+
+// The counter `{id}#index` of a loop, spelled as the program reads it.  A later loop of the same
+// name takes the same local over, so what an earlier one counted in ends here
+// (`byte_offset_locals`; a text walk says it again, `text_walk_counters`).
+pub fn index_variable(v: Vars, id: text, t: ir::TypeT) -> integer {
+  nr = add_variable(v, "{id}#index", t, Written);
+  if v.byte_offset_locals.contains(nr) {
+    v.byte_offset_locals = [for b in v.byte_offset_locals if b != nr { b }];
+  }
+  nr
+}
+
+// A walk over a text counts in bytes: where its character starts, and where the next one does.
+pub fn text_walk_counters(v: Vars, index: integer, after: integer) {
+  for nr in [index, after] {
+    if !v.byte_offset_locals.contains(nr) {
+      v.byte_offset_locals += [nr];
+    }
+  }
 }
 
 pub fn become_argument(v: Vars, nr: integer) {
@@ -1818,6 +1841,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.len_locals = [];
   v.loop_len_bounds = [];
   v.char_count_locals = [];
+  v.byte_offset_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
   v.sign_vars = [];

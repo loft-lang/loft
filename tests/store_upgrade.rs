@@ -2428,7 +2428,7 @@ fn lib_package(libs: &std::path::Path, name: &str, src: &str) {
     loft::file_access::create_dir_all(dir.join("src")).unwrap();
     loft::file_access::write(
         dir.join("loft.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\nentry = \"src/{name}.loft\"\n"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/{name}.loft\"\n"),
     )
     .unwrap();
     loft::file_access::write(dir.join("src").join(format!("{name}.loft")), src).unwrap();

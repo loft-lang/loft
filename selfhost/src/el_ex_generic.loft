@@ -704,7 +704,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if cd.name == "n_reflect_type" && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdInt { n: -2147483644 } {
         return instance_carried(e, args[1]!, h, row, tv, flags: flags);
       }
-      if (cd.name == "n_reflect_field" || cd.name == "n_reflect_field_path") && len(args) == 4 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483643 } {
+      if (cd.name == "n_reflect_field" || cd.name == "n_reflect_field_path") && len(args) == 5 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483643 } {
         r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
         return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }

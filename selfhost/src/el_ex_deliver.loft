@@ -269,7 +269,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         rename_onto(e, vars, rb, tail_store);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
-            bl.operators[op#index] = el_ex_base::rename_var(mid_deliver(e, vars, op, tail_store, row), rb, tail_store);
+            // (Renamed first: an exit that filled the buffer already then answers it, and is not
+            // appended to itself, `@FR-F-Ret`.)
+            bl.operators[op#index] = mid_deliver(e, vars, el_ex_base::rename_var(op, rb, tail_store), tail_store, row);
           }
         }
         bl.result = [el_types::without_deps(el_types::base(result))];
@@ -294,7 +296,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         }
         b = ir::NdVar { n: rb };
         own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-        bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b], own, "one_buffer_vec_copy");
+        // (A last `return` was delivered above with the others and answers the buffer.)
+        if !(match el_ir::unspan(bl.operators[-1]) { NdReturn { inner: lri } => el_ex_copy::delivered_into(lri, rb), _ => false }) {
+          bl.operators[-1] = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b], own, "one_buffer_vec_copy");
+        }
         ps = el_ex_copy::returned_params(e, vars, bl.operators[0..len(bl.operators) - 1], rb);
         // (An exit answering a constant's view makes the tail `Bind` — the literal copied into a
         // buffer nobody renamed — and the body's result names no buffer.)
@@ -755,7 +760,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // `return null`; the body is the bare `vector<T>?`.
     olit = tail_syntax(e, vars.body);
     // (A trailing `return [items]` is that literal tail: its `return` was taken off above.)
-    lit_syntax = (olit >= 0 && match e.p.nodes[olit] { SVecLit { items } => len(items) > 0, _ => false }) || el_ex_deliver_exit::trailing_literal_return(e, vars.body) || was_concat_return;
+    lit_syntax = (olit >= 0 && match e.p.nodes[olit] { SVecLit { items } => len(items) > 0, SComprehension { at: _ } => true, _ => false }) || el_ex_deliver_exit::trailing_literal_return(e, vars.body) || was_concat_return;
     if e.first_pass {
       oret = el::def(e, d).returned[0];
       // (A literal tail names no buffer on the first pass: Rust's literal is built into it on
@@ -1267,6 +1272,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // returned as it stands; the buffer goes unused.
   tcd = match tail { NdCall { def_nr: tdn } => tdn, _ => -1 };
   if tcd >= 0 && el_ex_text_return::forwards_foreign_store(e, tcd, 0) {
+    return code;
+  }
+  // (…and so is such a call behind its null test, `read_bytes(p)!` or `read_bytes(p) ?? return []`:
+  // the `ncr` block borrows nothing and answers the temp that holds the call's own store.)
+  ncr_call = match tail { NdBlock { block: nct } => if nct[0].name == "ncr" && len(el_types::deps(nct[0].result[0] ?? ir::TyVoid)) == 0 { el_ex_base::defining_call_node(tail) } else { null }, _ => null };
+  if ncr_call != null && match el_ir::unspan(ncr_call!) { NdCall { def_nr: ncd } => el_ex_text_return::forwards_foreign_store(e, ncd, 0) || el_ex_base::tail_answers_own_store(e, ncd), _ => false } {
     return code;
   }
   // (…and so is a call of the closure a call answers, `made(3)()` — the `fn_call_tmp` block that

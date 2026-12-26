@@ -829,6 +829,8 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
   if ops.free_ref == opt_names::NONE || live == opt_names::NONE || !ops.any_closure_drop {
     return refuse;
   }
+  // A cascade without a body here was placed from a header: its own file settled it.
+  decided: vector<boolean> = [for d in b.data.definitions { (settled[d#index] ?? false) || !ir_pass_tree::has_body(d) }];
   for d in b.data.definitions {
     i = d#index;
     if d.def_type != 1 || len(d.code) == 0 || !(settled[i] ?? false) || scope_fn::has(unsettled, i) || !holds_a_record(b, d.variables) {
@@ -838,7 +840,7 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
     // liveness test (@PLN239 P1c S3).
     plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d.variables, d.code[0]!) };
     handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d.variables, d.code[0]!) };
-    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: settled, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d.code[0]!, d.variables) };
+    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: decided, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d.code[0]!, d.variables) };
     code = patch_statement_lists(b, rx, d.code[0]!, d.variables);
     if rx.blocked {
       refuse += [i];

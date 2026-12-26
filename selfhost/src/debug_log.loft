@@ -14,6 +14,7 @@ use frame;
 use report;
 use scope;
 use scope_closure_keep;
+use store_records;
 use own;
 use state;
 use fill_run;
@@ -1481,7 +1482,7 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
       ret_shows += [if d.def_type == 1 { report::type_show_in(b, d.variables, d.returned[0] ?? ir::TyVoid) } else { "" }];
     }
   }
-  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), ret_shows, fn_filter, all_fns) } else { "" };
+  own_txt = if want_own { own::ownership_report_ext(b, scope_closure_keep::all_closure_build_lines(b), ret_shows, fn_filter, all_fns, lifetime_lines: store_records::lifetime_lines_by_def(b)) } else { "" };
 
   if as_json {
     jparts: vector<text> = [];

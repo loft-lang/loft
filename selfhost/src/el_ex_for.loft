@@ -814,7 +814,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
 // A loop's index: `id#index`, or a fresh `_index_N` for a `_` binding unless `named`.
 pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = false, tp: ir::TypeT = ir::TyVoid) -> integer {
   int_t = if tp is TyVoid { count_type(e) } else { tp };
-  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t, el_vars::Written) };
+  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::index_variable(vars, id, int_t) };
   el_vars::set_defined(vars, idx);
   idx
 }

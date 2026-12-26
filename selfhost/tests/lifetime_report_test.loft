@@ -1,0 +1,372 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 — Rust-free unit tests for the 15 temporal UAF walk rows of `own.loft`, the keyed
+// re-mint rule of `store_records*.loft`, and `introspect --show-ownership` printing the
+// lifetime report lines for each shown function (@PLN254 Part 8 row 11, Part 9).
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+use ir;
+use own;
+use store_records;
+
+const FREE_REF = 100;
+const OP_DB = 101;
+const GETTER = 200;
+const FR = 100;
+const FT = 101;
+const FIF = 102;
+const DB = 103;
+const CALLEE = 200;
+
+fn blk(ops: vector<ir::Node>, name: text) -> ir::Node {
+  ir::NdBlock { block: [ir::Block { name: name, operators: ops, result: [ir::TyVoid], scope: 0, var_size: 0 }] }
+}
+
+fn mk_deps(store: integer, view: integer) -> vector<own::UafDep> {
+  [own::UafDep { store: store, views: [view] }]
+}
+
+fn run_uaf(code: ir::Node, dependents: vector<own::UafDep>) -> vector<own::UafPair> {
+  out: vector<own::UafPair> = [];
+  _ = own::scan_uaf(code, [], dependents, FREE_REF, OP_DB, out);
+  out
+}
+
+fn uaf_free(s: integer) -> ir::Node {
+  ir::NdCall { def_nr: FREE_REF, args: [ir::NdVar { n: s }] }
+}
+
+fn uaf_deref(v: integer) -> ir::Node {
+  ir::NdCall { def_nr: GETTER, args: [ir::NdVar { n: v }] }
+}
+
+fn rsf_ops() -> own::UafFreeOps {
+  own::UafFreeOps { fr: [FR], ft: FT, fif: [FIF], db: DB }
+}
+
+fn run_rsf(code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  _ = own::scan_rsf(code, code, rsf_ops(), [], out);
+  out.sort();
+  out
+}
+
+fn rsf_free(s: integer) -> ir::Node {
+  ir::NdCall { def_nr: FR, args: [ir::NdVar { n: s }] }
+}
+
+fn rsf_free_if(s: integer, r: integer) -> ir::Node {
+  ir::NdCall { def_nr: FIF, args: [ir::NdVar { n: s }, ir::NdVar { n: r }] }
+}
+
+fn rsf_ret(v: integer) -> ir::Node {
+  ir::NdReturn { inner: ir::NdVar { n: v } }
+}
+
+fn rsf_obj(v: integer) -> ir::Node {
+  blk([ir::NdVar { n: v }], "Object")
+}
+
+fn mk_var(name: text, tp: ir::TypeT, argument: boolean, made: boolean, scope: integer = 0) -> ir::Variable {
+  ir::Variable {
+    name: name,
+    type_def: [tp],
+    argument: argument,
+    made: made,
+    owner_witness: 65535,
+    rebind_orig: 65535,
+    scope: scope
+  }
+}
+
+fn rpf_vars() -> ir::Function {
+  rec = ir::TyReference { n: 1, dep: [] };
+  ir::Function {
+    name: "reb",
+    file: "t.loft",
+    variables: [
+      mk_var("f", ir::TyRefVar { inner: rec }, true, false),
+      mk_var("__ref_1", rec, false, true),
+      mk_var("loc", rec, false, false)
+    ],
+    names: [],
+    inline_refs: []
+  }
+}
+
+fn run_rpf(code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  _ = own::scan_rpf(code, rpf_vars(), rsf_ops(), [], out);
+  out.sort();
+  out
+}
+
+fn rpf_publish(target: integer) -> ir::Node {
+  ir::NdSet { var: target, inner: ir::NdCall { def_nr: CALLEE, args: [ir::NdVar { n: 1 }] } }
+}
+
+// ── Rows 1..6: `uaf_overlay_tests` (`scan_uaf` / `check_reads`) ──
+
+#test
+fn test_flags_deref_after_free() {
+  got = run_uaf(blk([uaf_free(10), uaf_deref(3)], "body"), mk_deps(10, 3));
+  assert(len(got) == 1 && got[0]!.store == 10 && got[0]!.via == 3, "expected [(10, 3)], got len={len(got)}");
+}
+
+#test
+fn test_silent_on_bare_delivery_after_free() {
+  got = run_uaf(blk([uaf_free(10), ir::NdReturn { inner: ir::NdVar { n: 3 } }], "body"), mk_deps(10, 3));
+  assert(len(got) == 0, "bare delivery must be silent, got len={len(got)}");
+}
+
+#test
+fn test_silent_when_deref_precedes_free() {
+  got = run_uaf(blk([uaf_deref(3), uaf_free(10)], "body"), mk_deps(10, 3));
+  assert(len(got) == 0, "deref before free must be silent, got len={len(got)}");
+}
+
+#test
+fn test_silent_after_realloc() {
+  code = blk([uaf_free(10), ir::NdCall { def_nr: OP_DB, args: [ir::NdVar { n: 10 }] }, uaf_deref(3)], "body");
+  got = run_uaf(code, mk_deps(10, 3));
+  assert(len(got) == 0, "deref after OpDatabase realloc must be silent, got len={len(got)}");
+}
+
+#test
+fn test_silent_when_free_on_one_branch_only() {
+  br = ir::NdIf { cond: ir::NdVar { n: 0 }, t: blk([uaf_free(10)], "then"), f: blk([], "else") };
+  got = run_uaf(blk([br, uaf_deref(3)], "body"), mk_deps(10, 3));
+  assert(len(got) == 0, "one-branch free must be silent at join, got len={len(got)}");
+}
+
+#test
+fn test_check_reads_matches_walk() {
+  out: vector<own::UafPair> = [];
+  own::check_reads(uaf_deref(3), [10], mk_deps(10, 3), out);
+  assert(len(out) == 1 && out[0]!.store == 10 && out[0]!.via == 3, "check_reads expected [(10, 3)]");
+}
+
+// ── Rows 7..10: `return_source_tests` (`scan_rsf`) ──
+
+#test
+fn test_flags_plain_free_of_return_source() {
+  code = blk([
+    ir::NdSet { var: 10, inner: ir::NdIf { cond: ir::NdVar { n: 0 }, t: rsf_obj(1), f: rsf_obj(2) } },
+    rsf_free(1),
+    rsf_free(2),
+    rsf_ret(10)
+  ], "body");
+  got = run_rsf(code);
+  assert(got == [1, 2], "expected [1, 2], got {got}");
+}
+
+#test
+fn test_rsf_silent_on_free_if_distinct() {
+  code = blk([
+    ir::NdSet { var: 10, inner: ir::NdIf { cond: ir::NdVar { n: 0 }, t: rsf_obj(1), f: rsf_obj(2) } },
+    rsf_free_if(1, 10),
+    rsf_free_if(2, 10),
+    rsf_ret(10)
+  ], "body");
+  got = run_rsf(code);
+  assert(len(got) == 0, "OpFreeRefIfDistinct must be silent, got {got}");
+}
+
+#test
+fn test_silent_when_other_path_returns_it() {
+  code = blk([
+    ir::NdIf {
+      cond: ir::NdVar { n: 0 },
+      t: blk([rsf_free_if(2, 1), rsf_ret(1)], "then"),
+      f: blk([rsf_free(1), rsf_free(2), ir::NdReturn { inner: ir::NdNull }], "else")
+    }
+  ], "body");
+  got = run_rsf(code);
+  assert(len(got) == 0, "plain free on null-return arm must be silent, got {got}");
+}
+
+#test
+fn test_silent_after_realloc_before_return() {
+  code = blk([rsf_free(1), ir::NdCall { def_nr: DB, args: [ir::NdVar { n: 1 }] }, rsf_ret(1)], "body");
+  got = run_rsf(code);
+  assert(len(got) == 0, "realloc before return must be silent, got {got}");
+}
+
+// ── Rows 11..15: `ref_param_publish_tests` (`scan_rpf`) ──
+
+#test
+fn test_flags_plain_free_after_ref_param_publish() {
+  got = run_rpf(blk([rpf_publish(0), rsf_free(1)], "body"));
+  assert(got == [1], "expected [1], got {got}");
+}
+
+#test
+fn test_rpf_silent_on_free_if_distinct() {
+  got = run_rpf(blk([rpf_publish(0), rsf_free_if(1, 0)], "body"));
+  assert(len(got) == 0, "OpFreeRefIfDistinct after publish must be silent, got {got}");
+}
+
+#test
+fn test_silent_when_target_is_a_local() {
+  got = run_rpf(blk([rpf_publish(2), rsf_free(1)], "body"));
+  assert(len(got) == 0, "local target must be silent, got {got}");
+}
+
+#test
+fn test_flags_free_after_conditional_publish() {
+  code = blk([ir::NdIf { cond: ir::NdVar { n: 9 }, t: rpf_publish(0), f: ir::NdNull }, rsf_free(1)], "body");
+  got = run_rpf(code);
+  assert(got == [1], "conditional publish must flag [1], got {got}");
+}
+
+#test
+fn test_silent_without_a_publish() {
+  got = run_rpf(blk([rsf_free(1)], "body"));
+  assert(len(got) == 0, "free without publish must be silent, got {got}");
+}
+
+// ── Part 8 row 11 & Part 9 items 2..3: Keyed re-mint rule + Inspector lifetime lines ──
+
+fn mk_op_def(name: text) -> ir::Definition {
+  ir::Definition {
+    name: name,
+    def_type: 1,
+    parent: -1,
+    position: ir::Position { file: "default/01_code.loft", line: 1, pos: 1 },
+    returned: [ir::TyVoid],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  }
+}
+
+fn build_keyed_remint_bundle() -> ir::Bundle {
+  // Definitions:
+  // 0: OpDatabase, 1: OpFreeRef, 2: OpFreeRefIfDistinct, 3: OpGetField,
+  // 4: struct Row, 5: struct Box { h: hash<Row> },
+  // 6: fn n_clear_caller(c: Box) { k = OpGetField(c, 0); OpDatabase(k); }
+  // 7: fn n_clean(x: integer) -> integer { x }
+  pos = ir::Position { file: "t.loft", line: 10, pos: 1 };
+  row_def = ir::Definition {
+    name: "Row",
+    source: 1,
+    def_type: 5,
+    parent: -1,
+    position: pos,
+    returned: [ir::TyReference { n: 4, dep: [] }],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  hash_tp = ir::TyHash { n: 4, names: [], dep: [] };
+  box_tp = ir::TyReference { n: 5, dep: [] };
+  box_def = ir::Definition {
+    name: "Box",
+    source: 1,
+    def_type: 5,
+    parent: -1,
+    position: pos,
+    attributes: [ir::Attribute { name: "h", typedef: [hash_tp], mutable: true }],
+    returned: [box_tp],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  bad_fn = ir::Definition {
+    name: "n_clear_caller",
+    source: 1,
+    def_type: 1,
+    parent: -1,
+    position: pos,
+    attributes: [ir::Attribute { name: "c", typedef: [box_tp] }],
+    code: [blk([
+      ir::NdLine { n: 12 },
+      ir::NdSet { var: 1, inner: ir::NdCall { def_nr: 3, args: [ir::NdVar { n: 0 }, ir::NdInt { n: 0 }] } },
+      ir::NdCall { def_nr: 0, args: [ir::NdVar { n: 1 }, ir::NdInt { n: 0 }] }
+    ], "body")],
+    returned: [ir::TyVoid],
+    variables: ir::Function {
+      name: "n_clear_caller",
+      file: "t.loft",
+      variables: [
+        mk_var("c", box_tp, true, false, 0),
+        mk_var("k", ir::TyHash { n: 4, names: [], dep: [0] }, false, false, 0)
+      ],
+      names: [],
+      inline_refs: []
+    },
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  int_tp = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
+  clean_fn = ir::Definition {
+    name: "n_clean",
+    source: 1,
+    def_type: 1,
+    parent: -1,
+    position: pos,
+    attributes: [ir::Attribute { name: "x", typedef: [int_tp] }],
+    code: [blk([ir::NdReturn { inner: ir::NdVar { n: 0 } }], "body")],
+    returned: [int_tp],
+    variables: ir::Function {
+      name: "n_clean",
+      file: "t.loft",
+      variables: [mk_var("x", int_tp, true, false, 0)],
+      names: [],
+      inline_refs: []
+    },
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  get_field_def = ir::Definition {
+    name: "OpGetField",
+    def_type: 1,
+    parent: -1,
+    position: ir::Position { file: "default/01_code.loft", line: 1, pos: 1 },
+    attributes: [ir::Attribute { name: "rec", typedef: [box_tp] }],
+    returned: [ir::TyReference { n: 5, dep: [0] }],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  ir::Bundle {
+    data: ir::Data {
+      definitions: [
+        mk_op_def("OpDatabase"),
+        mk_op_def("OpFreeRef"),
+        mk_op_def("OpFreeRefIfDistinct"),
+        get_field_def,
+        row_def,
+        box_def,
+        bad_fn,
+        clean_fn
+      ],
+      source: 1
+    }
+  }
+}
+
+#test
+fn test_keyed_remint_and_inspector_lifetime_lines() {
+  b = build_keyed_remint_bundle();
+  lines = store_records::lifetime_lines_by_def(b);
+  bad_lines = lines[6] ?? "";
+  clean_lines = lines[7] ?? "";
+  assert(
+    bad_lines.contains("t.loft\tn_clear_caller\t@FR-O-Borrow\twrong-end\tline 12\t")
+      && bad_lines.contains("clears the caller's store `c`"),
+    "keyed re-mint should flag caller's store on n_clear_caller:\n{bad_lines}"
+  );
+  assert(clean_lines == "", "clean function should have no lifetime lines:\n{clean_lines}");
+
+  ret_shows = ["", "", "", "", "", "", "void", "integer"];
+  shown = own::ownership_report_ext(b, [], ret_shows, ["n_clear_caller"], false, lifetime_lines: lines);
+  assert(
+    shown.contains("fn n_clear_caller ->")
+      && shown.contains("  t.loft\tn_clear_caller\t@FR-O-Borrow\twrong-end\tline 12\t")
+      && !shown.contains("fn n_clean ->"),
+    "inspector --show-ownership should print lifetime report lines for the shown function:\n{shown}"
+  );
+}

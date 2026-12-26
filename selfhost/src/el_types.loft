@@ -615,10 +615,11 @@ pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   }
   // (A copy: the definitions grow below.)
   at = ir::Position { file: el::def(e, sd).position.file, line: el::def(e, sd).position.line, pos: el::def(e, sd).position.pos };
+  // The variants stand under the struct's source too: a header keys them by it, whichever file
+  // first names `S?`.
   own = e.source;
   e.source = src;
   en = el::add_def(e, name, at, el::DT_ENUM);
-  e.source = own;
   self_tp = ir::TyEnum { n: en, is_ref: true, dep: [] };
   el::set_returned(e, en, self_tp);
   enumerate = el::def_nr(e, "enumerate");
@@ -630,6 +631,7 @@ pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   null_attr.value = [ir::NdEnum { ord: 1, tp: el::NO_TYPE }];
   e.b.data.definitions[en].attributes += [null_attr];
   sv = el::add_def(e, "Some", at, el::DT_ENUM_VALUE);
+  e.source = own;
   e.b.data.definitions[sv].parent = en;
   el::set_returned(e, sv, self_tp);
   some_attr = el::attribute("Some", self_tp);

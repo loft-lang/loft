@@ -738,7 +738,7 @@ fn a_unit_is_keyed_on_the_components_it_binds() {
             fa::create_dir_all(pkg.join("src")).expect("the wrapping package");
             fa::write(
                 pkg.join("loft.toml"),
-                "[package]\nname = \"cwrap\"\nversion = \"0.1.0\"\nloft = \">=2026.10.0\"\n\n\
+                "[package]\nname = \"cwrap\"\nversion = \"0.1.0\"\nloft = \">=2026.10.20261028\"\n\n\
                  [library]\nentry = \"src/cwrap.loft\"\n\n[native]\ncomponent = \"ffi_c_library\"\n",
             )
             .expect("write the manifest");

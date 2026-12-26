@@ -8,6 +8,7 @@
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
+use per_file;
 use syntax::*;
 use lex;
 use el;
@@ -208,6 +209,37 @@ fn const_has_slot_var(n: ir::Node) -> boolean {
   false
 }
 
+// The value a function named without a call is: `d` by its bare number, or — in a body other files'
+// units copy (`per_file::body_travels`) — as the typed node a lambda's value is.  A header numbers
+// a definition anew for each program that places it, and a bare number cannot be told from an
+// integer the author wrote (`Parser::named_fn_value`).
+pub fn named_fn_value(e: el::El, d: integer) -> ir::Node {
+  fn_number_value(e, d, el_types::function_value_type(e, d))
+}
+
+// `named_fn_value` of the function numbered `d`, of type `tp`.
+pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
+  if e.context >= 0 && per_file::body_travels(e.b, e.context) {
+    ir::NdFnRef { def_nr: d, var: el::NO_TYPE, t: [tp] }
+  } else {
+    ir::NdInt { n: d }
+  }
+}
+
+// The type a pending reflection asks of, carried in the body: an empty block whose result it is,
+// so a header renumbers it with the block (`Parser::pending_type`).
+fn pending_type(t: ir::TypeT) -> ir::Node {
+  el_ir::v_block([], el_types::without_deps(t), "tvtype")
+}
+
+// The type a `pending_type` block holds.
+fn asked_type(n: ir::Node) -> ir::TypeT? {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0].name == "tvtype" { block[0].result[0] } else { null },
+    _ => null
+  }
+}
+
 pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
   text_t = ir::TyText { dep: [] };
   if e.first_pass {
@@ -217,9 +249,7 @@ pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
     return ex(ir::NdNull, text_t);
   }
   if el_types::names_type_var(e, t) {
-    idx = len(e.pending_reflect_types);
-    e.pending_reflect_types += [t];
-    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
   ex(ir::NdText { s: display_type_name(e, t) }, text_t)
 }
@@ -252,9 +282,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
       return ex(ir::NdText { s: "" }, text_t);
     }
     if el_types::names_type_var(e, aft!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [aft!];
-      return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+      return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(aft!)] }, text_t);
     }
     return ex(ir::NdText { s: display_type_name(e, aft!) }, text_t);
   }
@@ -289,9 +317,7 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdText { s: "" }, text_t);
   }
   if el_types::names_type_var(e, t) {
-    idx = len(e.pending_reflect_types);
-    e.pending_reflect_types += [t];
-    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: idx }] }, text_t);
+    return ex(ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, pending_type(t)] }, text_t);
   }
   ex(ir::NdText { s: display_type_name(e, t) }, text_t)
 }
@@ -1174,12 +1200,12 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     if vb != fd {
       match el_types::function_value_type(e, vb) {
         TyFunction { args, result, dep, consts } => {
-          return ex(ir::NdInt { n: vb }, ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
+          return ex(named_fn_value(e, vb), ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
         },
         _ => {}
       }
     }
-    return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
+    return ex(named_fn_value(e, fd), el_types::function_value_type(e, fd));
   }
   if fd >= 0 && el::def(e, fd).def_type == el::DT_GENERIC && source < 0 {
     if e.first_pass {
@@ -1720,9 +1746,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
       return ex(ir::NdNull, ret_ti);
     }
     if el_types::names_type_var(e, types[0]!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [types[0]!];
-      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, list[0]!, ir::NdInt { n: idx }] }, ret_ti);
+      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, list[0]!, pending_type(types[0]!)] }, ret_ti);
     }
     kt = reflect_type_id(e, types[0]!);
     return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: kt }] }, ret_ti);
@@ -1762,10 +1786,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
       return ex(ir::NdNull, ret_fv);
     }
     if el_types::names_type_var(e, types[0]!) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [types[0]!];
-      packed = idx + path_stride * 16777216;
-      return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: packed }] }, ret_fv);
+      return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: path_stride }, pending_type(types[0]!)] }, ret_fv);
     }
     kt = reflect_type_id(e, types[0]!);
     return ex(ir::NdCall { def_nr: dnr, args: [list[0]!, list[1]!, ir::NdInt { n: path_stride * 65536 + kt }] }, ret_fv);
@@ -1788,9 +1809,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_ti);
     }
     if el_types::names_type_var(e, a0.tp) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [a0.tp];
-      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, a0.code, ir::NdInt { n: idx }] }, ret_ti);
+      return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: -2147483644 }, a0.code, pending_type(a0.tp)] }, ret_ti);
     }
     kt = reflect_type_id(e, a0.tp);
     return ex(ir::NdCall { def_nr: dnr, args: [ir::NdInt { n: kt }] }, ret_ti);
@@ -1832,10 +1851,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_fv);
     }
     if el_types::names_type_var(e, a0.tp) {
-      idx = len(e.pending_reflect_types);
-      e.pending_reflect_types += [a0.tp];
-      packed = idx + path_stride * 16777216;
-      return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: -2147483643 }, ir::NdInt { n: packed }] }, ret_fv);
+      return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: -2147483643 }, ir::NdInt { n: path_stride }, pending_type(a0.tp)] }, ret_fv);
     }
     kt = reflect_type_id(e, a0.tp);
     return ex(ir::NdCall { def_nr: dnr, args: [a0.code, a1.code, ir::NdInt { n: path_stride * 65536 + kt }] }, ret_fv);
@@ -1851,53 +1867,44 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
     NdCall { def_nr, args } => {
       ra = [for ca in args { resolve_pending_reflection(e, ca, h, bound) }];
       if def_nr == 0 && len(ra) == 2 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483642 } {
-        idx = match el_ir::unspan(ra[1]!) { NdInt { n: iv } => iv, _ => -1 };
-        if idx >= 0 && idx < len(e.pending_reflect_types) {
-          tp = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx]!, h, bound), tbinds);
+        asked = asked_type(ra[1]!);
+        if asked != null {
+          tp = el_types::close_open(e, el_ex_substitute::substitute(asked!, h, bound), tbinds);
           if el_types::names_type_var(e, tp) {
-            nidx = len(e.pending_reflect_types);
-            e.pending_reflect_types += [tp];
-            return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483642 }, ir::NdInt { n: nidx }] });
+            return el_ir::respan(n, ir::NdCall { def_nr: 0, args: [ra[0]!, pending_type(tp)] });
           }
           return el_ir::respan(n, ir::NdText { s: display_type_name(e, tp) });
         }
       }
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
-        idx2 = match el_ir::unspan(ra[2]!) { NdInt { n: iv2 } => iv2, _ => -1 };
-        if idx2 >= 0 && idx2 < len(e.pending_reflect_types) {
-          tp2 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx2]!, h, bound), tbinds);
+        asked2 = asked_type(ra[2]!);
+        if asked2 != null {
+          tp2 = el_types::close_open(e, el_ex_substitute::substitute(asked2!, h, bound), tbinds);
           if el_types::names_type_var(e, tp2) {
-            nidx2 = len(e.pending_reflect_types);
-            e.pending_reflect_types += [tp2];
-            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ir::NdInt { n: -2147483644 }, ra[1]!, ir::NdInt { n: nidx2 }] });
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, pending_type(tp2)] });
           }
           kt2 = reflect_type_id(e, tp2);
           return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ir::NdInt { n: kt2 }] });
         }
       }
-      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && (el::def(e, def_nr).name == "n_reflect_field" || el::def(e, def_nr).name == "n_reflect_field_path") && len(ra) == 4 && el_ir::unspan(ra[2]!) == ir::NdInt { n: -2147483643 } {
-        packed3 = match el_ir::unspan(ra[3]!) { NdInt { n: pv3 } => pv3, _ => -1 };
-        if packed3 >= 0 {
-          stride3 = packed3 / 16777216;
-          idx3 = packed3 % 16777216;
-          if idx3 >= 0 && idx3 < len(e.pending_reflect_types) {
-            tp3 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx3]!, h, bound), tbinds);
-            if el_types::names_type_var(e, tp3) {
-              nidx3 = len(e.pending_reflect_types);
-              e.pending_reflect_types += [tp3];
-              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: nidx3 + stride3 * 16777216 }] });
-            }
-            p3 = el_types::peel_link(tp3);
-            is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
-            if !is_rec3 {
-              if !e.first_pass {
-                el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
-              }
-              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
-            }
-            kt3 = reflect_type_id(e, tp3);
-            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && (el::def(e, def_nr).name == "n_reflect_field" || el::def(e, def_nr).name == "n_reflect_field_path") && len(ra) == 5 && el_ir::unspan(ra[2]!) == ir::NdInt { n: -2147483643 } {
+        stride3 = match el_ir::unspan(ra[3]!) { NdInt { n: sv3 } => sv3, _ => 0 };
+        asked3 = asked_type(ra[4]!);
+        if asked3 != null {
+          tp3 = el_types::close_open(e, el_ex_substitute::substitute(asked3!, h, bound), tbinds);
+          if el_types::names_type_var(e, tp3) {
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, ra[3]!, pending_type(tp3)] });
           }
+          p3 = el_types::peel_link(tp3);
+          is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
+          if !is_rec3 {
+            if !e.first_pass {
+              el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
+            }
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
+          }
+          kt3 = reflect_type_id(e, tp3);
+          return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
         }
       }
       el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: ra })

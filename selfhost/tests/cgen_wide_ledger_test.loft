@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — Rust-free unit tests for `cgen_wide_ledger.loft` (@PLN217, @PLN254 Part 7 row 3).
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_cgen/src
+use ir;
+use cgen_wide_ledger;
+
+PROGRAM = "static const char *const names[] = {{ \"a (b\" }};\n\nstatic int32_t n_show__fr(loft_ref v0_v, int64_t v1_key) {{\n    int32_t t1;\n    t1 = loft_n32(cx, loft_vec_len(cx, v0_v));\n    loft_format_long(cx, &w, loft_w64(cx, t1), 10, \"a ( in a text\", 2);\n    loft_format_float(cx, &w, (double) v2_f, 0);\n    t2 = n_wide(loft_w64(cx, t1));\n    if (v1_key < loft_w64(cx, t1)) {{\n        t3 = loft_add32(cx, t1, loft_n32(cx, v1_key));\n    }}\n    return t1;\n}}\n\nstatic void n_plain(int32_t v0_a) {{\n    v1_b = loft_add32(cx, v0_a, INT32_C(1));\n}}\n";
+
+fn find_count(tsv: text, function: text, cls: text, what: text) -> integer {
+  prefix = "{function}\t{cls}\t{what}\t";
+  for line in tsv.split('\n') {
+    if line.starts_with(prefix) {
+      return line[prefix.size()..line.size()] as integer ?? 0;
+    }
+  }
+  0
+}
+
+#test
+fn test_a_conversion_is_charged_to_the_call_it_serves() {
+  tsv = cgen_wide_ledger::crossings(PROGRAM);
+  assert(find_count(tsv, "n_show__fr", "runtime", "loft_vec_len") == 1, "loft_vec_len: {tsv}");
+  assert(find_count(tsv, "n_show__fr", "runtime", "loft_format_long") == 1, "loft_format_long: {tsv}");
+  assert(find_count(tsv, "n_show__fr", "runtime", "loft_format_float") == 1, "loft_format_float: {tsv}");
+  assert(find_count(tsv, "n_show__fr", "call", "n_wide") == 1, "n_wide: {tsv}");
+  assert(find_count(tsv, "n_show__fr", "value", "loft_w64") == 1, "loft_w64: {tsv}");
+  assert(find_count(tsv, "n_show__fr", "value", "loft_n32") == 1, "loft_n32: {tsv}");
+  total = 0;
+  for line in tsv.split('\n') {
+    if line != "" {
+      assert(!line.starts_with("n_plain\t"), "n_plain has no conversions: {line}");
+      cols = line.split('\t');
+      total += (cols[3] ?? "0") as integer ?? 0;
+    }
+  }
+  assert(total == 6, "6 conversions in total: {total}\n{tsv}");
+}
+
+#test
+fn test_a_wide_type_is_told_from_the_plain_integer() {
+  signed32 = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
+  i32_tp = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 4 } };
+  i64_tp = ir::TyInteger { spec: ir::IntegerSpec { min: -9223372036854775807, max: 9223372036854775807, not_null: false, forced_size: 8 } };
+  assert(cgen_wide_ledger::wide_by_declaration(signed32) == 0, "plain integer template -> undeclared (0)");
+  assert(cgen_wide_ledger::wide_by_declaration(i32_tp) == -1, "i32 -> not held in 64 bits (-1)");
+  assert(cgen_wide_ledger::wide_by_declaration(i64_tp) == 1, "i64 -> declared wide (1)");
+  assert(cgen_wide_ledger::wide_by_declaration(ir::TyFloat) == 1, "f64 -> declared wide (1)");
+  assert(cgen_wide_ledger::wide_by_declaration(ir::TySingle) == -1, "single -> not held in 64 bits (-1)");
+}

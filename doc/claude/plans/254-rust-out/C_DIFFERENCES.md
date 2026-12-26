@@ -49,3 +49,15 @@ to become the same.
     `n_test_a_remove_loop_over_a_group_member_terminates` (`el_walk_places.loft`, waiting on
     `loft#3021`).  Not tried: nested walks, `rev`, the removal of another element than the
     current one.
+
+## The same message in another place
+
+14. The C is not concerned; the reports are.  Three refusals stand at another column: `/ b?`, a
+    write of `f#offset` or of a loop word, and a read size that is no type.  Loft in loft points
+    at the start of the expression, Rust after it.  And a `File` parameter whose only use is a
+    refused `f#offset = …` is also reported `never-read` by loft in loft: the refused statement
+    leaves no code, and nothing counts its name as read (`el_diag.loft`, `check_fn_used_and_const`).
+    A loop variable read only through its attribute (`for c in s { c#index }`) is reported
+    `never-read` in the same way.  `char-slice-byte-bound` points at the start of the call in
+    loft in loft and at its closing parenthesis in Rust, on the same line; a missing comma of a
+    `match` is reported at the next arm in loft in loft and after the arm before it in Rust.

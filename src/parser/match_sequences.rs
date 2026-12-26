@@ -391,7 +391,7 @@ impl Parser {
                 arms.push(alt);
             }
             if has_wildcard {
-                self.lexer.has_token(",");
+                self.optional_arm_separator();
                 // @FR-M-Wild — the enum and scalar paths' twin: a total `_` or bare binding
                 // takes every vector, so an arm after it can never be selected.  Breaking
                 // straight to the closing brace reported "Expect token }", which named no

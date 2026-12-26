@@ -123,6 +123,8 @@ dist/
 !/index/stability_notes.tsv
 # When the weekly work that nothing measures was last done; `scripts/weekly.py` writes it.
 !/index/weekly_done.tsv
+# the names a loft.toml may hold: written by hand, compiled into both compilers
+!/index/manifest_names.tsv
 
 # Python __pycache__ from tools/indexer/migrate.py.
 __pycache__/

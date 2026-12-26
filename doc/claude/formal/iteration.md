@@ -67,7 +67,8 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                parameter and linking it (`i = &x#index`) are refused when the program is
                built.  A jump through a vector is written with `while` and an index of the
                program's own.  (A File's f#after is no loop word: it is the File's seek
-               position, and `f#after = pos` seeks.)
+               position, and `f#after = pos` seeks.  f#offset, where the last read started, is a
+               value the File answers: assigning or linking it is refused.)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
                x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
                a keyed collection, a generator, a type's `operator next`, a filtered loop (its

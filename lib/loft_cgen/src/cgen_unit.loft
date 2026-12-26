@@ -47,10 +47,11 @@ pub struct Assembled {
   pub refused: text,
   // The `tables` layer's line (`LOFT_TRACE_TABLES`) of a written unit.
   pub tables: text,
+  pub fns: vector<integer>,
 }
 
 fn not_carried(why: text) -> Assembled {
-  Assembled { defines: "", written: "", refused: why }
+  Assembled { defines: "", written: "", refused: why, fns: [] }
 }
 
 // `always_inline_body`: the storage of a frame wrapper's body.
@@ -147,7 +148,7 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
   if x.per_file {
     for c in 0..count {
       def = x.b.data.definitions[c]!;
-      if per_file::callable_elsewhere(x.b, x.placed, c) || opt_names::is_stdlib(def) || def.instance_of >= 0 {
+      if per_file::callable_elsewhere(x.b, x.placed, c) || opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) {
         if cand[c]! {
           hot[c] = true;
         }
@@ -267,7 +268,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
   }
   split = x.split_units;
-  head = if split || foreign { "#define LOFT_FOREIGN 1\n" } else { "" };
+  w32_head = if (env_variable("LOFT_WIDTH") ?? "") == "32" { "#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n" } else { "" };
+  head = w32_head + (if split || foreign { "#define LOFT_FOREIGN 1\n" } else { "" });
   if split || fold {
     _ = cgen_unicode::unicode_case(x, false);
     head += "#define LOFT_PATH_FOLD 1\n";
@@ -346,7 +348,7 @@ fn reflects(b: ir::Bundle, reached: vector<boolean>) -> boolean {
   false
 }
 
-// `REFLECT_ENTRY`: `reflect_type` and `type_named` over the emitted table (`loft_reflect.h`).
+// `REFLECT_ENTRY`: `reflect_type` and `reflect_field` over the emitted table (`loft_reflect.h`).
 fn reflect_entry() -> text {
   lines = [
     "static loft_ref loft_reflect_type(loft_cx *cx, int64_t kt) {{",
@@ -364,7 +366,14 @@ fn reflect_entry() -> text {
     "static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {{",
     "    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));",
     "}}",
-    "",
+  ];
+  "\n{lines.join("\n")}\n"
+}
+
+// `REFLECT_NAMED`: a search of every type the program has, so the link unit's in a split build
+// (`cgen_link::TYPE_NAMED`), where the other entries read rows their own unit holds.
+fn reflect_named() -> text {
+  lines = [
     "static loft_ref loft_type_named(loft_cx *cx, loft_str name) {{",
     "    for (uint32_t k = 0; k < loft_nrtypes; k++)",
     "        if (strlen(loft_rtypes[k].lookup) == name.len && memcmp(loft_rtypes[k].lookup, name.p, name.len) == 0)",
@@ -409,44 +418,12 @@ fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
   def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
 }
 
-fn is_synthesized_cascade(b: ir::Bundle, d: integer) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) {
-    return false;
-  }
-  def = b.data.definitions[d]!;
-  def.def_type == 1 && (def.name.ends_with("_OpDropAll") || def.name.ends_with("_OpDropAllExcept") || def.name.ends_with("_OpCopyAll"))
-}
-
-fn type_def_of(t: ir::TypeT) -> integer {
-  match binds::base(t) {
-    TyReference { n, dep: _ } => n,
-    TyEnum { n, is_ref: _, dep: _ } => n,
-    _ => -1,
-  }
-}
-
-fn is_spelled_type_def(b: ir::Bundle, t: integer) -> boolean {
-  t >= 0 && t < len(b.data.definitions) && (b.data.definitions[t]!.name.starts_with("__nullable<") || b.data.definitions[t]!.name.starts_with("__tuple<"))
-}
-
-fn is_cascade_of_spelled_type(b: ir::Bundle, d: integer) -> boolean {
-  if !is_synthesized_cascade(b, d) {
-    return false;
-  }
-  def = b.data.definitions[d]!;
-  if len(def.attributes) == 0 {
-    return false;
-  }
-  t = type_def_of(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
-  is_spelled_type_def(b, t) || (t >= 0 && t < len(b.data.definitions) && b.data.definitions[t]!.def_type == 4 && is_spelled_type_def(b, b.data.definitions[t]!.parent))
-}
-
 fn split_file(x: Cx, d: integer) -> text? {
   def = x.b.data.definitions[d]!;
   if x.per_file && (def.name == "n___upgrade_drain" || def.name == "n___upgrade_register") {
     return null;
   }
-  if x.per_file && (opt_names::is_stdlib(def) || def.instance_of >= 0 || is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {
+  if x.per_file && (opt_names::is_stdlib(def) || per_file::is_made_for_calls(def) || per_file::is_cascade_of_spelled_type(x.b, d) || from_declaration(x.b, d)) {
     return cgen_units::SPLIT_COPY;
   }
   def.position.file
@@ -581,10 +558,21 @@ fn seed_link_cx(x: Cx) {
     tid = cgen::type_ident(x, tp);
     if x.seed.types.contains(tid) {
       _ = cgen::type_number(x, tp);
+      // A unit names a type by number to read its row of the type table: a copy, a free, a format
+      // of a value this build may never make.
+      cgen_tables::name_types(x);
+      cgen_tables::describe_type(x, tp);
+    }
+    // The unit that parses the type was written, so its row can be: a refusal here would leave
+    // the constant out, and the link names it.
+    if x.seed.parses.contains(tid) && cgen_parse::type_parses(x, tp) {
+      _ = cgen::parse_number(x, tp);
     }
     sc_name = "loft_sidecar{cgen::table_suffix(x, tp)}";
     if x.seed.sidecars.contains(sc_name) {
       x.sidecars[tp] = true;
+      cgen_tables::name_types(x);
+      cgen_tables::describe_type(x, tp);
     }
   }
   for d in cgen_link::seeded_functions(x.b, x.dups, x.per_file, x.seed) {
@@ -604,11 +592,11 @@ pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer,
   for d in b.data.definitions {
     dnr = d#index;
     has_code = len(d.code) > 0 && !(d.code[0]! is NdNull);
-    if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || d.instance_of >= 0 || opt_names::is_stdlib(d) {
+    if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
     is_fill = d.made && (d.name.starts_with("n___upgrade_fill_") || d.name.starts_with("n___upgrade_routine_"));
-    is_callable = (per_file::callable_elsewhere(b, st, dnr) || (is_synthesized_cascade(b, dnr) && !is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
+    is_callable = (per_file::callable_elsewhere(b, st, dnr) || (per_file::is_synthesized_cascade(b, dnr) && !per_file::is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
     if is_callable || is_fill {
       out += [dnr];
     }
@@ -836,18 +824,29 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   typedefs = cgen_transient::typedefs(x) + cgen_tables::typedefs(x, names) + x.tr.protos;
   // The parse table after the type tables it names (`parse_table`, `main_vector_test`).
   if x.split_units || cgen_parse::parses(x) || reaches(b, reached, "n_parse_errors_of") {
-    typedefs += cgen_parse::parse_table(x);
+    if x.split_units && cgen_parse::parses(x) {
+      // Its rows and their numbers are the link's (`split_ids_shared`, below).
+      typedefs += "extern const loft_ptype loft_ptypes[];\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_types; }}\n";
+    } else {
+      typedefs += cgen_parse::parse_table(x);
+    }
     typedefs += cgen_parse::main_vector_test(x);
   }
-  if cgen_store::upgrades(x) {
+  if cgen_store::upgrades(x) || (x.split_units && cgen_parse::parses(x)) {
     typedefs += "static const loft_ptype *loft_up_ptypes(loft_cx *cx) {{ (void) cx; return loft_ptypes; }}\n";
   } else if x.split_units {
     typedefs += "static const loft_ptype *loft_up_ptypes(loft_cx *cx) {{ (void) cx; return 0; }}\n";
   }
+  named_entry = "";
   if x.split_units || reflects(b, reached) {
     rtab = if b.reflect != "" { b.reflect } else { reflect_table(b) };
     if rtab != "" {
       typedefs += rtab + reflect_entry();
+      if x.split_units {
+        named_entry = reflect_named();
+      } else {
+        typedefs += reflect_named();
+      }
     }
   }
   split_ids_head = "";
@@ -858,6 +857,8 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     sorted_fn_ids.sort();
     sorted_tp_ids: vector<integer> = [for tid in x.tp_ids { tid }];
     sorted_tp_ids.sort();
+    sorted_parse_ids: vector<integer> = [for tid in x.parse_ids { tid }];
+    sorted_parse_ids.sort();
     tn = if x.per_file {
       lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0)
     } else {
@@ -871,6 +872,10 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
       how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
       id_decls += ["{how}extern const uint32_t loft_tp_{cgen::type_ident(x, tid)};\n"];
     }
+    for tid in sorted_parse_ids {
+      how = if x.per_file { cgen_link::recipe_comment(b, x.tids, tn, tid) } else { "" };
+      id_decls += ["{how}extern const uint32_t loft_ptp_{cgen::type_ident(x, tid)};\n"];
+    }
     id_decls.sort_by(fn(s: text) -> text { last_line_of(s) });
     split_ids_head = id_decls.join("");
     split_ids_shared = cgen_units::split_shared();
@@ -881,6 +886,13 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     for tid in sorted_tp_ids {
       split_ids_shared += "const uint32_t loft_tp_{cgen::type_ident(x, tid)} = {tid};\n";
     }
+    for tid in sorted_parse_ids {
+      split_ids_shared += "const uint32_t loft_ptp_{cgen::type_ident(x, tid)} = {tid};\n";
+    }
+    if cgen_parse::parses(x) {
+      split_ids_shared += cgen_parse::parse_table(x);
+    }
+    split_ids_shared += named_entry;
   }
   hot = hot_helpers(x, candidates);
   res_fr = resolve_hot(fr_bodies, candidates, hot);
@@ -898,7 +910,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     written += table;
   }
   // @PLN229 B0: every tuple struct named from its members' shapes, in one pass at the end.
-  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x) }
+  Assembled { defines: defs, written: name_tuples(x, written), refused: "", tables: cgen_tables::tables_line(x), fns: wfns }
 }
 
 // `def_named`: the definition named `name`, or -1.

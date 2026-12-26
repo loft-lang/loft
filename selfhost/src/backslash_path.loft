@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN254 R18 (Part 7 row 1) — refuse compiler and CLI paths containing `\`, on every host,
+// so `weird\name.loft` never opens `weird/name.loft` or acts as a host-dependent separator.
+
+pub fn has_backslash(path: text) -> boolean {
+  path.find("\\") != null
+}
+
+pub fn first_backslash_path(paths: vector<text>) -> text {
+  for p in paths {
+    if p != "" && has_backslash(p) {
+      return p;
+    }
+  }
+  ""
+}
+
+pub fn refusal_message(path: text) -> text {
+  "the path `{path}` contains `\\`; write `/` as the path separator"
+}

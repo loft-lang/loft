@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "schema"
 version = "0.0.1"
 

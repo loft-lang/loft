@@ -26,7 +26,6 @@ registered	@FR-N-Index	The nullable element reads counted as projections are cou
 registered	@FR-R-FlatCopy	`copy_allocates_nothing` serves the copy survival split, a diagnostic the port does not carry, as its header says.
 registered	@PLN107	The port keeps the dead-store access classification only as the work-buffer decline that reads it.	selfhost/src/el_buffers.loft
 registered	@PLN101	Cited at the copy survival split, which the port does not carry as its header says, and in the dead-store lint, a port gap.
-registered	@PLN35	Names the static return-source-free detector of the introspect overlay, which the port's ownership report leaves out as own.loft's header says.
 registered	@PLN89	Names the differential oracle that validates the Rust verdicts; the port's are held to them by the loft-in-loft gate instead.
 registered	@PLN94	`classifies_structurally` serves the dataflow oracle of src/ownership_cfg.rs, which the port has not ported (NONE.tsv).
 registered	@PLN229	Names why the view binds are memoised per `DefsMemoScope`; the port keeps no such memo and has no scope to drop it with.
