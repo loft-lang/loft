@@ -111,7 +111,7 @@ pub fn read_or_empty(path: text) -> vector<u8> {
 
 // A name beside `path` no other run uses at this moment (loft#1045).
 fn scratch_name(path: text) -> text {
-  "{path}.tmp{now()}-{ticks()}"
+  "{path}.tmp{crt::scratch_tag()}"
 }
 
 // Put `bytes` at `path` in one step: a reader meets the whole old file or the whole new one.

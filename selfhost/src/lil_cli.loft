@@ -344,6 +344,12 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
+  // A relative path is resolved against `PWD`, which a shell keeps and a program that starts this
+  // one in another directory does not: it is set to the directory this runs in.
+  here = directory();
+  if here != "" && here != (env_variable("PWD") ?? "") {
+    crt::set_env("PWD", here);
+  }
   was_legacy = false;
   leg_rc = try_legacy_modes(raw_args, was_legacy);
   if was_legacy {

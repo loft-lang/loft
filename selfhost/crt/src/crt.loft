@@ -3049,6 +3049,16 @@ pub fn close_file(path: text) -> boolean {
   c_close_file(path, path.size()) != 0
 }
 
+fn c_process_id() -> integer;
+#c "loft_crt_process_id" "int64_t()"
+
+// The part of a temporary file's name that no other process uses at the same time
+// (`file_access::scratch_tag`).  `ticks()` alone counts from the start of its own program, so two
+// builds started together reach the same number.
+pub fn scratch_tag() -> text {
+  "{c_process_id()}-{ticks()}"
+}
+
 fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;
 #c "loft_crt_claim" "int64_t(const char*, int64_t, int64_t)"
 

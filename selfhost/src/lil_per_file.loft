@@ -508,7 +508,7 @@ fn remove_units(units_dir: text, path: text, keep: text) {
 fn store_unit(units_dir: text, path: text, content_txt: text) -> boolean {
   f = unit_file(units_dir, path);
   remove_units(units_dir, path, f);
-  tmp = "{f}.{ticks()}.tmp";
+  tmp = "{f}.{crt::scratch_tag()}.tmp";
   if !file(tmp).write(content_txt).ok() {
     return false;
   }
@@ -549,7 +549,7 @@ fn recorded_looks(state: text) -> text {
 }
 
 fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vector<Lib>, job: Job, work_out: &text) -> process::Command {
-  work = "{state}/jobs/{job.group}-{ticks()}";
+  work = "{state}/jobs/{job.group}-{crt::scratch_tag()}";
   work_out = work;
   _ = mkdir_all(work);
   new_hdr = job_headers(state, work);

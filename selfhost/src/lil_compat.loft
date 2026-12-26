@@ -15,6 +15,7 @@ use lil_manifest;
 use lil_registry_cache;
 use lil_release;
 use process;
+use crt;
 
 pub struct Side {
   // Why the source could not be read.
@@ -255,7 +256,7 @@ fn fetched(w: const Work, v: text) -> text {
   if cached(w, v) {
     return "";
   }
-  aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{now()}-{ticks()}";
+  aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{crt::scratch_tag()}";
   if !mkdir_all(aside) {
     return "cannot make {aside}";
   }
@@ -564,7 +565,7 @@ fn tested(w: const Work, v: text, t: const Tools) -> Tested {
     eprintln("loft compat: `{w.name}` {v} ships no tests/ — nothing to check against");
     return CouldNotRun;
   }
-  base = "{temp_dir() ?? "."}/loft-compat-{w.name}-{now()}-{ticks()}";
+  base = "{temp_dir() ?? "."}/loft-compat-{w.name}-{crt::scratch_tag()}";
   passes = t.passes;
   made = staged(published, published, "{base}/control/{w.name}") && staged(w.root, published, "{base}/subject/{w.name}");
   own = made && passes("{base}/control/{w.name}");

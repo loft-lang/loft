@@ -9,6 +9,7 @@ use ir;
 use per_file;
 use lil_test_run;
 use loft_version;
+use crt;
 
 fn session_file_path() -> text {
   hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? "";
@@ -116,7 +117,7 @@ pub fn run_repl(std: ir::Bundle, fresh: boolean, lib_dirs: vector<text>, project
   decls: vector<text> = [];
   stmts: vector<text> = [];
   tdir = temp_dir() ?? "/tmp";
-  scratch = "{tdir}/loft_repl_{ticks()}.loft";
+  scratch = "{tdir}/loft_repl_{crt::scratch_tag()}.loft";
 
   if !fresh && sess != "" && exists(sess) {
     prev = file(sess).content() ?? "";

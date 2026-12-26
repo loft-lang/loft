@@ -5211,6 +5211,17 @@ int64_t loft_crt_close_file(const char *path, int64_t plen) {
 #include <sys/file.h>
 #endif
 
+/* This process's number: no other process that runs now has it. */
+int64_t loft_crt_process_id(void) {
+#if defined(_WIN32)
+    return (int64_t) GetCurrentProcessId();
+#elif defined(LOFT_POSIX)
+    return (int64_t) getpid();
+#else
+    return 0;
+#endif
+}
+
 /* One build's claim on a file it is about to make, so that another build waits for it instead of
  * making it too: a handle the system gives back when the process ends, however it ends, so the
  * file a killed build leaves claims nothing.  Answers the handle, -1 while another build holds the
