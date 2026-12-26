@@ -408,10 +408,12 @@ fn referenced_types(e: el::El, d: integer) -> vector<integer> {
   for t in def.returned {
     type_defs(t, out);
   }
+  fact_aliases(e, def.returned_fact, out);
   record = def.def_type == el::DT_STRUCT || def.def_type == el::DT_ENUM_VALUE;
   for a in def.attributes {
     if !a.hidden && (!record || a.pub_field) {
       type_defs(a.typedef[0] ?? ir::TyVoid, out);
+      fact_aliases(e, a.fact, out);
     }
   }
   if def.def_type == el::DT_ENUM {
@@ -420,12 +422,41 @@ fn referenced_types(e: el::El, d: integer) -> vector<integer> {
         for a in v.attributes {
           if !a.hidden && a.pub_field {
             type_defs(a.typedef[0] ?? ir::TyVoid, out);
+            fact_aliases(e, a.fact, out);
           }
         }
       }
     }
   }
   out
+}
+
+fn fact_aliases(e: el::El, fact: text, out: &vector<integer>) {
+  if fact == "" {
+    return;
+  }
+  cur = "";
+  in_a = false;
+  for ch in fact {
+    if in_a && ch >= '0' && ch <= '9' {
+      cur += "{ch}";
+    } else {
+      if in_a && cur != "" {
+        a = (cur as integer?) ?? -1;
+        if a >= 0 && a < len(e.b.data.definitions) && el::def(e, a).def_type == el::DT_TYPE {
+          out += [a];
+        }
+      }
+      in_a = ch == 'a';
+      cur = "";
+    }
+  }
+  if in_a && cur != "" {
+    a = (cur as integer?) ?? -1;
+    if a >= 0 && a < len(e.b.data.definitions) && el::def(e, a).def_type == el::DT_TYPE {
+      out += [a];
+    }
+  }
 }
 
 // `collect_type_defs`.

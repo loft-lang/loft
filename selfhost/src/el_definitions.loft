@@ -67,6 +67,7 @@ use per_file;
 use el_headers;
 use el_ex_text_return;
 use el_ex_substitute;
+use abstract_alias;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -1401,6 +1402,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     if len(e.type_vars) > 0 && e.context >= 0 {
       e.b.data.definitions[e.context].def_type = el::DT_GENERIC;
+      e.b.data.definitions[e.context].bounds = el::def(e, e.type_vars[0]!.holder).bounds;
     }
     if is_op && e.context >= 0 {
       e.b.data.definitions[e.context].operator_form = true;
@@ -1784,6 +1786,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       el::diag_error(e, too_deep_at, "expression nesting too deep: more than {lim_d} levels — split it with locals or a function (each bracket, call argument, block, branch, element, chained operator and postfix step is one level)");
     }
     code = if too_deep_at >= 0 { ir::NdNull } else { el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds) };
+    if !e.first_pass && !e.default && !made && body != null && too_deep_at < 0 {
+      abstract_alias::check_function(e, vars, e.context, body!);
+    }
     if own_v >= 0 && el_ir::reads_var(code, own_v) {
       code = with_own_name(code, el_ir::v_set(own_v, ir::NdFnRef { def_nr: e.context, var: if e.closure_var >= 0 { e.closure_var } else { 65535 }, t: [el_vars::tp(vars, own_v)] }));
     }
@@ -2965,39 +2970,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
 // library, a `vector<T>` carries its element's fact, any other collection holds records whose
 // fields carry their own.
 pub fn alias_fact(e: el::El, tn: integer) -> text {
-  f = fact_put(e, tn);
-  if f == "_" { "" } else { f }
-}
-
-fn fact_put(e: el::El, tn: integer) -> text {
-  match e.p.nodes[tn] {
-    STy { name, args } => {
-      if name == "vector" && len(args) == 1 {
-        inner = fact_put(e, args[0]!);
-        return if inner == "_" { "_" } else { "v{inner}" };
-      }
-      d = el::def_nr(e, name);
-      if d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_TYPE && el::def(e, d).source != el::STD_SOURCE {
-        "a{d}"
-      } else {
-        "_"
-      }
-    },
-    STyTuple { elems } => {
-      ms = "";
-      plain = true;
-      for m in elems {
-        f = fact_put(e, m);
-        if f != "_" {
-          plain = false;
-        }
-        ms += if ms == "" { f } else { ",{f}" };
-      }
-      if plain { "_" } else { "t({ms})" }
-    },
-    STyArg { tp } => if tp != null { fact_put(e, tp!) } else { "_" },
-    _ => "_"
-  }
+  abstract_alias::alias_fact(e, tn)
 }
 
 // `Data::body_width32`: each function from definition `from` on whose body is in a file under

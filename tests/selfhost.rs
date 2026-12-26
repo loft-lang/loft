@@ -39,6 +39,7 @@ macro_rules! selfhost_files {
 }
 
 selfhost_files! {
+    the_selfhost_abstract_alias_tests_pass => "abstract_alias_test.loft",
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
     the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
@@ -95,7 +96,7 @@ fn selfhost_file_passes(file: &str) {
         vec!["selfhost/src", "lib/process/src"]
     } else if file == "develop_test.loft" {
         vec!["selfhost/src"]
-    } else if file == "superseded_lib_test.loft" {
+    } else if file == "superseded_lib_test.loft" || file == "abstract_alias_test.loft" {
         vec!["lib/process/src"]
     } else if file.starts_with("registry_") {
         vec!["selfhost/src"]
@@ -114,6 +115,21 @@ fn selfhost_file_passes(file: &str) {
         "fn twice(n: integer) -> integer { n * 2 }\nfn main() { println(\"{twice(21)}\"); }\n",
     )
     .expect("program");
+    if file == "superseded_lib_test.loft" || file == "abstract_alias_test.loft" {
+        let warmed = loft::platform::process::harness_command("python3")
+            .arg(root().join("selfhost/bench/lil_loft.py"))
+            .args(["--local-tools", "--interpret"])
+            .arg(&program)
+            .env("LOFT_HOST_BIN", loft())
+            .output()
+            .expect("warm lil_loft.py tools");
+        assert!(
+            warmed.status.success(),
+            "warm lil_loft.py: {}{}",
+            String::from_utf8_lossy(&warmed.stdout),
+            String::from_utf8_lossy(&warmed.stderr)
+        );
+    }
     let image = tmp.join("prog.store");
     let not_an_image = tmp.join("not.store");
     fa::write(&not_an_image, b"not a store").expect("not an image");
