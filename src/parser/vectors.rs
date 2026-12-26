@@ -11551,6 +11551,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let name = self.data.def(*d).name();
                 name.starts_with("OpGet") || !name.starts_with("Op")
             }
+            // A value block answers its tail and a branch one of its arms, so `h += mk()!`,
+            // `h += mk() ?? return` and `h += if c { a } else { b }` name what those do.  The
+            // block a literal builds in (`Vector`) is the one constructed on the spot.
+            Value::Block(bl) => {
+                bl.name != "Vector"
+                    && bl
+                        .operators
+                        .last()
+                        .is_some_and(|tail| self.source_names_a_collection(tail))
+            }
+            Value::If(_, a, b) => {
+                self.source_names_a_collection(a) || self.source_names_a_collection(b)
+            }
             _ => false,
         }
     }

@@ -666,6 +666,11 @@ comprehension stopped with *a store was freed twice* on both backends.
 `f() ?? return` kept one collection in memory for every call, and a `match` with such an arm could
 stop the program.
 
+**`h += { [ … ] }` adds to a keyed collection.**  Written directly, `h += [K { … }]` added the
+element.  Inside a block or an arm (`h += if c { [K { … }] } else { [] }`) the same literal
+replaced everything `h` held, and could stop the program.  It adds now.  `h += f()!`, with `f`
+answering a whole `hash`, is refused as `h += f()` is: it replaced `h` too.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.

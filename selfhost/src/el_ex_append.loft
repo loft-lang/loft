@@ -1212,6 +1212,10 @@ fn source_names_a_collection(e: el::El, n: ir::Node) -> boolean {
       nm = el::def(e, def_nr).name;
       starts_with(nm, "OpGet") || !starts_with(nm, "Op")
     },
+    // A value block answers its tail and a branch one of its arms; the block a literal builds
+    // in (`Vector`) is the one constructed on the spot.
+    NdBlock { block } => block[0].name != "Vector" && len(block[0].operators) > 0 && source_names_a_collection(e, block[0].operators[-1]!),
+    NdIf { t, f } => source_names_a_collection(e, t) || source_names_a_collection(e, f),
     _ => false
   }
 }

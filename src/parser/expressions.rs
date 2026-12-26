@@ -6630,7 +6630,19 @@ use a separate collection or add after the loop"
             && matches!(f_type.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Vector(_, _)))
             && self.vars.is_argument(var_nr)
             && self.lexer.peek_token("[");
-        let prev_read_target = std::mem::replace(&mut self.expected, f_type.clone());
+        // `@FR-Col-Insert` — what a keyed collection's `+=` adds is a VECTOR of its elements, so a
+        // literal inside a value block, an arm or a `??` default is one.  Read at the
+        // collection's own type it built a second collection, which then replaced the first.  A
+        // literal written directly after the `+=` is built through the collection itself.
+        let read_target = if op == "+="
+            && crate::data::is_keyed(f_type.peel_link().base())
+            && !self.lexer.peek_token("[")
+        {
+            Type::Vector(Box::new(f_type.peel_link().base().content()), Deps::none())
+        } else {
+            f_type.clone()
+        };
+        let prev_read_target = std::mem::replace(&mut self.expected, read_target);
         let rhs_pos = *self.lexer.peek_pos();
         // @PLN87 B-Ref-AnnotationOnly — a plain `=` RHS is the one expression position
         // where a leading `&` binds a reference, so open the head there.  A COMPOUND
