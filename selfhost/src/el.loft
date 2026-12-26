@@ -1883,7 +1883,7 @@ pub fn is_private_import(el: El, source: integer, key: text, d: integer) -> bool
 // `Data::passes_on`: what an importer of `d`'s source receives — a `pub` definition or an
 // unresolved stub.  (A name-only type, not `pub` but named by a `pub` signature, is refused
 // where a library declares one: `name_only_types`.)
-fn passes_on(el: El, d: integer) -> boolean {
+pub fn passes_on(el: El, d: integer) -> boolean {
   def(el, d).pub_visible || def(el, d).def_type == DT_UNKNOWN || el.name_only.contains(d)
 }
 

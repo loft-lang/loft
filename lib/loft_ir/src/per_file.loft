@@ -189,6 +189,9 @@ pub struct PlacedState {
   pub shared: vector<SharedAttr>,
   // The types files name from their importers (`El::importer_types`), for the header's `@reaches`.
   pub importer_types: vector<ImporterUse>,
+  // By definition number: does an importer of its file receive it (`Data::passes_on`)?  A definition
+  // made after the parse has no entry.
+  pub passed_on: vector<boolean>,
   // By definition number, for the header's `@mentions` and `@declared`: where the item of a
   // function the walk ranked starts and the names its body mentions (`<line> <column> <names>`, ""
   // for none), and how many parameters it had before its body was read, -1 where that is not known.
@@ -248,6 +251,7 @@ pub fn empty_placed_state() -> PlacedState {
     compound: [],
     shared: [],
     importer_types: [],
+    passed_on: [],
     marks: [],
     declared: [],
   }
