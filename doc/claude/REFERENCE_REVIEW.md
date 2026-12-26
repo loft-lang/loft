@@ -835,36 +835,36 @@ differently and only a cell could ever have caught the claim.
 |---|---|---|
 | `default` | 2026-12-02 | `38d51bf5cf` |
 | `doc/00-vs-python.html` | 2026-11-30 | `9b4bfd893d` |
-| `doc/00-vs-rust.html` | 2026-12-02 | `0526fcd0e2` |
-| `doc/install.html` | 2026-12-02 | `4a3d42baab` |
-| `doc/roadmap.html` | 2026-12-02 | `8aaa6531a9` |
-| `tests/docs/01-keywords.loft` | 2026-11-29 | `9e84211ef8` |
-| `tests/docs/02-text.loft` | 2026-11-29 | `9e84211ef8` |
-| `tests/docs/03-integer.loft` | 2026-11-30 | `9b4bfd893d` |
+| `doc/00-vs-rust.html` | 2026-12-25 | `a297de5b33` |
+| `doc/install.html` | 2026-12-25 | `e32eb46329` |
+| `doc/roadmap.html` | 2026-12-25 | `e32eb46329` |
+| `tests/docs/01-keywords.loft` | 2026-12-25 | `eb6c43efab` |
+| `tests/docs/02-text.loft` | 2026-12-25 | `d80d3f343c` |
+| `tests/docs/03-integer.loft` | 2026-12-25 | `d80d3f343c` |
 | `tests/docs/04-boolean.loft` | 2026-11-29 | `9e84211ef8` |
 | `tests/docs/05-float.loft` | 2026-11-30 | `9b4bfd893d` |
-| `tests/docs/06-function.loft` | 2026-12-02 | `8aaa6531a9` |
+| `tests/docs/06-function.loft` | 2026-12-25 | `d460a94fd9` |
 | `tests/docs/07-vector.loft` | 2026-12-02 | `8aaa6531a9` |
 | `tests/docs/08-struct.loft` | 2026-12-02 | `8aaa6531a9` |
-| `tests/docs/09-enum.loft` | 2026-12-02 | `0526fcd0e2` |
-| `tests/docs/10-sorted.loft` | 2026-11-30 | `9b4bfd893d` |
+| `tests/docs/09-enum.loft` | 2026-12-25 | `d80d3f343c` |
+| `tests/docs/10-sorted.loft` | 2026-12-25 | `d80d3f343c` |
 | `tests/docs/11-index.loft` | 2026-11-30 | `9b4bfd893d` |
-| `tests/docs/12-hash.loft` | 2026-11-29 | `9e84211ef8` |
-| `tests/docs/13-file.loft` | 2026-11-29 | `9e84211ef8` |
+| `tests/docs/12-hash.loft` | 2026-12-25 | `02a0a66b3a` |
+| `tests/docs/13-file.loft` | 2026-12-25 | `d460a94fd9` |
 | `tests/docs/15-lexer.loft` | 2026-11-29 | `4092e4bf86` |
 | `tests/docs/16-parser.loft` | 2026-11-29 | `4092e4bf86` |
-| `tests/docs/17-libraries.loft` | 2026-11-30 | `9b4bfd893d` |
-| `tests/docs/18-locks.loft` | 2026-11-29 | `9e84211ef8` |
+| `tests/docs/17-libraries.loft` | 2026-12-25 | `d80d3f343c` |
+| `tests/docs/18-locks.loft` | 2026-12-25 | `02a0a66b3a` |
 | `tests/docs/19-threading.loft` | 2026-11-29 | `bdb6f04214` |
 | `tests/docs/20-logging.loft` | 2026-11-29 | `0c1e2c8408` |
 | `tests/docs/22-time.loft` | 2026-11-29 | `0c1e2c8408` |
-| `tests/docs/23-safety.loft` | 2026-12-02 | `8aaa6531a9` |
-| `tests/docs/24-json.loft` | 2026-11-29 | `9e84211ef8` |
-| `tests/docs/25-generics.loft` | 2026-12-02 | `8aaa6531a9` |
-| `tests/docs/26-closures.loft` | 2026-11-29 | `9e84211ef8` |
+| `tests/docs/23-safety.loft` | 2026-12-25 | `54be50fcee` |
+| `tests/docs/24-json.loft` | 2026-12-25 | `d80d3f343c` |
+| `tests/docs/25-generics.loft` | 2026-12-25 | `d1a11f9976` |
+| `tests/docs/26-closures.loft` | 2026-12-25 | `d80d3f343c` |
 | `tests/docs/27-coroutines.loft` | 2026-11-30 | `9b4bfd893d` |
 | `tests/docs/28-tuples.loft` | 2026-11-29 | `9e84211ef8` |
-| `tests/docs/29-match.loft` | 2026-11-30 | `9b4bfd893d` |
+| `tests/docs/29-match.loft` | 2026-12-25 | `d80d3f343c` |
 | `tests/docs/30-formatting.loft` | 2026-11-29 | `9e84211ef8` |
 | `tests/docs/31-ref-forward.loft` | 2026-11-30 | `9b4bfd893d` |
 | `tests/docs/33-features.loft` | 2026-12-02 | `0526fcd0e2` |
@@ -872,7 +872,7 @@ differently and only a cell could ever have caught the claim.
 | `tests/docs/35-testing.loft` | 2026-11-29 | `0c1e2c8408` |
 | `tests/docs/36-debugging.loft` | 2026-11-29 | `b194678c7d` |
 | `tests/docs/37-projects.loft` | 2026-11-29 | `0c1e2c8408` |
-| `tests/docs/38-call-it-yourself.loft` | 2026-11-29 | `0c1e2c8408` |
+| `tests/docs/38-call-it-yourself.loft` | 2026-12-25 | `eb6c43efab` |
 
 ## See also
 

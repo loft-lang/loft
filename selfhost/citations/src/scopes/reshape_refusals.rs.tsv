@@ -2,6 +2,7 @@ uncarried	0
 port	lib/loft_opt/src/opt_vr_fnvalue.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/scope_view_places.loft
 registered	@C184	the port keeps the nested `&` arguments refusal in its own file, as `nested_ref_args.rs` does	selfhost/src/scope_nested_refs.loft
 registered	@PLN249	the port owes it: under the per-file build (stops, read) `callee_param_dead` (selfhost/src/scope_view_walk.loft) answers not-dead for a callee without a body and the header carries no `dead_at` fact, so a call the whole build accepts is refused once the callee's disturbances are known — loft-in-loft parity, @PLN91
 registered	PERFORMANCE.md	The scope-time trace (`LOFT_TRACE_SCOPE_SLOW`) is the Rust compiler's own instrument; the port has no twin of it.

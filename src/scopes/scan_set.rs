@@ -27,7 +27,7 @@ use super::witness::{
 };
 use super::{Adopts, BindShape};
 use super::{Scopes, call};
-use crate::data::{Data, Deps, Type, Value, v_if, v_set};
+use crate::data::{Data, Deps, Type, Value, v_block, v_if, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
 
@@ -416,6 +416,13 @@ impl Scopes<'_> {
         if v != ov {
             self.split_binds.entry(v).or_insert((ov, 0)).1 += 1;
         }
+        if let Value::Call(d, _) = value.unspan()
+            && let Some(kind) = data.def(*d).name.strip_prefix("n_parallel_queue")
+        {
+            let drop = data.def_nr(&format!("n_parallel_buf_drop{kind}"));
+            self.par_rows.insert(v, drop);
+        }
+        self.par_row_bound(v, value, function, data);
         // Read before any rewrite below rescans the value as statements of its own: after that
         // the value is the buffer alone, and the copy that moved `v` is a statement before it.
         if *value != Value::Null
@@ -429,9 +436,9 @@ impl Scopes<'_> {
         // copy below recognises it (`plain_element_read`).
         let respelled;
         let value = if self.views_to_materialise.contains_key(&v)
-            && base_container_var(value.unspan(), data).is_none()
+            && !crate::use_analysis::is_copyable_projection(data, value)
             && let Some(plain) = plain_element_read(value, data)
-            && base_container_var(plain.unspan(), data).is_some()
+            && crate::use_analysis::is_copyable_projection(data, &plain)
         {
             respelled = plain;
             &respelled
@@ -1658,8 +1665,12 @@ impl Scopes<'_> {
         // Asked once, here: the arm below clears the never-free mark this reads, because a
         // materialised binding is no longer a view.
         let keyed_view = keyed_payload_view(function, v);
-        let is_loop_view =
-            matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
+        let mut told = false;
+        // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk
+        // names the container that is disturbed, and the copy ends the borrow of every arm.
+        let from_choice = crate::use_analysis::projects_from_choice(data, unspanned_value);
+        let is_loop_view = from_choice
+            || matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
         if (matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
@@ -1741,6 +1752,11 @@ impl Scopes<'_> {
             if keyed_view && let Some(ktp) = keyed_type_id(self.database, data, function.tp(v)) {
                 let tp = function.tp(v).without_deps();
                 let tmp = self.materialise_buffer(function, &tp, v);
+                super::capture_builds::note_materialised_backing(
+                    &mut self.capture_build_backing,
+                    v,
+                    tmp,
+                );
                 function.set_skip_free(v);
                 if crate::keys::captured_copy_backing() {
                     function.depend(v, tmp);
@@ -1754,6 +1770,11 @@ impl Scopes<'_> {
                 {
                     let tp = Type::Vector(inner.clone(), Deps::none());
                     let tmp = self.materialise_buffer(function, &tp, v);
+                    super::capture_builds::note_materialised_backing(
+                        &mut self.capture_build_backing,
+                        v,
+                        tmp,
+                    );
                     // The local NAMES the buffer; the buffer owns the store and frees it once
                     // at function exit.  Left owning, the local's own scope-exit `OpFreeRef`
                     // releases the buffer's store — harmless at function scope and fatal in a
@@ -1771,6 +1792,7 @@ impl Scopes<'_> {
                     collection_copy = Some((tmp, i32::from(elem)));
                 }
             }
+            told = true;
             let fname = data.def(self.d_nr).original_name();
             // The container the ADVICE names is the one that was DISTURBED, carried on the
             // walk's own answer.  `cname` above is the one the binding's deps name, which the
@@ -1841,7 +1863,17 @@ impl Scopes<'_> {
         self.first_set = if was_in_scope { u16::MAX } else { v };
         let lift = self.lifts_arm_tails(value, v, function, data);
         let value: &Value = if lift {
-            let mut rw = value.clone();
+            // In a block the temp is what the local names, as in an arm; bound to it straight,
+            // the emitters copy the temp once more.
+            let mut rw = if self.witnessed_copy(value, v, function, data) {
+                v_block(
+                    vec![value.clone()],
+                    function.tp(v).without_deps(),
+                    "place copy",
+                )
+            } else {
+                value.clone()
+            };
             // The temps live where the BINDING lives: a binding declared outside a loop and
             // re-Set inside it still names the arm's store after the loop, so a temp scoped
             // to the statement would be freed under it.
@@ -1853,6 +1885,7 @@ impl Scopes<'_> {
             // answer alone: a sentence that asserts "writes through `c` no longer reach `v`"
             // over a binding that still aliases is worse than the silence it replaces.
             if self.lift_join_arm_tails(&mut rw, home, v, function, data)
+                && !told
                 && let Some(cause) = self.views_to_materialise.get(&v).copied()
             {
                 let via = disturbance_via(data, &cause);
@@ -1984,13 +2017,18 @@ impl Scopes<'_> {
             )
             && tails.iter().all(|&t| function.label(t).starts_with("_ncr_"))
         {
+            let mut moved = Vec::new();
             viewed.retain(|&t| {
-                let moves = function.label(t).starts_with("_ncr_") && tails.contains(&t);
-                if moves {
+                let taken = function.label(t).starts_with("_ncr_") && tails.contains(&t);
+                if taken {
                     self.moved_temps.push((ov, t));
+                    moved.push(t);
                 }
-                !moves
+                !taken
             });
+            for t in moved {
+                self.move_buffer_pairing(t, v);
+            }
         }
         // `@FR-H-Move` — the owned-join `??` a bind took (`Parser::bind_moves_owned_join`)
         // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
@@ -3436,6 +3474,14 @@ impl Scopes<'_> {
         let unspanned = value.unspan();
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
+            && (crate::use_analysis::projects_from_choice(data, unspanned)
+                || plain_element_read(value, data)
+                    .is_some_and(|p| crate::use_analysis::projects_from_choice(data, &p)))
+        {
+            return true;
+        }
+        if !keyed_payload_view(function, v)
+            && self.views_to_materialise.contains_key(&v)
             && let Some(container) = base_container_var(unspanned, data).or_else(|| {
                 plain_element_read(value, data)
                     .and_then(|plain| base_container_var(plain.unspan(), data))
@@ -3489,6 +3535,35 @@ impl Scopes<'_> {
                     unspanned,
                 )
                 .is_some())
+    }
+
+    /// `@FR-O-Buffer`, `@FR-H-FreeTwice` — the store of temp `t` moves into `v`, and with it the
+    /// question whether the callee answered in the buffer it was handed (`fn f(i) -> B? { if … {
+    /// null } else { mk(i) } }`): the buffer is paired with `v` from here on.  Left with `t`, which
+    /// names nothing after the move, the buffer and `v` each released that store.
+    /// `LOFT_NO_MOVED_TEMP_PAIRING=1` leaves it there.
+    fn move_buffer_pairing(&mut self, t: u16, v: u16) {
+        if t == v || crate::env_once!(std::env::var_os("LOFT_NO_MOVED_TEMP_PAIRING").is_some()) {
+            return;
+        }
+        let Some(&v_scope) = self.var_scope.get(&v) else {
+            return;
+        };
+        for av in self.witness_buffer.remove(&t).unwrap_or_default() {
+            if self.var_scope.get(&av).is_none_or(|&s| v_scope <= s) {
+                self.paired_witness.entry(av).or_insert(v);
+            } else {
+                let buffers = self.witness_buffer.entry(v).or_default();
+                if !buffers.contains(&av) {
+                    buffers.push(av);
+                }
+            }
+        }
+        for w in self.paired_witness.values_mut() {
+            if *w == t {
+                *w = v;
+            }
+        }
     }
 
     /// `@FR-O-Buffer`, `@FR-H-FreeTwice` — record the literal work-refs `rhs` delivers to `v`

@@ -137,6 +137,10 @@ fn detach_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<intege
 
 // Detach the owned literal buffers of one function laid out this load.
 pub fn detach_owned_buffers(b: ir::Bundle, d_nr: integer) {
+  bd_env = env_variable("LOFT_NO_BUFFER_DETACH") ?? "";
+  if bd_env != "" && bd_env != "0" {
+    return;
+  }
   sentinel = scope_fn::def_nr(b, "OpNullRefSentinel");
   d = b.data.definitions[d_nr]!;
   if sentinel < 0 || d.def_type != 1 || len(d.code) == 0 {

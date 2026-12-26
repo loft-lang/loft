@@ -647,6 +647,9 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   // A template that needs more of the `State` runs on it: the positions written first and
   // read back after, as the register table's `regs_out` / `regs_in` bracket such an operator.
   through = names_state(body.replace("s.raise_", "raise_"));
+  if !through {
+    body = body.replace("s.raise_recoverable(", "s.raise_recoverable_at(ip, fd, ");
+  }
   if own_answer && !through {
     return "";
   }

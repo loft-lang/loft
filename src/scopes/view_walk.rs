@@ -20,7 +20,11 @@ use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::use_analysis::ANY_FIELD;
 use crate::variables::Function;
 
+mod copy_events;
 mod write_back;
+use copy_events::Names;
+pub(super) use copy_events::frame_writes;
+pub(crate) use copy_events::hands_to_code;
 use write_back::PendingBack;
 
 /// A link a growth leaves open, the statement its re-bind goes after, and what the walk knew
@@ -44,6 +48,19 @@ struct PathState {
     maybe_own: HashSet<u16>,
     written: HashMap<u16, u32>,
     plain_binds: HashSet<u16>,
+    read_from: HashMap<u16, Vec<u16>>,
+}
+
+/// Add the variables another path read each bind from.
+fn join_read_from(into: &mut HashMap<u16, Vec<u16>>, other: HashMap<u16, Vec<u16>>) {
+    for (v, from) in other {
+        let here = into.entry(v).or_default();
+        for c in from {
+            if !here.contains(&c) {
+                here.push(c);
+            }
+        }
+    }
 }
 
 /// The place a value block's TAIL views, with the block's own `Set`s added to `env` so a tail
@@ -488,7 +505,7 @@ fn views_a_parameter(function: &Function, v: u16) -> bool {
 /// projection or a place return, or a temporary that stands for one (`Function::author_binds`).
 /// Not a `&` link, a loop variable (`@FR-I-Item`), a match capture (`@FR-P-Cap-View`) or
 /// anything else the lowering bound for itself.
-pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
+pub(crate) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
     (f.author_binds.contains(&v) || !f.label(v).starts_with('_') && !f.is_compiler_generated(v))
         && !matches!(f.tp(v).base(), Type::RefVar(_))
         && !is_place_link(f, v)
@@ -646,6 +663,13 @@ pub(super) struct ViewWalk<'a> {
     /// The one proof a disturbance of `vv[0]` does not reach `e = vv[1][0]` — both literal and
     /// different — read on the same terms as [`Self::view_keys`]: absent means *any element*.
     view_index: HashMap<u16, (u32, i32)>,
+    /// The tuple each second name of one stands for ([`Self::note_tuple_name`]).
+    tuple_names: HashMap<u16, u16>,
+    /// The variables a bind of a variable declared outside the block read its place from,
+    /// unresolved ([`Self::end_inner_stores`]).
+    read_from: HashMap<u16, Vec<u16>>,
+    /// [`Self::end_inner_stores`] shook a view since the loop being walked was entered.
+    store_ended: bool,
     /// `@FR-B-Ref-Repoint` — the view being rebound by the statement [`Self::record_target`]
     /// reads, with the place it named before (`(container, field)`), its depth and its index.
     /// A step `lk = &lk.left` names a place inside what `lk` named, never inside `lk` itself;
@@ -684,6 +708,10 @@ pub(super) struct ViewWalk<'a> {
     /// store ([`crate::data::store_sharing_params`]): a removal or growth through one ends the
     /// element views of the others, whatever name the write went through (`@FR-I-Write`).
     param_aliases: HashMap<u16, Vec<u16>>,
+    /// `@FR-B-Copy` — what each name of `code` stands for ([`copy_events`]), read the first time
+    /// a plain bind is open where something is written.
+    names: std::cell::OnceCell<Names>,
+    code: &'a Value,
     /// Views whose container has been disturbed since the bind, and by what. Being shaken is
     /// not yet a verdict — it becomes one at the next use.
     shaken: HashMap<u16, Disturbance>,
@@ -905,7 +933,7 @@ impl ViewWalk<'_> {
         reason = "run's arguments plus the seeds and the copy rule"
     )]
     fn start<'a>(
-        code: &Value,
+        code: &'a Value,
         function: &'a Function,
         data: &'a Data,
         cross_frame: Option<&'a RemovedParams>,
@@ -916,8 +944,10 @@ impl ViewWalk<'_> {
         copy_rule: Option<HashSet<u16>>,
         judge_dead: bool,
     ) -> ViewWalk<'a> {
-        let has_fnref =
-            (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
+        // A closure built straight into a field or an argument has no variable of its own.
+        let has_fnref = (0..function.count())
+            .any(|v| matches!(function.tp(v).base(), Type::Function(..)))
+            || code.any_node(&mut |n| matches!(n, Value::FnRef(..)));
         let closure_written = if has_fnref
             && !crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_CALL_WRITES").is_some())
         {
@@ -933,14 +963,7 @@ impl ViewWalk<'_> {
         } else {
             (HashMap::default(), HashMap::default())
         };
-        let d_nr = data.fn_def_nr(function);
-        let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
-            .filter(|&v| function.is_argument(v))
-            .filter_map(|v| {
-                let others = crate::data::store_sharing_params(data, d_nr, v);
-                (!others.is_empty()).then_some((v, others))
-            })
-            .collect();
+        let param_aliases = copy_events::param_aliases(function, data);
         ViewWalk {
             judge_dead,
             deferred: Vec::new(),
@@ -953,12 +976,17 @@ impl ViewWalk<'_> {
             bound_at: seeds.iter().map(|(v, _, _)| (*v, 0)).collect(),
             view_keys: HashMap::default(),
             view_depth: seeds.iter().map(|(v, _, _)| (*v, 1)).collect(),
+            tuple_names: HashMap::default(),
+            read_from: HashMap::default(),
+            store_ended: false,
             view_index: HashMap::default(),
             stepped: None,
             whole_container: HashMap::default(),
             variable_links: HashSet::default(),
             variant_views: HashSet::default(),
             param_aliases,
+            names: std::cell::OnceCell::new(),
+            code,
             shaken: HashMap::default(),
             out: HashMap::default(),
             cross_frame,
@@ -1048,6 +1076,7 @@ impl ViewWalk<'_> {
         let floor = self.open.len();
         let entry = self.path_state();
         let outer_ended = std::mem::replace(&mut self.ended_below, usize::MAX);
+        let outer_store = std::mem::take(&mut self.store_ended);
         self.loop_level = self.loop_level.saturating_add(1);
         let level = self.loop_level;
         let reaim_entry = self
@@ -1071,11 +1100,17 @@ impl ViewWalk<'_> {
         // and a third would start from the same one.
         let before: HashSet<u16> = self.shaken.keys().copied().collect();
         self.disturb_loop_edge(stmt, level);
+        // A view whose store ended with a block of the body is confirmed by a use at the top of
+        // the next turn, too ([`Self::end_inner_stores`]).
         // @C191 — a growth the first pass followed is confirmed by a use at the top of the
         // next turn, which only the second pass reaches.
         let followed = self.reaim.as_ref().is_some_and(|r| !r.pending.is_empty())
             || left.iter().any(|v| self.shaken.contains_key(v));
-        if self.shaken.keys().any(|v| !before.contains(v)) || self.ended_below < floor || followed {
+        if self.shaken.keys().any(|v| !before.contains(v))
+            || self.ended_below < floor
+            || followed
+            || self.store_ended
+        {
             if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
                 r.start_pass(entry);
             }
@@ -1091,6 +1126,7 @@ impl ViewWalk<'_> {
         self.shaken.retain(|_, d| d.provisional != level);
         self.loop_level -= 1;
         self.ended_below = outer_ended.min(self.ended_below);
+        self.store_ended |= outer_store;
         // `@FR-B-View`, `@FR-B-Disturb` — the exit is also reached with the body run NO times,
         // so a view the body rebinds is still the entry's view on that path: the state after
         // the loop is the JOIN of the entry and the body's end, as an `if`'s is of its arms.
@@ -1113,6 +1149,7 @@ impl ViewWalk<'_> {
             maybe_own: self.maybe_own.clone(),
             written: self.written.clone(),
             plain_binds: self.plain_binds.clone(),
+            read_from: self.read_from.clone(),
         }
     }
 
@@ -1152,6 +1189,7 @@ impl ViewWalk<'_> {
             self.written.entry(v).or_insert(line);
         }
         self.plain_binds.extend(other.plain_binds);
+        join_read_from(&mut self.read_from, other.read_from);
     }
 
     /// A loop's whole body shaken at once, ahead of its walk: what it records is provisional,
@@ -1369,6 +1407,8 @@ impl ViewWalk<'_> {
         // A plain bind an arm REBINDS is still the plain bind on the other arm's path.
         let plain_before = self.plain_binds.clone();
         let mut plains: [HashSet<u16>; 2] = Default::default();
+        let from_before = self.read_from.clone();
+        let mut froms: [HashMap<u16, Vec<u16>>; 2] = Default::default();
         // @C191 — a link's bind holds after the `if` only where both arms agree on it.
         let (binds_before, mut bind_ends) =
             (self.reaim.as_ref().map(|r| r.binds.clone()), [None, None]);
@@ -1390,6 +1430,7 @@ impl ViewWalk<'_> {
             self.maybe_own.clone_from(&own_before);
             self.written.clone_from(&written_before);
             self.plain_binds.clone_from(&plain_before);
+            self.read_from.clone_from(&from_before);
             self.reaim_arm_start(binds_before.as_ref());
             match branch {
                 Value::Block(b) => self.scoped(&b.operators),
@@ -1414,6 +1455,7 @@ impl ViewWalk<'_> {
             owns[arm] = std::mem::take(&mut self.maybe_own);
             writtens[arm] = std::mem::take(&mut self.written);
             plains[arm] = std::mem::take(&mut self.plain_binds);
+            froms[arm] = std::mem::take(&mut self.read_from);
             bind_ends[arm] = self.reaim.as_mut().map(|r| std::mem::take(&mut r.binds));
         }
         // An arm that ends in `return` leaves the function: nothing it disturbed or
@@ -1436,8 +1478,12 @@ impl ViewWalk<'_> {
             self.maybe_own = std::mem::take(&mut owns[k]);
             self.written = std::mem::take(&mut writtens[k]);
             self.plain_binds = std::mem::take(&mut plains[k]);
+            self.read_from = std::mem::take(&mut froms[k]);
             return;
         }
+        let [t_from, e_from] = froms;
+        self.read_from = t_from;
+        join_read_from(&mut self.read_from, e_from);
         let [t_plain, e_plain] = plains;
         self.plain_binds = t_plain;
         if !skipped_path_join_off() {
@@ -1503,24 +1549,15 @@ impl ViewWalk<'_> {
         self.open.push(Vec::new());
         self.walk_block(stmts);
         self.close_backs();
+        self.end_inner_stores();
         self.open.pop();
     }
 
-    /// `view-written-back` (`@FR-B-View`, `@FR-B-Disturb`): first the views `stmt` copies back
-    /// onto the very place they view where that place was written since the view was bound,
-    /// then every open view whose place `stmt` itself writes into.
-    ///
-    /// The write-back copies a record onto itself, which is a no-op: harmless where nothing
-    /// wrote the place in between, and a silent wrong restore where something did, which is
-    /// what is reported.  A view a disturbance ended was materialised and is a real copy, so
-    /// it is not.  Only this frame's own writes count — a callee writing through a parameter
-    /// is not seen, which under-reports, the safe direction for a warning.  The loop head's
-    /// whole-body pass marks writes (the next turn sees them) and judges no write-back; one
-    /// inside the body is judged where the walk reaches it.
-    fn track_write_backs(&mut self, stmt: &Value) {
-        // A nullable field's write-back copies through a compiler temp bound to the view in
-        // the same statement (`__ref_3 = keep; … OpCopyRecord(__ref_3, n.lib.payload)`), so a
-        // source is read through such a binding to the variable it names.
+    /// The variable each compiler temp of `stmt` names.  A nullable field's write-back copies
+    /// through a temp bound to the view in the same statement
+    /// (`__ref_3 = keep; … OpCopyRecord(__ref_3, n.lib.payload)`), so a source is read through
+    /// such a binding to the variable it names.
+    fn note_temp_names(&mut self, stmt: &Value) {
         let mut sets: Vec<(u16, Option<u16>)> = Vec::new();
         stmt.walk(&mut |n| {
             if let Value::Set(t, val) = n
@@ -1539,8 +1576,23 @@ impl ViewWalk<'_> {
                 None => self.temp_names.remove(&t),
             };
         }
+    }
+
+    /// `view-written-back` (`@FR-B-View`, `@FR-B-Disturb`): first the views `stmt` copies back
+    /// onto the very place they view where that place was written since the view was bound,
+    /// then every open view whose place `stmt` itself writes into.
+    ///
+    /// The write-back copies a record onto itself, which is a no-op: harmless where nothing
+    /// wrote the place in between, and a silent wrong restore where something did, which is
+    /// what is reported.  A view a disturbance ended was materialised and is a real copy, so
+    /// it is not.  Only this frame's own writes count — a callee writing through a parameter
+    /// is not seen, which under-reports, the safe direction for a warning.  The loop head's
+    /// whole-body pass marks writes (the next turn sees them) and judges no write-back; one
+    /// inside the body is judged where the walk reaches it.
+    fn track_write_backs(&mut self, stmt: &Value) {
+        self.note_temp_names(stmt);
         let temps = &self.temp_names;
-        let mut backs: Vec<(u16, (u16, u32), u8, Option<(u32, i32)>)> = Vec::new();
+        let mut backs: Vec<(u16, (u16, u32), u8, Option<(u32, i32)>, *const Value)> = Vec::new();
         stmt.walk(&mut |n| {
             if let Value::Call(d, args) = n
                 && let [src, dst, _] = &args[..]
@@ -1549,11 +1601,18 @@ impl ViewWalk<'_> {
                 && let Some((place, depth)) = named_place_depth(dst, self.data)
             {
                 let index = crate::use_analysis::root_element_index(self.data, dst);
-                backs.push((temps.get(k).copied().unwrap_or(*k), place, depth, index));
+                backs.push((
+                    temps.get(k).copied().unwrap_or(*k),
+                    place,
+                    depth,
+                    index,
+                    std::ptr::from_ref(n),
+                ));
             }
         });
         let mut self_copies: Vec<((u16, u32), u8)> = Vec::new();
-        for (k, place, depth, index) in backs {
+        let mut own: Vec<*const Value> = Vec::new();
+        for (k, place, depth, index, copy) in backs {
             let (place, depth) = self.through_views(place, depth).unwrap_or((place, depth));
             let names_it = self
                 .open
@@ -1570,6 +1629,7 @@ impl ViewWalk<'_> {
                 continue;
             }
             self_copies.push((place, depth));
+            own.push(copy);
             if self.loop_edge != 0 {
                 continue;
             }
@@ -1627,6 +1687,7 @@ impl ViewWalk<'_> {
                 }
             }
         }
+        self.shake_written_by_name(stmt, &own);
     }
 
     /// Every place `stmt` writes into, at any depth inside it: a whole record copied in
@@ -1770,9 +1831,9 @@ impl ViewWalk<'_> {
                     );
                     continue;
                 }
-                self.shake_payload_views(place, w.at.depth, w.at.index);
+                self.shake_payload_views(place, w.at.depth, w.at.index, w.slot);
                 if let Some((root, at)) = self.through_views(place, w.at.depth) {
-                    self.shake_payload_views(root, at, None);
+                    self.shake_payload_views(root, at, None, w.slot);
                 }
             }
         }
@@ -1786,7 +1847,10 @@ impl ViewWalk<'_> {
             &self.absent_fills,
             &self.reassigned,
         );
-        if let Some(t) = self.null_released(stmt) {
+        if let Some(t) = self
+            .null_released(stmt)
+            .or_else(|| self.released_by_place(stmt))
+        {
             established.insert(t);
         }
         if via_calls {
@@ -1816,6 +1880,36 @@ impl ViewWalk<'_> {
             && !self.open.iter().flatten().any(|(v, _, _)| v == t)
             && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_REASSIGN").is_some()))
         .then_some(*t)
+    }
+
+    /// `@FR-B-Disturb` — `t = o.sub[i]` where `t` has a record of its own: the record is released
+    /// whether `t` then copies the place or views it, so a view into it ends as it does at a new
+    /// value.  `t` has none while it is an open view on every path and no bind of it copies: a
+    /// cursor (`cur = cur.items[0]`) releases nothing.
+    fn released_by_place(&self, stmt: &Value) -> Option<u16> {
+        let Value::Set(t, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let place = matches!(rhs.unspan(), Value::Call(f, _)
+            if crate::use_analysis::names_a_place(self.data, *f));
+        if !place
+            || !self.open.iter().flatten().any(|(_, c, _)| c == t)
+            || crate::keys::place_rebind_ends_nothing()
+        {
+            return None;
+        }
+        (self.may_hold_its_own(*t) || !self.open.iter().flatten().any(|(v, _, _)| v == t))
+            .then_some(*t)
+    }
+
+    /// Does the open view `v` hold a record of its own on some path: it is no view on one
+    /// ([`Self::maybe_own`]), or its bind copies (`@FR-B-Copy`)?
+    fn may_hold_its_own(&self, v: u16) -> bool {
+        self.maybe_own.contains(&v)
+            || !crate::keys::place_rebind_ends_nothing()
+                && (self.out.contains_key(&v)
+                    || self.plain_binds.contains(&v)
+                        && self.copy_rule.as_ref().is_some_and(|c| c.contains(&v)))
     }
 
     /// Shake for removals and out-of-line child releases inside `stmt`.
@@ -2704,6 +2798,7 @@ impl ViewWalk<'_> {
         self.copy_rule.is_some()
             && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_CALL_ORDER").is_some())
             && (!self.closure_written.is_empty() && self.call_reaches_a_closure(n)
+                || self.runs_foreign_code_here(n)
                 || !crate::use_analysis::call_written_roots(n, self.data, &mut HashMap::default())
                     .is_empty())
     }
@@ -2766,6 +2861,28 @@ impl ViewWalk<'_> {
         });
     }
 
+    /// A new bind of `v`: nothing the walk knows of the value before it holds after it.
+    fn forget_view(&mut self, v: u16) {
+        self.shaken.remove(&v);
+        self.maybe_own.remove(&v);
+        self.written.remove(&v);
+        self.note_stepped(v);
+        for (i, frame) in self.open.iter_mut().enumerate() {
+            let held = frame.len();
+            frame.retain(|(view, _, _)| *view != v);
+            if frame.len() != held {
+                self.ended_below = self.ended_below.min(i);
+            }
+        }
+        // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
+        // read must not keep an earlier bind's whole-container answer (loft#1543).
+        self.whole_container.remove(&v);
+        self.variable_links.remove(&v);
+        self.view_depth.remove(&v);
+        self.view_index.remove(&v);
+        self.read_from.remove(&v);
+    }
+
     fn record_target_at(&mut self, stmt: &Value) {
         let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
@@ -2788,23 +2905,8 @@ impl ViewWalk<'_> {
             {
                 return;
             }
-            self.shaken.remove(v);
-            self.maybe_own.remove(v);
-            self.written.remove(v);
-            self.note_stepped(*v);
-            for (i, frame) in self.open.iter_mut().enumerate() {
-                let held = frame.len();
-                frame.retain(|(view, _, _)| view != v);
-                if frame.len() != held {
-                    self.ended_below = self.ended_below.min(i);
-                }
-            }
-            // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
-            // read must not keep an earlier bind's whole-container answer (loft#1543).
-            self.whole_container.remove(v);
-            self.variable_links.remove(v);
-            self.view_depth.remove(v);
-            self.view_index.remove(v);
+            self.forget_view(*v);
+            self.note_tuple_name(*v, rhs);
             // Through `base()`: a nullable `S?` view is the same storage behind a
             // nullability marker (@FR-L-Null), so it is at risk exactly as its dense twin is.
             //
@@ -2963,9 +3065,17 @@ impl ViewWalk<'_> {
                     self.inherit_linked_view(*v, idx, rhs);
                     self.open_const_view(*v, idx);
                 }
+                if self.bound_at.get(v).is_some_and(|d| *d < self.open.len()) {
+                    self.read_from
+                        .insert(*v, places.iter().map(|((c, _), _)| *c).collect());
+                }
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
                 for ((container, field), elems) in places {
+                    let (container, field) = match self.tuple_names.get(&container) {
+                        Some(&named) => (named, ANY_FIELD),
+                        None => (container, field),
+                    };
                     let mut owned_hops = Vec::new();
                     let ((container, field), outer, outer_index) =
                         self.resolve_view_root(container, field, &mut owned_hops);
@@ -2992,6 +3102,84 @@ impl ViewWalk<'_> {
                 self.note_plain_bind(*v, rhs);
             }
         }
+    }
+
+    /// `@FR-B-Copy`, `@FR-P-Cap-View` — a destructure and a tuple pattern read the members off a
+    /// second name for the tuple (`__ref_N = t; a = __ref_N.0`): a member read there is a place
+    /// inside `t`, so a write of `t` or of a member of it ends the binding's view.
+    fn note_tuple_name(&mut self, v: u16, rhs: &Value) {
+        self.tuple_names.remove(&v);
+        if !self.function.is_compiler_generated(v)
+            || !matches!(self.function.tp(v).base(), Type::Tuple(_))
+            || crate::keys::tuple_name_unread()
+        {
+            return;
+        }
+        if let Value::Var(t) | Value::TupleGet(t, _) = rhs.unspan() {
+            let named = self.tuple_names.get(t).copied().unwrap_or(*t);
+            self.tuple_names.insert(v, named);
+        }
+    }
+
+    /// `@FR-B-Copy`, `@FR-H-ShortRef` — the innermost block closes: a plain bind of a variable
+    /// declared outside it, read out of a store that ends with it (`x = k.sub[0]` for the item
+    /// `k` of a list a call built), names nothing afterwards.  Its next use takes the copy at
+    /// the bind.
+    fn end_inner_stores(&mut self) {
+        if crate::keys::inner_store_view_kept() {
+            return;
+        }
+        let closing = self.open.len();
+        let mut ended: Vec<(u16, u16)> = Vec::new();
+        for (v, _, _) in self.open[..closing - 1].iter().flatten() {
+            if self.plain_binds.contains(v)
+                && !self.shaken.contains_key(v)
+                && let Some(from) = self.inner_store_of(*v, closing, 0)
+            {
+                ended.push((*v, from));
+            }
+        }
+        for (v, from) in ended {
+            let d = self.copy_disturbance(ViewCause::Written, from);
+            self.shaken.insert(v, d);
+            self.store_ended = true;
+        }
+    }
+
+    /// The variable of the block at depth `closing` that `v` reads out of, where its store ends
+    /// with the block.
+    fn inner_store_of(&self, v: u16, closing: usize, hops: u8) -> Option<u16> {
+        self.read_from.get(&v)?.iter().copied().find_map(|c| {
+            if self.bound_at.get(&c).is_some_and(|d| *d >= closing) {
+                self.ends_with_block(c, closing, &mut Vec::new())
+                    .then_some(c)
+            } else if c != v && hops < 16 {
+                self.inner_store_of(c, closing, hops + 1)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Does the store `c` names end with the block at depth `closing`: is it neither an
+    /// argument's, a constant's, nor that of a variable the author declared outside?
+    fn ends_with_block(&self, c: u16, closing: usize, seen: &mut Vec<u16>) -> bool {
+        if seen.contains(&c) {
+            return false;
+        }
+        seen.push(c);
+        let f = self.function;
+        if f.is_argument(c) || f.const_views.contains(&c) {
+            return false;
+        }
+        if !f.is_compiler_generated(c) && self.bound_at.get(&c).is_none_or(|d| *d < closing) {
+            return false;
+        }
+        let deps = f.tp(c).depend();
+        deps.iter().all(|d| *d == c)
+            || deps
+                .iter()
+                .any(|d| *d != c && self.ends_with_block(*d, closing, seen))
     }
 
     /// `@FR-B-View-Base` — a value read out of a top-level constant (`p = PTS[0]`) is a
@@ -3090,59 +3278,6 @@ impl ViewWalk<'_> {
                 })
             }
             _ => false,
-        }
-    }
-
-    /// `@FR-B-Copy` — shake the plain binds whose place `stmt` writes by a CALL: a callee that
-    /// writes through a parameter rooted at the bind's container, or one this walk cannot read
-    /// ([`crate::use_analysis::written_through_locals`] errs toward written).  Coarse — any
-    /// place of the container — which costs at most a copy.
-    fn shake_written_by_calls(&mut self, stmt: &Value) {
-        if self.copy_rule.is_none() || self.plain_binds.is_empty() {
-            return;
-        }
-        let mut roots: HashSet<u16> = HashSet::default();
-        stmt.walk(&mut |n| match n {
-            Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op") => {
-                roots.extend(crate::use_analysis::written_through_locals(n, self.data));
-            }
-            Value::CallRef(..) => {
-                roots.extend(crate::use_analysis::written_through_locals(n, self.data));
-            }
-            _ => {}
-        });
-        if !self.closure_written.is_empty()
-            && stmt.any_node(&mut |n| self.call_reaches_a_closure(n))
-        {
-            roots.extend(self.closure_written.iter().copied());
-        }
-        if roots.is_empty() {
-            return;
-        }
-        // A root that is itself an open view names its containers too.
-        let mut containers = roots.clone();
-        for &(view, c, _) in self.open.iter().flatten() {
-            if roots.contains(&view) {
-                containers.insert(c);
-            }
-        }
-        for &r in &roots {
-            if let Some(others) = self.param_aliases.get(&r) {
-                containers.extend(others.iter().copied());
-            }
-        }
-        let hit: Vec<(u16, u16)> = self
-            .open
-            .iter()
-            .flatten()
-            .filter(|(view, c, _)| {
-                self.plain_binds.contains(view) && !roots.contains(view) && containers.contains(c)
-            })
-            .map(|(view, c, _)| (*view, *c))
-            .collect();
-        for (view, c) in hit {
-            let d = self.copy_disturbance(ViewCause::Written, c);
-            record_cause(&mut self.shaken, view, d);
         }
     }
 
@@ -3303,7 +3438,8 @@ impl ViewWalk<'_> {
             }
             // A container that is a view on some paths only also names its OWN place: on the
             // other paths it holds its store, and reassigning it ends what was read through it.
-            if self.maybe_own.contains(&container) {
+            // So does one whose bind copies.
+            if self.may_hold_its_own(container) {
                 owned_hops.push((container, field));
             }
             // Through a view that read no element (`t = o.inner`) the field runs ADD, as they
@@ -3389,8 +3525,17 @@ impl ViewWalk<'_> {
     /// view deeper than the slot ends, and so does one AT its depth that holds the payload's
     /// address (`c = r.g`, typed `S?`), which cannot re-read the absence.  A handle typed as
     /// the slot itself (`__nullable<S>`, the lowering's own temp) reads the discriminant on
-    /// every use and is spared, as the view of an overwritten place is (`@FR-B-Disturb`).
-    fn shake_payload_views(&mut self, place: (u16, u32), depth: u8, index: Option<(u32, i32)>) {
+    /// every use and is spared, as the view of an overwritten place is (`@FR-B-Disturb`).  So is
+    /// a view of the record the slot lies IN (`k` in `for k in x.m { k.o = null }`, `@FR-I-Item`):
+    /// an inline field adds no element read, so that view has the slot's depth, and it holds the
+    /// place written, not what the old value owned.
+    fn shake_payload_views(
+        &mut self,
+        place: (u16, u32),
+        depth: u8,
+        index: Option<(u32, i32)>,
+        slot: Option<u16>,
+    ) {
         let slot_handles: Vec<(u16, Option<Disturbance>)> = self
             .open
             .iter()
@@ -3398,7 +3543,8 @@ impl ViewWalk<'_> {
             .filter(|(view, c, _)| {
                 *c == place.0
                     && self.view_depth.get(view) == Some(&depth)
-                    && self.data.is_nullable_wrapper(self.function.tp(*view))
+                    && (self.data.is_nullable_wrapper(self.function.tp(*view))
+                        || self.view_holds_slot(*view, slot))
             })
             .map(|(view, _, _)| (*view, self.shaken.get(view).copied()))
             .collect();
@@ -3413,6 +3559,17 @@ impl ViewWalk<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the record `view` names holds the tagged slot of row `slot` in its own bytes.
+    fn view_holds_slot(&self, view: u16, slot: Option<u16>) -> bool {
+        let (Some(db), Some(slot)) = (self.database, slot) else {
+            return false;
+        };
+        let tp = self.function.tp(view).peel_link();
+        tp.base().heap_def_nr().is_some_and(|d| {
+            super::disturbance::holds_slot_inline(db, self.data.def(d).known_type(), slot)
+        })
     }
 
     /// [`Self::shake_places_deeper`] counting the views AT `min_depth` and below, so a
@@ -3507,9 +3664,9 @@ impl ViewWalk<'_> {
     /// at an overwrite in the body: a capture read after the `yield` reads what it bound.
     /// Shaken after the `yield`'s own operand is read, as a callee's write is.
     fn yield_hands_arguments_over(&mut self, stmt: &Value) {
-        if self.variant_views.is_empty()
-            || crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_VIEW_END").is_some())
-        {
+        let variants = !self.variant_views.is_empty()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_VIEW_END").is_some());
+        if !variants && self.plain_binds.is_empty() {
             return;
         }
         let mut yields = false;
@@ -3519,6 +3676,10 @@ impl ViewWalk<'_> {
             }
         });
         if !yields {
+            return;
+        }
+        self.shake_at_yield();
+        if !variants {
             return;
         }
         let hit: Vec<((u16, u32), u8)> = self
@@ -3882,6 +4043,7 @@ impl ViewWalk<'_> {
             .filter(|d| self.function.group_write_views.contains_key(d))
             .collect();
         used.extend(via_elements);
+        used.extend(self.plain_parents(&used));
         for v in used {
             if let Some(cause) = self.shaken.get(&v).copied() {
                 record_cause(&mut self.out, v, cause);
@@ -4091,7 +4253,7 @@ fn established_stores(
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) || crate::data::is_collection(function.tp(v).peel_link())
             || matches!(function.tp(v).peel_link().base(), Type::Tuple(elems)
-                if elems.iter().any(crate::data::is_dbref)))
+                if elems.iter().any(|m| crate::data::is_dbref(m.base()))))
             && !function.is_compiler_generated(v)
         {
             out.insert(v);
@@ -4135,7 +4297,7 @@ fn established_stores(
         // absent member replaces nothing ([`absent_member_fills`]).
         Value::TuplePut(t, i, _)
             if matches!(function.tp(*t).peel_link().base(), Type::Tuple(elems)
-                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref))
+                if elems.get(usize::from(*i)).is_some_and(|m| crate::data::is_dbref(m.base())))
                 && !absent_fills.contains(&std::ptr::from_ref(v)) =>
         {
             note(*t, &mut out);

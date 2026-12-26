@@ -22,13 +22,13 @@ use crate::variables::Function;
 
 /// Where a node lies: the loops around it, outermost first, and its source line.
 #[derive(Clone, Default)]
-struct At {
-    loops: Vec<u32>,
-    line: u32,
+pub(super) struct At {
+    pub(super) loops: Vec<u32>,
+    pub(super) line: u32,
 }
 
 impl At {
-    fn in_innermost_of(&self, build: &At) -> bool {
+    pub(super) fn in_innermost_of(&self, build: &At) -> bool {
         build.loops.last().is_some_and(|l| self.loops.contains(l))
     }
 
@@ -53,7 +53,7 @@ struct Capture {
 
 /// The assignments, captured closures and returns of one body.
 #[derive(Default)]
-struct Body<'a> {
+pub(super) struct Body<'a> {
     sets: Vec<(u16, &'a Value, At)>,
     captures: Vec<Capture>,
     /// `(from, to)`: the struct in `from` is copied into a place of `to`.
@@ -63,7 +63,7 @@ struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn walk(&mut self, n: &'a Value, at: &At, data: &Data) {
+    pub(super) fn walk(&mut self, n: &'a Value, at: &At, data: &Data) {
         let n = n.unspan();
         match n {
             Value::Set(t, rhs) => self.sets.push((*t, rhs, at.clone())),
@@ -155,6 +155,30 @@ impl<'a> Body<'a> {
                 .find(|h| self.outlives(*h, c, vars))
                 .map(|h| (h, at.line))
         })
+    }
+
+    /// Do two variables from outside the innermost loop around the build of `record` take its
+    /// closure in that loop (`f = fn() { … }; if c { g = f; }`)?
+    pub(super) fn kept_twice(&self, record: u16, at: &At, after: usize, vars: &Function) -> bool {
+        let build = Capture {
+            record,
+            x: u16::MAX,
+            at: at.clone(),
+            after,
+        };
+        let held = self.holders(record, vars);
+        let mut keepers = HashSet::default();
+        for (t, rhs, set) in &self.sets {
+            if set.in_innermost_of(at)
+                && held.contains(t)
+                && hands_on(rhs, record, &held)
+                && !vars.name(*t).starts_with("__")
+                && self.outlives(*t, &build, vars)
+            {
+                keepers.insert(*t);
+            }
+        }
+        keepers.len() > 1
     }
 
     /// The variables of the text a closure put in `host` reaches: `host` itself, or what a

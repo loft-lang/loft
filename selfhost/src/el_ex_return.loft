@@ -1528,7 +1528,10 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (…or what a call through a fn-ref PARAMETER answered, `return f(4)`: `record_return`'s
   // leg for it.)
   fnref_src = el_ex_base::calls_a_fnref_parameter(vars, x);
-  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src) {
+  // (…or a part of a temporary that a call with no loft body answered, `json_parse(raw).item(1)`:
+  // read as it stands, its temporary lifted by the scope pass.)
+  part_src = el_ex_tail_view::views_a_temporary(e, vars, x);
+  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
     // (`bind_return_source`: an answer the slot's `fn(…) -> S?` says may be nothing is read once
@@ -1549,7 +1552,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       src = ir::NdVar { n: lrs };
     }
     // (`bind_return_source` runs on the second pass alone: `_ret_root_N` is minted there.)
-    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src {
+    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src && !part_src {
       root_call = el_ir::unspan(el_ex_assign::projection_root(e, x) ?? ir::NdNull);
       rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(match root_call { NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid, _ => ir::TyVoid })));
       pre = [el_ir::v_set(rr, root_call)];

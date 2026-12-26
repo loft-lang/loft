@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/scope_phase.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/scope_view_places.loft
 registered	loft#1665	The port refuses a text payload view that a disturbance materialises (`pre_scan_refusals`, "a text payload view"), so its walk names no such view.	selfhost/src/scope_phase.loft
 registered	@FR-R-WriteBack	the port owes it: the write-back sparing of a bind whose copy waits for its write-back; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@PLN249	the port owes it: under the per-file build (probed, no difference seen: probes/per-file/scopes_view_walk) `reassigned_ref_params` (selfhost/src/scope_view_walk.loft) reads the callee's body alone and answers none for a placed callee, and the header carries no `reassigns_ref` fact — loft-in-loft parity, @PLN91

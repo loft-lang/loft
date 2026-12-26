@@ -1176,6 +1176,7 @@ impl Parser {
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
             if !def.variables.done && !is_stdlib_sort_fn(&self.data, d_nr) {
+                let mut named: Option<HashMap<u16, ReplacePlace>> = None;
                 def.code.walk(&mut |n| {
                     if let Value::Loop(_) = n {
                         let mut has_walk = false;
@@ -1187,7 +1188,10 @@ impl Parser {
                                 has_walk = true;
                                 if let Some(raw) = self.replace_place_of(v) {
                                     let d1 = resolve_place_links(&raw, &links).steps.len();
-                                    let d2 = resolve_full_place(&raw, &links, &aliases).steps.len();
+                                    let named = named.get_or_insert_with(|| {
+                                        collect_definition_places(&def.code, &def.variables, self)
+                                    });
+                                    let d2 = resolve_full_place(&raw, &links, named).steps.len();
                                     let d = d1.max(d2);
                                     max_walk_steps = Some(max_walk_steps.map_or(d, |m| m.max(d)));
                                 }
@@ -2143,7 +2147,9 @@ impl Parser {
                     {
                         if exits_after {
                             *has_terminal_reorder = true;
-                        } else {
+                        } else if places_match_same_vec(&rp, src_places, &self.database)
+                            || self.shares_an_argument_store(env.d_nr, &rp, src_places)
+                        {
                             *refused = true;
                             let vname = display_vec_name(&self.vars, rp.root);
                             env.diagnostics.push((
@@ -2199,7 +2205,22 @@ impl Parser {
     /// at the other whatever the steps — the safe direction.  [`ReplacePlace::replaces`] is
     /// left alone: the replacement analysis reads it, and rebinding a parameter's NAME writes
     /// nothing a sibling reaches.
+    ///
+    /// `@FR-L-CapHeap` — a record a lambda captured is the caller's as an argument is, so each
+    /// capture counts as one more parameter ([`Self::shares_a_captured_store`]).
     fn shares_a_param_store(
+        &self,
+        d_nr: u32,
+        p: &ReplacePlace,
+        src_places: &[ReplacePlace],
+    ) -> bool {
+        self.shares_an_argument_store(d_nr, p, src_places)
+            || src_places
+                .iter()
+                .any(|sp| self.shares_a_captured_store(d_nr, p, sp))
+    }
+
+    fn shares_an_argument_store(
         &self,
         d_nr: u32,
         p: &ReplacePlace,
@@ -2207,6 +2228,60 @@ impl Parser {
     ) -> bool {
         let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
         !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
+    }
+
+    /// May `a` and `b`, one of them at least in a lambda's capture, name one store: two
+    /// captures, or a capture and an argument, whose types overlap?  Two places of the SAME
+    /// capture are compared by their steps.
+    fn shares_a_captured_store(&self, d_nr: u32, a: &ReplacePlace, b: &ReplacePlace) -> bool {
+        let captured = |p: &ReplacePlace| self.vars.label(p.root) == "__closure";
+        if !captured(a) && !captured(b) || a.root == b.root && a.steps.first() == b.steps.first() {
+            return false;
+        }
+        // What the program calls the value: a capture by its slot, an argument by itself.  A
+        // buffer the compiler adds is neither (`@FR-F-Ret`).
+        let named = |p: &ReplacePlace| -> Option<Vec<Type>> {
+            if captured(p) {
+                return Some(vec![self.captured_at(p).unwrap_or(Type::Unknown(0))]);
+            }
+            let given = self.vars.is_argument(p.root)
+                && !self
+                    .data
+                    .def(d_nr)
+                    .attributes()
+                    .iter()
+                    .any(|at| at.hidden && at.name == self.vars.name(p.root));
+            given.then(|| vec![self.vars.tp(p.root).clone()])
+        };
+        let (Some(ta), Some(tb)) = (named(a), named(b)) else {
+            return false;
+        };
+        let holds = |x: &Type, y: &Type| {
+            crate::data::type_may_hold(
+                &self.data,
+                x.peel_link(),
+                std::slice::from_ref(y.peel_link()),
+            )
+        };
+        ta.iter()
+            .any(|x| tb.iter().any(|y| holds(x, y) || holds(y, x)))
+    }
+
+    /// The type of the capture the place `p` of a closure record reads.
+    fn captured_at(&self, p: &ReplacePlace) -> Option<Type> {
+        let Type::Reference(rec, _) = self.vars.tp(p.root).base() else {
+            return None;
+        };
+        let Some(PlaceStep::Field { offset, .. }) = p.steps.first() else {
+            return None;
+        };
+        let known = usize::from(self.data.def(*rec).known_type());
+        let Parts::Struct(fields) = &self.database.types.get(known)?.parts else {
+            return None;
+        };
+        let name = &fields.iter().find(|f| f.position == *offset)?.name;
+        let at = self.data.attr(*rec, name);
+        (at != usize::MAX).then(|| crate::data::capture_type(&self.data, *rec, at))
     }
 
     /// The declared types the place `p` may have, read off its root variable and its steps:
@@ -2347,14 +2422,18 @@ impl Parser {
         );
         // @PLN241 P1a — does some call fail to show a mover's parameter apart from a walked
         // one?  Asked of the calls alone: it needs no type.
+        // A capture is no argument, so no call shows it apart.
         let seen_shared = movers.iter().any(|mp| {
-            crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+            src_places
                 .iter()
-                .filter(|o| src_places.iter().any(|sp| sp.root == **o))
-                .any(|o| {
-                    let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
-                    env.shared_at_calls.contains_key(&key)
-                })
+                .any(|sp| self.shares_a_captured_store(env.d_nr, mp, sp))
+                || crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+                    .iter()
+                    .filter(|o| src_places.iter().any(|sp| sp.root == **o))
+                    .any(|o| {
+                        let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
+                        env.shared_at_calls.contains_key(&key)
+                    })
         });
         if let Ok(f) = std::env::var("LOFT_TRACE_WALK_MOVE")
             && env.def_name.contains(&f)
@@ -2798,6 +2877,17 @@ impl Parser {
             if is_strict_holder_prefix(gp, src_places, &self.database) {
                 push_unique(grown, gp.clone());
             }
+        }
+        // `@FR-I-Position` — a reorder of what MAY be the walked vector under a capture's name:
+        // the walk is registered, so the reorder halts where it is that vector and only there.
+        if body_stmts.iter().any(|s| {
+            self.stmt_reordered_places(s, env).iter().any(|rp| {
+                src_places
+                    .iter()
+                    .any(|sp| self.shares_a_captured_store(env.d_nr, rp, sp))
+            })
+        }) {
+            return Some("reorder_capture");
         }
         if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
             return Some(why);
@@ -4124,10 +4214,32 @@ fn store_bases(vars: &Function, root: u16) -> Option<Vec<u16>> {
     Some(out)
 }
 
+/// The place each local of `code` is a view of, where every binding agrees.  A plain bind
+/// (`c = o.items[0]!`) is no name of its place: it holds what it was bound to whatever the
+/// place becomes (`@FR-B-Copy`), so a walk over `c.xs` is never read again through `o.items`.
 fn collect_local_source_aliases(
     code: &Value,
     vars: &Function,
     parser: &Parser,
+) -> HashMap<u16, ReplacePlace> {
+    collect_places(code, vars, parser, !crate::keys::copy_rule())
+}
+
+/// The place each local of `code` was defined from, a plain bind's too: how deep the effects
+/// are kept, since [`Parser::walk_source_places`] reads a walked bind where its definition is.
+fn collect_definition_places(
+    code: &Value,
+    vars: &Function,
+    parser: &Parser,
+) -> HashMap<u16, ReplacePlace> {
+    collect_places(code, vars, parser, true)
+}
+
+fn collect_places(
+    code: &Value,
+    vars: &Function,
+    parser: &Parser,
+    plain_binds: bool,
 ) -> HashMap<u16, ReplacePlace> {
     let mut out: HashMap<u16, Option<ReplacePlace>> = HashMap::default();
     code.walk(&mut |n| {
@@ -4135,6 +4247,7 @@ fn collect_local_source_aliases(
             && !vars.is_argument(*lhs)
             && !matches!(rhs.unspan(), Value::Null)
             && !super::walk_replace::is_walk_copy(rhs, vars)
+            && (plain_binds || !crate::scopes::plain_bind(vars, *lhs, rhs))
         {
             let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
             out.entry(*lhs)

@@ -1244,6 +1244,50 @@ impl Stores {
         None
     }
 
+    /// The element type and the key field of the keyed collection type `db_tp` that byte `offset`
+    /// of an element lies in, both by name; `None` for no key's byte or no keyed collection.
+    pub(crate) fn key_holding(&self, db_tp: u16, offset: i64) -> Option<(String, String)> {
+        let (content, keys): (u16, Vec<u16>) = match &self.types.get(db_tp as usize)?.parts {
+            Parts::Hash(c, k) | Parts::Radix(c, k) => (*c, k.clone()),
+            Parts::Trie(c, k) => (*c, vec![*k]),
+            Parts::Sorted(c, k) | Parts::Ordered(c, k) | Parts::Index(c, k) => {
+                (*c, k.iter().map(|(f, _)| *f).collect())
+            }
+            _ => return None,
+        };
+        let owner = self.key_owner(content);
+        let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            &self.types[owner as usize].parts
+        else {
+            return None;
+        };
+        let at = offset - i64::from(self.key_base(content));
+        let name = keys
+            .iter()
+            .filter_map(|k| fields.get(*k as usize))
+            .find(|f| self.field_holds(owner, &f.name, at))?
+            .name
+            .clone();
+        Some((self.types[owner as usize].declared_name().to_string(), name))
+    }
+
+    /// Does byte `offset` of a record of type `tp` lie in its field `name`?
+    pub(crate) fn field_holds(&self, tp: u16, name: &str, offset: i64) -> bool {
+        let Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            self.types.get(tp as usize).map(|t| &t.parts)
+        else {
+            return false;
+        };
+        fields.iter().any(|f| {
+            let from = i64::from(f.position);
+            let size = self
+                .types
+                .get(f.content as usize)
+                .map_or(1, |t| i64::from(t.size));
+            f.name == name && f.position != u16::MAX && (from..from + size.max(1)).contains(&offset)
+        })
+    }
+
     /// THE key-arity chokepoint: every `(content type, absolute position)` ONE key field
     /// contributes, in comparison order.
     ///

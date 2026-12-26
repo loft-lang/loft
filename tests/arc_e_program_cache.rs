@@ -1730,6 +1730,34 @@ fn emitted_c(flags: &[&str], script: &std::path::Path, cache: Option<&std::path:
     fa::read_to_string(&c).expect("read the C")
 }
 
+/// `@FR-R-InlineLeaf` (loft#3045) — the image of the standard library another program left
+/// says what was parsed, never how this run compiles: the lambdas of a chain are inlined over
+/// it as they are over a parsed library.
+// @falsified-at: a89f155f60 — the chain's lambdas are called through a function in the C.
+#[test]
+fn a_program_over_a_cached_standard_library_writes_the_same_c() {
+    let tree = std::env::temp_dir().join(format!("loft_arce_modes_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tree);
+    fa::create_dir_all(&tree).expect("tree");
+    let other = tree.join("other.loft");
+    fa::write(&other, "fn main() { println(\"x\"); }\n").expect("script");
+    let script = tree.join("chain.loft");
+    fa::write(
+        &script,
+        "fn main() {\n  v = [1, 2, 3];\n  println(\"{v.filter(|n| { n > 1 }).map(|n| { n * 10 })}\");\n}\n",
+    )
+    .expect("script");
+    let cache = tree.join("cache");
+    let (ran, said) = run(&other, Some(&cache));
+    assert!(ran, "{said}");
+    assert!(
+        emitted_c(&["--native-emit"], &script, Some(&cache))
+            == emitted_c(&["--native-emit"], &script, None),
+        "the C over a cached standard library differs from the C over a parsed one"
+    );
+    let _ = fa::remove_dir_all(&tree);
+}
+
 /// `@FR-E-Assert` (loft#3044) — a shipped build leaves out the assertions, so what it caches
 /// is no image of the checked program.
 // @falsified-at: c4e0f317d2 — `--emit-c` after `--ship` writes C without the assertion.

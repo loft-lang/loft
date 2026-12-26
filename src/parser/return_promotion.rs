@@ -554,11 +554,17 @@ impl Parser {
         }
         let copy_bind = copied.is_some();
         let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
+        // `@FR-F-Ret` — once an earlier exit answered through the buffer (`dep` names it), the
+        // signature tells every caller that the answer is in it, so a named RECORD at the tail
+        // is copied in as a vector is; skipped, it left in a store nobody frees (loft#3072).
+        // `LOFT_NO_RECORD_TAIL_DELIVERY=1` skips it.
+        let published = self.return_buffer().is_some_and(|(a, _)| dep.contains(&a))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_RECORD_TAIL_DELIVERY").is_some());
         if reassigned
             && !(!is_work_ref
                 && ctx.is_plain_fn
                 && ctx.site == RetSite::BlockTail
-                && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _)))
+                && (published || matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))))
         {
             return RetPromotion::SkipReassigned;
         }
@@ -922,7 +928,11 @@ impl Parser {
                 // one store as its input and its output, and a callee that answers its
                 // argument clears the buffer before copying it in, so it answers `[]`
                 // (loft#2690).  Copied instead, the call fills its own buffer first.
-                substitute: is_work_ref && !a1b_site && !Self::buffer_call_reads(body, v, buf_var),
+                // Nor a ref the return reads a FIELD of (`mk(i)!.w`): it holds the whole record.
+                substitute: is_work_ref
+                    && !a1b_site
+                    && !returns_own_field
+                    && !Self::buffer_call_reads(body, v, buf_var),
             };
         }
         // loft#2233's twin in a lambda: with no buffer to bind to, `Grow` would make the

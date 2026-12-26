@@ -328,6 +328,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
         primitive_input_size,
         tuple_input_types,
         worker_return_size,
+        packed,
     ) = {
         let ctx = crate::parallel::ParallelCtx::of(stores)
             .unwrap_or_else(|| panic!("{fn_label} called outside State::execute()"));
@@ -381,6 +382,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
             primitive_input_size,
             tuple_input_types,
             worker_return_size,
+            crate::variants::par_packed_type(data, stores, d_nr),
         )
     };
 
@@ -454,6 +456,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
                 n_hidden_dests,
                 primitive_input_size,
                 tuple_input_types,
+                packed,
             );
             let n = refs.len() as i64;
             stores.par_ref_buffer_stack.push((refs, adopted));

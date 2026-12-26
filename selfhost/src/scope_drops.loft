@@ -11,6 +11,7 @@
 // of the scope and lifetime tracker (@I60).
 
 use ir;
+use el_ir;
 use types;
 use own;
 use scope_fn;
@@ -41,7 +42,7 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       // The holder a function value's answer is lifted into, for an element read out of it: no
       // buffer names that store, so the holder is its owner (loft#2984).
       lifted = env_variable("LOFT_NO_BINDS_IN_ARMS") == null && scope_fn::fn_label(f, v).starts_with("__lift_") && scope_fn::proxy_says_owned(f, v);
-      subject = if lifted || scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
+      subject = if lifted || scope_fn::has(s.self_dropping_buffers, v) || scope_fn::has(s.par_hooked, v) { v } else { delivered_binding(f, v) };
       if subject < 0 {
         return null;
       }
@@ -64,6 +65,72 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   }
   live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
   ir::NdIf { cond: live, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
+}
+
+// The release a scope end runs on a value of type `t` (`Data::release_cascade_nr`): a record's
+// cascade, a vector's over its elements, `NONE` for a type whose end runs no hook.
+pub fn release_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT) -> integer {
+  d = own::heap_def_nr(t);
+  if d != null {
+    return opt_names::drop_cascade_nr(b, d!);
+  }
+  match scope_fn::base(t) {
+    TyVector { inner } => collection_cascade_nr(s, b, inner),
+    _ => opt_names::NONE
+  }
+}
+
+// `@FR-H-Drop`, loft#3053 — `v` is bound to `value`: where that is a `par` loop's row whose round
+// runs its hook (`hooked_par_rows`), the loop runs those of the rows it did not reach.
+pub fn par_row_bound(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) {
+  if !scope_fn::has(s.par_hooked, v) {
+    return;
+  }
+  len_var = scope_scan::mapped(s, scope_fn::deps(f, v)[0]!);
+  index = row_index(value, scope_fn::def_nr(b, "n_parallel_buf_get_ref"));
+  if index < 0 || scope_scan::get(s.par_rows, len_var) < 0 {
+    return;
+  }
+  to = scope_scan::mapped(s, index);
+  read = if to == index { value } else { el_ir::replace_var(value, index, ir::NdVar { n: to }) };
+  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [read] };
+  run = ir::NdCall { def_nr: release_cascade_nr(s, b, scope_fn::tp(f, v)), args: [read] };
+  s.par_unreached = [for u in s.par_unreached if u.len != len_var { u }];
+  s.par_unreached += [scope_scan::ParUnreached { len: len_var, index: to, hook: ir::NdIf { cond: live, t: run, f: ir::NdNull } }];
+}
+
+// The variable that names the row in a read of a `par` queue's row, -1 for none.
+fn row_index(n: ir::Node, row: integer) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return -1;
+      }
+      if def_nr != row {
+        return row_index(args[0]!, row);
+      }
+      match scope_fn::unspan(args[0]!) { NdVar { n: i } => i, _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+// The hooks of the rows the `par` loop with its row count in `len_var` did not reach, in their
+// order: the workers made them, and no round releases them.
+pub fn par_unreached_hooks(s: scope_scan::Scopes, b: ir::Bundle, len_var: integer) -> vector<ir::Node> {
+  for u in s.par_unreached {
+    if u.len == len_var {
+      i = ir::NdVar { n: u.index };
+      next = scope_fn::op(b, "OpAddInt", [i, ir::NdInt { n: 1 }]);
+      past = scope_fn::op(b, "OpLeInt", [ir::NdVar { n: len_var }, i]);
+      return [el_ir::v_loop([
+        scope_fn::v_set(u.index, next),
+        ir::NdIf { cond: past, t: ir::NdBreak { n: 0 }, f: ir::NdNull },
+        u.hook
+      ], "par rows not reached")];
+    }
+  }
+  []
 }
 
 // The variable whose scope-end hook `op` is (-1 for none).

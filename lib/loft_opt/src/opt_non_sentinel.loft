@@ -609,7 +609,9 @@ pub fn non_sentinel_vars_seeded(b: ir::Bundle, p: Proof, d: integer, extra: vect
   // finds (`Data::def_nr`, through the program's imports too), as the Rust proof asks: an
   // instance or a twin a name lookup of the program's source does not reach is seeded nothing.
   proven_params(b, p);
-  if opt_names::image_def_nr(b, def.variables.name) == d {
+  vn = def.variables.name;
+  vfull = if vn.starts_with("n_") || vn.starts_with("t_") || vn.starts_with("Op") { vn } else { "n_{vn}" };
+  if opt_names::image_def_nr(b, vfull) == d {
     for f in p.params[d]!.flags {
       if f && f#index < count {
         vars[f#index] = true;

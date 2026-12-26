@@ -1146,7 +1146,8 @@ pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
         }
       }
     }
-    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row }];
+    pack = lower::par_packed_type(b, w);
+    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row, pack: pack, pack_size: if pack < 0 { 0 } else { types::enum_parent_size(b.types, pack) } }];
   }
   out
 }

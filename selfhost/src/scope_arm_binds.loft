@@ -22,6 +22,7 @@ use scope_fn;
 use scope_move_elide;
 
 struct Arms {
+  append: integer,
   // The locals a branch is asked of.
   asked: vector<boolean>,
   // The locals an earlier statement names: a bind of any other declares it.
@@ -48,6 +49,7 @@ pub fn bind_in_arms(b: ir::Bundle, from: integer) {
     return;
   }
   get_field = scope_fn::def_nr(b, "OpGetField");
+  append = scope_fn::def_nr(b, "OpAppendVector");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
       if d.def_type != 1 || len(d.code) == 0 {
@@ -57,7 +59,7 @@ pub fn bind_in_arms(b: ir::Bundle, from: integer) {
       if len([for a in asked if a { 1 }]) == 0 {
         continue;
       }
-      arms = Arms { asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field, minted: [] };
+      arms = Arms { append: append, asked: asked, named: [for _ in d.variables.variables { false }], get_field: get_field, minted: [] };
       d.code = [declared(walk(d.code[0]!, d.variables, arms), arms.minted)];
     }
   }
@@ -149,6 +151,10 @@ fn walk(n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
       arms.minted += [own.w];
       views(f, q, [own.w]);
     },
+    NdCall { def_nr, args } => if def_nr == arms.append && len(args) == 3 && is_place(args[0]!) && !(scope_fn::unspan(args[1]!) is NdVar) && hands_on(args[1]!, arms) {
+      mine = append_arm(args[1]!, args[0]!, args[2]!, arms.append);
+      changed = true;
+    },
     _ => {}
   }
   names_it = binds_or_reads(mine);
@@ -161,6 +167,61 @@ fn walk(n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
   }
   walked = ir_pass_tree::with_children(mine, [for c in kids { walk(c, f, arms) }]);
   match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: walked }, _ => walked }
+}
+
+// A local, or a field of one: a place that reads the same in every arm.
+fn is_place(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar => true,
+    NdInt => true,
+    NdCall { args } => len(args) > 0 && len([for a in args if !is_place(a) { 1 }]) == 0,
+    _ => false
+  }
+}
+
+// A block whose value is appended whole: a literal or a comprehension, whose backing the append
+// itself names.
+fn is_literal_block(name: text) -> boolean {
+  name == "Vector" || name == "Vector comprehension"
+}
+
+// Does an arm of `n` answer a droppable vector this function owns by name?
+fn hands_on(n: ir::Node, arms: Arms) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => asks(arms, v),
+    NdIf { t, f } => hands_on(t, arms) || hands_on(f, arms),
+    NdBlock { block } => !is_literal_block(block[0].name) && len(block[0].operators) > 0 && hands_on(block[0].operators[-1]!, arms),
+    NdInsert { items } => len(items) > 0 && hands_on(items[-1]!, arms),
+    _ => false
+  }
+}
+
+// `dst += n` written where each arm of `n` makes its value (`@FR-H-Move`, loft#3097): the arm that names a
+// local moves it, and on every other path the local keeps its elements.
+fn append_arm(n: ir::Node, dst: ir::Node, elem: ir::Node, append: integer) -> ir::Node {
+  u = scope_fn::unspan(n);
+  match u {
+    NdNull => return ir::NdInsert { items: [] },
+    NdBreak => return u,
+    NdContinue => return u,
+    NdReturn => return u,
+    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: in_block(append_arm(t, dst, elem, append)), f: in_block(append_arm(f, dst, elem, append)) },
+    NdBlock { block } => {
+      bl = block[0];
+      if (bl.result[0] ?? ir::TyVoid) is TyNever {
+        return u;
+      }
+      if !is_literal_block(bl.name) && len(bl.operators) > 0 {
+        ops = bl.operators[..len(bl.operators) - 1] + [append_arm(bl.operators[-1]!, dst, elem, append)];
+        return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      return ir::NdInsert { items: items[..len(items) - 1] + [append_arm(items[-1]!, dst, elem, append)] };
+    },
+    _ => {}
+  }
+  ir::NdCall { def_nr: append, args: [dst, n, elem] }
 }
 
 fn binds_or_reads(n: ir::Node) -> integer {

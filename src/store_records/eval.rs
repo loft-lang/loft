@@ -376,7 +376,9 @@ impl Run<'_> {
                 } else {
                     Vec::new()
                 };
+                self.refilled = None;
                 let (mut st, out) = self.assign(v, *x, val, st)?;
+                let refilled = self.refilled.take();
                 if child_rec {
                     if let Some((h, slot, _)) = self.hosted_place(val, "OpChildRec") {
                         self.hosted_in.insert(*x, (h, slot));
@@ -416,6 +418,9 @@ impl Run<'_> {
                 for src in carried_from {
                     if src != *x {
                         Self::carry_points(&mut st, src, *x);
+                    } else if let Some(r) = refilled.as_ref().filter(|r| r.buffer == src) {
+                        // `h = f(s, h)`: the answer is `h`'s own record, made anew by the call.
+                        r.put_back(&mut st);
                     }
                 }
                 self.frame_reads(&mut st, *x, val);
@@ -1173,8 +1178,36 @@ impl Run<'_> {
         val: &Value,
         st: State,
     ) -> Option<(State, Val)> {
+        let viewed = self.viewed_members(x, val, &st);
         let st = self.forget_members(x, val, st);
-        self.assign_bound(node, x, val, st)
+        let (mut s, out) = self.assign_bound(node, x, val, st)?;
+        for (k, value) in &viewed {
+            self.bind(&mut s, *k, value);
+        }
+        Some((s, out))
+    }
+
+    /// `@FR-B-Copy` — a tuple local bound from another one (`__ref_1 = t`, what a destructure
+    /// and a tuple pattern read) names, in each member whose type borrows from `t`, the store
+    /// that member of `t` names: a read through it after `t.0` was replaced is a use after the
+    /// store's end.  `LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed.
+    fn viewed_members(&self, x: u16, val: &Value, st: &State) -> Vec<(u16, Val)> {
+        let function = &self.data.def(self.d_nr).variables;
+        let (Value::Var(t), crate::data::Type::Tuple(ms)) = (val.unspan(), function.tp(x).base())
+        else {
+            return Vec::new();
+        };
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_VIEW").is_some()) {
+            return Vec::new();
+        }
+        (0u16..)
+            .zip(ms)
+            .filter(|(_, tp)| tp.depend().contains(t))
+            .filter_map(|(i, _)| {
+                let from = member_key(*t, i).filter(|k| st.vars.contains_key(k))?;
+                Some((member_key(x, i)?, Self::read(st, from)))
+            })
+            .collect()
     }
 
     /// A tuple literal (after its block's leading statements) bound into tuple local `x`: each
@@ -1443,10 +1476,10 @@ impl Run<'_> {
     /// later reads and the vector's own free then meet.  A worker answering a store of its own
     /// hands it to the par buffer, which `n_parallel_buf_drop_ref` releases: the records do not
     /// follow that buffer, so such a row (and a row outside any queue) stays unknown.
-    pub(super) fn par_row(&self) -> Val {
-        match self.par_sources.last() {
-            Some((input, worker)) if self.summaries.get(worker) == Some(&Summary::Arg(0)) => Val {
-                pts: input.pts.clone(),
+    pub(super) fn par_row(&self, st: &State) -> Val {
+        match st.par_open.iter().rev().find(|q| q.refs) {
+            Some(q) if self.summaries.get(&q.worker) == Some(&Summary::Arg(0)) => Val {
+                pts: q.input.pts.clone(),
                 corr: BTreeSet::new(),
             },
             _ => Val::unknown(),

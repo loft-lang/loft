@@ -1,9 +1,9 @@
 uncarried	0
 port	selfhost/src/el_refhome.loft
 port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_match_checks.loft
 port	selfhost/src/scope_by_index.loft
 registered	@C162	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-P-Alt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Alt-Same	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Opt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-W-Lit	the port types a decimal literal pattern under the active width regime in the elaborator's pattern file (`pattern_literal`)	selfhost/src/el_ex_pattern.loft

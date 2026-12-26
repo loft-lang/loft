@@ -37,6 +37,7 @@ static uint16_t loft_par_take(loft_cx *cx, loft_par_move *m, uint32_t k, int *fr
     return *slot;
 }
 
+/* `kt` is 0xFFFF for rows that are packed (`loft_par_pack`): they hold no stored reference. */
 static void loft_par_move_rows(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, uint16_t kt, loft_par_slot *b, loft_word lo,
                                loft_word hi, uint32_t parent_n) {
     loft_par_move m = { cx->stores, cx->nstores, parent_n, 0 };
@@ -61,7 +62,7 @@ static void loft_par_move_rows(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes
         int fresh;
         b[i].r.store_nr = loft_par_take(cx, &m, r.store_nr, &fresh);
         b[i].adopted = (uint8_t) fresh;
-        loft_refs_push_tp(cx, &todo, b[i].r, kt);
+        if (kt != 0xFFFF) loft_refs_push_tp(cx, &todo, b[i].r, kt);
     }
     loft_refs seen = { 0, 0, 0, 0 };
     for (size_t w = 0; w < todo.n; w++) {

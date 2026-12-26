@@ -518,11 +518,26 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   kept: vector<ir::Node> = [];
   for op in out {
     drop = false;
+    cur = op;
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if el::def(e, def_nr).name == "OpSetInt4" && len(args) == 3 && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+        if el::def(e, def_nr).name == "OpSetInt4" && len(args) == 3 && el_ir::unspan(args[0]) == ir::NdVar { n: buf } && el_ir::unspan(args[2] ?? ir::NdNull) == ir::NdInt { n: 0 } {
           match el_ir::unspan(args[1] ?? ir::NdNull) {
-            NdInt { n: off } => { drop = replaced.contains(off) && el_ir::unspan(args[2] ?? ir::NdNull) == ir::NdInt { n: 0 }; },
+            NdInt { n: off } => {
+              if replaced.contains(off) {
+                drop = true;
+              } else {
+                for aid in 0..len(el::def(e, td).attributes) {
+                  vattr = el::def(e, td).attributes[aid]!;
+                  if el_types::base(vattr.typedef[0] ?? ir::TyVoid) is TyVector && el_schema::field_position(e, el::def(e, td).known_type, vattr.name) == off {
+                    vfg = el_ex_base::field_get(e, td, aid, ir::NdVar { n: buf });
+                    if vfg != null {
+                      cur = el::cl(e, "OpClearVector", [vfg!]);
+                    }
+                  }
+                }
+              }
+            },
             _ => {}
           }
         }
@@ -530,7 +545,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
       _ => {}
     }
     if !drop {
-      kept += [op];
+      kept += [cur];
     }
   }
   // (A field value that runs anything but a pure read — a call that may write the parameter,

@@ -864,6 +864,117 @@ fn a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_bac
     }
 }
 
+/// The programs of the two tests below: a check that fails for one row, in every form a worker
+/// is started in.  Each is (name, source, what a production run prints).
+const FAILS_IN_A_WORKER: [(&str, &str, &str); 7] = [
+    (
+        "integer",
+        "fn chk(n: integer) -> integer { assert(n != 3, \"three\"); n }\n\
+         fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } println(\"sum {t}\"); }\n",
+        "sum 10\n",
+    ),
+    (
+        "text",
+        "fn chk(n: integer) -> text { assert(n != 3, \"three\"); \"{n}\" }\n\
+         fn main() { v = [1, 2, 3, 4]; t = \"\"; for x in v par(r = chk(x), 4) { t += r; } println(t); }\n",
+        "1234\n",
+    ),
+    (
+        "record",
+        "struct R { n: integer }\n\
+         fn chk(n: integer) -> R { assert(n != 3, \"three\"); R { n: n } }\n\
+         fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r.n; } println(\"sum {t}\"); }\n",
+        "sum 10\n",
+    ),
+    (
+        "discard",
+        "fn chk(n: integer) -> integer { assert(n != 3, \"three\"); n }\n\
+         fn main() { v = [1, 2, 3, 4]; for x in v par(r = chk(x), 4) { } println(\"after\"); }\n",
+        "after\n",
+    ),
+    (
+        "arm",
+        "fn chk(n: integer) { assert(n != 3, \"three\"); }\n\
+         fn main() { parallel { chk(3); chk(4); } println(\"after\"); }\n",
+        "after\n",
+    ),
+    (
+        "nested",
+        "fn chk(n: integer) -> integer { assert(n != 3, \"three\"); n }\n\
+         fn row(n: integer) -> integer { v = [n, n + 1]; t = 0; for x in v par(r = chk(x), 2) { t += r; } t }\n\
+         fn main() { v = [1, 3, 5]; t = 0; for x in v par(r = row(x), 3) { t += r; } println(\"sum {t}\"); }\n",
+        "sum 21\n",
+    ),
+    (
+        "starter",
+        "fn chk(n: integer) -> integer { n }\n\
+         fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } assert(t != 10, \"three\"); println(\"sum {t}\"); }\n",
+        "sum 10\n",
+    ),
+];
+
+/// A program none of whose checks fails, with a `par` and arms: it must exit 0.
+const HOLDS_IN_A_WORKER: &str = "fn chk(n: integer) -> integer { assert(n != 9, \"nine\"); n }\n\
+     fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } parallel { chk(1); chk(2); } println(\"sum {t}\"); }\n";
+
+/// loft#3046 — a production run goes on past
+/// a check that fails and exits 1, wherever the check ran: in the starter, a `par` worker, an
+/// arm, or a worker's own `par`.  The program prints all it computes, and a run without a
+/// failed check exits 0.
+///
+/// @falsified-at: 3443e66227 — on `--interpret` every form but `starter` exited 0.
+#[test]
+fn a_check_that_fails_in_a_worker_makes_a_production_run_exit_1_on_both_backends() {
+    for backend in ["--interpret", "--native"] {
+        let production = |src: &str, tag: &str| {
+            let dir = std::env::temp_dir().join(format!("loft_wprod_{}_{tag}", std::process::id()));
+            fa::create_dir_all(&dir).expect("mkdir");
+            let path = dir.join("p.loft");
+            fa::write(&path, src).expect("write");
+            let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+                .args([backend, "--production", path.to_str().unwrap()])
+                .env("LOFT_TIMEOUT", "120")
+                .output()
+                .expect("spawn loft");
+            let _ = fa::remove_dir_all(&dir);
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        for (name, src, prints) in FAILS_IN_A_WORKER {
+            assert_eq!(
+                production(src, name),
+                (Some(1), prints.to_string()),
+                "{backend} {name}"
+            );
+        }
+        assert_eq!(
+            production(HOLDS_IN_A_WORKER, "holds"),
+            (Some(0), "sum 10\n".to_string()),
+            "{backend}: no check failed"
+        );
+    }
+}
+
+/// loft#1053, loft#3047 — outside production the same checks stop the whole program with the
+/// check's message and exit 1, whatever the worker was to return: a call that halted has no
+/// result to read.
+///
+/// @falsified-at: 3443e66227 — `text` ended in a SIGSEGV on `--interpret`.
+#[test]
+fn a_check_that_fails_in_a_worker_stops_the_program_on_both_backends() {
+    for backend in ["--interpret", "--native"] {
+        for (name, src, _) in FAILS_IN_A_WORKER {
+            let (code, out, err) = run(backend, src, &format!("wdev_{name}"));
+            assert!(
+                code == 1 && out.is_empty() && err.contains("assertion failed: three"),
+                "{backend} {name}: ({code})\n{out}\n{err}"
+            );
+        }
+    }
+}
+
 /// `exit(code)` is the program's own verdict (@PLN179 finding 009): it ends the program with
 /// `code` as the status, says nothing, and keeps what was printed — on BOTH backends, and
 /// from inside a method called in a loop, where the interpreter's halt is a dispatch-loop

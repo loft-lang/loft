@@ -17,6 +17,7 @@ use el_definitions;
 use el_expressions;
 use el_ex_instance;
 use el_ex_match;
+use el_ex_match_checks;
 use el_tret;
 use el_buffers;
 use el_headers;
@@ -30,6 +31,7 @@ use el_drop;
 use el_ship_assertions;
 use el_upgrade;
 use scope_by_index;
+use backslash_path;
 
 // The standard library's files, in the order `Parser::parse_dir` reads them.
 pub fn stdlib_files(dir: text) -> vector<text> {
@@ -83,7 +85,7 @@ fn settle(e: el::El) {
   el_headers::note_copied_callees(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
-  el_ex_match::check_match_post_pass2(e);
+  el_ex_match_checks::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -116,6 +118,10 @@ pub fn standard_library(dir: text) -> el::El {
 pub fn program(e: el::El, f: text) -> boolean {
   e.default = false;
   e.source = el::MAIN_SOURCE;
+  if backslash_path::has_backslash(f) {
+    diagnostics::add_at(e.diags, diagnostics::DG_ERROR, backslash_path::refusal_message(f), f, 1, 1);
+    return false;
+  }
   if !elab_source(e, f) {
     return false;
   }

@@ -110,7 +110,9 @@ LOFT_BUILD_TIMES=1 python3 selfhost/bench/lil_check.py prog.loft
 ```
 
 The check builds the tools your file is part of, and only those; the others are taken from this
-checkout or from GitHub.  One line says where each came from:
+checkout or from GitHub.  After an edit of the compiler alone none is built: they are those of the
+loft you started from ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
+One line says where each came from:
 
 ```
 check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools pre-release; lil_vm built here

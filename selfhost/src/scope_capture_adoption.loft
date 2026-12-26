@@ -27,6 +27,7 @@ use ir_pass_tree;
 use scope_backings;
 use scope_handles;
 use scope_view_walk;
+use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
 use binds;
@@ -383,7 +384,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         stays = !record_store_leaves_frame(s, b, f, local) && !scope_fn::has(delivered, local);
         borrows = c >= 0 && scope_fn::has(builds.reassigned_after_build, c)
           && scope_fn::has(builds.join_bound_builds, local * 65536 + c)
-          && len(join_arm_holders(f, builds, c)) > 0 && stays;
+          && frame_releases_a_join_arm(f, builds, c) && stays;
         if !borrows && env_variable("LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS") == null && c >= 0 && stays {
           bk = scope_scan::get(builds.backing, c);
           borrows = (env_variable("LOFT_NO_CALL_BUFFER_REBIND_DETACH") != null || rotated_through_buffers(code, ops, c))
@@ -419,7 +420,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         every_leaves = false;
       }
     }
-    if group_is_pairwise_exclusive(code, g) || every_leaves || group_leaver_is_per_run(s, b, f, g) {
+    if group_is_pairwise_exclusive(b, f, code, g) || every_leaves || group_leaver_is_per_run(s, b, f, g) {
       continue;
     }
     owners = scope_arm_release::adoption_owners(s, b, f, g, held);
@@ -465,16 +466,14 @@ pub fn group_every_record_leaves(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Fu
 // the frame keep its own release of `v`, because the records that adopted it form a group no
 // single member can own (`shared_owner_slot`)?  Then every member borrows.
 pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> boolean {
-  nm = scope_fn::name(f, v);
   for g in capture_store_adopters(b, f, builds).groups {
-    if len(g.locals) < 2 || group_is_pairwise_exclusive(s.def_code, g) || group_every_record_leaves(s, b, f, g)
+    if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, s.def_code, g) || group_every_record_leaves(s, b, f, g)
       || group_leaver_is_per_run(s, b, f, g) || !shared_owner_slot(g, adoption_owner_index(s, b, f, g)) {
       continue;
     }
     for i in 0..len(g.locals) {
       at = scope_capture_builds::capture_name(b, f, g.records[i]!, g.attrs[i]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if slot_takes_store_of(f, builds, g.locals[i]!, at, v) {
         return true;
       }
     }
@@ -727,7 +726,7 @@ fn releases_field_slot(ops: scope_scan::Ops, op: ir::Node, offs: vector<integer>
     NdIf { t } => {
       first = match scope_fn::unspan(t) { NdInsert { items } => items[0] ?? t, _ => t };
       match scope_fn::unspan(first) {
-        NdCall { def_nr: d, args } => if d == ops.free_if_distinct && len(args) > 0 {
+        NdCall { def_nr: d, args } => if (d == ops.free_if_distinct || d == ops.free_ref) && len(args) > 0 {
           match scope_fn::unspan(args[0]!) {
             NdCall { def_nr: g, args: ga } => if g == ops.get_dbref && len(ga) > 1 {
               o = ir_pass_tree::int_of(ga[1]!);
@@ -748,7 +747,7 @@ fn releases_field_slot(ops: scope_scan::Ops, op: ir::Node, offs: vector<integer>
 fn releases_slot(ops: scope_scan::Ops, op: ir::Node, slots: vector<integer>) -> boolean {
   match scope_fn::unspan(op) {
     NdIf { t } => match scope_fn::unspan(t) {
-      NdCall { def_nr: d, args } => if d == ops.free_if_distinct && len(args) > 0 {
+      NdCall { def_nr: d, args } => if (d == ops.free_if_distinct || d == ops.free_ref) && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdCall { def_nr: g, args: ga } => if g == ops.get_dbref && len(ga) > 1 {
             w = ir_pass_tree::var_of(ga[0]!);
@@ -1317,31 +1316,77 @@ fn subtree_builds_record(n: ir::Node, r: integer, by_def: boolean = false) -> bo
 // Can closure records `a` and `b`
 // never exist on the same run (`@FR-L-CapOne`): built in opposite arms of one branch, or one
 // inside an arm that returns and the other not?
-pub fn builds_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> boolean {
-  builds_exclusive(body, a, b, false)
+//
+// Inside a LOOP the arms exclude each other on one pass only: `f` built on the first pass and `g`
+// on the second both hold `v` behind the loop.  So a loop that builds both says nothing, unless it
+// makes the captured value `of` itself: the records of two passes then hold two stores.
+pub fn builds_are_mutually_exclusive(b: ir::Bundle, body: ir::Node, ra: integer, rb: integer, of: vector<integer>) -> boolean {
+  builds_exclusive(b, body, body, ra, rb, of, false)
+}
+
+// Does `n` itself give local `v` a value: an assignment of anything but null, or the store a
+// literal is built in?
+fn gives_value(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdSet { var: x, inner: rhs } => x == v && match scope_fn::unspan(rhs) {
+      NdNull => false,
+      NdCall { def_nr, args: _ } => b.data.definitions[def_nr]!.name != "OpNullRefSentinel",
+      _ => true
+    },
+    NdCall { def_nr, args } => b.data.definitions[def_nr]!.name == "OpDatabase" && len(args) > 0 && match scope_fn::unspan(args[0]!) {
+      NdVar { n: x } => x == v,
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// How many nodes of `n` give a local of `of` a value.
+fn values_given(b: ir::Bundle, n: ir::Node, of: vector<integer>) -> integer {
+  total = 0;
+  for v in of {
+    if gives_value(b, n, v) {
+      total += 1;
+    }
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    total += values_given(b, c, of);
+  }
+  total
 }
 
 // `builds_are_mutually_exclusive`
 // for two LAMBDAS, by definition number: what `@FR-L-CapOne` asks of two records, asked on pass 1
-// by the @C74 refusal of two closures over one written scalar (P17-G4).
-pub fn lambdas_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> boolean {
-  builds_exclusive(body, a, b, true)
+// by the @C74 refusal of two closures over one written scalar (P17-G4).  `of` is the scalar.
+pub fn lambdas_are_mutually_exclusive(b: ir::Bundle, body: ir::Node, la: integer, lb: integer, of: integer) -> boolean {
+  builds_exclusive(b, body, body, la, lb, [of], true)
 }
 
-// The walk both ask through.
-fn builds_exclusive(body: ir::Node, a: integer, b: integer, by_def: boolean) -> boolean {
-  u = scope_fn::unspan(body);
+// Does loop `n` make the captured value?  For a scalar (`by_def`), is it given its values in the
+// loop only: a variable of the pass?
+fn loop_makes(b: ir::Bundle, body: ir::Node, n: ir::Node, of: vector<integer>, by_def: boolean) -> boolean {
+  inside = values_given(b, n, of);
+  inside > 0 && (!by_def || inside == values_given(b, body, of))
+}
+
+// The walk both ask through, at node `n` of `body`.
+fn builds_exclusive(b: ir::Bundle, body: ir::Node, n: ir::Node, ra: integer, rb: integer, of: vector<integer>, by_def: boolean) -> boolean {
+  u = scope_fn::unspan(n);
   match u {
+    // Two passes run two arms.
+    NdLoop => if env_variable("LOFT_NO_LOOP_BUILDS_COEXIST") == null && subtree_builds_record(u, ra, by_def) && subtree_builds_record(u, rb, by_def) && !loop_makes(b, body, u, of, by_def) {
+      return false;
+    },
     NdIf { t, f } => {
-      ta = subtree_builds_record(t, a, by_def);
-      tb = subtree_builds_record(t, b, by_def);
-      fa = subtree_builds_record(f, a, by_def);
-      fb = subtree_builds_record(f, b, by_def);
+      ta = subtree_builds_record(t, ra, by_def);
+      tb = subtree_builds_record(t, rb, by_def);
+      fa = subtree_builds_record(f, ra, by_def);
+      fb = subtree_builds_record(f, rb, by_def);
       if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
         return true;
       }
       for arm in [t, f] {
-        if scope_free_vars::expr_ends_in_return(arm) && subtree_builds_record(arm, a, by_def) != subtree_builds_record(arm, b, by_def) {
+        if scope_free_vars::expr_ends_in_return(arm) && subtree_builds_record(arm, ra, by_def) != subtree_builds_record(arm, rb, by_def) {
           return true;
         }
       }
@@ -1349,7 +1394,7 @@ fn builds_exclusive(body: ir::Node, a: integer, b: integer, by_def: boolean) -> 
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if builds_exclusive(c, a, b, by_def) {
+    if builds_exclusive(b, body, c, ra, rb, of, by_def) {
       return true;
     }
   }
@@ -1357,11 +1402,19 @@ fn builds_exclusive(body: ir::Node, a: integer, b: integer, by_def: boolean) -> 
 }
 
 // Are the records adopting one store
-// pairwise unable to coexist?
-pub fn group_is_pairwise_exclusive(body: ir::Node, g: Adopters) -> boolean {
+// pairwise unable to coexist?  They hold one store, so what each captured says which value that is.
+pub fn group_is_pairwise_exclusive(b: ir::Bundle, f: ir::Function, body: ir::Node, g: Adopters) -> boolean {
+  of: vector<integer> = [];
+  for r in g.records {
+    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, r, g.attrs[r#index]!));
+    if c >= 0 && c < scope_fn::count(f) {
+      of += own::depend_of(scope_fn::tp(f, c));
+      of += [c];
+    }
+  }
   for i in 0..len(g.locals) {
     for j in i + 1..len(g.locals) {
-      if !builds_are_mutually_exclusive(body, g.locals[i]!, g.locals[j]!) {
+      if !builds_are_mutually_exclusive(b, body, g.locals[i]!, g.locals[j]!, of) {
         return false;
       }
     }
@@ -1371,9 +1424,9 @@ pub fn group_is_pairwise_exclusive(body: ir::Node, g: Adopters) -> boolean {
 
 // loft#2281: is WHICH record of the group
 // leaves the frame a fact of the run (one fn-ref bound to builds of two of its records, and that
-// fn-ref returned)?
+// fn-ref returned, or captured by a closure that leaves)?
 pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: Adopters) -> boolean {
-  if len(g.locals) < 2 || group_is_pairwise_exclusive(s.def_code, g) {
+  if len(g.locals) < 2 || group_is_pairwise_exclusive(b, f, s.def_code, g) {
     return false;
   }
   returned = false;
@@ -1382,17 +1435,75 @@ pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
       returned = true;
     }
   }
-  if !returned || scope_fn::count(f) == 0 {
+  if scope_fn::count(f) == 0 || (!returned && env_variable("LOFT_NO_CAPTOR_LEAVER") != null) {
     return false;
   }
   bound: vector<scope_scan::VarList> = [];
   per_run_walk(s.def_code, g.locals, s.ops.database, bound);
   for e in bound {
-    if len(e.items) > 1 {
+    if len(e.items) > 1 && (returned || len(leaving_captors(s, b, f, e.v)) > 0) {
       return true;
     }
   }
   false
+}
+
+// `@FR-L-CapOne` — the closure records that captured fn-ref `h` and leave the frame, flattened
+// `[record, slot offset, …]`.
+pub fn leaving_captors(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, h: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  captors_walk(s, f, s.def_code, h, found);
+  out: vector<integer> = [];
+  if len(found) == 0 {
+    return out;
+  }
+  // The declared return names the last closure built for a fn-ref; an earlier bind may be the one
+  // a run hands out (`g = fn() { f() }; if q { g = … } g`).
+  arms = returned_records_by_arm(s, b, f);
+  for r in found {
+    if r#index % 2 != 0 {
+      continue;
+    }
+    handed = false;
+    for arm in arms {
+      if scope_fn::has(arm.items, r) {
+        handed = true;
+      }
+    }
+    if handed || record_leaves_frame(s, b, f, r) {
+      out += [r, found[r#index + 1]!];
+    }
+  }
+  out
+}
+
+fn captors_walk(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, h: integer, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == s.ops.set_dbref && len(args) == 3 {
+      r = ir_pass_tree::var_of(args[0]!);
+      off = scope_view_places::int_arg(args, 1);
+      held = match scope_fn::unspan(args[2]!) {
+        NdCall { def_nr: c, args: inner } => if c == s.ops.fn_ref_closure && len(inner) > 0 { ir_pass_tree::var_of(inner[0]!) } else { null },
+        _ => null
+      };
+      if r != null && off != null && held != null && held! == h && scope_capture_builds::is_record_local(f, r!) {
+        known = false;
+        for x in out {
+          if x#index % 2 == 0 && x == r! && out[x#index + 1]! == off! {
+            known = true;
+          }
+        }
+        if !known {
+          out += [r!, off!];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    captors_walk(s, f, c, h, out);
+  }
 }
 
 fn per_run_walk(n: ir::Node, locals: vector<integer>, database: integer, bound: vector<scope_scan::VarList>) {
@@ -1432,6 +1543,21 @@ pub fn adoption_owner_index(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   0
 }
 
+// Does the slot named `attr` of the record `local` hold the store of `v`, by name or through `v`
+// as its backing?  A slot is looked up by its capture's name, and a pass's own copy of a value
+// bears the name of what it copies (`scope_loop_captures::copy`): the build says which of the two
+// locals it took, and a record holding the copy holds nothing of the original.
+fn slot_takes_store_of(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, local: integer, attr: text, v: integer) -> boolean {
+  named = scope_fn::var(f, attr);
+  for p in scope_scan::list_of(builds.adopted, local) {
+    c = p / 65536;
+    if c != named && scope_fn::is_skip_free(f, c) && scope_fn::name(f, c) == attr {
+      return c == v;
+    }
+  }
+  scope_fn::name(f, v) == attr || (named >= 0 && scope_capture_builds::backing_taken_by(builds, local, named) == v)
+}
+
 // The closure-record locals whose cascade
 // releases the store capture `v` names (`@FR-L-CapOwn`), read off the same grouping the
 // borrow-marking reads: a record local is null until its build runs, so it witnesses that the
@@ -1448,7 +1574,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   held = scope_arm_release::held_closures(s, b, f, groups);
   for g in groups {
     owners: vector<integer> = [];
-    if group_is_pairwise_exclusive(s.def_code, g) || group_leaver_is_per_run(s, b, f, g)
+    if group_is_pairwise_exclusive(b, f, s.def_code, g) || group_leaver_is_per_run(s, b, f, g)
       || (env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && group_every_record_leaves(s, b, f, g)) {
       owners = [for x in g.locals { x#index }];
     } else {
@@ -1462,8 +1588,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     locals: vector<integer> = [];
     for o in owners {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || slot_takes_store_of(f, builds, g.locals[o]!, at, v) {
         locals += [g.locals[o]!];
       }
     }
@@ -1492,7 +1617,7 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
     for o in 0..len(g.locals) {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if at == nm || (av >= 0 && scope_capture_builds::backing_taken_by(builds, g.locals[o]!, av) == v) {
         matched += [g.locals[o]!, g.records[o]!, g.attrs[o]!];
       }
     }
@@ -1507,7 +1632,7 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
     for o in 0..len(g.locals) {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if at == nm || (av >= 0 && scope_capture_builds::backing_taken_by(builds, g.locals[o]!, av) == v) {
         u_locals += [g.locals[o]!];
         u_records += [g.records[o]!];
         u_attrs += [g.attrs[o]!];
@@ -2809,7 +2934,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
         if cv == v {
           has_v = true;
         }
-        if scope_fn::fn_label(f, cv).starts_with("_build_src_") {
+        if scope_capture_builds::is_build_snapshot(f, cv) {
           has_snap = true;
         }
       }
@@ -2885,7 +3010,7 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_bu
   a = scope_capture_builds::capture_slot(b, f, record, nm);
   w = scope_fn::owner_witness(f, c);
   a >= 0 && scope_capture_builds::capture_slot(b, f, record, "{nm}__own") >= 0
-    && ((w >= 0 && w != scope_fn::NONE) || len(join_arm_holders(f, builds, c)) > 0)
+    && ((w >= 0 && w != scope_fn::NONE) || scope_fn::has(builds.branch_bound, c) || len(join_arm_holders(f, builds, c)) > 0)
     && !record_adopts_capture(b, f, builds, record, a)
 }
 
@@ -2898,6 +3023,23 @@ pub fn join_arm_holders(f: ir::Function, builds: scope_capture_builds::CaptureBu
     }
   }
   out
+}
+
+// The frame releases one of the stores join-bound capture `c` may be at the build: a temp
+// `join_arm_holders` names, or a name of the vector's own type: the BUFFER a call delivered it in,
+// the `_vec_N` a literal default is released by (loft#3118).  Neither hands anything to an owner
+// slot, but its release stands.
+fn frame_releases_a_join_arm(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, c: integer) -> boolean {
+  if len(join_arm_holders(f, builds, c)) > 0 {
+    return true;
+  }
+  for h in scope_scan::list_of(builds.join_arms_at_build, c) {
+    if h < scope_fn::count(f) && h != c && (scope_fn::fn_label(f, h).starts_with("__ref_") || scope_fn::fn_label(f, h).starts_with("_vec_"))
+      && !scope_fn::is_argument(f, h) && scope_fn::base(scope_fn::tp(f, h)) is TyVector && frame_owns_capture_store(f, h) {
+      return true;
+    }
+  }
+  false
 }
 
 // `@FR-L-CapOwn`: the compiler temps capture `c` only VIEWS after a second bind through `!` or

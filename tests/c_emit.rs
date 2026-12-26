@@ -2593,6 +2593,72 @@ int main(int argc, char **argv) {
     );
 }
 
+/// The step a store grows by, on both runtimes: 7/3 of what it has or the request, inside the
+/// word limit, and refused where a target of 32-bit addresses cannot hold the bytes — asked by
+/// number, since no test machine has the memory to grow a store that far.
+#[test]
+fn a_store_grows_by_the_same_step_on_both_runtimes() {
+    use loft::store::{MAX_STORE_WORDS, growth_step};
+    let (wide, narrow) = (i64::MAX as u64, u64::from(u32::MAX / 2));
+    // The most words whose bytes a 32-bit target can address.
+    let fits = (u32::MAX / 2) / 8;
+    let cells: [(u32, u32, u64, Option<u32>); 10] = [
+        (100, 101, wide, Some(233)),
+        (100, 500, wide, Some(500)),
+        // 7/3 of the store passes the word limit, then passes a `u32`.
+        (1_000_000_000, 1_000_000_001, wide, Some(1_431_655_765)),
+        (2_000_000_000, 2_000_000_001, wide, Some(2_000_000_001)),
+        (900_000_000, MAX_STORE_WORDS, wide, Some(MAX_STORE_WORDS)),
+        (600_000_000, 600_000_001, wide, Some(1_400_000_000)),
+        (100, fits, narrow, Some(fits)),
+        (100, fits + 1, narrow, None),
+        // 2^29 words are 2^32 bytes: a 32-bit byte count reads 0.
+        (100, 1 << 29, narrow, None),
+        // The request fits and the step does not.
+        (200_000_000, 200_000_001, narrow, None),
+    ];
+    let mut c = String::from(
+        "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n",
+    );
+    c.push_str(include_str!("../src/c/loft_width.h"));
+    c.push_str(include_str!("../src/c/loft_cx.h"));
+    c.push_str(include_str!("../src/c/loft_store.h"));
+    c.push_str("int main(void) {\n");
+    let mut want = String::new();
+    for (size, to, most, words) in cells {
+        assert_eq!(
+            growth_step(size, to, most),
+            words,
+            "{size} words asked for {to} with {most} bytes to address"
+        );
+        let _ = writeln!(
+            c,
+            "    printf(\"%u\\n\", loft_growth_step({size}u, {to}u, UINT64_C({most})));"
+        );
+        let _ = writeln!(want, "{}", words.unwrap_or(0));
+    }
+    c.push_str("    return 0;\n}\n");
+    let dir = scratch("growth_step");
+    let (src, exe) = (dir.join("step.c"), dir.join("step"));
+    fa::write(&src, &c).expect("write C");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2", "-pedantic", "-Werror"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "cc rejected loft_store.h:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run the growth program");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+}
+
 /// A seeded LCG, the same sequence on every run and every machine.  Only the mapped-store
 /// sequences draw from it, so it is built where they are.
 #[cfg(feature = "mmap")]
@@ -8167,6 +8233,128 @@ fn a_released_path_stays_bounded_where_it_used_to_leak() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Render-Child` — a document nested deeper than one stack carries, read or rendered by a
+/// process that can start no thread for the next stack, ends in a parse error or in a message.
+///
+/// It went on in the stack it had.  A limit of one process lets the program start and no thread after it.
+/// 400 levels fit the first stack; 40 000 do not fit any one.
+///
+/// Expected, fixed in advance: 400 levels read, on C and on the interpreter; 40 000 answer the
+/// type's defaults, as any text that cannot be read, with an error saying why; 3 000 levels rendered on C end with the message, exit by abort.
+///
+/// @falsified-at: 262579ec0c — the read of 40 000 levels ended in SIGSEGV on C.
+#[test]
+fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
+    // Root is not held to the limit: a shell that can still fork under it proves nothing.
+    let holds = loft::platform::shell_ulimit_applies()
+        && loft::platform::process::harness_command("sh")
+            .args([
+                "-c",
+                format!("{NO_THREADS}; (true) && exit 0; exit 3").as_str(),
+            ])
+            .output()
+            .is_ok_and(|o| !o.status.success());
+    if !have_cc() || !holds {
+        eprintln!("skipped: no cc, or no sh whose process limit holds");
+        return;
+    }
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("nest_no_thread");
+    let build = |name: &str, src: &str| {
+        let (file, c, exe) = (
+            dir.join(format!("{name}.loft")),
+            dir.join(format!("{name}.c")),
+            dir.join(name),
+        );
+        fa::write(&file, src).expect("write program");
+        let emit = loft::platform::process::harness_command(loft)
+            .arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .output()
+            .expect("run loft --emit-c");
+        assert!(
+            emit.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&emit.stderr)
+        );
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O2", "-w", "-pthread", "-o"])
+            .arg(&exe)
+            .arg(&c)
+            .args(["-lm", "-ldl"])
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        (exe, file)
+    };
+    let run = |command: &str, exe: &std::path::Path, file: &std::path::Path, depth: &str| {
+        let out = loft::platform::process::harness_command("sh")
+            .arg("-c")
+            .arg(format!("ulimit -c 0; {NO_THREADS}; exec {command}"))
+            .arg(exe)
+            .arg(file)
+            .env("DEPTH", depth)
+            .current_dir(&dir)
+            .output()
+            .expect("run the program");
+        (
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (read, read_src) = build("read", NEST_READ);
+    let (on_c, on_rust) = ("\"$0\"", "\"$0\" --interpret --no-warnings \"$1\"");
+    for (name, command, exe) in [
+        ("C", on_c, read.as_path()),
+        ("interpreter", on_rust, std::path::Path::new(loft)),
+    ] {
+        let (out, err) = run(command, exe, &read_src, "400");
+        assert_eq!(out, "read 400\n", "{name}: {err}");
+        let (out, err) = run(command, exe, &read_src, "40000");
+        assert_eq!(
+            out, "0 a document nested this deep could not be given a stack to read it in\n",
+            "{name}: {err}"
+        );
+    }
+    let (render, render_src) = build("render", NEST_RENDER);
+    let (out, err) = run(on_c, &render, &render_src, "3000");
+    assert!(
+        out.is_empty() && err.contains("no stack to render a value nested this deep"),
+        "{out}{err}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A shell's limit of one process: `-u` in bash, `-p` in dash.
+const NO_THREADS: &str = "{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null";
+
+const NEST_READ: &str = r#"struct T { n: integer, k: vector<T> }
+fn main() {
+  d = (env_variable("DEPTH") ?? "") as integer ?? 0;
+  s = "";
+  for _ in 0..d { s += "{{\"k\":["; }
+  s += "{{\"n\":7}}";
+  for _ in 0..d { s += "]}}"; }
+  t = s as T?;
+  e = json_errors() ?? "";
+  if e == "" { println("read {d}"); } else { println("{t.n ?? -1} {e}"); }
+}
+"#;
+
+const NEST_RENDER: &str = r#"struct T { n: integer, k: vector<T> }
+fn main() {
+  d = (env_variable("DEPTH") ?? "") as integer ?? 0;
+  t = T { n: 7, k: [] };
+  for i in 0..d { u = T { n: i, k: [] }; u.k += [t]; t = u; }
+  println("{len("{t}")}");
+}
+"#;
 
 const KEEP_BOUNDED: &str = "struct Stroke { pts: vector<integer>, name: text }
 struct H { entries: vector<Stroke>, cursor: integer }

@@ -5,7 +5,7 @@
 [package]
 name = "ssh_natives"
 version = "0.1.0"
-loft = ">=2026.10.0"
+loft = ">=2026.10.20261028"
 
 [library]
 entry = "src/ssh_natives.loft"

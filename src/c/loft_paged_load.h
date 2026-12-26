@@ -201,6 +201,10 @@ static uint32_t loft_pg_copy_flat(loft_cx *cx, loft_pg *r, uint16_t store_nr, ui
     if (ssz == 0) return 0;
     len = loft_pg_u32(cx, r, src, 4);
     if (esize > 0 && 8 + (uint64_t) len * esize > (uint64_t) ssz * 8) return 0;
+    /* PagedReader::take: each record has one holder (`@FR-S-Sound`), so an entry's copies
+     * together take no more than the image holds. */
+    r->taken += ((uint64_t) len * esize + 7) / 8 + 1;
+    if (r->taken * 8 > r->size) return 0;
     want = ssz;
     if (esize > 0) {
         uint64_t words = (8 + (uint64_t) len * esize + 7) / 8;
@@ -297,6 +301,7 @@ static int loft_pg_copy_entry(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft
     loft_store_t *s = &cx->stores[local.store_nr];
     uint32_t bytes;
     loft_ref e = {0};
+    r->taken = 0;
     if (kind == LOFT_PG_HASH) {
         bytes = loft_h_stride_for(cx, T[content].size);
         e = loft_hash_entry(cx, local, T[content].size, T[content].linked);

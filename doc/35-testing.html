@@ -41,7 +41,7 @@
   test result: ok. 2 passed; 1 file
 </code></pre>
 <p>It finds every function marked <code>#test</code>, runs it, and names the file and the functions it found. That result line does not end where it does above — there is a bracket after it, which the last section on this page is about.</p>
-<p>The name does not matter: <code>test_double_doubles</code> could as well be called <code>doubles</code>. A function without the mark is a helper, whatever it is called. (Older code names its tests <code>test_…</code> and has no marks. This release still runs those, and tells you to mark them; <code>loft fix --apply</code> writes the marks.)</p>
+<p>The name does not matter: <code>test_double_doubles</code> could as well be called <code>doubles</code>. A function without the mark is a helper, whatever it is called.</p>
 <p>There is one exception, and it is what makes a plain script runnable. If a file has no test at all, loft treats every function in it that takes no parameters as something to run. That is how the pages of this reference are checked: they have a <code>main</code> and no tests. Once one <code>#test</code> appears in a file, the marked functions are the whole set, and the helpers beside them go back to being helpers.</p>
 <p>Give it a directory instead of a file and it looks in every <code>.loft</code> file underneath. Give it nothing and it starts from where you are:</p>
 <pre><code>  $ loft --tests greeter
@@ -132,8 +132,6 @@
 //
 // The name does not matter: 'test_double_doubles' could as well be called
 // 'doubles'. A function without the mark is a helper, whatever it is called.
-// (Older code names its tests 'test_…' and has no marks. This release still runs
-// those, and tells you to mark them; 'loft fix --apply' writes the marks.)
 //
 // There is one exception, and it is what makes a plain script runnable. If a
 // file has no test at all, loft treats every function in it that takes no

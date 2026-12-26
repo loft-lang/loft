@@ -100,6 +100,10 @@ the detail, and that place wins if the two ever differ — fix this line, not th
     passed with.  An install keeps a published library's range in the API line of its floor
     (@C166), so `scripts/registry_maintain.sh` refuses a publish whose floor sits behind the
     dependency's declared break.
+    The `loft` floor is the last release (`>=2026.12.0`), or a day after it when the package
+    needs what only `main` has.  Library CI runs the tests on that release too (the job
+    `tested on the last loft release`), and the publish script refuses an older floor.
+    [PACKAGES.md](PACKAGES.md) § The `loft` floor
 17. **Deprecation is a signal and a fold, never a removal.**  A yank is for a broken or
     vulnerable version, and a `versions` entry is never deleted.
     [COMPATIBILITY.md](COMPATIBILITY.md), [§ 5b](LIBRARY_PUBLISH.md#5b-yank-a-vulnerable-version)

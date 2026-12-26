@@ -804,71 +804,46 @@ fn n___ledger_div(stores: &mut Stores, stack: &mut DbRef) {
 fn n___log_on(stores: &mut Stores, stack: &mut DbRef) {
     let v_file = stores.get::<Str>(stack);
     let v_severity = stores.get::<i64>(stack);
-    let sev = match v_severity {
-        0 => Severity::Info,
-        1 => Severity::Warn,
-        2 => Severity::Error,
-        _ => Severity::Fatal,
-    };
-    let on = stores
-        .logger
-        .as_ref()
-        .and_then(|l| l.lock().ok().map(|lg| lg.enabled(sev, v_file.str())));
-    stores.put(stack, on.unwrap_or(false));
+    let on = stores.log_on(Severity::from_nr(v_severity), v_file.str());
+    stores.put(stack, on);
 }
 
 fn n_log_info(stores: &mut Stores, stack: &mut DbRef) {
     let v_line = stores.get::<i64>(stack);
     let v_file = stores.get::<Str>(stack);
     let v_message = stores.get::<Str>(stack);
-    if let Some(ref logger) = stores.logger
-        && let Ok(mut lg) = logger.lock()
-    {
-        lg.log(Severity::Info, v_file.str(), v_line as u32, v_message.str());
-    }
+    stores.log(Severity::Info, v_file.str(), v_line as u32, v_message.str());
 }
 
 fn n_log_warn(stores: &mut Stores, stack: &mut DbRef) {
     let v_line = stores.get::<i64>(stack);
     let v_file = stores.get::<Str>(stack);
     let v_message = stores.get::<Str>(stack);
-    if let Some(ref logger) = stores.logger
-        && let Ok(mut lg) = logger.lock()
-    {
-        lg.log(Severity::Warn, v_file.str(), v_line as u32, v_message.str());
-    }
+    stores.log(Severity::Warn, v_file.str(), v_line as u32, v_message.str());
 }
 
 fn n_log_error(stores: &mut Stores, stack: &mut DbRef) {
     let v_line = stores.get::<i64>(stack);
     let v_file = stores.get::<Str>(stack);
     let v_message = stores.get::<Str>(stack);
-    if let Some(ref logger) = stores.logger
-        && let Ok(mut lg) = logger.lock()
-    {
-        lg.log(
-            Severity::Error,
-            v_file.str(),
-            v_line as u32,
-            v_message.str(),
-        );
-    }
+    stores.log(
+        Severity::Error,
+        v_file.str(),
+        v_line as u32,
+        v_message.str(),
+    );
 }
 
 fn n_log_fatal(stores: &mut Stores, stack: &mut DbRef) {
     let v_line = stores.get::<i64>(stack);
     let v_file = stores.get::<Str>(stack);
     let v_message = stores.get::<Str>(stack);
-    if let Some(ref logger) = stores.logger
-        && let Ok(mut lg) = logger.lock()
-    {
-        lg.log(
-            Severity::Fatal,
-            v_file.str(),
-            v_line as u32,
-            v_message.str(),
-        );
-    }
+    stores.log(
+        Severity::Fatal,
+        v_file.str(),
+        v_line as u32,
+        v_message.str(),
+    );
 }
 
 // Interpreter handler for `write_text_raw` — mirrors its `#rust` template.

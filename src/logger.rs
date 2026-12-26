@@ -11,8 +11,15 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::hash::{BuildHasherDefault, DefaultHasher};
+#[cfg(not(feature = "wasm"))]
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+#[cfg(not(feature = "wasm"))]
+use std::sync::atomic::Ordering::Acquire;
+use std::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::time::{Duration, Instant, SystemTime};
 
 // ---------------------------------------------------------------------------
@@ -29,6 +36,17 @@ pub enum Severity {
 }
 
 impl Severity {
+    /// The severity a compiled program or library names by number.
+    #[must_use]
+    pub fn from_nr(nr: i64) -> Severity {
+        match nr {
+            0 => Severity::Info,
+            1 => Severity::Warn,
+            2 => Severity::Error,
+            _ => Severity::Fatal,
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Severity::Info => "INFO ",
@@ -80,27 +98,125 @@ impl Default for RuntimeLogConfig {
 // Rate limiting
 // ---------------------------------------------------------------------------
 
+/// How long a site's count holds (LOGGER.md § Rate Limiting).
+const WINDOW: Duration = Duration::from_mins(1);
+
+/// What one site — a source file and line — logged in its window.
+#[derive(Clone)]
 struct RateEntry {
-    count: u32,
     window_start: Instant,
+    /// Records written, those of the context this one was started from among them.
+    count: u32,
+    /// How many of `count` were there when this context started: they are its starter's.
+    before: u32,
     suppressed: u32,
+    /// The severity of the last record, for a notice no record of the site gives rise to.
+    sev: Severity,
+}
+
+/// The sites a context counted.  The hasher's keys are fixed: the default ones come from a
+/// thread-local of the standard library, asked at every worker's start.
+type Sites = HashMap<(String, u32), RateEntry, BuildHasherDefault<DefaultHasher>>;
+
+/// One context's half of the logger: what each site logged from it, and its own handle on the
+/// log file.  A field of the context's `Stores`, so no two threads reach one.
+///
+/// A worker starts with a copy of its starter's counts ([`LogContext::for_worker`]) and hands
+/// its own back at the join ([`LogContext::join`]): the limit is per site and per thread while
+/// threads run side by side, and per site after the join.
+#[derive(Default)]
+pub struct LogContext {
+    rates: Sites,
+    /// The open log, with the generation of the file it was opened in ([`Logger`]).
+    file: Option<(u64, File)>,
+}
+
+impl LogContext {
+    /// The context a worker of this one starts with: its counts that still hold.
+    #[must_use]
+    pub fn for_worker(&self) -> LogContext {
+        let mut rates = Sites::default();
+        if !self.rates.is_empty() {
+            let now = Instant::now();
+            for (site, e) in &self.rates {
+                if now.duration_since(e.window_start) <= WINDOW {
+                    let copy = RateEntry {
+                        before: e.count,
+                        suppressed: 0,
+                        ..e.clone()
+                    };
+                    rates.insert(site.clone(), copy);
+                }
+            }
+        }
+        LogContext { rates, file: None }
+    }
+
+    /// Take what a worker of this context logged, after the join.
+    pub fn join(&mut self, worker: LogContext, logger: Option<&Logger>) {
+        for (site, w) in worker.rates {
+            let Some(e) = self.rates.get_mut(&site) else {
+                self.rates.insert(site, w);
+                continue;
+            };
+            let added = w.count - w.before;
+            if w.window_start > e.window_start + WINDOW {
+                // The window counted here is over, and the worker opened the next.
+                let over = std::mem::replace(e, w);
+                if over.suppressed > 0
+                    && let Some(lg) = logger
+                {
+                    lg.notice(self, &site, over.sev, over.suppressed);
+                }
+                continue;
+            }
+            if e.window_start <= w.window_start + WINDOW {
+                e.count = e.count.saturating_add(added);
+                e.window_start = e.window_start.max(w.window_start);
+            }
+            e.suppressed = e.suppressed.saturating_add(w.suppressed);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Logger
 // ---------------------------------------------------------------------------
 
-/// Runtime logger shared across threads via `Arc<Mutex<Logger>>`.
-pub struct Logger {
-    pub config: RuntimeLogConfig,
-    config_path: Option<PathBuf>,
+/// The settings of one reading of the config: complete before any thread sees them, and never
+/// changed.  A changed config is a new value after this one, found through `next`; the earlier
+/// ones stay as long as the logger, one per edit of the file.
+struct Settings {
+    config: RuntimeLogConfig,
     config_mtime: Option<SystemTime>,
-    last_config_check: Instant,
-    file: Option<BufWriter<File>>,
-    current_size: u64,
-    /// (year, month, day) in UTC — used for daily rotation detection.
-    current_ymd: (u32, u32, u32),
-    rate_map: HashMap<(String, u32), RateEntry>,
+    next: OnceLock<Box<Settings>>,
+}
+
+/// The run's logger, shared by every thread through an `Arc`, without a lock: its settings are
+/// values that never change, the rest are atomics.  What a thread counts and the handle it
+/// writes through are its own ([`LogContext`]).
+///
+/// The log is opened for appending by each context that writes, and a record is one write, so
+/// records of two threads never mix.  A rotation renames the file and raises `generation`; a
+/// context opens the log again when it sees a generation its handle is not of.
+pub struct Logger {
+    first: Settings,
+    config_path: Option<PathBuf>,
+    /// `--production`, which holds whatever the config says, a changed one too.
+    force_production: bool,
+    /// Writes no file ([`Logger::production`]).
+    no_file: bool,
+    /// When the config was last looked at ([`crate::platform::coarse_seconds`]).
+    checked_s: AtomicU64,
+    /// Bytes in the log file.
+    size: AtomicU64,
+    /// The UTC day the log file is of, as `year * 10000 + month * 100 + day`; 0 for none yet.
+    day: AtomicU32,
+    /// One thread rotates; the others go on writing through the handle they have.
+    turning: AtomicBool,
+    generation: AtomicU64,
+    /// The last write stopped in the middle of a record.
+    torn: AtomicBool,
     /// What a record's source path is shown RELATIVE to: the project root when the program
     /// is in one, else the main file's own directory.  `None` leaves paths as they arrive.
     ///
@@ -116,24 +232,11 @@ impl Logger {
     /// Create a logger from an already-built `RuntimeLogConfig`.
     #[must_use]
     pub fn new(config: RuntimeLogConfig, config_path: Option<PathBuf>) -> Self {
-        let mut logger = Logger {
-            config,
-            config_path,
-            config_mtime: None,
-            last_config_check: Instant::now(),
-            file: None,
-            current_size: 0,
-            current_ymd: (0, 0, 0),
-            rate_map: HashMap::new(),
-            source_base: None,
-        };
-        // Record mtime of config file if we have one.
-        if let Some(ref p) = logger.config_path.clone() {
-            logger.config_mtime = crate::file_access::metadata(p)
-                .ok()
-                .and_then(|m| m.modified().ok());
-        }
-        logger.open_file();
+        let config_mtime = config_path.as_deref().and_then(modified);
+        let logger = Self::build(config, config_path, config_mtime, false);
+        // The log is there from the start, also of a run that never logs.
+        let _ = logger.open(logger.config());
+        logger.note_file(logger.config());
         logger
     }
 
@@ -145,17 +248,59 @@ impl Logger {
             production: true,
             ..RuntimeLogConfig::default()
         };
+        Self::build(config, None, None, true)
+    }
+
+    fn build(
+        config: RuntimeLogConfig,
+        config_path: Option<PathBuf>,
+        config_mtime: Option<SystemTime>,
+        no_file: bool,
+    ) -> Self {
         Logger {
-            config,
-            config_path: None,
-            config_mtime: None,
-            last_config_check: Instant::now(),
-            file: None,
-            current_size: 0,
-            current_ymd: (0, 0, 0),
-            rate_map: HashMap::new(),
+            first: Settings {
+                config,
+                config_mtime,
+                next: OnceLock::new(),
+            },
+            config_path,
+            force_production: false,
+            no_file,
+            checked_s: AtomicU64::new(crate::platform::coarse_seconds()),
+            size: AtomicU64::new(0),
+            day: AtomicU32::new(0),
+            turning: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+            torn: AtomicBool::new(false),
             source_base: None,
         }
+    }
+
+    /// The logger of a `--production` run.
+    #[must_use]
+    pub fn forced_production(mut self) -> Self {
+        self.force_production = true;
+        self
+    }
+
+    fn settings(&self) -> &Settings {
+        let mut s = &self.first;
+        while let Some(next) = s.next.get() {
+            s = next;
+        }
+        s
+    }
+
+    /// The settings in force.
+    #[must_use]
+    pub fn config(&self) -> &RuntimeLogConfig {
+        &self.settings().config
+    }
+
+    /// Whether a failed check or a panic is logged and the program goes on (@C66).
+    #[must_use]
+    pub fn is_production(&self) -> bool {
+        self.force_production || self.config().production
     }
 
     /// Where to look for the log config — the ONE answer both backends use.
@@ -249,22 +394,25 @@ impl Logger {
     /// level filter alone: a record it passes is written, or counted by the rate limit.
     #[must_use]
     pub fn enabled(&self, sev: Severity, loft_file: &str) -> bool {
-        if self.config.file_levels.is_empty() {
-            return sev >= self.config.default_level;
+        // The reload the call itself makes (`@FR-R-QuietLog`): below the level the call is not
+        // made, and a config that lowers the level would never be read.
+        self.check_reload();
+        let config = self.config();
+        if config.file_levels.is_empty() {
+            return sev >= config.default_level;
         }
-        sev >= self.effective_level(&self.display_path(loft_file))
+        sev >= effective_level(config, &self.display_path(loft_file))
     }
 
     /// Write a log record.  Applies rate limiting and level filtering.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal rate-limit map entry is missing after insertion (indicates a bug).
-    pub fn log(&mut self, sev: Severity, loft_file: &str, line: u32, msg: &str) {
+    pub fn log(&self, at: &mut LogContext, sev: Severity, loft_file: &str, line: u32, msg: &str) {
+        let now = Instant::now();
+        self.check_reload();
+        let config = self.config();
         // With no per-file level the level is the default one, so a record below it is
         // dropped before the displayed path — which only the per-file match and the record
         // read — is built (`effective_level` answers the same).
-        if self.config.file_levels.is_empty() && sev < self.config.default_level {
+        if config.file_levels.is_empty() && sev < config.default_level {
             return;
         }
         // Relativised ONCE, here, because three things downstream have to agree about what
@@ -272,87 +420,114 @@ impl Logger {
         // record itself.  While the record carried an absolute path, a `[levels]` prefix
         // key such as `src/` could not match ANY file and the feature the generated config
         // documents had no working spelling (loft#1264).
-        let displayed = self.display_path(loft_file);
-        let loft_file: &str = &displayed;
-
-        // Level filter
-        if sev < self.effective_level(loft_file) {
+        let site = (self.display_path(loft_file), line);
+        if sev < effective_level(config, &site.0) {
             return;
         }
+        if config.rate_per_minute > 0 && !self.admit(at, now, config.rate_per_minute, sev, &site) {
+            return;
+        }
+        self.record(at, config, sev, &site, msg);
+    }
 
-        // Rate limiting
-        let key = (loft_file.to_string(), line);
-        let now = Instant::now();
-        let rate = self.config.rate_per_minute;
-        if rate > 0 {
-            let window = Duration::from_mins(1);
-            // Compute the suppression notice (if any) and update state before any borrow
-            let suppression_notice: Option<String> = {
-                let entry = self
-                    .rate_map
-                    .entry(key.clone())
-                    .or_insert_with(|| RateEntry {
-                        count: 0,
-                        window_start: now,
-                        suppressed: 0,
-                    });
-                if now.duration_since(entry.window_start) > window {
-                    let notice = if entry.suppressed > 0 {
-                        let ts = utc_timestamp();
-                        let sev_str = sev.as_str();
-                        let file = loft_file;
-                        let n = entry.suppressed;
-                        Some(format!(
-                            "{ts} {sev_str}  {file}:{line}  [suppressed {n} identical messages in the last 60s]\n",
-                        ))
-                    } else {
-                        None
-                    };
-                    entry.count = 0;
-                    entry.suppressed = 0;
-                    entry.window_start = now;
-                    notice
-                } else {
-                    None
+    /// Write a record that carries a limit of its own: the level filter holds, the rate limit
+    /// does not, and nothing is counted.  For a report raised where no context is at hand.
+    pub fn log_unlimited(&self, sev: Severity, msg: &str) {
+        let config = self.config();
+        if sev >= effective_level(config, "") {
+            let mut at = LogContext::default();
+            self.record(&mut at, config, sev, &(String::new(), 0), msg);
+        }
+    }
+
+    /// Count a record of `site`; whether it may be written.
+    fn admit(
+        &self,
+        at: &mut LogContext,
+        now: Instant,
+        rate: u32,
+        sev: Severity,
+        site: &(String, u32),
+    ) -> bool {
+        if let Some(e) = at.rates.get_mut(site) {
+            e.sev = sev;
+            if now.duration_since(e.window_start) <= WINDOW {
+                if e.count >= rate {
+                    e.suppressed = e.suppressed.saturating_add(1);
+                    return false;
                 }
-            };
-            // Now check rate (re-borrow entry)
-            let should_suppress = {
-                let entry = self.rate_map.get_mut(&key).expect("just inserted");
-                if entry.count >= rate {
-                    entry.suppressed += 1;
-                    true
-                } else {
-                    entry.count += 1;
-                    false
-                }
-            };
-            if let Some(notice) = suppression_notice {
-                self.write_line(&notice);
+                e.count += 1;
+                return true;
             }
-            if should_suppress {
-                return;
+            let suppressed = std::mem::take(&mut e.suppressed);
+            e.window_start = now;
+            e.count = 1;
+            e.before = 0;
+            if suppressed > 0 {
+                self.notice(at, site, sev, suppressed);
             }
+            return true;
         }
-
-        // Check if daily rotation is needed
-        let today = today_ymd();
-        if self.config.daily_rotation && self.current_ymd != (0, 0, 0) && today != self.current_ymd
-        {
-            self.rotate();
+        if at.rates.len() == at.rates.capacity() {
+            self.sweep(at, now);
         }
-        self.current_ymd = today;
+        let first = RateEntry {
+            window_start: now,
+            count: 1,
+            before: 0,
+            suppressed: 0,
+            sev,
+        };
+        at.rates.insert(site.clone(), first);
+        true
+    }
 
-        // Check size rotation
-        if self.config.max_size_bytes > 0 && self.current_size >= self.config.max_size_bytes {
-            self.rotate();
+    /// Drop the sites whose window is over, so that a run which logs from ever new places keeps
+    /// no more of them than one window saw.
+    fn sweep(&self, at: &mut LogContext, now: Instant) {
+        let mut owed = Vec::new();
+        at.rates.retain(|site, e| {
+            let holds = now.duration_since(e.window_start) <= WINDOW;
+            if !holds && e.suppressed > 0 {
+                owed.push((site.clone(), e.sev, e.suppressed));
+            }
+            holds
+        });
+        for (site, sev, suppressed) in owed {
+            self.notice(at, &site, sev, suppressed);
         }
+    }
 
+    /// The line that stands for the records a site's limit held back.
+    fn notice(&self, at: &mut LogContext, site: &(String, u32), sev: Severity, suppressed: u32) {
         let ts = utc_timestamp();
-        let sev_str = sev.as_str();
-        let file = loft_file;
-        let line_str = format!("{ts} {sev_str}  {file}:{line}  {msg}\n");
-        self.write_line(&line_str);
+        let (file, line) = site;
+        let text = format!(
+            "{ts} {}  {file}:{line}  [suppressed {suppressed} identical messages in the last 60s]\n",
+            sev.as_str()
+        );
+        self.write(at, self.config(), text);
+    }
+
+    fn record(
+        &self,
+        at: &mut LogContext,
+        config: &RuntimeLogConfig,
+        sev: Severity,
+        site: &(String, u32),
+        msg: &str,
+    ) {
+        let today = today_number();
+        if self.rotation_due(config, today) {
+            self.rotate(config, today);
+        }
+        if !config.daily_rotation {
+            self.day.store(today, Relaxed);
+        }
+        let ts = utc_timestamp();
+        let (file, line) = site;
+        let text = format!("{ts} {}  {file}:{line}  {msg}\n", sev.as_str());
+        self.write(at, config, text);
     }
 
     /// Log a typed runtime event (`RuntimeError`) at the severity prescribed by
@@ -369,7 +544,8 @@ impl Logger {
     /// caller (`State::raise` else-branch) uses `render_entry_pretty`
     /// instead for the multi-line halt + caret display.
     pub fn log_runtime_kind(
-        &mut self,
+        &self,
+        at: &mut LogContext,
         kind: &crate::runtime_error::RuntimeErrorKind,
         position: Option<&crate::lexer::Position>,
     ) {
@@ -404,38 +580,53 @@ impl Logger {
         let msg = format!("[{label}] {detail}");
         let (file, line) =
             position.map_or_else(|| (String::new(), 0), |p| (p.file.to_string(), p.line));
-        self.log(severity, &file, line, &msg);
+        self.log(at, severity, &file, line, &msg);
     }
 
-    /// Check if the config file has changed and reload if so.  Only does I/O if 5+ seconds
-    /// have passed since the last check.
-    pub fn check_reload(&mut self) {
-        if self.last_config_check.elapsed() < Duration::from_secs(5) {
+    /// Look, at most every five seconds, whether the config file changed, and read it again if
+    /// it did.  One thread looks; the others go on with the settings they have.
+    #[inline]
+    pub fn check_reload(&self) {
+        if self.config_path.is_none() {
             return;
         }
-        self.last_config_check = Instant::now();
-        let Some(config_path) = self.config_path.clone() else {
+        let now = crate::platform::coarse_seconds();
+        let last = self.checked_s.load(Relaxed);
+        if now.saturating_sub(last) >= 5 {
+            self.look_at_config(last, now);
+        }
+    }
+
+    #[cold]
+    fn look_at_config(&self, last: u64, now: u64) {
+        let first = self
+            .checked_s
+            .compare_exchange(last, now, AcqRel, Relaxed)
+            .is_ok();
+        if first && let Some(path) = &self.config_path {
+            self.reload(path);
+        }
+    }
+
+    fn reload(&self, path: &Path) {
+        let current = self.settings();
+        let config_mtime = modified(path);
+        if config_mtime == current.config_mtime {
+            return;
+        }
+        let Ok(content) = crate::file_access::read_to_string(path) else {
             return;
         };
-        let new_mtime = crate::file_access::metadata(&config_path)
-            .ok()
-            .and_then(|m| m.modified().ok());
-        if new_mtime == self.config_mtime {
-            return;
-        }
-        // Config changed — reload
-        self.config_mtime = new_mtime;
-        let old_path = self.config.log_path.clone();
-        if let Ok(content) = crate::file_access::read_to_string(&config_path) {
-            let conf_dir = config_path.parent().unwrap_or(Path::new("."));
-            let new_config = parse_config_str(&content, conf_dir);
-            let path_changed = new_config.log_path != old_path;
-            self.config = new_config;
-            if path_changed {
-                self.file = None;
-                self.current_size = 0;
-                self.open_file();
-            }
+        let config = parse_config_str(&content, path.parent().unwrap_or(Path::new(".")));
+        let moved = config.log_path != current.config.log_path;
+        let next = Settings {
+            config,
+            config_mtime,
+            next: OnceLock::new(),
+        };
+        if current.next.set(Box::new(next)).is_ok() && moved {
+            self.note_file(self.config());
+            self.generation.fetch_add(1, Release);
         }
     }
 
@@ -443,99 +634,136 @@ impl Logger {
     // Private helpers
     // -----------------------------------------------------------------------
 
-    fn effective_level(&self, loft_file: &str) -> Severity {
-        // Check per-file overrides: exact basename match or path prefix
-        let name = crate::file_access::file_name(loft_file);
-        let basename = name.as_deref().unwrap_or(loft_file);
-
-        if let Some(&sev) = self.config.file_levels.get(basename) {
-            return sev;
-        }
-        // Path prefix check (keys ending in "/")
-        for (pattern, &sev) in &self.config.file_levels {
-            if pattern.ends_with('/') && loft_file.starts_with(pattern.as_str()) {
-                return sev;
-            }
-        }
-        self.config.default_level
+    #[cfg(feature = "wasm")]
+    #[allow(clippy::unused_self, clippy::needless_pass_by_value)]
+    fn write(&self, _at: &mut LogContext, _config: &RuntimeLogConfig, text: String) {
+        crate::wasm::host_log_write(&text);
     }
 
-    #[cfg_attr(feature = "wasm", allow(clippy::unused_self))]
-    fn write_line(&mut self, line: &str) {
-        #[cfg(not(feature = "wasm"))]
-        {
-            let bytes = line.as_bytes();
-            if let Some(ref mut f) = self.file {
-                let _ = f.write_all(bytes);
-                let _ = f.flush();
-                self.current_size += bytes.len() as u64;
-            }
+    /// Write one record in one write, through this context's own handle.
+    #[cfg(not(feature = "wasm"))]
+    fn write(&self, at: &mut LogContext, config: &RuntimeLogConfig, mut text: String) {
+        // Read before the file is opened: a rotation in between leaves an old generation
+        // beside a new file, and the next record opens it once more.
+        let generation = self.generation.load(Acquire);
+        if at.file.as_ref().is_none_or(|(g, _)| *g != generation) {
+            at.file = self.open(config).map(|f| (generation, f));
         }
-        #[cfg(feature = "wasm")]
-        crate::wasm::host_log_write(line);
+        let Some((_, file)) = &mut at.file else {
+            return;
+        };
+        // A record cut short must not have the next one for its tail.
+        if self.torn.load(Relaxed) && self.torn.swap(false, Relaxed) {
+            text.insert(0, '\n');
+        }
+        let written = loop {
+            match file.write(text.as_bytes()) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                other => break other.unwrap_or(0),
+            }
+        };
+        if written > 0 && written < text.len() {
+            self.torn.store(true, Relaxed);
+        }
+        self.size.fetch_add(written as u64, Relaxed);
     }
 
-    fn open_file(&mut self) {
-        let path = &self.config.log_path;
-        if let Some(parent) = path.parent() {
+    fn open(&self, config: &RuntimeLogConfig) -> Option<File> {
+        if self.no_file {
+            return None;
+        }
+        if let Some(parent) = config.log_path.parent() {
             let _ = crate::file_access::create_dir_all(parent);
         }
-        match crate::file_access::open_with(path, OpenOptions::new().create(true).append(true)) {
-            Ok(f) => {
-                let size = f.metadata().map_or(0, |m| m.len());
-                self.current_size = size;
-                self.file = Some(BufWriter::new(f));
-                self.current_ymd = today_ymd();
-            }
-            Err(_) => {
-                self.file = None;
-            }
-        }
+        crate::file_access::open_with(
+            &config.log_path,
+            OpenOptions::new().create(true).append(true),
+        )
+        .ok()
     }
 
-    fn rotate(&mut self) {
-        // Flush and close current file
-        if let Some(ref mut f) = self.file {
-            let _ = f.flush();
-        }
-        self.file = None;
-
-        let path = &self.config.log_path;
-        let stem = crate::file_access::file_stem(path).unwrap_or_else(|| "log".to_string());
-        let ext = crate::file_access::extension(path)
-            .map(|s| format!(".{s}"))
-            .unwrap_or_default();
-        let dir = path.parent().unwrap_or(Path::new("."));
-
-        let max = self.config.max_files;
-
-        // Delete the oldest file if at the limit
-        if max > 0 {
-            let oldest = dir.join(format!(
-                "{stem}.{}.{}",
-                max - 1,
-                ext.trim_start_matches('.')
-            ));
-            let _ = crate::file_access::remove_file(&oldest);
-        }
-
-        // Shift: log.(N-2).ext → log.(N-1).ext, …, log.1.ext → log.2.ext
-        if max > 1 {
-            for i in (1..max - 1).rev() {
-                let src = dir.join(format!("{stem}.{i}{ext}"));
-                let dst = dir.join(format!("{stem}.{}{ext}", i + 1));
-                let _ = crate::file_access::rename(&src, &dst);
-            }
-        }
-
-        // log.ext → log.1.ext
-        let archive = dir.join(format!("{stem}.1{ext}"));
-        let _ = crate::file_access::rename(path, &archive);
-
-        // Open fresh log file
-        self.current_size = 0;
-        self.open_file();
+    /// Take the size of the log as it now is, and today as its day.
+    fn note_file(&self, config: &RuntimeLogConfig) {
+        let size = crate::file_access::metadata(&config.log_path).map_or(0, |m| m.len());
+        self.size.store(size, Relaxed);
+        self.day.store(today_number(), Relaxed);
     }
+
+    fn rotation_due(&self, config: &RuntimeLogConfig, today: u32) -> bool {
+        let day = self.day.load(Relaxed);
+        (config.daily_rotation && day != 0 && day != today)
+            || (config.max_size_bytes > 0 && self.size.load(Relaxed) >= config.max_size_bytes)
+    }
+
+    fn rotate(&self, config: &RuntimeLogConfig, today: u32) {
+        if self.no_file || self.turning.swap(true, AcqRel) {
+            return;
+        }
+        // Asked again: another thread may have rotated since this one saw it was due.
+        if self.rotation_due(config, today) {
+            archive(config);
+            self.note_file(config);
+            self.generation.fetch_add(1, Release);
+        }
+        self.turning.store(false, Release);
+    }
+}
+
+fn effective_level(config: &RuntimeLogConfig, loft_file: &str) -> Severity {
+    // Check per-file overrides: exact basename match or path prefix
+    let name = crate::file_access::file_name(loft_file);
+    let basename = name.as_deref().unwrap_or(loft_file);
+
+    if let Some(&sev) = config.file_levels.get(basename) {
+        return sev;
+    }
+    // Path prefix check (keys ending in "/")
+    for (pattern, &sev) in &config.file_levels {
+        if pattern.ends_with('/') && loft_file.starts_with(pattern.as_str()) {
+            return sev;
+        }
+    }
+    config.default_level
+}
+
+/// Move the log and its archives up one: the oldest goes, `log.1` becomes `log.2`, the log
+/// itself `log.1`.
+fn archive(config: &RuntimeLogConfig) {
+    let path = &config.log_path;
+    let stem = crate::file_access::file_stem(path).unwrap_or_else(|| "log".to_string());
+    let ext = crate::file_access::extension(path)
+        .map(|s| format!(".{s}"))
+        .unwrap_or_default();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let max = config.max_files;
+    if max > 0 {
+        let oldest = dir.join(format!(
+            "{stem}.{}.{}",
+            max - 1,
+            ext.trim_start_matches('.')
+        ));
+        let _ = crate::file_access::remove_file(&oldest);
+    }
+    if max > 1 {
+        for i in (1..max - 1).rev() {
+            let src = dir.join(format!("{stem}.{i}{ext}"));
+            let dst = dir.join(format!("{stem}.{}{ext}", i + 1));
+            let _ = crate::file_access::rename(&src, &dst);
+        }
+    }
+    let _ = crate::file_access::rename(path, dir.join(format!("{stem}.1{ext}")));
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    crate::file_access::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+}
+
+/// Today's UTC date as `year * 10000 + month * 100 + day`.
+fn today_number() -> u32 {
+    let (y, m, d) = today_ymd();
+    y * 10000 + m * 100 + d
 }
 
 // ---------------------------------------------------------------------------
@@ -795,22 +1023,26 @@ mod tests {
     }
 
     fn read_log(logger: &Logger) -> String {
-        crate::file_access::read_to_string(&logger.config.log_path).unwrap_or_default()
+        crate::file_access::read_to_string(&logger.config().log_path).unwrap_or_default()
     }
 
     fn drop_log(logger: Logger) {
-        let path = logger.config.log_path.clone();
+        let path = logger.config().log_path.clone();
         drop(logger);
         let _ = crate::file_access::remove_file(&path);
     }
 
     #[test]
     fn runtime_kind_user_panic_logs_at_fatal() {
-        let mut lg = tmp_logger();
+        let lg = tmp_logger();
         let kind = RuntimeErrorKind::UserPanic {
             message: "boom".into(),
         };
-        lg.log_runtime_kind(&kind, Some(&pos("game.loft", 7)));
+        lg.log_runtime_kind(
+            &mut LogContext::default(),
+            &kind,
+            Some(&pos("game.loft", 7)),
+        );
         let out = read_log(&lg);
         assert!(out.contains("FATAL"), "expected FATAL severity in {out:?}");
         assert!(
@@ -830,11 +1062,15 @@ mod tests {
 
     #[test]
     fn runtime_kind_assertion_failed_logs_at_error() {
-        let mut lg = tmp_logger();
+        let lg = tmp_logger();
         let kind = RuntimeErrorKind::AssertionFailed {
             message: "x == 5".into(),
         };
-        lg.log_runtime_kind(&kind, Some(&pos("test.loft", 12)));
+        lg.log_runtime_kind(
+            &mut LogContext::default(),
+            &kind,
+            Some(&pos("test.loft", 12)),
+        );
         let out = read_log(&lg);
         assert!(
             out.contains("ERROR"),
@@ -846,8 +1082,12 @@ mod tests {
 
     #[test]
     fn runtime_kind_div_by_zero_logs_at_warn() {
-        let mut lg = tmp_logger();
-        lg.log_runtime_kind(&RuntimeErrorKind::DivideByZero, Some(&pos("math.loft", 3)));
+        let lg = tmp_logger();
+        lg.log_runtime_kind(
+            &mut LogContext::default(),
+            &RuntimeErrorKind::DivideByZero,
+            Some(&pos("math.loft", 3)),
+        );
         let out = read_log(&lg);
         assert!(out.contains("WARN"), "expected WARN severity; got {out:?}");
         assert!(out.contains("[divide_by_zero]"));
@@ -857,8 +1097,9 @@ mod tests {
 
     #[test]
     fn runtime_kind_oob_carries_structured_fields() {
-        let mut lg = tmp_logger();
+        let lg = tmp_logger();
         lg.log_runtime_kind(
+            &mut LogContext::default(),
             &RuntimeErrorKind::IndexOutOfBounds { idx: 5, len: 3 },
             Some(&pos("v.loft", 8)),
         );
@@ -873,8 +1114,12 @@ mod tests {
 
     #[test]
     fn runtime_kind_stack_overflow_is_fatal() {
-        let mut lg = tmp_logger();
-        lg.log_runtime_kind(&RuntimeErrorKind::StackOverflow, None);
+        let lg = tmp_logger();
+        lg.log_runtime_kind(
+            &mut LogContext::default(),
+            &RuntimeErrorKind::StackOverflow,
+            None,
+        );
         let out = read_log(&lg);
         assert!(
             out.contains("FATAL"),
@@ -886,8 +1131,9 @@ mod tests {
 
     #[test]
     fn runtime_kind_without_position_logs_with_empty_file() {
-        let mut lg = tmp_logger();
+        let lg = tmp_logger();
         lg.log_runtime_kind(
+            &mut LogContext::default(),
             &RuntimeErrorKind::DivideByZero,
             None, // no position resolved
         );
@@ -904,10 +1150,15 @@ mod tests {
     #[test]
     fn runtime_kind_rate_limit_suppresses_repeats() {
         let mut lg = tmp_logger();
+        let mut at = LogContext::default();
         // Override rate limit so the suppression path fires within the test.
-        lg.config.rate_per_minute = 2;
+        lg.first.config.rate_per_minute = 2;
         for _ in 0..5 {
-            lg.log_runtime_kind(&RuntimeErrorKind::DivideByZero, Some(&pos("loop.loft", 4)));
+            lg.log_runtime_kind(
+                &mut at,
+                &RuntimeErrorKind::DivideByZero,
+                Some(&pos("loop.loft", 4)),
+            );
         }
         let out = read_log(&lg);
         // Should see only 2 emissions of the divide-by-zero line (the rate cap);
@@ -917,6 +1168,78 @@ mod tests {
             .filter(|l| l.contains("[divide_by_zero]"))
             .count();
         assert_eq!(div_lines, 2, "expected rate cap to fire; got {out:?}");
+        drop_log(lg);
+    }
+
+    /// A logger whose sites may write twice, and a time a window and more ago.
+    fn limited() -> (Logger, Instant) {
+        let mut lg = tmp_logger();
+        lg.first.config.rate_per_minute = 2;
+        lg.first.config.daily_rotation = false;
+        let past = Instant::now().checked_sub(WINDOW + Duration::from_secs(1));
+        (lg, past.expect("the machine runs longer than a window"))
+    }
+
+    #[test]
+    fn a_table_drops_the_sites_whose_window_is_over() {
+        let (lg, past) = limited();
+        let mut at = LogContext::default();
+        let mut most = 0;
+        for line in 0..20_000 {
+            lg.log(&mut at, Severity::Warn, "a.loft", line, "m");
+            at.rates.values_mut().for_each(|e| e.window_start = past);
+            most = most.max(at.rates.capacity());
+        }
+        assert!(most < 100, "the table grew to {most}");
+        drop_log(lg);
+    }
+
+    #[test]
+    fn a_dropped_site_says_what_it_held_back() {
+        let (lg, past) = limited();
+        let mut at = LogContext::default();
+        for _ in 0..5 {
+            lg.log(&mut at, Severity::Error, "a.loft", 1, "m");
+        }
+        at.rates.values_mut().for_each(|e| e.window_start = past);
+        for line in 2..100 {
+            lg.log(&mut at, Severity::Warn, "a.loft", line, "m");
+        }
+        let out = read_log(&lg);
+        let notice = "ERROR  a.loft:1  [suppressed 3 identical messages";
+        assert_eq!(out.matches(notice).count(), 1, "{out}");
+        drop_log(lg);
+    }
+
+    #[test]
+    fn a_join_adds_only_what_the_worker_logged() {
+        let (mut lg, past) = limited();
+        lg.first.config.rate_per_minute = 5;
+        let mut at = LogContext::default();
+        let site = ("a.loft".to_string(), 1);
+        for _ in 0..3 {
+            lg.log(&mut at, Severity::Warn, "a.loft", 1, "m");
+        }
+        let mut workers = [at.for_worker(), at.for_worker()];
+        for w in &mut workers {
+            for _ in 0..4 {
+                lg.log(w, Severity::Warn, "a.loft", 1, "m");
+            }
+        }
+        for w in workers {
+            at.join(w, Some(&lg));
+        }
+        // 3 of its own, 2 of each worker, 2 held back in each.
+        assert_eq!((at.rates[&site].count, at.rates[&site].suppressed), (7, 4));
+        // A site whose window is over is not handed to a worker.
+        at.rates.values_mut().for_each(|e| e.window_start = past);
+        let mut w = at.for_worker();
+        assert!(w.rates.is_empty());
+        // The worker opens the next window: the notice of the one before is written at the join.
+        lg.log(&mut w, Severity::Warn, "a.loft", 1, "next");
+        at.join(w, Some(&lg));
+        assert_eq!((at.rates[&site].count, at.rates[&site].suppressed), (1, 0));
+        assert!(read_log(&lg).contains("[suppressed 4 identical messages"));
         drop_log(lg);
     }
 }

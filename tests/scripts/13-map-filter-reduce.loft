@@ -39,7 +39,7 @@ fn bump13(r: Row13) -> Row13 { c = r; c.n = 99; c }
 // HANDED is the caller's own, for every element type stored as a record.  Both halves are
 // asserted below, because the entry's "makes a new vector" reads as a promise about both.
 //
-// @FTR-026 — map / filter / reduce over a vector, and which half of "a new vector" is new
+// @FTR-026 — map / filter / reduce over a vector: the vector is new, the callback's element is the caller's
 fn main() {
   nums = [1, 2, 3, 4, 5];
   // --- map: double each element ---

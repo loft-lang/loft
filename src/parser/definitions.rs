@@ -1208,6 +1208,26 @@ impl Parser {
                     let v_nr = self.data.variant_of(d_nr, &v_name);
                     if v_nr != u32::MAX {
                         self.data.definitions[v_nr as usize].returned = parent_returned.clone();
+                        // `@FR-F-Order` — the tag is a variant's first attribute, so a variant
+                        // without fields takes it here too: a method declared on it is an
+                        // attribute as well, and every reader of the tag takes the first.
+                        if self.data.attributes(v_nr) == 0 {
+                            let e_attr = self.data.add_attribute(
+                                &mut self.lexer,
+                                v_nr,
+                                "enum",
+                                Type::Enum(
+                                    self.data.def_nr("enumerate"),
+                                    false,
+                                    crate::data::Deps::none(),
+                                ),
+                            );
+                            self.data.set_attr_value(
+                                v_nr,
+                                e_attr,
+                                Value::Enum(a_nr as u8 + 1, u16::MAX),
+                            );
+                        }
                     }
                     self.data.definitions[d_nr as usize].attributes[a_nr].typedef =
                         parent_returned.clone();
@@ -3522,10 +3542,6 @@ impl Parser {
             self.first_pass,
         );
         self.vars = Function::new(&fn_name, self.lexer.pos().file.as_str());
-        // Var numbers are per-function, so a stale `len(X)` binding from the previous body
-        // would attach to an unrelated local here.
-        self.len_bound_locals.clear();
-        self.char_count_locals.clear();
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
@@ -8886,8 +8902,6 @@ impl Parser {
         let saved_type_vars =
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
-        let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
-        let saved_char_counts = std::mem::take(&mut self.char_count_locals);
         self.context = tmpl_nr;
         self.fn_has_body = true;
         self.parse_depth = 0;
@@ -9021,8 +9035,6 @@ impl Parser {
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
-        self.len_bound_locals = saved_len_bound;
-        self.char_count_locals = saved_char_counts;
         self.context = saved_context;
     }
 

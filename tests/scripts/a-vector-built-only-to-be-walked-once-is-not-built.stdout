@@ -1,0 +1,53 @@
+f_for_filter 42
+f_chain 270
+f_map_map [12,6,15,6,18,30,9,21,18,12]
+f_float 19.5
+f_bool 4
+f_scalar_read 147
+f_continue 183
+f_break_pure 27
+f_sum 42
+p3 p1 p4 p1 p5 p9 p2 p6 p5 p3 
+f_producer_prints 39
+w6 w2 w8 w2 w10 w18 w4 w12 w10 w6 
+k_walk_prints 78
+q3 q1 q4 q1 q5 q9 q2 q6 q5 q3 
+k_break_producer_prints 9
+k_walk_calls 18
+k_index 198
+k_walk_writes_read 3911
+k_producer_writes 390
+k_walk_reads_producer_set 390
+r3 r1 r4 r1 r5 r9 r2 r6 r5 r3 
+f_inner_break 18
+k_break_producer_writes_element 1 [10,11,12,13,14,15]
+k_break_producer_writes_field 1 15
+k_break_producer_appends_text 1 012345
+k_break_producer_counts 1 6
+k_walk_may_fault 274
+f_record 39
+f_record_lifted 3910
+f_record_text_field 39
+f_record_vector_field 39
+k_record_kept 3
+k_record_break 14
+f_record_helper 78
+k_record_value_helper 49
+k_text 20
+f_user_reduce 138
+f_walker_args 103
+k_walker_index 117
+k_walker_twice 78
+k_walker_hands_on 49
+k_walker_not_const 39
+p3 p1 p4 p1 p5 p9 p2 p6 p5 p3 L
+k_walker_prologue_prints 39
+q3 q1 q4 q1 q5 q9 q2 q6 q5 q3 N
+k_walker_arg_after_calls 103
+w4 w2 w5 w2 w6 w10 w3 w7 w6 w4 
+k_walker_walk_prints 49
+k_walker_prologue_reads_field 1039
+k_walker_arg_after_reads_field 1039
+k_walker_arg_after_reads_counter 1039
+f_walker_prologue_reads_untouched 578
+k_walker_record_not_a_variable 578

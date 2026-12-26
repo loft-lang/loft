@@ -2136,8 +2136,37 @@ impl Parser {
                     _ => false,
                 }
             }
+            // `@FR-O-Move` — a call with no loft body that answers a view of its argument
+            // (`json_parse(raw).item(1)`) reads a part of it as a projection does; on a
+            // temporary the part's store ends with this frame.
+            Value::Call(d, args) => self.views_a_temporary(*d, args),
             _ => false,
         }
+    }
+
+    /// Is a call of `d` a view into a temporary: `d` has no loft body and its result borrows a
+    /// parameter that `args` fills with the answer of a call this frame owns?
+    /// `LOFT_NO_TEMP_PART_COPY=1` says no, and the view is answered as it stands (loft#3071).
+    fn views_a_temporary(&self, d: u32, args: &[Value]) -> bool {
+        let def = self.data.def(d);
+        if self.data.loft_defined(d)
+            || !def.returns_borrowed_view()
+            || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_PART_COPY").is_some())
+        {
+            return false;
+        }
+        let deps = def.returned().depend();
+        deps.iter().any(|&a| {
+            match args.get(a as usize).map(Self::projection_base) {
+                Some(Value::Call(inner, inner_args)) => {
+                    // A loft function's answer is lifted into a copy of this frame's own.
+                    self.data.loft_defined(*inner)
+                        || !self.data.def(*inner).returns_borrowed_view()
+                        || self.views_a_temporary(*inner, inner_args)
+                }
+                _ => false,
+            }
+        })
     }
 
     /// Do the tail's bindings BORROW an argument's store?

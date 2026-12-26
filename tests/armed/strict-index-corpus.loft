@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_DENY_WARNINGS=1
+// @ARMED_FAIL: LOFT_LINT_STRICT_INDEX=1 LOFT_DENY_WARNINGS=1 -- is typed non-null but reads null on overrun
+//
+// Swept corpus entry for `doc/claude/plans/102-stability-contract/strict-index-corpus.loft`:
+// default-off runs clean under `LOFT_DENY_WARNINGS=1`, and `LOFT_LINT_STRICT_INDEX=1` fires
+// the mismatched-vector `index-bounds-other-vector` warning.
+
+struct S { a: vector<integer>, b: vector<integer> }
+
+// FIRE 1 — bounded by len(v), READS w (w != v).
+fn mismatch_read(v: vector<integer>, w: vector<integer>) -> integer {
+    total = 0;
+    for i in 0..len(v) { total += w[i]; }
+    total
+}
+
+// FIRE 2 — write side: bounded by len(v), WRITES w[i] (the index path is shared with the read).
+fn mismatch_write(v: vector<integer>, w: vector<integer>) -> integer {
+    for i in 0..len(v) { w[i] = 0; }
+    len(w)
+}
+
+// FIRE 3 — field vectors: bounded by len(s.a), reads s.b (VecKey::Field discrimination).
+fn mismatch_field(s: S) -> integer {
+    total = 0;
+    for i in 0..len(s.a) { total += s.b[i]; }
+    total
+}
+
+// OK 1 — same vector: bounded by len(v), reads v.
+fn matched(v: vector<integer>) -> integer {
+    total = 0;
+    for i in 0..len(v) { total += v[i]; }
+    total
+}
+
+// OK 2 — plain `0..n` range: not a `len(...)` bound, so it is the developer's explicit contract.
+fn plain_range(w: vector<integer>, n: integer) -> integer {
+    total = 0;
+    for i in 0..n { total += w[i]; }
+    total
+}
+
+// OK 3 — matched field vector: bounded by len(s.a), reads s.a.
+fn matched_field(s: S) -> integer {
+    total = 0;
+    for i in 0..len(s.a) { total += s.a[i]; }
+    total
+}
+
+// OK 4 — nested, each loop indexes its own bound vector.
+fn nested_matched(v: vector<integer>, w: vector<integer>) -> integer {
+    total = 0;
+    for i in 0..len(v) {
+        for j in 0..len(w) { total += v[i] + w[j]; }
+    }
+    total
+}
+
+fn main() {
+    v = [1, 2, 3];
+    w = [10, 20, 30, 40];
+    s = S { a: [1, 2], b: [3, 4, 5] };
+    assert(mismatch_read(v, w) == 60, "mismatch_read");
+    assert(mismatch_field(s) == 7, "mismatch_field");
+    assert(matched(v) == 6, "matched");
+    assert(plain_range(w, 3) == 60, "plain_range");
+    assert(matched_field(s) == 3, "matched_field");
+    assert(nested_matched(v, w) == 324, "nested_matched");
+    assert(mismatch_write(v, w) == 4, "mismatch_write");
+}

@@ -594,14 +594,27 @@ fn load_registry_index() -> std::io::Result<loft::registry_index::RegistryIndex>
         lock_path: None,
         ..Default::default()
     };
-    loft::install::load_index(&opts).map_err(|e| {
-        eprintln!(
-            "gendoc: cannot build the library pages — the registry index is unreachable \
+    loft::install::load_index(&opts)
+        .map(without_withdrawn)
+        .map_err(|e| {
+            eprintln!(
+                "gendoc: cannot build the library pages — the registry index is unreachable \
              and no cached copy is available: {e}\n\
              Run `loft api --registry` once to populate the cache, then re-run gendoc."
-        );
-        std::io::Error::other("registry index unavailable")
-    })
+            );
+            std::io::Error::other("registry index unavailable")
+        })
+}
+
+/// The index without the packages whose every version is yanked: nobody can install such a
+/// package, so no page lists it, counts it or links to it, and search does not offer it.
+fn without_withdrawn(
+    mut index: loft::registry_index::RegistryIndex,
+) -> loft::registry_index::RegistryIndex {
+    index
+        .packages
+        .retain(|_, pkg| !pkg.versions.keys().all(|v| pkg.yanked.contains(v)));
+    index
 }
 
 fn generate_libraries_page<S: std::hash::BuildHasher>(
@@ -2319,7 +2332,31 @@ fn generate_typst(
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, collect_sig, parse_loft, sig_kind, sig_name};
+    use super::{Entry, collect_sig, parse_loft, sig_kind, sig_name, without_withdrawn};
+
+    /// A package is out of the library pages only when EVERY version of it is yanked.
+    #[test]
+    fn a_package_with_every_version_withdrawn_is_not_listed() {
+        let version = |v: &str| {
+            format!(
+                r#""{v}": {{"url": "u", "sha256": "s", "size": 1, "loft": ">=0.1",
+                "published": "2026-01-01T00:00:00Z", "deps": {{}}}}"#
+            )
+        };
+        let (one, two) = (version("0.1.0"), version("0.2.0"));
+        let index = loft::registry_index::parse_index(&format!(
+            r#"{{"schema_version": 1, "updated": "x", "packages": {{
+                "gone": {{"categories": [], "yanked": ["0.1.0", "0.2.0"], "versions": {{{one}, {two}}}}},
+                "half": {{"categories": [], "yanked": ["0.1.0"], "versions": {{{one}, {two}}}}},
+                "kept": {{"categories": [], "yanked": [], "versions": {{{one}}}}}
+            }}}}"#
+        ))
+        .expect("the index parses");
+        assert_eq!(index.packages.len(), 3, "the index itself keeps all three");
+        let listed = without_withdrawn(index);
+        let names: Vec<&str> = listed.packages.keys().map(String::as_str).collect();
+        assert_eq!(names, ["half", "kept"]);
+    }
 
     /// loft#1808 — `///` is published and `//` is not, wherever the `//` note sits: above the
     /// doc block, between the block and its item, or alone above an item.

@@ -36,7 +36,8 @@ reconstructs the correct variant.
 Write `operator` in place of `fn`, `self` first, in the type's own package only:
 `compare` → `<=> < <= > >=` (`a <=> b` answers the `Ordering`); `plus minus times divided_by
 remainder negate` → `+ - * / %` and unary `-`; `to_<type>` → `as`; `to_text` / `next` → `"{x}"`
-/ `for`.  The definition is reached only through its form: `a.plus(b)` is refused (write `a + b`),
+/ `for`; and the hooks `drop` (the value ends), `copy` (runs on the new copy, answers nothing) and
+`lit` / `hole_<kind>` (a format target).  The definition is reached only through its form: `a.plus(b)` is refused (write `a + b`),
 and the name stays free for your own `fn plus`.  `==` / `!=` stay structural for every type, and a plain `fn` named
 like one drives nothing — nor does a user `fn Op…`: `OpXxx` names are the stdlib's operator
 table only (@C132).  `[…]` is the built-in collections' (a type reads through a named method,

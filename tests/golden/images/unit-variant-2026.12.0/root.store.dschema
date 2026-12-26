@@ -1,0 +1,18 @@
+LOFT-DSCHEMA v3
+hash=16827498923386658947
+root=W
+slot=7
+--
+@endian	little
+Dot	size=0	enumvalue[1]{}
+Gap	size=0	enumvalue[3]{}
+Mix	size=16	enum{Dot, Sq, Gap}
+R	size=24	struct{k@0:integer, m@8:Mix}
+Sq	size=16	enumvalue[2]{enum@0:byte, side@8:integer}
+W	size=48	struct{a@0:integer, one@8:Mix, two@24:Mix, v@40:vector<Mix>, h@44:hash<R[k]>}
+byte	size=1	byte(start=0,null=false)
+hash<R[k]>	size=4	hash<R>(keys=[0],elem_size=24,placement=3)
+integer	size=8	base
+vector<Mix>	size=4	vector<Mix>(elem_size=16)
+--facts--
+Sq.enum	nullable

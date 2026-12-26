@@ -11,6 +11,7 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use scope_copy_events;
 use ir_pass_tree;
 use scope_variants;
 use own;
@@ -72,7 +73,8 @@ pub struct Ops {
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
   pub cw_done: vector<boolean> = [],
-  pub cw_mask: vector<integer> = []
+  pub cw_mask: vector<integer> = [],
+  pub ev: scope_copy_events::Facts
 }
 
 pub fn ops_of(b: ir::Bundle) -> Ops {
@@ -105,7 +107,8 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     vec_cascades: vec_cascades(b),
     disturbed: [],
     cw_done: [],
-    cw_mask: []
+    cw_mask: [],
+    ev: scope_copy_events::no_facts()
   }
 }
 
@@ -129,6 +132,13 @@ fn any_closure_drop(b: ir::Bundle) -> boolean {
     }
   }
   false
+}
+
+// The hook of the row a `par` loop's index names (`Scopes.par_unreached`).
+pub struct ParUnreached {
+  pub len: integer,
+  pub index: integer,
+  pub hook: ir::Node
 }
 
 // The scope pass's state: the fields of Rust's `Scopes` this port carries.
@@ -198,6 +208,14 @@ pub struct Scopes {
   // reads it here (loft#1954).
   pub split_from: vector<integer>,
   pub split_count: vector<integer>,
+  // The local that holds a `par` loop's row count owns the buffer of its results: the
+  // definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+  pub par_rows: vector<integer>,
+  // The variables that hold a row of a `par` loop whose end runs a hook (`hooked_par_rows`,
+  // `@FR-H-Drop`, loft#3053), and the hooks of the rows no round reached, by the local that holds
+  // the row count: the loop's index and the hook on the row it names.
+  pub par_hooked: vector<integer>,
+  pub par_unreached: vector<ParUnreached>,
   pub mentions: vector<integer>,
   pub sunk: vector<integer>,
   // `written_out`: the reassignments the scan wrote out per arm, as (binding, the value it was
@@ -1642,6 +1660,35 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
       _ => {}
     }
   }
+  // `@FR-H-FreeTwice` — a `match` arm that answers `mk(i)!` hands out the record its discharge temp
+  // owns.  The temps of all arms are homed in front of the block, as those of an `if` statement's
+  // arms are: an arm not taken leaves a null, the buffer the callee answers in is paired with the
+  // temp where both live, and the release stands behind the value's last read.
+  // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves them in the block, released before the value is read.
+  arm_temps: vector<integer> = [];
+  if hoisted_ref < 0 && s.scope >= 1 && k > 0 && scope_fn::is_record(bl.result[0] ?? ir::TyVoid) && len(env_variable("LOFT_NO_ARM_DISCHARGE_HOIST")) == 0 {
+    found: vector<ArmDischarge> = [];
+    arm_discharges(bl.operators[k - 1]!, false, found);
+    for d in found {
+      t = mapped(s, d.temp);
+      if asks_minted_summary(b, d.value) {
+        oracle_guard(s, d.value);
+      }
+      adopts = binds::adopts_minted_at_bind(b, s.own_ops, f, t, d.value);
+      if in_scope(s, t) || scope_fn::is_skip_free(f, t) || !scope_fn::is_record(scope_fn::tp(f, t)) || !(len(scope_fn::deps(f, t)) == 0 || adopts) {
+        continue;
+      }
+      if adopts && !scope_fn::has(s.multi_assigned, d.temp) {
+        f.variables[t].deferred_first_bind = true;
+      }
+      set_scope_of(s, t, s.scope);
+      s.var_order += [t];
+      if s.cond_in_scope && env_variable("LOFT_NO_COND_HOIST_ENTRY_INIT") == null {
+        s.entry_inits += [t];
+      }
+      arm_temps += [t];
+    }
+  }
   // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.
   if hoisted_ref < 0 && s.scope >= 1 && scope_fn::is_text(bl.result[0] ?? ir::TyVoid) {
     tails: vector<integer> = [];
@@ -1721,10 +1768,47 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     }
   }
   block = ir::NdBlock { block: [ir::Block { name: bl.name, operators: ls, result: bl.result, scope: scope, var_size: 0 }] };
+  if len(arm_temps) > 0 {
+    ops = [for t in arm_temps { scope_fn::v_set(t, ir::NdNull) }];
+    ops += [block];
+    return ir::NdInsert { items: ops };
+  }
   if hoisted_ref >= 0 {
     return ir::NdInsert { items: [scope_fn::v_set(hoisted_ref, ir::NdNull), block] };
   }
   block
+}
+
+// One discharge an arm hands out: its temporary, and the value the temporary is bound to.
+struct ArmDischarge {
+  temp: integer,
+  value: ir::Node
+}
+
+// The discharge temps (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) the arms of the `if` that `v` ends
+// in hand out, each with the value it is bound to.  Empty where `v` ends in no `if`: a discharge
+// bound by itself has no arm.
+fn arm_discharges(v: ir::Node, in_arm: boolean, out: vector<ArmDischarge>) {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "ncr" {
+        if in_arm && len(bl.operators) > 0 {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var, inner } => { out += [ArmDischarge { temp: var, value: inner }]; },
+            _ => {}
+          }
+        }
+      } else if len(bl.operators) > 0 && !((bl.result[0] ?? ir::TyVoid) is TyVoid) && !((bl.result[0] ?? ir::TyVoid) is TyNever) {
+        arm_discharges(bl.operators[-1]!, in_arm, out);
+      }
+    },
+    NdIf { t, f } => {
+      arm_discharges(t, true, out);
+      arm_discharges(f, true, out);
+    },
+    _ => {}
+  }
 }
 
 // Does `binds_the_callees_minted_store` reach its callee's summary
@@ -2445,6 +2529,13 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     return null;
   }
   temps = scope_capture_adoption::join_arm_holders(f, s.capture_build_backing, c);
+  // The copy a place arm took of its own (`lift_join_arm_tails`, `@FR-B-Copy`): made in this
+  // pass, so the builds read ahead of it name none.
+  for t in list_of(s.join_holders, c) {
+    if scope_fn::fn_label(f, t).starts_with("__lift_") && !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
   for t in scope_capture_adoption::viewed_temp_holders(b, f, c, list_of(s.lift_viewers, c)) {
     if !scope_fn::has(temps, t) {
       temps += [t];

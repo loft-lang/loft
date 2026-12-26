@@ -413,9 +413,9 @@ on each backend — a move in a cell nobody expected is the finding.
    annotated `@EXPECT_FAIL` tolerate panics.
 
    **The CLI runner's rule is not this one** (loft#1010).  `loft --tests` / `loft test`
-   run only the `#test` functions of a file that marks any (`@FR-F-Test`; in this release
-   a file that marks none still narrows to its `test_*`); only a file with neither has every
-   zero-parameter function run and counted, `main` included
+   run only the `#test` functions of a file that marks any (`@FR-F-Test`; a name means
+   nothing); a file that marks none has every zero-parameter function run and counted,
+   `main` included
    ([LOFT_TEST.md § Writing tests](LOFT_TEST.md#writing-tests)).  The two rules are not
    interchangeable, which is why loft#1010 is a decision rather than a patch.
 6. In debug builds, writes a bytecode dump to `tests/dumps/<filename>.txt` first.

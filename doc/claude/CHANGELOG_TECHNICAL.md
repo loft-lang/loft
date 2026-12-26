@@ -10,6 +10,38 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Each context counts what it logged
+
+Workers that log at once shared one unguarded table, file handle and settings in the C runtime, and
+one mutex in the interpreter.  The settings are now values published once and never changed, the
+file's size, day and generation are atomics, and each context has its own counts and its own handle
+(`cx->log_counts`, `cx->log_f`; `Stores::log`, `logger::LogContext`).  A worker starts with its
+starter's counts that still hold and hands its own back at the join (`loft_log_counts_join`,
+`WorkerEnd::join`).  A record is one write to a file opened for appending; one thread rotates.  A
+compiled library logs through the interpreter (`HostedTable::log`, `log_on`; `HOST_ABI` 11), and its
+`LOFT_PUB_*` words are atomics although it starts no thread, since its caller does (`LOFT_SHARED`).
+The interpreter reads a changed config, as the C runtime did; the C runtime sees an edit within the
+second it last read, and on Windows sees one at all.  The report of a discarded locked write is
+counted with no other.
+
+### A closure kept from a loop owns a copy of what it captured outside the pass (loft#3010)
+
+`for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }` released `v` twice, once from the frame
+and once from `f`.  Each pass now gives its closure a copy of `v` (`loop_captures::own_copy_per_build`,
+`@FR-L-CapOwn`).  Where a program could tell the copy (`v` is written after the closure is made, its
+release runs a `drop`, or it is a keyed collection) the closure is refused, and the message names
+what to write.  Every refused shape that was measured stopped with `a store was freed twice` in 2026.12.0; no
+program of the suite, the libraries or the consumer projects that this compiler accepts is refused.
+Two causes beside it: a captured local bound again from another local copies it
+(`captured_whole_copy`, `@FR-B-Copy`), and an exit no longer releases the closure its own value builds
+(`built_records`, `@FR-L-CapKeep`).
+
+### Loft in loft appends a comprehension to a linked parameter
+
+`q += [for … { … }]` on a `&vector` parameter was refused by `el_ex_loop::comprehension_into`; it
+grows the parameter in place, as Rust does (`@FR-E-Asgn-Compound`).  The element no context types
+is settled once, after every kind of destination.
+
 ### A view keeps its owner when its name is bound again (loft#3040)
 
 `loop_names::one_local_per_scope` makes one local per block of a name whose type runs a hook.  Each
