@@ -2611,7 +2611,7 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
             "lib/obj.loft",
             "use el;\n\npub fn pick(v: vector<integer>) -> integer {\n  \
              (v[el::last(v)] ?? 0) * 100 + (v[el::grow(v)] ?? 0)\n}\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
-             if name != \"\" {\n    e.speculative += [el::add_def(e, name, el::pos_at(e, at))];\n    \
+             if name != \"\" {\n    nr = el::add_def(e, name, el::pos_at(e, at));\n    e.speculative += [nr];\n    \
              e.speculative += [el::peek(e, name, el::pos_at(e, at))];\n  }\n  len(e.speculative)\n}\n",
         ),
         (

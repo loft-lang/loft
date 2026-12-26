@@ -76,7 +76,7 @@ fn test_nested() { a = made(1); b = made(2); d = made(3); t = ""; for i in 0..3 
 fn test_match() { a = made(1); b = made(2); t = ""; for i in 0..2 { for x in match i { 0 => a, _ => b } { t += "{x.n}"; } } assert(t == "12", t); }
 
 #test
-fn test_block_arms() { a = made(1); b = made(2); t = ""; for i in 0..2 { t += said(if i == 0 { t += "-"; a } else { l = made(6); l += b; l }); } assert(t == "16,2", t); }
+fn test_block_arms() { a = made(1); b = made(2); t = ""; d = ""; for i in 0..2 { t += said(if i == 0 { d += "-"; a } else { l = made(6); l += b; l }); } assert(t == "16,2" && d == "-", "{t} {d}"); }
 
 #test
 fn test_field_arm() { h = H { v: ["v"], w: made(4) }; b = made(2); t = ""; for i in 0..2 { for x in if i == 0 { h.w } else { b } { t += "{x.n}"; } } assert(t == "42", t); }
