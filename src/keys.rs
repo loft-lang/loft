@@ -4042,6 +4042,17 @@ pub fn captured_local_copy_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_CAPTURED_LOCAL_COPY") || !owner_witness_enabled())
 }
 
+/// `LOFT_NO_LOOP_CAPTURE_COPY=1` — a closure built in a loop and kept past its pass shares the
+/// outer values it captures instead of owning a copy (`loop_captures`, `@FR-L-CapOwn`, loft#3010).
+/// The two switches of the witness say so too: they show the shared store it releases.
+#[must_use]
+pub fn loop_capture_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        env_set("LOFT_NO_LOOP_CAPTURE_COPY") || !kept_capture_witness() || !owner_witness_enabled()
+    })
+}
+
 /// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
 /// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
 #[must_use]

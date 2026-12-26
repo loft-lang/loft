@@ -21,6 +21,7 @@ use binds;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
+use scope_loop_captures;
 use scope_reshape_refusals;
 use scope_handoff;
 use post_scope_dead_stores;
@@ -2403,6 +2404,10 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   // `@FR-L-CapOwn` — a closure kept from a loop that shares a closure it captures.
   for kc in scope_kept_closure::kept_closure_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", kc.message, kc.file, kc.line, 1);
+  }
+  // `@FR-L-CapOwn` — one kept past its pass whose outer value no copy can stand for.
+  for lc in scope_loop_captures::refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", lc.message, lc.file, lc.line, 1);
   }
   if diagnostics::has_errors(e.diags) {
     return;

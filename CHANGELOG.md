@@ -630,6 +630,12 @@ named function too.  Both now answer what they say.  In the same shapes, a call 
 value that ends a block (`total({ …; f() })`), or whose answer is dropped, no longer leaks, and
 `w = if c { f() } else { g() }` no longer frees a store twice.
 
+**A closure made in a loop and kept after it has its own copy of what it uses from outside.**
+`for e in v { if e.n == k { c = e; f = fn() { c.n + len(v) }; } }` stopped with "a store was freed
+twice" once `f` was used behind the loop.  It runs now.  Where a copy could give another answer —
+`v` is written after the closure is made, or a `drop` runs when it is released — the closure is
+refused, and the message says what to write instead.
+
 **A closure that captures a value and a part of it frees the value once.**  `q = o.i;
 fn() { q.a + o.k }`, with `o` a local of the function that answers the closure, freed `o` twice,
 and ran a drop hook in it twice.  The same held for an element, a loop variable or a link into a

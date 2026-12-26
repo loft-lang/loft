@@ -522,7 +522,7 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
 fn collect_released_offs(n: ir::Node, rb: Rebound, released: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr: d, args } => if d == rb.op_free_distinct && len(args) > 0 {
+    NdCall { def_nr: d, args } => if (d == rb.op_free_distinct || d == rb.op_free_ref) && len(args) > 0 {
       match scope_fn::unspan(args[0]!) {
         NdCall { def_nr: g, args: gargs } => if g == rb.op_get_dbref && len(gargs) > 1 {
           off = ir_pass_tree::int_of(gargs[1]!);
