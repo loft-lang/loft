@@ -222,6 +222,18 @@ fn swept_fn(e: el::El, at: integer) -> integer {
   if f == null { -1 } else { f.def }
 }
 
+// Is item `k` the first one after the file's `use` region?
+fn opens_file(e: el::El, items: vector<integer>, k: integer) -> boolean {
+  if k == 0 {
+    return true;
+  }
+  match e.p.nodes[items[k - 1]!] {
+    SUse => true,
+    SDirective => true,
+    _ => false
+  }
+}
+
 pub fn elab_file(e: el::El, file: integer) {
   start_def = len(e.b.data.definitions);
   e.lambda_roots = [];
@@ -288,7 +300,7 @@ pub fn elab_file(e: el::El, file: integer) {
           }
           ai += 1;
         }
-        el_walk::note_item(e, it, it#index);
+        el_walk::note_item(e, it, it#index, opens_file(e, items, it#index));
       }
     },
     _ => {}
