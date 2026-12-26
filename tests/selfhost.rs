@@ -41,11 +41,13 @@ macro_rules! selfhost_files {
 selfhost_files! {
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
     the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
     the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
     the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
+    the_selfhost_develop_tests_pass => "develop_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
@@ -91,8 +93,10 @@ fn selfhost_file_passes(file: &str) {
         vec!["lib/loft_ir/src", "lib/loft_opt/src", "selfhost/src"]
     } else if file.starts_with("cgen_") {
         vec!["lib/loft_cgen/src"]
-    } else if file == "backslash_path_test.loft" {
+    } else if file == "backslash_path_test.loft" || file == "cache_gc_test.loft" {
         vec!["selfhost/src", "lib/process/src"]
+    } else if file == "develop_test.loft" {
+        vec!["selfhost/src"]
     } else if file == "superseded_lib_test.loft" {
         vec!["lib/process/src"]
     } else if file.starts_with("registry_") {

@@ -49,7 +49,6 @@ src/c_call.rs	host
 src/c_driver.rs	host
 src/c_shim.rs	host
 src/cache.rs	host
-src/cache_gc.rs	host
 src/call_frames.rs	runtime
 src/call_graph.rs	host
 src/cargo_layout.rs	host
@@ -78,7 +77,6 @@ src/database/upgrade.rs	runtime
 src/database/upgrade_map.rs	runtime
 src/debug_token.rs	host
 src/debugger.rs	host
-src/develop.rs	host
 src/diagnostic_render.rs	not ported
 src/doc_catalogue.rs	host
 src/doc_construct.rs	host
