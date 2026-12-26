@@ -2185,7 +2185,7 @@ fn frame_local_name(data: &Data, function: &Function, record: u32, a: usize) -> 
     if let Some((digits, local)) = name.strip_prefix('f').and_then(|r| r.split_once("__"))
         && !digits.is_empty()
         && digits.bytes().all(|b| b.is_ascii_digit())
-        && data.def(record).label().starts_with("__closure_u_")
+        && data.def(record).is_union_record()
     {
         return if digits.parse::<u32>().is_ok_and(|f| ids.contains(&f)) {
             local.to_string()

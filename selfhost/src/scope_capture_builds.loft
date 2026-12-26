@@ -367,7 +367,7 @@ pub fn capture_slot(b: ir::Bundle, f: ir::Function, record: integer, nm: text) -
 fn frame_local_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> text {
   nm = b.data.definitions[record]!.attributes[a]!.name;
   sep = nm.find("__");
-  if nm.starts_with("f") && sep != null && sep! > 1 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_") {
+  if nm.starts_with("f") && sep != null && sep! > 1 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_0u_") {
     digits = nm[1..sep!];
     fr = 0;
     all_digits = true;

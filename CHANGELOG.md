@@ -1106,6 +1106,10 @@ made, so a deep recursion grew in memory.
 **A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
 a slice inside another match kept one small buffer per call on the interpreter.
 
+**A closure in a function called `u` runs like any other.**  In a function called `u`, or with a
+name starting with `u_`, a closure over a variable that was given a second value stopped the
+program ("a store was freed twice") or leaked one value.  Any other name was right.
+
 ## 2026-12
 
 ### May need a change in your setup
