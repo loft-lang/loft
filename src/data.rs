@@ -664,6 +664,31 @@ impl Value {
         }
     }
 
+    /// The result type of each block this value comes out of as its tail: the block, then its
+    /// last operation, through both arms of an `if`.
+    pub fn tail_results(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        match self {
+            Value::Block(bl) => {
+                f(&mut bl.result);
+                if let Some(last) = bl.operators.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::If(_, t, e) => {
+                t.tail_results(f);
+                e.tail_results(f);
+            }
+            Value::Insert(xs) => {
+                if let Some(last) = xs.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::Return(inner) => inner.tail_results(f),
+            Value::Span(b) => b.1.tail_results(f),
+            _ => {}
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -15603,17 +15628,6 @@ impl Data {
         self.name_type(&self.vector_wrapper_name(elm), source)
     }
 
-    /// The name of the record that wraps a vector of `elm` in a store of its own,
-    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
-    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
-    /// is not unique: a program may declare a `File` beside the standard library's.  So each
-    /// type inside `elm` whose name was first bound to another TYPE adds `#<its def>` (a
-    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves
-    /// a program's `struct E` its plain one):
-    /// the first definition of a name (the standard library's, which is parsed first) keeps
-    /// the plain wrapper, and a later one of the same name gets its own instead of reusing a
-    /// wrapper whose element has another layout.  A name only one definition carries stays
-    /// plain, so every other wrapper is spelled as before.
     /// Is definition `d` a type a value can have — a struct, an enum or one of its variants,
     /// or a named type — and so a type a vector wrapper can be made for?
     fn is_type_def(&self, d: u32) -> bool {
@@ -15625,6 +15639,16 @@ impl Data {
         })
     }
 
+    /// The name of the record that wraps a vector of `elm` in a store of its own,
+    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
+    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
+    /// is not unique: a program may declare a `File` beside the standard library's.  So the
+    /// first definition of a name (the standard library's, which is parsed first) keeps the
+    /// plain wrapper, and each type inside `elm` whose name was first bound to another TYPE adds
+    /// `#<its identity>` ([`Data::declared_identity`], a variant's enum before it): never a
+    /// definition's number, which follows what else the program holds (`@FR-F-Order`).  A
+    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves a
+    /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
         let mut name = format!("main_vector<{}>", elm.name(self));
@@ -15656,7 +15680,12 @@ impl Data {
                 seen.push(*d);
                 let _ = {
                     use std::fmt::Write as _;
-                    write!(name, "#{d}")
+                    let def = &self.definitions[*d as usize];
+                    let owner = match self.definitions.get(def.parent as usize) {
+                        Some(e) if def.def_type == DefType::EnumValue => format!("{}::", e.name),
+                        _ => String::new(),
+                    };
+                    write!(name, "#{owner}{}", self.declared_identity(*d))
                 };
             }
             false

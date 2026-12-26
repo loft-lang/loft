@@ -336,7 +336,7 @@ fn recipe(
             s
         }
         Parts::Struct(fields) if row.field_groups.is_empty() => {
-            let mut s = format!("struct {}", c_ident(&row.name));
+            let mut s = format!("struct {}", c_ident(&recipe_name(cx, names, row, fields)));
             for f in fields {
                 if f.default.is_some() || f.target != u16::MAX {
                     return None;
@@ -350,6 +350,29 @@ fn recipe(
     };
     out.push(format!("{id} {how}"));
     Some(())
+}
+
+/// The name a recipe gives struct `row`: its own, but a vector's wrapper (`main_vector<T>`) by
+/// its element's identity.  The first type of a name keeps the plain wrapper
+/// (`Data::vector_wrapper_name`), and which one is first follows what else the program holds,
+/// while a file's unit is the same text in every build (`@FR-F-Order`).
+fn recipe_name(
+    cx: &Cx,
+    names: &crate::lib_ids::TypeNames,
+    row: &crate::database::Type,
+    fields: &[crate::database::Field],
+) -> String {
+    if row.name.starts_with("main_vector<")
+        && let [f] = fields
+        && let Some(Parts::Vector(c) | Parts::Array(c)) = cx
+            .stores
+            .types
+            .get(usize::from(f.content))
+            .map(|t| &t.parts)
+    {
+        return format!("main_vector<{}>", names.ident(*c));
+    }
+    row.name.clone()
 }
 
 /// [`c_ident`] read back.
