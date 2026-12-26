@@ -1,0 +1,8 @@
+# The names stand in the manifest alone; none may be lost, and no list may arrive as one name.
+LOFT_NO_TEXT_BORROW=1 LOFT_EMIT_PARSED={out}/std.store {loft} --interpret {root}/tools/lil_elab/tests/empty.loft
+{tool} --emit-raw --lib {root}/tools/lil_elab/tests/packages {out}/loft.store {program} {out}/std.store
+grep -aq libfirst.so.1 {out}/loft.store
+grep -aq libsecond.so.2 {out}/loft.store
+grep -aq libthird.so.3 {out}/loft.store
+grep -aq libfourth.so.4 {out}/loft.store
+exit 1 grep -aqE "so.[13], lib" {out}/loft.store
