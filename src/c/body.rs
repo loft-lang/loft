@@ -6147,8 +6147,9 @@ impl FnWriter<'_> {
     /// hold: an exclusive counted range seeded at 0 whose end variable only the iterator names
     /// and whose counters the body never assigns; a body of at most 1200 IR nodes (the bound
     /// `(R-Peel)` puts on its copies); and at least one OTHER vector read or written at a counter
-    /// through a header the loop holds with its base fixed (a vector the loop grows is re-derived
-    /// on each access, `loft_vh_fresh`, and its length is not fixed).  Answers the end variable,
+    /// through a header the loop holds with its base fixed (a vector the loop grows or hands to a
+    /// call is re-derived on each access, `loft_vh_fresh`, or after the statement,
+    /// `grown_headers`, and its length is not fixed).  Answers the end variable,
     /// the index the iterator steps, the headers and the counters an access may index them by.
     fn split_plan(&self, b: &Block) -> Option<(u16, u16, Vec<String>, Vec<u16>)> {
         if crate::env_once!(std::env::var("LOFT_NO_COUNTER_SPLIT").is_ok_and(|v| v != "0")) {
@@ -6205,7 +6206,10 @@ impl FnWriter<'_> {
                     return;
                 };
                 let ours = self.in_range.iter().any(|(c, hh)| c == ix && *hh == h);
-                if !ours && !h.starts_with("loft_vh_fresh") && !heads.contains(&h) {
+                // A header taken again after a statement that may grow or shorten its vector
+                // says no length the whole stretch can rely on.
+                let fixed = !h.starts_with("loft_vh_fresh") && !self.grown_headers.contains(&h);
+                if !ours && fixed && !heads.contains(&h) {
                     heads.push(h);
                 }
             });

@@ -1539,7 +1539,10 @@ fn split_plan(x: Cx, w: W, lp: ir::Block) -> SplitPlan {
             ix = loop_shape::var_of(loop_shape::unspan(args[2]));
             if ix >= 0 && counters.contains(ix) {
               h = cgen_hoist::held_vector(x, w, args[0]);
-              if h != "" && !h.starts_with("loft_vh_fresh") && !cgen_hoist::in_range_has(w, ix, h) && !heads.contains(h) {
+              // A header taken again after a statement that may grow or shorten its vector
+              // says no length the whole stretch can rely on.
+              fixed = h != "" && !h.starts_with("loft_vh_fresh") && !w.grown_headers.contains(h);
+              if fixed && !cgen_hoist::in_range_has(w, ix, h) && !heads.contains(h) {
                 heads += [h];
               }
             }
