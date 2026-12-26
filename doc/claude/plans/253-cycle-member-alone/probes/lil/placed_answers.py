@@ -59,10 +59,10 @@ def check(port, name):
     with tempfile.TemporaryDirectory() as tmp:
         home = pathlib.Path(tmp)
         (home / "lib").mkdir()
-        (home / "lib" / "q.loft").write_text(library)
+        (home / "lib" / "q.loft").write_text(library, encoding="utf-8")
         env = {**os.environ, "PWD": tmp, "LOFT_SELF_EXE": port, "LOFT_STRICT_STORES": "1"}
         for turn, text in (("from source", program), ("from the header", program + "// edited\n")):
-            (home / "main.loft").write_text(text)
+            (home / "main.loft").write_text(text, encoding="utf-8")
             got = subprocess.run(
                 [port, "--native", "--lib", "lib", "main.loft"],
                 cwd=tmp, env=env, capture_output=True, text=True, timeout=300,

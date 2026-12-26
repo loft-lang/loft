@@ -251,6 +251,10 @@ def closures(root, loft, env):
     ho = hashlib.sha256()
     ho.update(scratch.loft_compiler_identity(root, loft_abs).encode("utf-8"))
     ho.update(b"\0")
+    # A compiler outside the checkout names the standard library's files another way in the images
+    # it writes, so its records are never those of the same bytes inside it.
+    if os.path.commonpath((os.path.realpath(root), os.path.realpath(loft_abs))) != os.path.realpath(root):
+        ho.update(b"outside\0")
     _walk_digest(ho, root, os.path.join(root, "default"))
     _walk_digest(ho, root, os.path.join(root, "src", "c"))
     oracle_d = ho.hexdigest()[:24]
