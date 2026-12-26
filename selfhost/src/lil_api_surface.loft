@@ -4,7 +4,8 @@
 //
 // @F48 — what a user of a library can see of it, read from the compiled program: each `pub` item,
 // and each type of the library a `pub` signature reaches.  A type that is not `pub` and is reached
-// is SEALED: a caller reads its fields and cannot name it.  One that nothing reaches is not here.
+// is SEALED: a caller reads its fields and cannot name it (`@FR-F-Visible`).  One that nothing
+// reaches is not here.
 //
 // The order something is declared in is not part of it — items, fields and variants stand by name —
 // but a function's parameters keep theirs, since a call binds them by place.
@@ -34,7 +35,7 @@ struct Bind {
   to: text
 }
 
-// What a `pub use` of the library hands on: whole sources, and single names.
+// What a `pub use` of the library hands on (@C98): whole sources, and single names.
 pub struct Passed {
   pub every: vector<integer>,
   names: vector<Bind>,
@@ -43,7 +44,8 @@ pub struct Passed {
 
 fn def(b: const ir::Bundle, d: integer) -> const ir::Definition { b.data.definitions[d]! }
 
-// The struct behind the compiler's `__nullable<S>`, or -1.
+// The struct behind the compiler's `__nullable<S>`, or -1: a recursive struct's `S?` field is stored
+// so (@C182).
 fn nullable_payload(b: const ir::Bundle, syn: integer) -> integer {
   if !def(b, syn).name.starts_with("__nullable<") {
     return -1;
@@ -130,6 +132,7 @@ fn classify(b: const ir::Bundle, d: integer) -> Kind? {
     }
     reader = ir::reader_name_of_key(x.name);
     if x.name.starts_with("t_") && reader.contains(".") {
+      // `@FR-Op-Name`: an operator is reached by its form, never by a name after a dot.
       form = x.name.contains("_#");
       return Kind { kind: if form { "operator" } else { "method" }, name: reader };
     }
@@ -151,7 +154,7 @@ fn classify(b: const ir::Bundle, d: integer) -> Kind? {
   Kind { kind: kind, name: x.name }
 }
 
-// The bare name a `both` receiver also files its method under: another spelling, not another item.
+// The bare name a `both` receiver also files its method under: another spelling, not another item (@C123).
 fn receiver_alias(b: const ir::Bundle, d: integer) -> boolean {
   x = def(b, d);
   if x.def_type != DEF_DYNAMIC {
@@ -278,6 +281,7 @@ fn fields(b: const ir::Bundle, atts: const vector<ir::Attribute>) -> text {
     if a.hidden || a.name == "enum" || match tp { TyRoutine => true, _ => false } {
       continue;
     }
+    // (Losing the `pub` of a field breaks its readers, @C140.)
     by_name(out, Named { name: a.name, shown: "{if a.pub_field { "pub " } else { "" }}{a.name}: {spelled(b, tp)}" });
   }
   [for f in out { f.shown }].join(", ")
@@ -288,6 +292,8 @@ fn signature(b: const ir::Bundle, d: integer, kind: text) -> text {
   answer = spelled(b, x.returned[0] ?? ir::TyVoid);
   if ["fn", "method", "operator"].contains(kind) {
     // (A dispatcher's parameters are the functions it chooses from, not a caller's.)
+    // `= default` says that a call may leave a parameter out, which makes one more of them no break
+    // (COMPATIBILITY.md § Per-surface, loft#1191).
     params = [for a in x.attributes if !a.hidden && a.name != "enum" && match a.typedef[0] ?? ir::TyVoid { TyRoutine => false, _ => true } {
       optional = len(a.value) > 0 && match a.value[0]! { NdNull => false, _ => true };
       "{a.name}: {spelled(b, a.typedef[0] ?? ir::TyVoid)}{if optional { " = default" } else { "" }}"

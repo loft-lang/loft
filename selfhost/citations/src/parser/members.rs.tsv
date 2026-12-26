@@ -4,8 +4,8 @@ port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_ex_object.loft
 registered	loft#1869	A closure record's fn-ref capture reads its `<name>__clos` half in the port's `el_ex_closure`.	selfhost/src/el_ex_closure.loft
 registered	@C86	An out-of-line field's read, the child record as a view in the host's store, is the port's `field_get`.	selfhost/src/el_ex_base.loft
-registered	@PLN196	The sources of a computed field are recorded for `loft layout accept`, host tooling the port does not replace.
-registered	@FR-L-Upgrade-Source	The sources of a computed field are recorded for `loft layout accept`, host tooling the port does not replace.
+registered	@PLN196	The port finds these when a layout is asked for, in its layout commands, and not while it parses.	selfhost/src/lil_layout_base.loft
+registered	@FR-L-Upgrade-Source	The port finds these when a layout is asked for, in its layout commands, and not while it parses.	selfhost/src/lil_layout_base.loft
 registered	loft#1503	The port refuses a tuple field with a member that is no plain scalar or text (`field_get`: "a tuple field with a member that is no plain scalar or text"), so no member is read in a borrowed spelling.
 registered	loft#1036	A narrow integer slot's width is `byte_width`'s in the port's `int_slot`.	selfhost/src/el_ex_base.loft
 registered	loft#1615	A store place's narrow integer ops come from the one slot home (`narrow::slot_of`) through the port's `int_slot`.	selfhost/src/el_ex_base.loft

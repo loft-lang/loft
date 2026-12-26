@@ -78,3 +78,4 @@ registered	loft#796	Store runtime code (claims, frees, copies and walks of recor
 registered	loft#917	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#920	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	tests/scripts/129-lazy-bind.loft	The guard of a lazy binding's recorded faults, a store runtime path the port runs on the shared C runtime.
+registered	@FR-Path-Case	A store image is opened for reading by the C runtime the port runs on.	lib/loft_cgen/src/cgen_unit.loft

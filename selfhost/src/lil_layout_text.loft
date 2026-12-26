@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I70 — a layout as `sidecars` writes it, read back into the types it describes: the dump, one line a
-// type, and the facts beside it.
+// type, and the facts beside it (@PLN196).
 
 pub struct Part {
   pub name: text,
@@ -216,7 +216,7 @@ fn read_form(l: Layout, k: Kind, s: text) {
 }
 
 // A variant's type: one that says which (`Item=src1::Item`), else the variant of its own name, and that
-// only when every variant of the enum has one.  An enum of values has none.
+// only when every variant of the enum has one (loft#2096).  An enum of values has none.
 fn read_variants(l: Layout, k: Kind) {
   types: vector<integer> = [];
   names: vector<text> = [];

@@ -3,12 +3,9 @@ port	selfhost/src/el_refhome.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_ex_match_checks.loft
 port	selfhost/src/scope_by_index.loft
-registered	@C162	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_subpattern.loft
 registered	@FR-P-Alt-Same	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-P-Opt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	@FR-W-Lit	the port types a decimal literal pattern under the active width regime in the elaborator's pattern file (`pattern_literal`)	selfhost/src/el_ex_pattern.loft
-registered	loft#2463	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
-registered	loft#2323	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	loft#1160	the port records the field a payload binding projects in its variable table	selfhost/src/el_vars.loft
 registered	@FR-H-View-Drop	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
 registered	loft#2879	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft

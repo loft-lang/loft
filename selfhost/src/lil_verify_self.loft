@@ -112,7 +112,8 @@ fn added_check(root: text, listed: const vector<Entry>) -> Check {
   wrong("stdlib set: {len(extra)} file(s) in default/ that the release did not ship, and loft loads every *.loft it finds there: {few(extra)}")
 }
 
-// `loaded`: the directory of the standard library this loft loads, or the image made from one.
+// `loaded`: the directory of the standard library this loft loads (loft#1497), or the image made from
+// one.
 fn loaded_check(root: text, listed: const vector<Entry>, loaded: text) -> Check {
   own = "{root}/default";
   if loaded == own { return fine("loaded stdlib: the bundle's own default/"); }

@@ -116,7 +116,7 @@ pub struct Assessment {
   pub lines: vector<text>,
 }
 
-// `security_critical` forbids a release, and so does `security_high` when `strict`
+// @C167 — `security_critical` forbids a release, and so does `security_high` when `strict`
 // (`LOFT_STRICT_SECURITY`), unless `waived` (`LOFT_SECURITY_OVERRIDE`) names the advisory; the rest is
 // said and no more.
 pub fn assess(feed: const JsonValue, name: text, version: text, strict: boolean, waived: vector<text>) -> Assessment {

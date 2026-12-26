@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_api_diff.loft
+registered	LIBRARY_AUTHORING.md	Where the two declared levels a break falls under are described; the port holds a break against them in its compatibility check.	selfhost/src/lil_compat.loft
+registered	formal/IMPLEMENTATIONS.md	Notes that the Rust spells a receiver at several sites; the port has the one function.

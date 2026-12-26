@@ -38,7 +38,7 @@ struct Known {
   answer: Answer
 }
 
-// What was read and answered so far in this run: both passes and every file ask once.
+// What was read and answered so far in this run: both passes and every file ask once (loft#1684).
 pub struct Kept {
   index: JsonValue,
   // The index came from the registry in this run.
