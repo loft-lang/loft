@@ -119,6 +119,9 @@ pub struct CaptureBuilds {
   pub backing: vector<integer>,
   // Every backing a capture named at any of its builds (`@FR-O-Latest`).
   pub backings_at_builds: vector<scope_scan::VarList>,
+  // The backing each record's own build took, flattened `[record * 65536 + capture, backing, …]`:
+  // a second closure over a local bound again in between holds another buffer (loft#3120).
+  pub built_backing: vector<integer>,
   // `record * 65536 + capture` for each build at which the capture was join-bound.
   pub join_bound_builds: vector<integer>,
   pub reassigned_after_build: vector<integer>,
@@ -179,7 +182,7 @@ pub struct ExitHand {
 
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
-    backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
+    backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
@@ -896,6 +899,79 @@ pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
   slot
 }
 
+// Is `c` a join-bound capture assigned again behind its build, outside a loop's rebuild?  The
+// frame releases each arm of the join itself, by asking the records' slots, so a record released
+// ahead of those releases lets go of the capture first (loft#3118).
+pub fn rebound_join_capture(builds: CaptureBuilds, c: integer) -> boolean {
+  scope_fn::has(builds.reassigned_after_build, c) && !scope_fn::has(builds.rebuilt_in_loop, c)
+    && len(scope_scan::list_of(builds.join_arms_at_build, c)) > 0
+}
+
+// The capture slots that say per run whether `v`, one arm of a join a closure captured, is a
+// record's to release, as `record local * 65536 + slot position`, for `free_unless_slot_holds`.
+// The captured local cannot answer where it is assigned again behind its build, nor where the
+// build may not run (loft#3118).  A record that stays in the frame only borrows a capture bound
+// again behind it, so there the frame's plain release stands.  Empty where
+// `reassigned_join_capture_slot` answers, and for a build in a loop.
+pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> vector<integer> {
+  slots: vector<integer> = [];
+  c = -1;
+  for x in 0..scope_fn::count(f) {
+    if c < 0 && x != v && scope_fn::is_captured(f, x) && scope_fn::has(builds.reassigned_after_build, x) && !scope_fn::has(builds.rebuilt_in_loop, x)
+      && scope_fn::has(scope_scan::list_of(builds.join_arms_at_build, x), v) && capture_is_adopted(b, f, builds, x) {
+      c = x;
+    }
+  }
+  rebound = c >= 0;
+  if rebound && reassigned_join_capture_slot(s, b, f, builds, v) >= 0 {
+    return slots;
+  }
+  if !rebound {
+    c = join_capture_witness(b, f, builds, v);
+    if c < 0 || !adoption_build_is_conditional(builds, c) {
+      return slots;
+    }
+  }
+  nm = scope_fn::name(f, c);
+  for w in 0..scope_fn::count(f) {
+    if !is_record_local(f, w) || (rebound && !scope_capture_adoption::record_leaves_frame(s, b, f, w)) {
+      continue;
+    }
+    record = match scope_fn::base(scope_fn::tp(f, w)) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
+      continue;
+    }
+    ca = capture_slot(b, f, record, nm);
+    if ca >= 0 {
+      slots += [w * 65536 + scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[ca]!.name)];
+    }
+  }
+  slots
+}
+
+// Release `v`, one arm of a join, unless a record of `slots` (`join_capture_slots`) was built and
+// holds its store.  Placed ahead of the records' own releases, whose cascade ends the slots.
+pub fn free_unless_slot_holds(s: scope_scan::Scopes, v: integer, slots: vector<integer>, hook: ir::Node?) -> ir::Node {
+  release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
+  if hook != null {
+    release = ir::NdInsert { items: [hook!, release] };
+  }
+  i = len(slots) - 1;
+  while i >= 0 {
+    w = slots[i]! / 65536;
+    pos = slots[i]! % 65536;
+    built = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: w }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: w }] } };
+    held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: w }, ir::NdInt { n: pos }] };
+    elsewhere = ir::NdIf { cond: built, t: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, held] }, f: ir::NdBoolean { b: true } };
+    release = ir::NdIf { cond: elsewhere, t: release, f: ir::NdNull };
+    i -= 1;
+  }
+  release
+}
+
 // `@FR-L-CapRebind` (loft#1862): the capture
 // slots of the PASS-CONFINED records built over keyed local `v` when `v` is rebound after the
 // build, as `record local * 65536 + slot position`.
@@ -927,6 +1003,13 @@ pub fn adoption_build_is_conditional(builds: CaptureBuilds, v: integer) -> boole
   }
   for bk in builds.backing {
     if bk == v && scope_fn::has(builds.built_conditionally, bk#index) {
+      return true;
+    }
+  }
+  // A backing of any of the capture's builds: a record let go of in an arm asks by the capture's
+  // name, so the frame answers for the store of each of them (loft#3120).
+  for e in builds.backings_at_builds {
+    if scope_fn::has(e.items, v) && scope_fn::has(builds.built_conditionally, e.v) {
       return true;
     }
   }
@@ -1408,7 +1491,10 @@ fn record_build(out: CaptureBuilds, w: BuildWalk, record: integer, c: integer) {
     list_push(out.buffer_adopted, bu, record * 65536 + c);
   }
   if scope_scan::list_has_key(w.join_arms, c) {
-    list_set(out.join_arms_at_build, c, scope_scan::list_of(w.join_arms, c));
+    // Two closures over a local bound again in between hold the arms of two choices (loft#3120).
+    for arm in scope_scan::list_of(w.join_arms, c) {
+      scope_scan::list_add(out.join_arms_at_build, c, arm);
+    }
     scope_scan::set_add(out.join_bound_builds, record * 65536 + c);
   }
 }
@@ -1418,6 +1504,22 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
   scope_scan::put(out.backing, c, bk);
   scope_scan::list_add(out.backings_at_builds, c, bk);
   scope_scan::set_add(w.built, bk);
+}
+
+// The buffer closure record `record` took capture `c` in: its own (last) build's, else the last
+// build's of any record; -1 for none.  A build over a choice took no single buffer, whatever a
+// later build of `c` took.
+pub fn backing_taken_by(builds: CaptureBuilds, record: integer, c: integer) -> integer {
+  if scope_fn::has(builds.join_bound_builds, record * 65536 + c) {
+    return -1;
+  }
+  taken = -1;
+  for k in 0..len(builds.built_backing) / 2 {
+    if builds.built_backing[k * 2]! == record * 65536 + c {
+      taken = builds.built_backing[k * 2 + 1]!;
+    }
+  }
+  if taken >= 0 { taken } else { scope_scan::get(builds.backing, c) }
 }
 
 // Record the `__lift_N` buffer allocated for a materialised collection view `c` that a closure
@@ -1442,6 +1544,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
     scope_scan::set_add(w.built, t.c);
     if t.backing >= 0 {
       record_backing(out, w, t.c, t.backing);
+      out.built_backing += [t.record * 65536 + t.c, t.backing];
     }
     record_build(out, w, t.record, t.c);
     scope_scan::set_add(w.resolved, t.c);
@@ -1456,7 +1559,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   held_before = scope_scan::get(w.latest, v);
   roots: vector<integer> = [];
   viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!, w.materialised);
-  cb = scope_backings::call_buffer_of(rhs, f);
+  cb = scope_backings::delivered_buffer_of(rhs, f);
   if cb < 0 {
     cb = scope_backings::materialised_buffer_of(rhs, f);
   }
@@ -1570,6 +1673,9 @@ fn build_call(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>, out: Captu
   }
   record = var_of(args[0]);
   if record >= 0 {
+    if fc % 2 == 0 && bk >= 0 {
+      out.built_backing += [record * 65536 + c, bk];
+    }
     record_build(out, w, record, c);
   }
 }
@@ -1719,11 +1825,21 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
       branch_arm_stores(t, f, out);
       branch_arm_stores(e, f, out);
     },
-    NdVar { n: x } => if scope_fn::fn_label(f, x).starts_with("__") && !scope_fn::is_argument(f, x)
-      && !scope_fn::is_skip_free(f, x) && len(scope_fn::deps(f, x)) == 0
-      && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, x))) != null {
+    // A temp owning its store, or the `_vec_N` view a literal default behind `??` is released by:
+    // the parser silences the `__vdb_N` record behind it there (loft#1322, loft#3118).
+    NdVar { n: x } => if !scope_fn::is_argument(f, x) && !scope_fn::is_skip_free(f, x) && len(scope_fn::deps(f, x)) == 0
+      && ((scope_fn::fn_label(f, x).starts_with("__") && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, x))) != null)
+        || (scope_fn::fn_label(f, x).starts_with("_vec_") && scope_fn::base(scope_fn::tp(f, x)) is TyVector)) {
       if !scope_fn::has(out, x) {
         out += [x];
+      }
+    },
+    // An arm that is a call by itself delivers in the buffer it hands its callee; the same arm in
+    // braces is a block whose deps name that buffer.
+    NdCall { args } => {
+      buffer = scope_backings::call_buffer_of(v, f);
+      if buffer >= 0 && !scope_fn::has(out, buffer) {
+        out += [buffer];
       }
     },
     NdBlock { block } => {
@@ -1868,7 +1984,7 @@ fn last_set_walk(n: ir::Node, v: integer, f: ir::Function, get_field: integer, l
   match n {
     NdSet { var: x, inner: rhs } => if x == v {
       ls.node = idx;
-      ls.owner = scope_backings::call_buffer_of(rhs, f);
+      ls.owner = scope_backings::delivered_buffer_of(rhs, f);
       if ls.owner < 0 {
         ls.owner = scope_backings::materialised_buffer_of(rhs, f);
       }

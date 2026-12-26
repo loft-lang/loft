@@ -1060,6 +1060,13 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       ls += [hook!];
     }
     ls += [scope_drops::free_ref(s, v)];
+  } else if len(scope_capture_builds::join_capture_slots(s, b, f, s.capture_build_backing, v)) > 0 {
+    // loft#3118, `@FR-L-CapOwn` — one arm of a join whose captured local cannot say who releases
+    // it: bound again behind the build, or built on some runs only.  The records' slots say it,
+    // read ahead of their own releases.
+    slots = scope_capture_builds::join_capture_slots(s, b, f, s.capture_build_backing, v);
+    hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
+    guarded += [scope_capture_builds::free_unless_slot_holds(s, v, slots, hook)];
   } else if scope_capture_builds::join_capture_witness(b, f, s.capture_build_backing, v) >= 0 {
     // loft#1721 — one arm of a join a closure record adopted: released unless the capture holds
     // this store.
