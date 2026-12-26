@@ -17,7 +17,7 @@ import lil_check  # noqa: E402
 
 
 class SlowPrograms(unittest.TestCase):
-    """What `lil_check.py --changed` leaves out."""
+    """What `lil_check.py` leaves out of a run that names no program."""
 
     def test_the_list_only_shrinks(self):
         """No program may join: one that is slow is a defect of the front end to cure."""
@@ -25,6 +25,8 @@ class SlowPrograms(unittest.TestCase):
                              {"selfhost/tests/lifetime_report_test.loft", "selfhost/tests/op_names_test.loft"})
         for n, why in lil_check.SLOW_PROGRAMS.items():
             self.assertTrue(os.path.isfile(os.path.join(lil_check.ROOT, n)), f"{n}: gone, take it off the list")
+            with open(os.path.join(lil_check.ROOT, "tests", "selfhost.rs"), encoding="utf-8") as fh:
+                self.assertIn(f'"{os.path.basename(n)}"', fh.read(), f"{n}: Rust does not run it either")
             self.assertRegex(why, r"\d+ s\b", f"{n}: names no measured time")
 
     def test_what_is_left_out_is_said(self):
@@ -34,6 +36,22 @@ class SlowPrograms(unittest.TestCase):
         self.assertEqual(kept, ["a.loft"])
         for n in lil_check.SLOW_PROGRAMS:
             self.assertIn(f"NOT CHECKED\t{n}\t", out.getvalue())
+
+    def test_the_parts_of_a_changed_run_are_the_whole_of_it(self):
+        names = [f"tests/scripts/{i}-a.loft" for i in range(200)] + list(lil_check.SLOW_PROGRAMS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            whole = lil_check.changed_part(names, None)
+            parts = [lil_check.changed_part(names, (k, 4)) for k in range(4)]
+        self.assertEqual(len(whole), 200)
+        self.assertTrue(all(parts))
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
+
+    def test_the_sample_is_cut_as_the_workflow_cuts_it(self):
+        """`tools-build.yml` runs part K of the sample 1/40 as shard 1+40K of 160."""
+        names = [f"tests/scripts/{i}-a.loft" for i in range(4000)]
+        parts = [lil_check.in_shard(names, (1 + 40 * k, 160)) for k in range(4)]
+        self.assertTrue(all(parts))
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(lil_check.in_shard(names, (1, 40))))
 
     @unittest.skipUnless(sys.platform == "linux", "the bound is Linux's")
     def test_a_process_past_its_memory_fails_by_itself(self):

@@ -29,11 +29,12 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 check specific `.loft` test files (including newly
                                                 added files outside the baseline); --write updates
                                                 corpus entries in loft_in_loft.fails.tsv
-  lil_check.py --changed [BASE] [--jobs N]      check every corpus program the branch changed since
+  lil_check.py --changed [BASE] [--shard K/N]   check every corpus program the branch changed since
                                                 its merge base with BASE (default origin/main): its
                                                 own `.loft` tests and the suite cells between the two
                                                 pins; what a change must hold on loft-in-loft
-                                                (`SLOW_PROGRAMS` left out, each named)
+                                                (any run leaves out `SLOW_PROGRAMS`, each named);
+                                                --shard takes one part of them, by a hash of the path
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,<tool>,cli} [--out DIR]
@@ -2089,9 +2090,9 @@ def _git(args, cwd):
     return p.stdout
 
 
-# Programs `--changed` leaves out, and says so: the front end alone takes minutes on each, since
-# they read the port's own sources.  A whole run (`--shard`) and a program given by name still
-# check them.  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
+# Programs no run checks through the port's two halves unless it is given them by name, and says
+# so: the front end alone takes minutes on each, since they read the port's own sources.  Rust
+# still runs each of them in every PR (`tests/selfhost.rs`).  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
 SLOW_PROGRAMS = {
     "selfhost/tests/lifetime_report_test.loft":
         "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
@@ -2104,8 +2105,15 @@ def leave_out_slow(names):
     """`names` without `SLOW_PROGRAMS`, each one left out named with its reason."""
     for n in names:
         if n in SLOW_PROGRAMS:
-            print(f"NOT CHECKED\t{n}\t{SLOW_PROGRAMS[n]}; name it to check it")
+            print(f"NOT CHECKED\t{n}\t{SLOW_PROGRAMS[n]}; Rust runs it in tests/selfhost.rs, name it to check it here")
     return [n for n in names if n not in SLOW_PROGRAMS]
+
+
+def changed_part(names, shard):
+    """What one part of a `--changed` run checks: `names` without the slow programs, which every
+    part names, and of the rest those of `shard`, or all where there is none."""
+    names = leave_out_slow(names)
+    return in_shard(names, shard) if shard else names
 
 
 def changed_programs(base, suite, corpus_set, attic=False):
@@ -2267,8 +2275,8 @@ def main():
     if STATS.on:
         verdict_cache.OBSERVER = STATS.note
     cand_args = list(o.files) + list(o.candidates)
-    if o.changed and (o.shard or o.discover or o.only_failing or cand_args):
-        sys.exit("--changed cannot be combined with --shard, --discover, --only-failing, or candidate files")
+    if o.changed and (o.discover or o.only_failing or cand_args):
+        sys.exit("--changed cannot be combined with --discover, --only-failing, or candidate files")
     if o.shard and (o.discover or o.only_failing or cand_args):
         sys.exit("--shard cannot be combined with --discover, --only-failing, or candidate files")
     if o.only_failing and (o.discover or cand_args):
@@ -2308,9 +2316,10 @@ def main():
     explicit_paths = {}
     if o.changed:
         changed = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
-        cand_args = leave_out_slow(changed)
+        cand_args = changed_part(changed, shard)
+        part = f" (part {o.shard})" if shard else ""
+        print(f"{len(cand_args)} corpus programs to check of {len(changed)} changed since {o.changed}{part}", flush=True)
         if not cand_args:
-            print(f"0 corpus programs to check of {len(changed)} changed since {o.changed}")
             return 0
     if cand_args:
         entries, skipped = resolve_candidates(cand_args, suite)
@@ -2329,7 +2338,7 @@ def main():
             print(f"0 listed failing programs remain in the {corpus_label} corpus")
             return 0
     else:
-        names = in_shard(corpus, shard) if shard else corpus
+        names = leave_out_slow(in_shard(corpus, shard) if shard else corpus)
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
