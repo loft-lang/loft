@@ -653,6 +653,9 @@ pub(crate) struct CaptureBuilds {
     /// Captures whose closure BUILD sits inside a loop, so the record's slot is rewritten on
     /// every pass and only the LAST adoption is the one it still holds.
     pub(crate) rebuilt_in_loop: crate::fxhash::FxHashSet<u16>,
+    /// loft#3079 — the closure record LOCALS a build inside a loop fills.  Any other is built
+    /// once, and holds the store its captures had then however often a loop binds them again.
+    pub(crate) records_built_in_loop: crate::fxhash::FxHashSet<u16>,
     /// loft#2352 — the captures among `rebuilt_in_loop` that are also ASSIGNED inside a loop
     /// holding their build, so each pass's record may adopt a different store.  A capture
     /// assigned only outside the loop hands every pass's record the same store.

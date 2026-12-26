@@ -126,6 +126,8 @@ pub struct CaptureBuilds {
   pub join_bound_builds: vector<integer>,
   pub reassigned_after_build: vector<integer>,
   pub rebuilt_in_loop: vector<integer>,
+  // The closure record LOCALS a build inside a loop fills (loft#3079).
+  pub records_built_in_loop: vector<integer>,
   // The captures among `rebuilt_in_loop` assigned inside a loop that holds their build, so each
   // pass's record may adopt a different store (loft#2352).
   pub rebound_in_loop: vector<integer>,
@@ -183,7 +185,7 @@ pub struct ExitHand {
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], built_backing: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
+    rebuilt_in_loop: [], records_built_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
     built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], branch_bound: [], exit_hands: [], pass_hosts: []
   }
 }
@@ -585,7 +587,12 @@ pub fn backs_an_adopted_capture(b: ir::Bundle, f: ir::Function, builds: CaptureB
     if c == v || !scope_fn::is_captured(f, c) || scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
       continue;
     }
-    if scope_fn::has(builds.rebound_in_loop, c) || !capture_is_adopted(b, f, builds, c) {
+    // loft#3079 — a record built outside every loop is built once: it holds the backing of that
+    // build whatever a loop does with the capture.
+    if scope_fn::has(builds.rebound_in_loop, c) && !built_once_over(b, f, builds, c, v) {
+      continue;
+    }
+    if !capture_is_adopted(b, f, builds, c) || only_borrowed(b, f, builds, c, v) {
       continue;
     }
     bk = scope_scan::get(builds.backing, c);
@@ -598,6 +605,58 @@ pub fn backs_an_adopted_capture(b: ir::Bundle, f: ir::Function, builds: CaptureB
     }
   }
   false
+}
+
+// The record locals whose build took capture `c` in backing `v`.
+fn builds_over(builds: CaptureBuilds, c: integer, v: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for k in 0..len(builds.built_backing) / 2 {
+    key = builds.built_backing[k * 2]!;
+    record = key / 65536;
+    // A record built twice keeps its last build's backing.
+    if key % 65536 == c && backing_taken_last(builds, key) == v {
+      scope_scan::set_add(out, record);
+    }
+  }
+  out
+}
+
+fn backing_taken_last(builds: CaptureBuilds, key: integer) -> integer {
+  taken = -1;
+  for k in 0..len(builds.built_backing) / 2 {
+    if builds.built_backing[k * 2]! == key {
+      taken = builds.built_backing[k * 2 + 1]!;
+    }
+  }
+  taken
+}
+
+// loft#3079, `@FR-O-Latest` — does a record built outside every loop adopt capture `c` in backing `v`?
+fn built_once_over(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer, v: integer) -> boolean {
+  if env_variable("LOFT_NO_BACKING_PER_RECORD") != null {
+    return false;
+  }
+  for w in builds_over(builds, c, v) {
+    if !scope_fn::has(builds.records_built_in_loop, w) && record_takes_over(b, f, builds, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// loft#3079, `@FR-L-CapOwn` — does every record built over backing `v` of capture `c` borrow it?
+// Another record may adopt `c` in another backing; this one the frame releases.
+fn only_borrowed(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer, v: integer) -> boolean {
+  if env_variable("LOFT_NO_BACKING_PER_RECORD") != null {
+    return false;
+  }
+  over = builds_over(builds, c, v);
+  for w in over {
+    if record_takes_over(b, f, builds, w, c) {
+      return false;
+    }
+  }
+  len(over) > 0
 }
 
 // `map.contains_key(&c)` for a `VarList` map.
@@ -614,31 +673,35 @@ fn has_list(m: vector<scope_scan::VarList>, c: integer) -> boolean {
 // named by local `c`, asked through the first record attribute that captures it?  Not off `c`
 // alone: the pass declines captures this frame owns (loft#1248's minting capture).
 pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
-  nm = scope_fn::name(f, c);
+  // Several records may capture `c`: any that takes the store over is its owner (`@FR-L-CapOne`).
   for w in 0..scope_fn::count(f) {
-    if !is_record_local(f, w) {
+    if record_takes_over(b, f, builds, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `capture_is_adopted` for the record local `w` alone.
+fn record_takes_over(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, w: integer, c: integer) -> boolean {
+  if !is_record_local(f, w) {
+    return false;
+  }
+  record = match scope_fn::tp(f, w) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
+    return false;
+  }
+  nm = scope_fn::name(f, c);
+  for at in b.data.definitions[record]!.attributes {
+    a = at#index;
+    if capture_name(b, f, record, a) != nm || scope_fn::base(at.typedef[0] ?? ir::TyVoid) is TyFunction {
       continue;
     }
-    record = match scope_fn::tp(f, w) {
-      TyReference { n } => n,
-      _ => -1
-    };
-    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
-      continue;
-    }
-    for at in b.data.definitions[record]!.attributes {
-      a = at#index;
-      if capture_name(b, f, record, a) != nm {
-        continue;
-      }
-      if scope_fn::base(at.typedef[0] ?? ir::TyVoid) is TyFunction {
-        continue;
-      }
-      // Several records may capture `c`: any that takes the store over is its owner
-      // (`@FR-L-CapOne`).
-      if scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) {
-        return true;
-      }
+    if scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) {
+      return true;
     }
   }
   false
@@ -1260,7 +1323,7 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   }
   w.at = 0;
   fn_closure = if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null { scope_fn::def_nr(b, "OpFnRefClosure") } else { -1 };
-  captures_built_in_a_loop(code, set_dbref, fn_closure, false, out.rebuilt_in_loop);
+  captures_built_in_a_loop(code, set_dbref, fn_closure, false, out);
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
   out.handed_host = scope_capture_adoption::handed_host_records(s.ops, b, f, code);
@@ -1506,20 +1569,22 @@ fn record_backing(out: CaptureBuilds, w: BuildWalk, c: integer, bk: integer) {
   scope_scan::set_add(w.built, bk);
 }
 
-// The buffer closure record `record` took capture `c` in: its own (last) build's, else the last
-// build's of any record; -1 for none.  A build over a choice took no single buffer, whatever a
-// later build of `c` took.
-pub fn backing_taken_by(builds: CaptureBuilds, record: integer, c: integer) -> integer {
+// Can closure record `record` hold capture `c` in buffer `v`: its own (last) build's, else the last
+// build's of any record?  A build over a choice took no single buffer, whatever a later build of `c`
+// took.  Where a loop holds the build and binds `c` again, the build a later pass runs finds the
+// buffer the loop bound, which is the last build's as well (loft#3079).
+pub fn may_take_backing(builds: CaptureBuilds, record: integer, c: integer, v: integer) -> boolean {
   if scope_fn::has(builds.join_bound_builds, record * 65536 + c) {
-    return -1;
+    return false;
   }
-  taken = -1;
+  own = -1;
   for k in 0..len(builds.built_backing) / 2 {
     if builds.built_backing[k * 2]! == record * 65536 + c {
-      taken = builds.built_backing[k * 2 + 1]!;
+      own = builds.built_backing[k * 2 + 1]!;
     }
   }
-  if taken >= 0 { taken } else { scope_scan::get(builds.backing, c) }
+  again = scope_fn::has(builds.records_built_in_loop, record) && scope_fn::has(builds.rebound_in_loop, c);
+  own == v || (own < 0 || again) && scope_scan::get(builds.backing, c) == v
 }
 
 // Record the `__lift_N` buffer allocated for a materialised collection view `c` that a closure
@@ -2074,13 +2139,20 @@ fn subtree_has_return(n: ir::Node) -> boolean {
 }
 
 // Collects into `out` the captures whose closure build sits inside a loop of `node`.
-fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, in_loop: boolean, out: vector<integer>) {
+fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, in_loop: boolean, out: CaptureBuilds) {
   u = scope_fn::unspan(node);
   inner = in_loop || u is NdLoop;
   if in_loop {
     c = set_capture(u, set_dbref, fn_closure);
     if c >= 0 {
-      scope_scan::set_add(out, c);
+      scope_scan::set_add(out.rebuilt_in_loop, c);
+      record = match u {
+        NdCall { args } => var_of(args[0]),
+        _ => -1
+      };
+      if record >= 0 {
+        scope_scan::set_add(out.records_built_in_loop, record);
+      }
     }
   }
   for ch in scope_fn::children(u) {

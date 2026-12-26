@@ -4271,6 +4271,31 @@ pub fn frame_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
 }
 
+/// `LOFT_NO_CALL_ENDS_ARGUMENT=1` — a closure written as an argument in a loop that gives one of
+/// its captures a new value adopts what it captured, though the call was the last to use it
+/// (`scopes::closure_keep::records_ended_by_call`, loft#3079): a store is left behind per pass.
+#[must_use]
+pub fn call_ends_argument() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_CALL_ENDS_ARGUMENT").is_some())
+}
+
+/// `LOFT_NO_BACKING_PER_RECORD=1` — which of a captured local's buffers a closure record takes over
+/// is read per local, not per record (`scopes::capture_builds::backs_an_adopted_capture`,
+/// loft#3079): a buffer only borrowed is released by nobody, and one a closure from before a loop
+/// holds is released by the frame as well.
+#[must_use]
+pub fn backing_per_record() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BACKING_PER_RECORD").is_some())
+}
+
+/// `LOFT_NO_DELIVERED_RECORD_BY_VALUE=1` — a function that returns a closure keeps the last closure
+/// record it built as if that one left, whichever its `return` names (`scopes::get_free_vars`):
+/// one passed to a call after the returned one was built is released by nobody.
+#[must_use]
+pub fn delivered_record_by_value() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_DELIVERED_RECORD_BY_VALUE").is_some())
+}
+
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
 /// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).

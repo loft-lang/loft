@@ -586,6 +586,10 @@ impl Scopes<'_> {
             // holder stays the store's release — detached, the store would leak.
             if !rebuild_releases_displaced(function, data, *rec)
                 || !builds.rebuilt_in_loop.contains(x)
+                // One built once is over: no later pass refills the backing under it, and the
+                // frame's release of the backing stands down for it (loft#3079).
+                || (crate::keys::backing_per_record()
+                    && !builds.records_built_in_loop.contains(rec))
             {
                 return;
             }

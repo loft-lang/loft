@@ -565,7 +565,13 @@ impl Scopes<'_> {
                             (a as usize) < def.attributes.len()
                                 && function.var(def.attributes[a as usize].var_name()) == v
                         }
-                        crate::data::DepEntry::CalleeFrame(w) => w == v,
+                        // The note names the LAST closure built, delivered or not: which record
+                        // leaves is read off the returned values (`closure_record_leaves_frame`).
+                        crate::data::DepEntry::CalleeFrame(w) => {
+                            w == v
+                                && !(crate::keys::delivered_record_by_value()
+                                    && function.label(v).starts_with("___clos_"))
+                        }
                     })
                 });
                 // `v` is the dep BUFFER of a borrowing

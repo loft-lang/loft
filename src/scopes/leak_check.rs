@@ -423,8 +423,12 @@ impl FrameReleases {
                 // it directly (the untagged value was silently dropped by the
                 // attr-range guard before, so a returned closure's work var
                 // could surface as a false leak report).
+                // It names the last closure RECORD built, delivered or not: whether one leaves
+                // is asked of the returned values (`closure_record_leaves_frame`).
                 crate::data::DepEntry::CalleeFrame(w) => {
-                    ret_deps.insert(w);
+                    if !function.label(w).starts_with("___clos_") {
+                        ret_deps.insert(w);
+                    }
                 }
             }
         }
