@@ -10,6 +10,7 @@ use post_scope_dead_stores;
 use call_groups;
 use el_buffer_exits;
 use el_closure_flow;
+use el_refhome;
 use binds;
 use opt_non_sentinel;
 use opt_vr_disturb;
@@ -240,6 +241,7 @@ pub struct ProgramFacts {
   pub removes: vector<text>,
   pub walk_effects: vector<text>,
   pub compound: vector<text>,
+  pub stored_pairs: vector<text>,
   // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
   pub walker: scope_view_walk::VWCache,
 }
@@ -253,6 +255,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     removes: opt_vr_disturb::removes_facts(b),
     walk_effects: st.walk_effects,
     compound: st.compound,
+    stored_pairs: el_refhome::pair_facts(b),
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
   }
 }
@@ -297,6 +300,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if dead != "" {
     out += [FactPair { name: FACT_DEAD_AT, answer: dead }];
   }
+  add_answer(out, FACT_STORED_PAIRS, program.stored_pairs, d);
   reassigned = scope_view_walk::reassigns_ref_fact(program.walker, b, d);
   if reassigned != "" {
     out += [FactPair { name: FACT_REASSIGNS_REF, answer: reassigned }];
