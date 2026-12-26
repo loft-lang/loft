@@ -4041,6 +4041,15 @@ pub fn captured_vector_one_backing() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
 }
 
+/// `LOFT_NO_CAPTURED_COPY_BACKING=1` — a captured vector copied out of a container the body then
+/// changes is copied into a buffer the local does not name, not into a backing of its own
+/// (`capture_views`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_copy_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_COPY_BACKING"))
+}
+
 /// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
 /// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
 #[must_use]

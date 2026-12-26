@@ -688,6 +688,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
           if ktp0 >= 0 {
             keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
             f.variables[v].skip_free = true;
+            name_the_copy(f, v, keyed_copy_tmp);
             keyed_copy_tp = ktp0;
           }
         }
@@ -698,6 +699,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               vtp = ir::TyVector { inner: inner, dep: [] };
               collection_copy_tmp = scope_scan::materialise_buffer(s, f, vtp, v);
               f.variables[v].skip_free = true;
+              name_the_copy(f, v, collection_copy_tmp);
               collection_copy_elem = elem;
             }
           },
@@ -2788,4 +2790,12 @@ fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> inte
     }
   }
   -1
+}
+
+// `@FR-L-CapOwn` — the local names the buffer its copy lies in, and its type says so: a closure
+// that captures the local takes the store over from the buffer it depends on.
+fn name_the_copy(f: ir::Function, v: integer, buffer: integer) {
+  if env_variable("LOFT_NO_CAPTURED_COPY_BACKING") == null {
+    f.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, v), [buffer])];
+  }
 }

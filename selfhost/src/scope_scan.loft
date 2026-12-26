@@ -2626,7 +2626,10 @@ fn prologue_reservations(body: ir::Node, x: integer) -> integer {
 // `disturbed-write:local` else, at the disturbing statement (`vp_views`' entry: function, file,
 // line, detail).
 pub fn vp_census_view(s: Scopes, f: ir::Function, v: integer) {
-  row = s.vp_views[v] ?? "";
+  vp_census_row(s.vp_views[v] ?? "", f, v);
+}
+
+pub fn vp_census_row(row: text, f: ir::Function, v: integer) {
   if row == "" {
     return;
   }
