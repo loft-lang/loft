@@ -619,6 +619,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
+`if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every
+pass, so a long-running program grew.  Compiled programs were right.
+
 **`const P = S { … };` works in a program without `main`.**  A file of definitions alone that spelled
 such a constant with the word `const` was refused with "Expect token ;"; without the word it was
 accepted.

@@ -658,6 +658,8 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 
 ## Open design questions
 
+The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).
+
 1. ~~Its name and home.~~  Ruled: R22, `loft-lang/loft-rust`, read-only.
 2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
    the number that leaves today's list of defects as it is.  Ruled once P5's table exists.

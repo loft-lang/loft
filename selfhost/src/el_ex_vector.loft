@@ -910,7 +910,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   }
   nm = el_types::elem_name(e, elem);
   rows = vector_rows(e, elem, 0, true);
-  rec = if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if nm == "" { -1 } else { el_schema::schema_type(e, nm) };
+  rec = if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else { el_schema::elem_row(e, elem, nm) };
   // (A narrow element is laid out as its width's row — `byte`, `short_raw<…>` — not by its name;
   // so is a four-byte one, `i32` / `u32` (`int<…>`), whose name is the eight-byte `integer`, and
   // a vector of narrow elements, `vector<u8>`.)

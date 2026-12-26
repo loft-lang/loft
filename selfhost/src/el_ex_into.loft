@@ -1563,7 +1563,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
                 blk_end = match e.p.nodes[fe!] { SBlock { end } => end, _ => e.p.nodes[fe!].at };
                 el::diag_warn(e, "empty-braces-not-collection", blk_end, "empty `{{}}` is not a collection literal");
                 vnm_eb = el_types::elem_name(e, inner);
-                vrec_eb = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => if vnm_eb == "" { -1 } else { el_schema::schema_type(e, vnm_eb) } };
+                vrec_eb = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::elem_row(e, inner, vnm_eb) };
                 vkt_eb = vector_store(e, inner, vnm_eb);
                 vpl_eb = el::cl(e, "OpGetField", [r, ir::NdInt { n: field_position(e, d, fname) }, ir::NdInt { n: vkt_eb }]);
                 list += [el::cl(e, "OpAppendVector", [vpl_eb, vpl_eb, ir::NdInt { n: vrec_eb }])];
@@ -3853,7 +3853,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       if is_dflt && ft is TyVector {
         hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
-        hvt = if hnm == "" { -1 } else { el_schema::schema_type(e, "vector<{hnm}>") };
+        hvt = if hnm == "" { -1 } else { el_schema::elem_vector_store(e, hin, hnm) };
         hrow = el_ex_vector::append_row(e, hin);
         if hvt < 0 || hrow < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
@@ -4172,7 +4172,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   // passes `place_buffer_of` is handed the field itself (`place_answer_copy` on a foreign exit).
   if !fnull && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
     nm0 = el_types::elem_name(e, inner);
-    rec0 = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => if nm0 == "" { -1 } else { el_schema::schema_type(e, nm0) } };
+    rec0 = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::elem_row(e, inner, nm0) };
     match inner {
       TyInteger { spec } => { if el_types::narrow_width(spec) > 0 { rec0 = el_schema::content_type(e, inner); } },
       TyOptional { inner: _ } => { if rec0 < 0 { rec0 = el_schema::content_type(e, inner); } },
@@ -4230,7 +4230,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     return null;
   }
   nm = el_types::elem_name(e, inner);
-  rec = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => if nm == "" { -1 } else { el_schema::schema_type(e, nm) } };
+  rec = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::elem_row(e, inner, nm) };
   // A narrow integer element is appended at its narrow store type (`byte`, `short_raw`, …), the
   // row a push into the field takes (`@FR-B-Copy`).
   match inner {

@@ -61,6 +61,15 @@ fn test_a_reference_crosses_as_its_three_parts() {
   assert(crt::ref_part(3, 1, 70000, 2) == 70000, "pos past 16 bits");
 }
 
+// One store more, its reference added to `refs`.  A function of its own, so its locals are released
+// before the test counts.
+fn claimed(refs: &vector<integer>) {
+  r = crt::null_ref();
+  crt::database(r, 16, 101);
+  crt::set_int(r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, 0, 99);
+  refs += r;
+}
+
 // P4: the shim's claims and frees leave the program's own records alone.  A program record is made
 // before and kept across them.  Counted from where the test starts: the port's interpreter runs a
 // program on this same runtime, so there the program's records are among its stores.
@@ -70,12 +79,7 @@ fn test_the_shims_stores_are_apart_from_the_programs() {
   others = [Held { n: 1, label: "a" }, Held { n: 2, label: "b" }];
   refs: vector<integer> = [];
   before = crt::live_stores();
-  for _ in 0..5 {
-    r = crt::null_ref();
-    crt::database(r, 16, 101);
-    crt::set_int(r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, 0, 99);
-    refs += r;
-  }
+  for _ in 0..5 { claimed(refs); }
   assert(crt::live_stores() == before + 5, "five shim stores: {crt::live_stores() - before}");
   for i in 0..5 {
     crt::free_ref(refs[i * 3] ?? 0, refs[i * 3 + 1] ?? 0, refs[i * 3 + 2] ?? 0);
