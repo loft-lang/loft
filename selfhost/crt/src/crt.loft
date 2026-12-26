@@ -2970,6 +2970,30 @@ fn c_unset_env(name: text, nlen: integer);
 fn c_chmod_exec(path: text, plen: integer) -> integer;
 #c "loft_crt_chmod_exec" "int64_t(const char*, int64_t)"
 
+fn c_foreground(words: text, wlen: integer, ms: integer) -> integer;
+#c "loft_crt_foreground" "int64_t(const char*, int64_t, int64_t)"
+
+// Run a program — its name and its arguments — in this one's place: with its input, its terminal and its
+// output, which is seen as it is written.  Its exit code, 256 and the signal that ended it (which
+// no program can answer), 124 when it was stopped after `ms` (0: it may take as long as it likes), -1 when
+// it cannot be started.
+pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
+  all = "";
+  for w in words { all += "{w}\0"; }
+  c_foreground(all, all.size(), ms)
+}
+
+fn c_error_is_terminal() -> integer;
+#c "loft_crt_error_is_terminal" "int64_t(void)"
+
+pub fn error_is_terminal() -> boolean { c_error_is_terminal() != 0 }
+
+fn c_fault_chain(lines: text, len: integer);
+#c "loft_crt_fault_chain" "void(const char*, int64_t)"
+
+// What a fault the runtime tells ends with: the calls the program is in.
+pub fn fault_chain(lines: text) { c_fault_chain(lines, lines.size()); }
+
 pub fn set_env(name: text, val: text) {
   c_set_env(name, name.size(), val, val.size());
 }

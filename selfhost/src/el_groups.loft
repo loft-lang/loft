@@ -1,0 +1,124 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Advice on linked groups (`@FR-Col-Group`): two collections over one element type in one record
+// are two routes to the same records, and the declaration is the only place that shows it.
+use el;
+use el_dispatch;
+use el_ex_base;
+use el_types;
+use ir;
+use syntax::*;
+
+struct Member {
+  attr: integer,
+  name: text,
+  // The kind and its key as written, `sorted<[-n]>`; "" for a plain vector and an `index`.
+  route: text,
+  keyed: boolean,
+}
+
+struct Group {
+  elem: integer,
+  members: vector<Member>,
+}
+
+fn element(tp: ir::TypeT) -> integer {
+  t = el_types::base(tp);
+  match t {
+    TyVector { inner } => match el_types::base(inner) { TyReference { n } => n, _ => -1 },
+    _ => if el_ex_base::keyed_kind(t) { el_types::keyed_elem(t) } else { -1 }
+  }
+}
+
+fn groups(e: el::El, d: integer, routes: const vector<text>, names: const vector<text>) -> vector<Group> {
+  out: vector<Group> = [];
+  for a in el::def(e, d).attributes {
+    tp = a.typedef[0] ?? ir::TyVoid;
+    of = element(tp);
+    if of < 0 {
+      continue;
+    }
+    route = "";
+    for n in names {
+      if n == a.name { route = routes[n#index]!; }
+    }
+    m = Member { attr: a#index, name: a.name, route: route, keyed: el_ex_base::keyed_kind(el_types::base(tp)) };
+    at = -1;
+    for g in out {
+      if g.elem == of { at = g#index; }
+    }
+    if at >= 0 { out[at].members += [m]; } else { out += [Group { elem: of, members: [m] }]; }
+  }
+  [for g in out if len(g.members) > 1 && len([for m in g.members if m.keyed { 1 }]) > 0 { g }]
+}
+
+// A field's collection as it is written, without its element: `hash<[k]>`.
+fn route_of(e: el::El, field: integer) -> text {
+  match e.p.nodes[field] {
+    SFieldDecl { mods } => {
+      for m in mods {
+        tp = match e.p.nodes[m] { SFieldType { tp } => tp ?? -1, _ => -1 };
+        if tp >= 0 {
+          return match e.p.nodes[tp] {
+            STy { name, args, keys } => if name == "index" || name == "vector" || len(args) == 0 { "" } else { "{name}<{type_name(e, args[0]!)}[{keys.join(",")}]>" },
+            _ => ""
+          };
+        }
+      }
+      ""
+    },
+    _ => ""
+  }
+}
+
+fn type_name(e: el::El, n: integer) -> text {
+  match e.p.nodes[n] { STy { name } => name, _ => "" }
+}
+
+// `advise_group_apart` and `advise_group_same_key`, for the record `d` declared with `fields`.
+pub fn advise(e: el::El, d: integer, fields: const vector<integer>) {
+  names: vector<text> = [];
+  routes: vector<text> = [];
+  toks: vector<integer> = [];
+  for f in fields {
+    match e.p.nodes[f] {
+      SFieldDecl { at, name } => {
+        names += [name];
+        routes += [route_of(e, f)];
+        toks += [el::name_tok(e, at, name)];
+      },
+      _ => {}
+    }
+  }
+  all = groups(e, d, routes, names);
+  if (env_variable("LOFT_NO_GROUP_APART") ?? "") == "" {
+    for g in all {
+      last = g.members[-1]!;
+      if last.attr - g.members[0]!.attr + 1 != len(g.members) {
+        earlier = join([for m in g.members if m.attr != last.attr { "`{m.name}`" }], ", ");
+        el::advise_past(e, "linked-group-apart", place(names, toks, last.name), "`{last.name}` shares one record set with {earlier}, which {if len(g.members) > 2 { "are" } else { "is" }} declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both");
+      }
+    }
+  }
+  if (env_variable("LOFT_NO_GROUP_SAME_KEY") ?? "") == "" {
+    for g in all {
+      for later in g.members {
+        first = "";
+        for m in g.members {
+          if m.attr < later.attr && first == "" && later.route != "" && m.route == later.route { first = m.name; }
+        }
+        if first != "" {
+          el::advise_past(e, "linked-group-same-key", place(names, toks, later.name), "`{later.name}` and `{first}` are both `{later.route}` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `{later.name}` holds exactly what `{first}` holds");
+        }
+      }
+    }
+  }
+}
+
+fn place(names: const vector<text>, toks: const vector<integer>, name: text) -> integer {
+  for n in names {
+    if n == name { return toks[n#index]!; }
+  }
+  0
+}

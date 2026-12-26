@@ -15,6 +15,7 @@ use lil_package;
 use lil_registry_cmd;
 use lil_api;
 use lil_yank;
+use lil_maintain;
 use lil_publish;
 use lil_verify_self;
 use lil_install;
@@ -123,6 +124,7 @@ pub fn run_command(verb: text, args: vector<text>, running: text, stdlib: text, 
     "verify-self" => run_verify_self(stdlib, o),
     "publish" => lil_publish::run(args, o),
     "yank" => lil_yank::run(args),
+    "maintain-registry" => lil_maintain::run(args, o.home),
     _ => {
       // (Never the exit code of a thing done: a script that updates itself must see that it did not.)
       eprintln("loft {verb}: this loft cannot do that yet");

@@ -1,0 +1,41 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — `loft maintain-registry`, for whoever looks after the registry (PACKAGES.md).
+use crt;
+
+const MAINTENANCE = "registry_maintain.sh";
+
+// The script of the source tree that packs, signs and offers the releases the index does not have.
+fn maintenance_script() -> text {
+  told = env_variable("LOFT_MAINTAIN_REGISTRY_SCRIPT") ?? "";
+  here = program_directory();
+  // (A built loft lies in a directory or three of its tree.)
+  for at in [told, "{here}/../scripts/{MAINTENANCE}", "{here}/../../scripts/{MAINTENANCE}", "{here}/../../../scripts/{MAINTENANCE}", "scripts/{MAINTENANCE}"] {
+    if is_file(at) { return at; }
+  }
+  ""
+}
+
+// `loft maintain-registry`: it signs, unasked, on the machine that holds the key, and anywhere else only
+// says what a holder of the key has to take in.  It may ask for a password, so it is given the terminal.
+pub fn run(args: const vector<text>, home: text) -> integer {
+  script = maintenance_script();
+  if script == "" {
+    eprintln("loft maintain-registry: cannot find scripts/{MAINTENANCE} — run from the loft repo, or set LOFT_MAINTAIN_REGISTRY_SCRIPT.");
+    return 1;
+  }
+  words = ["bash", script];
+  told = args.contains("--yes") || args.contains("--dry-run");
+  if is_file("{home}/trust-root/registry-signing-key.bin") {
+    if (env_variable("LOFT_REGISTRY_SIGNER") ?? "") == "" { crt::set_env("LOFT_REGISTRY_SIGNER", "file"); }
+    if !told { words += ["--yes"]; }
+  } else {
+    eprintln("loft maintain-registry: no trust-root key here (~/.loft/trust-root/registry-signing-key.bin) — this machine cannot sign.\n           Prepare a submission for a key holder to fold in (see REGISTRY_SUBMIT.md); running in review mode below.");
+    if !told { words += ["--dry-run"]; }
+  }
+  rc = crt::foreground(words + args);
+  if rc < 0 { eprintln("loft maintain-registry: failed to run {script}"); }
+  if rc < 0 || rc > 255 { 1 } else { rc }
+}

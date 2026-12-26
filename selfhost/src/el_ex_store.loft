@@ -129,6 +129,15 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
     },
     _ => {}
   }
+  if el_types::base(coll) is TyVector {
+    elem_s = match el_types::base(coll) { TyVector { inner: ins } => ins, _ => ir::TyVoid };
+    given = types[2] ?? ir::TyVoid;
+    if !el_types::is_unknown(given) && !el_types::is_unknown(elem_s) && (el_convert::plain_scalar(given) || given is TyText) && (el_convert::plain_scalar(elem_s) || elem_s is TyText) {
+      en = el_convert::source_type_name(e, elem_s);
+      el::diag_error(e, -1, "insert cannot store {el_convert::source_type_name(e, given)} in a vector<{en}>; cast it explicitly with 'as {en}'");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
   refuse_known(e, coll, "an `insert` into this collection or of this element: {type_kind(coll)}");
   ex(ir::NdNull, ir::TyVoid)
 }

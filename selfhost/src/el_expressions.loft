@@ -1566,6 +1566,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         if_copied = built != null;
       }
+      // What a call without a loft body reads out of a local or a temporary (`json_parse(t).field("p")`) is
+      // copied out before its store ends.
+      if built == null && el_ex_base::native_view_of_local(e, vars, el_ir::unspan(body_tail(code)), vars.tail_tp[0] ?? ir::TyVoid) {
+        built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
+        if_copied = built != null;
+      }
       if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;

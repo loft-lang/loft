@@ -262,7 +262,16 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
   kept_arm = ex(ir::NdNull, vars.arm_expect);
   vars.arm_expect = if node >= 0 && vars.expect_node == node && (el_types::base(vars.expect) is TyVector || keyed_kind(el_types::base(vars.expect))) { vars.expect } else { ir::TyVoid };
   for ua in arms {
-    match e.p.nodes[ua] { SArm { pats: ups } => { for up in ups { el_ex_place::unqualify_pattern(e, up); } }, _ => {} }
+    match e.p.nodes[ua] {
+      SArm { pats: ups, body: ub } => {
+        for up in ups { el_ex_place::unqualify_pattern(e, up); }
+        // `@FR-M-Sep`: an arm that is an expression ends at its comma; a block or the last arm needs none.
+        if !e.first_pass && ub != null && ua#index + 1 < len(arms) && !(e.p.nodes[ub!] is SBlock) && !(e.p.src[el::past_node(e, ua) - 1] is Comma) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, ub!), "Expect token ,");
+        }
+      },
+      _ => {}
+    }
   }
   e.match_subject_roots += [-1];
   r = match_expr_inner(e, vars, subject, arms, node, arm_eh);
@@ -2590,6 +2599,67 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   ex(el_ir::v_block(setup + [m.code], m.tp, "stream match"), m.tp)
 }
 
+fn literal_kind(e: el::El, item: integer) -> text {
+  lit = match e.p.nodes[item] { PLit { e: le } => le ?? -1, _ => -1 };
+  if lit < 0 {
+    return "null";
+  }
+  match e.p.nodes[lit] {
+    SString { at: _ } => "text",
+    SInt { at: _ } => "integer",
+    SFloat { at: _ } => "float",
+    SBool { at: _ } => "boolean",
+    SChar { at: _ } => "character",
+    _ => "value"
+  }
+}
+
+// Whether a literal slice element is of the element's kind (Rust's `slice_literal_compatible`); one
+// that is not has been refused.
+fn literal_fits(e: el::El, item: integer, element: ir::TypeT) -> boolean {
+  kind = literal_kind(e, item);
+  fits = match el_types::base(element) {
+    TyInteger => kind == "integer",
+    TyFloat => kind == "float" || kind == "integer",
+    TySingle => kind == "float" || kind == "integer",
+    TyText => kind == "text",
+    TyCharacter => kind == "character",
+    TyBoolean => kind == "boolean",
+    _ => true
+  };
+  if fits || kind == "value" || kind == "null" {
+    return true;
+  }
+  if !e.first_pass {
+    el::error_past(e, el::past_node(e, item), "a {kind} literal cannot match a {el_convert::source_type_name(e, element)} slice element");
+  }
+  false
+}
+
+fn no_lexeme(e: el::El, item: integer, element: ir::TypeT) {
+  if e.first_pass {
+    return;
+  }
+  kind = literal_kind(e, item);
+  el::error_past(e, el::past_node(e, item), "{el_convert::source_type_name(e, element)} has no `#lexeme` field a {kind} literal can match — mark a field `#lexeme` or write the variant pattern");
+}
+
+// `@FR-P-Rest`: the first variable-length part takes every element the fixed ones leave.
+fn second_rest(e: el::El, item: integer, second: text, first: text) {
+  if !e.first_pass {
+    el::error_past(e, el::past_node(e, item), "a slice pattern holds one variable-length part, and `{second}` is a second one after `{first}` — the first already takes every element the fixed ones leave; drop one of them");
+  }
+}
+
+// A typed rest as it is written, `xs:integer*`.
+fn rest_text(e: el::El, item: integer) -> text {
+  out = "";
+  for i in e.p.nodes[item].at..el::past_node(e, item) {
+    out += match e.p.src[i]! { Ident { name } => name, _ => lex::spell(e.p.src[i]!) };
+  }
+  out
+}
+
 pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
   if sed < 0 {
     return -1;
@@ -3994,6 +4064,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   head_vnode: vector<integer> = [];
   tail_vnode: vector<integer> = [];
   plus_rest = 0;
+  rest_as = "";
   // A tuple pattern element (`[(a, b), ..]`): its `_slice_tuple_N`, its pattern, which side of
   // the rest it stands on and its index there.
   tup_tmp: vector<integer> = [];
@@ -4013,12 +4084,14 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         if ble != null && sed >= 0 {
           lpat = lexeme_lit_pattern(e, sed, el0);
           if lpat < 0 {
-            el::refuse(e, "a slice pattern literal over this element");
+            no_lexeme(e, el0, elm);
             return null;
           }
           pat = lpat;
         } else if ble == null || sed >= 0 {
-          el::refuse(e, "a slice pattern literal over this element");
+          no_lexeme(e, el0, elm);
+          return null;
+        } else if !literal_fits(e, el0, elm) {
           return null;
         } else {
           nm = "_";
@@ -4047,10 +4120,11 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       },
       PRest { name } => {
         if has_rest {
-          el::refuse(e, "a slice pattern with two rests");
+          second_rest(e, el0, "..{name}", rest_as);
           return null;
         }
         has_rest = true;
+        rest_as = "..{name}";
         rest = name;
         continue;
       },
@@ -4085,7 +4159,16 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         match e.p.nodes[cpn] {
           PWild => { nm = cn; },
           PQuant { quant: cq } => {
-            if (cq != "*" && cq != "+") || has_rest {
+            quant_t = match e.p.nodes[cpn] { PQuant { pat: qp } => match e.p.nodes[qp ?? cpn] { PName { name: qn, member: qm, braces: qb } => if qm == "" && !qb { qn } else { "" }, _ => "" }, _ => "" };
+            if sed < 0 && (cq == "*" || cq == "+") && quant_t != "" && quant_t != "_" && el_types::type_var(e, elm) < 0 && quant_t != el_convert::source_type_name(e, elm) && quant_t != el_types::elem_name(e, elm) && el::def_nr(e, quant_t) >= 0 {
+              el::error_past(e, el::past_node(e, el0), "a scalar repetition `{cn}:{quant_t}{cq}` must match the vector's element type {el_convert::source_type_name(e, elm)}");
+              return null;
+            }
+            if has_rest && (cq == "*" || cq == "+") {
+              second_rest(e, el0, rest_text(e, el0), rest_as);
+              return null;
+            }
+            if cq != "*" && cq != "+" {
               el::refuse(e, "a slice pattern capture of a repetition of this kind");
               return null;
             }
@@ -4095,6 +4178,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
               plus_rest = 1;
             }
             has_rest = true;
+            rest_as = rest_text(e, el0);
             rest = cn;
             continue;
           },

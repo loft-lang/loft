@@ -136,7 +136,8 @@ reads the feed; `pin` writes the lock the compiler reads, under the home the com
 cache and the lock are replaced whole; a manifest is read in the shapes the Rust reads; `search`
 finds a function by its name, in the index and in the standard library; an install writes the stubs of
 a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `compat`, `yank` and
-`publish` do what the Rust's do; and a `use` nothing nearer answers installs the release it needs.
+`publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
+`layout.lock`, `loft package` records it, and a compile warns of what a store would lose; and a `use` nothing nearer answers installs the release it needs.
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
@@ -144,9 +145,8 @@ no Rust, no network and no real key.
 |---|---|---|
 | 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
-| 3 | `maintain-registry` | read |
-| 4 | `loft layout` compares a `.dschema`; accepting, checking and releasing a `layout.lock` is missing, and with it the step of `loft package` that keeps the released layout | read |
-| 5 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | `loft layout upgrade <file> <store>…` is not ported: it says so and answers 1; a program that loads the store converts it | read |
+| 4 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -157,15 +157,15 @@ From the ledger of the tests inside `src/` ([README § The compiler
 front](README.md#the-compiler-front)).  Done: a number that is none, a letter after a float, an
 unknown escape; and of the sandbox that a script must end (no unproved `while`, no recursion, no
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
-library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, and the fix each
-refusal names.  The cells are under `cells/rules/capabilities/`.
+library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
+refusal names, and `sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
+A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
+in C (`#c`) is refused without `native_ffi`.
 
 | Order | What is left | State |
 |---|---|---|
-| 1 | A symbol of an external native package is not refused | read |
-| 2 | `index/stdlib_ungated.txt`, the reviewed list of functions without a gate, has no reader outside `src/` | read |
-| 3 | `sandbox-check` and its report of the worst-case time and memory | read |
-| 4 | Both compilers: a text grown by formatting (`t += "{i}"`) is not counted as growth, so a budget admits it; `t += ","` is refused | run on the Rust |
+| 3 | Both compilers: a text grown by formatting (`t += "{i}"`) is not counted as growth, so a budget admits it; `t += ","` is refused | run on the Rust |
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
 
@@ -195,6 +195,7 @@ line was read here; the rest is the ledger pass's reading; none was run.
 
 | Order | Fault | Where | Checked |
 |---|---|---|---|
+| 5 | A diagnostic carries no fix: `--explain` shows nothing, and `loft fix` tries edits of its own.  The Rust adds a fix at some 150 places (`fix_last`), 16 of them with an edit | `diagnostics.loft`, the callers | in the source |
 | 11 | The store-records checker has no keyed re-mint rule (Part 9, item 2) | `store_records*.loft` | read |
 
 Done, each with a test that is red on its fault:
@@ -208,6 +209,10 @@ Done, each with a test that is red on its fault:
 | 10 | A stored name with more `..` than there are directories names no file | `lib/loft_ir/tests/loft_ir_test.loft` |
 | 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `tests/scripts/a-sidecar-that-is-not-one-refuses-its-image.loft` |
 | 13 | A GET is asked again on 502, 503 and 504, three times in all.  A program started and forgotten is let go of once it ends, its exit code kept: 300 of them left 301 dead entries in the process table, in Rust's interpreter too | `lib/process/tests-unix/many.loft` |
+| 14 | A program that serves can be swapped for its edited source: it is told where the source, the libraries and the tool are (`LOFT_LIVE_*`), the build it asks for says where it left the program (`LOFT_CHECK_ARTIFACT`), and one that cannot take over its world fails (`LOFT_CHECK_WORLD`).  The swap itself was not run on the port | `selfhost/tests/layout_test.loft` |
+| 4 | A diagnostic is shown with its source line, a caret and a count of the errors, in colour on a terminal, or one line each with `--errors=compact`: the Rust's text on 42 programs.  A program that is run is no longer judged as a test file: its `@EXPECT_…` comments expect nothing, and denied warnings stop a `--check` and not a run | `selfhost/tests/diagnostics_text_test.loft` |
+| 15 | A compiled program has the terminal: what it writes is seen as it writes it, and it reads what is typed.  The tool kept all of it until the program ended, and gave it no input.  A crash is named | `selfhost/crt/tests/crt.loft` |
+| 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was

@@ -30,6 +30,10 @@ pub struct Options {
   // This loft's version.
   pub running: text,
   pub keys: vector<vector<integer>>,
+  // For a `use` and not at a person's word: what the project holds stays as it is.
+  pub for_use: boolean = false,
+  // What is kept besides what the lock holds, which wins.
+  pub beside: vector<lil_release::Pin> = [],
 }
 
 pub struct Report {
@@ -153,11 +157,12 @@ pub fn project_of(o: const Options) -> lil_release::Project {
 }
 
 fn held_and_declared(o: const Options, lock: const lil_lock::Lock) -> lil_release::Project {
-  out = lil_release::Project { held: [], declared: [], keep_locked: false, rules: lil_release::Rules { running: o.running, prereleases: o.prereleases } };
+  out = lil_release::Project { held: [], declared: [], keep_locked: o.for_use, rules: lil_release::Rules { running: o.running, prereleases: o.prereleases } };
   if o.lock_path == "" {
+    for p in o.beside { out.held += [p]; }
     return out;
   }
-  for p in lock.packages { out.held += [lil_release::Pin { name: p.name, version: p.version }]; }
+  out.held = [for p in lock.packages { lil_release::Pin { name: p.name, version: p.version } }];
   m = lil_manifest::read(file("{directory_of(o.lock_path)}/loft.toml").content() ?? "");
   for d in m.dependencies {
     range = lil_manifest::range_of(d.value);

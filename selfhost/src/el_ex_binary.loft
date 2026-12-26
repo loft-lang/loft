@@ -108,6 +108,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
   a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  if a.tp is TyVoid && void_left_operator(op) {
+    no_left_value(e, l, op);
+    _ = el_ex_assign::expression(e, vars, r);
+    return ex(ir::NdNull, if is_comparison(op) { ir::TyBoolean } else { ir::TyUnknown { n: 0 } });
+  }
   // The right operand is read in the left's context (`parse_operators`' `parent_tp`): a vector
   // literal there knows its element.
   match el_types::base(a.tp) {
@@ -157,7 +162,34 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
+  if !e.first_pass && (op == "<<" || op == ">>") {
+    shift_in_range(e, b.code, el::past_node(e, r));
+  }
   el_ex_operator::arithmetic_span(e, at, op, x)
+}
+
+// An operator that no expression starts with: after a call that answers nothing it is that call's,
+// and the program is wrong.  Any other may start the next statement (`if c { return 0; }  -1`).
+pub fn void_left_operator(op: text) -> boolean {
+  is_comparison(op) && op != "<=>" || op == "^" || op == "<<" || op == ">>" || op == "*" || op == "/" || op == "%" || op == "**" || op == "&&" || op == "and" || op == "||" || op == "or"
+}
+
+pub fn no_left_value(e: el::El, l: integer, op: text) {
+  if !e.first_pass {
+    el::diag_error(e, el::past_node(e, l), "`{op}` needs a value on its left, and the expression before it answers nothing");
+  }
+}
+
+// A shift by a constant outside 0..=63 asserts a result that there is none of; a `??` after it says
+// what to answer instead.  An amount only known as the program runs answers null (@C80).
+fn shift_in_range(e: el::El, by: ir::Node, past: integer) {
+  amt = el_convert::const_int(e, by) ?? return;
+  if (amt >= 0 && amt <= 63) || e.p.src[past] is QuestQuest {
+    return;
+  }
+  el::diag_past(e, diagnostics::DG_ERROR, "shift-amount-out-of-range", past, "shift by {amt} is out of the valid range 0..=63 — a constant out-of-range shift has no defined result");
+  diagnostics::fix_last(e.diags, "shift by an amount inside `0..=63`", "{amt} is not the amount you meant", "shift operators · @F37");
+  diagnostics::fix_last(e.diags, "give the shift a fallback: `?? <default>`", "shifting by {amt} is deliberate and `<default>` is the right result when it has none", "null coalescing · @F2");
 }
 
 // `@FR-W-Op` (`handle_operator`'s and `compound_op`'s regime step): in a file under the 32-bit
@@ -410,6 +442,11 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  if x.tp is TyVoid {
+    no_left_value(e, l, "??");
+    _ = el_ex_assign::expression(e, vars, r);
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
     if !e.first_pass {
       el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
@@ -561,6 +598,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     return coalesce_jump(e, vars, x, d);
   }
   vars.coalesce_is_bind = is_bind_coalesce;
+  vars.coalesce_past = el::past_node(e, r);
   el_ex_null::coalesce_with(e, vars, x, d)
 }
 
@@ -646,8 +684,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     dd = rd;
   }
   if rd <= 0 || (!variant_fits && (el::def(e, rd).def_type != el::DT_STRUCT || dd != rd)) {
-    refuse_known(e, dtp, "a `??` on a record with a default of another type: {type_kind(dtp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return el_ex_null::coalesce_mismatch(e, vars, d, lhs);
   }
   // A record a loft function answers is a fresh one the holder owns: the result views the
   // holder (`owned_record_subject`).
@@ -750,8 +787,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   db = el_types::base(edtp);
   fits = match db { TyEnum { n } => n == en, TyReference { n } => el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent == en, _ => false };
   if !fits {
-    refuse_known(e, edtp, "a `??` on a struct enum with a default of another type: {type_kind(edtp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return el_ex_null::coalesce_mismatch(e, vars, d, lhs);
   }
   if x.code is NdVar {
     // (The result is the subject's type, as Rust's `result_type` is: the default converts to it

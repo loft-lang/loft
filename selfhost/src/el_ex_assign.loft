@@ -480,6 +480,19 @@ fn after_next_semi(e: el::El, stmts: vector<integer>, from: integer) -> integer 
   len(stmts)
 }
 
+// Is the function being read declared `-> T not null`?
+fn result_not_null(e: el::El) -> boolean {
+  nm = el_dispatch::original_name(el::def(e, e.context).name);
+  for d in e.p.nodes {
+    if d is SFn { name, ret } {
+      if name == nm && ret != null {
+        return match e.p.nodes[ret!] { STy { not_null } => not_null, _ => false };
+      }
+    }
+  }
+  false
+}
+
 #long "inherited"
 fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   stmts: vector<integer> = [];
@@ -964,7 +977,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
+    if result_not_null(e) {
+      el::warn_past(e, "missing-return-path", el::past_node(e, n), "Not all code paths return a value — function '{el_dispatch::original_name(el::def(e, e.context).name)}' may return null");
+    } else {
+      el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
+    }
   }
   // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
   // not convert is asked here (`Parser::n_store_violation` at the body's tail).
@@ -1501,7 +1518,12 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
-    SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
+    SParallel { items } => {
+      if len(items) == 0 && !e.first_pass {
+        el::warn_past(e, "empty-parallel-block", el::past_node(e, n), "Empty parallel block");
+      }
+      el_ex_parallel::parallel_expr(e, vars, items)
+    },
     SStruct { at: nsa } => {
       if !e.first_pass { el::diag_error(e, nsa, "'struct' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)
@@ -2872,6 +2894,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   }
   if v < 0 {
+    if e.p.nodes[target_in] is SNull {
+      if !e.first_pass {
+        el::diag_error(e, el::past_node(e, target_in), "the left side of `{op}` is not a place: it is a value of type null, so nothing can be stored into it — assign to a variable or a field");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     el::refuse(e, "an assignment to a place that is not a plain local");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -3250,6 +3278,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, el::cl(e, "OpNullRefSentinel", [])) }, ir::TyVoid);
     }
     if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    given = el_types::base(el_types::peel_link(kx.tp));
+    if given is TyVector && !(e.p.nodes[rhs!] is SVecLit) && !match el_types::base(kinner) { TyVector => true, _ => false } {
+      el::error_past(e, el::past_node(e, rhs!), "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from &{el_convert::source_type_name(e, kinner)} to {el_convert::source_type_name(e, kx.tp)}; use a new variable name or cast with 'as'");
       return ex(ir::NdNull, ir::TyVoid);
     }
     return el_keyed_assign::assign_amp_keyed_replace(e, vars, v, kinner, kx);

@@ -300,6 +300,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     el::refuse(e, "a generic call whose argument types bind no type");
     return -1;
   }
+  // A `&` parameter links its argument's own place, so no width is taken for another there.
+  if len([for lp in tmpl.attributes if !lp.hidden && (lp.typedef[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 1 && report_binding_clash(e, g, types) {
+    e.reported_binding_clash = true;
+    return -1;
+  }
   in_template = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
   unbound: vector<text> = [];
   for bt in b!.types {

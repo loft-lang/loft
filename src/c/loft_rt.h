@@ -1048,7 +1048,11 @@ LOFT_STATE void (*loft_trace_site_hook)(loft_cx *cx, FILE *f) LOFT_INIT(loft_tra
  * five at most with a count of the rest; nothing for a single frame, whose `-->` line already
  * says where. */
 static void loft_fault_chain(loft_cx *cx) {
-#ifdef LOFT_CALL_CHAIN
+#if defined(LOFT_HOST_CHAIN)
+    /* An interpreter over this runtime keeps the frames, and tells them. */
+    (void) cx;
+    LOFT_HOST_CHAIN();
+#elif defined(LOFT_CALL_CHAIN)
     size_t top = cx->nframes, n = top - cx->frames_floor, shown = n < 5 ? n : 5;
     if (n <= 1) return;
     fprintf(stderr, "  in fn %s() \xe2\x86\x90 called from\n", cx->frames[top - 1].fn);

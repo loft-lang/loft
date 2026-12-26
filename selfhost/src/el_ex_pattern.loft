@@ -45,6 +45,20 @@ use el_ex_tuple;
 use el_def_package;
 use el_ex_substitute;
 
+fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
+  if vname == "" {
+    el::refuse(e, "an alternation element other than a variant");
+  } else if !e.first_pass {
+    el::error_past(e, el::past_node(e, pattern), "'{vname}' is not a variant of {el_convert::source_type_name(e, element)}{binding_cure(e, pattern, vname)}");
+  }
+}
+
+fn no_such_field(e: el::El, at: integer, fname: text, vd: integer) {
+  if !e.first_pass {
+    el::error_past(e, at + 1, "`{fname}` is not a field of {if vd < 0 { "this variant" } else { el::def(e, vd).name }}");
+  }
+}
+
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
   b = el_types::without_deps(b0);
@@ -108,7 +122,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       }
       a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
       if a < 0 {
-        el::refuse(e, "an alternation element other than a variant");
+        no_such_variant(e, pn, vname, elm);
         return null;
       }
       disc = match el::def(e, sed).attributes[a].value[0] { NdEnum { ord: o } => o, _ => 0 };
@@ -136,7 +150,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
             }
             fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
             if fa < 0 {
-              el::refuse(e, "a field the variant does not declare");
+              no_such_field(e, e.p.nodes[f].at, fname, vd);
               return null;
             }
             if !is_wild {
@@ -462,7 +476,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
     }
     a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
     if a < 0 {
-      el::refuse(e, "an alternation element other than a variant");
+      no_such_variant(e, pn, vname, elm);
       return null;
     }
     disc = match el::def(e, sed).attributes[a].value[0] { NdEnum { ord: o } => o, _ => 0 };
@@ -490,7 +504,7 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
           if !wild {
             fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
             if fa < 0 {
-              el::refuse(e, "a field the variant does not declare");
+              no_such_field(e, e.p.nodes[f].at, fname, vd);
               return null;
             }
             cft0 = el::def(e, vd).attributes[fa]!.typedef[0];
@@ -920,7 +934,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         }
         fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
         if fa < 0 {
-          el::refuse(e, "a field the variant does not declare");
+          no_such_field(e, e.p.nodes[f].at, fname, vd);
           return null;
         }
         ft = el::def(e, vd).attributes[fa]!.typedef[0];
@@ -1422,6 +1436,10 @@ pub fn rename_of(e: el::El, pat: integer) -> text {
   }
 }
 
+fn binding_cure(e: el::El, pat: integer, name: text) -> text {
+  if rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
+}
+
 // `scalar_field_test` and its `|` alternatives over the field's copy `tmp`; a range is its own
 // `range_pattern` block there (`parse_match_pattern`).
 pub fn sub_pattern_cond(e: el::El, vars: el_vars::Vars, pat: integer, tmp: integer, ft: ir::TypeT) -> ir::Node? {
@@ -1497,7 +1515,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         name = if member != "" { member } else { pname };
         a = attr_nr(el::def(e, sd), name);
         if a < 0 {
-          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}"); } // `@FR-M-Total`
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}{binding_cure(e, pn, name)}"); } // `@FR-M-Total`
           return null;
         }
         ord = match el::def(e, sd).attributes[a].value[0] {
@@ -1524,7 +1542,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               if pat != null && rename_of(e, pat!) == "" {
                 pfa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
                 if pfa < 0 {
-                  el::refuse(e, "a field the variant does not declare");
+                  no_such_field(e, e.p.nodes[f].at, fname, vd);
                   return null;
                 }
                 _ = el_diag::check_visibility(e, "pattern-field", vd, pfa, e.p.nodes[f].at);
@@ -1658,7 +1676,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               bname = if pat != null { rename_of(e, pat!) } else { fname };
               fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
               if fa < 0 {
-                el::refuse(e, "a field the variant does not declare");
+                no_such_field(e, e.p.nodes[f].at, fname, vd);
                 return null;
               }
               _ = el_diag::check_visibility(e, "pattern-field", vd, fa, e.p.nodes[f].at);
@@ -2154,7 +2172,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         if a < 0 {
           // (A lower-case name that names nothing meant to bind the subject: the message names
           // the spelling that does, `name: _` (`@FR-P-Cap`), as Rust's arm recovery does.)
-          cure = if rename_of(e, pn) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" };
+          cure = binding_cure(e, pn, name);
           if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}{cure}"); } // `@FR-M-Total`
           return null;
         }

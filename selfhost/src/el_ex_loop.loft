@@ -57,6 +57,12 @@ use el_ex_substitute;
 
 STEP_ITEM = "tvstepitem";
 
+// Why a builtin's argument is no function: it is a local that hides one (@C112), or anything else.
+pub fn not_a_function(e: el::El, vars: el_vars::Vars, arg: ir::Node, lambda: text) -> text {
+  hides = el_ex_call::hidden_function(e, vars, arg);
+  if hides != "" { "is not a function: {hides[2..]}" } else { "must be a function — pass its name, or a lambda `{lambda}`" }
+}
+
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
 // assembles them (the "For block" around the "For loop").  Destructuring, `par`, a missing body
@@ -2741,7 +2747,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   }
   el_vars::push_loop(vars, lv);
   vars.active_values += [orig_kx_code];
-  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
+  vars.loop_colls += [el_vars::LoopColl { lv: lv, coll_var: held_src, scratch_var: scratch, index: ct is TyIndex, db_tp: if !e.first_pass { el_schema::keyed_type(e, ct) } else { -1 } }];
   if is_loop_source_place(e, orig_kx_code) {
     record_loop_source_places(e, vars, orig_kx_code);
   }
@@ -3114,7 +3120,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !(el_types::base(types[2]!) is TyFunction) {
-    el::diag_error(e, at, "reduce: third argument must be a function — pass its name, or a lambda `|acc, x| {{ … }}`");
+    el::diag_error(e, at, "reduce: third argument {not_a_function(e, vars, list[2]!, "|acc, x| {{ … }}")}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   in_elem = in_elem0!;
@@ -3926,7 +3932,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
     return ex(ir::NdNull, rt);
   }
   if !(el_types::base(types[1]!) is TyFunction) {
-    el::diag_error(e, at, "{name}: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`");
+    el::diag_error(e, at, "{name}: second argument {not_a_function(e, vars, list[1]!, "|x| {{ … }}")}");
     return ex(ir::NdNull, rt);
   }
   in_elem = match el_types::base(types[0]!) { TyVector { inner } => inner, _ => ir::TyVoid };

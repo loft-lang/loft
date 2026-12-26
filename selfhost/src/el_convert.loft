@@ -409,7 +409,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
           if chained != null {
             default = chained!;
           } else if !default_fits_slot(e, vars, f, should) {
-            el::refuse(e, "a `??` default that may not fit its narrow slot");
+            default_misfit(e, vars, f, should);
           }
           pick = el_ir::v_if(cond, t, default);
         },
@@ -432,7 +432,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
                 if bchained != null {
                   bdefault = bchained!;
                 } else if !default_fits_slot(e, vars, f, should) {
-                  el::refuse(e, "a `??` default that may not fit its narrow slot");
+                  default_misfit(e, vars, f, should);
                 }
                 bwide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
                 barm = dn4_cast(e, vars, t, bwide, should);
@@ -858,6 +858,36 @@ pub fn sentinel_value(t: ir::TypeT) -> boolean {
   plain_scalar(t) || t is TyText
 }
 
+fn default_misfit(e: el::El, vars: el_vars::Vars, default: ir::Node, slot: ir::TypeT) {
+  if e.first_pass {
+    return;
+  }
+  n = const_int(e, default);
+  what = if n != null { "{n}" } else {
+    match el_ir::unspan(default) { NdVar { n: dv } => int_alias_name(e, el_vars::tp(vars, dv)), _ => "integer" }
+  };
+  dst = int_alias_name(e, slot);
+  past = if vars.coalesce_past >= 0 { vars.coalesce_past } else { e.at + 1 };
+  el::error_past(e, past, "the `??` default ({what}) does not fit {dst} — it is stored when the value is absent or does not fit, so give a default within {dst}'s range");
+}
+
+// The first constant `code` may store that lies outside `lo..=hi` (`unfitting_stored_constant`): an
+// arm of a join is stored as the slot's own value is.
+fn unfitting_constant(e: el::El, code: ir::Node, lo: integer, hi: integer) -> integer? {
+  match code {
+    NdSpan { inner } => unfitting_constant(e, inner, lo, hi),
+    NdIf { cond: _, t, f } => {
+      n = unfitting_constant(e, t, lo, hi);
+      if n != null { n } else { unfitting_constant(e, f, lo, hi) }
+    },
+    NdBlock { block } => if len(block[0].operators) == 0 { null } else { unfitting_constant(e, block[0].operators[-1]!, lo, hi) },
+    _ => {
+      c = const_int(e, code) ?? return null;
+      if c < lo || c > hi { c } else { null }
+    }
+  }
+}
+
 // `@FR-I-Narrow`, completed by DN4 `(N-Cast?)`: a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
 // it fits, else the null) in place of a refusal; a non-nullable narrow slot is still refused.
 // Null where it does not apply.  The test is the implicit-STORE one (`narrowing_store`), not
@@ -877,14 +907,20 @@ pub fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, s
   // `@FR-N-Reserve`: a constant outside the nullable narrow slot's usable range would store as null.
   if e.source == el::MAIN_SOURCE {
     ur = declared_range(should, true, aliases: true);
-    cv = const_int(e, code);
-    if ur.some && cv != null && (cv! < ur.lo || cv! > ur.hi) {
+    cv = if ur.some { unfitting_constant(e, code, ur.lo, ur.hi) } else { null };
+    if cv != null {
       inm = int_alias_name(e, inner);
-      el::diag_error(
-        e,
-        e.at,
-        "{cv!} does not fit `{inm}?` — a nullable {inm} holds {ur.lo}..={ur.hi} (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `{inm}`, which holds its whole range"
-      );
+      ut = match inner { TyInteger { spec: us } => us, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
+      shown = if inm == "u8" || inm == "i8" || inm == "u16" || inm == "i16" { "integer limit({ur.lo}, {ur.hi})" } else { inm };
+      if ur.lo > ut.min || ur.hi < ut.max {
+        el::diag_error(
+          e,
+          e.at,
+          "{cv!} does not fit `{inm}?` — a nullable {inm} holds {ur.lo}..={ur.hi} (the remaining code is its null), so this constant would be stored as null.  Use a wider nullable type, or the non-null `{inm}`, which holds its whole range"
+        );
+      } else {
+        el::diag_error(e, e.at, "{cv!} does not fit `{shown}?` — it holds {ur.lo}..={ur.hi}, so this constant would be stored as null.  Use a wider type");
+      }
     }
   }
   // `convert` guards the value against the slot's declared range at its entry, before the
@@ -910,8 +946,8 @@ pub fn narrow_tuple_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: i
 // declared tuple is stored member by member, and each NULLABLE narrow member is a slot of its
 // own — the checked narrowing where the member narrows, else the slot's declared-range guard
 // (`guard_declared_range`), so the in-flight `255` of `m as u8?` lands null in a `u8?` member.
-// A join passes the slots to each arm; a block (not a `??` one) to its last operator.  (A dense
-// member's `narrow_store_checks` is not carried here.)
+// A join passes the slots to each arm; a block (not a `??` one) to its last operator.  A
+// dense member that may not fit is refused, as a store into a dense slot is.
 pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> ir::Node {
   if e.first_pass || len(slots) != len(values) {
     return code;
@@ -934,6 +970,10 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
           } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
             nm = guard_range(e, m, slot, value, true);
           }
+        } else if !(match el_ir::unspan(m) { NdBlock { block: mb } => mb[0].name == "ncc", _ => false }) && narrowing_store(el_types::base(value), slot) && !value_fits(e, vars, m, slot) {
+          _ = report_narrowing_if_applicable(e, vars, m, value, slot);
+        } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
+          nm = guard_discharge(e, vars, m, slot) ?? guard_range(e, m, slot, value, false);
         }
         out += [nm];
       }
@@ -949,6 +989,16 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
       return ir::NdBlock { block: [b0] };
     },
     _ => {}
+  }
+  // Any other tuple is asked by its member types: nothing here can choose what a member that does
+  // not fit becomes.
+  if e.source == el::MAIN_SOURCE {
+    for slot in slots {
+      if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
+        dst = int_alias_name(e, slot);
+        el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
+      }
+    }
   }
   code
 }
@@ -1723,7 +1773,7 @@ pub fn narrowing_mask_cure(e: el::El, dst_tp: ir::TypeT) -> text {
       }
       mask = (1 << bits) - 1;
       wide = el_types::regime32(e) && mask > 2147483647;
-      return ", or mask the value first (`& {mask}{if wide { "l" } else { "" }}`)";
+      return ", or mask it first, `(<value> & {mask}{if wide { "l" } else { "" }}) as {int_alias_name(e, dst_tp)}`";
     },
     _ => {}
   }
@@ -2127,6 +2177,31 @@ pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir
   }
   vt_base = el_types::base(vt0);
   td_base = el_types::base(td0);
+  if plain_enum(vt_base) && plain_enum(td_base) {
+    want = match vt_base { TyEnum { n: wn } => wn, _ => -1 };
+    given = match td_base { TyEnum { n: gn } => gn, _ => -1 };
+    mine: vector<text> = [];
+    theirs: vector<text> = [];
+    for d in e.b.data.definitions {
+      if d.def_type == el::DT_ENUM_VALUE && d.parent == want { mine += [d.name]; }
+      if d.def_type == el::DT_ENUM_VALUE && d.parent == given { theirs += [d.name]; }
+    }
+    // (The value is a bare variant where the statement names one before its `;`.)
+    named = -1;
+    if at >= 0 {
+      for i in at..len(e.p.src) {
+        if e.p.src[i]! is Semi { break; }
+        if named < 0 && e.p.src[i]! is Assign && match e.p.src[i + 1] { Ident { name: vn } => theirs.contains(vn), _ => false } { named = i + 1; }
+      }
+    }
+    if named >= 0 {
+      vn = match e.p.src[named]! { Ident { name: nn } => nn, _ => "" };
+      wants = source_type_name(e, vt0);
+      has = source_type_name(e, td0);
+      el::error_past(e, named + 1, "'{vn}' is not a variant of '{wants}' — it belongs to '{has}'. Write one of '{wants}''s variants ({join(mine, ", ")}), or give the target the type '{has}'");
+      return;
+    }
+  }
   var_scalar = plain_scalar(vt_base) || plain_enum(vt_base) || (vt_base is TyText);
   td_scalar = plain_scalar(td_base) || plain_enum(td_base) || (td_base is TyText);
   if vars.annotated.contains(var_nr) && var_scalar && td_scalar {

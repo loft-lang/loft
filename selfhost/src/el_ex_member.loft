@@ -437,6 +437,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
     } else if other {
       el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if !e.first_pass && el_types::type_var(e, ir::TyReference { n: d, dep: [] }) >= 0 {
+      el::diag_error(e, -1, "generic type {def.name.split('#')[0]!}: field access requires a concrete type");
     } else if !e.first_pass {
       cands: vector<text> = [for fa in def.attributes if !fa.name.starts_with("_") && !fa.name.starts_with("#") { fa.name }];
       sug = diagnostics::suggest_similar_capped(name, cands);
@@ -1620,7 +1622,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return sort_call(e, list, types);
   }
   if special == "par_fold" {
-    return par_fold_call(e, list, types, ir::TyInteger { spec: wide_spec() });
+    return par_fold_call(e, vars, list, types, ir::TyInteger { spec: wide_spec() });
   }
   // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
   // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.

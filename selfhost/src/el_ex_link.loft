@@ -496,7 +496,10 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
         if tuple_param {
           el::diag_error(e, -1, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
         } else {
-          el::diag_error(e, -1, "Cannot pass a literal or expression to a '&' parameter — assign to a variable first");
+          // (`f(&x)`: the `&` itself is what is refused.)
+          if len([for an in vars.arg_syntax if match e.p.nodes[an] { SUnary { op: aop } => aop == "&", _ => false } { 1 }]) == 0 {
+            el::diag_error(e, -1, "Cannot pass a literal or expression to a '&' parameter — assign to a variable first");
+          }
         }
       }
       return arg;

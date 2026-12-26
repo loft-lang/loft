@@ -271,3 +271,16 @@ fn test_a_lock_that_cannot_be_used() {
   same(lil_lock::read("schema_version = x\n").problem, "invalid schema_version `x`");
   same(lil_lock::read("schema_version = 1\n[other]\n").problem, "unknown section `[other]` in loft.lock");
 }
+
+// loft#3022.  What a `use` brings in fits what the project holds; `loft install` moves it.
+// @falsified-at: 8723de1b — `g` 0.5.0 was held and `gl` 0.3.10 taken, which moved it to 0.6.1.
+#test
+fn test_a_package_a_use_adds_joins_what_is_held() {
+  idx = catalog(["g 0.4.0", "g 0.5.0", "g 0.6.1 from=0.6.0", "gl 0.3.7 g:>=0.5.0", "gl 0.3.10 g:>=0.6.0"]);
+  same(set(idx, "gl", "", "", project(["g 0.5.0"], [], true)), "gl 0.3.7, g 0.5.0");
+  same(set(idx, "gl", "", "", project(["g 0.6.1"], [], true)), "gl 0.3.10, g 0.6.1");
+  same(set(idx, "gl", "", "", project(["g 0.5.0"], [], false)), "gl 0.3.10, g 0.6.1");
+  // Nothing accepts the pin; and one the declaration leaves behind binds nothing.
+  same(set(idx, "gl", "", "", project(["g 0.4.0"], [], true)), "gl 0.3.10, g 0.6.1");
+  same(set(idx, "gl", "", "", project(["g 0.5.0"], ["g >=0.6.0"], true)), "gl 0.3.10, g 0.6.1");
+}

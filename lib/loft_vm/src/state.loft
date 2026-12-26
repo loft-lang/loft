@@ -39,6 +39,8 @@ pub struct State {
   pub fbase: integer,
   pub depth: integer,
   pub fault: text,
+  // The function whose call was one too many (`OVERFLOW`), -1 for none.
+  pub overflowed: integer,
   // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
   pub stopped: boolean,
   // The operator slot the table does not carry, when that is why the run stopped (-1: not).
@@ -316,6 +318,14 @@ pub fn stop(self: State, why: text) {
   }
 }
 
+// `RuntimeError::stack_overflow`: the call of `d_nr` is one more than may be open.
+fn overflow(self: State, d_nr: integer) {
+  if !self.stopped {
+    self.overflowed = d_nr;
+  }
+  self.stop(OVERFLOW);
+}
+
 pub fn check_crt_fault(self: State) {
   if crt::test_faulted() {
     self.stop(crt::test_fault_msg());
@@ -324,6 +334,7 @@ pub fn check_crt_fault(self: State) {
 
 // `State::MAX_CALL_DEPTH`.
 pub MAX_CALL_DEPTH = 10000;
+pub OVERFLOW = "call stack overflow — exceeded 10000 stack frames";
 
 // A frame's bytes in the frame list — four words: `d_nr`, `call_pos`, `args_base`, `args_size`
 // — and the frames the list holds past the depth a call may reach, for the frames entered
@@ -337,7 +348,7 @@ pub fn push_frame(self: State, d_nr: integer, call_pos: integer, args_base: inte
     crt::poke_u8(self.ebase, d_nr, 1);
   }
   if self.depth >= MAX_CALL_DEPTH + FRAME_SPARE {
-    self.stop("stack overflow in definition {d_nr}");
+    self.overflow(d_nr);
     return;
   }
   at = self.depth * FRAME_BYTES;
@@ -385,7 +396,7 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::watch(env_variable("LOFT_STRICT_STORES") != null, env_variable("LOFT_POISON") != null);
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: env_variable("LOFT_STRICT_STORES") != null, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: env_variable("LOFT_STRICT_STORES") != null, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [] };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -853,7 +864,7 @@ pub fn put_var_f64(self: State, pos: integer, v: float) {
 // reach before it runs (`@FR-R-FrameHeadroom`).
 pub fn fn_call(self: State, d_nr: integer, args_size: integer, to: integer) {
   if self.depth >= MAX_CALL_DEPTH {
-    self.stop("stack overflow in definition {d_nr} ({args_size} bytes of arguments)");
+    self.overflow(d_nr);
     return;
   }
   // `push_frame`: the callee's whole frame fits before it runs, so a slot above the top is

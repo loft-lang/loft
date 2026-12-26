@@ -320,7 +320,8 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
     }
     if plain_name != "" && !tv_found && el_vars::var(vars, plain_name) < 0 && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
       if !e.first_pass {
-        el::diag_error(e, e.p.nodes[st!].at, "Undefined type {plain_name} — sizeof needs a variable or a declared type");
+        el::diag_error(e, e.p.nodes[st!].at, "Unknown variable '{plain_name}'");
+        el::error_past(e, el::past_node(e, st!), "Expect a variable or type after sizeof");
       }
       return ex(ir::NdNull, int_t);
     }

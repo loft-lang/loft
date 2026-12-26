@@ -32,6 +32,7 @@ use lil_compat_cmd;
 use lil_project;
 use lil_new;
 use lil_migrate_long;
+use lil_layout;
 use lil_library_image;
 use lil_per_file;
 use lil_registry;
@@ -897,7 +898,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_intel::run_layout(std!, rest);
+      return lil_layout::run(std!, rest);
     } else if a == "repl" || a == "--repl" {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -911,7 +912,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_package::run_package(rest);
+      std: ir::Bundle? = null;
+      if !rest.contains("--tarball-only") && !rest.contains("--help") && !rest.contains("-h") {
+        std_rc = 0;
+        std = resolve_std_bundle(path_dir, path_given, std_rc);
+        if std == null { return std_rc; }
+      }
+      return lil_package::run_package(rest, fn(entry: text) -> text { lil_layout::release(std!, entry) });
     } else if a == "build-native" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
@@ -1103,11 +1110,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c_bodies {
     return lil_c_driver::emit_stdlib_bodies_file(std!, rt_dir, emit_c_bodies);
   }
+  // Warnings are denied where a program is checked (and tested); one that is run says them and runs.
+  denied = check_only && deny_warnings;
   if sandbox_check_mode {
-    return lil_test_run::run_sandbox_check(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::run_sandbox_check(std!, file_name, lib_dirs, project_dir, no_warnings, denied);
   }
   if dump_only {
-    return lil_test_run::run_pure_dump_from_std(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::run_pure_dump_from_std(std!, file_name, lib_dirs, project_dir, no_warnings, denied);
   }
   if introspect_mode {
     return lil_test_run::run_pure_introspect_from_std(
@@ -1123,7 +1132,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       introspect_slots_out,
       introspect_types_out,
       no_warnings,
-      deny_warnings
+      denied
     );
   }
   open_world = if has_html {
@@ -1137,18 +1146,21 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     crt::set_env("LOFT_INLINE_OPEN_LAMBDAS", "1");
   }
   if has_emit_image {
-    return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, deny_warnings, open_world);
+    return lil_test_run::emit_closed_image_from_std(std!, file_name, emit_image, lib_dirs, project_dir, no_warnings, denied, open_world);
   }
   if has_emit_run_image {
-    return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, deny_warnings);
+    return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, denied);
   }
 
   if check_only && !native_requested {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
-    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_chk, false, rc_chk);
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, false, rc_chk);
     if b_chk == null {
       return rc_chk;
+    }
+    if !lil_layout::can_take_over(b_chk!, file_name) {
+      return 1;
     }
     println("ok");
     return 0;
@@ -1157,7 +1169,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
     rc_em = 0;
-    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_em, open_world, rc_em);
+    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em);
     if b_em == null {
       return rc_em;
     }
@@ -1172,16 +1184,16 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if has_native_wasm {
-    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_html {
-    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_native_esp {
-    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
   if has_native_android {
-    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir);
+    return lil_targets::build_native_android(std!, file_name, native_android_out, ship_build, lib_dirs, project_dir, no_warnings, denied, rt_dir);
   }
 
   // Native execution mode (with automatic interpreter fallback when no C compiler is present and
@@ -1196,21 +1208,23 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !use_native {
-    return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, deny_warnings);
+    return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
   c_tmp = lil_c_driver::default_native_emit_path(file_name);
-  // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`).
+  // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`), and so is one whose types are
+  // held against a running program's.
   auto_per_file = open_world
     && per_file::active()
     && per_file::headers_dir() == ""
     && per_file::write_dir() == ""
     && per_file::check_dir() == ""
+    && (env_variable("LOFT_CHECK_WORLD") ?? "") == ""
     && !lil_test_run::is_sandboxed(file_name, project_dir);
   used_per_file = false;
   prog_cwd = false;
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, root, c_tmp);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1221,9 +1235,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
-    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_nat, open_world, rc_nat);
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat);
     if b_nat == null {
       return rc_nat;
+    }
+    if !lil_layout::can_take_over(b_nat!, file_name) {
+      return 1;
     }
     prog_cwd = b_nat!.cwd;
     rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
@@ -1248,11 +1265,17 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return built.exit_code;
   }
   if check_only {
-    println("ok");
+    // (The running program that asked for its next instance reads where that is.)
+    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {built.exe_path}" });
     return 0;
   }
   if has_dist_dir {
     return lil_c_driver::write_dist(built.exe_path, file_name, dist_dir);
+  }
+  // What a program that is edited while it runs asks its next instance of.
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+    at = told.find("=")!;
+    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
   }
   lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
 }

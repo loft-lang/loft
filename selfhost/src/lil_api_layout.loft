@@ -13,31 +13,6 @@ use sidecars;
 const DEF_ENUM = 3;
 const DEF_STRUCT = 5;
 const NO_TYPE = 65535;
-const MARK = "nn/1";
-
-// Which fields may be absent: `integer` and `integer?` lie the same and read differently.  The mark
-// in front says that it was looked at.
-fn absent_fields(b: const ir::Bundle, roots: const vector<integer>) -> text {
-  lines: vector<text> = [];
-  for d in b.data.definitions {
-    if d.known_type == NO_TYPE || !roots.contains(d.known_type) {
-      continue;
-    }
-    names: vector<text> = [];
-    for a in d.attributes {
-      match a.typedef[0] {
-        TyOptional => { names += [a.name]; },
-        _ => {}
-      }
-    }
-    if len(names) > 0 {
-      names.sort();
-      lines += ["{d.name}:{names.join(",")}"];
-    }
-  }
-  lines.sort();
-  if len(lines) == 0 { MARK } else { "{MARK};{lines.join(";")}" }
-}
 
 fn roots_of(b: const ir::Bundle, entry: text) -> vector<integer> {
   dir = "{entry.dir()}/";
@@ -72,7 +47,7 @@ fn roots_of(b: const ir::Bundle, entry: text) -> vector<integer> {
 pub fn side(b: ir::Bundle, entry: text) -> lil_compat::Side {
   roots = roots_of(b, entry);
   l = sidecars::described(b.types, roots);
-  schema = absent_fields(b, roots);
+  schema = sidecars::absent_fields(b, roots);
   // (The fuller form is for what the first one has no place for.)
   sidecar = if l.root == "" && l.facts == "" {
     "LOFT-DSCHEMA v1\nhash={l.hash}\nschema={schema}\n--\n{l.dump}"

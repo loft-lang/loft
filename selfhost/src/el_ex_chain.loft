@@ -247,7 +247,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     return ex(ir::NdNull, placeholder);
   }
   if !is_fn {
-    el::diag_error(e, at, "map: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`");
+    el::diag_error(e, at, "map: second argument {el_ex_loop::not_a_function(e, vars, list[1]!, "|x| {{ … }}")}");
     return ex(ir::NdNull, placeholder);
   }
   if params != 1 {
@@ -306,7 +306,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     _ => {}
   }
   if !is_fn {
-    el::diag_error(e, at, "filter: second argument must be a function — pass its name, or a lambda `|x| {{ … }}`");
+    el::diag_error(e, at, "filter: second argument {el_ex_loop::not_a_function(e, vars, list[1]!, "|x| {{ … }}")}");
     return ex(ir::NdNull, placeholder);
   }
   if params != 1 {

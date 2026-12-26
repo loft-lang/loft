@@ -68,15 +68,22 @@ struct Choice {
   line: text
 }
 
+// What the needs of the published library `name@version` settle on together, itself with them.
+fn needs_of(library: text, index: const JsonValue, o: const lil_install::Options) -> vector<lil_release::Pin> {
+  out: vector<lil_release::Pin> = [];
+  at = library.find("@") ?? -1;
+  if at > 0 {
+    set = lil_release::plan(index, library[..at], "={library[at + 1..]}", "", lil_install::project_of(asking(o, false)));
+    if set.problem == "" { for t in set.taken { out += [lil_release::Pin { name: t.name, version: t.release.version }]; } }
+  }
+  out
+}
+
 fn choice(ask: const el_ask_registry::Ask, index: const JsonValue, o: const lil_install::Options) -> Choice {
-  at = ask.library.find("@") ?? -1;
-  if ask.line != "" && at > 0 {
-    set = lil_release::plan(index, ask.library[..at], "={ask.library[at + 1..]}", "", lil_install::project_of(asking(o, false)));
-    if set.problem == "" {
-      for t in set.taken {
-        if t.name == ask.name {
-          return Choice { range: "={t.release.version}", line: "" };
-        }
+  if ask.line != "" {
+    for t in needs_of(ask.library, index, o) {
+      if t.name == ask.name {
+        return Choice { range: "={t.version}", line: "" };
       }
     }
   }
@@ -90,8 +97,10 @@ pub fn installed(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept, o: lil_
     return none;
   }
   o.lock_path = ask.lock;
+  o.for_use = true;
   why = read_index(kept, false, o);
   if why == "" {
+    if ask.line == "" { o.beside = needs_of(ask.library, kept.index, o); }
     c = choice(ask, kept.index, o);
     p = lil_release::plan(kept.index, ask.name, c.range, c.line, lil_install::project_of(o));
     // A release published since the index was fetched is not in it: a miss asks once more.

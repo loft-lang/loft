@@ -501,6 +501,29 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
   ex(el_head_cells::wrap_break_checks(e, vars, out_ex.code, out_ex.tp, break_mark), out_ex.tp)
 }
 
+// `hidden_function_cure`: what to write where argument `arg` is a local that hides the function of
+// its name (@C112), or "".
+pub fn hidden_function(e: el::El, vars: el_vars::Vars, arg: ir::Node, lambda: boolean = true) -> text {
+  nm = match el_ir::unspan(arg) { NdVar { n } => el_vars::written_name_of(vars, n), _ => "" };
+  fd = if nm == "" { -1 } else { el::def_nr(e, "n_{nm}") };
+  if fd < 0 || el::def(e, fd).def_type != el::DT_FUNCTION {
+    return "";
+  }
+  // Bound where its name last stands before an `=`, a `:` or an `in`.
+  i = e.at;
+  #decreases i
+  while i > 0 && !(match e.p.src[i]! { Ident { name } => name == nm, _ => false } && (e.p.src[i + 1] is Assign || e.p.src[i + 1] is Colon || e.p.src[i + 1] is KwIn)) {
+    i -= 1;
+  }
+  params = join([for a in el::def(e, fd).attributes if !a.hidden { ["x", "y", "z", "w"][a#index] ?? "a{a#index}" }], ", ");
+  hides = "; `{nm}` here is the local bound on line {e.p.line[i] ?? 0}, which hides the function `{nm}` — ";
+  if !lambda {
+    return "{hides}rename the local";
+  }
+  std = if el::def(e, fd).source == el::STD_SOURCE { ", or name it `std::{nm}`" } else { "" };
+  "{hides}pass the function as `|{params}| {{ {nm}({params}) }}`{std}"
+}
+
 #long "inherited"
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, callback: boolean) -> Ex? {
   call_arg_syn = [for s in vars.arg_syntax { s }];
@@ -1084,6 +1107,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
     } else {
+      if !e.first_pass && el_types::base(pt) is TyFunction && plain_kind(at) {
+        el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{hidden_function(e, vars, arg)}");
+        return null;
+      }
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
       return null;
     }
@@ -1110,6 +1137,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // program is read, that the callee does not keep it (`@FR-L-Escape`).
   if !e.first_pass {
     el_closure_flow::record_closure_arguments(e, vars, d, list, [for sn in vars.arg_syntax { arg_start(e, sn) }]);
+  }
+  if len(list) == 2 && !e.first_pass && el_dispatch::original_name(def.name) == "byte_at" {
+    el_ex_vector::warn_char_bound_index(e, vars, list[0], list[1], if call_site_tok >= 0 { el::past_call(e, call_site_tok) } else { e.at }, true);
   }
   // `copy_store_text_args` (pass 2, `@FR-F-ParamText`): a text parameter is bound to the
   // argument's value at the call, so one handed a text that lives in a store (a field read, a

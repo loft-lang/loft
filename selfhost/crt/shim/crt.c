@@ -44,6 +44,11 @@ struct loft_cx;
 static int loft_crt_strict_on = 0, loft_crt_poison_on = 0;
 static uint32_t loft_crt_cur_pc = 0;
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
+/* The calls the interpreted program is in, told just before a call that ends it. */
+static char *loft_crt_chain = 0;
+static uint64_t loft_crt_chain_len = 0;
+static void loft_crt_show_chain(void);
+#define LOFT_HOST_CHAIN loft_crt_show_chain
 #ifndef LOFT_STRICT_STORES
 #define LOFT_STRICT_STORES 1
 #endif
@@ -3579,6 +3584,17 @@ void loft_crt_assert(int64_t test, const char *msg, int64_t mlen, const char *fi
     LOFT_CRT_END(cx);
 }
 
+static void loft_crt_show_chain(void) {
+    if (loft_crt_chain) fwrite(loft_crt_chain, 1, (size_t) loft_crt_chain_len, stderr);
+}
+
+void loft_crt_fault_chain(const char *lines, int64_t len) {
+    free(loft_crt_chain);
+    loft_crt_chain = len > 0 ? (char *) malloc((size_t) len) : 0;
+    loft_crt_chain_len = loft_crt_chain ? (uint64_t) len : 0;
+    if (loft_crt_chain) memcpy(loft_crt_chain, lines, (size_t) len);
+}
+
 void loft_crt_exit(int64_t code) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
@@ -4456,6 +4472,98 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     _putenv_s(nb, "");
 #else
     unsetenv(nb);
+#endif
+}
+
+/* `Tree::Foreground`: the program `words` names — each word ended by a NUL — with this one's input,
+ * output, terminal and process group, so it reads what is typed and shows what it writes as it
+ * writes it.  Its exit code, 256 and the signal that ended it, 124 when it was still there after
+ * `ms` milliseconds (0: as long as it takes), or -1 when it cannot be started. */
+int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
+    int n = 0;
+    for (int64_t i = 0; i < len; i++) n += words[i] == 0;
+    if (!n || words[len - 1]) return -1;
+    char **argv = (char **) calloc((size_t) n + 1, sizeof *argv);
+    if (!argv) return -1;
+    const char *w = words;
+    for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
+    fflush(0);
+#if defined(_WIN32)
+    HANDLE h = (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) argv);
+    free(argv);
+    if (h == (HANDLE) -1) return -1;
+    DWORD code = 124;
+    if (WaitForSingleObject(h, ms > 0 ? (DWORD) ms : INFINITE) == WAIT_TIMEOUT) TerminateProcess(h, 124);
+    else GetExitCodeProcess(h, &code);
+    CloseHandle(h);
+    return (int64_t) code;
+#elif defined(__wasi__) || defined(__EMSCRIPTEN__)
+    free(argv);
+    (void) ms;
+    return -1;
+#else
+    int report[2];
+    if (pipe(report) != 0) {
+        free(argv);
+        return -1;
+    }
+    fcntl(report[1], F_SETFD, FD_CLOEXEC);
+    /* An interrupt typed at the terminal is the program's to answer: this one waits for it. */
+    void (*was_int)(int) = signal(SIGINT, SIG_IGN), (*was_quit)(int) = signal(SIGQUIT, SIG_IGN);
+    pid_t parent = getpid(), pid = fork();
+    if (pid == 0) {
+        signal(SIGINT, was_int);
+        signal(SIGQUIT, was_quit);
+        signal(SIGPIPE, SIG_DFL);
+#if defined(__linux__)
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(0);
+#endif
+        close(report[0]);
+        execvp(argv[0], argv);
+        ssize_t told = write(report[1], "x", 1);
+        (void) told;
+        _exit(127);
+    }
+    (void) parent;
+    free(argv);
+    close(report[1]);
+    char not_there;
+    int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
+    close(report[0]);
+    int status = 0, late = 0;
+    if (pid > 0) {
+        struct timespec t0, t, nap = { 0, 2000000 };
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        for (;;) {
+            pid_t got = waitpid(pid, &status, ms > 0 && !late ? WNOHANG : 0);
+            if (got == pid || (got < 0 && errno != EINTR)) break;
+            if (got < 0) continue;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 >= ms) {
+                kill(pid, SIGKILL);
+                late = 1;
+            } else {
+                nanosleep(&nap, 0);
+            }
+        }
+    }
+    signal(SIGINT, was_int);
+    signal(SIGQUIT, was_quit);
+    if (failed) return -1;
+    if (late) return 124;
+    if (!WIFSIGNALED(status)) return WEXITSTATUS(status);
+    /* (The one signal here whose number is not the same everywhere is told as Linux's.) */
+    return 256 + (WTERMSIG(status) == SIGBUS ? 7 : WTERMSIG(status));
+#endif
+}
+
+/* Is what this program writes to its error stream shown by a terminal? */
+int64_t loft_crt_error_is_terminal(void) {
+#if defined(_WIN32)
+    return _isatty(2) != 0;
+#else
+    return isatty(2) != 0;
 #endif
 }
 

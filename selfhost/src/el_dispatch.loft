@@ -1690,6 +1690,16 @@ fn shown_def_name(e: el::El, d: integer) -> text {
   if el_types::is_type_var_placeholder(e, d) { type_var_spelling(el::def(e, d).name) } else { el::def(e, d).name }
 }
 
+// An interface's operator member as `concrete` would declare it.
+fn member_signature(e: el::El, member: integer, method: text, self_nr: integer, concrete: ir::TypeT) -> text {
+  shown = [for a in el::def(e, member).attributes if !a.hidden {
+    "{a.name}: {source_type_name(e, el_ex_substitute::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, concrete))}"
+  }];
+  answers = el::def(e, member).returned[0] ?? ir::TyVoid;
+  tail = if answers is TyVoid { "" } else { " -> {source_type_name(e, el_ex_substitute::substitute(answers, self_nr, concrete))}" };
+  "`operator {if method.starts_with("#") { method[1..] } else { method }}({shown.join(", ")}){tail}`"
+}
+
 // Why `concrete` does not satisfy interface `iface`: one line per member it lacks or gets wrong
 // (missing, arity, parameter or answer mismatch); empty when it satisfies it.
 #long "inherited"
@@ -1781,7 +1791,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
             continue;
           }
         }
-        out += ["missing {method}"];
+        out += [if c.operator_form { "missing {member_signature(e, c#index, method, self_nr, base_ct)}" } else { "missing {method}" }];
         continue;
       }
     } else {
@@ -1830,7 +1840,9 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       ph = el_types::peel_link(have_p);
       wi = identity(e, pw);
       hi = identity(e, ph);
-      if wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph) {
+      // (Beside another type: one side taking `&` where the other takes the value.)
+      amp = wi != "" && hi != "" && (el_types::base(w) is TyRefVar) != (el_types::base(have_p) is TyRefVar);
+      if amp || (wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph)) {
         param_bad = true;
         if param_why == "" {
           param_why = "'{shown_method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
@@ -2966,7 +2978,7 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
     }
     for a in el::def(e, set).attributes {
       m = match a.typedef[0] { TyRoutine { n } => n, _ => -1 };
-      if m >= 0 && variant_of(e, visible_params(e, m)[t#index] ?? ir::TyVoid, ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
+      if m >= 0 && variant_of(e, el_types::base(visible_params(e, m)[t#index] ?? ir::TyVoid), ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
         out += [t#index];
       }
     }

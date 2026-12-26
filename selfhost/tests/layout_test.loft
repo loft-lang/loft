@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `loft layout`, the baseline of `loft package` and the warning of a compile, by the loft this test runs
+// on (@F55, @FR-L-Upgrade-Source): what a release says its stores hold, and what the next one would lose
+// of them.
+//
+// CHANNEL: the output and the exit code of the command, and the text of `layout.lock`.
+use crt;
+use process;
+
+struct Said {
+  out: text,
+  code: integer,
+}
+
+const ITEM = "struct Inner {{ label: text, size: integer }}\npub struct Item {{ id: integer, note: text, inner: Inner, count: integer = len($.inner.label), tag: integer = len($.note), both: text = \"{{$.id}} {{$.inner.size}}\" }}\nfn main() {{}}\n";
+const LOSES = "struct Inner {{ size: integer }}\npub struct Item {{ id: integer, note: text, inner: Inner, count: integer, tag: integer, both: text }}\nfn main() {{}}\n";
+const ROUTINE = "struct ItemOld {{ note: text }}\nfn upgrade(from: Release, old: ItemOld, item: Item) {{ if from < \"2.0\" {{ item.count = len(old.note) }} }}\n";
+
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-layout-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src");
+  d
+}
+
+fn done(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn loft(words: vector<text>) -> Said {
+  c: process::Command = "{process::path("{program_directory()}/loft")} {process::args([for w in words if !w.starts_with("--") { w }])} {process::flag([for w in words if w.starts_with("--") { w }][0] ?? "--")}";
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// `loft layout <sub>` over `source` as release `version`.
+fn as_release(d: text, sub: text, version: text, more: text, source: text) -> Said {
+  _ = file("{d}/loft.toml").write("[package]\nname = \"p\"\nversion = \"{version}\"\n{more}");
+  _ = file("{d}/prog.loft").write(source);
+  loft(["layout", sub, "{d}/prog.loft"])
+}
+
+fn lock(d: text) -> text { file("{d}/layout.lock").content() ?? "" }
+
+fn test_a_release_says_where_a_value_comes_from() {
+  d = room();
+  s = as_release(d, "accept", "2.0", "", ITEM);
+  assert(s.code == 0 && s.out.contains("recorded baseline (2 user types)"), s.out);
+  want = "--sources--\nItem.both <- id, inner.size since 2.0\nItem.count <- inner.label since 2.0\nItem.tag <- note since 2.0\n";
+  assert(lock(d).contains("\nversion=2.0\n") && lock(d).ends_with(want), lock(d));
+  // A line keeps the release that first said it.
+  _ = as_release(d, "accept", "2.3", "", ITEM);
+  assert(lock(d).contains("\nversion=2.3\n") && lock(d).ends_with(want), lock(d));
+  done(d);
+}
+
+fn test_a_value_that_would_be_lost_is_refused_and_each_way_to_keep_it() {
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", ITEM);
+  s = as_release(d, "check", "3.0", "", ITEM);
+  assert(s.code == 0 && s.out == "", "unchanged: {s.out}");
+  s = as_release(d, "check", "3.0", "", LOSES);
+  assert(s.code == 1 && s.out.contains("  refused: Inner.label is dropped, and 2.0 computes Item.count from it: a store older than that holds no Item.count"), s.out);
+  assert(!s.out.contains("computes Item.tag"), s.out);
+  s = as_release(d, "check", "3.0", "", "{LOSES}{ROUTINE}");
+  assert(s.code == 0 && !s.out.contains("refused"), "a routine: {s.out}");
+  s = as_release(d, "check", "3.0", "data_compatible_with = \"2.0\"\n", LOSES);
+  assert(s.code == 0 && s.out.contains("Inner.label removed: its values are not kept") && !s.out.contains("refused"), "the floor: {s.out}");
+  s = as_release(d, "check", "3.0", "data_compatible_with = \"1.5\"\n", LOSES);
+  assert(s.code == 1, "a floor below: {s.out}");
+  done(d);
+}
+
+fn test_only_what_outlives_the_program_counts() {
+  base = "struct World {{ items: vector<Item> }}\nstruct Item {{ id: integer, label: text }}\nstruct Popup {{ ttl: integer }}\nfn save(w: World) -> boolean {{ store_persist_copy(w, \"w.db\") }}\nfn main() {{}}\n";
+  any = "fn keep(r: reference) -> boolean {{ store_persist_copy(r, \"r.db\") }}\n";
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", base);
+  assert(lock(d).contains("\nItem\t") && !lock(d).contains("Popup"), lock(d));
+  s = as_release(d, "check", "3.0", "", base.replace("ttl: integer", "ttl: text"));
+  assert(s.code == 0 && s.out == "", s.out);
+  s = as_release(d, "check", "3.0", "", base.replace("label: text", "label: integer"));
+  assert(s.code == 1 && s.out.contains("World.items[].label — changes from text to an integer"), s.out);
+  // A call that takes anything may store anything.
+  _ = as_release(d, "accept", "2.0", "", "{base}{any}");
+  s = as_release(d, "check", "3.0", "", "{base.replace("ttl: integer", "ttl: text")}{any}");
+  assert(s.code == 1 && s.out.contains("Popup.ttl"), s.out);
+  done(d);
+}
+
+fn test_a_compile_says_it_too() {
+  d = room();
+  _ = as_release(d, "accept", "2.0", "", ITEM);
+  _ = file("{d}/prog.loft").write(LOSES);
+  s = loft(["{d}/prog.loft"]);
+  assert(s.code == 0 && s.out.contains("[layout-upgrade-refused]") && s.out.contains("Inner.label is dropped") && s.out.contains("prog.loft:2:"), s.out);
+  _ = file("{d}/prog.loft").write(ITEM);
+  s = loft(["{d}/prog.loft"]);
+  assert(!s.out.contains("layout-upgrade-refused"), "unchanged: {s.out}");
+  _ = delete("{d}/layout.lock");
+  _ = file("{d}/prog.loft").write(LOSES);
+  s = loft(["{d}/prog.loft"]);
+  assert(!s.out.contains("layout-upgrade-refused"), "without a baseline: {s.out}");
+  done(d);
+}
+
+fn test_a_package_is_not_released_over_it() {
+  d = room();
+  _ = file("{d}/loft.toml").write("[package]\nname = \"pen\"\nversion = \"2.0.0\"\nloft = \">=0.8\"\n");
+  _ = file("{d}/src/pen.loft").write("pub struct Item {{ pub id: integer, pub label: text, pub count: integer = len($.label) }}\n");
+  s = loft(["package", d, "--tarball-only"]);
+  assert(s.code == 0 && lock(d) == "", "only an archive: {s.out}");
+  s = loft(["package", d]);
+  assert(s.code == 0 && lock(d).contains("Item.count <- label since 2.0.0\n"), "{s.out}\n{lock(d)}");
+  _ = file("{d}/loft.toml").write("[package]\nname = \"pen\"\nversion = \"3.0.0\"\nloft = \">=0.8\"\n");
+  _ = file("{d}/src/pen.loft").write("pub struct Item {{ pub id: integer, pub count: integer }}\n");
+  s = loft(["package", d]);
+  assert(s.code == 1 && s.out.contains("Item.label is dropped, and 2.0.0 computes Item.count from it"), s.out);
+  assert(lock(d).contains("\nversion=2.0.0\n"), "the baseline stays: {lock(d)}");
+  done(d);
+}
+
+// ---- The next instance of a running program ------------------------------------------------------------
+
+fn next(d: text, name: text, source: text) -> Said {
+  _ = file("{d}/{name}.loft").write("{source}\nfn main() {{ w = W {{ events: 0 }}; println(\"{{w.events}}\"); }}\n");
+  crt::set_env("LOFT_CHECK_WORLD", "{d}/a.store.dschema");
+  s = loft(["--check", "{d}/{name}.loft"]);
+  crt::unset_env("LOFT_CHECK_WORLD");
+  s
+}
+
+fn test_a_build_that_cannot_take_over_the_running_world_is_refused() {
+  d = room();
+  _ = file("{d}/w.loft").write("struct W {{ events: integer, name: text }}\nfn main() {{ w = W {{ events: 3, name: \"a\" }}; assert(store_persist_copy(w, \"{d}/a.store\"), \"kept\"); }}\n");
+  _ = loft(["--interpret", "{d}/w.loft"]);
+  s = next(d, "same", "struct W {{ events: integer, name: text }}");
+  assert(s.code == 0 && s.out == "ok\n", s.out);
+  s = next(d, "grown", "struct W {{ events: integer, name: text, bonus: integer = $.events * 10 }}");
+  assert(s.code == 0 && s.out.contains("the running world converts to this build:\n  W.bonus added"), s.out);
+  s = next(d, "refused", "struct W {{ events: integer, name: integer }}");
+  assert(s.code == 1 && s.out.contains("this build cannot take over the running world — W.name: changes from text to an integer"), s.out);
+  done(d);
+}

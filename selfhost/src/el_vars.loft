@@ -151,7 +151,9 @@ pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
   pub scratch_var: integer = -1,
-  pub db_tp: integer = -1
+  pub db_tp: integer = -1,
+  // Is it an `index<T[…]>`, whose cursor is an internal record number?
+  pub index: boolean = false
 }
 
 // `Iterator::element_place` (`@FR-I-LoopNoAssign`, `@FR-B-Ref-Source`): the element loop
@@ -413,6 +415,8 @@ pub struct Vars {
   pub present_exprs: vector<ir::Node>,
   // `index_bounded`: the (index, vector) pairs a test proved in range where they are read
   pub bounded: vector<Bound>,
+  // `set_loop_len_bound`: the counters (`i#index`) of `for i in 0..len(X)`, with X
+  pub len_bounds: vector<Bound> = [],
   // `bind_text_link_kind`: the locals bound as text links, and of those the store kind (a text
   // field or element, read and written through `OpVarRef`)
   pub text_links: vector<integer>,
@@ -742,6 +746,8 @@ pub struct Vars {
   // The `??` being read is a bind's whole right side (`b = x ?? f()`): its join borrows nothing
   // there (`coalesce` strips the subject's read), so no call arm is homed.
   pub coalesce_is_bind: boolean = false,
+  // The token after the default of the `??` being built: where a default of another type is told
+  pub coalesce_past: integer = -1,
   // The leftmost syntax node of a record item a vector literal reads INTO its element, or -1.
   pub item_into: integer = -1,
   // The keyed locals a closure of this pass captured (`@FR-L-CapRebind`'s detach guard).
@@ -2537,6 +2543,19 @@ pub fn is_unknown(t: ir::TypeT) -> boolean {
 pub fn push_loop(v: Vars, lv: integer) {
   v.active_loops += [lv];
   v.loop_writes += [set_writes_aside(v)];
+}
+
+// `loop_len_bound`: the X of the open `for i in 0..len(X)` that binds `nr`, or null.
+pub fn loop_len_bound(v: Vars, nr: integer) -> ir::Node {
+  if is_active_loop_var(v, nr) {
+    counter = "{name_of(v, nr)}#index";
+    for b in rev(v.len_bounds) {
+      if name_of(v, b.var) == counter {
+        return b.vec;
+      }
+    }
+  }
+  ir::NdNull
 }
 
 // The innermost open loop closed: its `x#count` counter, or -1 where its body asked for none.

@@ -419,3 +419,66 @@ pub fn envelope(b: ir::Bundle, all: vector<Judged>, limits: vector<Envelope>) ->
   }
   out
 }
+
+struct Steps {
+  nr: integer,
+  degree: integer,
+}
+
+// `complexity_degree`: how often one body works, as a power of its largest input — each loop one, and a
+// call what the called function takes under the loops around it.
+#recursive "a function on `path` is not entered again"
+fn steps(b: ir::Bundle, all: vector<Judged>, nr: integer, known: &vector<Steps>, path: vector<integer>) -> integer {
+  for k in known {
+    if k.nr == nr {
+      return k.degree;
+    }
+  }
+  if path.contains(nr) {
+    return 0;
+  }
+  calls: vector<Call> = [];
+  out = loops_of(body_of(b, nr), 0, calls);
+  for c in calls {
+    if judged_at(all, c.callee) {
+      out = max(out, c.nesting + steps(b, all, c.callee, known, path + [nr]));
+    }
+  }
+  known += [Steps { nr: nr, degree: out }];
+  out
+}
+
+fn loops_of(spanned: ir::Node, nesting: integer, calls: &vector<Call>) -> integer {
+  n = el_ir::unspan(spanned);
+  deepest = nesting;
+  within = match n {
+    NdLoop { block: _ } => nesting + 1,
+    NdIter { var: _ } => nesting + 1,
+    NdCall { def_nr } => {
+      calls += [Call { nesting: nesting, callee: def_nr }];
+      nesting
+    },
+    _ => nesting
+  };
+  for c in el_ir::children(n) {
+    deepest = max(deepest, loops_of(c, within, calls));
+  }
+  deepest
+}
+
+fn order(degree: integer) -> text {
+  if degree == 0 { "O(1)" } else if degree == 1 { "O(n)" } else { "O(n^{degree})" }
+}
+
+// What the judged code may take of time and of memory in the worst case, in its largest input.
+pub fn complexity(b: ir::Bundle, all: vector<Judged>) -> text {
+  known: vector<Known> = [];
+  timed: vector<Steps> = [];
+  time = 0;
+  space = 0;
+  for j in all {
+    time = max(time, steps(b, all, j.nr, timed, []));
+    space = max(space, footprint(b, all, j.nr, known, []).degree);
+  }
+  "worst-case complexity: time {order(time)} / space {order(space)} (n = the largest input collection / range; bound n to keep each frame within the time AND memory budget)"
+}

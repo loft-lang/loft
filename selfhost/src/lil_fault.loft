@@ -1,0 +1,39 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a fault that ends an interpreted program is told (@I75).  One the C runtime finds, an assertion or
+// a `panic`, it tells itself.
+use crt;
+use diagnostics;
+use diagnostics_text;
+use ir;
+use opt_names;
+use state;
+
+// Where the runtime finds a source it names from the program's directory.
+pub const SOURCE_ROOT = "LOFT_SOURCE_ROOT";
+
+const OVERFLOW_HELP = "help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it\n";
+
+// `RuntimeError::render`: what stopped the program, the line it was at and the calls that led there.  For
+// one call too many that is the line the called function starts at, of `defs`.  A file is named from
+// `root`, the directory of the program, and not from the root of this machine.
+pub fn shown(s: state::State, defs: const vector<ir::Definition>, root: text) -> text {
+  at = s.place();
+  if s.overflowed >= 0 && s.overflowed < len(defs) {
+    at.path = defs[s.overflowed]!.position.file;
+    at.line = defs[s.overflowed]!.position.line;
+  }
+  e = diagnostics::DiagEntry { level: diagnostics::DG_ERROR, code: "", message: s.fault, file: at.path, line: at.line, col: 1 };
+  out = diagnostics_text::entry_text(e, diagnostics_text::look(crt::error_is_terminal()));
+  if at.path != "" {
+    out = out.replace("  --> {at.path}:", "  --> {opt_names::name_from(at.path, root, "")}:");
+  }
+  "{out}{s.call_chain()}{if s.fault == state::OVERFLOW { OVERFLOW_HELP } else { "" }}"
+}
+
+pub fn program_root(entry: text) -> text {
+  root = diagnostics::nearest_project_root(entry);
+  if root == "" { entry.dir() } else { root }
+}

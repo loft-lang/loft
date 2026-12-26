@@ -455,7 +455,8 @@ fn type_limit(e: el::El, n: integer) -> ir::IntegerSpec? {
         }
       }
       if refused {
-        return ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 };
+        // (The plain integer: a store into it is not refused a second time.)
+        return ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: false, forced_size: 0 };
       }
       ir::IntegerSpec { min: min_v, max: max_v, not_null: false, forced_size: 0 }
     },
@@ -1039,8 +1040,13 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
           names += [ir::NameRef { name: k }];
         }
+        // (The Morton code interleaves at most three axes.)
+        if name == "spatial" && len(keys) > 3 {
+          el::diag_error(e, at, "spatial<T[…]> supports at most 3 coordinate axes, got {len(keys)}");
+          return null;
+        }
         if name == "trie" && len(keys) != 1 {
-          el::refuse(e, "a trie over more than one key");
+          el::diag_error(e, at, "trie<T[k]> keys on exactly ONE text field, got {len(keys)} — a trie orders one key's bytes, so several keys have no order to share; use `sorted<T[a, b]>` for a multi-field order");
           return null;
         }
         for k in keys {

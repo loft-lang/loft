@@ -1068,7 +1068,15 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   }
   // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`); one
   // it does not take is the program's error (`validate_convert`, "on default value").
+  // (Where the lexer stands: past the default.)
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
   cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
+  narrows = cv == null && el_convert::report_narrowing_if_applicable(e, vars, x.code, x.tp, ft);
+  e.at = stood;
+  if narrows {
+    return null;
+  }
   if cv == null {
     el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
   }
