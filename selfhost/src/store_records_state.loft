@@ -1649,7 +1649,8 @@ pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   reads_view = binds::rhs_reads_a_view_of(r.b, r.d_nr, f, value, v);
   stash_for_null_only = rb0.owned_ref && nullable_local && !rb0.reads_v && !rb0.new_record && !reads_view;
   frees_displaced = rb0.owned_ref && (!vr.argument || rb0.entry_w != null);
-  pre_cand = binds::projection_container_var(r.b, value) ?? (rb0.buffer_w ?? -1);
+  proj_cand = if !env_on("LOFT_NO_DISPLACED_WITNESS") { binds::projection_container_var(r.b, value) } else { null };
+  pre_cand = proj_cand ?? (rb0.buffer_w ?? -1);
   first = if rb0.free == "pre" {
     rb0.pre_witness < 0 || (rb0.buffer_w != null && rb0.pre_witness == rb0.buffer_w!)
   } else if rb0.free == "stash" && stash_for_null_only && frees_displaced && !rb0.s1 {

@@ -2985,7 +2985,9 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   } else if pre {
     emit(l, Load, KRef, slot, 0);
     // `displaced_witness_enabled` (default on): the projection's container, else the buffer.
-    witness = binds::projection_container_var(b, x) ?? buffer_w;
+    dw_env = env_variable("LOFT_NO_DISPLACED_WITNESS") ?? "";
+    proj_w = if dw_env == "" || dw_env == "0" { binds::projection_container_var(b, x) } else { null };
+    witness = proj_w ?? buffer_w;
     if witness != null && env_variable("LOFT_NO_SOLE_WITNESS") == null
       && binds::sole_witness(b, l.def_nr, f, var, x, witness!) {
       witness = null;

@@ -217,13 +217,17 @@ pub fn exec_fetched_op(img: ir::RunImage, s: state::State, op: integer, ctx: Ste
 // reaches `end` or the run stops.
 fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   trace = env_variable("LOFT_FILL_TRACE") == "1";
+  hv = env_variable("LOFT_HEADROOM_VERIFY");
+  verify_room = hv != null && hv != "" && hv != "0";
   ctx = new_step_ctx(img);
   #ends "the interpreted code reaches end when its entry frame returns, or a stop sets s.stopped"
   while s.code_pos != end && !s.stopped {
-    if trace {
-      first = crt::get_u8(s.code, s.code_pos);
-      slot = if first == 255 { 255 + crt::get_u8(s.code, s.code_pos + 1) } else { first };
-      eprintln("at {s.code_pos} sp {s.stack_pos} {img.ops[slot] ?? ""}");
+    if trace || verify_room {
+      if trace {
+        first = crt::get_u8(s.code, s.code_pos);
+        slot = if first == 255 { 255 + crt::get_u8(s.code, s.code_pos + 1) } else { first };
+        eprintln("at {s.code_pos} sp {s.stack_pos} {img.ops[slot] ?? ""}");
+      }
       op = s.code_u8();
       if op == 255 {
         op = 255 + s.code_u8();
@@ -233,6 +237,9 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
         s.stop("not carried");
       }
       s.check_crt_fault();
+      if verify_room && !s.stopped {
+        s.verify_frame_room();
+      }
     } else {
       fill::run(s, end);
       s.check_crt_fault();
