@@ -11068,7 +11068,14 @@ impl Parser {
                 }
                 _ => e,
             };
-            if let Some((pl, d)) = crate::scopes::named_place_depth(inner, data) {
+            // `x?.sub` lies in `x` where that is present, and else in no place of the program.
+            let mut read = inner.clone();
+            read.map_nodes(&mut |n| {
+                if let Some(local) = crate::use_analysis::defaulted_local(data, n) {
+                    *n = local.clone();
+                }
+            });
+            if let Some((pl, d)) = crate::scopes::named_place_depth(&read, data) {
                 let elems = d.saturating_add(1);
                 match places.iter_mut().find(|(p, _)| *p == pl) {
                     Some((_, cur)) => *cur = (*cur).max(elems),

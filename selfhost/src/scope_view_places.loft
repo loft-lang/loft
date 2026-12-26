@@ -152,7 +152,7 @@ pub fn root_elem_idx(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
           return null;
         }
         first = args[0]!;
-        dv = discharged_variable(first);
+        dv = scope_fn::discharged_variable(first);
         next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
         match next {
           NdVar => return if has_i { ElemIdx { run: run_since, idx: root_i } } else { null },
@@ -264,7 +264,7 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
             return null;
           }
           wfirst = args[0]!;
-          wdv = discharged_variable(wfirst);
+          wdv = scope_fn::discharged_variable(wfirst);
           wnext = if wdv is NdNull { scope_fn::unspan(wfirst) } else { wdv };
           match wnext {
             NdVar { n: wc } => return if elems > 0 || field != ANY { VPlace { v: wc, f: field, depth: elems } } else { null },
@@ -312,7 +312,7 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
           return null;
         }
         first = args[0]!;
-        dv = discharged_variable(first);
+        dv = scope_fn::discharged_variable(first);
         next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
         match next {
           NdVar { n } => {
@@ -395,7 +395,7 @@ fn place_return_vplace(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, ou
   } else {
     cal_field
   };
-  dv = discharged_variable(arg);
+  dv = scope_fn::discharged_variable(arg);
   arg_u = if dv is NdNull { arg } else { dv };
   match arg_u {
     NdVar { n: c } => return VPlace { v: c, f: comb_field, depth: comb_elems },
@@ -548,23 +548,6 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
   }
 }
 
-// `use_analysis::discharged_variable`: an `ncr` block `{ if … else null; v }` as `v`.
-fn discharged_variable(v: ir::Node) -> ir::Node {
-  match scope_fn::unspan(v) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "ncr" && len(bl.operators) == 2 {
-        ok_test = match scope_fn::unspan(bl.operators[0]!) { NdIf { f } => scope_fn::unspan(f) is NdNull, _ => false };
-        if ok_test && (scope_fn::unspan(bl.operators[1]!) is NdVar) {
-          return scope_fn::unspan(bl.operators[1]!);
-        }
-      }
-      ir::NdNull
-    },
-    _ => ir::NdNull,
-  }
-}
-
 // `@FR-I-Item`, `@FR-B-View`: the places each
 // step variable reads out of, one element read below the collection its `OpStep` /
 // `OpStepKey` steps or its nullable element read indexes.  Read off the step's `Set`, where
@@ -661,7 +644,8 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   }
   p: VPlace? = match inner {
     NdVar { n: c } => VPlace { v: c, f: ANY, depth: 0 },
-    _ => view_source_place_depth(b, inner)
+    // `x?.sub` lies in `x` where that is present, and else in no place of the program.
+    _ => view_source_place_depth(b, scope_fn::through_default(b, inner))
   };
   if p == null {
     return;
