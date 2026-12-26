@@ -808,7 +808,10 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   if !(scope_fn::base(rt) is TyTuple) {
     for e in scope_fn::depend(rt) {
       if e != scope_fn::NONE && (e / 32768) % 2 == 1 {
-        if e - 32768 == v {
+        // The note names the LAST closure built, delivered or not: which record leaves is read off
+        // the returned values (`closure_record_leaves_frame`).
+        by_value = scope_fn::fn_label(f, v).starts_with("___clos_") && env_variable("LOFT_NO_DELIVERED_RECORD_BY_VALUE") == null;
+        if e - 32768 == v && !by_value {
           ret_borrows_v = true;
         }
       } else if e < len(def.attributes) && binds::var_named(f, def.attributes[e]!.name) == v {

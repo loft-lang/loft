@@ -1947,11 +1947,12 @@ pub(super) fn per_run_capture_owners(
         let holds = |&(local, record, a): &(u16, u32, usize)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || super::capture_builds::backing_taken_by(
+                || super::capture_builds::may_take_backing(
                     builds,
                     local,
                     function.var(crate::variables::VarName::written(&attr)),
-                ) == Some(v)
+                    v,
+                )
         };
         if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
             return group.iter().copied().filter(holds).collect();
@@ -1966,11 +1967,12 @@ pub(super) fn per_run_capture_owners(
         .filter(|&(local, record, a)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || super::capture_builds::backing_taken_by(
+                || super::capture_builds::may_take_backing(
                     builds,
                     local,
                     function.var(crate::variables::VarName::written(&attr)),
-                ) == Some(v)
+                    v,
+                )
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
@@ -2109,7 +2111,7 @@ fn slot_takes_store_of(
         Some(copy) => copy == v,
         None => {
             function.name(v) == attr
-                || super::capture_builds::backing_taken_by(builds, local, named) == Some(v)
+                || super::capture_builds::may_take_backing(builds, local, named, v)
         }
     }
 }
