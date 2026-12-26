@@ -714,7 +714,7 @@ impl Parser {
             self.note_unsettled_call(named, &list, &types, &ret);
         }
         self.recall_vector_builtin(name, arg_aliases.first());
-        self.check_call_arguments(val, &arg_aliases, &named_facts);
+        self.check_call_arguments(name, val, &arg_aliases, &named_facts);
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with
@@ -927,6 +927,31 @@ impl Parser {
         // reaches the standard library's generator (`05_coroutine.loft`) as any call does, and
         // the lowering below, which builds a vector, is for a vector or a keyed collection.  A
         // slice was made a vector above, so what is left as `iterator<T>` here is a cursor.
+        // `@FR-I-Reduce` (@C212) — a fold over the chain a `map` or `filter` just collected
+        // walks the chain's cursor, as a `for` over it does: no vector stands between the
+        // stages and the fold, whatever kind of function folds.
+        let chain_list;
+        let chain_types;
+        let (list, types) = if special == "reduce"
+            && !self.first_pass
+            && list.len() == 3
+            && types.len() == 3
+            && let Some((cursor, cursor_tp)) = self.collected_cursor(&list[0])
+        {
+            chain_list = [cursor, list[1].clone(), list[2].clone()];
+            chain_types = [cursor_tp, types[1].clone(), types[2].clone()];
+            (&chain_list[..], &chain_types[..])
+        } else {
+            (list, types)
+        };
+        if !self.first_pass
+            && list.len() == 2
+            && matches!(types[1].peel_link().base(), Type::Function(..))
+            && let Some(taker) = ["map", "filter"].into_iter().find(|n| *n == special)
+        {
+            let at = arg_pos.get(1).copied().unwrap_or(*self.lexer.pos());
+            self.chain_callbacks.push((at, taker, list[1].clone()));
+        }
         let special = if matches!(special, "map" | "filter")
             && types
                 .first()

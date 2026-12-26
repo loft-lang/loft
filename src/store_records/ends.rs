@@ -754,18 +754,43 @@ impl Run<'_> {
                         .any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
             });
             if relayed {
-                let name = self.var_name(w);
-                let detail = format!(
-                    "the record `{name}` releases by its cascade a capture its frame relayed \
-                     from its own closure: that store is the caller's"
-                );
-                self.relay_end_found.insert(super::Finding {
-                    kind: "wrong-end",
-                    site: r.site,
-                    detail: detail.clone(),
-                });
-                self.find("wrong-end", r.site, detail);
+                self.find_relayed_end(w, r.site);
             }
+        }
+    }
+
+    fn find_relayed_end(&mut self, w: u16, site: u32) {
+        let name = self.var_name(w);
+        let detail = format!(
+            "the record `{name}` releases by its cascade a capture its frame relayed \
+             from its own closure: that store is the caller's"
+        );
+        self.relay_end_found.insert(super::Finding {
+            kind: "wrong-end",
+            site,
+            detail: detail.clone(),
+        });
+        self.find("wrong-end", site, detail);
+    }
+
+    /// loft#3049, `@FR-L-CapOwn` — [`Self::report_cascade_param_ends`] for a record that leaves
+    /// the frame's hands where it is built (in a struct's fn field, or in what the frame
+    /// answers): its host's release, or its receiver's, runs the cascade, and no release of `w`
+    /// itself is there to ask, so the capture is judged where it is written.
+    pub(super) fn report_relay_into_leaving(&mut self, w: u16, off: Option<i32>, value: &Val) {
+        let vars = &self.data.def(self.d_nr).variables;
+        let relayed = value
+            .pts
+            .iter()
+            .any(|p| matches!(p, Pt::Param(c) if vars.label(*c) == "__closure"));
+        if relayed
+            && self.is_closure_record(w)
+            && self.leaving.contains(&w)
+            && let Some(off) = off
+            && let crate::data::Type::Reference(record, _) = vars.tp(w).base()
+            && self.type_cascade_frees(*record).contains(&off)
+        {
+            self.find_relayed_end(w, u32::MAX);
         }
     }
 

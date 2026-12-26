@@ -514,10 +514,10 @@ under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter
 ### Combinators desugar to a comprehension over the same loop
 
 ```
-  (I-Map)      src.map(f)         ≡  [ for x in src { f(x) } ]               src a vector or a keyed collection
-               cur.map(f)         ≡  gen { for x in cur { yield f(x) } }      cur a cursor (iterator<T>)
-  (I-Filter)   src.filter(p)      ≡  [ for x in src if p(x) { x } ]          (keeps x where p(x))
-               cur.filter(p)      ≡  gen { for x in cur { if p(x) { yield x } } }
+  (I-Map)      cur.map(f)         ≡  gen { for x in cur { yield f(x) } }      cur a cursor (iterator<T>)
+               src.map(f)         ≡  [ for y in (src as cursor).map(f) { y } ]     src a vector or a keyed collection
+  (I-Filter)   cur.filter(p)      ≡  gen { for x in cur { if p(x) { yield x } } }   (keeps x where p(x))
+               src.filter(p)      ≡  [ for y in (src as cursor).filter(p) { y } ]
   (I-Reduce)   src.reduce(a, g)   ≡  { acc := a ; for x in src { acc := g(acc, x) } ; acc }
   (I-Comp)     [ for x in src { e } ]
                  ≡  out := alloc(vector) ;                    (a FRESH store, heap.md H-Alloc)
@@ -526,15 +526,33 @@ under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter
 ```
 
 **In words.** The combinators are not primitive — each is the same left-to-right `for` loop.
-`map` and `filter` give back the KIND they were given (@C212).  Over a vector or a keyed
-collection the loop builds a **fresh** result vector at once (`I-Comp`): `map` appends `f(x)`
-for every element, `filter` appends `x` only where the predicate holds.  Over a cursor the loop
+`map` and `filter` give back the KIND they were given (@C212).  Over a cursor the loop
 is a generator (`gen { … }` above: the standard library's `map` and `filter` on `iterator<T>`),
 so the answer is a cursor: `f` runs for an item when a step takes it, and never for an item no
-step reaches.  A vector slice (`v[1..3]`) is a vector here.  `reduce` folds a running
-accumulator over either kind and yields it (not a vector).  What follows about the result
-vector holds for the vector form. The result is a new store ([heap.md](heap.md) `H-Alloc`), so the source is
-untouched — `xs.map(f)` never mutates `xs`. Because they all lower to `I-For`, they inherit its
+step reaches.  Over a vector or a keyed collection the answer is that cursor COLLECTED
+(`I-Comp`): a **fresh** result vector, built where the result is stored.  A vector slice
+(`v[1..3]`) is a vector here.  `reduce` folds a running accumulator over either kind and
+yields it (not a vector).
+
+**A chain is one walk.**  Where a stage's vector is walked at once by the next stage, by a
+`for`, by a comprehension or by a `reduce` — `for x in v.filter(p).map(f)`,
+`v.filter(p).map(f).reduce(a, g)`, `w = map(filter(v, p), f)` — the walk takes the stage's
+cursor and the vector between is never built: each item passes every stage before the next is
+read, and a `for` that is left stops the stages with it.  A stage the program stores
+(`s = filter(v, p);`), hands to a function, walks in reverse (`rev(…)`) or walks in a format
+loop is collected there, whole.  A `for` over a chain is a walk over a cursor, so its loop
+variable has `#count` and `#first` and no `#index`, `#last` or `#remove`
+(`(I-Index)`, `(I-LoopWord)`).
+
+**A combinator never changes its source.**  The callback is handed what the cursor yields —
+the item, a copy of a record (`(G-Own)`, [coroutines.md](coroutines.md)) — and the result is a
+new store ([heap.md](heap.md) `H-Alloc`), so `xs.map(f)` never mutates `xs`.  A write through
+the callback's parameter would land in that copy and be lost, so a callback NAMED at the call
+— a function, declared above or below, or a lambda — that writes through its record or
+collection parameter, itself or in a function it calls, is refused there, naming the
+parameter.  A changed record is built from a copy (`c = r; c.n = 9; c`); the elements of a
+collection are changed in a `for` loop.  A callback held in a variable names no function at
+the call: it runs, and its write is to its own copy.  Because they all lower to `I-For`, they inherit its
 **deterministic order**: `map` preserves order, `filter` preserves relative order, `reduce`
 folds left. The lambda `f`/`p`/`g` is an ordinary closure ([capabilities.md](capabilities.md)
 gates its body when sandboxed). A combinator on a LITERAL receiver (`[1,2,3].map(f)`) is the

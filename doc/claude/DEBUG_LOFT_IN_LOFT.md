@@ -65,7 +65,8 @@ check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools p
 | see what a check would use, changing nothing | `selfhost/bench/lil_check.py --tools` |
 | see what GitHub has for this checkout | `scripts/lil_tools_fetch.py --list` |
 | fetch ahead of the first check | `scripts/lil_tools_fetch.py` |
-| offer this checkout's builds to every machine | `scripts/lil_tools_publish.py` |
+| offer a build to every machine | push it to `integration`: `tools-build.yml` builds, tests and offers it (`scripts/lil_tools_publish.py`, which offers from the oldest supported system alone) |
+| run the tests that lie beside a tool, on this checkout's build of it | `selfhost/bench/tool_tests.py NAME` |
 | ask whether all that a checkout of this commit fetches is offered: loft, the tools, their states | `scripts/lil_tools_publish.py --ready` (exit 0 only then) |
 
 A tool whose sources were edited is built here, and only the edited files are: the per-file build
@@ -75,9 +76,16 @@ one GitHub offers for the tool and that loft's sources (`selfhost/bench/tool_sta
 included, so the first edit there costs that file's front end and C compile, and the front end
 of the program, which every build runs.
 
+loft and the tools offered there run on Ubuntu 24.04 (glibc 2.39) and every newer Linux of x86_64.
+That oldest system is stated once, in the `runs-on` line of the job `loft` in `tools-build.yml`:
+the last link of each tool, its tests and the check that nothing asks for a newer C library follow
+from it.  To move to a newer one, change that line; nothing older is supported.  The tools' C is
+compiled on Ubuntu 26.10, so on a machine with its C compiler the offered objects serve an edit.
+
 Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
 and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
-its directory.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
+its directory, with a `README.md` and `tests/`: a build is offered only when those tests pass on
+it.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
 semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
 three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.
 

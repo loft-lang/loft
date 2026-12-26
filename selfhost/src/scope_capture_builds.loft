@@ -139,6 +139,9 @@ pub struct CaptureBuilds {
   pub built_conditionally: vector<integer>,
   // Per closure-record local: `capture * 65536 + generation` at its build, repeats kept.
   pub adopted: vector<scope_scan::VarList>,
+  // `record local * 65536 + byte position` of each slot a build in a lambda fills from the
+  // lambda's own closure record: a capture relayed from further out (`@FR-L-CapOwn`).
+  pub relayed: vector<integer>,
   // Per `record * 65536 + capture`: `root * 4294967296 + generation`, the root local whose store
   // the capture named at the build through a view or a fn alias (`@FR-L-CapOne`).
   pub adopted_root: vector<scope_scan::VarList>,
@@ -173,7 +176,7 @@ pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
-    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: [], pass_hosts: []
+    built_conditionally: [], adopted: [], relayed: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: [], pass_hosts: []
   }
 }
 
@@ -245,6 +248,23 @@ pub fn filled_capture(b: ir::Bundle, fill: ir::Node?) -> integer {
       }
     },
     _ => -1
+  }
+}
+
+// Is a build's fill read out of the closure record of the lambda that builds it?
+fn fills_from_own_closure(b: ir::Bundle, f: ir::Function, fill: ir::Node?) -> boolean {
+  if fill == null {
+    return false;
+  }
+  match scope_fn::unspan(fill!) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || b.data.definitions[def_nr]!.name != "OpGetDbRef" || len(args) == 0 {
+        return false;
+      }
+      c = var_of(args[0]);
+      c >= 0 && scope_fn::is_argument(f, c) && scope_fn::fn_label(f, c) == "__closure"
+    },
+    _ => false
   }
 }
 
@@ -1305,7 +1325,7 @@ fn build_walk(b: ir::Bundle, set_dbref: integer, f: ir::Function, n: ir::Node, o
   match n {
     NdSet { var: v, inner: rhs } => build_set(b, set_dbref, f, idx, v, rhs, out, w),
     NdCall { def_nr, args } => if def_nr == set_dbref {
-      build_call(b, args, out, w);
+      build_call(b, f, args, out, w);
     },
     _ => {}
   }
@@ -1443,9 +1463,16 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   }
 }
 
-fn build_call(b: ir::Bundle, args: vector<ir::Node>, out: CaptureBuilds, w: BuildWalk) {
+fn build_call(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>, out: CaptureBuilds, w: BuildWalk) {
   fc = filled_capture(b, args[2]);
   if fc < 0 {
+    rl = var_of(args[0]);
+    if rl >= 0 && fills_from_own_closure(b, f, args[2]) {
+      match scope_fn::unspan(args[1]!) {
+        NdInt { n: pos } => { out.relayed += [rl * 65536 + pos]; },
+        _ => {}
+      }
+    }
     return;
   }
   c = fc / 2;

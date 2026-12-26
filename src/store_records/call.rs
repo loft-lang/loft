@@ -2014,6 +2014,10 @@ impl Run<'_> {
         if d == ops.set_dbref
             && let Some(value) = vals.get(2)
         {
+            self.place_taken(args, &value.pts);
+            if let Some(w) = Self::first_var(args, 0) {
+                self.report_relay_into_leaving(w, Self::const_offset(args.get(1)), value);
+            }
             let exit_hand = super::exit_slot_hand()
                 && Self::first_var(args, 0).is_none()
                 && self.owning_field_record_slot(args.first(), Self::const_offset(args.get(1)));

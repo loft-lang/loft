@@ -2139,7 +2139,7 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
 // was written while the view was open (`scope_view_walk::written_backs`, `view_walk`'s
 // `write_backs`).  The write-back copies the new value onto itself, so the place keeps it.
 fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
-  dmap = scope_view_walk::disturbed_params(b);
+  dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
   for d_nr in std_end..nd {

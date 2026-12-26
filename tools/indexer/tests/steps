@@ -1,0 +1,13 @@
+# Outside a repository it says what it needs.
+exit 2 {tool}
+says start it in the root of a git repository
+# A repository of two files, one with a link that leads nowhere.
+git init -q
+cp {program} {out}/rows.loft
+sh -c 'printf "See [the program](rows.loft) and [nothing](gone.md), and the plan @PLN254.\n" > page.md'
+sh -c 'printf "@PLN1 in a file no one reads\n" > notes.bin'
+LOFT_SUITE_DIR=none {tool} > {out}/rows
+same {out}/rows {root}/tools/indexer/tests/rows.expected
+LOFT_SUITE_DIR=none LOFT_INDEX_BUCKETED=1 {tool} > {out}/index
+says gone.md
+says 1 broken markdown links

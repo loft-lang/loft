@@ -1076,6 +1076,7 @@ impl Parser {
         // holder callees declared above or below, or via `CallRef`).
         crate::timeout::checkpoint_phase("parse/replace-walk-sources");
         self.isolate_replaced_walk_sources();
+        self.report_chain_callback_writes();
         // `@FR-R-GenInline`, the vector clause — after a replaced source has its copy and
         // before the walks are decided, so the generator's walk is judged with the body of
         // the loop it now stands in.

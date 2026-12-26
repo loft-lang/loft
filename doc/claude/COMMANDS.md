@@ -87,6 +87,7 @@ make release-gate                        # every nightly against THIS commit in 
                                          #   reads it by HEAD's sha).  The 03:00 daily starts
                                          #   03:34–14:45 UTC on whatever main was; this does not
                                          #   excuse a red nightly — fix those the day they appear
+scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks
                                          #   what the branch changed since, `offer` hands the
@@ -100,6 +101,7 @@ scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools fr
                                          #   LOFT_LIL_TOOLS=local builds here instead
                                          #   (DEBUG_LOFT_IN_LOFT.md § Where the check's tools come from)
 scripts/pr_checks.py                     # the quick checks a pull request and integration-ready run, by the same commands (--list)
+scripts/source_rules.py                  # the rules about the source's text that Rust tests hold, in seconds (--list); one of the above
 scripts/ready_overview.py [COMMIT]       # can integration-ready carry `daily-pr`: what is fixed on it,
                                          #   what was found by way of that, the round on it, how the loft-written
                                          #   compiler stands beside the Rust one, and whether a PR can be cut
@@ -189,6 +191,12 @@ make slot-matrix [ARGS="--filler all"]     # THE SLOT MATRIX (@PLN221): each ope
                                          #   which `scripts/wait_for.sh` waits for.  `explain
                                          #   <cell>` lays one failing cell open: its program kept,
                                          #   loft's diagnostics on, its IR diffed with its twin's
+scripts/pattern_matrix.py [--list]       # EVERY PATTERN AT EVERY POSITION: one program per (pattern form,
+                                         #   place a pattern stands) — the arm, a field, a tuple or
+                                         #   slice element — compared with the answer the form
+                                         #   fixes; `ok`, `WRONG` or `refused` per cell, `--list`
+                                         #   the first diagnostic of each cell that is not `ok`.
+                                         #   A report, no gate (bars/OCAML_BAR_PATTERNS.md)
 make reason-census                       # WHICH REWRITES SAY WHY: per R- rule, the source sites
                                          #   that report why it refused a site and which site it
                                          #   admitted (a scan of `src/`, no build), and its state:

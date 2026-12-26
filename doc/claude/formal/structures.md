@@ -217,10 +217,12 @@ it may place blocks differently, but it must write each kind of block the same w
                   holds an element.  The keys are not compared;
                 - a hash's table (S-Hash) has the LAYOUT every insert follows: its stride is
                   the element's (0 only on an arena table that borrows); an inline table's
-                  slots and entries lie inside its record (S-Inline); no more slots are in use
-                  than its counts say (an inline table's tombstones included), and the counts
+                  slots and entries lie inside its record (S-Inline); an inline table
+                  has exactly as many slots in use as its counts say, tombstones included, and
+                  any other no more than that, so no entry goes unwalked; the counts
                   are no more than its slots — an inline table's no more than its entry area's
-                  places, each number named once and the next one to hand out one past them; an arena (S-Arena) has a chunk record of at
+                  places, each number named once, none past the count and the next one to hand
+                  out one past them; an arena (S-Arena) has a chunk record of at
                   least its chunk's size for every index below its cursor and names no record
                   twice; each slot names an index below the cursor, once, or a record that
                   holds an element; the free list runs through indices below the cursor that
@@ -231,9 +233,11 @@ it may place blocks differently, but it must write each kind of block the same w
                   there may also be another value's (a vector's numbers), and only this walk
                   makes a read through the reference safe.  Each place is walked once per
                   type, after the value that names it, so references that form a ring or a
-                  long chain end the walk.  An image not yet adopted still carries the slot it
-                  was written from, which the walk reads as "this store"; a reference into any
-                  other store is not part of the file;
+                  long chain end the walk.  One to a REMOVED record reads null (H-Removed) and
+                  holds, and a save writes it as null; an image has no removed records (S-Side),
+                  those of the value it is loaded into included.  An image not yet adopted still
+                  carries the slot it was written from, which the walk reads as "this store"; a
+                  reference into any other store is not part of the file;
                 - a path from the root enters no more records than the store has words: one that
                   does enters a record twice, and is records that name each other.  No nest is
                   refused for its depth.
@@ -245,7 +249,12 @@ it may place blocks differently, but it must write each kind of block the same w
               the image before anything else reads it, refusing (S-Gate's answer) when it
               fails; the store upgrade runs it on an image written under another layout
               UNDER THAT LAYOUT (the old types made rows for the walk), before the
-              conversion follows a number of it.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              conversion follows a number of it.  That layout comes with the image, so it is
+              held to itself first: a field and a variant lie inside their type, no type holds
+              itself inline, and the root, a field's type and an element's type take room;
+              one that does not is refused.  An element's size bounds how many of them the
+              file can hold.  Size 0 is sound for a variant without fields, whose room and
+              tag are its enum's, and for a type nothing holds (a type variable).  The lazy and paged loaders (store_bind_lazy, store_load_key and the
               other key, prefix, box and range loaders) copy each entry into the program's
               own store: a text or vector they bring in whose length claims more than its
               record holds is not copied, and the copy is a record claimed for its length
@@ -443,7 +452,8 @@ image writer may lay them out again for locality without any reader noticing.
                  in the bytes it read.  It never walks the whole image, so each value it copies
                  out is held to S-Sound's checks for that value: a text or a vector whose length
                  runs past its record, a text whose bytes are not UTF-8, and an enum byte that
-                 names no variant, read as absent.
+                 names no variant, read as absent.  A trie's or a spatial's entry whose record
+                 has less room than its element takes is not an entry.
   (S-Paged-Same) a paged lookup answers, for every key, the record a whole-image load of the
                  same image answers for that key, with the same field values — the storage-
                  independence half of Col-Axis.  Each key field is decoded by the reader of its

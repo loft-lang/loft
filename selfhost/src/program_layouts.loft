@@ -1,0 +1,270 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the layouts a per-file build shares
+//
+// `@FR-L-Total` — a type has one layout in a program.  Where that layout is a fact of the whole
+// program, a library file built apart cannot compute it: a keyed collection, a linked group or a
+// stored reference over a type, in ANY file, lays every `vector` of that type out as record ids
+// (`el_schema::finish`).  So the program's own build stores which types it linked
+// (`store_links`), every library job lays its types out from that (`given_homes`,
+// `given_ref_targets`), and each header keeps beside it the layouts its unit was generated with
+// (`layouts_text`).  The build that links the program compares those with its own
+// (`disagreements`); a file whose unit disagrees was generated for another program than this
+// one, and is built again (loft#3041).
+
+use ir;
+use lib_ids;
+use per_file;
+use opt_names;
+use opt_lease;
+use scope_lease_calls;
+
+const NO_TYPE = 65535;
+const DT_ENUM = 3;
+const DT_ENUM_VALUE = 4;
+const DT_STRUCT = 5;
+
+// Why the type `key` of the program is in `program.links`.
+struct Link {
+  key: text,
+  // Its records must not move.
+  home: boolean,
+  // A collection of it is laid out by record id already.
+  by_id: boolean,
+  // A stored reference names it.
+  referenced: boolean,
+}
+
+// A type a library job starts its layout from.
+pub struct GivenHome {
+  pub tp: integer,
+  pub by_id: boolean,
+}
+
+// The layout of one declared type, and the file that declares it.
+struct Layout {
+  key: text,
+  source: integer,
+  layout: text,
+}
+
+// A placed file whose unit was generated with other layouts than this program's: the files that
+// declare the types whose layouts differ, and the first of them with both layouts.
+pub struct Moved {
+  pub source: integer,
+  pub types_of: vector<integer>,
+  pub why: text,
+}
+
+fn links_file(dir: text) -> text {
+  "{dir}/program.links"
+}
+
+pub fn layouts_file(header: text) -> text {
+  "{header}.layouts"
+}
+
+fn names_of(b: ir::Bundle, st: per_file::PlacedState) -> lib_ids::TypeNames {
+  lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0)
+}
+
+fn struct_key(tn: lib_ids::TypeNames, b: ir::Bundle, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  "{lib_ids::label_of_source(tn, b, def.source)}::{def.name}"
+}
+
+fn read_links(dir: text) -> hash<Link[key]> {
+  out: hash<Link[key]> = [];
+  for l in (file(links_file(dir)).content() ?? "").split('\n') {
+    at = l.find(" ");
+    if at != null {
+      why = l[0..at!];
+      out += [Link { key: l[at! + 1..], home: why.contains("h"), by_id: why.contains("i"), referenced: why.contains("r") }];
+    }
+  }
+  out
+}
+
+// Store the linked types of the program this build parsed into `dir`.  A type only a placed
+// file's bodies made is unknown here and keeps what the job that parsed the file said.
+pub fn store_links(dir: text, b: ir::Bundle, st: per_file::PlacedState) -> boolean {
+  tn = names_of(b, st);
+  all: hash<Link[key]> = [];
+  for t in st.link_homes {
+    all += [Link { key: lib_ids::key(tn, b, t), home: true, by_id: b.types[t]!.linked, referenced: false }];
+  }
+  for d in st.ref_targets {
+    k = struct_key(tn, b, d);
+    had = all[k];
+    all += [Link { key: k, home: had?.home ?? false, by_id: had?.by_id ?? false, referenced: true }];
+  }
+  old = read_links(dir);
+  if len(old) > 0 {
+    for t in b.types {
+      old[lib_ids::key(tn, b, t#index)] = null;
+    }
+    for l in old {
+      all += [Link { key: l.key, home: l.home, by_id: l.by_id, referenced: l.referenced }];
+    }
+  }
+  lines: vector<text> = [for l in all {
+    "{if l.home { "h" } else { "" }}{if l.by_id { "i" } else { "" }}{if l.referenced { "r" } else { "" }} {l.key}\n"
+  }];
+  lines.sort();
+  file(links_file(dir)).write(lines.join("")).ok()
+}
+
+// The directory a library job reads the program's links from; empty in any other build.
+fn given_dir() -> text {
+  if len(per_file::unit_use_binds()) > 0 { per_file::headers_dir() } else { "" }
+}
+
+// The types of this library job that its program links, for the layout to start from.
+pub fn given_homes(b: ir::Bundle, st: per_file::PlacedState) -> vector<GivenHome> {
+  out: vector<GivenHome> = [];
+  dir = given_dir();
+  if dir == "" {
+    return out;
+  }
+  given = read_links(dir);
+  if len(given) == 0 {
+    return out;
+  }
+  tn = names_of(b, st);
+  for t in b.types {
+    l = given[lib_ids::key(tn, b, t#index)];
+    if l != null && l.home {
+      out += [GivenHome { tp: t#index, by_id: l.by_id }];
+    }
+  }
+  out
+}
+
+// The structs of this library job that a stored reference anywhere in its program names.
+pub fn given_ref_targets(b: ir::Bundle, st: per_file::PlacedState) -> vector<integer> {
+  out: vector<integer> = [];
+  dir = given_dir();
+  if dir == "" {
+    return out;
+  }
+  given = read_links(dir);
+  if len(given) == 0 {
+    return out;
+  }
+  tn = names_of(b, st);
+  for d in b.data.definitions {
+    if d.def_type == DT_STRUCT && (given[struct_key(tn, b, d#index)]?.referenced ?? false) {
+      out += [d#index];
+    }
+  }
+  out
+}
+
+fn bit(on: boolean) -> text {
+  if on { "1" } else { "0" }
+}
+
+fn fields_text(tn: lib_ids::TypeNames, b: ir::Bundle, fields: vector<ir::DbField>) -> text {
+  [for f in fields { " {f.name}@{f.position}:{lib_ids::key(tn, b, f.content)}/{b.types[f.content]!.size}" }].join("")
+}
+
+// Every declared type of the program with what generated code reads of its layout, as text: its
+// size and alignment, whether its collections hold record ids, where each field lies and what
+// lies there, whether it is copied as a value, and which drop and copy hooks run for it: a hook
+// over a library's type may be the program's own (`@FR-Op-Hook`).
+fn layouts(b: ir::Bundle, st: per_file::PlacedState) -> vector<Layout> {
+  tn = names_of(b, st);
+  defs: vector<integer> = [for _ in b.types { -1 }];
+  for d in b.data.definitions {
+    if (d.def_type == DT_STRUCT || d.def_type == DT_ENUM || d.def_type == DT_ENUM_VALUE) && d.known_type >= 0 && d.known_type < len(defs) && defs[d.known_type]! < 0 {
+      defs[d.known_type] = d#index;
+    }
+  }
+  homes: vector<boolean> = [for _ in b.types { false }];
+  for h in st.link_homes {
+    homes[h] = true;
+  }
+  out: vector<Layout> = [];
+  for t in b.types {
+    tp = t#index;
+    if t.size == NO_TYPE || !lib_ids::is_declared(tn, tp) {
+      continue;
+    }
+    d = defs[tp]!;
+    hooks = if d < 0 { "" } else {
+      "{bit(b.data.definitions[d]!.value_struct)} {bit(opt_lease::drop_hook_nr(b, d) != opt_names::NONE)}{bit(opt_names::drop_cascade_nr(b, d) != opt_names::NONE)}{bit(opt_lease::copy_hook_nr(b, d) != opt_names::NONE)}{bit(scope_lease_calls::copy_cascade_nr(b, d) != opt_names::NONE)}"
+    };
+    inner = match t.parts[0] ?? ir::PtBase {
+      PtStruct { fields } => fields_text(tn, b, fields),
+      PtEnumValue { value, fields } => " #{value}{fields_text(tn, b, fields)}",
+      PtEnum { values } => [for v in values { " {v.name}" }].join(""),
+      _ => ""
+    };
+    out += [Layout {
+      key: lib_ids::key(tn, b, tp),
+      source: if d < 0 { 0 } else { b.data.definitions[d]!.source },
+      layout: "{t.size}/{t.align} {bit(t.linked)}{bit(homes[tp]!)}{hooks}{inner}"
+    }];
+  }
+  out
+}
+
+// The layouts of the types a build knows, as the text beside each header it writes.
+pub fn layouts_text(b: ir::Bundle, st: per_file::PlacedState) -> text {
+  lines: vector<text> = [for l in layouts(b, st) { "{l.key}\t{l.layout}\n" }];
+  lines.sort();
+  lines.join("")
+}
+
+// A stored text already compared: one job writes the same one beside each of its headers.
+struct Compared {
+  stored: text,
+  types_of: vector<integer>,
+  why: text,
+}
+
+// The placed files whose units were generated with another layout of a type than this program
+// gives it.  A type either side does not know is not compared: its code is in the units that
+// know it.
+pub fn disagreements(dir: text, b: ir::Bundle, st: per_file::PlacedState) -> vector<Moved> {
+  mine: hash<Layout[key]> = [];
+  for l in layouts(b, st) {
+    mine += [l];
+  }
+  compared: hash<Compared[stored]> = [];
+  out: vector<Moved> = [];
+  for s in st.placed_sources {
+    stem = per_file::get_source_label(st, b, s).replace("::", ".");
+    raw = file(layouts_file("{dir}/{stem}.hdr")).content();
+    if raw == null {
+      out += [Moved { source: s, types_of: [s], why: "has no stored layouts" }];
+      continue;
+    }
+    if compared[raw!] == null {
+      types_of: vector<integer> = [];
+      why = "";
+      for line in raw!.split('\n') {
+        tab = line.find("\t");
+        if tab == null {
+          continue;
+        }
+        here = mine[line[0..tab!]];
+        theirs = line[tab! + 1..];
+        if here != null && here.layout != theirs {
+          if !types_of.contains(here.source) {
+            types_of += [here.source];
+          }
+          if why == "" {
+            why = "was built with {here.key} laid out as `{theirs}`, the program has `{here.layout}`";
+          }
+        }
+      }
+      compared += [Compared { stored: raw!, types_of: types_of, why: why }];
+    }
+    c = compared[raw!];
+    if c != null && len(c.types_of) > 0 {
+      out += [Moved { source: s, types_of: c.types_of, why: c.why }];
+    }
+  }
+  out
+}

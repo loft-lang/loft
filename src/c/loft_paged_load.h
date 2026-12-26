@@ -237,6 +237,8 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
                              uint16_t tp) {
     const loft_tdesc *d = &T[tp];
     if (d->kind != LOFT_T_STRUCT) return;
+    /* The handle a `File` of the image names is not this program's (`@FR-H-Handle`). */
+    if (d->file == 2) loft_set_u32(cx, &cx->stores[store_nr], dst_rec, dst_fb + 28, 0x80000000u);
     for (uint32_t i = 0; i < d->n; i++) {
         const loft_fld *f = &d->fields[i];
         const loft_tdesc *ft = &T[f->type];
@@ -301,7 +303,8 @@ static int loft_pg_copy_entry(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft
         if (e.rec == 0) return 0;
     } else {
         uint32_t size = loft_pg_record_extent(cx, r, src_rec);
-        if (size < 2) return 0;
+        /* A record with less room than its element takes is not an entry (`@FR-S-Paged`). */
+        if ((uint64_t) size * 8 < 8 + (uint64_t) (T[content].size ? T[content].size : 1)) return 0;
         e.store_nr = local.store_nr;
         e.rec = loft_st_claim(cx, s, size);
         e.pos = 8;

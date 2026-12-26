@@ -2,530 +2,290 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I77 — Registry / manifest / lockfile resolution
 
-//! Package registry — parse registry files, resolve versions, classify installed packages.
+//! What is installed, held against the registry's signed index: `loft registry list` and
+//! `loft registry check`.  The index comes from the loader every command shares
+//! (`install::load_index`), so it is verified before it reaches this module.
 
+use crate::registry_index::{self, Package, RegistryIndex, compare_semver};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// Default registry URL — used when no `source:` header or env var is set.
-const DEFAULT_REGISTRY_URL: &str =
-    "https://raw.githubusercontent.com/loft-lang/registry/main/registry.txt";
-
-/// A single entry from the registry file.
-#[derive(Debug, Clone)]
-pub struct RegistryEntry {
-    pub name: String,
-    pub version: String,
-    pub url: String,
-    /// `None` = active; `Some("yanked:reason")` or `Some("deprecated:reason")`.
-    pub status: Option<String>,
-}
-
-impl RegistryEntry {
-    pub fn is_yanked(&self) -> bool {
-        self.status.as_deref().unwrap_or("").starts_with("yanked")
-    }
-
-    pub fn is_deprecated(&self) -> bool {
-        self.status
-            .as_deref()
-            .unwrap_or("")
-            .starts_with("deprecated")
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.status.is_none()
-    }
-
-    /// The part after the `:` in a status field (e.g. `"GHSA-xxxx"` from `"yanked:GHSA-xxxx"`).
-    pub fn status_slug(&self) -> &str {
-        match &self.status {
-            Some(s) => s.split_once(':').map_or("", |(_, slug)| slug),
-            None => "",
-        }
-    }
-}
-
-/// Result of classifying an installed package against the registry.
-#[derive(Debug)]
-pub enum PackageStatus<'a> {
-    /// Installed version is yanked — must update.
-    Yanked { entry: &'a RegistryEntry },
-    /// Installed version is deprecated — should update.
-    Deprecated {
-        entry: &'a RegistryEntry,
-        latest: Option<&'a RegistryEntry>,
-    },
-    /// A newer active version exists in the registry.
-    Outdated { latest: &'a RegistryEntry },
-    /// Installed version is the highest active version.
+/// How an installed copy stands in the index.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Standing<'a> {
+    /// The registry withdrew this version.
+    Yanked,
+    /// Held for the projects that name it, taken by no range; why.
+    Deprecated(&'a str),
+    /// A newer version installs here.
+    Outdated(&'a str),
     Current,
-    /// Package name not found in registry at all.
+    /// The package is in the index, this version is not.
+    NoSuchVersion,
+    /// The index has no such package.
     Unknown,
 }
 
-/// Parse a registry file.  Returns all entries (including yanked/deprecated)
-/// and the `source:` URL extracted from the header comment, if present.
-pub fn read_registry(path: &str) -> (Vec<RegistryEntry>, Option<String>) {
-    let Ok(content) = crate::file_access::read_to_string(path) else {
-        return (Vec::new(), None);
-    };
-    parse_registry(&content)
-}
-
-/// Parse registry content from a string.
-pub fn parse_registry(content: &str) -> (Vec<RegistryEntry>, Option<String>) {
-    let mut entries = Vec::new();
-    let mut source_url = None;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(comment) = trimmed.strip_prefix('#') {
-            // Check for source: directive (only first one).
-            if source_url.is_none()
-                && let Some(url) = comment.trim().strip_prefix("source:")
-            {
-                source_url = Some(url.trim().to_string());
-            }
-            continue;
-        }
-        // Data line: <name> <version> <url> [status]
-        let fields: Vec<&str> = trimmed.split_whitespace().collect();
-        if fields.len() < 3 {
-            continue; // Malformed line — skip.
-        }
-        entries.push(RegistryEntry {
-            name: fields[0].to_string(),
-            version: fields[1].to_string(),
-            url: fields[2].to_string(),
-            status: fields.get(3).map(|s| (*s).to_string()),
-        });
-    }
-    (entries, source_url)
-}
-
-/// Find the local registry file path.
-/// Checks `LOFT_REGISTRY` env var, then `~/.loft/registry.txt`.
-pub fn registry_path() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("LOFT_REGISTRY") {
-        let path = PathBuf::from(&p);
-        if crate::file_access::exists(&path) {
-            return Some(path);
-        }
-    }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-    let path = Path::new(&home).join(".loft").join("registry.txt");
-    if crate::file_access::exists(&path) {
-        Some(path)
+/// The version `loft install <name>` takes on this loft: never a yanked, deprecated or
+/// prerelease one.
+fn newest(pkg: &Package) -> Option<&str> {
+    let found = if pkg.name == "loft" {
+        registry_index::find_newest_release(pkg, "*", false)
     } else {
-        None
-    }
-}
-
-/// Determine the registry source URL for sync.
-/// Priority: `LOFT_REGISTRY_URL` env var → `source:` header from file → compiled-in default.
-pub fn source_url(file_source: Option<&str>) -> String {
-    if let Ok(url) = std::env::var("LOFT_REGISTRY_URL")
-        && !url.is_empty()
-    {
-        return url;
-    }
-    if let Some(url) = file_source
-        && !url.is_empty()
-    {
-        return url.to_string();
-    }
-    DEFAULT_REGISTRY_URL.to_string()
-}
-
-/// Parse a semver string into a comparable tuple.
-fn parse_version(s: &str) -> (u32, u32, u32) {
-    let mut parts = s.splitn(3, '.');
-    let major = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-    let minor = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-    let patch = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-    (major, minor, patch)
-}
-
-/// Find the best matching entry for install.
-/// `version=None` → highest semver active entry (skips yanked and deprecated if active exists).
-/// `version=Some` → exact match (any status, but warns for yanked).
-pub fn find_package<'a>(
-    entries: &'a [RegistryEntry],
-    name: &str,
-    version: Option<&str>,
-) -> Option<&'a RegistryEntry> {
-    if let Some(ver) = version {
-        // Exact version match — first entry wins (top-to-bottom).
-        return entries.iter().find(|e| e.name == name && e.version == ver);
-    }
-    // Latest: highest semver among active entries.
-    let mut best: Option<&'a RegistryEntry> = None;
-    for entry in entries.iter().filter(|e| e.name == name) {
-        if entry.is_yanked() {
-            continue;
-        }
-        // Prefer active over deprecated.
-        if let Some(current) = best {
-            if current.is_active() && entry.is_deprecated() {
-                continue;
-            }
-            if parse_version(&entry.version) > parse_version(&current.version) {
-                best = Some(entry);
-            }
-        } else {
-            best = Some(entry);
-        }
-    }
-    best
-}
-
-/// Collect all unique package names from the registry.
-pub fn package_names(entries: &[RegistryEntry]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for e in entries {
-        if !names.contains(&e.name) {
-            names.push(e.name.clone());
-        }
-    }
-    names.sort();
-    names
-}
-
-/// Find all versions for a given package name.
-pub fn package_versions<'a>(entries: &'a [RegistryEntry], name: &str) -> Vec<&'a RegistryEntry> {
-    entries.iter().filter(|e| e.name == name).collect()
-}
-
-/// Scan a library directory for installed packages.
-/// Returns `(name, version)` for each subdirectory containing a readable `loft.toml`.
-pub fn installed_packages(lib_dir: &Path) -> Vec<(String, String)> {
-    let mut result = Vec::new();
-    let Ok(entries) = crate::file_access::read_dir(lib_dir) else {
-        return result;
+        registry_index::find_best_version(pkg, "*", false)
     };
-    for entry in entries {
-        let path = entry.os_spelling();
-        if !crate::file_access::is_dir(&path) {
-            continue;
-        }
-        let manifest_path = path.join("loft.toml");
-        if !crate::file_access::exists(&manifest_path) {
-            continue;
-        }
-        let name = entry.file_name().unwrap_or_default().to_string();
-        // Read version from loft.toml.
-        let version = match crate::file_access::read_to_string(&manifest_path) {
-            Ok(content) => extract_version(&content),
-            Err(_) => String::new(),
-        };
-        result.push((name, version));
-    }
-    result.sort();
-    result
+    found.map(|v| v.semver.as_str())
 }
 
-/// Extract version string from loft.toml content.
-fn extract_version(content: &str) -> String {
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("version") {
-            let rest = rest.trim();
-            if let Some(rest) = rest.strip_prefix('=') {
-                let val = rest.trim().trim_matches('"');
-                return val.to_string();
-            }
-        }
+/// How `version` of the package `name` stands in `index`.
+#[must_use]
+pub fn standing<'a>(index: &'a RegistryIndex, name: &str, version: &str) -> Standing<'a> {
+    let Some(pkg) = index.packages.get(name) else {
+        return Standing::Unknown;
+    };
+    if pkg.yanked.iter().any(|y| y == version) {
+        return Standing::Yanked;
     }
-    String::new()
+    let Some(row) = pkg.versions.get(version) else {
+        return Standing::NoSuchVersion;
+    };
+    if let Some(why) = &row.deprecated {
+        return Standing::Deprecated(why);
+    }
+    match newest(pkg) {
+        Some(n) if compare_semver(n, version).is_gt() => Standing::Outdated(n),
+        _ => Standing::Current,
+    }
 }
 
-/// Classify an installed package against the registry.
-pub fn classify<'a>(entries: &'a [RegistryEntry], name: &str, version: &str) -> PackageStatus<'a> {
-    let pkg_entries: Vec<&RegistryEntry> = entries.iter().filter(|e| e.name == name).collect();
-    if pkg_entries.is_empty() {
-        return PackageStatus::Unknown;
-    }
-    // Check installed version's status.
-    if let Some(installed_entry) = pkg_entries.iter().find(|e| e.version == version) {
-        if installed_entry.is_yanked() {
-            return PackageStatus::Yanked {
-                entry: installed_entry,
-            };
-        }
-        if installed_entry.is_deprecated() {
-            let latest = find_package(entries, name, None);
-            return PackageStatus::Deprecated {
-                entry: installed_entry,
-                latest,
-            };
-        }
-    }
-    // Check if a newer active version exists.
-    if let Some(latest) = find_package(entries, name, None)
-        && parse_version(&latest.version) > parse_version(version)
-    {
-        return PackageStatus::Outdated { latest };
-    }
-    PackageStatus::Current
+/// Every installed copy, `(name, version)` in order: the registry's (`~/.loft/registry`) and
+/// those installed from a directory (`~/.loft/lib`).
+#[must_use]
+pub fn installed() -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = registry_index::installed_packages()
+        .into_iter()
+        .map(|(name, version, _)| (name, version))
+        .chain(directory_installs(&lib_dir()))
+        .collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| compare_semver(&a.1, &b.1)));
+    all.dedup();
+    all
 }
 
-/// Return the default library directory (`~/.loft/lib/`).
-pub fn lib_dir() -> PathBuf {
+/// Where `loft install <directory>` puts a package.
+fn lib_dir() -> PathBuf {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
     Path::new(&home).join(".loft").join("lib")
 }
 
-/// Return the default registry file path (`~/.loft/registry.txt`).
-pub fn default_registry_path() -> PathBuf {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-    Path::new(&home).join(".loft").join("registry.txt")
-}
-
-/// Download a URL to a local file path.  Returns `Err` with a human-readable message on failure.
-///
-/// # Errors
-///
-/// Returns an error string if the HTTP request fails, the destination cannot
-/// be created, or the response body cannot be copied to disk.
-#[cfg(feature = "registry")]
-pub fn download_file(url: &str, dst: &Path) -> Result<(), String> {
-    let resp = crate::tls::agent_builder()
-        .build()
-        .get(url)
-        .call()
-        .map_err(|e| format!("download failed: {e}"))?;
-    let mut reader = resp.into_reader();
-    let mut file = crate::file_access::create(dst).map_err(|e| format!("cannot create {e}"))?;
-    std::io::copy(&mut reader, &mut file).map_err(|e| format!("write failed: {e}"))?;
-    Ok(())
-}
-
-/// Format the registry staleness warning if applicable.
-pub fn staleness_warning(registry_path: &Path) -> Option<String> {
-    let metadata = crate::file_access::metadata(registry_path).ok()?;
-    let modified = metadata.modified().ok()?;
-    let age = std::time::SystemTime::now().duration_since(modified).ok()?;
-    let days = age.as_secs() / 86400;
-    if days >= 7 {
-        Some(format!(
-            "warning: registry was last synced {days} days ago.\n  \
-             Run 'loft registry sync' to get the latest security information."
-        ))
-    } else {
-        None
-    }
-}
-
-/// Validate downloaded registry content.
-/// Returns `Ok(())` if the content is valid, `Err` with a reason otherwise.
-///
-/// # Errors
-///
-/// Returns an error string if the content is empty or contains no parseable
-/// registry entries.
-pub fn validate_registry_content(content: &str) -> Result<(), String> {
-    if content.is_empty() {
-        return Err("downloaded registry is empty".to_string());
-    }
-    let data_lines = content
-        .lines()
-        .filter(|l| {
-            let t = l.trim();
-            !t.is_empty() && !t.starts_with('#')
+/// `(name, version)` of each directory below `lib_dir` that holds a package.
+fn directory_installs(lib_dir: &Path) -> Vec<(String, String)> {
+    crate::file_access::read_dir(lib_dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|entry| {
+            let manifest = entry.os_spelling().join("loft.toml");
+            let about = crate::manifest::read_manifest(&manifest.to_string_lossy())?;
+            Some((
+                about
+                    .name
+                    .or_else(|| Some(entry.file_name()?.to_string()))?,
+                about.version.unwrap_or_default(),
+            ))
         })
-        .count();
-    if data_lines == 0 {
-        return Err("downloaded registry contains no package entries".to_string());
-    }
-    // Basic format check: each data line should have at least 3 fields.
-    for line in content.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
+        .collect()
+}
+
+/// `loft registry list [--installed]`: each package with the version that installs here, the
+/// copies `installed`, and the versions the registry yanked or deprecated.
+#[must_use]
+pub fn list(index: &RegistryIndex, installed: &[(String, String)], only_installed: bool) -> String {
+    let mut out = format!("{:<20} {:<12} installed\n", "name", "newest");
+    for (name, pkg) in &index.packages {
+        let copies: Vec<String> = installed
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, v)| match standing(index, name, v) {
+                Standing::Yanked => format!("{v} (YANKED)"),
+                Standing::Deprecated(_) => format!("{v} (deprecated)"),
+                Standing::Outdated(_) => format!("{v} (outdated)"),
+                Standing::NoSuchVersion => format!("{v} (not in the registry)"),
+                Standing::Current | Standing::Unknown => v.clone(),
+            })
+            .collect();
+        if copies.is_empty() && only_installed {
             continue;
         }
-        let fields: Vec<&str> = t.split_whitespace().collect();
-        if fields.len() < 3 {
-            return Err(format!("malformed registry line: {t}"));
+        let row = format!(
+            "{name:<20} {:<12} {}",
+            newest(pkg).unwrap_or("\u{2014}"),
+            copies.join(", ")
+        );
+        let _ = writeln!(out, "{}", row.trim_end());
+        let mut withdrawn: Vec<&str> = pkg.yanked.iter().map(String::as_str).collect();
+        let mut deprecated: Vec<&str> = pkg
+            .versions
+            .values()
+            .filter(|v| v.deprecated.is_some() && !withdrawn.contains(&v.semver.as_str()))
+            .map(|v| v.semver.as_str())
+            .collect();
+        for (what, versions) in [("yanked", &mut withdrawn), ("deprecated", &mut deprecated)] {
+            if !versions.is_empty() {
+                versions.sort_by(|a, b| compare_semver(a, b));
+                let _ = writeln!(out, "  {what}: {}", versions.join(" "));
+            }
         }
     }
-    Ok(())
+    if only_installed {
+        for (name, version) in installed {
+            if !index.packages.contains_key(name) {
+                let _ = writeln!(
+                    out,
+                    "{name:<20} {:<12} {version} (not in the registry)",
+                    "\u{2014}"
+                );
+            }
+        }
+    }
+    out
 }
 
-/// Count packages and versions in a registry.
-pub fn registry_stats(entries: &[RegistryEntry]) -> (usize, usize) {
-    let names = package_names(entries);
-    (names.len(), entries.len())
+/// `loft registry check`: how each copy of `installed` stands, and whether one of them is
+/// yanked, which fails the command.
+#[must_use]
+pub fn check(index: &RegistryIndex, installed: &[(String, String)]) -> (String, bool) {
+    if installed.is_empty() {
+        return ("no packages installed.\n".to_string(), false);
+    }
+    let have = |name: &str, version: &str| installed.iter().any(|(n, v)| n == name && v == version);
+    let mut out = String::new();
+    let (mut yanked, mut all_current) = (0, true);
+    for (name, version) in installed {
+        let said = match standing(index, name, version) {
+            Standing::Yanked => {
+                yanked += 1;
+                format!("YANKED      withdrawn by the registry \u{2014} run: loft install {name}")
+            }
+            Standing::Deprecated(why) => format!("deprecated  {why}"),
+            Standing::Outdated(n) if have(name, n) => {
+                let _ = writeln!(
+                    out,
+                    "{name:<20} {version:<12} older copy  {n} is installed too"
+                );
+                continue;
+            }
+            Standing::Outdated(n) => {
+                format!("outdated    {n} is out \u{2014} run: loft install {name}")
+            }
+            Standing::Current => {
+                let _ = writeln!(out, "{name:<20} {version:<12} current");
+                continue;
+            }
+            Standing::NoSuchVersion => "this version is not in the registry".to_string(),
+            Standing::Unknown => "not in the registry".to_string(),
+        };
+        all_current = false;
+        let _ = writeln!(out, "{name:<20} {version:<12} {said}");
+    }
+    if yanked > 0 {
+        let _ = writeln!(
+            out,
+            "\n{yanked} yanked cop{} installed: replace {}.",
+            if yanked == 1 { "y is" } else { "ies are" },
+            if yanked == 1 { "it" } else { "them" }
+        );
+    } else if all_current {
+        out.push_str("\nall installed packages are up to date.\n");
+    }
+    (out, yanked > 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SAMPLE_REGISTRY: &str = "\
-# source: https://example.com/registry.txt
-# Loft package registry
+    fn index() -> RegistryIndex {
+        let v = |semver: &str, more: &str| {
+            format!(
+                r#""{semver}": {{"url": "u", "sha256": "0", "size": 1, "published": "", "loft": "{more}}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"schema_version": 1, "updated": "2026-01-01T00:00:00Z", "packages": {{
+              "maths": {{"yanked": ["0.2.0"], "versions": {{{}, {}, {}, {}, {}, {}}}}},
+              "gone": {{"yanked": ["1.0.0"], "versions": {{{}}}}}}}}}"#,
+            v("0.1.0", r#"", "deprecated": "needs an old loft""#),
+            v("0.2.0", "\""),
+            v("0.9.0", ">=2026.9\""),
+            v("0.10.0", "\""),
+            v("0.11.0", ">=2999.1\""),
+            v("0.12.0", r#"", "prerelease": true"#),
+            v("1.0.0", "\""),
+        );
+        registry_index::parse_index(&json).expect("the index")
+    }
 
-graphics 0.1.0 https://example.com/graphics-0.1.0.zip yanked:CVE-2026-001
-graphics 0.2.0 https://example.com/graphics-0.2.0.zip
-opengl   0.1.0 https://example.com/opengl-0.1.0.zip   deprecated:use-graphics
-math     1.0.0 https://example.com/math-1.0.0.zip
-math     1.1.0 https://example.com/math-1.1.0.zip
-";
-
-    #[test]
-    fn parse_registry_entries() {
-        let (entries, source) = parse_registry(SAMPLE_REGISTRY);
-        assert_eq!(entries.len(), 5);
-        assert_eq!(source, Some("https://example.com/registry.txt".to_string()));
-        assert_eq!(entries[0].name, "graphics");
-        assert_eq!(entries[0].version, "0.1.0");
-        assert!(entries[0].is_yanked());
-        assert_eq!(entries[0].status_slug(), "CVE-2026-001");
-        assert!(entries[1].is_active());
-        assert!(entries[2].is_deprecated());
-        assert_eq!(entries[2].status_slug(), "use-graphics");
+    fn copies(all: &[(&str, &str)]) -> Vec<(String, String)> {
+        all.iter()
+            .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+            .collect()
     }
 
     #[test]
-    fn find_latest_skips_yanked() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        let best = find_package(&entries, "graphics", None).unwrap();
-        assert_eq!(best.version, "0.2.0");
-        assert!(best.is_active());
+    fn each_standing() {
+        let i = index();
+        for (name, version, want) in [
+            ("maths", "0.10.0", Standing::Current),
+            ("maths", "0.9.0", Standing::Outdated("0.10.0")),
+            ("maths", "0.2.0", Standing::Yanked),
+            ("maths", "0.1.0", Standing::Deprecated("needs an old loft")),
+            ("maths", "0.3.0", Standing::NoSuchVersion),
+            ("gone", "1.0.0", Standing::Yanked),
+            ("mine", "0.1.0", Standing::Unknown),
+        ] {
+            assert_eq!(standing(&i, name, version), want, "{name} {version}");
+        }
     }
 
     #[test]
-    fn find_exact_version() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        let entry = find_package(&entries, "graphics", Some("0.1.0")).unwrap();
-        assert_eq!(entry.version, "0.1.0");
-        assert!(entry.is_yanked());
+    fn a_yanked_copy_fails_the_check_and_an_older_one_beside_the_newest_does_not() {
+        let i = index();
+        let (said, fails) = check(&i, &copies(&[("maths", "0.9.0"), ("maths", "0.10.0")]));
+        assert!(!fails && said.contains("0.10.0 is installed too"), "{said}");
+        assert!(
+            said.contains("all installed packages are up to date"),
+            "{said}"
+        );
+        let (said, fails) = check(&i, &copies(&[("maths", "0.2.0"), ("maths", "0.10.0")]));
+        assert!(
+            fails && said.contains("YANKED") && !said.contains("up to date"),
+            "{said}"
+        );
+        assert_eq!(
+            check(&i, &[]),
+            ("no packages installed.\n".to_string(), false)
+        );
     }
 
     #[test]
-    fn find_latest_math() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        let best = find_package(&entries, "math", None).unwrap();
-        assert_eq!(best.version, "1.1.0");
-    }
-
-    #[test]
-    fn find_nonexistent() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(find_package(&entries, "nonexistent", None).is_none());
-    }
-
-    #[test]
-    fn classify_yanked() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(matches!(
-            classify(&entries, "graphics", "0.1.0"),
-            PackageStatus::Yanked { .. }
-        ));
-    }
-
-    #[test]
-    fn classify_deprecated() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(matches!(
-            classify(&entries, "opengl", "0.1.0"),
-            PackageStatus::Deprecated { .. }
-        ));
-    }
-
-    #[test]
-    fn classify_outdated() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(matches!(
-            classify(&entries, "math", "1.0.0"),
-            PackageStatus::Outdated { .. }
-        ));
-    }
-
-    #[test]
-    fn classify_current() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(matches!(
-            classify(&entries, "math", "1.1.0"),
-            PackageStatus::Current
-        ));
-    }
-
-    #[test]
-    fn classify_unknown() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        assert!(matches!(
-            classify(&entries, "unknown", "0.1.0"),
-            PackageStatus::Unknown
-        ));
-    }
-
-    #[test]
-    fn version_ordering() {
-        assert!(parse_version("1.1.0") > parse_version("1.0.0"));
-        assert!(parse_version("0.2.0") > parse_version("0.1.0"));
-        assert!(parse_version("1.0.0") > parse_version("0.99.99"));
-        assert_eq!(parse_version("1.0.0"), parse_version("1.0.0"));
-    }
-
-    #[test]
-    fn source_url_priority() {
-        // With no env vars set, file source takes priority over default.
-        let url = source_url(Some("https://custom.example.com/registry.txt"));
-        assert_eq!(url, "https://custom.example.com/registry.txt");
-
-        // Empty file source falls back to default.
-        let url = source_url(None);
-        assert_eq!(url, DEFAULT_REGISTRY_URL);
-    }
-
-    #[test]
-    fn validate_good_registry() {
-        assert!(validate_registry_content(SAMPLE_REGISTRY).is_ok());
-    }
-
-    #[test]
-    fn validate_empty_registry() {
-        assert!(validate_registry_content("").is_err());
-        assert!(validate_registry_content("# only comments\n").is_err());
-    }
-
-    #[test]
-    fn validate_malformed_line() {
-        assert!(validate_registry_content("bad line\n").is_err());
-    }
-
-    #[test]
-    fn registry_stats_count() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        let (pkgs, versions) = registry_stats(&entries);
-        assert_eq!(pkgs, 3); // graphics, opengl, math
-        assert_eq!(versions, 5);
-    }
-
-    #[test]
-    fn extract_version_from_toml() {
-        let toml = r#"
-name = "test"
-version = "0.3.0"
-loft = ">=0.8.0"
-"#;
-        assert_eq!(extract_version(toml), "0.3.0");
-    }
-
-    #[test]
-    fn package_names_sorted() {
-        let (entries, _) = parse_registry(SAMPLE_REGISTRY);
-        let names = package_names(&entries);
-        assert_eq!(names, vec!["graphics", "math", "opengl"]);
+    fn the_list_names_what_was_withdrawn() {
+        let i = index();
+        let mine = copies(&[("maths", "0.9.0"), ("mine", "0.1.0")]);
+        let all = list(&i, &mine, false);
+        assert!(
+            all.contains("\ngone                 \u{2014}\n  yanked: 1.0.0\n"),
+            "{all}"
+        );
+        assert!(
+            all.contains("0.10.0       0.9.0 (outdated)\n  yanked: 0.2.0\n  deprecated: 0.1.0\n"),
+            "{all}"
+        );
+        let own = list(&i, &mine, true);
+        assert!(
+            own.contains("0.1.0 (not in the registry)") && !own.contains("gone"),
+            "{own}"
+        );
     }
 }

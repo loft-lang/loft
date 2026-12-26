@@ -1204,7 +1204,7 @@ impl Parser {
         let in_registry_cache = Self::script_in_registry_cache(cur_script);
         // Governing lock, writable lock target, and mandatory signature verification come
         // from one shared helper (`options_for_use`).
-        let opts = crate::install::options_for_use(
+        let mut opts = crate::install::options_for_use(
             scope,
             in_registry_cache,
             std::env::var_os("LOFT_OFFLINE").is_some(),
@@ -1220,14 +1220,26 @@ impl Parser {
         );
         let line = self.library_api_line(id, cur_script, scope);
         // @C166 — a `use` inside a published library the project did not pin lands on the
-        // version the library's declared ranges resolve to together (`library_set_pin`), so
+        // version the library's declared ranges resolve to together (`library_set`), so
         // `use gpu_gl` takes the gpu_gl that builds against the gpu its sibling `use gpu` was
         // held on (loft#2866).
         let set_pin = if line.is_some() {
-            self.library_set_pin(id, cur_script, &opts)
+            self.library_set(cur_script, &opts)
+                .and_then(|set| set.get(id).cloned())
         } else {
             None
         };
+        // A published library tested as its own project has no lock.  A package its tests `use`
+        // and it does not declare joins the versions its declared ranges resolve to
+        // (loft#3022).
+        if line.is_none()
+            && in_registry_cache
+            && crate::resolution_scope::project_root(cur_script)
+                == crate::resolution_scope::project_root(&self.database.source_dir)
+            && let Some(set) = self.library_set(cur_script, &opts)
+        {
+            opts.beside = set;
+        }
         let (pin, line) = match set_pin {
             Some(exact) => (Some(exact), None),
             None => (pin, line),
@@ -1482,17 +1494,16 @@ impl Parser {
             .and_then(|range| crate::registry_index::api_line_floor(&range))
     }
 
-    /// The exact version of `id` in the set the published library holding `cur_script`
-    /// resolves its declared ranges to (`install::declared_set`), computed once per library.
+    /// The versions the published library holding `cur_script` resolves its declared ranges to
+    /// (`install::declared_set`), computed once per library.
     /// `None` when the library's manifest names no version or the set does not resolve: the
     /// `use` is then resolved on its own, in its API line.
     #[cfg(feature = "registry")]
-    fn library_set_pin(
+    fn library_set(
         &mut self,
-        id: &str,
         cur_script: &str,
         opts: &crate::install::InstallOptions,
-    ) -> Option<String> {
+    ) -> Option<std::collections::BTreeMap<String, String>> {
         let root = crate::resolution_scope::project_root(cur_script)?;
         let m = self.read_manifest(&root.join("loft.toml").to_string_lossy())?;
         let name = m.name.clone()?;
@@ -1502,7 +1513,7 @@ impl Parser {
             let set = crate::install::declared_set(&name, &version, opts).ok();
             self.declared_sets.insert(key.clone(), set);
         }
-        self.declared_sets.get(&key)?.as_ref()?.get(id).cloned()
+        self.declared_sets.get(&key)?.clone()
     }
 
     /// The version range the package declaring `cur_script` names for `id` in its own

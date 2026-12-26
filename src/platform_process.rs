@@ -157,7 +157,8 @@ pub struct Ran {
     pub timed_out: bool,
     /// The child's peak resident size in KiB, its own or that of a process it waited for,
     /// whichever was larger, as the kernel reported it at the reap (`wait4` on unix, the job's
-    /// peak on Windows); `None` where the system does not say.
+    /// peak on Windows); `None` where the system does not say, and on Linux where the figure is
+    /// no larger than this process's own peak, which it then may be ([`measured`]).
     pub peak_kib: Option<u64>,
     /// The processor time the child spent, user and system, in milliseconds: its own and that
     /// of every process it waited for (unix) or that ran in its job (Windows).  Read at the
@@ -178,6 +179,65 @@ pub struct Usage {
 #[must_use]
 pub fn own_usage() -> Usage {
     os::own_usage()
+}
+
+/// The first argument that makes loft a [`measured`] run's middle process.
+pub const MEASURE: &str = "--measure";
+
+/// `program`, to be run through a loft of its own that writes the program's peak resident size
+/// to `report` ([`measured_peak`] reads it).  Linux counts in a child's peak what the process
+/// that started it held, so the peak of a compiler started by a loft of several hundred MiB is
+/// that loft's; started by a process that holds next to nothing, it is its own.  The middle
+/// process passes on the streams, the arguments and the exit code.  Elsewhere than on Linux, or
+/// where this process does not know its own file, the program itself.
+#[must_use]
+pub fn measured(program: Program, report: &std::path::Path) -> Spawn {
+    match (program, std::env::current_exe()) {
+        (Program(Ok(p)), Ok(loft)) if cfg!(target_os = "linux") => Spawn::new(Program::os(loft))
+            .arg(MEASURE)
+            .arg(report)
+            .arg(p),
+        (program, _) => Spawn::new(program),
+    }
+}
+
+/// The peak in KiB a [`measured`] run wrote to `report`, which is removed.
+#[must_use]
+pub fn measured_peak(report: &std::path::Path) -> Option<u64> {
+    let kib = crate::file_access::read_to_string(report)
+        .ok()?
+        .parse()
+        .ok();
+    let _ = crate::file_access::remove_file(report);
+    kib
+}
+
+/// The middle process of a [`measured`] run: `args` are the report, the program and its
+/// arguments.  Answers the exit code to end with.
+#[must_use]
+pub fn measure(args: &[OsString]) -> i32 {
+    let [report, program, rest @ ..] = args else {
+        eprintln!("loft: {MEASURE} is internal; usage: {MEASURE} <report> <program> [args]");
+        return 2;
+    };
+    // In the group of this process, so a stop of it ends the program too.
+    let ran = Spawn::new(Program::os(program))
+        .args(rest)
+        .tree(Tree::Foreground)
+        .start()
+        .and_then(|mut child| Ok((child.finish()?, child.usage.peak_kib)));
+    match ran {
+        Ok((status, peak)) => {
+            if let Some(kib) = peak {
+                let _ = crate::file_access::write(std::path::Path::new(report), kib.to_string());
+            }
+            status.code().unwrap_or(1)
+        }
+        Err(e) => {
+            eprintln!("loft: {}: {e}", program.display());
+            127
+        }
+    }
 }
 
 impl Spawn {
@@ -376,6 +436,11 @@ impl Spawn {
         if !self.chosen[2] {
             self.cmd.stderr(Stdio::piped());
         }
+        let held = if cfg!(target_os = "linux") {
+            own_usage().peak_kib
+        } else {
+            None
+        };
         let mut running = self.start()?;
         // Every reader exists before a byte is written, so a child that answers while it is
         // still being fed never blocks on a full pipe.
@@ -421,7 +486,7 @@ impl Spawn {
             stdout,
             stderr,
             timed_out,
-            peak_kib: running.usage.peak_kib,
+            peak_kib: running.usage.peak_kib.filter(|&k| Some(k) > held),
             cpu_ms: running.usage.cpu_ms,
         })
     }

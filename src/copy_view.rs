@@ -951,7 +951,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
 /// The local an operand names a record through: itself, or the root of a field read, a child
 /// read or a linked tagged child's payload read (`@C182`) rooted at it.  `None` for anything
 /// else.
-fn operand_root(a: &Value, data: &Data) -> Option<u16> {
+pub(crate) fn operand_root(a: &Value, data: &Data) -> Option<u16> {
     let mut cur = a;
     loop {
         match cur.unspan() {

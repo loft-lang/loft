@@ -117,7 +117,7 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 | `f#after` | Returns the current byte position (after last read). `f#next` is refused, naming it. |
 | `f#after = pos` | Seeks the file to `pos` (integer). Only works after the file has been opened by a prior read or write. |
 | `f#exists` | Returns `true` if the file or directory exists (format ≠ `Format.NotExists`). |
-| `f#format` | Reads the `Format` enum value of `f`.  **Avoid on binary files** — accessing `.format` on a file with unrecognized magic panics in `src/database/io.rs:276`.  Use `exists(path)` instead for existence checks. |
+| `f#format` | Reads the `Format` enum value of `f`: `TextFile` for any ordinary file until the program sets another, `Directory` for a directory, `NotExists` for a missing path. |
 | `f#format = Format.X` | Sets the format of `f`. |
 
 **Notes:**
@@ -126,9 +126,9 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 - For new files (format=NotExists), `f += value` defaults to TextFile mode and creates the file.  An EXISTING file is opened without truncation, so `f += value` appends after its last byte; `delete(path)` or `f.set_file_size(0)` first to start over.
 - `f#after = pos` (and the `seek` method above) is a no-op if called before the first read or write — the OS file handle does not exist until first I/O. Always perform a read or write before seeking. `seek` returns `false` in that case; the operator form reports nothing, which is why the method is the better choice when the position matters.
 
-#### Struct and vector binary round-trip (@PLN47 — shipped 2026-07-09)
+#### Struct and vector binary round-trip
 
-`f += my_struct` and `s = f#read as MyStruct` now round-trip for any
+`f += my_struct` and `s = f#read as MyStruct` round-trip for any
 struct whose fields are all fixed-width scalars (integer, float, single,
 boolean, character, i8/u8/i16/u16/i32/u32).  Nested plain structs (a
 struct field of struct type) also round-trip.  The record is allocated
@@ -170,9 +170,7 @@ leaks the temp store even with no file I/O (function returns and direct
 struct literals are clean; only the inline-block-returning-a-struct form
 leaks).  Tracked separately as an ownership-model issue.
 
-Test harness: `tests/binary_io_matrix.rs` (32 cross-mode cells,
-`#[ignore]`, run with
-`cargo test --release --test binary_io_matrix -- --ignored`).
+Guard: `tests/binary_io_matrix.rs`, on both backends.
 
 ### Directories
 

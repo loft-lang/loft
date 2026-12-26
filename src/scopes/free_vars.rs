@@ -827,11 +827,7 @@ impl Scopes<'_> {
             && !expr_is_terminal
             && (!null_arm_record_sources.is_empty() || !rebound_sources.is_empty() || view_guarded)
         {
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             // A function whose PUBLISHED return names its `__closure` keeps the guarded
             // release on every arm, never the per-arm one: the store it hands back may be its
             // closure's, and only the identity guard tells the two apart.  Its callers reach it
@@ -1093,11 +1089,7 @@ impl Scopes<'_> {
             // return 0` and dropped the function's actual return value.
             // Skip when expr is already a `Value::Return(...)` — wrapping
             // would generate `let _ret = return …` on native.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let mut result = Vec::with_capacity(ls.len() + 2);
             result.extend(self.bind_return_temp(tmp, expr, function, data));
             free_copied_text_sources(&mut result, expr, &ls, function, data);
@@ -1139,11 +1131,7 @@ impl Scopes<'_> {
             // ("Delete on locked store", `return-borrow-of-mutated-arg`).  A
             // bare `Var` is excluded because the fast path above already
             // returns it directly.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let mut result = Vec::with_capacity(ls.len() + 2);
             result.extend(self.bind_return_temp(tmp, expr, function, data));
             result.extend(ls);
@@ -1180,11 +1168,7 @@ impl Scopes<'_> {
             // store: a callee with a return buffer may deliver a fresh store
             // OR chain the work ref this frame passed in, and only the
             // runtime knows which.
-            self.ret_temp_counter += 1;
-            let name = format!("__ret_{}", self.ret_temp_counter);
-            let tmp = function.add_temp_var(&name, tp);
-            self.var_scope.insert(tmp, self.scope);
-            self.var_order.push(tmp);
+            let tmp = self.returned_temp(tp, function);
             let free_nr = data.def_nr("OpFreeRef");
             let free_if = data.def_nr("OpFreeRefIfDistinct");
             for op in &mut ls {
@@ -1934,6 +1918,22 @@ impl Scopes<'_> {
             return Some(vec![v_set(tmp, Value::Null), sunk]);
         }
         None
+    }
+
+    /// `@FR-H-Free` — the temp `__ret_N` a `return` binds its value to while the frame's frees
+    /// run.  The return hands the value out on every path that writes the temp, so no sweep
+    /// owes it a release and it stays out of `var_order`.  Swept, the end of an enclosing scope
+    /// freed the slot on the path that did not return, where nothing wrote it: a match arm that
+    /// is a bare `return if c { E { .. } } else { null }` beside an arm that goes on.
+    /// `LOFT_NO_RETURN_TEMP_LEAVES=1` sweeps it again.
+    fn returned_temp(&mut self, tp: &Type, function: &mut Function) -> u16 {
+        self.ret_temp_counter += 1;
+        let tmp = function.add_temp_var(&format!("__ret_{}", self.ret_temp_counter), tp);
+        self.var_scope.insert(tmp, self.scope);
+        if crate::env_once!(std::env::var_os("LOFT_NO_RETURN_TEMP_LEAVES").is_some()) {
+            self.var_order.push(tmp);
+        }
+        tmp
     }
 
     fn bind_return_temp(

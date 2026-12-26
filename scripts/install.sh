@@ -21,6 +21,7 @@
 #   curl -fsSL <url>/install.sh | sh              # latest release, into ~/.local
 #   sh install.sh --prefix /usr/local             # somewhere else
 #   sh install.sh --version 2026.7.2              # a specific release
+#   curl -fsSL <url>/install.sh | sh -s -- --daily  # the newest build of main, not a release
 #   sh install.sh --list                          # what would be installed, no changes
 #
 # Prefer to read before running (the script is short on purpose):
@@ -32,6 +33,7 @@ REPO="loft-lang/loft"
 BASE="${LOFT_INSTALL_BASE:-https://github.com/$REPO/releases/download}"
 PREFIX="${LOFT_PREFIX:-$HOME/.local}"
 VERSION=""
+DAILY=0
 LIST=0
 
 die() { echo "install.sh: $*" >&2; exit 1; }
@@ -40,8 +42,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --prefix)  PREFIX="${2:-}"; [ -n "$PREFIX" ] || die "--prefix needs a directory"; shift 2 ;;
     --version) VERSION="${2:-}"; [ -n "$VERSION" ] || die "--version needs a version"; shift 2 ;;
+    --daily)   DAILY=1; shift ;;
     --list)    LIST=1; shift ;;
-    -h|--help) sed -n '5,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '5,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)         die "unknown option: $1" ;;
   esac
 done
@@ -82,7 +85,10 @@ else die "need curl or wget to download"; fi
 
 # Resolve the version.  Asking GitHub for the latest tag keeps the script itself
 # version-free, so it does not have to be reissued for every release.
-if [ -z "$VERSION" ]; then
+if [ "$DAILY" = 1 ]; then
+  [ -z "$VERSION" ] || die "--daily and --version exclude each other"
+  VERSION="daily build"
+elif [ -z "$VERSION" ]; then
   if [ -n "${LOFT_INSTALL_VERSION:-}" ]; then
     VERSION="$LOFT_INSTALL_VERSION"
   else
@@ -95,6 +101,12 @@ fi
 
 NAME="loft-$VERSION-$TRIPLE"
 URL="$BASE/v$VERSION/$NAME.zip"
+again=""
+if [ "$DAILY" = 1 ]; then
+  NAME="loft-$TRIPLE"
+  URL="$BASE/daily/$NAME.zip"
+  again="  The daily build may be in the middle of its replacement: try again in a minute."
+fi
 
 if [ "$LIST" = 1 ]; then
   echo "$NAME -> $PREFIX"
@@ -111,11 +123,13 @@ $FETCH "$tmp/$NAME.zip" "$URL" || die "cannot download $URL"
 if $FETCH "$tmp/$NAME.zip.sha256" "$URL.sha256" 2>/dev/null; then
   want=$(cut -d' ' -f1 < "$tmp/$NAME.zip.sha256")
   got=$($SHA "$tmp/$NAME.zip" | cut -d' ' -f1)
-  [ "$want" = "$got" ] || die "sha256 mismatch — expected $want, got $got.  Download not installed."
+  [ "$want" = "$got" ] || die "sha256 mismatch — expected $want, got $got.  Download not installed.$again"
 fi
 
 unzip -q "$tmp/$NAME.zip" -d "$tmp/x" || die "cannot unpack $NAME.zip"
 src="$tmp/x/$NAME"
+# The daily bundle's file has no version in its name, the directory inside it does.
+[ -d "$src" ] || src=$(ls -d "$tmp/x"/loft-*/ 2>/dev/null | head -1)
 [ -d "$src" ] || src="$tmp/x"
 [ -f "$src/bin/loft" ] || die "the archive does not contain bin/loft"
 

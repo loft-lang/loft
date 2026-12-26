@@ -372,7 +372,9 @@ pub fn try_place_library(
   load_dep: fn(el::El, text, text, text)
 ) -> boolean {
   hdir = per_file::headers_dir();
-  if hdir == "" {
+  // `@FR-Cap-Deny` — admission judges the body of every function a policy designates or reaches,
+  // and a placed library has none: under a policy each file is parsed (`Parser::place_at`).
+  if hdir == "" || e.sandboxed {
     return false;
   }
   canon = el::absolute(f);

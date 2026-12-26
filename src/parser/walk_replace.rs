@@ -650,6 +650,9 @@ impl Parser {
 
         subtree.walk(&mut |node| match node {
             Value::Call(callee, args) => {
+                for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds) {
+                    push_unique(&mut found, resolve_place_links(&pl, links_map));
+                }
                 if let Some(entries) = replaced.get(callee) {
                     for (slot, steps) in entries {
                         if slot & CAPTURE_SLOT_BIT != 0 {
@@ -665,6 +668,9 @@ impl Parser {
                 }
             }
             Value::CallRef(fn_var, args) => {
+                for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds) {
+                    push_unique(&mut found, resolve_place_links(&pl, links_map));
+                }
                 if let Some(targets) = fnref_targets.get(fn_var)
                     && !targets.is_empty()
                 {
@@ -993,6 +999,10 @@ impl Parser {
                 // The walker visits a span's node itself: the span adds no call of its own.
                 Value::Span(..) => {}
                 Value::Call(callee, args) => {
+                    for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds)
+                    {
+                        out.push((line, resolve_place_links(&pl, links)));
+                    }
                     if let Some(entries) = replaced.get(callee) {
                         for (slot, steps) in entries {
                             if slot & CAPTURE_SLOT_BIT != 0 {
@@ -1010,6 +1020,10 @@ impl Parser {
                     }
                 }
                 Value::CallRef(fn_var, args) => {
+                    for pl in handed_closure_replaces(args, replaced, &fnref_targets, &clos_builds)
+                    {
+                        out.push((line, resolve_place_links(&pl, links)));
+                    }
                     if let Some(targets) = fnref_targets.get(fn_var)
                         && !targets.is_empty()
                     {
@@ -1647,6 +1661,7 @@ impl Parser {
             cur.cursor_dnr,
             cur.occurrence,
             &mut seen,
+            &cur.sub_expr,
             copy_var,
             &ops,
         );
@@ -1924,6 +1939,56 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
     }
     direct.retain(|v, _| !unknown.contains(v));
     direct
+}
+
+/// `@FR-I-Replace` — the places a call can replace through a closure it is HANDED: an argument
+/// that is a lambda's value (`FnRef` with its closure record) or a local holding one may be
+/// called by the callee, so what its body replaces among its captures is replaced at the call.
+/// A callback that `map` or `filter` over a cursor runs is the case: no `CallRef` of it stands
+/// in the function that owns the cursor.
+fn handed_closure_replaces(
+    args: &[Value],
+    replaced: &ReplacedMap,
+    fnref_targets: &HashMap<u16, Vec<(u32, u16)>>,
+    clos_builds: &HashMap<u16, HashMap<u16, ReplacePlace>>,
+) -> Vec<ReplacePlace> {
+    let mut handed: Vec<(u32, u16)> = Vec::new();
+    for arg in args {
+        if let Value::Var(v) = arg.unspan() {
+            if let Some(targets) = fnref_targets.get(v) {
+                for t in targets {
+                    push_unique(&mut handed, *t);
+                }
+            }
+            continue;
+        }
+        arg.walk(&mut |n| {
+            if let Value::FnRef(d_nr, clos_var, _) = n
+                && let Ok(d) = u32::try_from(*d_nr)
+            {
+                push_unique(&mut handed, (d, *clos_var));
+            }
+        });
+    }
+    let mut out = Vec::new();
+    for (target_d, clos_var) in handed {
+        if clos_var == u16::MAX {
+            continue;
+        }
+        let (Some(entries), Some(cap_places)) =
+            (replaced.get(&target_d), clos_builds.get(&clos_var))
+        else {
+            continue;
+        };
+        for (slot, steps) in entries {
+            if slot & CAPTURE_SLOT_BIT != 0
+                && let Some(cap_base) = cap_places.get(&(slot & !CAPTURE_SLOT_BIT))
+            {
+                push_unique(&mut out, cap_base.with_suffix(steps));
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn collect_closure_builds(
@@ -2652,11 +2717,18 @@ enum CursorHoist {
     Done,
 }
 
+///
+/// `@FR-I-Comp` — a cursor whose argument is not `source` walks the copy its own
+/// statement took of the destination before it began to build (`v = [for y in v as … ]`:
+/// the read of `v` is renamed to that copy).  Nothing else names that copy, so no write
+/// replaces it under the walk, and the cursor keeps it: a copy taken here would read the
+/// destination after the statement emptied it for the result.
 fn hoist_nth_cursor_copy(
     node: &mut Value,
     cursor_dnr: u32,
     occurrence: usize,
     seen: &mut usize,
+    source: &Value,
     copy_var: u16,
     copy_ops: &[Value],
 ) -> CursorHoist {
@@ -2668,6 +2740,7 @@ fn hoist_nth_cursor_copy(
                 cursor_dnr,
                 occurrence,
                 seen,
+                source,
                 copy_var,
                 copy_ops,
             ) {
@@ -2688,6 +2761,7 @@ fn hoist_nth_cursor_copy(
                 cursor_dnr,
                 occurrence,
                 seen,
+                source,
                 copy_var,
                 copy_ops,
             ) {
@@ -2703,7 +2777,8 @@ fn hoist_nth_cursor_copy(
     }
     if let Value::Call(d, args) = inner {
         for a in args.iter_mut() {
-            let st = hoist_nth_cursor_copy(a, cursor_dnr, occurrence, seen, copy_var, copy_ops);
+            let st =
+                hoist_nth_cursor_copy(a, cursor_dnr, occurrence, seen, source, copy_var, copy_ops);
             if st != CursorHoist::Unhandled {
                 return st;
             }
@@ -2712,6 +2787,9 @@ fn hoist_nth_cursor_copy(
             let cur = *seen;
             *seen += 1;
             if cur == occurrence && !args.is_empty() {
+                if args[0].unspan() != source.unspan() {
+                    return CursorHoist::Done;
+                }
                 args[0] = Value::Var(copy_var);
                 return CursorHoist::NeedsHoist;
             }
@@ -2721,7 +2799,8 @@ fn hoist_nth_cursor_copy(
     let mut state = CursorHoist::Unhandled;
     inner.for_each_child_mut(&mut |c| {
         if state == CursorHoist::Unhandled {
-            state = hoist_nth_cursor_copy(c, cursor_dnr, occurrence, seen, copy_var, copy_ops);
+            state =
+                hoist_nth_cursor_copy(c, cursor_dnr, occurrence, seen, source, copy_var, copy_ops);
         }
     });
     state

@@ -208,7 +208,8 @@ class Case(unittest.TestCase):
 
     def checkout(self, name):
         r = os.path.join(self.tmp, name)
-        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py", "scripts/lil_tools_fetch.py",
+        for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py",
+                  "selfhost/bench/tool_tests.py", "scripts/lil_tools_fetch.py",
                   "scripts/lil_tools_publish.py", *(f"tools/{t}/loft.toml" for t in TOOLS)):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
         for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
@@ -541,6 +542,7 @@ class Loft(Case):
     def ask(self, **env):
         code = ("import os, sys; sys.path.insert(0, sys.argv[1] + '/scripts')\nimport lil_tools_fetch as f\n"
                 "f.OFFERS = os.environ['OFFERS'] + '/tools'; f.OFFER_LIST = os.environ['OFFERS'] + '/list'\n"
+                "f.DAILY = os.environ['OFFERS'] + '/daily'; f.DAILY_WAITS = (0,)\n"
                 "f._loads = lambda exe: True\nsys.argv[1:] = ['loft']\nsys.exit(f.main())")
         p = subprocess.run([sys.executable, "-c", code, self.a], env={**self.env, **env}, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
@@ -583,6 +585,47 @@ class Loft(Case):
         self.assertEqual(code, 3)
         self.assertIn("GitHub offers none for these sources", said)
         self.assertIn("cargo build --release --bin loft", said)
+
+    def daily(self, stamp, broken=b""):
+        """Offer this loft as main's daily build alone, made from the sources of `stamp`."""
+        import hashlib
+        import io
+        import tarfile
+        self.offers.files.pop(self.asset)
+        held = io.BytesIO()
+        with tarfile.open(fileobj=held, mode="w:gz") as tar:
+            info = tarfile.TarInfo("loft-runtime-x86_64-unknown-linux-gnu/bin/loft")
+            info.size = len(self.own)
+            tar.addfile(info, io.BytesIO(self.own))
+        name = "loft-runtime-x86_64-unknown-linux-gnu.tar.gz"
+        self.offers.files[name] = held.getvalue() + broken
+        self.offers.files["loft-x86_64-unknown-linux-gnu.txt"] = (
+            f"commit: 1\nsources: {stamp}\nsha256: {hashlib.sha256(held.getvalue()).hexdigest()}  {name}\n").encode()
+
+    def test_main_takes_its_daily_build(self):
+        os.unlink(self.loft)
+        self.daily(self.asset.split("-")[1])
+        code, said = self.ask()
+        self.assertEqual(code, 0, said)
+        self.assertIn("daily build of main", said)
+        with open(self.loft, "rb") as fh:
+            self.assertEqual(fh.read(), self.own)
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), ["loft"])
+
+    def test_the_daily_build_of_other_sources_is_not_taken(self):
+        os.unlink(self.loft)
+        self.daily("0" * 16)
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("GitHub offers none for these sources", said)
+
+    def test_a_daily_build_that_is_being_replaced_is_refused(self):
+        os.unlink(self.loft)
+        self.daily(self.asset.split("-")[1], broken=b"more")
+        code, said = self.ask()
+        self.assertEqual(code, 3)
+        self.assertIn("ask again in a minute", said)
+        self.assertEqual(os.listdir(os.path.dirname(self.loft)), [])
 
     def test_the_override_fetches_none(self):
         os.unlink(self.loft)
@@ -800,7 +843,9 @@ class Packed(Case):
     def test_a_tool_that_lost_its_library_is_not_offered(self):
         exe = self.run_(LOFT_LIL_TOOLS="local")[0]["lil_elab"]
         os.unlink(os.path.join(os.path.dirname(exe), "libcrt_shim_1.so"))
-        self.assertEqual(self.pack(exe), "it does not start from an empty directory")
+        why = self.pack(exe)
+        self.assertEqual(why, "it does not start from an empty directory: exit 1, it said: "
+                              "loft: cannot find the native library")
 
 
 class Ready(Case):
@@ -921,6 +966,20 @@ class StateProof(unittest.TestCase):
         self.assertIsNone(self.p.ran("lil_vm: offered already, not built\n", "C compiles"))
 
 
+class UnitTimes(unittest.TestCase):
+    """What a table of GitHub lacks because the build reused an object."""
+
+    def test_a_compile_is_taken_from_the_build_that_made_the_same_c(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        import unit_times
+        head = "file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram"
+        new = [head, "a\t5\t\t\t\t100\tt", "b\t6\t\t70\t700\t200\tt", "c\t7\t\t\t\t300\tt"]
+        old = [head, "a\t1\t\t10\t110\t100\tt", "b\t1\t\t20\t120\t200\tt", "c\t1\t\t30\t130\t299\tt"]
+        older = [head, "a\t1\t\t11\t111\t100\tt"]
+        self.assertEqual(unit_times.with_earlier([new, old, older]), (
+            [head, "a\t5\t\t10\t110\t100\tt", new[2], new[3]], 1))
+
+
 class Publish(unittest.TestCase):
     """The upload, with a stand-in for `gh` and `git`."""
 
@@ -949,9 +1008,37 @@ class Publish(unittest.TestCase):
             with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "candidates", lambda *_: []), \
                     mock.patch.object(publish, "state_file", lambda name: packed if name == "lil_vm" else tmp + "/none"), \
                     mock.patch.object(publish, "objects_file", lambda name: objects if name == "lil_vm" else tmp + "/none"), \
+                    mock.patch.object(publish, "oldest_system", lambda: ("24.04", "24.04")), \
                     mock.patch.object(sys, "argv", ["publish", "--prune", "14"]):
                 self.assertFalse(publish.main())
+                before = dict(assets)
+                with mock.patch.object(publish, "oldest_system", lambda: ("24.04", "26.10")), \
+                        self.assertRaisesRegex(SystemExit, "offered from Ubuntu 24.04"):
+                    publish.main()
         self.assertEqual(assets, {"state-lil_vm": new, "objects-lil_vm": new})
+        self.assertEqual(assets, before)
+
+    def test_every_tool_has_a_readme_and_tests(self):
+        import scratch
+        for name in scratch.tools():
+            d = os.path.join(HERE, "..", "..", "tools", name)
+            self.assertTrue(os.path.isfile(os.path.join(d, "README.md")), name)
+            self.assertTrue(any(f.endswith(".loft") for f in os.listdir(os.path.join(d, "tests"))), name)
+
+    def test_a_program_for_a_newer_c_library_is_not_offered(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        from unittest import mock
+        import lil_tools_publish as publish
+        self.assertRegex(publish.oldest_system()[0], r"^\d\d\.\d\d$")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(os, "confstr", lambda _: "glibc 2.39", create=True):
+            exe = os.path.join(tmp, "lil_vm")
+            write(exe, "#!/bin/sh\n# GLIBC_2.2.5 GLIBC_2.39\nexit 2\n", 0o755)
+            self.assertIsNone(publish.pack("lil_vm-1", exe, tmp + "/packed"))
+            self.assertIsNone(publish.pack("loft-1", exe, tmp + "/packed"))
+            write(os.path.join(tmp, "lib.so"), "GLIBC_2.4 GLIBC_2.43")
+            self.assertEqual(publish.pack("lil_vm-1", exe, tmp + "/packed"), "lib.so: it asks for glibc 2.43")
+            self.assertEqual(publish.pack("loft-1", tmp + "/lib.so", tmp + "/packed"), "it asks for glibc 2.43")
 
 
 class Cache(Case):
@@ -1092,6 +1179,77 @@ class Cache(Case):
             p.communicate()
 
 
+class Tests(unittest.TestCase):
+    """The tests beside a tool, on stand-in tools: a script that copies a file."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+        import tool_tests
+        self.tests = tool_tests
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        here = mock.patch.object(tool_tests, "ROOT", self.dir)
+        here.start()
+        self.addCleanup(here.stop)
+        self.top = os.path.join(self.dir, "tools", "cgen", "tests")
+        write(os.path.join(self.top, "one.loft"), "fn main() {}\n")
+        write(os.path.join(self.top, "steps"), "# copied\n{tool} {program} {out}/a\n{loft} {program} {out}/b\n"
+                                               "same {out}/a {out}/b\n")
+        self.good, self.bad = os.path.join(self.dir, "good"), os.path.join(self.dir, "bad")
+        write(self.good, '#!/bin/sh\necho "copies $1"\n[ -n "$1" ] || exit 2\ncat "$1" > "$2"\n', 0o755)
+        write(self.bad, '#!/bin/sh\n(cat "$1"; echo "// more") > "$2"\n', 0o755)
+
+    def test_a_tool_that_writes_something_else_fails(self):
+        self.assertEqual(self.tests.failures("cgen", self.good, self.good), [])
+        ((test, why),) = self.tests.failures("cgen", self.bad, self.good)
+        self.assertEqual(test, "one.loft")
+        self.assertIn("line 2 differs:\n  a: // more\n  b: (the end)", why)
+
+    def test_a_program_with_steps_of_its_own(self):
+        for steps, fails in (("exit 2 {tool}\nsays copies\n", None), ("exit 3 {tool}\n", "exit 2"),
+                             ("{tool}\n", "exit 2"), ("exit 2 {tool}\nsays moves\n", "it printed:\n  copies"),
+                             ("{tol}\n", "is no step"), ("{out}/none\n", "No such file"),
+                             ("same {out}/a {program}\n", "No such file")):
+            with self.subTest(steps):
+                write(os.path.join(self.top, "one.steps"), steps)
+                got = self.tests.failures("cgen", self.good, self.good)
+                self.assertEqual(len(got), 1 if fails else 0, got)
+                self.assertIn(fails or "", got[0][1] if got else "")
+
+    def test_a_tool_without_tests_fails(self):
+        shutil.rmtree(self.top)
+        self.assertEqual(self.tests.report("cgen", self.good, self.good), 1)
+
+    def test_a_tool_that_fails_its_tests_is_not_offered(self):
+        import json
+        from unittest import mock
+        import lil_tools_publish as publish
+        state = os.path.join(self.dir, "state")
+        write(state, "state")
+        for exe, offered in ((self.good, ["asset", "state"]), (self.bad, [])):
+            tool = os.path.join(self.dir, os.path.basename(exe) + "-build", "cgen")
+            write(tool, read(exe), 0o755)
+            sent = []
+
+            def gh(args, **_):
+                if "upload" in args:
+                    sent.append(args[4])
+                return json.dumps({"assets": []}) if "view" in args else "" if "status" in args else "0123456789"
+
+            def pack(_key, _exe, packed):
+                write(packed, "x")
+            with mock.patch.object(publish, "out_of", gh), mock.patch.object(publish, "pack", pack), \
+                    mock.patch.object(publish, "candidates", lambda *_, t=tool: [("cgen-1", t)]), \
+                    mock.patch.object(publish, "state_file", lambda n: state if n == "cgen" else self.dir + "/none"), \
+                    mock.patch.object(publish, "objects_file", lambda n: self.dir + "/none"), \
+                    mock.patch.object(publish, "oldest_system", lambda: ("24.04", "24.04")), \
+                    mock.patch.object(sys, "argv", ["publish", "--only", "cgen", "--loft", self.good]):
+                self.assertEqual(publish.main(), 0 if offered else 1)
+            self.assertEqual(len(sent), len(offered), sent)
+
+
 def names_a_tool(path, text, tools):
     """The lines of a script that state what a tool's `loft.toml` is the home of: its program, or
     a list of tools.  Comments and documentation may; calling one tool by its name is no list."""
@@ -1148,7 +1306,7 @@ class List(Case):
     def test_a_wrong_key_or_tier_is_named(self):
         for toml, said in (('entry = "x.loft"\nteir = "ship"\n', "no key teir"),
                            ('entry = "../../selfhost/bench/fifth.loft"\ntier = "fast"\n', "tier is 'fast'"),
-                           ('entry = "../../selfhost/bench/sixth.loft"\n', "share one name")):
+                           ('entry = "../../selfhost/bench/sixth.loft"\n', "names no file")):
             with self.subTest(said):
                 self.fifth(toml)
                 p = self.start()

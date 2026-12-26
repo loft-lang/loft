@@ -332,10 +332,8 @@ impl Parser {
     }
 
     /// Does parameter `param` of `callee` take a value whose fact is `got`?  A parameter whose
-    /// declaration fits it does; so does one that never looks at what it holds: an untyped
-    /// `vector`, or a `vector<T>` / `T` of a generic whose type variables carry no bound
-    /// (`insert`, `reverse`).  A bound (`sort<T: Ordered>`, `sum<T: Addable>`) or a concrete
-    /// type reads the representation.  `bound` receives what the type variable stands for.
+    /// declaration fits it does; so does one that never looks at what it holds
+    /// ([`Self::binds_opaque`]).  `bounds` receives what each type variable stands for.
     pub(crate) fn param_takes(
         &self,
         callee: u32,
@@ -343,85 +341,115 @@ impl Parser {
         got: &AliasFact,
         bounds: &mut Bounds,
     ) -> bool {
-        let want = self.param_want(callee, param, bounds);
-        if fits(&want, got) {
+        if fits(&self.param_want(callee, param, bounds), got) {
             return true;
         }
-        let template = self.template_of(callee);
-        let def = self.data.def(template);
-        let Some(attr) = def.attributes.get(param) else {
-            return false;
-        };
-        // what an earlier argument bound decides: `insert(v, 0, 5)` with `v: vector<Handle>`
-        if !want.is_plain() {
+        // a declared alias takes nothing else, and a plain value is no alias an earlier
+        // argument bound: `insert(v, 0, 5)` with `v: vector<Handle>`
+        if is_plainish(got) || !self.attr_fact_of(callee, param).is_plain() {
             return false;
         }
-        if is_plainish(got) {
-            return false;
+        let template = self.data.def(self.template_of(callee));
+        let first_bounded = !template.bounds.is_empty();
+        template
+            .attributes
+            .get(param)
+            .is_some_and(|attr| self.binds_opaque(&attr.typedef, got, first_bounded, bounds))
+    }
+
+    /// Does a place declared `tp` hand a value whose fact is `got` on without reading it?  What
+    /// decides it is where the alias meets a TYPE VARIABLE, position by position: the variable
+    /// itself, the element of a vector or of a cursor (`iterator<T>`), a lambda's answer.  A variable without a bound of its own is opaque to the generic, so it
+    /// takes the alias and stands for it from there on, and so does any variable of a generic
+    /// whose first carries none (`sort_by<T, K: Ordered>`, `first_bounded` false).  A bounded
+    /// one of any other (`sort<T: Ordered>`) reads the representation, as every concrete type
+    /// does.  An untyped `vector` reads nothing.
+    fn binds_opaque(
+        &self,
+        tp: &Type,
+        got: &AliasFact,
+        first_bounded: bool,
+        bounds: &mut Bounds,
+    ) -> bool {
+        if let Some(v) = self.type_var(tp) {
+            if let Some((_, f)) = bounds.iter().find(|(b, _)| *b == v) {
+                return fits(f, got);
+            }
+            if is_plainish(got) {
+                return true;
+            }
+            if first_bounded && !self.data.def(v).bounds.is_empty() {
+                return false;
+            }
+            bounds.push((v, got.clone()));
+            return true;
         }
-        let unbounded = def.bounds.is_empty();
-        match (attr.typedef.base(), got) {
+        match (tp.base(), got) {
             (Type::Vector(elem, _), AliasFact::Vector(inner)) => {
-                if matches!(elem.base(), Type::Unknown(_)) {
-                    return true;
-                }
-                if unbounded && let Some(v) = self.type_var(elem) {
-                    bounds.push((v, (**inner).clone()));
-                    return true;
-                }
-                false
+                matches!(elem.base(), Type::Unknown(_))
+                    || self.binds_opaque(elem, inner, first_bounded, bounds)
+            }
+            (Type::Iterator(elem, ..), AliasFact::Vector(inner)) => {
+                self.binds_opaque(elem, inner, first_bounded, bounds)
             }
             // `fn(T) -> U` taking a lambda: what the lambda yields is what `U` stands for
-            (Type::Function(_, ret, ..), AliasFact::Lambda(r)) => {
-                if unbounded && let Some(v) = self.type_var(ret) {
-                    bounds.push((v, (**r).clone()));
-                    return true;
-                }
-                false
+            (Type::Function(_, ret, ..), AliasFact::Lambda(yielded)) => {
+                self.binds_opaque(ret, yielded, first_bounded, bounds)
             }
-            (tp, _) if unbounded => self.type_var(tp).is_some_and(|v| {
-                bounds.push((v, got.clone()));
-                true
-            }),
-            _ => false,
+            (_, got) => is_plainish(got),
+        }
+    }
+
+    /// The fact of a generic's declared type once its variables stand for `bounds` — the
+    /// answering half of [`Self::binds_opaque`], over the same positions.
+    fn bound_fact(&self, tp: &Type, bounds: &Bounds) -> AliasFact {
+        if let Some(v) = self.type_var(tp) {
+            return bound_of(bounds, v);
+        }
+        match tp.base() {
+            Type::Vector(elem, _) | Type::Iterator(elem, ..) => {
+                AliasFact::vector(self.bound_fact(elem, bounds))
+            }
+            _ => AliasFact::Plain,
         }
     }
 
     /// What parameter `param` of `callee` takes: what its declaration names, or — for a
-    /// generic's `T` / `vector<T>` an earlier argument bound to an abstract fact — that fact.
+    /// generic whose variables an earlier argument bound to an abstract fact — that fact.
     fn param_want(&self, callee: u32, param: usize, bounds: &Bounds) -> AliasFact {
         let declared = self.attr_fact_of(callee, param);
         if !declared.is_plain() {
             return declared;
         }
         let template = self.template_of(callee);
-        let Some(attr) = self.data.def(template).attributes.get(param) else {
-            return declared;
-        };
-        match attr.typedef.base() {
-            Type::Vector(elem, _) => self
-                .type_var(elem)
-                .map_or(declared, |v| AliasFact::vector(bound_of(bounds, v))),
-            tp => self.type_var(tp).map_or(declared, |v| bound_of(bounds, v)),
-        }
+        self.data
+            .def(template)
+            .attributes
+            .get(param)
+            .map_or(declared, |attr| self.bound_fact(&attr.typedef, bounds))
     }
 
     /// The fact a call to `d` answers: its declared result, or — for a generic whose type
-    /// variables the arguments bound to abstract facts — those facts in the result's place.
+    /// variables the arguments bound to abstract facts — those facts in the result's place.  A
+    /// cursor it answers carries them where it takes one (`map`, `filter`).
     fn call_result(&self, d: u32, bounds: &Bounds) -> AliasFact {
         let declared = self.result_fact_of(d);
         if !declared.is_plain() || bounds.is_empty() {
             return declared;
         }
-        let template = self.template_of(d);
-        match self.data.def(template).returned.base() {
-            Type::Vector(elem, _) => self
-                .type_var(elem)
-                .map_or(AliasFact::Plain, |v| AliasFact::vector(bound_of(bounds, v))),
-            tp => self
-                .type_var(tp)
-                .map_or(AliasFact::Plain, |v| bound_of(bounds, v)),
+        let template = self.data.def(self.template_of(d));
+        let cursor = |tp: &Type| matches!(tp.base(), Type::Iterator(..));
+        if cursor(&template.returned) && !template.attributes.iter().any(|a| cursor(&a.typedef)) {
+            return declared;
         }
+        self.bound_fact(&template.returned, bounds)
+    }
+
+    /// The builtins over a vector that hand each element to a predicate and answer a plain
+    /// value.  They are lowered by name and have no declaration to ask: the shape is
+    /// `(vector<T>, fn(T) -> boolean)`, whose `T` carries no bound.
+    fn predicate_builtin(name: &str) -> bool {
+        matches!(name, "any" | "all" | "count_if")
     }
 
     /// The facts of the parameters a lambda passed at `param` of `callee` receives: a
@@ -462,6 +490,13 @@ impl Parser {
                 || self.lexer.peek_token("fn"))
             || before.iter().all(is_plainish)
         {
+            return;
+        }
+        if arg == 1
+            && Self::predicate_builtin(name)
+            && let Some(AliasFact::Vector(inner)) = before.first()
+        {
+            self.pending_lambda_facts = vec![(**inner).clone()];
             return;
         }
         let mut callee = self.data.def_nr(&format!("n_{name}"));
@@ -549,11 +584,21 @@ impl Parser {
     /// abstract argument to it reads its representation.
     pub(crate) fn check_call_arguments(
         &mut self,
+        name: &str,
         code: &Value,
         positional: &[AliasFact],
         named: &[(String, AliasFact)],
     ) {
         if !self.abstract_on() {
+            return;
+        }
+        if self.last_called == u32::MAX
+            && Self::predicate_builtin(name)
+            && let [AliasFact::Vector(_), AliasFact::Lambda(answer)] = positional
+            && is_plainish(answer)
+        {
+            self.operand_fact = AliasFact::Plain;
+            self.produced = Some(AliasFact::Plain);
             return;
         }
         let callee = self.chosen_callee(code);

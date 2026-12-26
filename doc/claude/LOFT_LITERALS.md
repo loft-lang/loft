@@ -117,17 +117,17 @@ assert("{doubled}" == "[2,-4,6]" and "{positive}" == "[1,3]" and total == 2, "by
 for a in items par(b=double(a), 4) { results += [b] }
 ```
 
-**`map(c, fn f) -> vector<U>`** — applies `f` to every element of a `vector`, keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), or `iterator<T>` generator; returns a new `vector<U>` (free or method `c.map(f)`).
+**`map(c, fn f) -> vector<U>`** — applies `f` to every element of a `vector`, keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), or `iterator<T>` cursor; returns a new `vector<U>`, or over a cursor a cursor that runs `f` one item per step (free or method `c.map(f)`).
 
-**`filter(c, fn pred) -> vector<T>`** — returns a new `vector<T>` with only elements of `c` (`vector`, keyed collection, or generator) for which `pred` returns `true`.
+**`filter(c, fn pred) -> vector<T>`** — keeps only the elements of `c` for which `pred` returns `true`: a new `vector<T>` over a `vector` or keyed collection, a cursor over a cursor.
 
 **`reduce(c, init, fn f) -> U`** — left-folds over `c` (`vector`, keyed collection, or generator): starts from `init` of any type `U`, applies `f(acc, elm)` for each element in order.
 
 ### Closures
 
 A lambda that references variables from the enclosing scope is a **closure**.
-The captured values are **copied into the closure record at definition time**
-(value semantics, like Rust `move` closures).
+A captured scalar or `text` is **copied into the closure at definition time**; a captured
+struct or collection is shared.
 
 <!-- from tests/reference/closures.loft -->
 ```loft
@@ -219,23 +219,21 @@ that line is refused, and so is a name that already names a variable there.  Two
 cannot call each other, because the first is made before the second exists; declare those at file
 scope.  A generic function (`fn name<T>`) and an `operator` are declared at file scope too.
 
-**Who frees a shared capture (#682).**  A struct-reference or collection capture
+**Who frees a shared capture.**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends
 on where the capture came from, and the language does the bookkeeping for you:
 
 - Capturing a local the function **owns** hands ownership to the closure, so the
   store lives as long as the closure — that is what makes a factory (`fn make() ->
   fn(…)` returning a closure over a local) sound.
-- Capturing a **parameter**, or a local that only views into something else
-  (`ch = w.chunks[1]`, a `for ch in w.chunks` element), **borrows**: the store still
-  belongs to its original owner, which outlives the closure.
+- Capturing a **parameter**, or a `for ch in w.chunks` element, **borrows**: the store
+  still belongs to its original owner, which outlives the closure.  A plain bind
+  (`ch = w.chunks[1]`) is a copy, so a closure that captures it shares nothing with `w`.
 
 Both directions are automatic and need no annotation.  What you can rely on is the
 consequence: **passing a value into a function that captures it in a lambda never
 damages your copy**, and a returned closure never reads a store that has been
-freed.  Until #682 the first half was untrue — a captured parameter was freed when
-the closure record died, and the caller's value went dangling, typically surfacing
-as a crash much later in an unrelated function that touched the same value.
+freed.
 
 **Limitations:**
 - A **collection cannot hold a capturing closure** — `vector<fn(…)>` and the keyed

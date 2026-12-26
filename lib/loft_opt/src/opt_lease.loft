@@ -485,7 +485,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
 }
 
 // The type's own `OpDrop`, else NONE.
-fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
+pub fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
   }

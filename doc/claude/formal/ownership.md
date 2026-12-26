@@ -154,6 +154,24 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 back, over a buffer only ever made again in place or released, names that
                 buffer's store or nothing wherever its guard runs — on every path, every
                 pass of a loop — so that guard needs no run-time compare either.
+                A VECTOR BUFFER IS APART FROM THE CALL'S ARGUMENTS.  A callee that builds
+                its vector result in the buffer empties it on entry, before it reads an
+                argument, and may then read an argument in place while it fills the
+                buffer (`(R-GenInline)`'s view clause); both are right only when no
+                argument reaches the buffer's store.  The CALLER keeps that.  Each call
+                site has a buffer of its own, so a straight-line site hands a store no
+                live value is in.  A loop hands one site its buffer again, and a bind
+                that feeds itself (`v = f(v)`) would hand the store `v` now lives in: it
+                rotates two buffers, or, where the elements have a drop cascade, takes
+                the buffer aside so the callee mints.  A bind whose VALUE is a branch or
+                a block with that call where its value is (`v = if c { f(v) } else { v
+                }`, a `match`, `v = { …; f(v) }`) is the same bind at each such place,
+                and is lowered as those statements; a local bound that way, anywhere
+                in the body, is never renamed onto the function's own result buffer —
+                renamed, it would be the argument and the buffer of the arm's call at
+                once (`var_bound_to_branch`).  A record buffer is not covered: at
+                `x = f(x)` it is deliberately the record the parameter names
+                (`(H-CopySelf)`).
                 A buffer that IS A DESTINATION PLACE is the exception, and the only one:
                 where (R-Place) hands a call the place its result is going — the place
                 EXISTS at the call and no argument reaches it — the buffer is not a

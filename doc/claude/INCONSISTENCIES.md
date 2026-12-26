@@ -119,7 +119,7 @@ for x in 1..5 {
 ```
 
 The `#` suffix notation is used for two completely different purposes:
-- **Loop metadata** — `x#first`, `x#count`, `x#index`, `x#next`, `x#remove`: read or
+- **Loop metadata** — `x#first`, `x#count`, `x#index`, `x#after`, `x#remove`: read or
   write properties that are expressions or assignment targets.
 - **Loop control** — `x#break`: a statement that transfers control and has no value.
 

@@ -14,6 +14,8 @@
 //! And the other side of a buffer, in the caller: the elements a call delivered in one are owed
 //! their hooks ([`super::State::owed`]) until a hook runs on that store, and emptying it before
 //! loses them.  The finding is `hook-lost`; `LOFT_RECORDS_NO_OWED_HOOK=1` turns it off.
+//! The same where a closure's record takes a value over by a place in it (loft#3007), which
+//! `LOFT_RECORDS_NO_PLACE_TAKEN=1` turns off.
 
 use super::{LIVE, Pt, Pts, Run, State, Summary};
 use crate::data::{Type, Value};
@@ -234,6 +236,137 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-L-CapOne` — `OpSetDbRef(record, off, q)` into a slot the record's cascade frees: the
+    /// record takes over the store `q` names, and runs the hooks of `q`'s type.  Where the
+    /// store was made for a value `q` is a place in, the hooks outside `q` never run (loft#3007),
+    /// and where another slot of the build took the same store, the cascade frees it twice.
+    pub(super) fn place_taken(&mut self, args: &[Value], held: &Pts) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PLACE_TAKEN").is_some()) {
+            return;
+        }
+        let function = &self.data.def(self.d_nr).variables;
+        let held: Vec<Pt> = held.iter().copied().collect();
+        let (Some(w), Some(q), &[Pt::Store(k)]) = (
+            Self::first_var(args, 0),
+            Self::first_var(args, 2),
+            held.as_slice(),
+        ) else {
+            return;
+        };
+        let (Some(at), Type::Reference(place, _)) =
+            (Self::const_offset(args.get(1)), function.tp(q).base())
+        else {
+            return;
+        };
+        let Type::Reference(record, _) = function.tp(w).base() else {
+            return;
+        };
+        if !self.is_closure_record(w) {
+            return;
+        }
+        let frees = self.type_cascade_frees(*record).contains(&at);
+        // `@FR-L-CapFields` — each closure field of a struct has its own record, which ends when
+        // the field takes another closure: a store it releases is held by no other field.
+        if let Some(&(h, field)) = self.hosted_in.get(&w) {
+            let shared = self
+                .fields_took
+                .iter()
+                .any(|&(o, f, s, ends)| o == h && f != field && s == k && (ends || frees));
+            self.fields_took.push((h, field, k, frees));
+            if shared {
+                let detail = format!(
+                    "the closures in two fields of `{}` hold one store, and the closure in one \
+                     releases it while the other may still read it",
+                    self.var_name(h)
+                );
+                // The struct may leave with both: the read is then the caller's.
+                self.caller_contract_found.insert(super::Finding {
+                    kind: "use-after-end",
+                    site: k.site,
+                    detail: detail.clone(),
+                });
+                self.find("use-after-end", k.site, detail);
+            }
+        }
+        if !frees {
+            return;
+        }
+        // One build writes its slots in order, each once.
+        if self.taken.0 != w || self.taken.1.last().is_some_and(|&(o, _)| o >= at) {
+            self.taken = (w, Vec::new());
+        }
+        let twice = self.taken.1.iter().find(|(_, t)| *t == k).copied();
+        self.taken.1.push((at, k));
+        if let Some((first, _)) = twice {
+            let record = self.var_name(w);
+            let detail = format!(
+                "the record `{record}` takes one store over in two of its capture slots \
+                 (offsets {first} and {at}), and releases it through each"
+            );
+            // The release may be the caller's, where the closure leaves: no graph of this
+            // function follows it.
+            self.caller_contract_found.insert(super::Finding {
+                kind: "double-end",
+                site: k.site,
+                detail: detail.clone(),
+            });
+            self.find("double-end", k.site, detail);
+        }
+        if !self.data.any_drop_hook() {
+            return;
+        }
+        let made: BTreeSet<u32> = self
+            .sites
+            .get(k.site as usize)
+            .into_iter()
+            .flat_map(|s| &s.holders)
+            // @FR-O-Proxy asks oracle — which holder is the value and not a place in it.
+            .filter(|&&h| h < function.count() && function.tp(h).depend().is_empty())
+            .filter_map(|&h| match function.tp(h).base() {
+                Type::Reference(d, _) => Some(*d),
+                _ => None,
+            })
+            .collect();
+        let [value] = made.iter().copied().collect::<Vec<_>>()[..] else {
+            return;
+        };
+        if self.has_hook_outside(value, *place) {
+            let (record, name) = (self.var_name(w), self.var_name(q));
+            self.find(
+                "hook-lost",
+                k.site,
+                format!(
+                    "the record `{record}` releases a value through its capture `{name}`, a place \
+                     in it: the drop hooks outside `{name}` never run"
+                ),
+            );
+        }
+    }
+
+    /// Does a value of type `d` have a drop hook that releasing the `place` in it does not run?
+    fn has_hook_outside(&self, mut d: u32, place: u32) -> bool {
+        let mut seen = BTreeSet::new();
+        while d != place && seen.insert(d) {
+            if self.data.drop_hook_nr(d) != u32::MAX {
+                return true;
+            }
+            let hooked: Vec<&Type> = self
+                .data
+                .def(d)
+                .attributes()
+                .iter()
+                .map(|a| &a.typedef)
+                .filter(|t| self.data.type_owns_droppable_anywhere(t))
+                .collect();
+            match hooked.as_slice() {
+                [] => return false,
+                [one] if let Type::Reference(inner, _) = one.base() => d = *inner,
+                _ => return true,
+            }
+        }
+        false
+    }
+
     /// Is store `k` live with a value no hook has run on and nothing took?
     fn holds_unhooked(st: &State, k: super::SKey) -> bool {
         st.stores.get(&k).is_some_and(|i| i.has(LIVE))
@@ -307,7 +440,9 @@ impl Run<'_> {
         let Some(q) = link(args.get(1)) else {
             return;
         };
+        let nothing_there = st.installed.remove(&q);
         if st.set_aside.remove(&q)
+            || nothing_there
             || link(args.first()) == Some(q)
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_OVER").is_some())
         {

@@ -36,6 +36,8 @@ _TARGET_ONLY_ENV = (
     "LOFT_TRACE_HEADERS",
     "LOFT_SOURCE_ROOTS",
     "LOFT_PER_FILE",
+    "LOFT_SHIP",
+    "LOFT_INLINE_OPEN_LAMBDAS",
 )
 
 
@@ -419,13 +421,39 @@ def main(argv=None):
         cli_libs = []
         cli_project = ""
         targets = []
+        has_emit_c = False
+        has_native_emit = False
+        ship_build = False
+        lean = False
+        no_warn = False
+        deny_warn = False
         j = 0
         while j < len(args):
             tok = args[j]
-            if tok in ("--emit-c", "--native-emit") and j + 1 < len(args):
+            if tok == "--emit-c" and j + 1 < len(args):
+                has_emit_c = True
                 out_c = args[j + 1]
                 j += 2
-            elif tok in ("--native", "--native-c", "--ship", "--interpret", "--no-warnings", "--deny-warnings", "--production"):
+            elif tok == "--native-emit":
+                has_native_emit = True
+                if j + 1 < len(args) and not args[j + 1].startswith("-") and not args[j + 1].endswith(".loft"):
+                    out_c = args[j + 1]
+                    j += 2
+                else:
+                    j += 1
+            elif tok == "--ship":
+                ship_build = True
+                j += 1
+            elif tok == "--lean":
+                lean = True
+                j += 1
+            elif tok == "--no-warnings":
+                no_warn = True
+                j += 1
+            elif tok == "--deny-warnings":
+                deny_warn = True
+                j += 1
+            elif tok in ("--native", "--native-c", "--interpret", "--production"):
                 j += 1
             elif tok == "--lib" and j + 1 < len(args):
                 cli_libs.append(args[j + 1])
@@ -438,17 +466,40 @@ def main(argv=None):
             else:
                 targets.append(os.path.realpath(tok) if os.path.exists(tok) else tok)
                 j += 1
-        if not out_c or not targets:
+        if ship_build and has_emit_c:
+            print("loft: --ship: --emit-c writes C source only; compile it with your C compiler's release flags", file=sys.stderr)
+            return 2
+        if not targets:
+            print("loft: --emit-c needs an output `.c` path and an input `.loft` file", file=sys.stderr)
+            return 2
+        if not out_c and has_native_emit:
+            d = os.path.dirname(targets[0])
+            st = os.path.splitext(os.path.basename(targets[0]))[0]
+            ldir = os.path.join(d, ".loft") if d else ".loft"
+            os.makedirs(ldir, exist_ok=True)
+            out_c = os.path.join(ldir, f"{st}.c")
+        if not out_c:
             print("loft: --emit-c needs an output `.c` path and an input `.loft` file", file=sys.stderr)
             return 2
         lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+        if no_warn:
+            lflags.append("--no-warnings")
+        if deny_warn:
+            lflags.append("--deny-warnings")
+        run_env = dict(env)
+        if ship_build:
+            run_env["LOFT_SHIP"] = "1"
+            lflags.append("--ship")
+        elif has_native_emit and not lean:
+            lflags.append("--open-world")
+            run_env["LOFT_INLINE_OPEN_LAMBDAS"] = "1"
         tmp = scratch.run_dir("loft-lil-emit-c-")
         try:
             st_path = os.path.join(tmp, "prog.store")
-            p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, targets[0], std], env=env, timeout=timeout)
+            p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, targets[0], std], env=run_env, timeout=timeout)
             if p_e.returncode != 0 or not os.path.exists(st_path):
                 return p_e.returncode or 1
-            p_c = subprocess.run([cgen, st_path, out_c, lil_check.RUNTIME_DIR], env=env, timeout=timeout)
+            p_c = subprocess.run([cgen, st_path, out_c, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
             return p_c.returncode
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -514,18 +565,31 @@ def main(argv=None):
         specs = _collect_specs(targets)
         return _run_native_tests(runner, cgen, std, env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout)
 
-    # Non-test execution (`loft [--interpret | --native | --native-c] [--lib <dir>]... <file.loft> [args...]`)
+    # Non-test execution (`loft [--interpret | --native | --native-c | --ship] [--lib <dir>]... <file.loft> [args...]`)
     native_prog = False
+    ship_build = False
+    lean = False
+    interpret_explicit = False
     cli_libs = []
     cli_project = ""
     rest = []
     i = 0
     while i < len(args):
         t = args[i]
-        if not rest and t == "--interpret":
+        if not rest and t in ("--interpret", "--bytecode"):
+            interpret_explicit = True
+            native_prog = False
             i += 1
         elif not rest and t in ("--native", "--native-c"):
             native_prog = True
+            i += 1
+        elif not rest and t == "--ship":
+            ship_build = True
+            if not interpret_explicit:
+                native_prog = True
+            i += 1
+        elif not rest and t == "--lean":
+            lean = True
             i += 1
         elif not rest and t == "--lib" and i + 1 < len(args):
             cli_libs.append(args[i + 1])
@@ -545,6 +609,9 @@ def main(argv=None):
             rest.append(t)
             rest.extend(args[i + 1:])
             break
+    if ship_build and interpret_explicit:
+        print("loft: --ship: --interpret runs the program without building it; drop one of the two", file=sys.stderr)
+        return 2
     if not rest:
         print("usage: loft [test | --tests] [--interpret | --native | --native-c] [options] [file_or_dir]", file=sys.stderr)
         return 2
@@ -553,17 +620,24 @@ def main(argv=None):
     if not native_prog:
         p = subprocess.run([runner, "--pure", *lflags, std, prog, *prog_args], env=env, timeout=timeout)
         return p.returncode
+    run_env = dict(env)
+    if ship_build:
+        run_env["LOFT_SHIP"] = "1"
+        lflags.append("--ship")
+    elif not lean:
+        lflags.append("--open-world")
+        run_env["LOFT_INLINE_OPEN_LAMBDAS"] = "1"
     tmp = scratch.run_dir("loft-lil-native-prog-")
     try:
         st_path = os.path.join(tmp, "prog.store")
         c_path = os.path.join(tmp, "prog.c")
-        p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, prog, std], env=env, timeout=timeout)
+        p_e = subprocess.run([runner, "--emit-image", *lflags, st_path, prog, std], env=run_env, timeout=timeout)
         if p_e.returncode != 0 or not os.path.exists(st_path):
             return p_e.returncode or 1
-        p_c = subprocess.run([cgen, st_path, c_path, lil_check.RUNTIME_DIR], env=env, timeout=timeout)
+        p_c = subprocess.run([cgen, st_path, c_path, lil_check.RUNTIME_DIR], env=run_env, timeout=timeout)
         if p_c.returncode != 0 or not os.path.exists(c_path):
             return p_c.returncode or 3
-        rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(ROOT, c_path, lil_check.RUNTIME_DIR, env, timeout)
+        rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(ROOT, c_path, lil_check.RUNTIME_DIR, run_env, timeout)
         if rc_cc != 0 or not bin_path:
             sys.stderr.write(err_cc)
             return rc_cc or 1

@@ -203,8 +203,9 @@ python3 scripts/emit_compare.py prog.loft --out /tmp/emit
 ```
 
 It ends with the same report, and `/tmp/emit/0000-prog.loft.diff` is the difference, Rust's lines
-with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles.
-The form of `--ship` is not compared: loft in loft does not write it.  Only `same` is equal:
+with `-`.  Rust's side is `loft --emit-c`; `--form run` compares what `loft --native` compiles,
+and `--form ship` what `loft --ship` does, without assertions.  The report of the checks has a part
+for `emit-c` and one for `ship`.  Only `same` is equal:
 
 | Answer | Meaning |
 |---|---|
@@ -232,19 +233,24 @@ python3 scripts/unit_times.py github:lil_vm --top 5                          # t
 python3 scripts/unit_times.py github:lil_vm --against github:lil_vm:1 --top 5    # against the one before
 ```
 
-Each line is one file with its C compile in milliseconds and the size of its C in bytes:
+Each line is one file: its front end and its C compile in milliseconds, the compile's peak memory
+in KiB and the size of its C in bytes:
 
 ```
 total_ms  front_ms  front_kib  cc_ms  cc_kib  unit_bytes  file
 60054     -         -          60054  -       9685603     src/el_ex_loop.loft
 ```
 
+`-` is a cost nobody measured: a build made before `LOFT_BUILD_TIMES` kept the peak and the front
+end has it in those two columns, and so has a file whose front end took less than one sample of 5 ms.
+
 `--against` prints what moved, and `all files` as its last line.  Two builds ran on two machines,
 so a change of a tenth in every file is the machine; one file that moves alone is yours.
 `--by unit_bytes` sorts by the size of the C, which does not depend on the machine.
 
-The columns with `-` are not known for a build on GitHub.  Memory per process is in the lines of
-`LOFT_BUILD_TIMES=1`: `peak … MiB` names the file that needed most.
+A build compiles only the C that changed.  For the other files the compile is that of the last
+build that made the same C, and the first line says for how many.  `front_kib` stays `-`: one front
+end reads the whole program, and its memory is in the last line of `LOFT_BUILD_TIMES=1`.
 
 ## Which program fails, and in which step
 

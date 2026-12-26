@@ -130,7 +130,91 @@ impl LayoutDesc {
                 );
             return Err(format!("the dump does not read back exactly: {at}"));
         }
+        desc.sizes_hold()?;
         Ok(desc)
+    }
+
+    /// `@FR-S-Sound` for the layout an image is read through: a field's and an element's type
+    /// takes room, a field and a variant lie inside the type that holds them, and no type holds
+    /// itself other than through a collection.  A reader follows these offsets as they are, and
+    /// an element's size is what bounds how many of them a file can hold.
+    ///
+    /// Two kinds of type take no room of their own: a variant without fields, whose room and
+    /// tag are its enum's, and a type nothing holds, such as a generic's type variable.
+    fn sizes_hold(&self) -> Result<(), String> {
+        let name = |t: u16| self.names.get(&t).map_or("?", String::as_str);
+        let sized = |t: u16| {
+            if self.sizes.get(&t).is_some_and(|s| *s == 0) {
+                return Err(format!("the type `{}` has no size", name(t)));
+            }
+            Ok(())
+        };
+        // The types each type holds in place, and in how many places each type is held.
+        let mut holds: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+        let mut held: BTreeMap<u16, u32> = BTreeMap::new();
+        for (id, node) in &self.nodes {
+            let size = u32::from(self.sizes.get(id).copied().unwrap_or(0));
+            let parts: Vec<(u32, u16)> = match node {
+                LayoutNode::Record(fs) | LayoutNode::EnumValue(_, fs) => {
+                    for f in fs {
+                        sized(f.content)?;
+                    }
+                    fs.iter()
+                        .map(|f| (u32::from(f.position), f.content))
+                        .collect()
+                }
+                LayoutNode::Choices(vs) => vs
+                    .iter()
+                    .filter(|(t, _)| *t != u16::MAX)
+                    .map(|(t, _)| (0, *t))
+                    .collect(),
+                LayoutNode::Vector(e)
+                | LayoutNode::Array(e)
+                | LayoutNode::ChildRec(e)
+                | LayoutNode::FlatArray { elem: e, .. } => {
+                    sized(*e)?;
+                    continue;
+                }
+                LayoutNode::Iterated(it) => {
+                    sized(it.elem())?;
+                    continue;
+                }
+                _ => continue,
+            };
+            for (at, part) in parts {
+                if at + u32::from(self.sizes.get(&part).copied().unwrap_or(0)) > size {
+                    return Err(format!(
+                        "`{}` at byte {at} does not lie inside `{}`, which takes {size}",
+                        name(part),
+                        name(*id)
+                    ));
+                }
+                *held.entry(part).or_default() += 1;
+                holds.entry(*id).or_default().push(part);
+            }
+        }
+        // Types nothing holds are taken away until none is left; those of a ring stay.
+        let mut free: Vec<u16> = self
+            .nodes
+            .keys()
+            .filter(|t| !held.contains_key(t))
+            .copied()
+            .collect();
+        while let Some(t) = free.pop() {
+            for part in holds.remove(&t).unwrap_or_default() {
+                if let Some(n) = held.get_mut(&part) {
+                    *n -= 1;
+                    if *n == 0 {
+                        held.remove(&part);
+                        free.push(part);
+                    }
+                }
+            }
+        }
+        match held.keys().next() {
+            Some(t) => Err(format!("the type `{}` holds itself", name(*t))),
+            None => Ok(()),
+        }
     }
 
     /// The same description with its types renumbered by NAME, in name order — the form in

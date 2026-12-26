@@ -71,6 +71,21 @@ view of it (`q = o.i; fn() { q.a + o.k }`) frees it twice.  With it off (`keep_o
 borrow.  The bisect step for a second free in a `__closure_…` record's release, or a drop hook run
 twice there.  Guard: `L-CapOne/2929y-one-closure-that-captures-a-value-and-a-view-of-it-frees-it-once.loft`.
 
+**`LOFT_NO_HELD_RECORDS=1`** (`@FR-L-CapKeep`, `closure_keep::records_held`, BOTH backends) asks every
+fn-ref of a frame whether it takes over a displaced closure's captures.  By default only the
+fn-refs whose binds can give them a record of that build are asked, which keeps a function's C from
+growing with the square of its fn-refs.  A release that goes wrong only without the switch means a
+bind `records_held` does not see.  Guard: `tests/c_emit.rs`,
+`a_kept_record_handover_asks_only_the_names_that_can_hold_the_record`.
+
+**`LOFT_NO_VIEWED_VALUE_CAPTURE=1`** (`@FR-L-CapOne`, in the parser and the scope pass, BOTH backends) lets
+a lambda that captures a place in a value (`q = &o.i; fn() { q.n }`) capture that name only.  With it
+off (`Function::viewed_values`, `src/variables/mod.rs`) the lambda captures `o` as well, and `o`'s slot
+owns the store; a plain bind that can be copied takes its copy instead, where the closure may outlive
+it (`kept_plain_captures`, `src/scopes/view_walk.rs`).  The bisect step for a drop hook that never runs in a value a closure captured a
+place in, for a second free there, and for a refusal that names a value the closure does not
+mention.  Guard: `L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft`.
+
 **`LOFT_NO_LENT_CLOSURE_COPY=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) hands a named
 closure itself to a call whose answer nothing names (`f = made(4); either(c, f)()`).  With it off
 (`src/closure_copy.rs`), the caller hands over a copy, where every value `f` holds is one factory's

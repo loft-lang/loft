@@ -2213,6 +2213,16 @@ impl Parser {
                 }
                 Value::CallRef(v_nr, args)
             }
+            // `@FR-G-Mono` — a template lambda CALLED where it is made: the generator a cursor
+            // over a keyed collection walks (`keyed_cursor_cast`).  The instance calls its own
+            // instance of it, as it does one it only names.
+            Value::Call(d, args) if self.is_template_lambda(d) => {
+                let args = args
+                    .into_iter()
+                    .map(|a| self.rewrite_generic_type_defaults(a))
+                    .collect();
+                Value::Call(self.instantiate_template_lambda(d), args)
+            }
             // Everything else just carries children.  Recursion goes through the
             // `Value::for_each_child_mut` keystone rather than being re-enumerated here:
             // this walk must be TOTAL, because a marker it does not reach ships to the
@@ -2410,9 +2420,14 @@ impl Parser {
         let Ok(v) = u16::try_from(v) else {
             return Value::Null;
         };
-        if !self.param_writes_into(v, &val.result) {
+        let chosen = val
+            .operators
+            .first()
+            .is_some_and(|x| self.link_writes_into(v, x, &val.result));
+        if !self.param_writes_into(v, &val.result) && !chosen {
             return self.rewrite_generic_type_defaults(lowered);
         }
+        let src = val.result.clone();
         let Type::RefVar(inner) = self.vars.tp(v).base().clone() else {
             return self.rewrite_generic_type_defaults(lowered);
         };
@@ -2424,7 +2439,7 @@ impl Parser {
         }
         let value = self
             .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
-        self.write_into_param(&Value::Var(v), v, &value, &inner)
+        self.write_into_link(&Value::Var(v), v, &value, &inner, &src)
     }
 
     /// Lower a [`Parser::TV_OBJECT`] literal: a fresh record of the instance the open one

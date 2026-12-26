@@ -1266,6 +1266,15 @@ never carried it.
   pass (`probes/p5/2961-*.loft` of @PLN239), and a call's vector captured in a pass.  The store has
   one owning name at a time (`src/scopes/pass_handover.rs`, `returned_build.rs`).  Guards
   `2961i-*` to `2961k-*` (`L-CapOwn`), `2961l-*` (`L-CapKeep`).
+* **D-clo-55** *(opened and CLOSED 2026-12-25; loft#3007)* — `(L-CapOne)` within one record: a record that captured
+  only places in a value had no slot of the value's type, so the hooks outside the place never ran,
+  two places freed the store twice, and so did a place chosen on the run beside one of its values.
+  A link, or a place that owns a droppable, now captures the value as well
+  (`Function::viewed_values`), as a lambda does the closures a branch chose from; any other plain
+  bind takes the copy `(B-Copy)` says it is where the closure may outlive it
+  (`view_walk::kept_plain_captures`).  Guards: `L-CapOne/3007-…`, `L-CapFields/3007-…`,
+  `H-Copy-Refuse/3007-…`, `B-Copy/3007-…`.  A loop variable is D-clo-56, a parameter's place
+  D-clo-58.
 * **D-clo-53** *(opened 2026-12, CLOSED 2026-12-24; loft#2929)* — `(L-CapOne)` named no owner where a
   function answers EITHER of two lambdas and the closure they may share has no name that holds it on
   every run: an arm that is a call's answer, or a local bound again under a condition.  The parser
