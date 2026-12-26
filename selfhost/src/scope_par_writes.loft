@@ -16,10 +16,69 @@ struct LinkRow {
   targets: vector<integer> = []
 }
 
-struct Visited {
+// A function entered with a taint, and what the walks know of that entry.
+struct WalkEntry {
   fn_nr: integer,
   w_taint: integer,
-  c_taint: integer
+  c_taint: integer,
+  // The walk that entered it last, and the walk that left it as stopped at a function under way.
+  visited: integer = 0,
+  partial: integer = 0,
+  // Its place among the functions being walked, -1 where it is none of them.
+  at: integer = -1,
+  // Nothing is reachable from it, in any walk.
+  none: boolean = false
+}
+
+// The state of one deep parent-write walk, and what walks share (`par_writes::DeepWalk`).
+//
+// Within a walk a function entered once is not entered again: every arm returns on its first
+// found write, so a second entry of a function already left found nothing.  Across walks
+// `WalkEntry.none` remembers each entry that found nothing and did not stop at a function still
+// being walked below it: skipping it changes neither an answer nor the chain a found write
+// reports.  An entry that stopped at one still being walked is partial: reaching it again counts
+// as stopping at the bottom.
+struct DeepWalk {
+  entries: hash<WalkEntry[fn_nr, w_taint, c_taint]>,
+  // The number of the walk under way.
+  walk: integer,
+  // How many functions are being walked, and the lowest place an entry under way stopped at.
+  depth: integer,
+  low: integer
+}
+
+const NOT_STOPPED = 1000000000;
+
+fn new_walk() -> DeepWalk {
+  DeepWalk { entries: [], walk: 1, depth: 0, low: 0 }
+}
+
+// Start a walk from a new root, keeping what earlier walks found.
+fn walk_root_of(w: DeepWalk) {
+  w.walk += 1;
+  w.depth = 0;
+  w.low = NOT_STOPPED;
+}
+
+// Enters function `d` with a taint; false where this walk entered it before.
+fn enter(w: DeepWalk, d: integer, w_taint: integer, c_taint: integer) -> boolean {
+  cur = &w.entries[d, w_taint, c_taint];
+  if cur == null {
+    w.entries += [WalkEntry { fn_nr: d, w_taint: w_taint, c_taint: c_taint, visited: w.walk }];
+    return true;
+  }
+  if cur.visited == w.walk {
+    return false;
+  }
+  cur.visited = w.walk;
+  true
+}
+
+fn leave(w: DeepWalk, d: integer) {
+  cur = &w.entries[d, -1, -1];
+  if cur != null {
+    cur.visited = 0;
+  }
 }
 
 ALL_PARAM_BITS = 4611686018427387903;
@@ -38,13 +97,10 @@ pub fn worker_calls_parent_write_deep(b: ir::Bundle, worker_d_nr: integer) -> te
   if worker_d_nr < 0 || worker_d_nr >= len(b.data.definitions) {
     return "";
   }
-  def = b.data.definitions[worker_d_nr]!;
-  write_taint = visible_param_bits(def, 0);
-  closure_taint = visible_param_bits(def, 1);
-  links = collect_refvar_links(def, b);
-  visited: vector<Visited> = [];
-  worker_name = strip_n_prefix(def.name);
-  chain = walk_deep_parent_write(def.code[0] ?? ir::NdNull, b, worker_d_nr, write_taint, closure_taint, links, visited);
+  worker_name = strip_n_prefix(b.data.definitions[worker_d_nr]!.name);
+  // A worker placed from its header answers as its body did.
+  fact = own::placed_fact(b, worker_d_nr, FACT);
+  chain = if fact == null { worker_chain(b, worker_d_nr, new_walk()) } else if fact! == own::ABSENT { "" } else { fact_entry(fact!, "W") };
   if chain == "" {
     return "";
   }
@@ -56,6 +112,96 @@ pub fn worker_calls_parent_write_deep(b: ir::Bundle, worker_d_nr: integer) -> te
   } else {
     "{worker_name}{chain}"
   }
+}
+
+// The worker walk of `worker_calls_parent_write_deep` over `d`'s own body: the chain before the
+// worker's name is put in front of it.
+fn worker_chain(b: ir::Bundle, d: integer, w: DeepWalk) -> text {
+  def = &b.data.definitions[d]!;
+  if (def.code[0] ?? ir::NdNull) is NdNull {
+    return "";
+  }
+  write_taint = visible_param_bits(def, 0);
+  closure_taint = visible_param_bits(def, 1);
+  links = collect_refvar_links(def, b);
+  walk_root_of(w);
+  walk_deep_parent_write(def.code[0]!, b, d, write_taint, closure_taint, links, w)
+}
+
+// The header fact, its entries apart by `ENTRY_END`, key and chain by `KEY_END`.
+const FACT = "par_write";
+const ENTRY_END = 30;
+const KEY_END = 31;
+
+// The deep parent-write chains of every loft function as a header carries them ("": none), the
+// walks sharing what they found: the worker walk's (`W`), the chain with nothing tainted (`n`),
+// and with each parameter that can alias a store tainted alone, for writes (`w<i>`) and for
+// closures (`c<i>`).  A found write is due to one tainted source, so a caller's taint reads the
+// answer back from these (`placed_chain`).
+pub fn par_write_facts(b: ir::Bundle) -> vector<text> {
+  w = new_walk();
+  [for d in 0..len(b.data.definitions) { par_write_fact(b, d, w) }]
+}
+
+fn par_write_fact(b: ir::Bundle, d: integer, w: DeepWalk) -> text {
+  def = &b.data.definitions[d]!;
+  if !binds::is_loft_defined(def) {
+    return "";
+  }
+  entries: vector<text> = [];
+  add_chain(entries, "W", worker_chain(b, d, w));
+  links = collect_refvar_links(def, b);
+  code = def.code[0]!;
+  walk_root_of(w);
+  add_chain(entries, "n", walk_deep_parent_write(code, b, d, 0, 0, links, w));
+  for a in def.attributes {
+    i = a#index;
+    if i >= 64 {
+      break;
+    }
+    if a.hidden || starts_with(own::attr_label(a), "__") || !param_can_alias_store(a.typedef[0] ?? ir::TyVoid) {
+      continue;
+    }
+    walk_root_of(w);
+    add_chain(entries, "w{i}", walk_deep_parent_write(code, b, d, bit_of(i), 0, links, w));
+    walk_root_of(w);
+    add_chain(entries, "c{i}", walk_deep_parent_write(code, b, d, 0, bit_of(i), links, w));
+  }
+  entries.join("{ENTRY_END as character}")
+}
+
+fn add_chain(entries: vector<text>, key: text, chain: text) {
+  if chain != "" {
+    entries += ["{key}{KEY_END as character}{chain}"];
+  }
+}
+
+fn fact_entry(fact: text, key: text) -> text {
+  start = "{key}{KEY_END as character}";
+  for e in fact.split((ENTRY_END as character) ?? ' ') {
+    if starts_with(e, start) {
+      return e[start.size()..];
+    }
+  }
+  ""
+}
+
+// The chain a placed callee's header gives for a taint: the first tainted write parameter's, then
+// the first tainted closure parameter's, then the untainted one.
+fn placed_chain(fact: text, write_taint: integer, closure_taint: integer) -> text {
+  for i in 0..64 {
+    chain = if (write_taint & bit_of(i)) != 0 { fact_entry(fact, "w{i}") } else { "" };
+    if chain != "" {
+      return chain;
+    }
+  }
+  for i in 0..64 {
+    chain = if (closure_taint & bit_of(i)) != 0 { fact_entry(fact, "c{i}") } else { "" };
+    if chain != "" {
+      return chain;
+    }
+  }
+  fact_entry(fact, "n")
 }
 
 fn is_slot_cell(rhs: ir::Node, b: ir::Bundle) -> boolean {
@@ -424,16 +570,7 @@ fn callref_parent_write(target: integer, args: vector<ir::Node>, b: ir::Bundle, 
   ""
 }
 
-fn is_visited(visited: vector<Visited>, fn_nr: integer, w_taint: integer, c_taint: integer) -> boolean {
-  for x in visited {
-    if x.fn_nr == fn_nr && x.w_taint == w_taint && x.c_taint == c_taint {
-      return true;
-    }
-  }
-  false
-}
-
-fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>) -> text {
+fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: DeepWalk) -> text {
   if callee < 0 || callee >= len(b.data.definitions) {
     return "";
   }
@@ -458,8 +595,11 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     }
     return " → {strip_n_prefix(callee_def.name)}";
   }
+  // A callee placed from its header answers from the chains its body gave, one per tainted
+  // parameter.
+  placed = own::placed_fact(b, callee, FACT);
   callee_body = callee_def.code[0] ?? ir::NdNull;
-  if callee_body is NdNull {
+  if placed == null && (callee_body is NdNull) {
     return "";
   }
   next_w = 0;
@@ -482,12 +622,41 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
     next_w = write_taint;
     next_c = closure_taint;
   }
-  if is_visited(visited, callee, next_w, next_c) {
+  known = &visited.entries[callee, next_w, next_c];
+  if known != null && known.none {
     return "";
   }
-  visited += [Visited { fn_nr: callee, w_taint: next_w, c_taint: next_c }];
-  callee_links = collect_refvar_links(callee_def, b);
-  chain = walk_deep_parent_write(callee_body, b, callee, next_w, next_c, callee_links, visited);
+  if !enter(visited, callee, next_w, next_c) {
+    if known != null && known.at >= 0 {
+      if known.at < visited.low { visited.low = known.at; }
+    } else if known != null && known.partial == visited.walk {
+      visited.low = 0;
+    }
+    return "";
+  }
+  depth = visited.depth;
+  outer = visited.low;
+  visited.depth = depth + 1;
+  visited.low = NOT_STOPPED;
+  visited.entries[callee, next_w, next_c].at = depth;
+  chain = if placed == null {
+    callee_links = collect_refvar_links(callee_def, b);
+    walk_deep_parent_write(callee_body, b, callee, next_w, next_c, callee_links, visited)
+  } else if placed! == own::ABSENT {
+    ""
+  } else {
+    placed_chain(placed!, next_w, next_c)
+  };
+  visited.depth = depth;
+  visited.entries[callee, next_w, next_c].at = -1;
+  if chain == "" {
+    if visited.low >= depth {
+      visited.entries[callee, next_w, next_c].none = true;
+    } else {
+      visited.entries[callee, next_w, next_c].partial = visited.walk;
+    }
+  }
+  if outer < visited.low { visited.low = outer; }
   if chain == "" {
     ""
   } else {
@@ -496,7 +665,7 @@ fn call_deep_parent_write(callee: integer, args: vector<ir::Node>, b: ir::Bundle
 }
 
 // walk_deep_parent_write (`@FR-B-Ref-Write`)
-fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: &vector<Visited>) -> text {
+fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, write_taint: integer, closure_taint: integer, links: vector<LinkRow>, visited: DeepWalk) -> text {
   match value {
     NdCall { def_nr: callee, args } => {
       var = raw_write_to_captured(callee, args, current_fn, links, b, write_taint);
@@ -585,8 +754,7 @@ fn walk_deep_parent_write(value: ir::Node, b: ir::Bundle, current_fn: integer, w
 // or only reads.  A capture is named after the outer variable it is filled from.  The fallback
 // answers "every capture", never "none": an over-approximation can only refuse.
 pub fn closure_written_captures(b: ir::Bundle, lambda: integer) -> vector<text> {
-  visited: vector<Visited> = [];
-  closure_written_at(b, lambda, visited)
+  closure_written_at(b, lambda, new_walk())
 }
 
 struct ClosureWrittenScan {
@@ -594,7 +762,7 @@ struct ClosureWrittenScan {
   every: boolean,
 }
 
-fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRow>, clos_taint: integer, visited: &vector<Visited>, node: ir::Node, sc: ClosureWrittenScan) {
+fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRow>, clos_taint: integer, visited: DeepWalk, node: ir::Node, sc: ClosureWrittenScan) {
   if sc.every {
     return;
   }
@@ -656,8 +824,8 @@ fn walk_closure_written(b: ir::Bundle, def: ir::Definition, links: vector<LinkRo
   }
 }
 
-fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>) -> vector<text> {
-  if lambda < 0 || lambda >= len(b.data.definitions) || is_visited(visited, lambda, -1, -1) {
+fn closure_written_at(b: ir::Bundle, lambda: integer, visited: DeepWalk) -> vector<text> {
+  if lambda < 0 || lambda >= len(b.data.definitions) {
     return [];
   }
   def = &b.data.definitions[lambda]!;
@@ -671,7 +839,9 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>)
   if clos_attr < 0 || rec < 0 || rec >= len(b.data.definitions) {
     return [];
   }
-  visited += [Visited { fn_nr: lambda, w_taint: -1, c_taint: -1 }];
+  if !enter(visited, lambda, -1, -1) {
+    return [];
+  }
   captures: vector<text> = [for ca in b.data.definitions[rec]!.attributes { ca.name }];
   clos_taint = bit_of(clos_attr);
   links = collect_refvar_links(def, b);
@@ -681,7 +851,7 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>)
     walk_closure_written(b, def, links, clos_taint, visited, def.code[0]!, sc);
   }
   if sc.every {
-    unvisit(visited, lambda);
+    leave(visited, lambda);
     return captures;
   }
   for nd2 in sc.nested {
@@ -691,18 +861,6 @@ fn closure_written_at(b: ir::Bundle, lambda: integer, visited: &vector<Visited>)
       }
     }
   }
-  unvisit(visited, lambda);
+  leave(visited, lambda);
   out
-}
-
-fn unvisit(visited: &vector<Visited>, lambda: integer) {
-  at = -1;
-  for x in visited {
-    if x.fn_nr == lambda && x.w_taint == -1 && x.c_taint == -1 {
-      at = x#index;
-    }
-  }
-  if at >= 0 {
-    visited.remove(at);
-  }
 }
