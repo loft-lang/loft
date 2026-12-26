@@ -550,19 +550,31 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
   anchor = if src_dir == "" { "." } else { src_dir };
   crt::set_env("LOFT_SOURCE_DIR", anchor);
   crt::enter_source_dir(anchor, !has_cwd);
-  timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 0 };
-  r = make_cmd(exe_path, user_args).run(timeout: timeout_ms);
+  rc = crt::foreground([exe_path] + user_args, if timeout_secs > 0 { timeout_secs * 1000 } else { 0 });
   crt::leave_source_dir();
-  if r.stdout != "" {
-    print(r.stdout);
+  if rc < 0 {
+    eprintln("loft: cannot start {exe_path}");
+    return 1;
   }
-  if r.stderr != "" {
-    eprint(r.stderr);
+  if rc > 256 { crashed(rc - 256, abs_prog) } else { rc }
+}
+
+// Say what ended a program that did not end itself, and the code to pass on.  One that was told to stop
+// did not crash: interrupted, hung up on, terminated, or writing to nobody.
+pub fn crashed(signal: integer, prog: text) -> integer {
+  if [1, 2, 13, 15].contains(signal) {
+    return 1;
   }
-  if r.timed_out {
-    return 124;
+  bus = signal == 7;
+  what = if bus { "a bus error (SIGBUS)" } else if signal == 11 { "a segmentation fault (SIGSEGV)" } else if signal == 6 { "an abort (SIGABRT)" } else if signal == 9 { "killed (SIGKILL)" } else { "signal {signal}" };
+  eprintln("error: the program crashed: {what}");
+  if bus {
+    eprintln("  A compiled program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.");
   }
-  if r.code < 0 { 1 } else { r.code }
+  if bus || signal == 11 {
+    eprintln("  {if bus { "It also ends this way" } else { "A compiled program ends this way" }} when a recursion goes deeper than its stack holds.\n  `loft --interpret {prog}` stops such a recursion at 10000 calls and names the line it is on.");
+  }
+  128 + signal
 }
 
 fn extract_emitted_test_fns(c_src: text) -> vector<text> {

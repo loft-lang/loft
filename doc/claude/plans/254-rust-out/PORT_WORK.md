@@ -136,7 +136,8 @@ reads the feed; `pin` writes the lock the compiler reads, under the home the com
 cache and the lock are replaced whole; a manifest is read in the shapes the Rust reads; `search`
 finds a function by its name, in the index and in the standard library; an install writes the stubs of
 a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `compat`, `yank` and
-`publish` do what the Rust's do; and a `use` nothing nearer answers installs the release it needs.
+`publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
+`layout.lock`, `loft package` records it, and a compile warns of what a store would lose; and a `use` nothing nearer answers installs the release it needs.
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
@@ -144,9 +145,8 @@ no Rust, no network and no real key.
 |---|---|---|
 | 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
-| 3 | `maintain-registry` | read |
-| 4 | `loft layout` compares a `.dschema`; accepting, checking and releasing a `layout.lock` is missing, and with it the step of `loft package` that keeps the released layout | read |
-| 5 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | `loft layout upgrade <file> <store>…` is not ported: it says so and answers 1; a program that loads the store converts it | read |
+| 4 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -196,6 +196,7 @@ line was read here; the rest is the ledger pass's reading; none was run.
 | Order | Fault | Where | Checked |
 |---|---|---|---|
 | 11 | The store-records checker has no keyed re-mint rule (Part 9, item 2) | `store_records*.loft` | read |
+| 14 | A program that serves is not swapped for its edited source: the tool does not say where the source, the libraries and itself are (`LOFT_LIVE_*`), and does not know the build the program asks for (`LOFT_CHECK_ARTIFACT`, `LOFT_CHECK_WORLD`) | `lil_cli.loft`, `lil_c_driver.loft` | in the source |
 
 Done, each with a test that is red on its fault:
 
@@ -208,6 +209,7 @@ Done, each with a test that is red on its fault:
 | 10 | A stored name with more `..` than there are directories names no file | `lib/loft_ir/tests/loft_ir_test.loft` |
 | 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `tests/scripts/a-sidecar-that-is-not-one-refuses-its-image.loft` |
 | 13 | A GET is asked again on 502, 503 and 504, three times in all.  A program started and forgotten is let go of once it ends, its exit code kept: 300 of them left 301 dead entries in the process table, in Rust's interpreter too | `lib/process/tests-unix/many.loft` |
+| 15 | A compiled program has the terminal: what it writes is seen as it writes it, and it reads what is typed.  The tool kept all of it until the program ended, and gave it no input.  A crash is named | `selfhost/crt/tests/crt.loft` |
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was

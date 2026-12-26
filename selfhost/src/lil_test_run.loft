@@ -62,6 +62,7 @@ use lil_test_ann;
 use lil_test_diag;
 use debug_log;
 use lil_auto_install;
+use lil_layout;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -591,6 +592,7 @@ pub fn compile_bundle_with_placed(
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
+    lil_layout::warn(e.diags, b_for_lint, f);
     post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;

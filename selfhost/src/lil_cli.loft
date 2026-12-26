@@ -32,6 +32,7 @@ use lil_compat_cmd;
 use lil_project;
 use lil_new;
 use lil_migrate_long;
+use lil_layout;
 use lil_library_image;
 use lil_per_file;
 use lil_registry;
@@ -897,7 +898,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_intel::run_layout(std!, rest);
+      return lil_layout::run(std!, rest);
     } else if a == "repl" || a == "--repl" {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -911,7 +912,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_interactive::run_debugger(std!, rest, lib_dirs, project_dir);
     } else if a == "package" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_package::run_package(rest);
+      std: ir::Bundle? = null;
+      if !rest.contains("--tarball-only") && !rest.contains("--help") && !rest.contains("-h") {
+        std_rc = 0;
+        std = resolve_std_bundle(path_dir, path_given, std_rc);
+        if std == null { return std_rc; }
+      }
+      return lil_package::run_package(rest, fn(entry: text) -> text { lil_layout::release(std!, entry) });
     } else if a == "build-native" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));

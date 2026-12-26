@@ -523,57 +523,6 @@ pub fn run_tag(args: vector<text>) -> integer {
   0
 }
 
-pub fn run_layout(std: ir::Bundle, args: vector<text>) -> integer {
-  if len(args) < 2 {
-    eprintln("loft layout: usage: loft layout <accept|check> <file.loft>");
-    return 1;
-  }
-  sub = args[0]!;
-  fpath = args[1]!;
-  raw = file(fpath).content();
-  if raw == null {
-    eprintln("loft layout: cannot read {fpath}");
-    return 1;
-  }
-  src = raw ?? "";
-  ann = lil_test_ann::parse_annotations(src);
-  rep = lil_test_run::FileReport {
-    path: fpath, outcomes: [], passed: 0, failed: 0, ignored: 0, stop_code: 0, stop_reason: "", exit: 1,
-    is_script: false, diag_lines: [], diag_done: false, sandbox_policy_seen: false, sandbox_checked: false, cov_entries: [],
-  };
-  bases: vector<lil_test_run::TestBaseSlot> = [];
-  compiled = lil_test_run::compile_bundle_with_diags(std, std, fpath, src, ann, lil_test_ann::parse_selector(fpath), [], "", true, false, bases, rep);
-  if compiled == null {
-    for dl in rep.diag_lines { eprintln(dl); }
-    return 1;
-  }
-  schema_txt = report::schema_from(compiled!, report::type_count_of(std));
-  sidecar = "{fpath}.dschema";
-  if sub == "accept" {
-    if !file(sidecar).write(schema_txt).ok() {
-      eprintln("loft layout: cannot write {sidecar}");
-      return 1;
-    }
-    println("accepted layout at {sidecar}");
-    return 0;
-  }
-  if sub == "check" {
-    prev = file(sidecar).content();
-    if prev == null {
-      eprintln("loft layout: no baseline at {sidecar} (run `loft layout accept {fpath}`)");
-      return 1;
-    }
-    if (prev ?? "") != schema_txt {
-      eprintln("loft layout: layout drifted from {sidecar}");
-      return 1;
-    }
-    println("layout ok");
-    return 0;
-  }
-  eprintln("loft layout: unknown subcommand `{sub}` (expected `accept` or `check`)");
-  2
-}
-
 pub fn run_targets(args: vector<text>) -> integer {
   filt = if len(args) > 0 { args[0]! } else { "" };
   rows = [

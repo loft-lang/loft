@@ -160,8 +160,17 @@ pub fn packed(pkg_dir: text) -> Packed {
   out
 }
 
-// `loft package [path] [--tarball-only]`
-pub fn run_package(args: vector<text>) -> integer {
+// The program of the package at `dir`, "" without one.
+fn entry_of(dir: text) -> text {
+  m = lil_manifest::read(file("{dir}/loft.toml").content() ?? "");
+  at = "{dir}/{if m.entry != "" { m.entry } else { "src/{m.name}.loft" }}";
+  if is_file(at) { at } else { "" }
+}
+
+// `loft package [path] [--tarball-only]`.  `record` is given the program of the package and keeps what a
+// release of it stores, for the next one to be held against: "" when it did, else why this one may not
+// be released.  An archive that is only compared with another records nothing.
+pub fn run_package(args: vector<text>, record: fn(text) -> text) -> integer {
   tarball_only = false;
   pkg_dir = ".";
   for a in args {
@@ -174,6 +183,15 @@ pub fn run_package(args: vector<text>) -> integer {
       pkg_dir = a;
     } else {
       eprintln("loft package: unknown option `{a}`");
+      return 1;
+    }
+  }
+  // (Before it is packed, so that the archive has it too.)
+  entry = entry_of(pkg_dir);
+  if !tarball_only && entry != "" {
+    why = record(entry);
+    if why != "" {
+      eprintln("loft package: {why}\nloft package: not released — the layout baseline was not recorded");
       return 1;
     }
   }

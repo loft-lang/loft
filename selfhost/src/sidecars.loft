@@ -33,7 +33,7 @@ fn tp_size(ts: vector<ir::DbType>, k: integer) -> integer {
 // The types reachable from `roots` through their layout — fields, collection elements, child
 // records, variants: the closure the layout hash commits to and the @PLN105 layout descriptor
 // walks, one walk for both.
-fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
+pub fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
   seen: vector<integer> = [];
   stack: vector<integer> = [];
   for r in roots {
@@ -283,6 +283,33 @@ pub fn described(ts: vector<ir::DbType>, roots: vector<integer>) -> Described {
     hash: limbs_to_dec(fnv1a_limbs(dump)),
     root: if len(roots) == 1 { tp_name(ts, roots[0]!) } else { "" }
   }
+}
+
+// Leads the list of the fields that may be absent, so that none is not taken for not looked at.
+const NULLS_MARK = "nn/1";
+
+// Which fields may be absent: `integer` and `integer?` lie the same and read differently.  The mark
+// in front says that it was looked at.
+pub fn absent_fields(b: const ir::Bundle, roots: const vector<integer>) -> text {
+  lines: vector<text> = [];
+  for d in b.data.definitions {
+    if d.known_type == 65535 || !roots.contains(d.known_type) {
+      continue;
+    }
+    names: vector<text> = [];
+    for a in d.attributes {
+      match a.typedef[0] {
+        TyOptional => { names += [a.name]; },
+        _ => {}
+      }
+    }
+    if len(names) > 0 {
+      names.sort();
+      lines += ["{d.name}:{names.join(",")}"];
+    }
+  }
+  lines.sort();
+  if len(lines) == 0 { NULLS_MARK } else { "{NULLS_MARK};{lines.join(";")}" }
 }
 
 fn fnv1a_limbs(dump: text) -> vector<integer> {
@@ -591,7 +618,7 @@ fn root_tp_of_var(b: ir::Bundle, f: ir::Function, v: integer) -> integer {
 
 // `minted_as`: the root type a store holding a value of `t` is minted as, or no type of the
 // table for a type that names none, an untyped `reference`.
-fn minted_as(b: ir::Bundle, t: ir::TypeT) -> integer {
+pub fn minted_as(b: ir::Bundle, t: ir::TypeT) -> integer {
   bt = scope_fn::base(t);
   match bt {
     TyReference { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.known_type } else { -1 },

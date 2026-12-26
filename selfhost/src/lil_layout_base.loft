@@ -1,0 +1,409 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I70 — the layout a project was released with, kept in `layout.lock` beside its `loft.toml`: which
+// types it holds, where the value of a computed field comes from (`@FR-L-Upgrade-Source`), and what a
+// store of that release goes through in the program as it is now.
+use ir;
+use lil_layout_change;
+use lil_layout_text;
+use lil_manifest;
+use lil_release;
+use scope_fn;
+use sidecars;
+
+const DEF_FUNCTION = 1;
+const DEF_ENUM = 3;
+const DEF_STRUCT = 5;
+const NO_TYPE = 65535;
+const FACTS = "--facts--\n";
+const SOURCES = "--sources--\n";
+
+pub struct Baseline {
+  // The release it was recorded as, "" for none.
+  pub version: text,
+  pub dump: text,
+  pub facts: text,
+  // A line for each computed field: `Item.count <- inner.label since 2.0`.
+  pub sources: text,
+}
+
+// What the program is, where its project is, and the versions its `loft.toml` names.
+pub struct Program {
+  pub b: ir::Bundle,
+  pub project: text,
+  pub version: text,
+  // The oldest release whose stores it reads, "" for all.
+  pub floor: text,
+}
+
+pub struct Report {
+  // Why the baseline cannot be read, "" when it can.
+  pub problem: text,
+  pub made: vector<text>,
+  pub refused: vector<lil_layout_change::Refusal>,
+}
+
+// The program whose file is `entry`, by its whole path.
+pub fn program_of(b: ir::Bundle, entry: text) -> Program {
+  project = project_of(entry);
+  m = lil_manifest::read(file("{project}/loft.toml").content() ?? "");
+  Program { b: b, project: project, version: m.version, floor: m.data_floor }
+}
+
+// The directory of the project a file is of, its own without one.
+pub fn project_of(entry: text) -> text {
+  up = entry.dir();
+  #ends "each round takes one name off the path"
+  while up != "" {
+    if exists("{up}/loft.toml") {
+      return up;
+    }
+    up = up[0..up.rfind("/") ?? 0];
+  }
+  entry.dir()
+}
+
+pub fn file_of(project: text) -> text { "{project}/layout.lock" }
+
+pub fn kept(project: text) -> text? {
+  file(file_of(project)).content() ?? file("{project}/.loft/layout.lock").content()
+}
+
+pub fn read(t: text) -> Baseline? {
+  from = t.find("\n--\n") ?? return null;
+  head = t[0..from].split('\n');
+  if !["LOFT-DSCHEMA v1", "LOFT-DSCHEMA v2", "LOFT-DSCHEMA v3"].contains(head[0]!) {
+    return null;
+  }
+  out = Baseline { version: "", dump: t[from + 4..size(t)], facts: "", sources: "" };
+  for l in head {
+    if l.starts_with("version=") { out.version = l[8..size(l)]; }
+  }
+  at = out.dump.find(FACTS);
+  if at != null {
+    out.facts = out.dump[at! + size(FACTS)..size(out.dump)];
+    out.dump = out.dump[0..at!];
+  }
+  at = out.facts.find(SOURCES);
+  if at != null {
+    out.sources = out.facts[at! + size(SOURCES)..size(out.facts)];
+    out.facts = out.facts[0..at!];
+  }
+  out
+}
+
+// ---- The types whose values outlive the program ---------------------------------------------------
+
+fn is_users(b: const ir::Bundle, d: const ir::Definition) -> boolean {
+  (d.def_type == DEF_STRUCT || d.def_type == DEF_ENUM) && !d.name.starts_with("__") && !d.name.contains("<") && d.known_type != NO_TYPE && !ir::is_stdlib_source(d.position.file)
+}
+
+// The type of a value a store call is given, -1 where the program does not say it.
+fn given(b: ir::Bundle, f: ir::Function, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => sidecars::minted_as(b, f.variables[v]?.type_def[0] ?? ir::TyVoid),
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      if d.name == "OpGetField" && len(args) > 2 {
+        match args[2]! { NdInt { n: tp } => tp, _ => -1 }
+      } else {
+        sidecars::minted_as(b, d.returned[0] ?? ir::TyVoid)
+      }
+    },
+    _ => -1
+  }
+}
+
+// The types handed to a store file or to the next build; false when one of them can be any type.
+fn handed(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  known = true;
+  match u {
+    NdCall { def_nr, args } => {
+      name = b.data.definitions[def_nr]?.name ?? "";
+      if (name.starts_with("n_store_load") || name.starts_with("n_store_persist") || name == "n_swap_world") && len(args) > 0 {
+        tp = given(b, f, args[0]!);
+        if tp < 0 || tp == NO_TYPE { known = false; } else { out += [tp]; }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !handed(b, f, c, out) { known = false; }
+  }
+  known
+}
+
+// Those a value of `seeds` holds or points at.
+fn reached(ts: vector<ir::DbType>, seeds: vector<integer>) -> vector<integer> {
+  todo = [for s in seeds { s }];
+  all = sidecars::layout_closure(ts, todo);
+  more = true;
+  #ends "each round adds a type of the program's table that was not there"
+  while more {
+    more = false;
+    for t in all {
+      fields: vector<ir::DbField> = match ts[t]!.parts[0] {
+        PtStruct { fields: fs } => fs,
+        PtEnumValue { fields: fs } => fs,
+        _ => []
+      };
+      for f in fields {
+        if f.target >= 0 && f.target < len(ts) && !all.contains(f.target) && !todo.contains(f.target) {
+          todo += [f.target];
+          more = true;
+        }
+      }
+    }
+    if more { all = sidecars::layout_closure(ts, todo); }
+  }
+  all
+}
+
+// The user's types that a baseline holds: what a store call names, what is `pub` in the project — a
+// library's user may store it — and what those hold.  All of them when a call does not say which.
+fn outliving(p: Program) -> vector<integer> {
+  b = p.b;
+  all = [for d in b.data.definitions if is_users(b, d) { d.known_type }];
+  seeds: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.def_type == DEF_FUNCTION && len(d.code) > 0 && !ir::is_stdlib_source(d.position.file) && !handed(b, d.variables, d.code[0]!, seeds) {
+      return all;
+    }
+    if d.pub_visible && is_users(b, d) && d.position.file.starts_with("{p.project}/") { seeds += [d.known_type]; }
+  }
+  set = reached(b.types, seeds);
+  [for t in all if set.contains(t) { t }]
+}
+
+// ---- Where a computed field's value comes from ------------------------------------------------------
+
+// A stored field that is read: its path from the record, and the struct it is, -1 for no struct.
+struct Read {
+  path: text,
+  tp: integer,
+}
+
+fn field_read(b: ir::Bundle, item: integer, n: ir::Node, found: &vector<text>) -> Read? {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => if v == 0 { Read { path: "", tp: item } } else { null },
+    NdCall { def_nr, args } => {
+      name = b.data.definitions[def_nr]?.name ?? "";
+      if !name.starts_with("OpGet") || len(args) < 2 {
+        return null;
+      }
+      base = field_read(b, item, args[0]!, found);
+      at = match args[1]! { NdInt { n: i } => i, _ => -1 };
+      if base == null || base!.tp < 0 || at < 0 {
+        return null;
+      }
+      fields: vector<ir::DbField> = match b.types[base!.tp]!.parts[0] { PtStruct { fields: fs } => fs, _ => [] };
+      for f in fields {
+        if f.position == at && !f.name.starts_with("#") && f.name != "enum" {
+          path = if base!.path == "" { f.name } else { "{base!.path}.{f.name}" };
+          if !found.contains(path) { found += [path]; }
+          within = match b.types[f.content]!.parts[0] { PtStruct => f.content, _ => -1 };
+          return Read { path: path, tp: within };
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+fn reads_of(b: ir::Bundle, item: integer, n: ir::Node, found: &vector<text>) {
+  u = scope_fn::unspan(n);
+  _ = field_read(b, item, u, found);
+  match u {
+    NdCall { def_nr } => {
+      // A default that needs room of its own is a function of the record.
+      d = b.data.definitions[def_nr]!;
+      if d.name.contains("___dflt_") && len(d.code) > 0 { reads_of(b, item, d.code[0]!, found); }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) { reads_of(b, item, c, found); }
+}
+
+// `old` is the section this one follows: a line it has too keeps the release that first said it.
+pub fn sources_of(p: Program, roots: const vector<integer>, old: text) -> text {
+  before = old.split('\n');
+  lines: vector<text> = [];
+  for d in p.b.data.definitions {
+    if d.def_type != DEF_STRUCT || !roots.contains(d.known_type) || !is_users(p.b, d) { continue; }
+    for a in d.attributes {
+      if a.constant || len(a.value) == 0 { continue; }
+      found: vector<text> = [];
+      reads_of(p.b, d.known_type, a.value[0]!, found);
+      // (The way to a field that is read is no source.)
+      ends: vector<text> = [];
+      for f in found {
+        last = true;
+        for g in found { if g.starts_with("{f}.") { last = false; } }
+        if last { ends += [f]; }
+      }
+      if len(ends) == 0 { continue; }
+      ends.sort();
+      head = "{d.name}.{a.name} <- {ends.join(", ")}";
+      since = p.version;
+      for l in before { if l.starts_with("{head} since ") { since = l[size(head) + 7..size(l)]; } }
+      lines += [if since == "" { "{head}\n" } else { "{head} since {since}\n" }];
+    }
+  }
+  lines.sort();
+  lines.join("")
+}
+
+fn struct_named(b: const ir::Bundle, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.def_type == DEF_STRUCT && d.name == name { return d#index; }
+  }
+  -1
+}
+
+// The field at which `path` leaves the struct `d`, as `Inner.label`; "" when it is all there.
+fn broken_at(b: const ir::Bundle, d: integer, path: text) -> text {
+  here = d;
+  for seg in path.split('.') {
+    s = b.data.definitions[here]!;
+    next = -1;
+    there = false;
+    for a in s.attributes {
+      if a.name == seg {
+        there = true;
+        next = match scope_fn::base(a.typedef[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+      }
+    }
+    if !there { return "{s.name}.{seg}"; }
+    if next < 0 || b.data.definitions[next]!.def_type != DEF_STRUCT { return ""; }
+    here = next;
+  }
+  ""
+}
+
+// The values that are gone: a field was computed from one that this program no longer has, and stores
+// from before it was computed hold neither.
+fn lost(p: Program, roots: const vector<integer>, sources: text, routines: const vector<lil_layout_change::Routine>) -> vector<lil_layout_change::Refusal> {
+  out: vector<lil_layout_change::Refusal> = [];
+  for line in sources.split('\n') {
+    arrow = line.find(" <- ") ?? continue;
+    target = line[0..arrow];
+    dot = target.find(".") ?? continue;
+    item = target[0..dot];
+    from = line.find(" since ") ?? size(line);
+    since = line[from + 7..size(line)] ?? "";
+    d = struct_named(p.b, item);
+    if d < 0 || !roots.contains(p.b.data.definitions[d]!.known_type) || broken_at(p.b, d, target[dot + 1..size(target)]) != "" { continue; }
+    if len([for r in routines if r.item == item { 1 }]) > 0 { continue; }
+    if p.floor != "" && since != "" && lil_release::compare(p.floor, since) >= 0 { continue; }
+    first = if since == "" { "the baseline" } else { since };
+    cure = if since == "" { "record releases in loft.toml" } else { "raise `data_compatible_with` to \"{since}\"" };
+    for path in line[arrow + 4..from].split(',') {
+      dropped = broken_at(p.b, d, path.trim());
+      if dropped != "" {
+        out += [lil_layout_change::Refusal { at: target, why: "{dropped} is dropped, and {first} computes {target} from it: a store older than that holds no {target} and would lose the value — write `fn upgrade(from: Release, old: <the old fields>, item: {item})`, or {cure}" }];
+      }
+    }
+  }
+  out
+}
+
+// ---- The routines that finish a load -------------------------------------------------------------------
+
+fn struct_of(b: const ir::Bundle, a: const ir::Attribute) -> integer {
+  match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+    TyReference { n } => if b.data.definitions[n]!.def_type == DEF_STRUCT { n } else { -1 },
+    _ => -1
+  }
+}
+
+// `fn upgrade(from: Release, old: …, item: …)`, one or a set of them.
+fn routines_of(b: const ir::Bundle) -> vector<lil_layout_change::Routine> {
+  out: vector<lil_layout_change::Routine> = [];
+  for d in b.data.definitions {
+    if d.def_type != DEF_FUNCTION || (d.name != "n_upgrade" && !d.name.starts_with("t_7Release_upgrade")) || len(d.attributes) != 3 { continue; }
+    s = [for a in d.attributes { struct_of(b, a) }];
+    if s[0]! < 0 || s[1]! < 0 || s[2]! < 0 || b.data.definitions[s[0]!]!.name != "Release" { continue; }
+    out += [lil_layout_change::Routine { item: b.data.definitions[s[2]!]!.name, old: b.data.definitions[s[1]!]!.name }];
+  }
+  out
+}
+
+// ---- The two questions -----------------------------------------------------------------------------------
+
+// The text to keep as this release's baseline; `types` is how many of the user's types it holds.
+pub fn recorded(p: Program, types: &integer) -> text {
+  roots = outliving(p);
+  types = len(roots);
+  before = read(kept(p.project) ?? "");
+  sources = sources_of(p, roots, before?.sources ?? "");
+  l = sidecars::described(p.b.types, roots);
+  schema = sidecars::absent_fields(p.b, roots);
+  if l.root == "" && l.facts == "" && p.version == "" && sources == "" {
+    return "LOFT-DSCHEMA v1\nhash={l.hash}\nschema={schema}\n--\n{l.dump}";
+  }
+  root = if l.root == "" { "" } else { "root={l.root}\n" };
+  version = if p.version == "" { "" } else { "version={p.version}\n" };
+  "LOFT-DSCHEMA v3\nhash={l.hash}\nschema={schema}\n{root}{version}--\n{l.dump}{FACTS}{l.facts}{if sources == "" { "" } else { "{SOURCES}{sources}" }}"
+}
+
+fn ordered(all: vector<lil_layout_change::Refusal>) -> vector<lil_layout_change::Refusal> {
+  whys = [for r in all { r.why }];
+  whys.sort();
+  out: vector<lil_layout_change::Refusal> = [];
+  for w in whys {
+    for r in all {
+      if r.why == w && len([for o in out if o.why == w { 1 }]) == 0 { out += [r]; }
+    }
+  }
+  out
+}
+
+// What a store of the baseline goes through in this program: null without a baseline, and for one that
+// it can take as it is.
+pub fn upgrades(p: Program) -> Report? {
+  text_kept = kept(p.project) ?? return null;
+  out = Report { problem: "", made: [], refused: [] };
+  base = read(text_kept);
+  if base == null {
+    out.problem = "the baseline is unreadable — delete `layout.lock` and accept again";
+    return out;
+  }
+  roots = outliving(p);
+  routines = routines_of(p.b);
+  ts = p.b.types;
+  names = [for r in roots { ts[r]!.name }];
+  wide = [for r in roots { r }];
+  // (A release's own stores need no routine: it is for those of an earlier one.)
+  mine = [for r in routines if p.version != "" && (base!.version == "" || lil_release::compare(base!.version, p.version) < 0) { r }];
+  for r in mine {
+    d = struct_named(p.b, r.old);
+    if d >= 0 { wide += [p.b.data.definitions[d]!.known_type]; }
+  }
+  l = sidecars::described(ts, wide);
+  old = lil_layout_text::read(base!.dump, base!.facts);
+  now = lil_layout_text::read(l.dump, l.facts);
+  out.problem = if old.problem != "" { old.problem } else { now.problem };
+  if out.problem != "" {
+    return out;
+  }
+  c = lil_layout_change::between(old, now, names, mine);
+  out.made = c.made;
+  for k in old.kinds {
+    capital = size(k.name) > 0 && k.name.byte_at(0) >= 'A' as integer && k.name.byte_at(0) <= 'Z' as integer;
+    if k.form != "base" && capital && !k.name.contains("::") && !names.contains(k.name) && len([for t in ts if t.name == k.name { 1 }]) == 0 {
+      out.made += ["{k.name} is gone: a store whose root is a `{k.name}` cannot be read"];
+    }
+  }
+  out.made.sort();
+  all = [for r in c.refused { lil_layout_change::Refusal { at: r.at, why: "{r.at} — {r.why}" } }];
+  all += lost(p, roots, base!.sources, routines);
+  out.refused = ordered(all);
+  if len(out.made) + len(out.refused) == 0 {
+    return null;
+  }
+  out
+}

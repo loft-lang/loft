@@ -44,3 +44,14 @@ fn test_a_claim_holds_until_it_is_let_go() {
   assert(again >= 0, "free again: {again}");
   crt::unclaim(again, f);
 }
+
+// A program that is given this one's place: its end is told apart from its not being there.
+#test
+fn test_a_program_in_the_foreground() {
+  assert(crt::foreground(["sh", "-c", "exit 3"]) == 3, "its exit code");
+  assert(crt::foreground(["sh", "-c", "test \"$1\" = 'a b' && test \"$2\" = '' && test \"$3\" = -x", "sh", "a b", "", "-x"]) == 0, "its arguments");
+  assert(crt::foreground(["sh", "-c", "kill -9 $$"]) == 265, "a signal");
+  assert(crt::foreground(["sleep", "20"], 50) == 124, "stopped in time");
+  assert(crt::foreground(["/no/such/program"]) == -1, "not there");
+  assert(crt::foreground([]) == -1, "nothing");
+}

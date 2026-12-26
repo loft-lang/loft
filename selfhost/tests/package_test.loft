@@ -66,7 +66,7 @@ fn test_a_package_is_packed_alike_wherever_it_lies() {
   for made in [".git/x", "target/x", ".loft/x", "src/node_modules/x", "old.tar.gz", "OLD.TAR"] { put(b, made, "left behind"); }
   _ = run("touch -d 2001-02-03 {process::path("{b}/src/pen.loft")}");
   assert([for f in lil_package::files_of(b) { f }].join(" ") == "loft.toml src/pen.loft", lil_package::files_of(b).join(" "));
-  for d in [a, b, b] { assert(lil_package::run_package([d, "--tarball-only"]) == 0, "packed"); }
+  for d in [a, b, b] { assert(lil_package::run_package([d, "--tarball-only"], fn(entry: text) -> text { "recorded {entry}" }) == 0, "packed"); }
   one = read_bytes("{a}/pen-0.1.0.tar.gz") ?? [];
   assert(len(one) > 100 && one == (read_bytes("{b}/pen-0.1.0.tar.gz") ?? []), "the same bytes");
   assert(run("tar -tzf {process::path("{a}/pen-0.1.0.tar.gz")}") == "pen-0.1.0/loft.toml\npen-0.1.0/src/pen.loft\n", "all in one directory");
