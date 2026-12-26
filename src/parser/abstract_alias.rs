@@ -349,22 +349,28 @@ impl Parser {
         if is_plainish(got) || !self.attr_fact_of(callee, param).is_plain() {
             return false;
         }
-        let template = self.template_of(callee);
-        self.data
-            .def(template)
+        let template = self.data.def(self.template_of(callee));
+        let first_bounded = !template.bounds.is_empty();
+        template
             .attributes
             .get(param)
-            .is_some_and(|attr| self.binds_opaque(&attr.typedef, got, bounds))
+            .is_some_and(|attr| self.binds_opaque(&attr.typedef, got, first_bounded, bounds))
     }
 
     /// Does a place declared `tp` hand a value whose fact is `got` on without reading it?  What
     /// decides it is where the alias meets a TYPE VARIABLE, position by position: the variable
-    /// itself, the element of a vector or of a cursor (`iterator<T>`), a tuple's member, a
-    /// lambda's answer.  A variable without a bound of its own is opaque to the generic, so it
-    /// takes the alias and stands for it from there on; one with a bound (`sort<T: Ordered>`)
-    /// reads the representation, as every concrete type does.  An untyped `vector` reads
-    /// nothing.
-    fn binds_opaque(&self, tp: &Type, got: &AliasFact, bounds: &mut Bounds) -> bool {
+    /// itself, the element of a vector or of a cursor (`iterator<T>`), a lambda's answer.  A variable without a bound of its own is opaque to the generic, so it
+    /// takes the alias and stands for it from there on, and so does any variable of a generic
+    /// whose first carries none (`sort_by<T, K: Ordered>`, `first_bounded` false).  A bounded
+    /// one of any other (`sort<T: Ordered>`) reads the representation, as every concrete type
+    /// does.  An untyped `vector` reads nothing.
+    fn binds_opaque(
+        &self,
+        tp: &Type,
+        got: &AliasFact,
+        first_bounded: bool,
+        bounds: &mut Bounds,
+    ) -> bool {
         if let Some(v) = self.type_var(tp) {
             if let Some((_, f)) = bounds.iter().find(|(b, _)| *b == v) {
                 return fits(f, got);
@@ -372,7 +378,7 @@ impl Parser {
             if is_plainish(got) {
                 return true;
             }
-            if !self.data.def(v).bounds.is_empty() {
+            if first_bounded && !self.data.def(v).bounds.is_empty() {
                 return false;
             }
             bounds.push((v, got.clone()));
@@ -380,21 +386,15 @@ impl Parser {
         }
         match (tp.base(), got) {
             (Type::Vector(elem, _), AliasFact::Vector(inner)) => {
-                matches!(elem.base(), Type::Unknown(_)) || self.binds_opaque(elem, inner, bounds)
+                matches!(elem.base(), Type::Unknown(_))
+                    || self.binds_opaque(elem, inner, first_bounded, bounds)
             }
             (Type::Iterator(elem, ..), AliasFact::Vector(inner)) => {
-                self.binds_opaque(elem, inner, bounds)
-            }
-            (Type::Tuple(ts), AliasFact::Tuple(gs)) => {
-                ts.len() == gs.len()
-                    && ts
-                        .iter()
-                        .zip(gs)
-                        .all(|(t, g)| self.binds_opaque(t, g, bounds))
+                self.binds_opaque(elem, inner, first_bounded, bounds)
             }
             // `fn(T) -> U` taking a lambda: what the lambda yields is what `U` stands for
             (Type::Function(_, ret, ..), AliasFact::Lambda(yielded)) => {
-                self.binds_opaque(ret, yielded, bounds)
+                self.binds_opaque(ret, yielded, first_bounded, bounds)
             }
             (_, got) => is_plainish(got),
         }
@@ -409,9 +409,6 @@ impl Parser {
         match tp.base() {
             Type::Vector(elem, _) | Type::Iterator(elem, ..) => {
                 AliasFact::vector(self.bound_fact(elem, bounds))
-            }
-            Type::Tuple(ts) => {
-                AliasFact::tuple(ts.iter().map(|t| self.bound_fact(t, bounds)).collect())
             }
             _ => AliasFact::Plain,
         }
@@ -433,14 +430,19 @@ impl Parser {
     }
 
     /// The fact a call to `d` answers: its declared result, or — for a generic whose type
-    /// variables the arguments bound to abstract facts — those facts in the result's place.
+    /// variables the arguments bound to abstract facts — those facts in the result's place.  A
+    /// cursor it answers carries them where it takes one (`map`, `filter`).
     fn call_result(&self, d: u32, bounds: &Bounds) -> AliasFact {
         let declared = self.result_fact_of(d);
         if !declared.is_plain() || bounds.is_empty() {
             return declared;
         }
-        let template = self.template_of(d);
-        self.bound_fact(&self.data.def(template).returned, bounds)
+        let template = self.data.def(self.template_of(d));
+        let cursor = |tp: &Type| matches!(tp.base(), Type::Iterator(..));
+        if cursor(&template.returned) && !template.attributes.iter().any(|a| cursor(&a.typedef)) {
+            return declared;
+        }
+        self.bound_fact(&template.returned, bounds)
     }
 
     /// The builtins over a vector that hand each element to a predicate and answer a plain
@@ -592,8 +594,8 @@ impl Parser {
         }
         if self.last_called == u32::MAX
             && Self::predicate_builtin(name)
-            && let [AliasFact::Vector(_), predicate] = positional
-            && is_plainish(predicate)
+            && let [AliasFact::Vector(_), AliasFact::Lambda(answer)] = positional
+            && is_plainish(answer)
         {
             self.operand_fact = AliasFact::Plain;
             self.produced = Some(AliasFact::Plain);
