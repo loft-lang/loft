@@ -2563,7 +2563,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   plain_stream = plain_int || elem is TyFloat || elem is TyBoolean || elem is TyText;
   at = if node >= 0 { match e.p.nodes[node] { SMatch { at: ma } => ma, _ => -1 } } else { -1 };
   nm = el_types::elem_name(e, elem);
-  md = if nm == "" { -1 } else { el::def_nr(e, "main_vector<{nm}>") };
+  md = el_schema::wrapper_def_of(e, elem, nm);
   ops = el_ex_loop::step_operands(e, elem);
   // A struct enum's element is the consumer's (`@FR-G-Own`): it moves into the buffer, the copy
   // freeing its source.
@@ -2595,7 +2595,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       el_schema::vector_store_type(e, elem, nm);
     }
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, open_at), true);
-    md = el::def_nr(e, "main_vector<{nm}>");
+    md = el_schema::wrapper_def_of(e, elem, nm);
   }
   if !(plain_stream || rec_enum || s_struct || s_other) || at < 0 || (plain_int && md0 < 0) || len(ops) == 0 {
     el::refuse(e, "a match over an iterator of this element type: {type_kind(elem)}");
@@ -3855,7 +3855,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         }
         // (`vector_db`, on the second pass only: the first names no vector type here.)
         rnm = el_types::elem_name(e, rt);
-        rmd = el::def_nr(e, "main_vector<{rnm}>");
+        rmd = el_schema::wrapper_def_of(e, rt, rnm);
         rvd = el::def_nr(e, "vector<{rnm}>");
         rows: el_ex_base::VecRows? = null;
         el_schema::fill_wrapper(e, rmd);

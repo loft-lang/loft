@@ -1373,7 +1373,7 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
   }
   int_t = el_ex_base::count_type(e);
   // (`vector_def` of the element, early and on both passes, where `par` was read.)
-  if el::def_nr(e, "main_vector<{nm}>") < 0 {
+  if el_schema::wrapper_def_of(e, ct, nm) < 0 {
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ct, nm, el::pos_at(e, ptok + 1), true);
   }
@@ -1475,7 +1475,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   // `par` loop, `n_hash_unsorted` — minted ahead of the vector, on both passes.)
   scratch = if ct is TyHash { el_vars::create_unique(vars, "hash_scratch", elem) } else { -1 };
   el_vars::set_walk_scratch(vars, scratch);
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, ir::TyReference { n: el_d, dep: [] }) {
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ir::TyReference { n: el_d, dep: [] }, nm, el::pos_at(e, ptok + 1), true);
   }
@@ -1551,7 +1551,7 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
   elem = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
   cat = match e.p.nodes[n] { SComprehension { at } => at, _ => 0 };
   nm = if kd < 0 { "" } else { el_types::elem_name(e, elem) };
-  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm) {
+  if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm, elem) {
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
   }
   out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });

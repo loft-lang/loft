@@ -159,7 +159,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       match vt {
         TyVector { inner: rin } => {
           rnm = el_types::elem_name(e, rin);
-          if rnm != "" && el_schema::wants_vector_def(e, rnm) {
+          if rnm != "" && el_schema::wants_vector_def(e, rnm, rin) {
             match e.p.nodes[x!] {
               SVecLit { at: rat } => { el_schema::make_vector_def(e, rin, rnm, el::pos_at(e, closing_bracket(e, rat)), true); },
               _ => {}
