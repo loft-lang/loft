@@ -829,8 +829,8 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
   }
 }
 
-// One more `=` pass 1 read into `local`, whatever its value: `v: vector<V> = []` binds as a
-// call's member does.
+// One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
+// `v: vector<V> = []` binds as a call's member does.
 pub fn count_bind(e: el::El, local: integer) {
   site = "{e.context}:{local}";
   for b in e.bind_sites {
