@@ -177,12 +177,37 @@ pub fn disarm_copied_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, gi
 // @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
 // `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
 // freeing what the caller still owns — the trade formal/ownership.md records.
-pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
+pub fn answers_caller_buffer(e: el::El, vars: el_vars::Vars?, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  if vars == null {
+    return false;
+  }
+  guard_off = env_variable("LOFT_NO_RETBUF_CLAIM_GUARD") ?? "";
+  if guard_off != "" && guard_off != "0" {
+    return false;
+  }
+  if !el_types::is_collection(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid)) {
+    return false;
+  }
+  vs = vars!;
+  for a in args {
+    match el_ir::unspan(a) {
+      NdVar { n: b } => {
+        if b >= 0 && b < len(vs.vars) && vs.vars[b]!.caller_hidden_buf {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+pub fn gives_away_its_store(e: el::El, code: ir::Node, vars: el_vars::Vars? = null) -> boolean {
   if e.first_pass {
     return false;
   }
   match el_ir::unspan(code) {
-    NdCall { def_nr } => {
+    NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
       // (A call of the function being read, which hands a parameter back: the borrow Rust's
       // first pass gave its result, which this port's delivery names only at the tail.)
@@ -190,7 +215,7 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
         return false;
       }
       // @FR-B-RefType-Return — a place-returning call never hands over a fresh store.
-      starts_with(cd.name, "n_") && !((cd.code[0] ?? ir::NdNull) is NdNull) && !cd.returned_ref && !returns_argument_view(cd)
+      starts_with(cd.name, "n_") && !((cd.code[0] ?? ir::NdNull) is NdNull) && !cd.returned_ref && !returns_argument_view(cd) && !answers_caller_buffer(e, vars, def_nr, args)
     },
     NdBlock { block } => block[0].name == "Object",
     _ => false

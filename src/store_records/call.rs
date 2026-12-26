@@ -2211,20 +2211,19 @@ impl Run<'_> {
             )
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_RETURN").is_some());
         // A `par` loop's queue names the vector it iterates and its worker; the rows the body
-        // reads answer from them until the buffer is dropped (`Run::par_row`).
-        match def.name() {
-            "n_parallel_queue_ref" => {
-                let worker = match args.get(4).map(Value::unspan) {
-                    Some(Value::Int(w)) => u32::try_from(*w).unwrap_or(u32::MAX),
-                    _ => u32::MAX,
-                };
-                let input = vals.first().cloned().unwrap_or_else(Val::unknown);
-                self.par_sources.push((input, worker));
-            }
-            "n_parallel_buf_drop_ref" => {
-                self.par_sources.pop();
-            }
-            _ => {}
+        // reads answer from them until the results are dropped (`Run::par_row`).
+        if def.name().starts_with("n_parallel_queue") {
+            let worker = match args.get(4).map(Value::unspan) {
+                Some(Value::Int(w)) => u32::try_from(*w).unwrap_or(u32::MAX),
+                _ => u32::MAX,
+            };
+            s.par_open.push(super::ParQueue {
+                refs: def.name() == "n_parallel_queue_ref",
+                input: vals.first().cloned().unwrap_or_else(Val::unknown),
+                worker,
+            });
+        } else if def.name().starts_with("n_parallel_buf_drop") {
+            s.par_open.pop();
         }
         // `@FR-G-Hold` — an inline generator handle passed to a call that does not adopt it
         // (`inline_handle_needs_holder`) has no holder to release an unexhausted frame once
@@ -2483,7 +2482,7 @@ impl Run<'_> {
             } else if def.name().starts_with("Op") {
                 vals.into_iter().next().unwrap_or_else(Val::unknown)
             } else if def.name() == "n_parallel_buf_get_ref" {
-                self.par_row()
+                self.par_row(&s)
             } else {
                 self.native_answer(node, d, &vals, &mut s)
             };

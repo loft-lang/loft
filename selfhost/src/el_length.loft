@@ -134,10 +134,51 @@ pub fn counts_text_chars(e: el::El, vars: el_vars::Vars, c: ir::Node) -> boolean
   }
 }
 
+pub fn text_index_units_lint_on() -> boolean {
+  ev = env_variable("LOFT_NO_STRICT_INDEX_TEXT") ?? "";
+  ev == "" || ev == "0"
+}
+
+pub fn strict_index_lint_on() -> boolean {
+  ev = env_variable("LOFT_LINT_STRICT_INDEX") ?? "";
+  ev != "" && ev != "0"
+}
+
+// `operators::vec_key`: canonical identity of an addressable vector or text place (`v` or `s.f`).
+pub fn vec_key(e: el::El, v: ir::Node) -> text {
+  match el_ir::unspan(v) {
+    NdVar { n } => "var:{n}",
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+        base = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+        tp = match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
+        if base >= 0 && off >= 0 && tp >= 0 {
+          return "fld:{base}:{off}:{tp}";
+        }
+      }
+      ""
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "tvfield" && len(bl.operators) == 3 {
+        open = match el_ir::unspan(bl.operators[0]!) { NdInt { n } => n, _ => -1 };
+        f_nr = match el_ir::unspan(bl.operators[1]!) { NdInt { n } => n, _ => -1 };
+        base = match el_ir::unspan(bl.operators[2]!) { NdVar { n } => n, _ => -1 };
+        if base >= 0 && open >= 0 && f_nr >= 0 {
+          return "tvf:{base}:{open}:{f_nr}";
+        }
+      }
+      ""
+    },
+    _ => ""
+  }
+}
+
 // `@F97` — warn where a text bound counts characters; `what` names the bound.
 // loft#1003: a text bound that counts characters draws `text-slice-char-bound`, naming the bound it is.
 pub fn warn_char_count_bound(e: el::El, vars: el_vars::Vars, at: integer, c: ir::Node, what: text) {
-  if e.first_pass || !counts_text_chars(e, vars, c) {
+  if e.first_pass || !text_index_units_lint_on() || !counts_text_chars(e, vars, c) {
     return;
   }
   el::diag_warn(e, "text-slice-char-bound", at, "{what} counts characters with `len(text)`, but text positions are byte offsets — it lands short on multi-byte text");
@@ -149,6 +190,7 @@ pub fn track_char_count(e: el::El, vars: el_vars::Vars, v: integer, value: ir::N
   if e.first_pass {
     return;
   }
+  vars.len_locals = [for ll in vars.len_locals if ll.var != v { ll }];
   held = len([for cv in vars.char_count_locals if cv == v { 1 }]) > 0;
   if counts_text_chars(e, vars, value) && (op == "=" || op == "+=" || op == "-=") {
     if !held {

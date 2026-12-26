@@ -465,7 +465,6 @@ pub fn group_every_record_leaves(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Fu
 // the frame keep its own release of `v`, because the records that adopted it form a group no
 // single member can own (`shared_owner_slot`)?  Then every member borrows.
 pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> boolean {
-  nm = scope_fn::name(f, v);
   for g in capture_store_adopters(b, f, builds).groups {
     if len(g.locals) < 2 || group_is_pairwise_exclusive(s.def_code, g) || group_every_record_leaves(s, b, f, g)
       || group_leaver_is_per_run(s, b, f, g) || !shared_owner_slot(g, adoption_owner_index(s, b, f, g)) {
@@ -473,8 +472,7 @@ pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: 
     }
     for i in 0..len(g.locals) {
       at = scope_capture_builds::capture_name(b, f, g.records[i]!, g.attrs[i]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if slot_takes_store_of(f, builds, g.locals[i]!, at, v) {
         return true;
       }
     }
@@ -727,7 +725,7 @@ fn releases_field_slot(ops: scope_scan::Ops, op: ir::Node, offs: vector<integer>
     NdIf { t } => {
       first = match scope_fn::unspan(t) { NdInsert { items } => items[0] ?? t, _ => t };
       match scope_fn::unspan(first) {
-        NdCall { def_nr: d, args } => if d == ops.free_if_distinct && len(args) > 0 {
+        NdCall { def_nr: d, args } => if (d == ops.free_if_distinct || d == ops.free_ref) && len(args) > 0 {
           match scope_fn::unspan(args[0]!) {
             NdCall { def_nr: g, args: ga } => if g == ops.get_dbref && len(ga) > 1 {
               o = ir_pass_tree::int_of(ga[1]!);
@@ -748,7 +746,7 @@ fn releases_field_slot(ops: scope_scan::Ops, op: ir::Node, offs: vector<integer>
 fn releases_slot(ops: scope_scan::Ops, op: ir::Node, slots: vector<integer>) -> boolean {
   match scope_fn::unspan(op) {
     NdIf { t } => match scope_fn::unspan(t) {
-      NdCall { def_nr: d, args } => if d == ops.free_if_distinct && len(args) > 0 {
+      NdCall { def_nr: d, args } => if (d == ops.free_if_distinct || d == ops.free_ref) && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdCall { def_nr: g, args: ga } => if g == ops.get_dbref && len(ga) > 1 {
             w = ir_pass_tree::var_of(ga[0]!);
@@ -1430,6 +1428,21 @@ pub fn adoption_owner_index(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   0
 }
 
+// Does the slot named `attr` of the record `local` hold the store of `v`, by name or through `v`
+// as its backing?  A slot is looked up by its capture's name, and a pass's own copy of a value
+// bears the name of what it copies (`scope_loop_captures::copy`): the build says which of the two
+// locals it took, and a record holding the copy holds nothing of the original.
+fn slot_takes_store_of(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, local: integer, attr: text, v: integer) -> boolean {
+  named = scope_fn::var(f, attr);
+  for p in scope_scan::list_of(builds.adopted, local) {
+    c = p / 65536;
+    if c != named && scope_fn::is_skip_free(f, c) && scope_fn::name(f, c) == attr {
+      return c == v;
+    }
+  }
+  scope_fn::name(f, v) == attr || (named >= 0 && scope_scan::get(builds.backing, named) == v)
+}
+
 // The closure-record locals whose cascade
 // releases the store capture `v` names (`@FR-L-CapOwn`), read off the same grouping the
 // borrow-marking reads: a record local is null until its build runs, so it witnesses that the
@@ -1460,8 +1473,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     locals: vector<integer> = [];
     for o in owners {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
-      av = scope_fn::var(f, at);
-      if at == nm || (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || slot_takes_store_of(f, builds, g.locals[o]!, at, v) {
         locals += [g.locals[o]!];
       }
     }

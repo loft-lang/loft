@@ -33,7 +33,7 @@ pub use crate::par_pool::set_par_trace;
 pub(crate) use crate::par_pool::with_pool;
 #[allow(unused_imports)]
 pub(crate) use crate::par_pool::{
-    WorkerTrace, map_workers, merge_batches, par_trace_enabled, parallel_workers,
+    WorkerEnd, WorkerTrace, map_workers, merge_batches, par_trace_enabled, parallel_workers,
 };
 use std::sync::Arc;
 #[cfg(feature = "threading")]
@@ -1503,20 +1503,6 @@ impl std::ops::DerefMut for WorkerState {
     }
 }
 
-/// What a worker ends with: its result, and what the run is owed of it.  The result comes out
-/// only through [`WorkerEnd::join`], in the starter's thread, so a dispatch form cannot take
-/// one and drop the other (loft#1053, loft#3046).
-#[must_use = "a worker's end is joined into the starter's stores"]
-pub(crate) struct WorkerEnd<R> {
-    result: R,
-    /// The halt a failed `assert` or a `panic` raised in the worker.
-    halt: Option<Box<crate::runtime_error::RuntimeError>>,
-    /// The worker logged a fault a production run continues past: the run exits 1.
-    had_fatal: bool,
-    /// What the worker logged, for the rate limit of each site.
-    log: crate::logger::LogContext,
-}
-
 impl WorkerState {
     /// End the worker with `result`; its stores go with it.
     pub(crate) fn finish<R>(self, result: R) -> WorkerEnd<R> {
@@ -1525,40 +1511,7 @@ impl WorkerState {
 
     /// End the worker with `result` and its stores, for a starter that takes records from them.
     pub(crate) fn finish_with_stores<R>(self, result: R) -> WorkerEnd<(R, Stores)> {
-        let mut stores = self.0.database;
-        WorkerEnd {
-            halt: stores.runtime_error.take(),
-            had_fatal: stores.had_fatal,
-            log: std::mem::take(&mut stores.log),
-            result: (result, stores),
-        }
-    }
-}
-
-impl<R> WorkerEnd<R> {
-    fn map<S>(self, f: impl FnOnce(R) -> S) -> WorkerEnd<S> {
-        WorkerEnd {
-            result: f(self.result),
-            halt: self.halt,
-            had_fatal: self.had_fatal,
-            log: self.log,
-        }
-    }
-
-    /// Take the result, after the join, adding to the starter's `stores` what the worker owed.
-    ///
-    /// A halt stops the WHOLE program, not one arm of it, so the starter raises it as its own;
-    /// a starter that is itself a worker hands it on at its end.  Joined in worker order, the
-    /// first halt is the one kept: which one a reader sees does not depend on the scheduling.
-    pub(crate) fn join(self, stores: &mut Stores) -> R {
-        if let Some(halt) = self.halt
-            && stores.runtime_error.is_none()
-        {
-            stores.raise_runtime_error(halt);
-        }
-        stores.had_fatal |= self.had_fatal;
-        stores.log.join(self.log, stores.logger.as_deref());
-        self.result
+        WorkerEnd::of(self.0.database, result)
     }
 }
 

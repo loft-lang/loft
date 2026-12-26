@@ -154,3 +154,15 @@ local rebound from a capture leaks the record it built.  The bisect step for a c
 whose write reaches the captured variable.  Guards
 `B-Copy/2954-an-arm-over-a-captured-record-is-copied-by-the-bind.loft`,
 `O-Owner/2954-a-rebind-from-a-captured-record-releases-the-store-it-held.loft`.
+**`LOFT_NO_LOOP_CAPTURE_COPY=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) shares a value from
+outside the loop with every closure a pass makes and keeps, and refuses none: the frame and the
+record both release it (`src/scopes/loop_captures.rs`).  Guards
+`L-CapOwn/3010-a-closure-kept-from-a-loop-owns-its-copy-of-what-it-captured-outside-the-pass.loft`,
+`L-CapOwn/3010b-a-closure-kept-from-a-loop-over-a-value-that-cannot-be-copied-is-refused.loft`.
+**`LOFT_NO_CAPTURED_LOCAL_COPY=1`** (`@FR-B-Copy`, BOTH backends) binds a captured local again from
+another whole local as a pointer, so a closure returned from inside a loop releases the vector whose
+element it named (`bind_lowering::captured_whole_copy`).  Guard
+`B-Copy/3010c-a-captured-local-bound-again-from-a-loops-element-is-a-copy.loft`.
+**`LOFT_NO_BUILT_RECORD_LEAVES=1`** (`@FR-L-CapKeep`, the scope pass, BOTH backends) lets a function's exit
+release the record of the closure its own returned value builds (`free_vars::built_records`).  Guard
+`L-CapKeep/3010d-a-closure-returned-as-it-is-built-is-not-released-by-the-frame.loft`.

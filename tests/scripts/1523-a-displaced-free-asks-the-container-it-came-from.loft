@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
+// @ARMED_FAIL: --interpret-only LOFT_NO_DISPLACED_WITNESS=1 LOFT_NO_BUFFER_DETACH=1 LOFT_STRICT_STORES=1 -- USE AFTER FREE
 //
 // The pre-`Set` displaced-store free asks the CONTAINER whether the store it is about to release
 // is the container's own.

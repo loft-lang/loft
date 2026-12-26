@@ -479,7 +479,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_defined(vars, bv);
   prior = el_vars::var(vars, result);
   el_vars::set_name(vars, result, bv);
-  el_vars::push_loop(vars, lv);
+  // The loop's name is its result: `r#continue`, `r#break`.
+  el_vars::push_loop(vars, bv);
   vars.active_values += [x.code];
   prev_par_b = vars.in_par_body;
   vars.in_par_body = true;
@@ -529,20 +530,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
-  // (A function value stays in its variable, set first thing in the body; any other result is
-  // read where the body names it.)
-  res_read = lane_read(e, ln, i);
-  code = if ln.label == " fn" {
-    match b.code { NdBlock { block: fbl } => { fb0 = fbl[0]; fb0.operators = [el_ir::v_set(bv, res_read)] + fb0.operators; ir::NdBlock { block: [fb0] } }, _ => b.code }
-  } else {
-    rviews: vector<integer> = [];
-    rc0 = lower_whole_binds(e, vars, b.code, bv, res_read, rviews);
-    rc = el_ir::replace_var(rc0, bv, res_read);
-    for rvv in rviews {
-      el_vars::set_skip_free(vars, rvv, "build_parallel_for_ir");
-    }
-    rc
-  };
+  code = bind_row(vars, ln, b.code, bv, len_var, lane_read(e, ln, i));
   acc = if !destr && elem_is_linked_array(e, elem) {
     el::cl(e, "OpVectorRefNullable", [v, i])
   } else {
@@ -569,16 +557,41 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
   }
   stop = el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
+  // The step to the next row comes first, so a `continue` takes it too.
   step = el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
   queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
   ops = [
     fill,
     el_ir::v_set(len_var, queue),
-    el_ir::v_set(idx, ir::NdInt { n: 0 }),
-    el_ir::v_loop([stop, code, step], "Parallel for loop (queue{ln.label})"),
-    ir::NdCall { def_nr: el::def_nr(e, ln.drop), args: [] }
+    el_ir::v_set(idx, ir::NdInt { n: -1 }),
+    el_ir::v_loop([step, stop, code], "Parallel for loop (queue{ln.label})")
   ];
   el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
+}
+
+// `@FR-C-Par`: the body, `bv` its row's value, read ONCE, where its round starts: the buffer `read`
+// reads is the topmost of its kind there, and a `par` loop inside the body stands its own on top
+// of it.  So a text row's bytes are copied: the body may write `b`, and may read it past an
+// inner loop.
+fn bind_row(vars: el_vars::Vars, ln: Lane, body: ir::Node, bv: integer, len_var: integer, read: ir::Node) -> ir::Node {
+  if ln.label == " ref" {
+    // The row is the queue's, which `par_len` holds: `b` views it.
+    el_vars::set_skip_free(vars, bv, "build_parallel_for_ir");
+    if len(el_types::deps(el_vars::tp(vars, bv))) == 0 {
+      el_vars::set_type(vars, bv, el_types::with_deps(el_vars::tp(vars, bv), [len_var]));
+    }
+  }
+  // A call through `b` names it by its variable number, which the use count does not see.
+  el_vars::in_use(vars, bv, true);
+  init = el_ir::v_set(bv, read);
+  match body {
+    NdBlock { block } => {
+      b0 = block[0];
+      b0.operators = [init] + b0.operators;
+      ir::NdBlock { block: [b0] }
+    },
+    _ => el_ir::v_block([init, body], ir::TyVoid, "par row")
+  }
 }
 
 // `elem_borrow_bindings`: every local a `Set` in the body binds to
@@ -837,7 +850,6 @@ fn positional(e: el::El, a: integer) -> integer {
 pub struct Lane {
   pub queue: text,
   pub get: text,
-  pub drop: text,
   pub label: text,
   pub size: integer,
   // The narrow lane (`narrow_route_for`): a row of `size` bytes read back by
@@ -867,18 +879,18 @@ fn lane_read(e: el::El, ln: Lane, i: ir::Node) -> ir::Node {
 // integer or a float (its `return_size` the slot's 8 bytes), the text lane (0) for a text, the
 // narrow lane for a 1/2/4-byte shape (plan 06's ARC.md § A3, A3.5, A3.6).
 fn lane(ret: ir::TypeT) -> Lane {
-  none = Lane { queue: "", get: "", drop: "", label: "", size: 0 };
+  none = Lane { queue: "", get: "", label: "", size: 0 };
   // `narrow_route_for_declared`: a boolean, character, plain enum, single or 1/2/4-byte integer
   // answer rides the narrow lane, `τ?` alike — but a nullable narrow integer, whose null the
   // packed row cannot hold, rides the wide one (loft#1948).
   shape = match ret { TyOptional { inner: ri } => ri, _ => ret };
   nullable = ret is TyOptional;
-  nq = Lane { queue: "n_parallel_queue_narrow", get: "", drop: "n_parallel_buf_drop_narrow", label: " narrow", size: 1, narrow: true };
+  nq = Lane { queue: "n_parallel_queue_narrow", get: "", label: " narrow", size: 1, narrow: true };
   match shape {
     TyInteger { spec: ns } => {
       nw = el_ex_base::byte_width(ns, true);
       if nullable {
-        return Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get", drop: "n_parallel_buf_drop", label: "", size: 8 };
+        return Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get", label: "", size: 8 };
       }
       if nw == 1 || nw == 2 || nw == 4 {
         nq.size = nw;
@@ -889,7 +901,7 @@ fn lane(ret: ir::TypeT) -> Lane {
     TyBoolean => { nq.wrap = "ne"; return nq; },
     TyCharacter => { nq.size = 4; nq.wrap = "OpConvCharacterFromInt"; return nq; },
     TyEnum { n: _, is_ref } => { if !is_ref { nq.wrap = "OpCastEnumFromInt"; return nq; } },
-    TySingle => return Lane { queue: "n_parallel_queue_narrow", get: "n_parallel_buf_get_single", drop: "n_parallel_buf_drop_narrow", label: " narrow", size: 4 },
+    TySingle => return Lane { queue: "n_parallel_queue_narrow", get: "n_parallel_buf_get_single", label: " narrow", size: 4 },
     _ => {}
   }
   // (`ret_type = declared.base()`: a `τ?` answer rides τ's lane — the `?` is a marker over τ's own
@@ -900,21 +912,21 @@ fn lane(ret: ir::TypeT) -> Lane {
       if el_ex_base::byte_width(spec, true) != 8 {
         return none;
       }
-      Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get", drop: "n_parallel_buf_drop", label: "", size: 8 }
+      Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get", label: "", size: 8 }
     },
-    TyFloat => Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get_float", drop: "n_parallel_buf_drop", label: "", size: 8 },
-    TyText { dep: _ } => Lane { queue: "n_parallel_queue_text", get: "n_parallel_buf_get_text", drop: "n_parallel_buf_drop_text", label: " text", size: 0 },
+    TyFloat => Lane { queue: "n_parallel_queue", get: "n_parallel_buf_get_float", label: "", size: 8 },
+    TyText { dep: _ } => Lane { queue: "n_parallel_queue_text", get: "n_parallel_buf_get_text", label: " text", size: 0 },
     // (`route_fn_queue`: a function value is queued whole, its 20 stack bytes a row; the body
     // reads it into the result's own variable, `_<b>_par<loop> = n_parallel_buf_get_fn(idx)`,
     // and calls through that.)
-    TyFunction { args: _ } => Lane { queue: "n_parallel_queue_fn", get: "n_parallel_buf_get_fn", drop: "n_parallel_buf_drop_fn", label: " fn", size: 20 },
+    TyFunction { args: _ } => Lane { queue: "n_parallel_queue_fn", get: "n_parallel_buf_get_fn", label: " fn", size: 20 },
     // (`route_ref_queue`, `is_dbref`: a record answer is queued as its reference, the row size
     // unknown to the caller.)
-    TyReference { n: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", drop: "n_parallel_buf_drop_ref", label: " ref", size: -1 },
+    TyReference { n: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 },
     // (`is_dbref`: a vector, a keyed collection and a struct enum ride the ref lane too.)
-    TyVector { inner: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", drop: "n_parallel_buf_drop_ref", label: " ref", size: -1 },
-    TyEnum { n: _, is_ref } => if is_ref { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", drop: "n_parallel_buf_drop_ref", label: " ref", size: -1 } } else { none },
-    _ => if el_ex_base::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", drop: "n_parallel_buf_drop_ref", label: " ref", size: -1 } } else { none }
+    TyVector { inner: _ } => Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 },
+    TyEnum { n: _, is_ref } => if is_ref { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none },
+    _ => if el_ex_base::keyed_kind(shape) { Lane { queue: "n_parallel_queue_ref", get: "n_parallel_buf_get_ref", label: " ref", size: -1 } } else { none }
   }
 }
 
@@ -1749,18 +1761,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       continue;
     }
     i = ir::NdVar { n: idx };
-    res_read = lane_read(e, ln, i);
-    code = if ln.label == " fn" {
-      match body_node { NdBlock { block: fbl } => { fb0 = fbl[0]; fb0.operators = [el_ir::v_set(bv, res_read)] + fb0.operators; ir::NdBlock { block: [fb0] } }, _ => body_node }
-    } else {
-      rviews: vector<integer> = [];
-      rc0 = lower_whole_binds(e, vars, body_node, bv, res_read, rviews);
-      rc = el_ir::replace_var(rc0, bv, res_read);
-      for rvv in rviews {
-        el_vars::set_skip_free(vars, rvv, "build_parallel_for_ir");
-      }
-      rc
-    };
+    code = bind_row(vars, ln, body_node, bv, len_var, lane_read(e, ln, i));
     acc = if elem_is_linked_array(e, elem) {
       el::cl(e, "OpVectorRefNullable", [v, i])
     } else {
@@ -1774,14 +1775,14 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
     }
     stop = el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
+    // The step to the next row comes first, so a `continue` takes it too.
     step = el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
     queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
     ops = [
       fill,
       el_ir::v_set(len_var, queue),
-      el_ir::v_set(idx, ir::NdInt { n: 0 }),
-      el_ir::v_loop([stop, code, step], "Parallel for loop (queue{ln.label})"),
-      ir::NdCall { def_nr: el::def_nr(e, ln.drop), args: [] }
+      el_ir::v_set(idx, ir::NdInt { n: -1 }),
+      el_ir::v_loop([step, stop, code], "Parallel for loop (queue{ln.label})")
     ];
     ids += [s.id];
     built += [el_ex_base::text_dest(e, vars, el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"))];

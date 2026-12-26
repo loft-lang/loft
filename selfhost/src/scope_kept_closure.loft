@@ -21,7 +21,7 @@ struct Bind { var: integer, rhs: ir::Node, loops: vector<integer>, line: integer
 struct Capture { record: integer, x: integer, loops: vector<integer>, after: integer }
 struct Leave { value: ir::Node, loops: vector<integer>, line: integer }
 
-struct Body {
+pub struct Body {
   set_op: integer,
   closure_op: integer,
   copy_op: integer,
@@ -63,6 +63,27 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: 
     }
   }
   false
+}
+
+// The assignments, captured closures and returns of `code`.
+pub fn read_body(b: ir::Bundle, code: ir::Node) -> Body {
+  body = Body { set_op: scope_fn::def_nr(b, "OpSetDbRef"), closure_op: scope_fn::def_nr(b, "OpFnRefClosure"), copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
+  walk(code, [], 0, body);
+  body
+}
+
+// Do two variables from outside the innermost loop around the build of `record` take its closure in
+// that loop (`f = fn() { … }; if c { g = f; }`)?
+pub fn kept_twice(body: Body, record: integer, loops: vector<integer>, after: integer, f: ir::Function) -> boolean {
+  c = Capture { record: record, x: -1, loops: loops, after: after };
+  held = holders(body, record, f);
+  keepers: vector<integer> = [];
+  for s in body.sets {
+    if scope_fn::has(s.loops, loops[-1]!) && scope_fn::has(held, s.var) && !scope_fn::has(keepers, s.var) && hands_on(s.rhs, record, held) && !scope_fn::name(f, s.var).starts_with("__") && outlives(body, s.var, c, f) {
+      keepers += [s.var];
+    }
+  }
+  len(keepers) > 1
 }
 
 fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
