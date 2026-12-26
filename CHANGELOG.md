@@ -591,6 +591,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
+for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
+that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record
+moves or is written, as `v[0]!.inner` always was.
+
 **A lambda that walks a captured list keeps its place when another name changes it.**  In
 `f = fn(q: O) { for x in o.items { q.items.remove(0); … } }`, called with `o` itself, the walk
 skipped every other element, and an insert gave the new element again and again.  A lambda holding
@@ -613,6 +618,15 @@ only through a link is no longer refused as never modified.
 **A link to a field of one enum variant takes no other variant.**  With `a: A` a field, `l = &h.a;
 l = B { z: 7 }` left an `A` holding `B`'s bytes.  It is now refused, as `h.a = B { z: 7 }` is; give
 the field the enum's type if it must hold either.
+
+**Two closures over one value, built in different branches inside a loop.**  With
+`if i == 0 { f = fn() { len(v) }; } else { g = fn() { len(v) * 2 }; }` in a loop, both closures
+released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
+closures that both change one number are refused, as they are outside a loop.
+
+**A closure that keeps a loop's variable keeps the list it came from.**  After
+`for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
+All of them now run, once, also for a list with no name of its own (`for x in made()`).
 
 **A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
 what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old

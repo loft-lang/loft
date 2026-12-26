@@ -282,6 +282,8 @@ impl Scopes<'_> {
         // …unless a capture it reads is reassigned after the build (`s = build(|i| s.a + i)`):
         // `(O-Latest)` hands that store back to the frame's release
         // (`reassigned_after_build`), and releasing the record here would release it twice.
+        // A build's own snapshot is the frame's as well (`record_adopts_capture`): the record
+        // borrows it, so a frame that lets go of it here leaves its store to nobody.
         let reassigned = &self.capture_build_backing.reassigned_after_build;
         let inline: Vec<u16> = self
             .closure_keep
@@ -291,11 +293,11 @@ impl Scopes<'_> {
             .filter(|r| {
                 !self.closure_keep.targets.contains_key(r)
                     && built_here.contains(r)
-                    && !self
-                        .closure_keep
-                        .captures
-                        .iter()
-                        .any(|(rec, _, x)| rec == r && reassigned.contains(x))
+                    && !self.closure_keep.captures.iter().any(|(rec, _, x)| {
+                        rec == r
+                            && (reassigned.contains(x)
+                                || super::capture_builds::is_build_snapshot(function, *x))
+                    })
             })
             .collect();
         if dead.is_empty() && inline.is_empty() {

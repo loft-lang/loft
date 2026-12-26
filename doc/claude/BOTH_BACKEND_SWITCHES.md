@@ -390,6 +390,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `h[k]!.f`, `w.o!.f`) naming no place (`use_analysis::projection_walk_depth`), so a view bound
   through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
   d[i].code[0] = y; c` reads `y`.
+- **`LOFT_NO_CHOICE_PLACE=1`** (`@FR-B-View`, `@FR-B-Disturb`, `@FR-B-Copy`, scope pass and the
+  copy's lowering, BOTH backends) leaves a part read out of a choice (`(v[0] ?? d).inner`,
+  `(if c { a } else { b }).inner`) naming no place (`use_analysis::projects_from_choice`), so the
+  binding stays an alias: after `v.remove(0)` it reads the record that moved up.
 
 ## Lowering: branches, locals and counted loops
 
