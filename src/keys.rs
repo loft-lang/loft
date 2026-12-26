@@ -1747,6 +1747,15 @@ pub fn late_owner_rescan_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_LATE_OWNER_RESCAN"))
 }
 
+/// `@FR-H-FreeTwice` — a bind the scan writes out per arm is scanned again with the late owners
+/// found in the written-out form alone.  **DEFAULT ON**, the scope pass, so every backend.
+/// `LOFT_NO_LATE_OWNER_REFRESH=1` carries those the value form gave: a view of another
+/// local's element is freed at every exit beside that local.
+pub fn late_owner_refresh() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LATE_OWNER_REFRESH"))
+}
+
 /// `@FR-H-FreeTwice` — a local bound from a branch whose arm reads a projection out of a
 /// lifted call result (`d = if c { mk().x } else { fresh() }`) names, on that path, the store
 /// the lift releases; its own free and a rebind's displaced free decline there

@@ -377,7 +377,7 @@ fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: i
       // them of tuples): it has a kind where they all have the same one.
       kind = "";
       for v in def!.variables.variables {
-        if v.name == name && len(v.type_def) > 0 {
+        if stands_for(v.name, name) && len(v.type_def) > 0 {
           vk = simple_kind_of(b, v.type_def[0]!);
           if vk == "" || (kind != "" && vk != kind) {
             return "";
@@ -389,6 +389,18 @@ fn infer_simple_syn_kind(cx: el::El, b: ir::Bundle, def: ir::Definition?, idx: i
     }
   }
   ""
+}
+
+// Is `made` the variable of `name`, or of a later loop over it (`name#2`, `el_vars::loop_binding`)?
+fn stands_for(made: text, name: text) -> boolean {
+  if made == name {
+    return true;
+  }
+  if !made.starts_with("{name}#") {
+    return false;
+  }
+  c = made[len(name) + 1] ?? ' ';
+  c >= '0' && c <= '9'
 }
 
 fn simple_kind_of(b: ir::Bundle, t: ir::TypeT) -> text {

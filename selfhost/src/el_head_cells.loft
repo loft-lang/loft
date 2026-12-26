@@ -926,7 +926,7 @@ pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer
 // `Parser::is_captured_record` (`@FR-L-CapHeap`): does the name at `n` stand for a captured record?
 // It is read out of the closure, so a link to it is a view of that record, as a link to a field
 // of it is.
-fn names_captured_record(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+pub fn names_captured_record(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   match e.p.nodes[n] {
     SName { name, member } => {
       if member != "" || el_vars::var(vars, name) >= 0 {

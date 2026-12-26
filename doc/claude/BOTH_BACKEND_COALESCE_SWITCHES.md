@@ -258,6 +258,10 @@ A `match` that hands a view of its subject to a call, a literal or a receiver ke
 end of the scope around it (`@FR-O-Borrow`; `Scopes::home_match_subjects`);
 **`LOFT_NO_MATCH_SUBJECT_HOME=1`** releases it as the match ends, ahead of the read.  Guard
 `tests/scripts/3107-a-match-handed-to-a-call-keeps-its-subject-for-the-reader.loft`.
+A bind the scan writes out per arm is scanned again, and which locals own their store only after an
+early exit is asked of that form alone (`@FR-H-FreeTwice`; `scopes::check`);
+**`LOFT_NO_LATE_OWNER_REFRESH=1`** carries the answer of the value form, which copies where the arms
+view, and a view of a list's element is freed beside the list.
 An arm that names the local it rebinds keeps the record (`x = alt(x) ?? x`), also when an earlier
 block bound and ended a local of that name: the arm is read through the split `(B-Scope)` made of
 the name (`@FR-H-Drop`, `arm_bind`).  **`LOFT_NO_SELF_REBIND_MAPPED=1`** compares the parser's

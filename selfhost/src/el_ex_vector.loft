@@ -2388,6 +2388,11 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       }
     }
     vars.unnarrow_head = prev_un;
+    // A captured `&` parameter's record is read out of the closure on the second pass
+    // (`@FR-L-CapHeap`), so the link views that record: typed so on the first pass already.
+    if e.first_pass && a.tp is TyRefVar && el_head_cells::names_captured_record(e, vars, n!) {
+      return ex(a.code, el_types::peel_link(a.tp));
+    }
     match el_ir::unspan(a.code) {
       NdBlock { block: prb } => {
         if prb[0].name == "place_ref_call" && len(prb[0].operators) >= 2 {
@@ -2544,9 +2549,10 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // view, as the bare bind already is (`@FR-B-View`); Rust lowers both alike and marks the
     // variable an `&` link for the scope pass's reshape refusals (`set_amp_link`), which the
     // image does not carry.
-    // A captured record is read out of the closure (`@FR-L-CapHeap`): a view of it the same way.
+    // A captured record is read out of the closure (`@FR-L-CapHeap`): a view of it the same way, and one of
+    // the slot a capture that may be null shares with it.
     rb = el_types::base(a.tp);
-    if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && (place_root(e, el_ir::unspan(a.code)) >= 0 || (el_ex_link::is_place_return_call(e, vars, el_ir::unspan(a.code)) && (e.first_pass || el_ex_link::place_return_borrows_place(e, el_ir::unspan(a.code)))) || (e.first_pass && (el_ir::unspan(a.code) is NdNull)) || reads_a_capture_whole(e, a.code)) {
+    if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && (place_root(e, el_ir::unspan(a.code)) >= 0 || (el_ex_link::is_place_return_call(e, vars, el_ir::unspan(a.code)) && (e.first_pass || el_ex_link::place_return_borrows_place(e, el_ir::unspan(a.code)))) || (e.first_pass && (el_ir::unspan(a.code) is NdNull)) || views_a_capture(e, a.code)) {
       return a;
     }
     // A link to an out-of-line child (`l = &t.next`, `l = &nx(t)`) is the child's view the same way,

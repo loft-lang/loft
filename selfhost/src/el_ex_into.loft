@@ -749,10 +749,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
                 NdBlock { block } => block[0].result[0] ?? el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0],
                 _ => el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0]
               };
-              // (A text read off the record is a view of it.)
-              text_view = el_types::base(tp) is TyText && match el_ir::unspan(args[-1]) { NdCall { def_nr: tvd, args: _ } => el::def(e, tvd).name == "OpGetText", _ => false };
-              if text_view {
-                tp = ir::TyText { dep: [v] };
+              // (A text read off a record borrows that record; the temp holds a copy of its own,
+              // released at the exit, `@FR-H-Free`.)
+              read_off = if el_types::base(tp) is TyText { match el_ir::unspan(args[-1]) { NdCall { def_nr: tvd, args: tva } => if el::def(e, tvd).name == "OpGetText" && len(tva) > 0 { place_root(e, tva[0]!) } else { -1 }, _ => -1 } } else { -1 };
+              if read_off >= 0 {
+                tp = ir::TyText { dep: [read_off] };
               }
               tmp = -1;
               soff = match el_ir::unspan(args[1]!) { NdInt { n: son } => son, _ => -1 };
@@ -764,9 +765,6 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               }
               if tmp < 0 {
                 tmp = el_vars::work_ref(vars, tp);
-              }
-              if text_view {
-                el_vars::set_skip_free(vars, tmp, "parse_object_field");
               }
               staged += [el_ir::v_set(tmp, args[-1])];
               ops[op#index] = ir::NdCall { def_nr: def_nr, args: args[..-1] + [ir::NdVar { n: tmp }] };

@@ -1086,6 +1086,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !written_out.is_empty()
             && rewrite_written_out(&mut orig_code, &mut orig_vars, data, &written_out)
         {
+            // The owners the first scan found late are read off the value form, where a join of a
+            // fresh record and a place (`m = if c { T {…} } else { list[0] }`) copies into a store
+            // of its own; written out, `m` views each arm's record, and freeing it as an owner
+            // released `list` twice.  This scan says anew which are late.  `@FR-H-FreeTwice`
+            if crate::keys::late_owner_refresh() {
+                late.clear();
+            }
             let (_, more) = run_scan_phase(
                 data,
                 database,
