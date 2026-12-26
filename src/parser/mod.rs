@@ -4862,6 +4862,9 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // A reordering writes every place of the collection.
+        || name == "OpReverseVector"
+        || name == "OpSortVector"
         // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
         // move) write the field they claim, reset or move into — a callee that writes its
         // parameter's child only through one of them still writes that parameter
