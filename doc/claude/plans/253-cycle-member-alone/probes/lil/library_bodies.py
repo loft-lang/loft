@@ -43,6 +43,7 @@ fn show(x: integer) -> integer { x + 1 }
 fn show(x: text) -> integer { len(x) }
 fn show<T: Printable>(x: T) -> integer { 40 + len("{x}") }
 pub enum Co { Red, Blue }
+enum Tw { Up { u: integer }, Sq { t: integer, w: integer } }
 '''
 
 # name: (body, what it answers for n = 4)
@@ -56,6 +57,7 @@ BODIES = {
     'index': ('s: index<Pk[b]> = [Pk { a: n, b: "k" }]; t = 0; for e in s { t += e.a; } t', 4),
     'vkey': ('s: vector<Hk> = [Hk { m: [Pk { a: n, b: "k" }] }]; s[0].m["k"]!.a', 4),
     'ven': ('v: vector<Sh> = [Sq { w: n }]; len(v) + 3', 4),
+    'dots': ('v: vector<Sh> = [Sq { w: 1 }]; t: vector<Tw> = [Sq { t: n, w: 2 }]; k = match t[0] { Sq { t: a, w } => a + w, _ => 0 }; k - len(v) - 1', 4),
     'vsm': ('v: vector<u8> = [7]; w: vector<Co> = [Red, Blue]; len(v) + len(w) + 1', 4),
     'capv': ('v = [n]; f = fn(k: integer) -> integer { len(v) + k }; f(3)', 4),
     'sortv': ('v = [9, n]; sort(v); v[0]', 4),

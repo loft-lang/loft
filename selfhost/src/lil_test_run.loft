@@ -40,6 +40,7 @@ use per_file;
 use binds;
 use front_bundle;
 use el_headers;
+use link_types;
 use header_write;
 use scope_placed_facts;
 use scope;
@@ -281,6 +282,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  link_types::adopt(e);
   el_ship_assertions::strip(e);
 }
 
