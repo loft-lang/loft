@@ -10,14 +10,15 @@
 #          entry, selfhost/bench, so a function's C name hashes the same file name)
 #   WHOLE  a directory holding the whole build: hdr/ (LOFT_WRITE_HEADERS), u/ (its units,
 #          ../cycle_member/units.py u whole whole.c) and whole.err (its stderr)
-#   FILE   the header's name without `.hdr`, as `selfhost.el_ex_place`
+#   FILE   the header's name without `.hdr`, as `selfhost.el_ex_place` or `loft_cgen.cgen`
 # Needs a binary built with ../../held/place-over-parsed.patch.
 # A header names its files relative to its own directory, so the copies lie beside WHOLE/hdr.
 case "${1:-}" in -h|--help|"") sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 L=$1; W=$2; WH=$3; OUT=$4; U=$5; shift 5; here=$(cd "$(dirname "$0")" && pwd)
 short=${U#*.}; O=$OUT/$U; rm -rf "$O"; H=$WH/held.$short; rm -rf "$H"; mkdir -p "$O" "$H"; export LOFT_PLACE_OVER_PARSED=1
 for f in "$WH"/hdr/*; do case $(basename "$f") in "$U".hdr*) ;; *) ln "$f" "$H/";; esac; done
-E=$W/selfhost/bench/_alone_$short.loft; export LOFT_LONE_MEMBER=1 LOFT_UNIT_USE="per_file_unit_0=$U=$W/selfhost/src/$short.loft"
+case $U in selfhost.*) F=$W/selfhost/src/$short.loft;; *) F=$W/lib/${U%%.*}/src/$short.loft;; esac
+E=$W/selfhost/bench/_alone_$short.loft; export LOFT_LONE_MEMBER=1 LOFT_UNIT_USE="per_file_unit_0=$U=$F"
 printf 'use per_file_unit_0;\n\nfn main() {\n}\n' > "$E"
 cd "$W"
 LOFT_TRACE_HEADERS=1 LOFT_NO_CACHE=1 LOFT_C_UNITS=1 LOFT_HEADERS="$H" /usr/bin/time -f "TIME %e %U %M" \
