@@ -5,6 +5,7 @@
 // place, one word for each level, and nothing said twice.
 //
 // CHANNEL: the whole text.
+// @ARGS: --lib lib/loft_syntax/src
 use diagnostics;
 use diagnostics_text;
 

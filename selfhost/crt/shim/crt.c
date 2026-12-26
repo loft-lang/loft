@@ -3275,6 +3275,25 @@ static void loft_crt_key_pop(loft_cx *cx, int64_t n) {
     }
 }
 
+/* The top `n` parts popped into `kv` for a search that still reads them: their text copies go to
+ * `owned`, which `loft_crt_key_free` releases after it.  `ok` 0: popped and released, nothing read. */
+static void loft_crt_key_take(loft_cx *cx, loft_kv *kv, char **owned, int64_t n, int ok) {
+    if (!ok) {
+        loft_crt_key_pop(cx, n);
+        return;
+    }
+    loft_crt_nkv -= (int) n;
+    for (int64_t i = 0; i < n; i++) {
+        kv[i] = loft_crt_kv[loft_crt_nkv + i];
+        owned[i] = loft_crt_kv_owned[loft_crt_nkv + i];
+        loft_crt_kv_owned[loft_crt_nkv + i] = 0;
+    }
+}
+
+static void loft_crt_key_free(char **owned, int64_t n, int ok) {
+    for (int64_t i = 0; ok && i < n; i++) free(owned[i]);
+}
+
 static int loft_crt_keyed(loft_cx *cx, int64_t tp) {
     return loft_crt_types && tp >= 0 && (uint32_t) tp < loft_crt_ntypes;
 }
@@ -3286,8 +3305,8 @@ int64_t loft_crt_hash_find(int64_t *out, int64_t no, int64_t store, int64_t rec,
     loft_cx *cx = &loft_main_cx;
     loft_kv kv_copy[8];
     int ok = loft_crt_keyed(cx, tp) && n >= 0 && n <= 8 && n <= loft_crt_nkv;
-    if (ok && n > 0) memcpy(kv_copy, &loft_crt_kv[loft_crt_nkv - n], (size_t) n * sizeof(loft_kv));
-    loft_crt_key_pop(cx, n);
+    char *owned[8];
+    loft_crt_key_take(cx, kv_copy, owned, n, ok);
     loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
@@ -3313,6 +3332,7 @@ int64_t loft_crt_hash_find(int64_t *out, int64_t no, int64_t store, int64_t rec,
             }
         }
     }
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
     LOFT_CRT_END(cx);
     return 0;
@@ -3327,8 +3347,8 @@ int64_t loft_crt_keyed_entry(int64_t *out, int64_t no, int64_t store, int64_t re
     loft_cx *cx = &loft_main_cx;
     loft_kv kv[4];
     int ok = loft_crt_keyed(cx, tp) && loft_crt_keyed(cx, elem) && n >= 1 && n <= 4 && n <= loft_crt_nkv;
-    if (ok) memcpy(kv, &loft_crt_kv[loft_crt_nkv - n], (size_t) n * sizeof(loft_kv));
-    loft_crt_key_pop(cx, n);
+    char *owned[4];
+    loft_crt_key_take(cx, kv, owned, n, ok);
     loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
@@ -3366,6 +3386,7 @@ int64_t loft_crt_keyed_entry(int64_t *out, int64_t no, int64_t store, int64_t re
             }
         }
     }
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
     LOFT_CRT_END(cx);
     return 0;
@@ -4219,8 +4240,8 @@ int64_t loft_crt_keyed_find(int64_t *out, int64_t no, int64_t store, int64_t rec
     loft_cx *cx = &loft_main_cx;
     loft_kv kv[8];
     int ok = loft_crt_keyed(cx, tp) && n >= 0 && n <= 8 && n <= loft_crt_nkv;
-    if (ok && n > 0) memcpy(kv, &loft_crt_kv[loft_crt_nkv - n], (size_t) n * sizeof(loft_kv));
-    loft_crt_key_pop(cx, n);
+    char *owned[8];
+    loft_crt_key_take(cx, kv, owned, n, ok);
     loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
@@ -4243,6 +4264,7 @@ int64_t loft_crt_keyed_find(int64_t *out, int64_t no, int64_t store, int64_t rec
             r = loft_rx_find(cx, c, keys, nk, kind == 5, kv, (int) n);
         }
     }
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
     LOFT_CRT_END(cx);
     return 0;

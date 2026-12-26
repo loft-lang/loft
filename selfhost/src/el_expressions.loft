@@ -853,6 +853,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     ps0 = el_ex_copy::if_tail_params(e, vars, code);
     cdv = if coalesce_tail { el_ex_tail_view::coalesce_default_var(el_ir::unspan(body_tail(code))) } else { -1 };
     ps: vector<integer>? = if ps0 == null { null } else { [for pp in ps0! if pp != cdv { pp }] };
+    // (A `match` whose arms call beside the ones handing back a parameter, after a `return` took
+    // the buffer: the match is typed by what every arm borrows, and `ref_return` merges each
+    // visible parameter of it, `MergeAttr`.  Without it the caller takes its own record for a
+    // fresh one and frees it.)
+    if ps == null && !e.ret_site_unsettled && attr_nr(el::def(e, e.context), "__retbuf") < 0 && match body_tail(code) { NdBlock { block: mtb1 } => mtb1[0].name == "scalar_match" || mtb1[0].name == "match", _ => false } {
+      ps = [for mtd in el_types::deps(b.tp) if mtd >= 0 && mtd < len(vars.vars) && vars.vars[mtd]!.argument && !hidden_param(e, vars, mtd) { mtd }];
+    }
     if ps != null {
       r0 = el::def(e, e.context).returned[0];
       ds = el_types::deps(r0);

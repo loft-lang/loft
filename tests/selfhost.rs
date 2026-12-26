@@ -106,8 +106,11 @@ fn every_selfhost_test_file_has_its_test() {
 fn selfhost_file_passes(file: &str) {
     // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, and a `registry_*`
     // file one of `selfhost/src` that needs one more: it compiles that alone, not the package.
+    // A `diagnostics_*` file tests two modules of `loft_syntax` the same way.
     let module_dir = if file.starts_with("cgen_") {
         Some("lib/loft_cgen/src")
+    } else if file.starts_with("diagnostics_") {
+        Some("lib/loft_syntax/src")
     } else {
         file.starts_with("registry_").then_some("selfhost/src")
     };

@@ -29,8 +29,14 @@ fn done(d: text) {
   _ = c.run();
 }
 
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
 fn loft(words: vector<text>) -> Said {
-  c: process::Command = "{process::path("{program_directory()}/loft")} {process::args([for w in words if !w.starts_with("--") { w }])} {process::flag([for w in words if w.starts_with("--") { w }][0] ?? "--")}";
+  c: process::Command = "{process::path(beside())} {process::args([for w in words if !w.starts_with("--") { w }])} {process::flag([for w in words if w.starts_with("--") { w }][0] ?? "--")}";
   r = c.run(timeout: 60000);
   Said { out: "{r.stdout}{r.stderr}", code: r.code }
 }

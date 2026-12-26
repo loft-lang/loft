@@ -335,6 +335,7 @@ fn find(h: vector<integer>, name: text) -> integer? {
 fn test_a_hash_is_built_and_searched_by_its_loaded_keys() {
   assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
   h = crt::null_ref();
+  before = crt::live_stores();
   crt::database(h, 4, 100);
   add(h, "a", 1);
   add(h, "b", 2);
@@ -349,7 +350,7 @@ fn test_a_hash_is_built_and_searched_by_its_loaded_keys() {
   crt::hash_find(r, h[0] ?? 0, h[1] ?? 0, h[2] ?? 0, 100, 1);
   assert(crt::get_int(r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, 0) == 2, "the pending part is the outer find's");
   crt::free_ref(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
-  assert(crt::live_stores() == 0, "the store freed");
+  assert(crt::live_stores() == before, "the store freed");
 }
 
 // The values a walk of snapshot `x` visits, as digits, forward or in reverse.
@@ -376,6 +377,7 @@ fn walk(x: vector<integer>, reverse: boolean) -> integer {
 fn test_a_hash_is_walked_through_its_snapshot() {
   assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
   h = crt::null_ref();
+  before = crt::live_stores();
   crt::database(h, 4, 100);
   add(h, "c", 3);
   add(h, "a", 1);
@@ -393,7 +395,7 @@ fn test_a_hash_is_walked_through_its_snapshot() {
   crt::free_scratch(u[0] ?? 0, u[1] ?? 0, u[2] ?? 0);
   assert(crt::hash_len(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0) == 3, "the hash is whole after its walks");
   crt::free_ref(h[0] ?? 0, h[1] ?? 0, h[2] ?? 0);
-  assert(crt::live_stores() == 0, "the store freed");
+  assert(crt::live_stores() == before, "the store freed");
 }
 
 // The strict check of `LOFT_STRICT_STORES` on the program's stores: a use after free is kept with
