@@ -551,6 +551,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
+`struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
+`ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that
 answers such a value keeps its type as well.
