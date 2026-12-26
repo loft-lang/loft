@@ -517,6 +517,10 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     for (d, &packed) in answers.iter().enumerate() {
         crate::headers::unpack_answer(&mut data, d as u32, packed);
     }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for i in 0..params.len(stores) {
+        crate::headers::unpack_param(&mut data, params.get(i, stores).field_int(stores, 0));
+    }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
     data

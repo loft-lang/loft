@@ -2,29 +2,27 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I60 — One interprocedural parameter question's answers over a pass (`ParamWalk`): is a parameter
-// reassigned (`scope_buffers::callee_param_reassigns`), rebound to a store the callee owns
-// (`el_ex_call::param_rebinds_owned`), or written whole
-// (`el_amp_advice::callee_param_whole_writes`) — here or by a callee it is handed on to.
+// reassigned, rebound to a store the callee owns, or written whole — here or by a callee it is
+// handed on to.
 //
 // A function's answer is what its own body does to each parameter, joined with what each
 // callee's answer does to the argument it is handed.  Over a cycle of calls that is a least
 // fixpoint: the functions of one cycle (Tarjan's strongly connected components, found as the
 // walk goes) are walked again until no answer grows, so every answer is final and the same
-// from whichever function the question entered the cycle.
-//
-// The Rust keeps the whole query in one method; here the question's own walk calls the steps,
-// because the walk of a body differs per question:
-//
-//   if param_walk::known(w, f) { return param_walk::answer(w, f); }
-//   if <no body> { return param_walk::leaf(w, f, n); }
-//   param_walk::enter(w, f, n);
-//   members = param_walk::leave(w, f, <the body's own answer>);
-//   if len(members) > 0 {
-//     loop: for m in members { grew = param_walk::grow(w, m, <m's body's answer>) || grew }
-//     param_walk::settled(w, members);
-//   }
-//   param_walk::answer(w, f)
+// from whichever function the question entered the cycle.  A function placed from its file's
+// header answers from it.
 use ir;
+use el_ir;
+use own;
+
+// The questions, as a header's `@params` line numbers them (`data::PARAMS_REASSIGNS`, …): the
+// parameters a function reassigns whole, a forwarder what its callee does (loft#1286), …
+pub const REASSIGNS = 0;
+// … rebinds to a store it owns: the caller settles which store its binding names after the call,
+// which the callee cannot see (loft#1287), …
+pub const REBINDS_OWNED = 1;
+// … writes whole: reassigned, or a record copied into the place a `&R` parameter names.
+pub const WHOLE_WRITES = 2;
 
 pub struct PwDone {
   f: integer,
@@ -38,6 +36,8 @@ pub struct PwOpen {
 }
 
 pub struct ParamWalk {
+  // The one question this walk answers: its answers are kept by function alone.
+  kind: integer,
   // Final answers.
   done: hash<PwDone[f]>,
   // The functions still on the walk's stack: their Tarjan index and their answer so far.
@@ -53,13 +53,13 @@ pub struct ParamWalk {
   settling: integer
 }
 
-pub fn new() -> ParamWalk {
-  ParamWalk { done: [], open: [], stack: [], lows: [], next: 0, looped: [], settling: 0 }
+pub fn new(kind: integer) -> ParamWalk {
+  ParamWalk { kind: kind, done: [], open: [], stack: [], lows: [], next: 0, looped: [], settling: 0 }
 }
 
 // Is `f` answered — finally, or (inside a cycle still being walked) so far?  Asked about an
 // open function it notes the cycle: the asking frame's low-link reaches `f`'s index.
-pub fn known(w: &ParamWalk, f: integer) -> boolean {
+fn known(w: &ParamWalk, f: integer) -> boolean {
   if w.done[f] != null {
     return true;
   }
@@ -78,7 +78,7 @@ pub fn known(w: &ParamWalk, f: integer) -> boolean {
 }
 
 // `f`'s answer: the final one, else the one so far, else none.
-pub fn answer(w: ParamWalk, f: integer) -> vector<boolean> {
+fn answer(w: ParamWalk, f: integer) -> vector<boolean> {
   d = w.done[f];
   if d != null {
     return [for x in d!.w { x }];
@@ -91,14 +91,14 @@ pub fn answer(w: ParamWalk, f: integer) -> vector<boolean> {
 }
 
 // A function without a body, or without parameters: it writes none of them.
-pub fn leaf(w: &ParamWalk, f: integer, n: integer) -> vector<boolean> {
+fn leaf(w: &ParamWalk, f: integer, n: integer) -> vector<boolean> {
   none: vector<boolean> = [for _ in 0..n { false }];
   w.done += [PwDone { f: f, w: none }];
   [for _ in 0..n { false }]
 }
 
 // Open `f` before its body is walked.
-pub fn enter(w: &ParamWalk, f: integer, n: integer) {
+fn enter(w: &ParamWalk, f: integer, n: integer) {
   idx = w.next;
   w.next += 1;
   none: vector<boolean> = [for _ in 0..n { false }];
@@ -108,7 +108,7 @@ pub fn enter(w: &ParamWalk, f: integer, n: integer) {
 }
 
 // Join `out` into open `f`'s answer; did it grow?
-pub fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
+fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
   o = w.open[f];
   if o == null {
     return false;
@@ -134,7 +134,7 @@ pub fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
 // Close `f` after its body's own answer `out`: the members of the cycle `f` is the first of,
 // when they must be walked again to their fixpoint (then `settled` closes them), else none —
 // `f` is then final, or one of a cycle a function still open settles.
-pub fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
+fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
   grow(w, f, out);
   o = w.open[f];
   idx = o!.idx;
@@ -171,7 +171,7 @@ pub fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer>
 }
 
 // The cycle `members` reached its fixpoint: their answers are final.
-pub fn settled(w: &ParamWalk, members: vector<integer>) {
+fn settled(w: &ParamWalk, members: vector<integer>) {
   w.settling -= 1;
   close(w, members);
 }
@@ -198,4 +198,247 @@ fn close(w: &ParamWalk, members: vector<integer>) {
 // Is no function open — every question asked of `w` answered in full?
 pub fn idle(w: ParamWalk) -> boolean {
   len(w.open) == 0 && len(w.stack) == 0 && len(w.lows) == 0 && len(w.looped) == 0 && w.settling == 0
+}
+
+// For each parameter of `f`, does `f` do to it what `w` asks — here or by a callee it is handed
+// on to?
+pub fn query(b: ir::Bundle, f: integer, w: &ParamWalk) -> vector<boolean> {
+  if known(w, f) {
+    return answer(w, f);
+  }
+  n = len(b.data.definitions[f]!.attributes);
+  if own::placed_answer(b, f) != null {
+    return [for p in 0..n { placed_param(b, f, w.kind, p) }];
+  }
+  if n == 0 || el_ir::is_null(b.data.definitions[f]!.code[0] ?? ir::NdNull) {
+    return leaf(w, f, n);
+  }
+  enter(w, f, n);
+  members = leave(w, f, here(b, f, w));
+  if len(members) > 0 {
+    grew = true;
+    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
+    while grew {
+      grew = false;
+      for m in members {
+        if grow(w, m, here(b, m, w)) {
+          grew = true;
+        }
+      }
+    }
+    settled(w, members);
+  }
+  answer(w, f)
+}
+
+// One fact of a placed function as `Data::params_elsewhere` holds it (`headers::pack_param`).
+pub fn pack_param(f: integer, kind: integer, p: integer) -> integer {
+  (f * 4 + kind) * 65536 + p
+}
+
+// Does placed `f`'s header say `kind` of parameter `p`?  `Data::params_elsewhere` is sorted.
+fn placed_param(b: ir::Bundle, f: integer, kind: integer, p: integer) -> boolean {
+  want = pack_param(f, kind, p);
+  lo = 0;
+  hi = len(b.data.params_elsewhere);
+  #decreases hi - lo
+  while lo < hi {
+    mid = (lo + hi) / 2 ?? lo;
+    if b.data.params_elsewhere[mid]! < want {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  lo < len(b.data.params_elsewhere) && b.data.params_elsewhere[lo]! == want
+}
+
+// What `f`'s own body does, its callees asked through `w`: one step of the walk's fixpoint.
+fn here(b: ir::Bundle, f: integer, w: &ParamWalk) -> vector<boolean> {
+  def = b.data.definitions[f]!;
+  code = def.code[0]!;
+  out = [for _ in 0..len(def.attributes) { false }];
+  collect(b, f, code, out, w);
+  if w.kind == WHOLE_WRITES {
+    for p in 0..len(out) {
+      if !out[p]! {
+        links = whole_var_links(b, code, p);
+        if len(links) > 0 && any_writes_whole_through(b, code, links) {
+          out[p] = true;
+        }
+      }
+    }
+  }
+  out
+}
+
+// The parameter of `f` that variable `v` is, to the question `kind`; -1 for none.
+fn slot(b: ir::Bundle, f: integer, v: integer, n: integer, kind: integer) -> integer {
+  if kind == REBINDS_OWNED {
+    param_attr(b, f, v, n)
+  } else if v >= 0 && v < n {
+    v
+  } else {
+    -1
+  }
+}
+
+fn collect(b: ir::Bundle, f: integer, code: ir::Node, out: &vector<boolean>, w: &ParamWalk) {
+  u = el_ir::unspan(code);
+  n = len(out);
+  match u {
+    NdSet { var, inner } => {
+      p = slot(b, f, var, n, w.kind);
+      if p >= 0 && (w.kind != REBINDS_OWNED || (!el_ir::is_null(el_ir::unspan(inner)) && own::ownership_of(b, own::ops_of(b), f, inner) is Owned)) {
+        out[p] = true;
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        if w.kind == WHOLE_WRITES && b.data.definitions[def_nr]!.name == "OpCopyRecord" && len(args) > 1 {
+          match el_ir::unspan(args[1]!) {
+            NdVar { n: x } => if x >= 0 && x < n {
+              out[x] = true;
+            },
+            _ => {}
+          }
+        }
+        callee = query(b, def_nr, w);
+        for a in args {
+          if callee[a#index] ?? false {
+            match el_ir::unspan(a) {
+              NdVar { n: v } => {
+                p = slot(b, f, v, n, w.kind);
+                if p >= 0 {
+                  out[p] = true;
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect(b, f, c, out, w);
+  }
+}
+
+// `param_attr`: the VISIBLE parameter — its attribute index — that
+// variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
+// text work buffer).  A parameter's variable is numbered by its attribute index
+// only while every attribute exists before the body's first local: a hidden one added later (a
+// text work buffer, `__work_N`) is numbered after the locals.
+fn param_attr(b: ir::Bundle, f: integer, v: integer, n: integer) -> integer {
+  df = b.data.definitions[f]!;
+  vs = df.variables.variables;
+  if v < 0 || v >= len(vs) || !vs[v]!.argument {
+    return -1;
+  }
+  name = vs[v]!.name;
+  for at in df.attributes {
+    if at#index < n && at.name == name {
+      return if at.hidden { -1 } else { at#index };
+    }
+  }
+  -1
+}
+
+// `var_link_bind`: `link = &src` binding a local link to a whole variable — `OpCreateStack(src)`,
+// or `OpVarRef(src)` when `src` is itself a link.  `[link, src]`, or `[]`.
+fn var_link_bind(b: ir::Bundle, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdSet { var: link, inner } => match el_ir::unspan(inner) {
+      NdCall { def_nr, args } => {
+        if def_nr < 0 || def_nr >= len(b.data.definitions) || len(args) == 0 {
+          return [];
+        }
+        nm = b.data.definitions[def_nr]!.name;
+        if nm != "OpCreateStack" && nm != "OpVarRef" {
+          return [];
+        }
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: src } => [link, src],
+          _ => []
+        }
+      },
+      _ => []
+    },
+    _ => []
+  }
+}
+
+fn collect_link_binds(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  lb = var_link_bind(b, n);
+  if len(lb) == 2 {
+    out += lb;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    collect_link_binds(b, c, out);
+  }
+}
+
+// `whole_var_links` (`@FR-B-Ref-Write`): the local links bound by `&` to the whole variable `v`,
+// through links of links (`c = &v; d = &c`).
+pub fn whole_var_links(b: ir::Bundle, code: ir::Node, v: integer) -> vector<integer> {
+  binds: vector<integer> = [];
+  collect_link_binds(b, code, binds);
+  reach = [v];
+  at = 0;
+  #decreases len(binds) + 1 - at
+  while at < len(reach) {
+    src = reach[at]!;
+    bi = 0;
+    #decreases len(binds) - bi
+    while bi + 1 < len(binds) {
+      link = binds[bi]!;
+      if binds[bi + 1]! == src && !reach.contains(link) {
+        reach += [link];
+      }
+      bi += 2;
+    }
+    at += 1;
+  }
+  [for r in reach if r#index > 0 { r }]
+}
+
+// Is `n` (this node, not its subtree) `OpCopyRecord(src, x, kt)` with `x` in `xs`?
+pub fn copies_record_into(b: ir::Bundle, n: ir::Node, xs: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) || b.data.definitions[def_nr]!.name != "OpCopyRecord" || len(args) < 2 {
+        return false;
+      }
+      match el_ir::unspan(args[1]!) {
+        NdVar { n: x } => xs.contains(x),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// `writes_whole_through`: is `n` a whole write through one of `links` — a write, not the link's
+// own bind or re-point?
+fn writes_whole_through(b: ir::Bundle, n: ir::Node, links: vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  writes = match u {
+    NdSet { var: x } => links.contains(x),
+    _ => copies_record_into(b, u, links)
+  };
+  writes && len(var_link_bind(b, n)) == 0
+}
+
+pub fn any_writes_whole_through(b: ir::Bundle, n: ir::Node, links: vector<integer>) -> boolean {
+  if writes_whole_through(b, n, links) {
+    return true;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if any_writes_whole_through(b, c, links) {
+      return true;
+    }
+  }
+  false
 }

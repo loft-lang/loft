@@ -1243,6 +1243,34 @@ pub fn pack_answer(data: &Data, d: u32) -> i64 {
         + 128 * i64::from(base)
 }
 
+/// Every [`Header::params`] fact of the functions placed from a header as the IR image holds
+/// them (`param_walk::pack_param` of the port): one number per parameter and kind, sorted.
+#[must_use]
+pub fn pack_params(data: &Data) -> Vec<i64> {
+    let mut out: Vec<i64> = data
+        .params_elsewhere
+        .iter()
+        .flat_map(|(&(d, kind), ps)| {
+            ps.iter()
+                .map(move |&p| (i64::from(d) * 4 + i64::from(kind)) * 65536 + i64::from(p))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Record in `data` one fact [`pack_params`] packed.
+pub fn unpack_param(data: &mut Data, packed: i64) {
+    let place = packed / 65536;
+    let (Ok(d), kind) = (u32::try_from(place / 4), (place % 4) as u8) else {
+        return;
+    };
+    data.params_elsewhere
+        .entry((d, kind))
+        .or_default()
+        .insert((packed % 65536) as u16);
+}
+
 /// Record in `data` what [`pack_answer`] packed for `d`; 0 records nothing.
 pub fn unpack_answer(data: &mut Data, d: u32, packed: u32) {
     let Some(v) = packed.checked_sub(1) else {

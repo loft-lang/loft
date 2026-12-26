@@ -18,6 +18,7 @@ port	selfhost/src/scope_value_struct.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_match.loft
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/param_walk.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check in el_ex_assign (loop_marker, bound_check)	selfhost/src/el_ex_assign.loft

@@ -11,6 +11,7 @@ use lib_ids;
 use per_file;
 use opt_names;
 use own;
+use param_walk;
 use binds;
 use call_groups;
 use scope_placed_facts;
@@ -673,6 +674,7 @@ pub fn write_header_for_source(
 
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
+  param_walks = [for kind in 0..3 { param_walk::new(kind) }];
   mint_nothing: vector<text> = [];
   answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
@@ -706,6 +708,12 @@ pub fn write_header_for_source(
       }
       an = own::answer_of(b, answers, d_nr);
       fact_lines += ["@returns {i} {an.kind} {an.base} {an.delivery}"];
+      for kind in 0..3 {
+        ps = [for hit in param_walk::query(b, d_nr, param_walks[kind]) if hit { "{hit#index}" }];
+        if len(ps) > 0 {
+          fact_lines += ["@params {i} {kind} {ps.join(" ")}"];
+        }
+      }
       if binds::never_mints(b, answers.ops, d_nr) {
         mint_nothing += ["{i}"];
       }

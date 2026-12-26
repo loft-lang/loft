@@ -217,7 +217,7 @@ pub fn is_amp_rebindable_heap(t: ir::TypeT) -> boolean {
 }
 
 pub fn amp_rebound_locals(b: ir::Bundle, create_stack: integer, ops: vector<ir::Node>) -> vector<integer> {
-  cache = param_walk::new();
+  cache = param_walk::new(param_walk::REASSIGNS);
   out: vector<integer> = [];
   for op in ops {
     amp_rebound_walk(b, create_stack, op, cache, out);
@@ -236,7 +236,7 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
           NdCall { def_nr: cs, args: cargs } => if cs == create_stack && len(cargs) > 0 {
             match scope_fn::unspan(cargs[0]!) {
               NdVar { n: x } => if i < len(attrs) && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
-                cr = callee_param_reassigns(b, d, cache);
+                cr = param_walk::query(b, d, cache);
                 if cr[i] ?? true {
                   scope_scan::set_add(out, x);
                 }
@@ -252,76 +252,6 @@ fn amp_rebound_walk(b: ir::Bundle, create_stack: integer, v: ir::Node, cache: &p
   }
   for c in scope_fn::children(u) {
     amp_rebound_walk(b, create_stack, c, cache, out);
-  }
-}
-
-// Over a cycle of calls, the least fixpoint
-// `param_walk` settles.
-// loft#1286: a forwarder reassigns a parameter its callee reassigns; a cycle settles at the least fixpoint.
-fn callee_param_reassigns(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  if param_walk::known(w, fn_nr) {
-    return param_walk::answer(w, fn_nr);
-  }
-  def = b.data.definitions[fn_nr]!;
-  n = len(def.attributes);
-  if len(def.code) == 0 || def.code[0]! is NdNull || n == 0 {
-    return param_walk::leaf(w, fn_nr, n);
-  }
-  param_walk::enter(w, fn_nr, n);
-  members = param_walk::leave(w, fn_nr, reassigns_here(b, fn_nr, w));
-  if len(members) > 0 {
-    grew = true;
-    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
-    while grew {
-      grew = false;
-      for m in members {
-        if param_walk::grow(w, m, reassigns_here(b, m, w)) {
-          grew = true;
-        }
-      }
-    }
-    param_walk::settled(w, members);
-  }
-  param_walk::answer(w, fn_nr)
-}
-
-// What `fn_nr`'s own body reassigns, its callees asked through `w`: one step of the walk's
-// fixpoint.
-fn reassigns_here(b: ir::Bundle, fn_nr: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  def = b.data.definitions[fn_nr]!;
-  n = len(def.attributes);
-  out: vector<boolean> = [for _ in 0..n { false }];
-  collect_param_reassigns(b, def.code[0]!, n, out, w);
-  out
-}
-
-fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
-  u = scope_fn::unspan(code);
-  match u {
-    NdSet { var: v } => if v < n_params {
-      out[v] = true;
-    },
-    NdCall { def_nr: fn_nr, args } => {
-      cd = b.data.definitions[fn_nr]!;
-      if len(cd.code) > 0 && !(cd.code[0]! is NdNull) {
-        callee = callee_param_reassigns(b, fn_nr, w);
-        for arg in args {
-          i = arg#index;
-          if i < len(callee) && callee[i]! {
-            match scope_fn::unspan(arg) {
-              NdVar { n: v } => if v < n_params {
-                out[v] = true;
-              },
-              _ => {}
-            }
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  for child in scope_fn::children(u) {
-    collect_param_reassigns(b, child, n_params, out, w);
   }
 }
 

@@ -422,6 +422,8 @@ pub struct Data {
   // By definition number: what a function placed from its header answers its caller, packed
   // (`own::pack_answer`); 0 for any other.  Empty where the program places no function.
   pub answers_elsewhere: vector<integer>,
+  // What placed functions do to their parameters (`param_walk::pack_param`), sorted.
+  pub params_elsewhere: vector<integer>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------

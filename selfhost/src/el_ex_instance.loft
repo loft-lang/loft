@@ -2228,7 +2228,7 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &par
         match el_ir::unspan(a) {
           NdCall { def_nr: op, args: cargs } => if el::def(e, op).name == "OpCreateStack" && len(cargs) > 0 {
             match el_ir::unspan(cargs[0]!) {
-              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (el_ex_call::param_rebinds_owned(e, callee, w)[a#index] ?? false) {
+              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (param_walk::query(e.b, callee, w)[a#index] ?? false) {
                 out += [v];
               },
               _ => {}
@@ -2251,7 +2251,7 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
   sets: vector<BoundSet> = [];
   collect_sets(code, sets);
   rebound: vector<integer> = [];
-  pw = param_walk::new();
+  pw = param_walk::new(param_walk::REBINDS_OWNED);
   collect_amp_rebound(e, code, rebound, pw);
   kept: vector<integer> = [];
   for x in xs {

@@ -427,6 +427,7 @@ pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 20; // vector<TypeVarBound>
 pub(crate) const DATA_SOURCE_LABELS: u32 = 24; // vector<UseName> (@PLN199 G0b-2)
 pub(crate) const DATA_WALK_REPLACED: u32 = 28; // vector<integer> (@PLN237 H4)
 pub(crate) const DATA_ANSWERS_ELSEWHERE: u32 = 32; // vector<integer>
+pub(crate) const DATA_PARAMS_ELSEWHERE: u32 = 36; // vector<integer>
 /// The root record's size in bytes.
 pub(crate) const DATA_STRIDE: u32 = 40;
 /// What a `Data` root CLAIMS: `Store::claim` counts 8-byte words and the block
@@ -1947,6 +1948,7 @@ mod tests {
         assert_eq!(pos(ids.data, "source_labels"), DATA_SOURCE_LABELS);
         assert_eq!(pos(ids.data, "walk_replaced"), DATA_WALK_REPLACED);
         assert_eq!(pos(ids.data, "answers_elsewhere"), DATA_ANSWERS_ELSEWHERE);
+        assert_eq!(pos(ids.data, "params_elsewhere"), DATA_PARAMS_ELSEWHERE);
         assert_eq!(u32::from(stores.size(ids.data)), DATA_STRIDE);
         assert_eq!(pos(ids.applied_import, "lib_source"), IMPORT_LIB_SOURCE);
         assert_eq!(pos(ids.applied_import, "into_source"), IMPORT_INTO_SOURCE);

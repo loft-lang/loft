@@ -9,6 +9,7 @@ use load;
 use lib_ids;
 use per_file;
 use own;
+use param_walk;
 use el;
 use el_types;
 use el_schema;
@@ -41,6 +42,13 @@ pub struct AliasLine {
 
 pub struct WritesLine {
   pub idx: integer,
+  pub params: vector<integer>,
+}
+
+// The parameters `@params <i> <kind> <p…>` names (`param_walk::REASSIGNS`, …).
+pub struct ParamsLine {
+  pub idx: integer,
+  pub kind: integer,
   pub params: vector<integer>,
 }
 
@@ -81,6 +89,7 @@ pub struct LoadedHeader {
   pub bodied: vector<integer>,
   pub writes: vector<WritesLine>,
   pub returns: vector<ReturnsLine>,
+  pub params: vector<ParamsLine>,
   pub calls: vector<CallsLine>,
   pub facts: vector<FactLine>,
   pub guard_free: vector<integer>,
@@ -148,6 +157,7 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
     bodied: [],
     writes: [],
     returns: [],
+    params: [],
     calls: [],
     facts: [],
     guard_free: [],
@@ -207,6 +217,11 @@ pub fn load_header(hdr_path: text) -> LoadedHeader? {
       ns = parse_space_ints(line[9..line.size()]);
       if len(ns) == 4 {
         h.returns += [ReturnsLine { idx: ns[0]!, answer: own::Answer { kind: ns[1]!, base: ns[2]!, delivery: ns[3]!, never_mints: false, buffers: 0 } }];
+      }
+    } else if line.starts_with("@params ") {
+      ns = parse_space_ints(line[8..line.size()]);
+      if len(ns) > 2 {
+        h.params += [ParamsLine { idx: ns[0]!, kind: ns[1]!, params: [for x in ns if x#index > 1 { x }] }];
       }
     } else if line.starts_with("@never_mints ") {
       minted_nowhere = parse_space_ints(line[13..line.size()]);
@@ -748,7 +763,7 @@ pub fn try_place_library(
     }];
   }
 
-  // Record `@bodied`, `@writes`, `@returns`, `@calls`, `@fact`.
+  // Record `@bodied`, `@writes`, `@returns`, `@params`, `@calls`, `@fact`.
   for bi in hdr.bodied {
     if bi >= 0 && bi < len(placed_own) {
       pd = placed_own[bi]!;
@@ -773,6 +788,18 @@ pub fn try_place_library(
       }
       e.b.data.answers_elsewhere[pd] = own::pack_answer(rl.answer);
     }
+  }
+  if len(hdr.params) > 0 {
+    packed = [for x in e.b.data.params_elsewhere { x }];
+    for pl in hdr.params {
+      if pl.idx >= 0 && pl.idx < len(placed_own) {
+        for q in pl.params {
+          packed += [param_walk::pack_param(placed_own[pl.idx]!, pl.kind, q)];
+        }
+      }
+    }
+    packed.sort();
+    e.b.data.params_elsewhere = packed;
   }
 
   // Rebuild lookup with newly placed definitions so internal `@calls` resolve immediately.
