@@ -1685,6 +1685,8 @@ fn keep_one_slot(
 /// the second on the next, while the declared return names only the last build.  Every record
 /// of such a group adopts, and the frame decides at run time which keeps the store
 /// ([`per_run_capture_owners`]): a record left behind is detached from it before its release.
+/// So too where the fn-ref leaves inside a closure that captured it (`fn() { h() }` returned,
+/// [`leaving_captors`]): the captor holds whichever record the fn-ref held at its build.
 pub(super) fn group_leaver_is_per_run(
     data: &Data,
     function: &Function,
@@ -1701,7 +1703,7 @@ pub(super) fn group_leaver_is_per_run(
         d.entries()
             .any(|e| matches!(e, crate::data::DepEntry::CalleeFrame(w) if locals.contains(&w)))
     });
-    if !returned || function.count() == 0 {
+    if function.count() == 0 || !returned && crate::keys::captor_leaver_off() {
         return false;
     }
     let database = data.def_nr("OpDatabase");
@@ -1725,7 +1727,119 @@ pub(super) fn group_leaver_is_per_run(
             }
         }
     });
-    bound.values().any(|rs| rs.len() > 1)
+    bound.iter().any(|(&h, rs)| {
+        rs.len() > 1 && (returned || !leaving_captors(data, function, d_nr, h).is_empty())
+    })
+}
+
+/// `@FR-L-CapOne` — the closure records that captured fn-ref `h` and leave the frame, each with
+/// the offset of the slot that holds `h`'s record (`OpSetDbRef(R, off, OpFnRefClosure(h))`).
+fn leaving_captors(data: &Data, function: &Function, d_nr: u32, h: u16) -> Vec<(u16, i32)> {
+    let set_dbref = data.def_nr("OpSetDbRef");
+    let fn_closure = data.def_nr("OpFnRefClosure");
+    let mut out: Vec<(u16, i32)> = Vec::new();
+    data.def(d_nr).code().walk(&mut |n| {
+        if let Value::Call(d, args) = n.unspan()
+            && *d == set_dbref
+            && let [into, at, held] = args.as_slice()
+            && let (Value::Var(r), Value::Int(off)) = (into.unspan(), at.unspan())
+            && let Value::Call(c, inner) = held.unspan()
+            && *c == fn_closure
+            && matches!(inner.first().map(Value::unspan), Some(Value::Var(f)) if *f == h)
+            && super::capture_builds::is_record_local(function, *r)
+            && !out.contains(&(*r, *off))
+        {
+            out.push((*r, *off));
+        }
+    });
+    if !out.is_empty() {
+        // The declared return names the last closure built for a fn-ref; an earlier bind may be
+        // the one a run hands out (`g = fn() { f() }; if q { g = … } g`).
+        let handed: Vec<u16> = returned_records_by_arm(data, function, d_nr)
+            .into_iter()
+            .flatten()
+            .collect();
+        out.retain(|&(r, _)| handed.contains(&r) || record_leaves_frame(data, function, d_nr, r));
+    }
+    out
+}
+
+/// `@FR-L-CapOne` — where record local `record` may be held at an exit that hands out the
+/// fn-refs `rets`: in one of those, or in the slot of a closure that captured the fn-ref the
+/// record was bound to and is handed out itself.  Each place is `(guards, slot)`: the slot counts
+/// where every guard — the captor is one of `rets`, or in the slot of its own captor — holds.
+/// A captor named by a fn-ref this exit does not hand out stays, and holds nothing for it.
+pub(super) fn leaver_slots(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    record: u16,
+    rets: &[u16],
+) -> Vec<LeaverSlot> {
+    // Every fn-ref local that may hold record `r`, a copy of one included.
+    let code = data.def(d_nr).code();
+    let names: Vec<(u16, Vec<u16>)> = (0..function.count())
+        .filter(|&h| {
+            matches!(function.tp(h).base(), Type::Function(..))
+                && !function.label(h).starts_with("__ret_")
+        })
+        .map(|h| (h, possible_records(function, code, h)))
+        .collect();
+    let mut out = Vec::new();
+    if !crate::keys::captor_leaver_off() {
+        walk_captors((data, function, d_nr), rets, &names, record, &[], &mut out);
+    }
+    out
+}
+
+/// [`leaver_slots`] from record `r` outward: `path` is the captors met so far.
+fn walk_captors(
+    frame: (&Data, &Function, u32),
+    rets: &[u16],
+    named: &[(u16, Vec<u16>)],
+    r: u16,
+    path: &[(u16, i32)],
+    out: &mut Vec<LeaverSlot>,
+) {
+    let (data, function, d_nr) = frame;
+    let names: Vec<u16> = named
+        .iter()
+        .filter(|(_, rs)| rs.contains(&r))
+        .map(|(h, _)| *h)
+        .collect();
+    for &h in &names {
+        for (big, off) in leaving_captors(data, function, d_nr, h) {
+            if big != r && path.iter().all(|&(p, _)| p != big) && path.len() < 8 {
+                let mut next = path.to_vec();
+                next.push((big, off));
+                walk_captors(frame, rets, named, big, &next, out);
+            }
+        }
+    }
+    if path.is_empty() {
+        return;
+    }
+    if names.is_empty() {
+        // Built as it is returned: no name holds it but the return.
+        out.push(LeaverSlot {
+            path: path.to_vec(),
+            ret: None,
+        });
+    } else {
+        let handed = rets.iter().copied().filter(|h| names.contains(h));
+        out.extend(handed.map(|h| LeaverSlot {
+            path: path.to_vec(),
+            ret: Some(h),
+        }));
+    }
+}
+
+/// One place [`leaver_slots`] found: the captors from the record outward, each with the slot that
+/// holds the one before it, and the fn-ref the exit hands the outermost out by (`None` where it
+/// is built as it is returned).
+pub(super) struct LeaverSlot {
+    pub(super) path: Vec<(u16, i32)>,
+    pub(super) ret: Option<u16>,
 }
 
 /// loft#2281 — the records whose capture of local `v` the frame decides at run time

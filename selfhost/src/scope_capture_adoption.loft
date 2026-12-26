@@ -27,6 +27,7 @@ use ir_pass_tree;
 use scope_backings;
 use scope_handles;
 use scope_view_walk;
+use scope_view_places;
 use scope_closure_keep;
 use scope_pass_handover;
 use binds;
@@ -1367,7 +1368,7 @@ pub fn group_is_pairwise_exclusive(body: ir::Node, g: Adopters) -> boolean {
 
 // loft#2281: is WHICH record of the group
 // leaves the frame a fact of the run (one fn-ref bound to builds of two of its records, and that
-// fn-ref returned)?
+// fn-ref returned, or captured by a closure that leaves)?
 pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: Adopters) -> boolean {
   if len(g.locals) < 2 || group_is_pairwise_exclusive(s.def_code, g) {
     return false;
@@ -1378,17 +1379,75 @@ pub fn group_leaver_is_per_run(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
       returned = true;
     }
   }
-  if !returned || scope_fn::count(f) == 0 {
+  if scope_fn::count(f) == 0 || (!returned && env_variable("LOFT_NO_CAPTOR_LEAVER") != null) {
     return false;
   }
   bound: vector<scope_scan::VarList> = [];
   per_run_walk(s.def_code, g.locals, s.ops.database, bound);
   for e in bound {
-    if len(e.items) > 1 {
+    if len(e.items) > 1 && (returned || len(leaving_captors(s, b, f, e.v)) > 0) {
       return true;
     }
   }
   false
+}
+
+// `@FR-L-CapOne` — the closure records that captured fn-ref `h` and leave the frame, flattened
+// `[record, slot offset, …]`.
+pub fn leaving_captors(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, h: integer) -> vector<integer> {
+  found: vector<integer> = [];
+  captors_walk(s, f, s.def_code, h, found);
+  out: vector<integer> = [];
+  if len(found) == 0 {
+    return out;
+  }
+  // The declared return names the last closure built for a fn-ref; an earlier bind may be the one
+  // a run hands out (`g = fn() { f() }; if q { g = … } g`).
+  arms = returned_records_by_arm(s, b, f);
+  for r in found {
+    if r#index % 2 != 0 {
+      continue;
+    }
+    handed = false;
+    for arm in arms {
+      if scope_fn::has(arm.items, r) {
+        handed = true;
+      }
+    }
+    if handed || record_leaves_frame(s, b, f, r) {
+      out += [r, found[r#index + 1]!];
+    }
+  }
+  out
+}
+
+fn captors_walk(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, h: integer, out: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == s.ops.set_dbref && len(args) == 3 {
+      r = ir_pass_tree::var_of(args[0]!);
+      off = scope_view_places::int_arg(args, 1);
+      held = match scope_fn::unspan(args[2]!) {
+        NdCall { def_nr: c, args: inner } => if c == s.ops.fn_ref_closure && len(inner) > 0 { ir_pass_tree::var_of(inner[0]!) } else { null },
+        _ => null
+      };
+      if r != null && off != null && held != null && held! == h && scope_capture_builds::is_record_local(f, r!) {
+        known = false;
+        for x in out {
+          if x#index % 2 == 0 && x == r! && out[x#index + 1]! == off! {
+            known = true;
+          }
+        }
+        if !known {
+          out += [r!, off!];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    captors_walk(s, f, c, h, out);
+  }
 }
 
 fn per_run_walk(n: ir::Node, locals: vector<integer>, database: integer, bound: vector<scope_scan::VarList>) {

@@ -221,6 +221,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  and not only with its sibling: `if p { return |…| e.a; } return |…| e.a;`
                  builds one record inside the arm and one after it, never in opposite arms, and
                  the arm's return is what says the second cannot follow the first.
+                 Which record leaves may be a fact of the run: a name bound to one closure and,
+                 in a branch, to another hands out whichever it holds, whether the name itself
+                 is returned or a closure that captured it is.  Every record of such a group
+                 adopts, and at the exit those the returned value does not hold let go.
                  A capture whose value a BRANCH chose (`a = if c { fwd } else { inner }`, or
                  `if c { a = fwd }`) may hold any closure an arm names, so its record and one
                  that captures `fwd` may adopt one store.  Of the records that may, each that is

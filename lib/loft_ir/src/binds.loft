@@ -3919,6 +3919,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)
         && !var.view_elided
+        // `@FR-B-RefType-Return` — a place call (`-> &S`) bound into a local that keeps its deps
+        // is a view, as at a first bind: its witness takes no store from it.
+        && !(cd.returned_ref && !owned_r && !has_no_deps(tp))
         && !adopts_minted_at_bind(b, own_ops, f, v, value) {
       rb.arm = "R2b";
       rb.rec = record;
