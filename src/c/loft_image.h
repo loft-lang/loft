@@ -681,6 +681,8 @@ static char *loft_cpath(loft_cx *cx, loft_str p, const char *suffix) {
     return c;
 }
 
+static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded);
+
 /* Stores::persist_copy (`store_persist_copy`): the collection rooted in `r`'s store rebuilt into
  * a scratch store, its trees laid out, written to `path` sized to its content, and the sidecar
  * beside it.  0 on a store with no root, a type no sidecar was prepared for, or an I/O error. */
@@ -698,7 +700,16 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
 #ifdef LOFT_UPGRADE
         if (!sc->up) return 0;
         loft_ub why = { 0, 0, 0 };
-        dst = loft_up_rebuild(cx, r.store_nr, sc, &why);
+        /* `@FR-S-Sound`: the store is held to what every loader asks of the image, before the
+         * conversion follows a number of it.  A save that answered true for less left a file
+         * no loader takes: a reference to a value kept inside another one. */
+        loft_ref live = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
+        if (loft_store_verify_image(cx, T, ntypes, live, tp, r.store_nr)) {
+            dst = loft_up_rebuild(cx, r.store_nr, sc, &why);
+        } else {
+            dst = 0xFFFF;
+            loft_ub_puts(cx, &why, "a number inside the stored image does not hold (the lines above say which)");
+        }
         if (dst == 0xFFFF && getenv("LOFT_LOADER_STATS"))
             fprintf(stderr, "store_persist_copy: not written \xe2\x80\x94 %s\n", loft_ub_str(cx, &why));
         loft_ub_free(cx, &why);
@@ -1416,6 +1427,9 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;
+        /* The slot's removed records are the held buffer's; an image has none (`@FR-S-Side`). */
+        loft_bits held_removed = t->removed;
+        memset(&t->removed, 0, sizeof t->removed);
         t->buf = bytes;
         t->size = words;
         loft_ref root = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
@@ -1427,6 +1441,7 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, c
         cx->vc_own = LOFT_VC_LIVE;
         t->buf = held_buf;
         t->size = held_size;
+        t->removed = held_removed;
         if (!sound) {
             fprintf(stderr, "%s: refusing %s \xe2\x80\x94 a number inside it does not hold (the lines above say which).\n", who, what);
             free(bytes);
@@ -2440,7 +2455,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         uint32_t to = loft_u32(cx, s, r.rec, r.pos + 4);
         uint32_t at_byte = loft_u32(cx, s, r.rec, r.pos + 8);
         int here = loft_vc_here(cx, sn, r.store_nr);
-        if (to == 0) return;
+        /* Null, or reads null: the record it named was removed (`@FR-H-Removed`). */
+        if (to == 0 || (here && loft_st_is_removed(cx, s, to))) return;
         if (here) {
             uint32_t words = loft_vc_block(cx, s, to);
             if (!words) LOFT_VC_BAD("stored reference names record %u, which is not a record", to);

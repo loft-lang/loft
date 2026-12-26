@@ -243,7 +243,9 @@ it may place blocks differently, but it must write each kind of block the same w
                   own store may also name a place inside a value: a byte of a record from
                   which a whole value of the target type lies inside the record.  The walk
                   follows it AS that type, each place once per type, after the value that
-                  names it, so references that form a ring end the walk;
+                  names it, so references that form a ring end the walk.  One to a REMOVED record
+                  reads null (H-Removed) and holds, and a save writes it as null; an image has
+                  no removed records (S-Side), those of the value it is loaded into included;
                 - a path from the root of a value in use enters no more records than the store
                   has words: one that does enters a record twice, and is records that name
                   each other.  No nest is refused for its depth.

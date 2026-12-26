@@ -487,9 +487,21 @@ impl std::ops::DerefMut for Allocations {
     }
 }
 
+/// The types whose records must not move because a collection or a stored reference anywhere in
+/// the program names them by record id (`Stores::finish`).
+#[derive(Debug, Clone, Default)]
+pub struct ProgramLinks {
+    /// What the program's process handed a library process, each with whether a collection of
+    /// the type is laid out by record id (`program_layouts::given_links`).
+    pub given: Vec<(u16, bool)>,
+    /// What the last layout found, the given ones among them.
+    pub homes: std::collections::HashSet<u16>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Stores {
     pub types: Vec<Type>,
+    pub links: ProgramLinks,
     pub names: HashMap<String, u16>,
     /// @PLN165 D10 — the name the loft-literal form writes for a type whose schema name is
     /// a KEY: an instance of a generic type is keyed `Box<integer(0, 255)s1>`, which no
@@ -970,6 +982,7 @@ impl Clone for Stores {
     fn clone(&self) -> Self {
         Self {
             types: self.types.clone(),
+            links: self.links.clone(),
             names: self.names.clone(),
             shown: self.shown.clone(),
             allocations: Allocations::new(),
@@ -1871,6 +1884,7 @@ impl Stores {
     pub fn new() -> Stores {
         let mut result = Stores {
             types: Vec::new(),
+            links: ProgramLinks::default(),
             names: HashMap::new(),
             shown: HashMap::new(),
             allocations: Allocations::new(),

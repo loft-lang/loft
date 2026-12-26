@@ -15,6 +15,7 @@ use syntax::*;
 use diagnostics;
 use el_walk_rec;
 use own;
+use program_layouts;
 
 // One `(source, name)` key of the definition table (`Data::def_names`).
 pub struct DefName {
@@ -882,6 +883,7 @@ pub struct El {
   pub dense_head_links: vector<DenseHeadLink> = [],
   pub cursor_param_edges: vector<CursorBreakEdge> = [],
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
+  pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],
   pub late_call_edges: vector<text> = [],
   pub placing_files: vector<text> = [],
@@ -2552,7 +2554,8 @@ fn name_site(file: text, std_dir: text, entry: text) -> text {
   if sr != "" {
     return "default/{sr}";
   }
-  mr = beneath(file, program_dir(entry));
+  given = per_file::given_main_dir();
+  mr = beneath(file, if given != "" { given } else { program_dir(entry) });
   if mr != "" {
     return mr;
   }

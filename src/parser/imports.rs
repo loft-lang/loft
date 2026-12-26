@@ -897,6 +897,28 @@ impl Parser {
         )
     }
 
+    /// The records a stored reference of another file names (`Data::stored_ref_targets`): a
+    /// nullable of one keeps its payload in a record of its own.
+    pub(super) fn take_program_ref_targets(&mut self) {
+        if let Some(dir) = &self.headers_dir
+            && !crate::per_file::unit_ids().is_empty()
+        {
+            self.data.given_ref_targets =
+                crate::program_layouts::given_ref_targets(dir, &self.data);
+        }
+    }
+
+    /// `@FR-L-Total` — a library process of a per-file build lays its types out from the types
+    /// its program links (`program_layouts`).
+    pub(super) fn take_program_links(&mut self) {
+        if let Some(dir) = &self.headers_dir
+            && !crate::per_file::unit_ids().is_empty()
+        {
+            self.database.links.given =
+                crate::program_layouts::given_links(dir, &self.data, &self.database);
+        }
+    }
+
     /// @PLN249 B4 — with a [`Parser::headers_dir`], a library whose header there is fresh is
     /// placed from it on pass 1 instead of being parsed (`headers::place`); its `use` then
     /// binds it as it binds any loaded library.  Any reason the header cannot stand for the
