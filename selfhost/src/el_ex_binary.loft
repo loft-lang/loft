@@ -435,7 +435,7 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
 pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // (A subject read straight into a bind's destination borrows nothing — `parse_var`'s `into`
   // arm — so its join is no view and homes no call arm.)
-  is_bind_coalesce = (l == vars.read_into && vars.bind_rhs) || l == vars.item_into || (vars.expect_node >= 0 && match e.p.nodes[vars.expect_node] { SBin { op: cop, l: cl } => cop == "??" && cl == l, _ => false });
+  is_bind_coalesce = (l == vars.read_into && !vars.reads_part && vars.bind_rhs) || l == vars.item_into || (vars.expect_node >= 0 && match e.p.nodes[vars.expect_node] { SBin { op: cop, l: cl } => cop == "??" && cl == l, _ => false });
   // `e as N ?? d`: the `??` supplies a narrowing cast's fallback, so the cast is checked.
   outer = vars.dn4_coalesce;
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
@@ -465,7 +465,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // bind's copy leaf, `name_expression` has already asked that arm — which copies only into a
   // destination typed as a record, so a fresh local's first-pass bind still borrows the
   // subject (`@FR-B-Copy`) — and its answer stands.
-  strip_into = l == vars.read_into && l != vars.copy_into;
+  strip_into = l == vars.read_into && !vars.reads_part && l != vars.copy_into;
   if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }

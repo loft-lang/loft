@@ -1299,6 +1299,27 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
+// Does `n` take a step (`.f`, `[i]`) into parentheses around the operand read first?
+pub fn steps_out_of_paren(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SBin { l } => steps_out_of_paren(e, l),
+    SMember { e: re } => re != null && steps_into(e, re!),
+    SIndex { e: ie } => ie != null && steps_into(e, ie!),
+    SPostfix { e: pe } => pe != null && steps_out_of_paren(e, pe!),
+    SParen { e: pe } => pe != null && steps_out_of_paren(e, pe!),
+    _ => false
+  }
+}
+
+// `n` is what a step reads a part of: parentheses, with a discharge behind them or without.
+fn steps_into(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SParen => true,
+    SPostfix { e: pe } => pe != null && steps_into(e, pe!),
+    _ => steps_out_of_paren(e, n)
+  }
+}
+
 // `n` without the parentheses around it.
 pub fn unparen(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {

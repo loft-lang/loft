@@ -3543,8 +3543,11 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   outer_into = vars.read_into;
   vars.read_into = leftmost(e, rhs);
+  outer_part = vars.reads_part;
+  vars.reads_part = steps_out_of_paren(e, rhs);
   x = el_ex_assign::expression(e, vars, rhs);
   vars.read_into = outer_into;
+  vars.reads_part = outer_part;
   vars.concat_dest = -1;
   vars.append_dest = -1;
   if app_concat && (x.tp is TyRewritten) {
@@ -4347,6 +4350,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.slice_node = if declared! is TyVector { el_ex_vector::slice_target(e, rhs!) } else { -1 };
   outer_into = vars.read_into;
   vars.read_into = leftmost(e, rhs!);
+  outer_part = vars.reads_part;
+  vars.reads_part = steps_out_of_paren(e, rhs!);
   outer_copy = vars.copy_into;
   vars.copy_into = bind_copy_leaf(e, rhs!);
   outer_target = vars.assign_target;
@@ -4383,6 +4388,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.assign_target = outer_target;
   vars.copy_into = outer_copy;
   vars.read_into = outer_into;
+  vars.reads_part = outer_part;
   vars.slice_node = outer_slice;
   if vars.sunk_bind == v && v >= 0 {
     vars.sunk_bind = -1;
