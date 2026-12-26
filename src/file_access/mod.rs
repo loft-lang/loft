@@ -866,7 +866,9 @@ pub fn case_clash(full: &str) -> Result<(), String> {
             None => return Ok(()),
         }
     }
-    if folds_case() && let Some(on_disk) = canonical(&existing) {
+    if folds_case()
+        && let Some(on_disk) = canonical(&existing)
+    {
         // Compare the trailing names: a pair equal without case but not with it is a clash.
         for (asked, real) in existing
             .parts()

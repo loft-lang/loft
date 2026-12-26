@@ -334,6 +334,7 @@ impl Stores {
 
     #[must_use]
     pub fn fs_is_symlink_at(&self, raw: &str) -> bool {
-        self.resolve_path_read(raw).is_some_and(|p| fs_is_symlink(&p))
+        self.resolve_path_read(raw)
+            .is_some_and(|p| fs_is_symlink(&p))
     }
 }

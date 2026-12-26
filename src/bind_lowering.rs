@@ -1911,6 +1911,7 @@ fn captured_call_arm(
     if !function.is_captured(v)
         || function.is_argument(v)
         || function.is_skip_free(v)
+        // @FR-O-Proxy asks copy — chooses copy-vs-alias; the closure record owns what `v` named.
         || !function.tp(v).depend().is_empty()
         || rb.owned_ref
         || rb.witnessed
