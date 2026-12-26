@@ -964,7 +964,7 @@ impl Parser {
     fn nullable_record_views_a_temp(&self, code: &[Value], v: u16) -> bool {
         let (inner, nullable) = self.vars.tp(v).peel_optional();
         if !nullable
-            || !matches!(inner, Type::Reference(_, _) | Type::Enum(_, true, _))
+            || !matches!(inner.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
             || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_VIEW_UNRENAME").is_some())
         {
             return false;

@@ -115,7 +115,7 @@ impl Parser {
             Value::Call(fd, _)
                 if self.data.loft_defined(*fd)
                     && !self.data.def(*fd).returned_ref
-                    && matches!(self.data.def(*fd).returned(), Type::Reference(_, _)) =>
+                    && matches!(self.data.def(*fd).returned().base(), Type::Reference(_, _)) =>
             {
                 let holder = self.data.def(*fd).returned().without_deps();
                 (

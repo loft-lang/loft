@@ -508,7 +508,7 @@ impl Scopes<'_> {
             node.for_each_child(&mut |child| called(child, function, data, out));
         }
         let mut homed = Vec::new();
-        if !is_heap(bl.result.base())
+        if !is_heap(&bl.result)
             || crate::env_once!(std::env::var_os("LOFT_NO_MATCH_SUBJECT_HOME").is_some())
         {
             return homed;
@@ -529,7 +529,7 @@ impl Scopes<'_> {
             }
             seen.push(v);
             if subjects.contains(&d)
-                && is_heap(function.tp(v).base())
+                && is_heap(function.tp(v))
                 && !self.var_scope.contains_key(&v)
                 && !function.is_skip_free(v)
             {
@@ -1594,10 +1594,10 @@ fn holds_return(node: &Value) -> bool {
     found
 }
 
-/// A record, a payload enum or a plain vector: what a value block hands out as a view.
+/// A record, a payload enum or a plain vector: what a value block hands out as a view.  Null or not is no matter.
 fn is_heap(tp: &Type) -> bool {
     matches!(
-        tp,
+        tp.base(),
         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
     )
 }

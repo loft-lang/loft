@@ -524,7 +524,7 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     let facts = r.field_recvec(ds::DATA_FACTS_ELSEWHERE, ds::NAMEREF_STRIDE);
     for d in 0..facts.len(stores) {
         let lines = facts.get(d, stores).field_str(stores, ds::NAMEREF_NAME);
-        crate::headers::unpack_facts(&mut data, d, &lines);
+        crate::headers::unpack_facts(&mut data, d, lines);
     }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
