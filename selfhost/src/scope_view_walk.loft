@@ -1189,6 +1189,7 @@ fn leaf_id(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_id: intege
     shake_written_inline(w, cache, b, stmt);
     established(w, b, stmt);
     null_released(w, b, stmt);
+    released_by_place(w, b, stmt);
     note_uses(w, b, stmt, []);
     callees_id(w, cache, b, stmt, stmt_id);
     shake_written_by_calls(w, cache, b, stmt);
@@ -1585,7 +1586,7 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     if outer == c || (scope_fn::is_hidden_container(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
-    if w.maybe_own[c] ?? false {
+    if in_range(w, c) && may_hold_its_own(w, c) {
       hops += [c, f];
     }
     od = if use_step { w.step_depth } else { w.view_depth[c] ?? -1 };
@@ -2042,6 +2043,7 @@ fn disturb_id(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_id: int
   shake_written_inline(w, cache, b, stmt);
   established(w, b, stmt);
   null_released(w, b, stmt);
+  released_by_place(w, b, stmt);
   callees_id(w, cache, b, stmt, stmt_id);
   shake_written_by_calls(w, cache, b, stmt);
   yield_hands_arguments_over(w, cache, b, stmt);
@@ -2493,6 +2495,40 @@ fn null_released(w: VW, b: ir::Bundle, stmt: ir::Node) {
     },
     _ => {}
   }
+}
+
+// `@FR-B-Disturb` — `t = o.sub[i]` where `t` has a record of its own: the record is released
+// whether `t` then copies the place or views it, so a view into it ends as it does at a new value.
+// `t` has none while it is an open view on every path and no bind of it copies: a cursor
+// (`cur = cur.items[0]`) releases nothing.
+fn released_by_place(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: t, inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr } => {
+        nm = scope_args::def_name(b, def_nr);
+        if !in_range(w, t) || !(own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable") || env_variable("LOFT_NO_PLACE_REBIND_ENDS") != null {
+          return;
+        }
+        is_container = false;
+        is_view = false;
+        for e in w.open {
+          if e.c == t { is_container = true; }
+          if e.view == t { is_view = true; }
+        }
+        if is_container && (!is_view || may_hold_its_own(w, t)) {
+          note_established(w, t);
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+}
+
+// Does the open view `v` hold a record of its own on some path: it is no view on one
+// (`maybe_own`), or its bind copies (`@FR-B-Copy`)?
+fn may_hold_its_own(w: VW, v: integer) -> boolean {
+  w.maybe_own[v]! || (env_variable("LOFT_NO_PLACE_REBIND_ENDS") == null && (w.out[v]! >= 0 || (w.plain_binds[v]! && w.copy_rule[v]!)))
 }
 
 fn peel_stack_ref(b: ir::Bundle, arg: ir::Node) -> ir::Node {

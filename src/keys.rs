@@ -4151,6 +4151,15 @@ pub fn tuple_name_unread() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_NAME_PLACE"))
 }
 
+/// `LOFT_NO_PLACE_REBIND_ENDS=1` — a view into a record local survives the local's rebind to a
+/// place (`x = mk(); k = x.sub[0]!; x = o.sub[0]; k.n`), and reads the record the rebind released
+/// (`scopes::view_walk::released_by_place`, `@FR-B-Disturb`).
+#[must_use]
+pub fn place_rebind_ends_nothing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_PLACE_REBIND_ENDS"))
+}
+
 /// `LOFT_NO_INNER_STORE_COPY=1` — a plain bind of a variable declared outside a block stays a
 /// view of a store that ends with the block, and reads whatever lies there next
 /// (`scopes::view_walk::end_inner_stores`, `@FR-B-Copy`).

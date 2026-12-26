@@ -606,6 +606,11 @@ were not: they wrote into the record they came from, or read one that was alread
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 
+**A part of a record keeps its value when the record's name is given an element.**  After `x = mk(5)`,
+`k = x.sub[0]!` and `x = o.sub[0]`, `k` read whatever was built next.  The same held for an entry of a
+hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
+now refused there, as before a call's answer.
+
 **A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
 for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read
 that one, and a write through `b` landed in `v`.  It is now a view that is copied when its record

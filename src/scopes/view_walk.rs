@@ -1847,7 +1847,10 @@ impl ViewWalk<'_> {
             &self.absent_fills,
             &self.reassigned,
         );
-        if let Some(t) = self.null_released(stmt) {
+        if let Some(t) = self
+            .null_released(stmt)
+            .or_else(|| self.released_by_place(stmt))
+        {
             established.insert(t);
         }
         if via_calls {
@@ -1877,6 +1880,36 @@ impl ViewWalk<'_> {
             && !self.open.iter().flatten().any(|(v, _, _)| v == t)
             && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_REASSIGN").is_some()))
         .then_some(*t)
+    }
+
+    /// `@FR-B-Disturb` — `t = o.sub[i]` where `t` has a record of its own: the record is released
+    /// whether `t` then copies the place or views it, so a view into it ends as it does at a new
+    /// value.  `t` has none while it is an open view on every path and no bind of it copies: a
+    /// cursor (`cur = cur.items[0]`) releases nothing.
+    fn released_by_place(&self, stmt: &Value) -> Option<u16> {
+        let Value::Set(t, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let place = matches!(rhs.unspan(), Value::Call(f, _)
+            if crate::use_analysis::names_a_place(self.data, *f));
+        if !place
+            || !self.open.iter().flatten().any(|(_, c, _)| c == t)
+            || crate::keys::place_rebind_ends_nothing()
+        {
+            return None;
+        }
+        (self.may_hold_its_own(*t) || !self.open.iter().flatten().any(|(v, _, _)| v == t))
+            .then_some(*t)
+    }
+
+    /// Does the open view `v` hold a record of its own on some path: it is no view on one
+    /// ([`Self::maybe_own`]), or its bind copies (`@FR-B-Copy`)?
+    fn may_hold_its_own(&self, v: u16) -> bool {
+        self.maybe_own.contains(&v)
+            || !crate::keys::place_rebind_ends_nothing()
+                && (self.out.contains_key(&v)
+                    || self.plain_binds.contains(&v)
+                        && self.copy_rule.as_ref().is_some_and(|c| c.contains(&v)))
     }
 
     /// Shake for removals and out-of-line child releases inside `stmt`.
@@ -3405,7 +3438,8 @@ impl ViewWalk<'_> {
             }
             // A container that is a view on some paths only also names its OWN place: on the
             // other paths it holds its store, and reassigning it ends what was read through it.
-            if self.maybe_own.contains(&container) {
+            // So does one whose bind copies.
+            if self.may_hold_its_own(container) {
                 owned_hops.push((container, field));
             }
             // Through a view that read no element (`t = o.inner`) the field runs ADD, as they

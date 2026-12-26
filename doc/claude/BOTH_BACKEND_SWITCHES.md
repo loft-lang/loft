@@ -396,6 +396,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_DISCHARGED_STEP=1`** (`@FR-B-Copy`, parse time, BOTH backends) reads the local a path
   starts at as the whole value of the bind when a `?` or `!` follows it: `e = x?.sub[0]`, with `e`
   of the type of `x`, copies nothing and both names release one store.
+- **`LOFT_NO_PLACE_REBIND_ENDS=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) lets a view into a
+  record local survive the local's rebind to a place (`x = mk(); k = x.sub[0]!; x = o.sub[0]`): `k`
+  reads the store the rebind released.
 - **`LOFT_NO_INNER_STORE_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) keeps a plain bind of a
   place in a store that ends before the name does (a call's answer, a local of an inner block, the
   item of a loop over a call) a view: `for i in 0..2 { r = mk(i); x = r.sub[0]; } x` reads a
