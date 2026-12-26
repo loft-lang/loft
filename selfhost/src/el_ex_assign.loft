@@ -2502,6 +2502,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if tvar >= 0 && (!vars.vars[tvar].argument || scalar_param) && tix >= 0 && tix < len(members) {
         if op == "=" {
           el_ex_into::refuse_referenced_member_write(e, vars, tvar, tix);
+          // `@FR-I-Replace` — a member put replaces the value a walk may read.
+          el_walk_replace::record_write(e, vars, ir::NdTupleGet { var: tvar, idx: tix }, op, ir::TyVoid);
         }
         mt = members[tix]!;
         if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && (op != "=" || !starts_with(el_vars::label(vars, tvar), "__tp_")) && !vars.heap_member_written.contains(tvar) {

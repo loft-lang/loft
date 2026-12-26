@@ -55,6 +55,10 @@ impl Parser {
         if let Some(local) = crate::use_analysis::discharged_variable(inner) {
             return self.replace_place_of(local);
         }
+        // `x?` reads the local where it is present and a value of its own where it is not.
+        if let Some(local) = crate::use_analysis::defaulted_local(&self.data, inner) {
+            return self.replace_place_of(local);
+        }
         match inner {
             // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
             // other spelling of `OpGetField`, so a generic body's walk over `q.items` and its
@@ -114,6 +118,13 @@ impl Parser {
             }
             _ => None,
         }
+    }
+
+    /// Is a walk's source held by a local the lowering made, which no write of the program can
+    /// name or replace?  A `match` or `is` payload binding (`_mv_ts_1`) is made too, but it views
+    /// a place the program does replace (`if x is Nd { ts } { for k in ts { x = k; … } }`).
+    fn compilers_own_source(&self, root: u16) -> bool {
+        self.vars.is_compiler_generated(root) && !self.vars.label(root).starts_with("_mv_")
     }
 
     fn walk_replace_mut(&mut self) -> &mut WalkReplaceFn {
@@ -290,7 +301,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(sub) else {
             return false;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return false;
         }
         self.walk_replace_mut().active_walks.push(ActiveWalk {
@@ -387,7 +398,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(&sub) else {
             return;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return;
         }
         let rewrite = if let Some(held_var) = held {
@@ -435,7 +446,7 @@ impl Parser {
         let Some(place) = self.replace_place_of(sub_expr) else {
             return;
         };
-        if self.vars.is_compiler_generated(place.root) {
+        if self.compilers_own_source(place.root) {
             return;
         }
         let seq = self.next_walk_replace_seq();
@@ -1758,7 +1769,12 @@ pub(super) fn collect_local_view_aliases(
             && !is_walk_copy(rhs, vars)
             && !vars.tp(*lhs).depend().is_empty()
         {
-            let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
+            // A walk's step answers the element its last statement reads.
+            let read = match rhs.unspan() {
+                Value::Block(bl) if bl.name == "iter next" => bl.operators.last().unwrap_or(rhs),
+                _ => &**rhs,
+            };
+            let target = parser.replace_place_of(read).filter(|p| p.root != *lhs);
             out.entry(*lhs)
                 .and_modify(|prev| {
                     if *prev != target {
@@ -1784,8 +1800,8 @@ struct KeyedLookup {
 /// The mark a guard serves, a keyed insert's guard per finished record, or the one guard.
 type SwitchGuard = (usize, Option<HashMap<u16, Value>>, Value);
 
-/// A walk's or a cursor's source places with links resolved, and a bare view also read as
-/// the place its binding aliases.
+/// A walk's or a cursor's source places with links resolved, and one that a view holds also
+/// read through the place its binding aliases.
 pub(super) fn resolved_src_places(
     places: &[ReplacePlace],
     links: &HashMap<u16, ReplacePlace>,
@@ -1796,10 +1812,15 @@ pub(super) fn resolved_src_places(
         .map(|p| resolve_place_links(p, links))
         .collect();
     for sp in places {
-        if sp.steps.is_empty()
-            && let Some(alias_base) = view_aliases.get(&sp.root)
-        {
-            push_unique(&mut out, resolve_place_links(alias_base, links));
+        // A view of a view (the item of an outer walk, whose step reads the held source) names
+        // the place at the end of the chain as well.
+        let mut read = sp.clone();
+        for _ in 0..8 {
+            let Some(alias_base) = view_aliases.get(&read.root) else {
+                break;
+            };
+            read = alias_base.with_suffix(&read.steps);
+            push_unique(&mut out, resolve_place_links(&read, links));
         }
     }
     out

@@ -1157,6 +1157,12 @@ of `x`, so the first round was right and the next ones read the other record's e
 2026.12.0 was right.  The loop now goes on over the collection it started with, as
 `for k in x.sub` does.
 
+**A loop keeps the collection it walks, whatever names the record that holds it.**  When the body
+gave that record a new value, a loop over a field went on in the new collection if the record was a
+member of a tuple (`for k in t.0.sub { t.0 = mk(50); … }`), was read through `x?`, was bound by a
+pattern (`if x is Nd { ts } { for k in ts { x = k; … } }`), was reached through a `&` link of such a
+place, or was the item of an outer loop.  The loop now goes on over the collection it started with.
+
 **A returned closure keeps a value that was bound a second time through `!` or `??`.**  In
 `k = lf(7); k = b.o!; return fn() { k.n }`, and with `b[0]!`, `h[3]!.l!`, `t.0.o ?? d` or `mk().o!`,
 the function released the record the closure still reads, so the closure answered another
