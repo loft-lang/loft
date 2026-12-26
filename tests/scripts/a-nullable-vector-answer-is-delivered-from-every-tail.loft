@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-N-Shape, @FR-F-Ret — a function answering `vector<T>?` ends in a comprehension or in a call
+// as well as in a literal or a `return`, and a nullable vector proven present is copied into a field.
+//
+// @falsified-at: b37561e8 — test_a_call_of_a_call_answers_a_list_of_its_own fails there on both
+//   backends (`0: [] [31] [31]`: the store of a list freed too soon, loft#3064), the other four pass.
+
+struct Pack { bytes: vector<integer>, problem: text }
+
+struct Found { ops: vector<text>, at: integer }
+
+fn evens(v: vector<integer>, on: boolean) -> vector<integer>? {
+  if !on {
+    return null;
+  }
+  [for x in v if x % 2 == 0 { x }]
+}
+
+fn test_a_comprehension_ends_a_nullable_answer() {
+  assert("{evens([1, 2, 3, 4], true)}" == "[2,4]", "the elements that pass");
+  assert(evens([1, 2], false) == null, "absent stays absent");
+  assert(evens([1], true) != null, "none passing is an empty vector, not an absent one");
+}
+
+fn squeeze(v: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for x in v {
+    if x != 0 { out += [x]; }
+  }
+  out
+}
+
+fn squeezed(v: vector<integer>) -> vector<integer>? {
+  if len(v) == 0 {
+    return null;
+  }
+  squeeze(v)
+}
+
+fn always(v: vector<integer>) -> vector<integer>? { later(v) }
+
+fn later(v: vector<integer>) -> vector<integer>? {
+  if len(v) > 2 {
+    return null;
+  }
+  squeeze(v)
+}
+
+fn test_a_call_ends_a_nullable_answer() {
+  assert("{squeezed([4, 0, 5])}" == "[4,5]", "the call's own answer");
+  assert(squeezed([]) == null, "absent stays absent");
+  assert("{always([0, 7])}" == "[7]", "through a call declared below");
+  assert(always([1, 2, 3]) == null, "an absent answer is handed on");
+  kept = squeezed([1, 0]) ?? [];
+  for n in 2..5 {
+    kept += squeezed([n, 0]) ?? [];
+  }
+  assert("{kept}" == "[1,2,3,4]", "each call's answer is its own: {kept}");
+}
+
+fn numbers(n: integer) -> vector<integer> { [for i in 0..n { i }] }
+
+fn led(v: const vector<integer>) -> vector<integer> {
+  out: vector<integer> = [31];
+  for x in v { out += [x]; }
+  out
+}
+
+fn led_tail(n: integer) -> vector<integer>? {
+  if n < 0 {
+    return null;
+  }
+  led(numbers(n))
+}
+
+fn led_return(n: integer) -> vector<integer>? {
+  if n < 0 {
+    return null;
+  }
+  return led(numbers(n));
+}
+
+fn led_between(n: integer) -> vector<integer>? {
+  if n >= 0 {
+    return led(led(numbers(n)));
+  }
+  null
+}
+
+fn led_arm(n: integer) -> vector<integer>? { if n < 0 { null } else { led(numbers(n)) } }
+
+fn led_words(n: integer) -> vector<text>? {
+  if n < 0 {
+    return null;
+  }
+  shouted(words(n))
+}
+
+fn words(n: integer) -> vector<text> { [for i in 0..n { "w{i}" }] }
+
+fn shouted(v: const vector<text>) -> vector<text> { [for w in v { "{w}!" }] }
+
+// What was freed too soon is taken by the next list made.
+fn others() -> integer {
+  a: vector<integer> = [for _ in 0..64 { 9 }];
+  b: vector<integer> = [for _ in 0..7 { 8 }];
+  len(a) + len(b)
+}
+
+// The argument is built in a buffer of its own: the answer is not in it, nor in the call's.
+fn test_a_call_of_a_call_answers_a_list_of_its_own() {
+  for n in 0..4 {
+    a = led_tail(n);
+    b = led_return(n);
+    c = led_between(n);
+    d = led_arm(n);
+    w = led_words(n);
+    assert(others() == 71, "lists made in between");
+    want = [31] + numbers(n);
+    assert("{a}" == "{want}" && "{b}" == "{want}" && "{d}" == "{want}", "{n}: {a} {b} {d}");
+    assert("{c}" == "{[31] + want}", "{n}: {c}");
+    assert("{w}" == "{[for i in 0..n { "w{i}!" }]}", "{n}: {w}");
+  }
+  assert(led_tail(-1) == null && led_return(-1) == null && led_between(-1) == null && led_arm(-1) == null && led_words(-1) == null, "absent stays absent");
+}
+
+fn pack(v: vector<integer>) -> Pack? {
+  packed = squeezed(v);
+  if packed == null {
+    return null;
+  }
+  Pack { bytes: packed!, problem: "" }
+}
+
+fn found(words: vector<text>?, at: integer) -> Found? {
+  if words == null || at >= len(words!) {
+    return null;
+  }
+  Found { ops: words!, at: at }
+}
+
+fn test_a_nullable_vector_proven_present_fills_a_field() {
+  p = pack([3, 0, 4]);
+  assert("{p!.bytes}" == "[3,4]", "a local the function owns");
+  assert(pack([]) == null, "absent");
+  words: vector<text> = ["a", "b"];
+  f = found(words, 1);
+  words += ["c"];
+  assert("{f!.ops}" == "[\"a\",\"b\"]", "a parameter's vector is copied: {f!.ops}");
+  assert(found(null, 0) == null, "absent");
+}

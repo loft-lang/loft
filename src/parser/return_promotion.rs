@@ -1530,7 +1530,9 @@ impl Parser {
                                         let elm = (**elm).clone();
                                         self.materialize_vector_return_into(&elm, tail, buf_var);
                                     } else if let Type::Vector(elm, _) = inner.base()
-                                        && let Some(root) = self.vector_view_tail_root(tail)
+                                        && let Some(root) = self
+                                            .vector_view_tail_root(tail)
+                                            .or_else(|| Self::tail_call_filling(tail, *v))
                                     {
                                         // A tail that is an element of a local's vector
                                         // (`vv[0]` of a `vector<vector<T>>`) under a `?` result:
@@ -1539,6 +1541,9 @@ impl Parser {
                                         // Left raw, the answer was a view into the local's
                                         // store, which the frame frees before the caller reads
                                         // it (loft#2644).  `LOFT_NO_VIEW_TAIL_BIND=1` leaves it.
+                                        // A call that filled a buffer of this frame (`zip(tar(n))`,
+                                        // whose argument holds the other) is such a view too: its
+                                        // dense twin is copied whole above.
                                         let elm = (**elm).clone();
                                         let tp =
                                             Type::Vector(Box::new(elm.clone()), Deps::frame1(root));

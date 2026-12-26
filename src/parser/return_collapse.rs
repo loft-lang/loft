@@ -137,6 +137,20 @@ impl Parser {
         }
     }
 
+    /// `filled`, where the call `tail` answers delivers into that work ref.
+    pub(super) fn tail_call_filling(tail: &Value, filled: u16) -> Option<u16> {
+        match Self::tail_call_of(tail) {
+            Some(Value::Call(_, args))
+                if args
+                    .last()
+                    .is_some_and(|a| matches!(a.unspan(), Value::Var(x) if *x == filled)) =>
+            {
+                Some(filled)
+            }
+            _ => None,
+        }
+    }
+
     /// Take the call [`Self::tail_call_of`] found out of `tail`, leaving `filled` — the work
     /// ref it delivers into — in its place.
     pub(super) fn take_tail_call(tail: &mut Value, filled: u16) -> Value {
