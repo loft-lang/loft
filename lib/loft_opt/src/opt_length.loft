@@ -101,7 +101,7 @@ pub fn param_writes(b: ir::Bundle, d: integer, c: Cache) -> vector<boolean> {
   def = b.data.definitions[d]!;
   n = len(def.attributes);
   c.asked[d] = true;
-  // A function placed from its header has no body here: the header says what it writes.
+  // A function placed from its header (@PLN249) has no body here: the header says what it writes.
   placed = own::placed_numbers(b, d, "writes");
   if placed != null {
     c.rows[d] = [for i in 0..n { placed!.contains(i) }];
