@@ -6320,3 +6320,51 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// loft#3110, `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
+/// program: the build that places the library writes its header again, and the next one places
+/// it from that.  The answers are by hand: `wide` doubles.
+/// @falsified-at 7a55ad76c6 (the third build answers "Unknown library 'shape'").
+#[test]
+fn a_librarys_module_keeps_its_name_in_every_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("module_name");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/geo/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/geo/loft.toml",
+            "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "lib/geo/src/geo.loft",
+            "pub use shape::*;\nuse shape as s;\n",
+        ),
+        (
+            "lib/geo/src/shape.loft",
+            "pub struct Box { pub w: integer }\n\
+             pub fn box_of(w: integer) -> Box { Box { w: w } }\n\
+             pub fn wide(b: const Box) -> integer { b.w * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use geo::*;\nfn main() { println(\"{wide(shape::box_of(20))} {wide(s::box_of(1))}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let mut was = 20;
+    for next in [21, 22, 23, 24] {
+        let step = build(loft, &dir);
+        assert_eq!(step.answer, format!("{} 2", was * 2), "with {was}");
+        edit(
+            &dir,
+            "main.loft",
+            &format!("box_of({was})"),
+            &format!("box_of({next})"),
+        );
+        was = next;
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
