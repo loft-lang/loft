@@ -1,4 +1,5 @@
 uncarried	0
 port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/lower.loft
 port	selfhost/src/scope_variants.loft
 registered	@PLN249	the port owes it: `movable_callee` has no test that the callee is of another file; a callee placed from its header is refused only because it has no body (read) — loft-in-loft parity, @PLN91
