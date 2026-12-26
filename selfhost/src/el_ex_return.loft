@@ -1530,7 +1530,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   fnref_src = el_ex_base::calls_a_fnref_parameter(vars, x);
   // (…or a part of a temporary that a call with no loft body answered, `json_parse(raw).item(1)`:
   // read as it stands, its temporary lifted by the scope pass.)
-  part_src = el_ex_tail_view::views_a_temporary(e, x);
+  part_src = el_ex_tail_view::views_a_temporary(e, vars, x);
   if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
