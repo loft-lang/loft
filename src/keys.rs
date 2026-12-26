@@ -4115,6 +4115,15 @@ pub fn captured_bind_copy_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
 }
 
+/// `LOFT_NO_TUPLE_VIEW_BORROWS=1` — a closure that stays in its frame adopts the store of a tuple
+/// member it captured a view of, and of a tuple a `&` was taken into (`capture_builds`): the
+/// frame releases that member as well, and the store is freed twice (`@FR-L-CapOwn`).
+#[must_use]
+pub fn tuple_view_adopted() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_VIEW_BORROWS"))
+}
+
 /// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
 /// as its only owner where the fn-ref leaves inside a closure that captured it
 /// (`capture_adoption::group_leaver_is_per_run`): on the run that kept the other closure the frame

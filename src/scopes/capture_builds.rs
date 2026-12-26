@@ -629,6 +629,9 @@ pub(crate) fn capture_build_backings(
     if builds_records && crate::keys::branch_shared_borrow() {
         borrow_branch_shared(data, function, code, &mut out);
     }
+    if builds_records {
+        borrow_tuple_views(data, function, code, &mut out);
+    }
     out
 }
 
@@ -820,6 +823,47 @@ fn fn_captures(data: &Data, function: &Function, code: &Value) -> Vec<FnCapture>
     };
     walk.visit(code);
     walk.captures
+}
+
+/// loft#3074, `@FR-L-CapOwn` — `t = (Lf { n: 3 }, 1); k = t.0`: the frame releases the records of a
+/// TUPLE one member at a time (`tuple_members`), and no capture takes such a release over.  A
+/// closure that captured a place in a member and stays with the frame
+/// ([`ClosureClass::Confined`]) borrows it, as one confined to a loop pass does.
+fn borrow_tuple_views(data: &Data, function: &Function, code: &Value, out: &mut CaptureBuilds) {
+    let mut views: Vec<(u16, u32, u16)> = Vec::new();
+    for (&w, caps) in &out.adopted {
+        let Type::Reference(record, _) = function.tp(w).base() else {
+            continue;
+        };
+        let of_tuple = caps
+            .iter()
+            .filter(|&&(c, _)| views_a_tuple(function, c, 0))
+            .map(|&(c, _)| (w, *record, c));
+        views.extend(of_tuple);
+    }
+    if views.is_empty() || crate::keys::tuple_view_adopted() {
+        return;
+    }
+    let classes = super::closure_classes(data, function, code);
+    for (w, record, c) in views {
+        if classes
+            .iter()
+            .any(|&(r, k)| r == w && k == super::ClosureClass::Confined)
+        {
+            out.branch_shared.insert((record, c));
+        }
+    }
+}
+
+/// Is local `v` a view that reaches into a tuple held in this frame, through any of its deps?
+fn views_a_tuple(function: &Function, v: u16, depth: u8) -> bool {
+    depth < 8
+        && !function.is_argument(v)
+        && function.tp(v).depend().iter().any(|&d| {
+            d != v
+                && ((matches!(function.tp(d).base(), Type::Tuple(_)) && !function.is_argument(d))
+                    || views_a_tuple(function, d, depth + 1))
+        })
 }
 
 /// loft#2929, `@FR-L-CapOne` — `a = if c { fwd } else { inner }` hands a record that captures `a`
@@ -1576,6 +1620,10 @@ pub(crate) fn backs_an_adopted_capture(
                 // `reset_between`).
                 Some(&backing) => {
                     backing == v
+                        // A tuple a `&` was taken into lives in a record of its own
+                        // (`k = &t.0`): `t` names it and `__ref_1`, behind it, owns it.
+                        || (views_tuple_record(data, function, backing)
+                            && backing_chain(function, backing).contains(&v))
                         || (crate::keys::every_build_backing()
                             && built_with
                                 .backings_at_builds
@@ -1596,6 +1644,14 @@ pub(crate) fn backs_an_adopted_capture(
                 }
             }
     })
+}
+
+/// Is `v` a tuple kept in a record of its own, as a view of the local that owns it?
+fn views_tuple_record(data: &Data, function: &Function, v: u16) -> bool {
+    !crate::keys::tuple_view_adopted()
+        && !function.tp(v).depend().is_empty()
+        && matches!(function.tp(v).base(), Type::Reference(d, _)
+            if data.def(*d).name().starts_with("__tuple<"))
 }
 
 /// Would [`mark_borrowed_captures`] ADOPT the capture named by local `c`?
