@@ -2351,6 +2351,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
             NdSet { var: o } => {
               ov = read_var(s, o);
               hand_on_var(s, o, ov);
+              r.escape_moved = iset_add(r.escape_moved, o);
             },
             _ => {}
           }

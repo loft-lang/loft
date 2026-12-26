@@ -1002,6 +1002,9 @@ pub struct Run {
   pub pending: vector<PendingEntry>,
   pub end_lines: vector<EndLine>,
   pub reminted: vector<integer>,
+  pub keyed_ended: vector<integer> = [],
+  pub field_views: vector<integer> = [],
+  pub escape_moved: vector<integer> = [],
   pub distinct_guards: vector<integer>,
   // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
   pub buffer: integer,

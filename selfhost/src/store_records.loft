@@ -669,6 +669,17 @@ fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
   match n {
     NdSet { var: x, inner: val } => {
       mark_retain_leaves(r.sub_size, val, nid + 1, r.ops.coro_retain, r.retain_binds);
+      match binds::unspan_node(val) {
+        NdCall { def_nr: fv_op, args: fv_args } => {
+          if fv_op == r.ops.get_field {
+            rv = first_var(fv_args, 0);
+            if rv != null {
+              r.field_views = iset_add(r.field_views, pair_u16(x, rv!));
+            }
+          }
+        }
+        _ => {}
+      }
       if !iset_has(ps.seen, x) {
         ps.seen = iset_add(ps.seen, x);
         r.first_sets[nid] = true;
@@ -1941,6 +1952,177 @@ fn scope_check_findings(b: ir::Bundle, targets: vector<integer>) -> vector<Scope
   out
 }
 
+struct UnwrittenFinding {
+  d_nr: integer,
+  var_nr: integer,
+  line: integer,
+}
+
+struct MustWriteWalk {
+  releases: vector<integer>,
+  line: integer,
+  found: vector<UnwrittenFinding>,
+}
+
+fn mw_write(written: vector<boolean>, v: integer) {
+  if v >= 0 && v < len(written) {
+    written[v] = true;
+  }
+}
+
+fn mw_release(f: ir::Function, d_nr: integer, v: integer, written: vector<boolean>, mw: MustWriteWalk) {
+  if v < 0 || v >= len(f.variables) {
+    return;
+  }
+  if written[v]! {
+    return;
+  }
+  vr = f.variables[v]!;
+  if vr.argument || type_holds_no_store(vr.type_def[0] ?? ir::TyVoid) || vr.scope < 0 || vr.scope == VMAX {
+    return;
+  }
+  for u in mw.found {
+    if u.var_nr == v {
+      return;
+    }
+  }
+  mw.found += [UnwrittenFinding { d_nr: d_nr, var_nr: v, line: mw.line }];
+}
+
+fn mw_flow_all(f: ir::Function, d_nr: integer, list: vector<ir::Node>, written: vector<boolean>, mw: MustWriteWalk) -> boolean {
+  for n in list {
+    if !mw_flow(f, d_nr, n, written, mw) {
+      return false;
+    }
+  }
+  true
+}
+
+fn mw_flow(f: ir::Function, d_nr: integer, n: ir::Node, written: vector<boolean>, mw: MustWriteWalk) -> boolean {
+  match n {
+    NdSet { var: v, inner: val } => {
+      on = mw_flow(f, d_nr, val, written, mw);
+      mw_write(written, v);
+      return on;
+    }
+    NdTuplePut { var: v, idx: _, inner: val } => {
+      on = mw_flow(f, d_nr, val, written, mw);
+      mw_write(written, v);
+      return on;
+    }
+    NdCall { def_nr: op, args } => {
+      if iset_has(mw.releases, op) {
+        for a in args {
+          u = binds::unspan_node(a);
+          handled = false;
+          if a#index == 0 {
+            match u {
+              NdVar { n: v } => { mw_release(f, d_nr, v, written, mw); handled = true; }
+              NdTupleGet { var: v, idx: _ } => { mw_release(f, d_nr, v, written, mw); handled = true; }
+              _ => {}
+            }
+          }
+          if !handled && !mw_flow(f, d_nr, a, written, mw) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return mw_flow_all(f, d_nr, args, written, mw);
+    }
+    NdInsert { items: args } => { return mw_flow_all(f, d_nr, args, written, mw); }
+    NdTuple { items: args } => { return mw_flow_all(f, d_nr, args, written, mw); }
+    NdParallel { arms: args } => {
+      for a in args {
+        arm: vector<boolean> = [for w in written { w }];
+        _ = mw_flow(f, d_nr, a, arm, mw);
+      }
+      return true;
+    }
+    NdCallRef { var: _, args } => { return mw_flow_all(f, d_nr, args, written, mw); }
+    NdBlock { block } => { return mw_flow_all(f, d_nr, block[0]!.operators, written, mw); }
+    NdLoop { block } => {
+      body: vector<boolean> = [for w in written { w }];
+      _ = mw_flow_all(f, d_nr, block[0]!.operators, body, mw);
+      return true;
+    }
+    NdIter { var: v, create: source, next, init: body } => {
+      if !mw_flow(f, d_nr, source, written, mw) {
+        return false;
+      }
+      inner: vector<boolean> = [for w in written { w }];
+      mw_write(inner, v);
+      if mw_flow(f, d_nr, next, inner, mw) {
+        _ = mw_flow(f, d_nr, body, inner, mw);
+      }
+      return true;
+    }
+    NdIf { cond: c, t, f: e } => {
+      if !mw_flow(f, d_nr, c, written, mw) {
+        return false;
+      }
+      wt: vector<boolean> = [for w in written { w }];
+      we: vector<boolean> = [for w in written { w }];
+      on_t = mw_flow(f, d_nr, t, wt, mw);
+      on_e = mw_flow(f, d_nr, e, we, mw);
+      if on_t && on_e {
+        for i in 0..len(written) {
+          written[i] = wt[i]! && we[i]!;
+        }
+        return true;
+      }
+      if on_t {
+        for i in 0..len(written) {
+          written[i] = wt[i]!;
+        }
+        return true;
+      }
+      if on_e {
+        for i in 0..len(written) {
+          written[i] = we[i]!;
+        }
+        return true;
+      }
+      return false;
+    }
+    NdReturn { inner: v } => {
+      _ = mw_flow(f, d_nr, v, written, mw);
+      return false;
+    }
+    NdBreak { n: _ } => { return false; }
+    NdContinue { n: _ } => { return false; }
+    NdDrop { inner: v } => { return mw_flow(f, d_nr, v, written, mw); }
+    NdYield { inner: v } => { return mw_flow(f, d_nr, v, written, mw); }
+    NdSpan { pos: _, inner: v } => { return mw_flow(f, d_nr, v, written, mw); }
+    NdLine { n: l } => { mw.line = l; return true; }
+    _ => { return true; }
+  }
+}
+
+fn unwritten_check_findings(b: ir::Bundle, targets: vector<integer>) -> vector<UnwrittenFinding> {
+  releases: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.name.starts_with("OpFree") {
+      releases = iset_add(releases, d#index);
+    }
+  }
+  out: vector<UnwrittenFinding> = [];
+  for d_nr in targets {
+    if d_nr < 0 || d_nr >= len(b.data.definitions) {
+      continue;
+    }
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || (binds::unspan_node(def.code[0]!) is NdNull) {
+      continue;
+    }
+    mw = MustWriteWalk { releases: releases, line: 0, found: [] };
+    written: vector<boolean> = [for _ in 0..len(def.variables.variables) { false }];
+    _ = mw_flow(def.variables, d_nr, def.code[0]!, written, mw);
+    out += mw.found;
+  }
+  out
+}
+
 // ── Public entry points: `populate_store_facts` & `observe` ──
 
 pub fn populate_store_facts(b: ir::Bundle, from: integer, settled: vector<boolean>) {
@@ -2021,7 +2203,9 @@ fn rule_of_kind(kind: text) -> text {
   if kind == "re-free" { return "@FR-H-FreeTwice"; }
   if kind == "use-after-end" { return "@FR-H-Read"; }
   if kind == "out-of-scope" { return "@FR-B-Scope"; }
+  if kind == "unwritten-free" { return "@FR-H-Free"; }
   if kind == "copied-lease" { return "@FR-H-Lease"; }
+  if kind == "reset-read" { return "@FR-O-Detach"; }
   "@FR-O-Borrow"
 }
 
@@ -2127,9 +2311,12 @@ fn add_kind_count(ks: vector<KindCount>, kind: text) -> vector<KindCount> {
   out
 }
 
-// The one lifetime report (@PLN228): every store-records and out-of-scope finding as a row,
-// written to `out_dest`.
-fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope_fs: vector<ScopeFinding>) {
+fn collect_lifetime_rows(
+  b: ir::Bundle,
+  ab: AnalyseBundleOut,
+  scope_fs: vector<ScopeFinding>,
+  unwritten_fs: vector<UnwrittenFinding>
+) -> vector<LifetimeRow> {
   rows: vector<LifetimeRow> = [];
   for fa in ab.results {
     if !fa.imprecise {
@@ -2160,13 +2347,60 @@ fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope
       reason: "`{vnm}` is used outside its scope: declared in scope {sf.var_scope}, used in scope {sf.use_scope}, after that scope's end released its value"
     });
   }
+  for uf in unwritten_fs {
+    def = b.data.definitions[uf.d_nr]!;
+    vnm = def.variables.variables[uf.var_nr]!.name;
+    rows = insert_row_sorted_dedup(rows, LifetimeRow {
+      file: def.variables.file,
+      function: def.name,
+      line: uf.line,
+      kind: "unwritten-free",
+      rule: "@FR-H-Free",
+      reason: "`{vnm}` is released where a path from the function's entry never wrote it: the free reads the frame's leftover bytes"
+    });
+  }
+  rows
+}
+
+fn format_lifetime_row(r: LifetimeRow) -> text {
+  site = if r.line == 0 { "-" } else { "line {r.line}" };
+  "{r.file}\t{r.function}\t{r.rule}\t{r.kind}\t{site}\t{r.reason}"
+}
+
+pub fn lifetime_lines_by_def(b: ir::Bundle) -> vector<text> {
+  targets: vector<integer> = [for d in 0..len(b.data.definitions) if is_analysed_fn(b, d) { d }];
+  ab = analyse_targets(b, targets, false);
+  all_fn_nrs: vector<integer> = [for d in 0..len(b.data.definitions) { d }];
+  sfs = scope_check_findings(b, all_fn_nrs);
+  ufs = unwritten_check_findings(b, all_fn_nrs);
+  rows = collect_lifetime_rows(b, ab, sfs, ufs);
+  out: vector<text> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 {
+      out += [""];
+      continue;
+    }
+    chunk = "";
+    for r in rows {
+      if r.file == d.variables.file && r.function == d.name {
+        chunk += "  {format_lifetime_row(r)}\n";
+      }
+    }
+    out += [chunk];
+  }
+  out
+}
+
+// The one lifetime report (@PLN228): every store-records and out-of-scope finding as a row,
+// written to `out_dest`.
+fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope_fs: vector<ScopeFinding>, unwritten_fs: vector<UnwrittenFinding>) {
+  rows = collect_lifetime_rows(b, ab, scope_fs, unwritten_fs);
 
   report = "";
   kinds: vector<KindCount> = [];
   fn_keys: vector<text> = [];
   for r in rows {
-    site = if r.line == 0 { "-" } else { "line {r.line}" };
-    report += "{r.file}\t{r.function}\t{r.rule}\t{r.kind}\t{site}\t{r.reason}\n";
+    report += "{format_lifetime_row(r)}\n";
     kinds = add_kind_count(kinds, r.kind);
     fk = "{r.file}\t{r.function}";
     seen_fk = false;
@@ -2291,18 +2525,25 @@ pub fn observe(b: ir::Bundle, from: integer) {
       }
       all_fn_nrs: vector<integer> = [for d in lo..len(b.data.definitions) { d }];
       sfs = scope_check_findings(b, all_fn_nrs);
+      ufs = unwritten_check_findings(b, all_fn_nrs);
       for sf in sfs {
         def = b.data.definitions[sf.d_nr]!;
         vnm = def.variables.variables[sf.var_nr]!.name;
         eprintln("RED {def.name}: store-out-of-scope {vnm} (v{sf.var_nr}) of scope {sf.var_scope} used in scope {sf.use_scope} (@FR-B-Scope)");
       }
-      eprintln("SCOPE-CHECK: {len(sfs)} RED finding(s)");
+      for uf in ufs {
+        def = b.data.definitions[uf.d_nr]!;
+        vnm = def.variables.variables[uf.var_nr]!.name;
+        eprintln("RED {def.name}: store-unwritten-free {vnm} (v{uf.var_nr}) released where a path never wrote it (line {uf.line}) (@FR-H-Free)");
+      }
+      eprintln("SCOPE-CHECK: {len(sfs) + len(ufs)} RED finding(s)");
     }
   }
 
   if has_life {
     all_fn_nrs: vector<integer> = [for d in lo..len(b.data.definitions) { d }];
     sfs = scope_check_findings(b, all_fn_nrs);
-    run_lifetime_check(b, life_env, ab, sfs);
+    ufs = unwritten_check_findings(b, all_fn_nrs);
+    run_lifetime_check(b, life_env, ab, sfs, ufs);
   }
 }
