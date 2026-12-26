@@ -475,7 +475,8 @@ fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
     }];
   }
   name = cgen_names::twin_name_mode(x.b, x.dups, cgen_names::plain(d), x.per_file);
-  "static {held(ret)} {name}({params.join(", ")})"
+  // A tuple among them is numbered here, ahead of the structs the unit writes.
+  resolve_tuples(x, "static {held(ret)} {name}({params.join(", ")})")
 }
 
 // One function or twin written into `p`, or why not.
