@@ -1046,6 +1046,11 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "consts", vec_consts);
     let vec_tail_self_admitted = db.vector(t0);
     db.field(t112, "tail_self_admitted", vec_tail_self_admitted);
+    db.field(t112, "per_file", t4);
+    let vec_copied_callees = db.vector(t0);
+    db.field(t112, "copied_callees", vec_copied_callees);
+    let vec_package_sources = db.vector(t0);
+    db.field(t112, "package_sources", vec_package_sources);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);

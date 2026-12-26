@@ -934,6 +934,33 @@ pub fn materialize_bundle(
     materialize_schema(stores, &Record::new(root), ds::BUNDLE_TYPES, schema);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_CWD, cwd);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_OPEN_WORLD, data.open_world);
+    Record::new(root).set_field_bool(stores, ds::BUNDLE_PER_FILE, data.per_file);
+    if data.per_file {
+        let mut callees: Vec<u32> = data.copied_callees.iter().copied().collect();
+        callees.sort_unstable();
+        let sources: std::collections::BTreeSet<u16> = data
+            .definitions
+            .iter()
+            .filter(|def| data.file_shares_package(def.position.file.as_str()))
+            .map(|def| def.source)
+            .collect();
+        let lists: [(u32, Vec<i64>); 2] = [
+            (
+                ds::BUNDLE_COPIED_CALLEES,
+                callees.into_iter().map(i64::from).collect(),
+            ),
+            (
+                ds::BUNDLE_PACKAGE_SOURCES,
+                sources.into_iter().map(i64::from).collect(),
+            ),
+        ];
+        for (at, values) in lists {
+            let list = Record::new(root).field_recvec(at, ds::INT_STRIDE);
+            for v in values {
+                list.push(stores).set_field_int(stores, 0, v);
+            }
+        }
+    }
     let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
     let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
     admitted_defs.sort_unstable();
