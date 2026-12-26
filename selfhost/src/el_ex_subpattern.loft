@@ -1,0 +1,529 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: a pattern below the arm.  `sub_pattern` is the ONE reader of the
+// pattern a field, a tuple element or a slice element holds (`parse_field_sub_pattern`), so a
+// pattern means the same wherever it stands (`@FR-P-Position`).  The arm's own pattern is read by
+// `el_ex_match` and `el_ex_pattern`, which hand every position below it to this file.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use el_ex_assign;
+use el_ex_call;
+use el_ex_into;
+use el_ex_match;
+use el_ex_pattern;
+use el_ex_operator;
+use diagnostics;
+
+// What a pattern below the arm adds to it: its own test, the tests its fields add, its bindings
+// and the names they took.  The two kinds of test are apart because a field asks its
+// sub-pattern's fields before the sub-pattern itself, where a tuple or a slice element asks the
+// sub-pattern first (the order Rust's reader leaves them in).
+pub struct Sub {
+  pub test: ir::Node?,
+  pub conds: vector<ir::Node>,
+  pub binds: vector<ir::Node>,
+  pub names: vector<el_vars::VarName>
+}
+
+// A name written before a pattern (`name: 7 | 8`, `name: V { … }`), or "", and the pattern after it.
+pub struct NamedPat { pub name: text, pub pat: integer }
+
+// One tuple pattern (`parse_tuple_pattern_elements`): its element tests and-ed, its bindings, and
+// the names they took (for the arm's end).
+pub struct TPat {
+  pub cond: ir::Node?,
+  pub binds: vector<ir::Node>,
+  pub names: vector<el_vars::VarName>,
+  // (Only literals, `_` and plain bindings: no element's record or variant pattern, whose field
+  // views alternatives share rather than copy.)
+  pub plain: boolean
+}
+
+// `a && b`, where no test yet is no condition.
+pub fn and_test(a: ir::Node?, b: ir::Node) -> ir::Node {
+  if a == null { b } else { el_ir::v_if(a!, b, ir::NdBoolean { b: false }) }
+}
+
+// `a || b`, where no test yet is no alternative.
+pub fn or_test(a: ir::Node?, b: ir::Node) -> ir::Node {
+  if a == null { b } else { el_ir::v_if(a!, ir::NdBoolean { b: true }, b) }
+}
+
+// `Parser::pattern_variant_enum` with a payload: the struct enum a pattern over `t` names variants
+// of, or -1.  A `S?` in its tagged slot is a record, never an enum.
+pub fn payload_enum(e: el::El, t: ir::TypeT) -> integer {
+  if is_nullable_wrapper(e, t) {
+    return -1;
+  }
+  sd = el_types::struct_enum_def(t);
+  if sd >= 0 { sd } else { el_ex_match::struct_enum_of(e, el_types::base(t)) }
+}
+
+// The struct a record position's pattern names, or -1; on the first pass a struct declared below
+// its use counts, so both passes read the pattern the same way.
+fn record_def(e: el::El, t: ir::TypeT) -> integer {
+  if is_nullable_wrapper(e, t) {
+    return el_ex_into::nullable_payload(e, el_types::struct_enum_def(t));
+  }
+  sr = struct_ref(e, el_types::base(t));
+  if sr >= 0 {
+    return sr;
+  }
+  if e.first_pass { match el_types::base(t) { TyUnknown { n } => if n > 0 { n } else { -1 }, _ => -1 } } else { -1 }
+}
+
+// `field_pattern_name` / `pattern_capture_name` (`@FR-P-Cap`): the name before the pattern `pn` at
+// a position of type `t`.  `w: A | B` names whichever alternative matched, so the name is taken
+// off the first one; the alternatives of a struct enum keep theirs, for `a: V | b: W` names each
+// (`value_alt`).
+pub fn named_pattern(e: el::El, pn: integer, t: ir::TypeT) -> NamedPat {
+  match e.p.nodes[pn] {
+    PCap { name, pat, at_sign } => if pat != null && !at_sign {
+      return NamedPat { name: name, pat: pat! };
+    },
+    PAlt { at, alts } => if payload_enum(e, t) < 0 {
+      match e.p.nodes[alts[0] ?? pn] {
+        PCap { name, pat, at_sign } => if pat != null && !at_sign {
+          rest = [pat!];
+          rest += alts[1..];
+          whole = PAlt { at: at, alts: rest };
+          e.p.nodes += [whole];
+          return NamedPat { name: name, pat: len(e.p.nodes) - 1 };
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  NamedPat { name: "", pat: pn }
+}
+
+// `@FR-G-Pat-Group` — the alternatives of `( … )` where it groups the patterns of ONE value, or
+// none: a quantified group and a sequence of several patterns are a slice's own.
+pub fn grouped(e: el::El, pn: integer) -> vector<integer> {
+  res: vector<integer> = [];
+  match e.p.nodes[pn] {
+    PGroup { seqs, quant } => {
+      if quant != "" {
+        return [];
+      }
+      for q in seqs {
+        items = match e.p.nodes[q] { PSeq { items: its } => its, _ => [] };
+        if len(items) != 1 {
+          return [];
+        }
+        match e.p.nodes[items[0]!] {
+          PAlt { alts } => { res += alts; },
+          _ => { res += [items[0]!]; }
+        }
+      }
+    },
+    _ => {}
+  }
+  res
+}
+
+// Is `pn` a slice pattern, or a tuple pattern over a tuple, or a list of them?
+fn is_sequence(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
+  match e.p.nodes[pn] {
+    PSlice { elems: _ } => true,
+    PTuple { elems: _ } => el_types::base(t) is TyTuple,
+    PAlt { alts } => if len(alts) > 0 { is_sequence(e, alts[0]!, t) } else { false },
+    _ => false
+  }
+}
+
+// `parse_field_sub_pattern`: the pattern `pn` asked of the value `read`, of type `tp`.  `src` is
+// the variable the value borrows from (-1 for none), which what it binds borrows as well.  A name
+// before the pattern is the caller's (`named_pattern`): each position binds its own way.  Null
+// where the pattern is refused.
+#long "one pattern grammar: each kind of value adds its test and its bindings to the same result"
+pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, tp: ir::TypeT, src: integer) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  ft = el_ex_pattern::forward_field_type(e, tp);
+  if e.p.nodes[pn] is PWild {
+    return r;
+  }
+  // `@FR-M-Absent` at this position: `null` takes an absent value and nothing else, of any type.
+  if e.p.nodes[pn] is PNull {
+    r.test = el_ex_pattern::null_pattern_test(e, vars, read, ft);
+    return r;
+  }
+  if is_sequence(e, pn, ft) {
+    return nested_sequences(e, vars, pn, read, ft, src);
+  }
+  sd = payload_enum(e, ft);
+  plain = sd < 0 && !is_nullable_wrapper(e, ft) && el_convert::plain_enum(el_types::base(ft));
+  if sd >= 0 || plain {
+    members = grouped(e, pn);
+    if len(members) == 1 {
+      return sub_pattern(e, vars, members[0]!, read, ft, src);
+    }
+    if len(members) > 1 {
+      group_at = e.p.nodes[pn].at;
+      e.p.nodes += [PAlt { at: group_at, alts: members }];
+      return sub_pattern(e, vars, len(e.p.nodes) - 1, read, ft, src);
+    }
+  }
+  if sd >= 0 {
+    return variant_pattern(e, vars, pn, read, ft, sd, src);
+  }
+  if plain {
+    alts: vector<integer> = match e.p.nodes[pn] { PAlt { alts: pas } => pas, _ => [pn] };
+    if e.p.nodes[alts[0] ?? pn] is PName {
+      r.test = plain_variants(e, vars, alts, read, ft);
+      return r;
+    }
+  }
+  if record_def(e, ft) >= 0 && (e.p.nodes[pn] is PName) {
+    return record_pattern(e, vars, pn, read, ft, src);
+  }
+  // A number, a text, a boolean or a character: one read of it, tested against each alternative
+  // in turn (`@FR-P-Alt`).
+  if !el_convert::plain_scalar(el_types::base(ft)) && !(el_types::base(ft) is TyText) && !plain && !(e.first_pass && el_types::is_unknown(el_types::base(ft))) {
+    el::refuse(e, "a pattern of this form over a value of this type: {syn_kind(e, pn)} over {type_kind(ft)}");
+    return null;
+  }
+  tmp = el_vars::create_unique(vars, "fp_subj", ft);
+  el_vars::set_defined(vars, tmp);
+  c = el_ex_pattern::sub_pattern_cond(e, vars, pn, tmp, ft);
+  if c == null {
+    return null;
+  }
+  r.test = el_ir::v_block([el_ir::v_set(tmp, read), c!], ir::TyBoolean, "field_sub");
+  r
+}
+
+// A struct enum's variant `V { … }`, or its alternatives (`@FR-P-Alt`), over the value `read`.
+fn variant_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, sd: integer, src: integer) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  match e.p.nodes[pn] {
+    PAlt { alts } => {
+      items: vector<integer> = [];
+      items += alts;
+      va = el_ex_pattern::value_alt(e, vars, items, sd, ft, read, src);
+      if va == null {
+        return null;
+      }
+      if va!.cond != null {
+        r.conds += [va!.cond!];
+      }
+      r.binds += va!.binds;
+      r.names += va!.aliases;
+      r
+    },
+    PName { name: _ } => {
+      va = el_ex_pattern::variant_arm(e, vars, [pn], sd, read);
+      if va == null {
+        return null;
+      }
+      if va!.fcond != null {
+        r.conds += [va!.fcond!];
+      }
+      r.test = va!.cond;
+      r.binds += va!.binds;
+      r.names += va!.aliases;
+      r
+    },
+    _ => {
+      el::refuse(e, "a pattern of this form over a struct enum: {syn_kind(e, pn)}");
+      null
+    }
+  }
+}
+
+// A plain enum's variants, `null` among them allowed: each compared with the value where it
+// stands.  A name that is no variant is reported (`@FR-M-Unit`).
+fn plain_variants(e: el::El, vars: el_vars::Vars, alts: vector<integer>, read: ir::Node, ft: ir::TypeT) -> ir::Node {
+  bt = el_types::base(ft);
+  en = match bt { TyEnum { n } => n, _ => -1 };
+  test: ir::Node? = null;
+  for a in alts {
+    if e.p.nodes[a] is PNull {
+      test = or_test(test, el_ex_pattern::null_pattern_test(e, vars, read, ft));
+      continue;
+    }
+    ord = el_ex_pattern::plain_variant_ord(e, a, ft);
+    if ord < 0 {
+      if !e.first_pass {
+        shown = match e.p.nodes[a] { PName { name, member } => if member != "" { member } else { name }, _ => syn_kind(e, a) };
+        el::diag_error(e, e.p.nodes[a].at, "'{shown}' is not a variant of {el::def(e, en).name}");
+      }
+      continue;
+    }
+    test = or_test(test, el_ex_operator::builtin_op(e, vars, "==", ex(read, bt), ex(ir::NdEnum { ord: ord, tp: en }, bt)).code);
+  }
+  test ?? ir::NdBoolean { b: false }
+}
+
+// A plain struct's own pattern `S { … }`: a struct has no tag, so it asks only its fields — and,
+// where the position may hold none (`S?`), that it is there.
+fn record_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
+  borrows: vector<integer> = if src >= 0 { [src] } else { [] };
+  x: Ex? = if is_nullable_wrapper(e, ft) {
+    el_ex_into::read_through_tag(e, vars, ex(read, ir::TyEnum { n: el_types::struct_enum_def(ft), is_ref: true, dep: borrows }))
+  } else {
+    ex(read, el_types::with_deps(ft, borrows))
+  };
+  if x == null {
+    return null;
+  }
+  sa = el_ex_pattern::struct_alternative(e, vars, x!, record_def(e, ft), pn, []);
+  if sa == null {
+    return null;
+  }
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  r.conds += sa!.conds;
+  r.binds += sa!.binds;
+  r.names += sa!.names;
+  if x!.tp is TyOptional || is_nullable_wrapper(e, ft) {
+    r.test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x!.code])]);
+  }
+  r
+}
+
+// `parse_nested_sequences` (`@FR-P-Position`): a slice pattern over a vector, or a tuple pattern
+// over a tuple, below the arm.  The value is read into a view of its own, which the tests ask and,
+// once the arm commits, the bindings read again.  Several of them are alternatives that bind
+// nothing.
+fn nested_sequences(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  alts: vector<integer> = match e.p.nodes[pn] { PAlt { alts: pas } => pas, _ => [pn] };
+  always = false;
+  for a in alts {
+    one = if e.p.nodes[a] is PSlice { nested_slice(e, vars, a, read, ft, src) } else { nested_tuple(e, vars, a, read, ft) };
+    if one == null {
+      return null;
+    }
+    if len(alts) > 1 && len(one!.binds) > 0 && !e.first_pass {
+      el::diag_error(e, e.p.nodes[a].at, "a name cannot be bound by one of several alternatives here — write each alternative as an arm of its own");
+    }
+    r.binds += one!.binds;
+    r.names += one!.names;
+    if one!.test == null {
+      always = true;
+    } else {
+      r.test = or_test(r.test, one!.test!);
+    }
+  }
+  if always {
+    r.test = null;
+  }
+  r
+}
+
+fn nested_slice(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  elm = match el_types::base(el_types::peel_link(ft)) { TyVector { inner } => inner, _ => ir::TyVoid };
+  if elm is TyVoid {
+    if e.first_pass && el_types::is_unknown(el_types::base(ft)) {
+      return r;
+    }
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[pn].at, "a slice pattern `[…]` takes a vector apart, and this value is {el_convert::source_type_name(e, ft)}");
+    }
+    r.test = ir::NdBoolean { b: false };
+    return r;
+  }
+  v = el_vars::create_unique(vars, "slice_sub", ir::TyVector { inner: elm, dep: [] });
+  el_vars::set_defined(vars, v);
+  // A view of the place the outer pattern stands at: it frees nothing (`@FR-P-Cap-View`).
+  el_vars::set_skip_free(vars, v, "parse_nested_slice");
+  if src >= 0 {
+    el_vars::depend(vars, v, src);
+  }
+  elems: vector<integer> = match e.p.nodes[pn] { PSlice { elems: ses } => ses, _ => [] };
+  // The arm's own slice, or its cursor, goes on after this one.
+  outer: vector<integer> = [];
+  outer += vars.cursor;
+  vars.cursor = [];
+  sa = el_ex_match::slice_arm(e, vars, v, if src >= 0 { src } else { v }, elm, elems, r.names);
+  vars.cursor = outer;
+  if sa == null {
+    return null;
+  }
+  if len(sa!.binds) > 0 {
+    r.binds += [el_ir::v_set(v, read)];
+    r.binds += sa!.binds;
+  }
+  test = sa!.cond ?? ir::NdBoolean { b: true };
+  // `@FR-M-Absent`: an absent vector reads as length 0, and no slice pattern takes it.
+  if ft is TyOptional {
+    absent = el_ex_pattern::null_pattern_test(e, vars, ir::NdVar { n: v }, ft);
+    test = el_ir::v_if(el::cl(e, "OpNot", [absent]), test, ir::NdBoolean { b: false });
+  }
+  r.test = el_ir::v_block([el_ir::v_set(v, read), test], ir::TyBoolean, "nested slice test");
+  r
+}
+
+fn nested_tuple(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  elems: vector<ir::TypeT> = match el_types::base(ft) { TyTuple { elems: tes } => tes, _ => [] };
+  tmp = el_vars::create_unique(vars, "tuple_sub", ft);
+  el_vars::set_defined(vars, tmp);
+  tp = tuple_pattern(e, vars, pn, elems, tmp);
+  if tp == null {
+    return null;
+  }
+  if len(tp!.binds) > 0 {
+    r.binds += [el_ir::v_set(tmp, read)];
+    r.binds += tp!.binds;
+  }
+  r.names += tp!.names;
+  if tp!.cond != null {
+    r.test = el_ir::v_block([el_ir::v_set(tmp, read), tp!.cond!], ir::TyBoolean, "nested tuple test");
+  }
+  r
+}
+
+// A name bound to an element of the tuple `tmp`, its type kept without the borrows of a nested
+// tuple's own elements.
+fn bind_element(vars: el_vars::Vars, name: text, t: ir::TypeT, read: ir::Node, names: vector<el_vars::VarName>) -> ir::Node {
+  clean = match el_types::base(t) {
+    TyTuple { elems } => {
+      inner = ir::TyTuple { elems: [for m in elems { el_types::without_deps(m) }] };
+      if t is TyOptional { ir::TyOptional { inner: inner } } else { inner }
+    },
+    _ => t
+  };
+  bv = el_ex_base::pattern_bind(vars, name, clean, names);
+  el_ir::v_set(bv, read)
+}
+
+// The literal a tuple element is compared with: `-` then a number is that number negated, not the
+// expression `-127` reads as elsewhere.
+fn element_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
+  whole = el_ex_assign::expression(e, vars, n);
+  match e.p.nodes[n] {
+    SUnary { op, e: inner } => {
+      if op == "-" && inner != null && (e.p.nodes[inner!] is SInt || e.p.nodes[inner!] is SLong || e.p.nodes[inner!] is SFloat || e.p.nodes[inner!] is SDouble || e.p.nodes[inner!] is SSingle) {
+        number = el_ex_assign::expression(e, vars, inner!);
+        negated = match el_ir::unspan(number.code) {
+          NdInt { n: v } => ir::NdInt { n: -v },
+          NdLong { n: v } => ir::NdLong { n: -(v ?? 0) },
+          NdFloat { f: v } => ir::NdFloat { f: -v },
+          NdSingle { f: v } => ir::NdSingle { f: (0.0 as single) - v },
+          _ => ir::NdNull
+        };
+        if !(negated is NdNull) {
+          return ex(negated, number.tp);
+        }
+      }
+    },
+    _ => {}
+  }
+  whole
+}
+
+// A capitalised name that is no variant, no struct and no constant binds nothing: bound, a
+// misspelt variant took every value (`@FR-M-Unit`).  `what` names the position.
+pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
+  if e.first_pass || el_types::is_unknown(t) {
+    return;
+  }
+  name = el_ex_pattern::capital_name(e, pn);
+  en = match el_types::base(t) { TyEnum { n } => if is_nullable_wrapper(e, t) { -1 } else { n }, _ => -1 };
+  if en >= 0 {
+    el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant of {el::def(e, en).name}");
+  } else {
+    el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant — this {what} is {el_convert::source_type_name(e, t)}, which has no variants; a binding is lower_case");
+  }
+}
+
+// Is `pn` a capitalised name that names nothing a value of type `t` can be?
+pub fn stray_capital(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
+  el_ex_pattern::capital_name(e, pn) != "" && payload_enum(e, t) < 0 && !el_ex_pattern::constant_pattern(e, pn, t) && el_ex_pattern::plain_variant_ord(e, pn, t) < 0 && record_def(e, el_ex_pattern::forward_field_type(e, t)) < 0
+}
+
+// `parse_tuple_pattern_elements`: the tuple pattern `pn` over the tuple `tmp`, whose elements have
+// the types `elems`.  Null where it is refused.
+#long "one tuple pattern: its arity, and for each element its name, its literal or its sub-pattern"
+pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::TypeT>, tmp: integer) -> TPat? {
+  r = TPat { cond: null, binds: [], names: [], plain: true };
+  if e.p.nodes[pn] is PWild {
+    return r;
+  }
+  if !(e.p.nodes[pn] is PTuple) {
+    el::refuse(e, "a tuple match arm of this pattern: {syn_kind(e, pn)}");
+    return null;
+  }
+  pes: vector<integer> = match e.p.nodes[pn] { PTuple { elems: tes } => tes, _ => [] };
+  bad = false;
+  for pe in pes {
+    if e.p.nodes[pe] is PRest {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[pe].at, "a `..` rest pattern is not supported in a tuple pattern — a tuple's arity is fixed, so write every position, using `_` for the ones you do not bind");
+      }
+      bad = true;
+      break;
+    }
+    if pe#index >= len(elems) {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[pe].at, "tuple pattern has more elements than the {len(elems)}-element subject tuple");
+      }
+      bad = true;
+      break;
+    }
+    et = elems[pe#index]!;
+    read = ir::NdTupleGet { var: tmp, idx: pe#index };
+    // `@FR-P-Cap`: the name before a pattern is bound as a bare name is, then the pattern asked.
+    np = named_pattern(e, pe, et);
+    if np.name != "" {
+      r.binds += [bind_element(vars, np.name, et, read, r.names)];
+    }
+    if e.p.nodes[np.pat] is PWild {
+      continue;
+    }
+    lit = match e.p.nodes[np.pat] { PLit { e: le } => le ?? -1, _ => -1 };
+    if lit >= 0 && payload_enum(e, et) < 0 {
+      r.cond = and_test(r.cond, el_ex_operator::builtin_op(e, vars, "==", ex(read, et), element_literal(e, vars, lit)).code);
+      continue;
+    }
+    bare = el_ex_pattern::rename_of(e, np.pat);
+    if bare != "" {
+      r.binds += [bind_element(vars, bare, et, read, r.names)];
+      continue;
+    }
+    if stray_capital(e, np.pat, et) {
+      refuse_capital_name(e, np.pat, et, "tuple element");
+      bad = true;
+      continue;
+    }
+    if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) {
+      r.plain = false;
+    }
+    sub = sub_pattern(e, vars, np.pat, read, et, el_ex_match::match_borrow_source(e, vars, read));
+    if sub == null {
+      if diagnostics::has_errors(e.diags) {
+        bad = true;
+        continue;
+      }
+      return null;
+    }
+    if sub!.test != null {
+      r.cond = and_test(r.cond, sub!.test!);
+    }
+    for c in sub!.conds {
+      r.cond = and_test(r.cond, c);
+    }
+    r.binds += sub!.binds;
+    r.names += sub!.names;
+  }
+  if !bad && len(pes) < len(elems) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[pn].at, "tuple pattern has {len(pes)} element{if len(pes) == 1 { "" } else { "s" }}, but subject tuple has {len(elems)}");
+    }
+    bad = true;
+  }
+  if bad {
+    r.cond = ir::NdBoolean { b: false };
+  }
+  r
+}

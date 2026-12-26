@@ -1179,6 +1179,12 @@ impl Parser {
             if grouped {
                 self.lexer.token(")");
             }
+            // `w: A | B` names whichever variant matched, so it is proven to hold neither.
+            if all_discs.len() + multi_branches.len() > 1
+                && let Some(v) = root_capture
+            {
+                self.capture_variant.remove(&v);
+            }
 
             // parse optional guard clause after pattern + field bindings.
             // Field-bound variables are in scope for the guard expression.
