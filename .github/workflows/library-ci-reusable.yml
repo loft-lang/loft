@@ -691,6 +691,67 @@ jobs:
         if: failure() && hashFiles(format('{0}/.x11_window', matrix.package)) != ''
         run: cat "$RUNNER_TEMP/xvfb.log" || true
 
+  # A package's `loft` floor promises every loft from it on, and `test` above builds loft
+  # `main`: it cannot see that the package uses a name only `main` has.  So every package's
+  # tests run here with the last published release, its own binary downloaded and nothing
+  # built, and with the dependencies that release's own `loft install` picks.  A package whose
+  # floor is newer than the release passes, and the log says so.  One job for all packages:
+  # without a build they take seconds each.
+  last-release:
+    # @windows-exempt: the question is which names the release knows, the same on every system
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: tested on the last loft release
+    steps:
+      - name: Checkout the library
+        uses: actions/checkout@v4
+
+      - name: Checkout loft's scripts
+        uses: actions/checkout@v4
+        with:
+          repository: loft-lang/loft
+          ref: ${{ inputs.loft-ref }}
+          path: loft-src
+          sparse-checkout: scripts
+
+      # The day of the loft commit `test` builds is the floor a package may name when it needs
+      # what the release does not have; `build.rs` stamps that build with the same day.
+      - name: Install the last release of loft
+        id: loft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 loft-src/scripts/last_release.py newest)
+          sh loft-src/scripts/install.sh --version "$version" --prefix "$RUNNER_TEMP/last-loft"
+          {
+            echo "version=$version"
+            echo "day=$(TZ=UTC git -C loft-src log -1 --format=%cd --date=format-local:%Y%m%d)"
+          } >> "$GITHUB_OUTPUT"
+
+      # As in `test`: what the packages and their resolved dependencies link against.
+      - name: Install system build-deps
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          for package in $(jq -r '.[]' <<< "$PACKAGES"); do
+            (cd "$package" && "$RUNNER_TEMP/last-loft/bin/loft" install > /dev/null 2>&1) || true
+          done
+          deps=$(jq -r '.[] + "/loft.toml"' <<< "$PACKAGES" \
+            | xargs python3 loft-src/scripts/build_deps.py ~/.loft/registry) || exit 1
+          if [ -n "$deps" ]; then
+            timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y
+            timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -- $deps
+          fi
+
+      - name: Every package's tests on loft ${{ steps.loft.outputs.version }}
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          LOFT_TIMEOUT: 240
+        run: |
+          jq -r '.[]' <<< "$PACKAGES" | xargs python3 loft-src/scripts/last_release.py run \
+            --loft "$RUNNER_TEMP/last-loft/bin/loft" --release "${{ steps.loft.outputs.version }}" \
+            --day "${{ steps.loft.outputs.day }}"
+
   # The packages' loft source in the ONE format `loft fmt` writes (loft's FORMATTER.md § The CI
   # check).  RED names every file `loft fmt --write` would change.  Its own job, so a package's
   # tests stay green while its format is red, and no caller's required checks list it: it does
