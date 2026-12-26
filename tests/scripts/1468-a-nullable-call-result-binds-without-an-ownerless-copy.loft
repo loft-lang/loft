@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: default
+// @ARMED: LOFT_STRICT_STORES=1
 //
 // A nullable local bound from a call whose callee returns a VIEW of its argument gets ONE
 // lowering on both backends, and that lowering never mints a store nobody owns.
