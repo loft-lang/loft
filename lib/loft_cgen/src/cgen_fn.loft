@@ -1428,7 +1428,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     tp = literal(w, args[1], "type") ?? return none();
     cgen_parse::parse_type(x, w, tp);
     val = expr(x, w, args[0], ind);
-    return E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {tp})", kind: K_REF };
+    return E { code: "loft_struct_from_jsonvalue(cx, loft_ptypes, {as_ref(w, val)}, {cgen::parse_number(x, tp)})", kind: K_REF };
   }
   if route.starts_with("n_parallel_") {
     pe = cgen_par::par_native(x, w, route, args, ind);

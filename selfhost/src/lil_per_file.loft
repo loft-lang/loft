@@ -895,6 +895,7 @@ fn build_link_seed(units_dir: text) -> text {
         || t.starts_with("/* @type ")
         || (t.find("loft_call_") != null && t.ends_with(";"))
         || t == "void loft_drop_closure(loft_cx *cx, loft_fn f);"
+        || t == "loft_ref loft_type_named(loft_cx *cx, loft_str name);"
         || t == "#define LOFT_NET 1" {
         seed += "{ln}\n";
       }

@@ -258,6 +258,8 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
+  // Before the first question of who may call a function (`per_file::callable_elsewhere`).
+  el_headers::note_copied_callees(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);

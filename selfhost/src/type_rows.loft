@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser / IR headers: the database type numbers inside a body
+//
+// `@FR-Art-Key` — a body that travels in a header names types by number, and a number is one
+// process's own.  The writer stores each as a place in the header's list of type keys, beside the
+// row it stands for; the reader finds the key among its own types, or adds the row
+// (`headers::map_value`, `Data::type_row_args`).
+
+use ir;
+use lib_ids;
+use scope_fn;
+use ir_pass_tree;
+
+pub const NO_ROW = 65535;
+// `keys::COPY_TP_MASK`: `OpCopyRecord` keeps its flag bits beside the row.
+COPY_MASK = 16383;
+
+// The arguments of operator `op` that hold a type row.
+pub struct RowArgs {
+  pub op: integer,
+  pub at: vector<integer>,
+  pub flags: boolean,
+}
+
+pub struct RowTo {
+  pub old: integer,
+  pub to: integer,
+}
+
+// `Data::type_row_args`: the arguments named `tp` or `…_tp` of each operator.
+pub fn row_args(b: ir::Bundle) -> hash<RowArgs[op]> {
+  out: hash<RowArgs[op]> = [];
+  for d in b.data.definitions {
+    if !d.name.starts_with("Op") {
+      continue;
+    }
+    at = [for a in d.attributes if a.name == "tp" || a.name.ends_with("_tp") { a#index }];
+    if len(at) > 0 {
+      out += [RowArgs { op: d#index, at: at, flags: d.name == "OpCopyRecord" }];
+    }
+  }
+  out
+}
+
+// A number that differs between programs: a base type and "no type" are the same in each.
+pub fn is_own(tp: integer) -> boolean {
+  tp >= lib_ids::BASE_TYPES && tp != NO_ROW
+}
+
+fn note(tp: integer, out: &vector<integer>) {
+  if is_own(tp) && !out.contains(tp) {
+    out += [tp];
+  }
+}
+
+// Every type number of the program that `n` names, each once.
+pub fn collect(n: ir::Node, rows: hash<RowArgs[op]>, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      ra = rows[def_nr];
+      if ra != null {
+        for k in ra.at {
+          if k < len(args) {
+            match args[k]! {
+              NdInt { n: r } => if r >= 0 { note(if ra.flags { r & COPY_MASK } else { r }, out); },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    NdEnum { tp } => note(tp, out),
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect(c, rows, out);
+  }
+}
+
+fn moved(tp: integer, to: hash<RowTo[old]>) -> integer {
+  if !is_own(tp) {
+    return tp;
+  }
+  to[tp]?.to ?? NO_ROW
+}
+
+// `n` with each type number replaced by the one `to` gives.
+pub fn renumber(n: ir::Node, rows: hash<RowArgs[op]>, to: hash<RowTo[old]>) -> ir::Node {
+  kids = [for c in scope_fn::children(n) { renumber(c, rows, to) }];
+  match n {
+    NdEnum { ord, tp } => ir::NdEnum { ord: ord, tp: moved(tp, to) },
+    NdCall { def_nr } => {
+      ra = rows[def_nr];
+      if ra != null {
+        for k in ra.at {
+          if k < len(kids) {
+            match kids[k]! {
+              NdInt { n: r } => if r >= 0 {
+                bare = if ra.flags { r & COPY_MASK } else { r };
+                kids[k] = ir::NdInt { n: moved(bare, to) + r - bare };
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+      ir_pass_tree::with_children(n, kids)
+    },
+    _ => if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, kids) }
+  }
+}
+
+// The types a row holds: its content, its fields', its values'.
+pub fn contents(t: ir::DbType) -> vector<integer> {
+  match t.parts[0] ?? ir::PtBase {
+    PtVector { content } => [content],
+    PtArray { content } => [content],
+    PtSorted { content } => [content],
+    PtOrdered { content } => [content],
+    PtHash { content } => [content],
+    PtIndex { content } => [content],
+    PtRadix { content } => [content],
+    PtTrie { content } => [content],
+    PtChildRec { content } => [content],
+    PtStruct { fields } => field_types(fields),
+    PtEnumValue { fields } => field_types(fields),
+    PtEnum { values } => [for v in values { v.nr }],
+    _ => []
+  }
+}
+
+fn field_types(fields: vector<ir::DbField>) -> vector<integer> {
+  out = [for f in fields { f.content }];
+  for f in fields {
+    if f.target != NO_ROW {
+      out += [f.target];
+    }
+  }
+  out
+}
+
+// Row `t` with each type it holds renumbered.
+pub fn renumber_row(t: ir::DbType, to: hash<RowTo[old]>) -> ir::DbType {
+  out = t;
+  out.parts = [match t.parts[0] ?? ir::PtBase {
+    PtVector { content } => ir::PtVector { content: moved(content, to) },
+    PtArray { content } => ir::PtArray { content: moved(content, to) },
+    PtSorted { content, keys } => ir::PtSorted { content: moved(content, to), keys: keys },
+    PtOrdered { content, keys } => ir::PtOrdered { content: moved(content, to), keys: keys },
+    PtHash { content, fields } => ir::PtHash { content: moved(content, to), fields: fields },
+    PtIndex { content, keys } => ir::PtIndex { content: moved(content, to), keys: keys },
+    PtRadix { content, fields } => ir::PtRadix { content: moved(content, to), fields: fields },
+    PtTrie { content, key } => ir::PtTrie { content: moved(content, to), key: key },
+    PtChildRec { content } => ir::PtChildRec { content: moved(content, to) },
+    PtStruct { fields } => ir::PtStruct { fields: moved_fields(fields, to) },
+    PtEnumValue { value, fields } => ir::PtEnumValue { value: value, fields: moved_fields(fields, to) },
+    PtEnum { values } => ir::PtEnum { values: [for v in values {
+      nv = v;
+      nv.nr = moved(v.nr, to);
+      nv
+    }] },
+    _ => t.parts[0] ?? ir::PtBase
+  }];
+  out
+}
+
+fn moved_fields(fields: vector<ir::DbField>, to: hash<RowTo[old]>) -> vector<ir::DbField> {
+  [for f in fields {
+    nf = f;
+    nf.content = moved(f.content, to);
+    nf.target = moved(f.target, to);
+    nf
+  }]
+}
