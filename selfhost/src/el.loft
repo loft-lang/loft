@@ -78,7 +78,9 @@ pub struct CaptureRead {
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
-// attribute wears the element's `Reference` spelling), with the vector's type.
+// attribute wears the element's `Reference` spelling), with the vector's type.  A keyed collection
+// is spelled so too and kept here: its records' hooks are the author's to run (`@FR-H-Drop-Not`),
+// so the cascade passes over it.
 pub struct SharedVec {
   pub rec: integer,
   pub name: text,

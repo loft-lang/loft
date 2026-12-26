@@ -422,7 +422,9 @@ pub(crate) fn capture_build_backings(
             // the build node is reached AFTER this one, by which time `latest` describes the
             // assignment rather than the capture.  Resolve those builds here, against
             // `latest` as it still stands, and let the walk skip them when it arrives.
-            for (record, c, backing) in captures_built_in(data, function, rhs, set_dbref, &latest) {
+            for (record, c, backing) in
+                captures_built_in(data, function, *v, rhs, set_dbref, &latest)
+            {
                 built.insert(c);
                 if let Some(b) = backing {
                     out.backing.insert(c, b);
@@ -865,10 +867,18 @@ fn borrow_branch_shared(data: &Data, function: &Function, code: &Value, out: &mu
             at += 1;
         }
         let joined = group.iter().any(|&i| caps[i].held.branch);
+        let roots = |i: usize| caps[i].held.roots.iter().map(|r| r.0).collect::<Vec<u16>>();
         let coexist = group.iter().enumerate().any(|(n, &i)| {
             group[n + 1..].iter().any(|&j| {
                 let (a, b) = (caps[i].record_local, caps[j].record_local);
-                a == b || !super::capture_adoption::builds_are_mutually_exclusive(code, a, b)
+                a == b
+                    || !super::capture_adoption::builds_are_mutually_exclusive(
+                        data,
+                        code,
+                        a,
+                        b,
+                        &roots(i),
+                    )
             })
         });
         if !joined || !coexist {
@@ -945,7 +955,7 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
                     && matches!(function.tp(o.record_local).base(),
                         Type::Reference(r, _) if *r == record)
             });
-        if !b.handed && !again && !shares_a_store(function, code, out, &builds, b, record) {
+        if !b.handed && !again && !shares_a_store(data, function, code, out, &builds, b, record) {
             continue;
         }
         // Where every build of the type is in such a loop, a pass hands over what it captured
@@ -990,6 +1000,7 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
 /// Does another build into a field of record type `record` capture a store `b`'s record
 /// captures — the same local at the same assignment — on a run where `b` is built too?
 fn shares_a_store(
+    data: &Data,
     function: &Function,
     code: &Value,
     out: &CaptureBuilds,
@@ -1008,9 +1019,11 @@ fn shares_a_store(
                 .get(&o.record_local)
                 .is_some_and(|theirs| theirs.iter().any(|p| mine.contains(p)))
             && !super::capture_adoption::builds_are_mutually_exclusive(
+                data,
                 code,
                 b.record_local,
                 o.record_local,
+                &mine.iter().map(|p| p.0).collect::<Vec<_>>(),
             )
     })
 }
@@ -1145,6 +1158,13 @@ fn store_holder(latest: &HashMap<u16, u16>, root: u16) -> u16 {
     holder
 }
 
+/// `@FR-O-Detach` — is `v` the snapshot a self-reading comprehension, `map` or `filter` takes of
+/// the vector it replaces (`v = v.map(|x| { x + v[0] })`)?  The frame owns it and releases it: a
+/// closure that reads `v` holds the snapshot in `v`'s slot, and only borrows it.
+pub(super) fn is_build_snapshot(function: &Function, v: u16) -> bool {
+    function.label(v).starts_with("_build_src_")
+}
+
 /// The captures a right-hand side BUILDS, each with the backing local it names.
 ///
 /// Two spellings, the pair [`capture_build_backings`] itself carries: a struct capture names
@@ -1152,24 +1172,34 @@ fn store_holder(latest: &HashMap<u16, u16>, root: u16) -> u16 {
 /// A view minted inside this same right-hand side is resolved from the statements walked here;
 /// anything older comes from `outer`, which describes the program up to — and not including —
 /// the assignment this right-hand side belongs to.
+///
+/// A capture bound in here as well is left out (`k = if c { v = mk(); f = fn() { v }; 1 } else
+/// { 0 }`): the walk of [`capture_build_backings`] meets its bind before its build, and answered
+/// here first, that bind read as one after the build (`@FR-O-Latest`).  Not where it names the
+/// store of `target`, the local being assigned: the walk has moved that one on by then.
 fn captures_built_in(
     data: &Data,
     function: &Function,
+    target: u16,
     rhs: &Value,
     set_dbref: u32,
     outer: &HashMap<u16, u16>,
 ) -> Vec<(u16, u16, Option<u16>)> {
     let mut latest = outer.clone();
     let mut found: Vec<(u16, u16, Option<u16>)> = Vec::new();
+    let mut bound_here: HashSet<u16> = HashSet::default();
     rhs.walk(&mut |node: &Value| match node.unspan() {
-        Value::Set(c, src) => match crate::use_analysis::view_root_slots(data, src).as_deref() {
-            Some([root]) if bind_views_root(function, *c, src, *root) => {
-                latest.insert(*c, *root);
+        Value::Set(c, src) => {
+            bound_here.insert(*c);
+            match crate::use_analysis::view_root_slots(data, src).as_deref() {
+                Some([root]) if bind_views_root(function, *c, src, *root) => {
+                    latest.insert(*c, *root);
+                }
+                _ => {
+                    latest.remove(c);
+                }
             }
-            _ => {
-                latest.remove(c);
-            }
-        },
+        }
         Value::Call(d, args) if *d == set_dbref => {
             // The RECORD is args[0] and the capture args[2].  Both are needed: which local a
             // record adopted decides ownership, and one local may be adopted by several
@@ -1178,15 +1208,14 @@ fn captures_built_in(
                 args.first().map(Value::unspan),
                 filled_capture(data, args.get(2)),
             ) {
-                found.push((
-                    *record,
-                    c,
-                    if fn_half {
-                        None
-                    } else {
-                        latest.get(&c).copied()
-                    },
-                ));
+                let backing = if fn_half {
+                    None
+                } else {
+                    latest.get(&c).copied()
+                };
+                if !bound_here.contains(&c) || backing == Some(target) {
+                    found.push((*record, c, backing));
+                }
             }
         }
         _ => {}

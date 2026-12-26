@@ -378,9 +378,9 @@ pub fn depend_of(t: ir::TypeT) -> vector<integer> {
 // values local `v` names a place in: `o` for `q = &o.i`, and `o` and `p` for `q = if c { o.i } else
 // { p.i }` where the place owns a droppable.  None for a value of its own, which a plain bind of
 // anything that can be copied is (`@FR-B-Copy`); `droppable` says per variable what cannot.  A
-// parameter's value is the caller's, and a hidden local is no name a lambda can capture.  So a loop
-// variable names no value here: it reads the walked vector through the loop's own name for it, and a
-// record rebuilt each pass cannot own that vector.
+// parameter's value is the caller's, and a hidden local is no name a lambda can capture, so it is
+// walked through: a loop variable reads the walked vector through the loop's own name for it, and
+// the value is the one that name holds (loft#3055, `el_ex_loop::name_loop_source`).
 pub fn viewed_values(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>) -> vector<integer> {
   out: vector<integer> = [];
   seen = [v];
@@ -408,12 +408,25 @@ fn named_deps(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>
   if !vars[v]!.amp_link && !vars[v]!.amp_container_link && !droppable[v]! {
     return out;
   }
-  for r in depend_of(vars[v]!.type_def[0] ?? ir::TyVoid) {
-    if r != v && r >= 0 && r < len(vars) {
-      x = vars[r]!;
-      if !x.argument && !label_of(x).starts_with("_") && !holds_fn(x.type_def[0] ?? ir::TyVoid) {
-        out += [r];
+  hidden = depend_of(vars[v]!.type_def[0] ?? ir::TyVoid);
+  at = 0;
+  #ends "each hidden local is added once"
+  while at < len(hidden) {
+    r = hidden[at]!;
+    at += 1;
+    if r == v || r < 0 || r >= len(vars) || vars[r]!.argument {
+      continue;
+    }
+    x = vars[r]!;
+    if label_of(x).starts_with("_") {
+      // The loop's own name for what it walks: the value is what that one names.
+      for d in depend_of(x.type_def[0] ?? ir::TyVoid) {
+        if !has(hidden, d) {
+          hidden += [d];
+        }
       }
+    } else if !holds_fn(x.type_def[0] ?? ir::TyVoid) {
+      out += [r];
     }
   }
   out
