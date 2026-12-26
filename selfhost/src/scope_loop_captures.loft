@@ -9,7 +9,10 @@
 // like every value the pass made; where somebody can (the value is written after the build, or
 // releasing it runs a `drop`), the program is refused.  Only a build that needs it copies: one that
 // also captures a value the pass made, in a branch or ahead of another bind of it, or whose closure
-// two variables from outside the loop keep.  Part of the scope and lifetime tracker (`@I60`).
+// two variables from outside the loop keep.  A loop variable whose vector the body reshapes is a copy
+// of its element (`@FR-B-Copy`), so it is the pass's own too, and the vector the closure captured
+// behind it (`own::viewed_values`) is left out of the record where the lambda reads nothing of it
+// (loft#3125).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use opt_vr_leaves;
@@ -21,6 +24,7 @@ use scope_closure_keep;
 use scope_kept_closure;
 use scope_place_result;
 use scope_reshape_refusals;
+use scope_view_walk;
 use ir_pass_tree;
 
 const FIELD_BUILD = "fn_ref_field_replace";
@@ -47,7 +51,8 @@ struct Refused { line: integer, own: integer, x: integer, why: text }
 
 // The outer values build `at` (its number in the text) copies, and the refusals.
 struct Copies { at: integer, xs: vector<integer> }
-struct Plan { copies: vector<Copies>, refused: vector<Refused> }
+// `unread`: the captures a build leaves out, its closure reading nothing that lies in them.
+struct Plan { copies: vector<Copies>, unread: vector<Copies>, refused: vector<Refused> }
 
 struct Placed { build: integer, copied: vector<integer> }
 struct Named { x: integer, c: integer }
@@ -60,9 +65,9 @@ fn off() -> boolean {
 }
 
 // Give each closure built in a loop a copy of the outer values it captures.
-pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> ir::Node {
-  p = plan(b, code, f, cw_done, cw_mask);
-  if len(p.copies) == 0 {
+pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> ir::Node {
+  p = plan(b, code, f, vw, d_nr, cw_done, cw_mask);
+  if len(p.copies) == 0 && len(p.unread) == 0 {
     return code;
   }
   st = Placed { build: 0, copied: [] };
@@ -71,7 +76,7 @@ pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_don
   left: vector<integer> = [];
   captured_below(b, out, left);
   for x in st.copied {
-    // Every record that captured `x` took a copy: the frame's own again.
+    // No record holds `x` itself: the frame's own again.
     if !scope_fn::has(left, x) {
       f.variables[x].captured = false;
     }
@@ -82,6 +87,8 @@ pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_don
 // The refusals of every definition from `std_end` on.
 pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
   out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
+  // The walk that names the copies, made for the first program that needs it.
+  vw: scope_view_walk::VWCache? = null;
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
     if def.def_type != 1 || len(def.code) == 0 {
@@ -89,7 +96,13 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
     }
     f = def.variables;
     told: vector<Refused> = [];
-    for r in plan(b, def.code[0]!, f, [], []).refused {
+    if vw == null && builds_in_a_loop(b, def.code[0]!, f) {
+      vw = scope_view_walk::new_walker(b, scope_view_walk::disturbed_params(b, std_end));
+    }
+    if vw == null {
+      continue;
+    }
+    for r in plan(b, def.code[0]!, f, vw!, d_nr, [], []).refused {
       if len([for t in told if t.line == r.line && t.x == r.x { 1 }]) > 0 {
         continue;
       }
@@ -109,8 +122,8 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
 }
 
 // Read what the builds of `code` do with the values from outside their pass.
-fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> Plan {
-  p = Plan { copies: [], refused: [] };
+fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> Plan {
+  p = Plan { copies: [], unread: [], refused: [] };
   if off() || !any_record(f) {
     return p;
   }
@@ -123,6 +136,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>
   confined = scope_closure_keep::pass_confined_records(b, f, code);
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
+  lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
   for m in w.builds {
     if len(m.loops) == 0 {
       continue;
@@ -133,17 +147,22 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>
     }
     crossed = -1;
     for x in m.captures {
-      if scope_fn::has(rebound, x) && own_of_pass(w, m, x, f) {
+      if scope_fn::has(rebound, x) && own_of_pass(w, m, x, f, lifted) {
         crossed = x;
         break;
       }
     }
-    if crossed < 0 && !scope_kept_closure::kept_twice(body, m.record, m.loops, m.after, f) {
+    copies = crossed >= 0 || scope_kept_closure::kept_twice(body, m.record, m.loops, m.after, f);
+    left_out = [for x in m.captures if !own_of_pass(w, m, x, f, lifted) && only_behind_copies(b, m, x#index, copies, lifted, f) { x }];
+    if len(left_out) > 0 {
+      p.unread += [Copies { at: m#index, xs: left_out }];
+    }
+    if !copies {
       continue;
     }
     xs: vector<integer> = [];
     for x in m.captures {
-      if own_of_pass(w, m, x, f) || !shared(x, f) {
+      if own_of_pass(w, m, x, f, lifted) || scope_fn::has(left_out, x) || !shared(x, f) {
         continue;
       }
       why = refused(b, code, m#index, x, w, f, cw_done, cw_mask);
@@ -160,6 +179,64 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>
   p
 }
 
+// Is a closure built in a loop of `code`?
+fn builds_in_a_loop(b: ir::Bundle, code: ir::Node, f: ir::Function) -> boolean {
+  if off() || !any_record(f) {
+    return false;
+  }
+  w = Walked { loops: 0, sets: 0, builds: [], fills: [] };
+  read(b, code, [], 0, w);
+  len([for m in w.builds if len(m.loops) > 0 { 1 }]) > 0
+}
+
+fn walks_records(f: ir::Function, x: integer) -> boolean {
+  scope_fn::was_loop_var(f, x) && scope_fn::base(scope_fn::tp(f, x)) is TyReference
+}
+
+// The captured loop variables that are copies of their elements.
+fn copied_loop_vars(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, w: Walked) -> vector<integer> {
+  asked = false;
+  for m in w.builds {
+    asked = asked || (len(m.loops) > 0 && len([for x in m.captures if walks_records(f, x) { 1 }]) > 0);
+  }
+  if !asked {
+    return [];
+  }
+  [for c in scope_view_walk::collect_views_on(vw, b, d_nr, code, f) if c >= 0 && walks_records(f, c#index) { c#index }]
+}
+
+// Is capture `i` of build `m` in the record for the views into it, each of them a copy (`copies`:
+// the build copies what it captures), and does the closure read nothing of it?
+fn only_behind_copies(b: ir::Bundle, m: Build, i: integer, copies: boolean, lifted: vector<integer>, f: ir::Function) -> boolean {
+  x = m.captures[i]!;
+  behind = 0;
+  for y in m.captures {
+    if y != x && scope_fn::has(one_chain(y, f), x) {
+      if !copies && !scope_fn::has(lifted, y) {
+        return false;
+      }
+      behind += 1;
+    }
+  }
+  behind > 0 && !scope_call_writes::lambda_reads_capture(b, m.lambda, m.slots[i]!)
+}
+
+// `y` and what it names a place in, through every name between.
+fn one_chain(y: integer, f: ir::Function) -> vector<integer> {
+  seen: vector<integer> = [y];
+  at = 0;
+  #decreases len(f.variables) - at
+  while at < len(seen) {
+    for d in scope_fn::deps(f, seen[at]!) {
+      if !scope_fn::has(seen, d) {
+        seen += [d];
+      }
+    }
+    at += 1;
+  }
+  seen
+}
+
 fn any_record(f: ir::Function) -> boolean {
   for v in 0..scope_fn::count(f) {
     if scope_fn::fn_label(f, v).starts_with("___clos_") {
@@ -171,9 +248,9 @@ fn any_record(f: ir::Function) -> boolean {
 
 // Is `x` the pass's own at build `m`: a record made in it, or a closure or a cell copied for it?
 // @FR-O-Proxy asks copy — whether the pass gives its closure a copy of what lies outside it.
-fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function) -> boolean {
+fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<integer>) -> boolean {
   t = scope_fn::base(scope_fn::tp(f, x));
-  if !scope_fn::is_dbref(t) || t is TyVector || len(scope_fn::deps(f, x)) > 0 {
+  if !scope_fn::is_dbref(t) || t is TyVector || (len(scope_fn::deps(f, x)) > 0 && !scope_fn::has(lifted, x)) {
     return false;
   }
   made = 0;
@@ -457,9 +534,18 @@ fn read(b: ir::Bundle, n: ir::Node, loops: vector<integer>, line: integer, w: Wa
 // Put each build's copies ahead of the statement it lies in, and let the build read them.
 fn place(b: ir::Bundle, n: ir::Node, p: Plan, f: ir::Function, st: Placed, ahead: vector<ir::Node>) -> ir::Node {
   u = scope_fn::unspan(n);
+  // The build as it stands once the captures its closure reads nothing of are left out.
+  built = n;
   if is_build(b, u) {
     at = st.build;
     st.build += 1;
+    for m in p.unread {
+      if m.at == at {
+        u = ir_pass_tree::with_children(u, leave_out(b, scope_fn::children(u), m.xs));
+        st.copied += m.xs;
+        built = match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: u }, _ => u };
+      }
+    }
     for m in p.copies {
       if m.at == at {
         named: vector<Named> = [];
@@ -475,9 +561,9 @@ fn place(b: ir::Bundle, n: ir::Node, p: Plan, f: ir::Function, st: Placed, ahead
       }
     }
   }
-  kids = scope_fn::children(n);
+  kids = scope_fn::children(built);
   if len(kids) == 0 {
-    return n;
+    return built;
   }
   is_list = match n { NdBlock => !is_build(b, n), NdLoop => true, NdInsert => true, _ => false };
   out: vector<ir::Node> = [];
@@ -491,7 +577,27 @@ fn place(b: ir::Bundle, n: ir::Node, p: Plan, f: ir::Function, st: Placed, ahead
       out += [place(b, c, p, f, st, ahead)];
     }
   }
-  ir_pass_tree::with_children(n, out)
+  ir_pass_tree::with_children(built, out)
+}
+
+// Write nothing for the captures `xs`, and drop the build's release of what their slots held.
+fn leave_out(b: ir::Bundle, steps: vector<ir::Node>, xs: vector<integer>) -> vector<ir::Node> {
+  set_op = scope_fn::def_nr(b, "OpSetDbRef");
+  named = [for x in xs { Named { x: x, c: x } }];
+  out: vector<ir::Node> = [];
+  for s in steps {
+    if scope_fn::has(xs, captured(s, set_op)) {
+      match scope_fn::unspan(s) {
+        NdCall { def_nr, args } => {
+          out += [ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, scope_fn::op(b, "OpNullRefSentinel", [])] }];
+        },
+        _ => {}
+      }
+    } else if !(scope_fn::unspan(s) is NdIf) || !reads_a_copied(s, named) {
+      out += [s];
+    }
+  }
+  out
 }
 
 // Make a build write its copies into the record, which first releases the ones of an earlier pass it

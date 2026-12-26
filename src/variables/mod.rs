@@ -7953,7 +7953,13 @@ impl Function {
     /// the one that name holds (loft#3055, `Parser::name_loop_source`).
     pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
         let named = |v: u16| -> Vec<u16> {
-            if !self.is_amp_link(v) && !self.is_amp_container_link(v) && !droppable(self.tp(v)) {
+            // A loop variable over records is a place in the walked vector whatever it holds.
+            let walks = self.was_loop_var(v) && matches!(self.tp(v).base(), Type::Reference(..));
+            if !self.is_amp_link(v)
+                && !self.is_amp_container_link(v)
+                && !walks
+                && !droppable(self.tp(v))
+            {
                 return Vec::new();
             }
             let mut deps = Vec::new();

@@ -2883,6 +2883,21 @@ fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
   }
 }
 
+// Does the build of `record` in this frame write nothing for local `o`, whose slot it has
+// (`scope_loop_captures`, loft#3125)?
+fn build_leaves_out(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, o: integer) -> boolean {
+  for held in builds.adopted {
+    w = held.v;
+    if w < scope_fn::count(f) && scope_capture_builds::is_record_local(f, w)
+      && match scope_fn::base(scope_fn::tp(f, w)) { TyReference { n } => n == record, _ => false } {
+      if len([for c in held.items if c / 65536 == o { 1 }]) == 0 {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // Does closure record `record` adopt the
 // store its capture `a` names (its cascade frees it), rather than borrow it?
 pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, a: integer) -> boolean {
@@ -2912,7 +2927,8 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   // slots own the stores, whichever of them the place is in.
   if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {
     values = own::viewed_values(f.variables, v, [for x in f.variables { opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }]);
-    if len(values) > 0 && len([for o in values if scope_capture_builds::attr(b, record, f.variables[o]!.name) < 0 { 1 }]) == 0 {
+    if len(values) > 0 && len([for o in values if scope_capture_builds::attr(b, record, f.variables[o]!.name) < 0 { 1 }]) == 0
+      && len([for o in values if build_leaves_out(f, builds, record, o) { 1 }]) == 0 {
       return false;
     }
   }
@@ -2957,7 +2973,9 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   // the loop binds again names a different place each pass: the frame keeps the backing's
   // release, so the record borrows it: `@FR-O-Proxy` asks copy, and a view only withholds the
   // record's free (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` adopts it).
-  if env_variable("LOFT_NO_CAPTURED_VIEW_BORROWS") == null && scope_fn::has(builds.rebound_in_loop, v) {
+  // A copy its `__lift_N` holds arrives through the owner slot instead (`owner_slot_takes`).
+  if env_variable("LOFT_NO_CAPTURED_VIEW_BORROWS") == null
+    && (scope_fn::has(builds.rebound_in_loop, v) || holds_a_copy_in_a_loop(f, builds, v)) {
     vt = scope_fn::tp(f, v);
     if (scope_fn::base(vt) is TyReference) && len(scope_fn::depend(vt)) > 0 {
       return false;
@@ -3010,8 +3028,24 @@ pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_bu
   a = scope_capture_builds::capture_slot(b, f, record, nm);
   w = scope_fn::owner_witness(f, c);
   a >= 0 && scope_capture_builds::capture_slot(b, f, record, "{nm}__own") >= 0
-    && ((w >= 0 && w != scope_fn::NONE) || scope_fn::has(builds.branch_bound, c) || len(join_arm_holders(f, builds, c)) > 0)
+    && ((w >= 0 && w != scope_fn::NONE) || scope_fn::has(builds.branch_bound, c) || holds_a_copy_in_a_loop(f, builds, c) || len(join_arm_holders(f, builds, c)) > 0)
     && !record_adopts_capture(b, f, builds, record, a)
+}
+
+// loft#3125 — is `c`, captured by a build in a loop, bound from a place it copies (`x = v[0]!`)?  The
+// copy is held by a `__lift_N` that `c`'s deps name, so `c` reads as a view of it, and the temp is
+// the holder that gives the store to the record and takes it back at a rebuild.
+// @FR-O-Proxy asks free — an owner's store is handed over, and its free with it.
+fn holds_a_copy_in_a_loop(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, c: integer) -> boolean {
+  if !scope_fn::has(builds.rebuilt_in_loop, c) || !(scope_fn::base(scope_fn::tp(f, c)) is TyReference) {
+    return false;
+  }
+  for t in scope_fn::deps(f, c) {
+    if t < scope_fn::count(f) && scope_fn::fn_label(f, t).starts_with("__lift_") && !scope_fn::is_skip_free(f, t) && len(scope_fn::deps(f, t)) == 0 {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn join_arm_holders(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, c: integer) -> vector<integer> {

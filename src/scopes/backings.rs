@@ -228,6 +228,22 @@ pub(super) fn delivered_buffer_of(rhs: &Value, function: &Function) -> Option<u1
     delivered_buffer_of(last, function)
 }
 
+/// The literal backing behind a vector literal built in a block of its own
+/// (`{#Vector _vec_N = OpGetField(__vdb_N, …); …; _vec_N }`), as `for x in [ … ]` names its source.
+pub(super) fn delivered_literal_of(rhs: &Value, function: &Function, data: &Data) -> Option<u16> {
+    let Value::Block(bl) = rhs.unspan() else {
+        return None;
+    };
+    let (last, before) = bl.operators.split_last()?;
+    let Value::Var(t) = last.unspan() else {
+        return None;
+    };
+    before.iter().rev().find_map(|op| match op.unspan() {
+        Value::Set(w, value) if w == t => literal_backing_of(value, function, data),
+        _ => None,
+    })
+}
+
 /// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub(super) fn materialised_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     if let Value::Insert(ops) = rhs.unspan()

@@ -524,7 +524,8 @@ pub(crate) fn capture_build_backings(
                 // build-time buffer's free and give up the new one's, which nobody adopted
                 // (loft#1862, one vector store per rebind).
                 _ if let Some(b) = super::backings::delivered_buffer_of(rhs, function)
-                    .or_else(|| super::backings::materialised_buffer_of(rhs, function)) =>
+                    .or_else(|| super::backings::materialised_buffer_of(rhs, function))
+                    .or_else(|| super::backings::delivered_literal_of(rhs, function, data)) =>
                 {
                     latest.insert(*v, b);
                 }
@@ -1435,13 +1436,12 @@ pub(super) fn reassigned_join_capture_slot(
     slot
 }
 
-/// Is `c` a join-bound capture assigned again behind its build, outside a loop's rebuild?  The
+/// Is `c` a join-bound capture assigned again behind its build, or captured inside a loop?  The
 /// frame releases each arm of the join itself, by asking the records' slots
 /// ([`join_capture_slots`], [`reassigned_join_capture_slot`]), so a record released ahead of
 /// those releases lets go of the capture first (`ArmLetsGo`, loft#3118).
 pub(super) fn rebound_join_capture(builds: &CaptureBuilds, c: u16) -> bool {
-    builds.reassigned_after_build.contains(&c)
-        && !builds.rebuilt_in_loop.contains(&c)
+    (builds.reassigned_after_build.contains(&c) || builds.rebuilt_in_loop.contains(&c))
         && builds
             .join_arms_at_build
             .get(&c)
@@ -1451,14 +1451,14 @@ pub(super) fn rebound_join_capture(builds: &CaptureBuilds, c: u16) -> bool {
 /// The capture slots `(record local, slot position)` that say per run whether `v`, one arm of a
 /// join a closure captured, is a record's to release — for [`free_unless_slot_holds`].  Two
 /// captures ask it, and the captured local cannot answer for either: one assigned again behind
-/// its build, whose local names another store by then, and one whose build may not run, whose
+/// its build or built in a loop ([`rebound_join_capture`]), whose local names another store or
+/// null by then, and one whose build may not run, whose
 /// local names the arm that ran though no record holds it (loft#3118).  Every record that owns
 /// the capture is listed: each holds the store the local named at its own build.  One that stays
 /// in the frame only borrows a capture bound again behind it (`mark_borrowed_captures`), so there
 /// the frame's plain release stands.
 ///
-/// Empty where [`reassigned_join_capture_slot`] answers (one record that leaves the frame), and
-/// for a build in a loop, whose slot names the last pass's store.
+/// Empty where [`reassigned_join_capture_slot`] answers (one record that leaves the frame).
 pub(super) fn join_capture_slots(
     data: &Data,
     database: &crate::database::Stores,

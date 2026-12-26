@@ -5178,11 +5178,19 @@ use #count instead"
         if !crate::keys::viewed_value_capture()
             || !matches!(in_type.base(), Type::Vector(..))
             || Self::is_source_place(expr, &self.data)
-            || !self.data.type_owns_droppable_anywhere(in_type)
         {
             return None;
         }
         let name = format!("{id}#source");
+        if !self.data.type_owns_droppable_anywhere(in_type) {
+            // The first pass meets the loop before its body, so it names the vector; the second
+            // keeps the name where a closure of the body captured it (loft#3125).
+            let records = matches!(in_type.base(), Type::Vector(e, _) if matches!(e.base(), Type::Reference(..)));
+            let named = self.vars.var(crate::variables::VarName::written(&name));
+            if !records || !self.first_pass && !self.vars.is_captured(named) {
+                return None;
+            }
+        }
         let var = self.create_var(crate::variables::VarName::written(&name), in_type);
         if !self.first_pass {
             self.vars.set_type(var, in_type.clone());

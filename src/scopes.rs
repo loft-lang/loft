@@ -1055,7 +1055,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
-        loop_captures::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
+        loop_captures::own_copy_per_build(
+            &mut orig_code,
+            &mut orig_vars,
+            data,
+            database,
+            disturbed,
+        );
         capture_views::own_backing_per_copy(
             d_nr,
             &mut orig_code,
