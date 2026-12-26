@@ -576,6 +576,14 @@ yet reached run theirs where the loop ends, in order.  A body may also give `r` 
 So a program whose hooks never ran now runs them, and one that reads `r` after moving it
 (`k += [r]; print(r.id)`) is refused, as the ordinary loop already was.
 
+**A `par` loop may answer any number of records or vectors.**  One of more than about 65,000 rows
+stopped the program, for every row held a store.  Each worker now hands its rows over in one.
+
+**A context argument of a `par` worker that names the element is refused with its reason.**
+`for x in v par(r = f(x, x + 1), 4)` stopped the compiler: the argument is evaluated once, before
+the loop.  Read what it needs of `x` inside the worker.  And `x#continue` in such a loop now
+offers `r#continue`, the name that works there.
+
 **A `par` loop inside a `par` loop's body no longer changes the outer result.**  In
 `for x in xs par(r = f(x), 4) { for y in ys par(q = g(y), 4) { … r … } }`, `r` read the inner
 loop's rows.  `r` is now a variable of its round: writing to it (`r += 1`) works too.

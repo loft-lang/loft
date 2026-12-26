@@ -563,6 +563,8 @@ fn c_par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: in
 #c "loft_crt_par_row" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer);
 #c "loft_crt_par_row_wide" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_par_pack(io: vector<integer>, tp: integer, size: integer);
+#c "loft_crt_par_pack" "void(int64_t*, int64_t, int64_t, int64_t)"
 fn c_par_row_tuple(store: integer, rec: integer, pos: integer, stk: integer, at: integer, plan: vector<integer>);
 #c "loft_crt_par_row_tuple" "void(int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_group_finish(elem: integer, held: integer, nullable: integer, ps: integer, pr: integer, pp: integer, rs: integer, rr: integer, rp: integer, m: vector<integer>);
@@ -1076,6 +1078,13 @@ pub fn par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: 
 // A `par` row passed wide: `n` bytes of the row copied to stack `at`.
 pub fn par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer) {
   c_par_row_wide(store, rec, pos, stk, at, n);
+}
+
+// A `par` worker's record result `io[0..3]`, of type `tp` and `size` bytes, moved into the store
+// its queue's rows are packed in, `io[3..6]` — made here for the first of them.  Both are written
+// back.
+pub fn par_pack(io: vector<integer>, tp: integer, size: integer) {
+  c_par_pack(io, tp, size);
 }
 
 // A tuple row re-laid out for a worker taking the tuple, by the image's plan

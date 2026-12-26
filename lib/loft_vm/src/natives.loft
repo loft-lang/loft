@@ -762,6 +762,11 @@ pub struct ParJob {
   parts: vector<integer?>,
   phase: integer,
   since: integer,
+  // The type the rows of a queue are packed as (`RunWorker.pack`), -1 for none, the bytes of
+  // one, and the store they are packed in, as the three parts of its reference.
+  packed: integer,
+  pack_size: integer,
+  pack: vector<integer>,
 }
 
 pub struct ParBuf {
@@ -988,7 +993,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
   wret = if w.ret >= 1 && w.ret <= 8 { w.ret } else if rsize < 1 { 1 } else if rsize > 8 { 8 } else { rsize };
   n = crt::vec_len(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
   nth = if threads < 1 { 1 } else if threads > n { n } else { threads };
-  job = ParJob { plan: w.row, kind: pk, depth: (regs[2] ?? 0) + 1, back: regs[1] ?? 0, start: img.starts[wdef] ?? 0, input: w.input, ret: if pk == PAR_QUEUE_NARROW { w.ret } else { wret }, stride: rsize, in_s: io[0] ?? NULL_STORE, in_r: io[1] ?? 0, in_p: io[2] ?? 0, esize: esize, extras: extras, row: 0, n: n, res: [], texts: [], bytes: [], refs: [], wtexts: w.texts, wbase: 0, dests: w.dests, held: [], init: init, threads: nth, t: 0, rend: if nth > 0 { (n / nth) ?? 0 } else { 0 }, acc: init, parts: [], phase: 0, since: crt::serial_now() };
+  job = ParJob { plan: w.row, kind: pk, depth: (regs[2] ?? 0) + 1, back: regs[1] ?? 0, start: img.starts[wdef] ?? 0, input: w.input, ret: if pk == PAR_QUEUE_NARROW { w.ret } else { wret }, stride: rsize, in_s: io[0] ?? NULL_STORE, in_r: io[1] ?? 0, in_p: io[2] ?? 0, esize: esize, extras: extras, row: 0, n: n, res: [], texts: [], bytes: [], refs: [], wtexts: w.texts, wbase: 0, dests: w.dests, held: [], init: init, threads: nth, t: 0, rend: if nth > 0 { (n / nth) ?? 0 } else { 0 }, acc: init, parts: [], phase: 0, since: crt::serial_now(), packed: w.pack, pack_size: w.pack_size, pack: crt::null_ref() };
   if n == 0 {
     if pk == PAR_DISCARD {
       regs[0] = sp;
@@ -1034,9 +1039,8 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
     crt::slot_ref(io, stk, sp - 16);
     sp -= 16;
     rs = io[0] ?? NULL_STORE;
-    if kind == PAR_QUEUE_REF {
-      pjobs[k].refs += [rs, io[1] ?? 0, io[2] ?? 0];
-    }
+    r_rec = io[1] ?? 0;
+    r_pos = io[2] ?? 0;
     h = pjobs[k]!.held;
     j = 0;
     #decreases len(h) - (j + 2)
@@ -1045,6 +1049,16 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
         crt::free_ref(h[j] ?? NULL_STORE, h[j + 1] ?? 0, h[j + 2] ?? 0);
       }
       j += 3;
+    }
+    if kind == PAR_QUEUE_REF {
+      at = [rs, r_rec, r_pos];
+      if pjobs[k]!.packed >= 0 {
+        // `@FR-C-Adopt`, loft#3048: the rows of a queue lie in one store, not in one each.
+        at += pjobs[k]!.pack;
+        crt::par_pack(at, pjobs[k]!.packed, pjobs[k]!.pack_size);
+        pjobs[k].pack = at[3..6];
+      }
+      pjobs[k].refs += at[0..3];
     }
   } else if kind == PAR_QUEUE_FN {
     pjobs[k].bytes += crt::stack_read_bytes(stk, sp - 24, 20);

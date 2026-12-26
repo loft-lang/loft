@@ -24,6 +24,7 @@ use eq;
 use ret_adopt;
 use char_walk;
 use crt;
+use ptypes;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {
@@ -2407,6 +2408,29 @@ pub fn main_vector_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
     }
   }
   null
+}
+
+// `variants::par_packed_type` (`@FR-C-Adopt`, loft#3048): the type of record the rows of a `par`
+// queue over worker `d` are packed as, for each worker copies every result it made into ONE store
+// of its own and hands that over, so the rows of a loop are not bounded by the numbers of the store
+// table.  -1 where the queue does not own the results, and where a result can hold a stored
+// reference: the store that names must come over too.  A vector's is the record its store's root
+// is, `main_vector<T>`.
+pub fn par_packed_type(b: ir::Bundle, d: integer) -> integer {
+  if !binds::worker_answers_its_own(b, d) || env_variable("LOFT_NO_PAR_PACK") != null {
+    return -1;
+  }
+  ret = b.data.definitions[d]!.returned;
+  kt = match binds::base(ret[0] ?? ir::TyVoid) {
+    TyReference { n, dep: _ } => b.data.definitions[n]!.known_type,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { b.data.definitions[n]!.known_type } else { -1 },
+    TyVector { inner: _, dep: _ } => main_vector_of(b, ret) ?? -1,
+    _ => -1,
+  };
+  if kt < 0 || kt >= len(b.types) || types::enum_parent_size(b.types, kt) <= 0 || ptypes::reaches_reference(b.types, kt, []) {
+    return -1;
+  }
+  kt
 }
 
 // `Type::name`: the type as the definition table keys it (`render` with `source` false), or

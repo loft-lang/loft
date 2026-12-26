@@ -1607,6 +1607,8 @@ fn materialize_run_tables(
         e.set_field_int(stores, ds::RUNWORKER_RET, w.ret);
         e.set_field_int(stores, ds::RUNWORKER_TEXTS, w.texts);
         e.set_field_int(stores, ds::RUNWORKER_DESTS, w.dests);
+        e.set_field_int(stores, ds::RUNWORKER_PACK, w.pack);
+        e.set_field_int(stores, ds::RUNWORKER_PACK_SIZE, w.pack_size);
         let lv = DbRef {
             pos: e.db_ref().pos + ds::RUNWORKER_ROW,
             ..e.db_ref()
@@ -1933,6 +1935,7 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let pack = crate::variants::par_packed_type(data, program, w);
             RunWorkerShape {
                 def: i64::from(w),
                 input: crate::par_facts::worker_input_code(def),
@@ -1943,6 +1946,8 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                 texts: i64::try_from(texts).unwrap_or(0),
                 dests: i64::try_from(dests).unwrap_or(0),
                 row,
+                pack: pack.map_or(-1, i64::from),
+                pack_size: pack.map_or(0, |tp| i64::from(program.enum_parent_size(tp))),
             }
         })
         .collect()
@@ -1957,6 +1962,10 @@ pub struct RunWorkerShape {
     pub dests: i64,
     /// A tuple row's plan, four numbers per element (`parallel::tuple_row_plan`).
     pub row: Vec<i64>,
+    /// The type its rows are packed as in one store (`variants::par_packed_type`), -1 for none,
+    /// and the bytes of one.
+    pub pack: i64,
+    pub pack_size: i64,
 }
 
 /// A persisted root type's sidecar, as the C backend's `sidecar_table` writes it.

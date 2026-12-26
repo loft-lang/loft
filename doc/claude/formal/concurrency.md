@@ -74,7 +74,8 @@ escapes.
                context argument, by any name of the place (a link, a `&` hand-off, a field or
                element write, a closure it calls that writes a name held in a cell): such a
                program is refused.  The context arguments are evaluated once, before the
-               workers run.  Together with (C-Par) this is what makes (C-Det) hold: the
+               workers run, so one that names the loop's element is refused too: there is an
+               element for every row.  Together with (C-Par) this is what makes (C-Det) hold: the
                sequential loop's worker would read what the round before wrote.
   (C-Impure)   if worker is NOT pure, the result is UNDEFINED across runs/backends/N.  loft does
                not define an interleaving; a data race is a program error, not a language step.
@@ -157,7 +158,8 @@ one of the points named here.
                 worker, which the compiler checks and the runtime relies on.
   (C-Adopt)     a worker's results cross back on its STARTER, after the join, one worker at a
                 time: rows taken into the starter's table with their stores (`H-Copy` for the
-                rest); everything else the worker made ends with its context, except the
+                rest) — a record's or a vector's in one store per worker, so that the number of
+                rows is not bounded by the table's, unless its type can hold a stored reference; everything else the worker made ends with its context, except the
                 memory it allocates from — its text pool, kept blocks and arena block, which hold
                 no value — which its starter keeps and hands to the worker it starts in the same
                 place of its next loop.

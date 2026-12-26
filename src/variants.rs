@@ -1533,6 +1533,35 @@ pub(crate) fn worker_answers_its_own(data: &Data, d: u32) -> bool {
             .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
 }
 
+/// `@FR-C-Adopt`, loft#3048 — the type of record the rows of a `par` queue over worker `d` are
+/// packed as: each worker copies every result it made into ONE store of its own and hands that
+/// over, so the rows of a loop are not bounded by the numbers of the store table.  `None` where
+/// the queue does not own the results ([`worker_answers_its_own`]), and where a result can hold
+/// a stored reference: the store that names must come over too, so such a loop hands over a
+/// store per row.  A vector's is the record its store's root is, `main_vector<T>`.  Off with
+/// `LOFT_NO_PAR_PACK=1`.
+pub(crate) fn par_packed_type(
+    data: &Data,
+    stores: &crate::database::Stores,
+    d: u32,
+) -> Option<u16> {
+    if !worker_answers_its_own(data, d)
+        || crate::env_once!(std::env::var_os("LOFT_NO_PAR_PACK").is_some())
+    {
+        return None;
+    }
+    let def = data.def(d);
+    let tp = match def.returned().base() {
+        Type::Reference(r, _) | Type::Enum(r, true, _) => data.def(*r).known_type(),
+        Type::Vector(elm, _) => data.owned_vector_type(elm, def.source),
+        _ => return None,
+    };
+    (tp != u16::MAX
+        && stores.enum_parent_size(tp) > 0
+        && !stores.reaches_reference(tp, &mut Vec::new()))
+    .then_some(tp)
+}
+
 /// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
 /// store its caller owns, whichever function the value holds?  A record or a vector answer of a
 /// non-place, non-keyed function type does: every function made a value answers one
