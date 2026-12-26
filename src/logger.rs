@@ -203,9 +203,8 @@ pub struct Logger {
     force_production: bool,
     /// Writes no file ([`Logger::production`]).
     no_file: bool,
-    started: Instant,
-    /// When the config was last looked at, in milliseconds after `started`.
-    checked_ms: AtomicU64,
+    /// When the config was last looked at ([`crate::platform::coarse_seconds`]).
+    checked_s: AtomicU64,
     /// Bytes in the log file.
     size: AtomicU64,
     /// The UTC day the log file is of, as `year * 10000 + month * 100 + day`; 0 for none yet.
@@ -264,8 +263,7 @@ impl Logger {
             config_path,
             force_production: false,
             no_file,
-            started: Instant::now(),
-            checked_ms: AtomicU64::new(0),
+            checked_s: AtomicU64::new(crate::platform::coarse_seconds()),
             size: AtomicU64::new(0),
             day: AtomicU32::new(0),
             turning: AtomicBool::new(false),
@@ -395,9 +393,7 @@ impl Logger {
     pub fn enabled(&self, sev: Severity, loft_file: &str) -> bool {
         // The reload the call itself makes (`@FR-R-QuietLog`): below the level the call is not
         // made, and a config that lowers the level would never be read.
-        if self.config_path.is_some() {
-            self.check_reload(Instant::now());
-        }
+        self.check_reload();
         let config = self.config();
         if config.file_levels.is_empty() {
             return sev >= config.default_level;
@@ -408,7 +404,7 @@ impl Logger {
     /// Write a log record.  Applies rate limiting and level filtering.
     pub fn log(&self, at: &mut LogContext, sev: Severity, loft_file: &str, line: u32, msg: &str) {
         let now = Instant::now();
-        self.check_reload(now);
+        self.check_reload();
         let config = self.config();
         // With no per-file level the level is the default one, so a record below it is
         // dropped before the displayed path — which only the per-file match and the record
@@ -586,21 +582,27 @@ impl Logger {
 
     /// Look, at most every five seconds, whether the config file changed, and read it again if
     /// it did.  One thread looks; the others go on with the settings they have.
-    pub fn check_reload(&self, now: Instant) {
-        let Some(path) = &self.config_path else {
-            return;
-        };
-        let now = now.duration_since(self.started).as_millis() as u64;
-        let last = self.checked_ms.load(Relaxed);
-        if now - last.min(now) < 5000
-            || self
-                .checked_ms
-                .compare_exchange(last, now, AcqRel, Relaxed)
-                .is_err()
-        {
+    #[inline]
+    pub fn check_reload(&self) {
+        if self.config_path.is_none() {
             return;
         }
-        self.reload(path);
+        let now = crate::platform::coarse_seconds();
+        let last = self.checked_s.load(Relaxed);
+        if now.saturating_sub(last) >= 5 {
+            self.look_at_config(last, now);
+        }
+    }
+
+    #[cold]
+    fn look_at_config(&self, last: u64, now: u64) {
+        let first = self
+            .checked_s
+            .compare_exchange(last, now, AcqRel, Relaxed)
+            .is_ok();
+        if first && let Some(path) = &self.config_path {
+            self.reload(path);
+        }
     }
 
     fn reload(&self, path: &Path) {

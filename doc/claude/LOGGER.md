@@ -336,7 +336,7 @@ pub struct LogContext { … }
 impl Logger {
     pub fn from_config_file(path: &std::path::Path, main_file: &str) -> Self { … }
     pub fn log(&self, at: &mut LogContext, sev: Severity, loft_file: &str, line: u32, msg: &str) { … }
-    pub fn check_reload(&self, now: Instant) { … }  // looks at most every 5s, checks mtime
+    pub fn check_reload(&self) { … }  // looks at most every 5s, checks mtime
 }
 ```
 
