@@ -47,6 +47,10 @@ fn b16_other_local() -> text { v = [5, 6, 7]; z = [1]; for i in 0..3 { v = if i 
 fn b17_in_callee() -> text { k = shrink(mk(10), 3); "{len(k)} {k[0].name} {k[0].n}" }
 fn b18_drops() -> text { hs = [H { id: 5 }, H { id: 9 }]; for i in 0..2 { hs = if i < 5 { dec(hs) } else { hs }; } "{hs[0].id} {hs[1].id}" }
 
+fn b25_match_drops() -> text { hs = [H { id: 5 }, H { id: 9 }]; for i in 0..4 { hs = match i % 2 { 0 => dec(hs), _ => hs }; } "{hs[0].id} {hs[1].id}" }
+fn b26_braced_drops() -> text { hs = [H { id: 5 }, H { id: 9 }]; for i in 0..4 { hs = match i % 2 { 0 => { dec(hs) }, _ => { hs } }; } "{hs[0].id} {hs[1].id}" }
+fn b27_kept_drops() -> text { hs = [H { id: 5 }]; z = [H { id: 1 }]; hs = match len(z) { 0 => z, _ => hs }; "{hs[0].id}" }
+
 fn r_call(k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } x }
 fn r_lit(k: integer) -> vector<integer> { x = [32, 34]; for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } x }
 fn r_join(p: vector<integer>, k: integer) -> vector<integer> { x = dbl([16, 17]); for _i in 0..3 { x = if k == 0 { halve(x) } else { x }; } if k == 0 { x } else { p } }
@@ -79,12 +83,17 @@ fn main() {
   println("b22_ret_tail_call {r_tail_call(0)} {r_tail_call(1)}");
   println("b23_ret_match {r_match(0)} {r_match(1)}");
   println("b24_ret_under_if {r_under_if(0)} {r_under_if(1)}");
+  println("b25_match_drops {b25_match_drops()}");
+  println("b26_braced_drops {b26_braced_drops()}");
+  println("b27_kept_drops {b27_kept_drops()}");
 }
 "#;
 
 /// Each answer computed by hand from the program text.  `b18` prints each element as it is
 /// dropped: the two the first pass replaces, the two the second replaces, and the last two
-/// when `hs` goes out of scope, before the caller prints the line.
+/// when `hs` goes out of scope, before the caller prints the line.  `b25` and `b26` are the
+/// same through a `match` whose other arm keeps `hs`; `b27` keeps it, so `z` and then `hs` go
+/// at the end of the function.
 const ANSWERS: &str = "b01_if [2,3,4]\n\
 b02_match [3,4,5]\n\
 b03_block [2,3,4]\n\
@@ -108,7 +117,10 @@ b20_ret_lit [29,31] [32,34]\n\
 b21_ret_join [29,31] [4,6]\n\
 b22_ret_tail_call [28,30] [31,33]\n\
 b23_ret_match [29,31] [32,34]\n\
-b24_ret_under_if [31,33] [32,34]\n";
+b24_ret_under_if [31,33] [32,34]\n\
+d5 d9 d4 d8 d3 d7 b25_match_drops 3 7\n\
+d5 d9 d4 d8 d3 d7 b26_braced_drops 3 7\n\
+d1 d5 b27_kept_drops 5\n";
 
 fn run(mode: &str) -> (String, String) {
     let dir = std::env::temp_dir().join(format!("loft_branch_bind_{}", std::process::id()));
