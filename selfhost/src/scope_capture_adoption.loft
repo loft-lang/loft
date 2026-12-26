@@ -384,7 +384,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         stays = !record_store_leaves_frame(s, b, f, local) && !scope_fn::has(delivered, local);
         borrows = c >= 0 && scope_fn::has(builds.reassigned_after_build, c)
           && scope_fn::has(builds.join_bound_builds, local * 65536 + c)
-          && len(join_arm_holders(f, builds, c)) > 0 && stays;
+          && frame_releases_a_join_arm(f, builds, c) && stays;
         if !borrows && env_variable("LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS") == null && c >= 0 && stays {
           bk = scope_scan::get(builds.backing, c);
           borrows = (env_variable("LOFT_NO_CALL_BUFFER_REBIND_DETACH") != null || rotated_through_buffers(code, ops, c))
@@ -3023,6 +3023,23 @@ pub fn join_arm_holders(f: ir::Function, builds: scope_capture_builds::CaptureBu
     }
   }
   out
+}
+
+// The frame releases one of the stores join-bound capture `c` may be at the build: a temp
+// `join_arm_holders` names, or a name of the vector's own type: the BUFFER a call delivered it in,
+// the `_vec_N` a literal default is released by (loft#3118).  Neither hands anything to an owner
+// slot, but its release stands.
+fn frame_releases_a_join_arm(f: ir::Function, builds: scope_capture_builds::CaptureBuilds, c: integer) -> boolean {
+  if len(join_arm_holders(f, builds, c)) > 0 {
+    return true;
+  }
+  for h in scope_scan::list_of(builds.join_arms_at_build, c) {
+    if h < scope_fn::count(f) && h != c && (scope_fn::fn_label(f, h).starts_with("__ref_") || scope_fn::fn_label(f, h).starts_with("_vec_"))
+      && !scope_fn::is_argument(f, h) && scope_fn::base(scope_fn::tp(f, h)) is TyVector && frame_owns_capture_store(f, h) {
+      return true;
+    }
+  }
+  false
 }
 
 // `@FR-L-CapOwn`: the compiler temps capture `c` only VIEWS after a second bind through `!` or

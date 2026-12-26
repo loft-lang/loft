@@ -1225,6 +1225,24 @@ impl Scopes<'_> {
                             ls.push(hook);
                         }
                         ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
+                    } else if let slots = super::capture_builds::join_capture_slots(
+                        data,
+                        self.database,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        v,
+                    )
+                        && !slots.is_empty()
+                    {
+                        // loft#3118, `@FR-L-CapOwn` — one arm of a join whose captured local
+                        // cannot say who releases it: bound again behind the build, or built on
+                        // some runs only.  The records' slots say it, read ahead of their own
+                        // releases.
+                        let hook = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped));
+                        guarded.push(super::capture_builds::free_unless_slot_holds(
+                            v, &slots, hook, data,
+                        ));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {

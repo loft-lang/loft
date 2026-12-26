@@ -72,7 +72,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                     let borrows = c != u16::MAX
                         && builds.reassigned_after_build.contains(&c)
                         && builds.join_bound_builds.contains(&(local, c))
-                        && !join_arm_holders(function, &builds, c).is_empty()
+                        && frame_releases_a_join_arm(function, &builds, c)
                         && stays;
                     // …and a capture the LOOP reassigns from a call whose buffer the frame keeps
                     // releasing (`v = build_v(|i| v[0] + i)` swaps two `__ref_N` buffers): the
@@ -1291,7 +1291,7 @@ pub(super) struct ArmLetsGo {
     /// arm may hand out that hold or reach that store, and whether `r` releases it where none of them leaves.
     shared: Vec<(usize, u16, Vec<u16>, bool)>,
     /// The captures the frame releases itself on the runs no record is there to
-    /// (`free_unless_record_built`).  `r`'s release in the arm leaves none there, so the arm
+    /// (`free_unless_record_built`, and `free_unless_slot_holds` for each arm of a choice).  `r`'s release in the arm leaves none there, so the arm
     /// lets go of the capture and the frame's release is the one.
     frame: Vec<usize>,
 }
@@ -1318,7 +1318,8 @@ impl ArmLetsGo {
                 ));
                 if c != u16::MAX
                     && !matches!(function.tp(c).base(), Type::Function(..))
-                    && super::capture_builds::adoption_build_is_conditional(builds, c)
+                    && (super::capture_builds::adoption_build_is_conditional(builds, c)
+                        || super::capture_builds::rebound_join_capture(builds, c))
                 {
                     out.frame.push(a);
                     continue;
@@ -3291,6 +3292,26 @@ pub(super) fn join_arm_holders(function: &Function, builds: &CaptureBuilds, c: u
                         && frame_owns_capture_store(function, h)
                 })
                 .collect()
+        })
+}
+
+/// Does the frame release one of the stores join-bound capture `c` may be at the build — a temp
+/// [`join_arm_holders`] names, or a name of the collection's own type: the BUFFER a call delivered
+/// it in (`v = listed(n) ?? plain(0)`), the `_vec_N` a literal default is released by?  Neither is
+/// a holder: it hands nothing to an owner slot, but its release stands (loft#3118).
+fn frame_releases_a_join_arm(function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
+    !join_arm_holders(function, builds, c).is_empty()
+        || builds.join_arms_at_build.get(&c).is_some_and(|arms| {
+            arms.iter().any(|&h| {
+                h < function.count()
+                    && h != c
+                    && ["__ref_", "_vec_"]
+                        .iter()
+                        .any(|p| function.label(h).starts_with(p))
+                    && !function.is_argument(h)
+                    && matches!(function.tp(h).base(), Type::Vector(..))
+                    && frame_owns_capture_store(function, h)
+            })
         })
 }
 
