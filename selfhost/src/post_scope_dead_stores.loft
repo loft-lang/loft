@@ -1886,7 +1886,9 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
   }
   name = scope_fn::written_name(f, v);
   msg = "'{name}' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`{name} = …`) copies the place it reads, so the write lands in the copy, which is freed unread.";
-  report_lost_sites(e, lost, msg, def_file, lookup_var_pos(vpos, name, def.position));
+  fix = "bind a live reference: `{name} = &…`, and step with `{name} = &{name}.…`";
+  meant = "the write is meant to reach the place `{name}` was copied from";
+  report_lost_sites(e, lost, msg, fix, meant, def_file, lookup_var_pos(vpos, name, def.position));
   true
 }
 
@@ -1923,8 +1925,8 @@ fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, v
   [for x in st.lost { x }]
 }
 
-// One `lost-write` per place in `lost`; `fb` is the place of one the tree gives none.
-fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, def_file: text, fb: PairU16) {
+// One `lost-write` per place in `lost`, each with the fix `fix` for when `meant` holds; `fb` is the place of one the tree gives none.
+fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, fix: text, meant: text, def_file: text, fb: PairU16) {
   seen: vector<PairU16> = [];
   for ls in lost {
     ln = if ls.has_pos && ls.line > 0 { ls.line } else { fb.a };
@@ -1942,7 +1944,7 @@ fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, def_file: tex
     seen += [PairU16 { a: ln, b: cl }];
     fl = if ls.has_pos && ls.file != "" { ls.file } else { def_file };
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
-    diagnostics::fix_last(e.diags, "bind a live reference: `{name} = &…`, and step with `{name} = &{name}.…`", "the write is meant to reach the place `{name}` was copied from", "reference · @F21");
+    diagnostics::fix_last(e.diags, fix, meant, "reference · @F21");
   }
 }
 
@@ -1965,7 +1967,8 @@ fn report_lost_capture_writes(e: el::El, b: ir::Bundle, d: integer, mat: vector<
     }
     name = vp_census::author_spelling(scope_fn::name(b.data.definitions[d]!.variables, capture));
     msg = "'{name}' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.";
-    report_lost_sites(e, lost, msg, def_file, PairU16 { a: b.data.definitions[d]!.position.line, b: b.data.definitions[d]!.position.pos });
+    fix = "write through the subject of the match instead of `{name}`";
+    report_lost_sites(e, lost, msg, fix, "the write is meant to change the new value", def_file, PairU16 { a: b.data.definitions[d]!.position.line, b: b.data.definitions[d]!.position.pos });
   }
 }
 
