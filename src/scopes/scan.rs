@@ -859,6 +859,8 @@ impl Scopes<'_> {
                     )
                     && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_DISCHARGE_HOIST").is_some())
                 {
+                    // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it: a
+                    // temp that owns the store its call answered is released by the outer scope.
                     self.var_order
                         .iter()
                         .copied()
