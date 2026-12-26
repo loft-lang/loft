@@ -4025,6 +4025,15 @@ pub fn captured_closure_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
 }
 
+/// `LOFT_NO_CAPTURED_LOCAL_COPY=1` — a captured local rebound from a whole local names that local's
+/// record instead of copying it (`bind_lowering::captured_whole_copy`, `@FR-B-Copy`, loft#3010).
+/// `LOFT_NO_OWNER_WITNESS=1` says so too: it shows the pointer form the witness releases.
+#[must_use]
+pub fn captured_local_copy_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_CAPTURED_LOCAL_COPY") || !owner_witness_enabled())
+}
+
 /// `LOFT_NO_PASS_HANDOVER=1` — the frame keeps its names for the vector and the record a pass of
 /// a loop gave to a struct's closure (`pass_handover`, `@FR-L-CapOwn`).
 #[must_use]

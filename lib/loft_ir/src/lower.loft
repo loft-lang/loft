@@ -2928,6 +2928,8 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       && (!stash || s1_join || (!reads_v && is_call && callee != null))
       && !(u is NdVar) && !v.view_elided && jb != null && jb! != var && join_rec != null {
     arm = "R1";
+  } else if !owned_ref && !witnessed && !buffer_kept && binds::captured_whole_copy(b, f, var, x) >= 0 {
+    arm = "R2c";
   } else if (owned_ref || witnessed || buffer_kept) && !s1 {
     cd = binds::def(b, callee ?? l.def_nr);
     fresh = copies_into_fresh(rb);
