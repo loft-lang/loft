@@ -23,6 +23,17 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
+value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
+and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
+`a %= b?` between numbers.  To give the answer a default, write `(a / b)?` or `a / b ?? 1`.
+
+**The size of a number read from a file is the number's own.**  `f#read(4) as integer` always
+answered null, since an `integer` takes 8 bytes, and `f#read(8) as i32` read 4 bytes and dropped
+4.  A written size that is not the type's is now refused.  Leave it out (`f#read as integer`), name
+the type of that size (`f#read as i32`), and skip bytes with `f#after += 4`.  A size the program
+computes works as before, and so do reads of a text, a struct or a list.
+
 **A library's private type is followed through every generic.**  For a `type Handle = integer` that
 a library keeps to itself, `sort(v)` was refused and `v.sort_by(|x| { x })` was not, though both
 compare the numbers behind it.  A type variable with a bound now refuses such a value wherever it
@@ -247,7 +258,8 @@ text cursor, `c#next` is now `c#after` — the byte offset past the character la
 (`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
 is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
 Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
-loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+loop walks is the loop's position, as on every other loop variable.  `f#offset` answers and cannot
+be set: `f#offset = 6` is refused, and `f#after = 6` moves the position.  `f.position()` and
 `f.seek(pos)` answer the same on this release and earlier ones.
 
 **The standard library's private names are yours.**  A name the standard library keeps
@@ -480,6 +492,17 @@ no longer told to drop its `&`.
 
 ### New
 
+**`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
+too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
+`#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
+such a place with `s[0..i]`; for a number of characters, write `s[0..i].len()`.  The opposite
+warning, for `s[0..len(t)]`, no longer fires on a function value's own parameter.
+
+**A `match` arm without its comma is refused in those words.**  `Dot => println("d");`, or an arm
+followed by the next one on a new line, was reported as `Expect token ,` and then as stray braces.
+The message now says that the arms of a `match` are separated by a comma, once per arm, and that
+an arm with a `{ … }` body needs none.
+
 **An interpreted program starts at once, whatever libraries it uses.**  `loft --interpret` used
 to compile each library to C before the program ran: 48 seconds for a guide over seven map
 libraries that itself takes four.  It now runs a library's compiled form when there is one, and
@@ -590,6 +613,12 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
+boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
+and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm
+such as `2 => made(2)!`: the record the arm answered was already released when the caller read it.
+Each is now kept until its last reader is done.
 
 **A part of a `??` or `if` answer keeps its value.**  `b = (v[0] ?? d).inner` was a second name
 for the record inside `v`: after `v.remove(0)` it read the next element, after a new value it read

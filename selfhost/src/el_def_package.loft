@@ -534,7 +534,8 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   ""
 }
 
-// A TOML string or single-line string array (`"a"` or `["a", "b"]`).
+// `manifest::split_list`: the names of a comma-separated string (`"a, b"`), or of a single-line
+// string array (`["a", "b"]`).
 fn toml_string_list(v: text) -> vector<text> {
   out: vector<text> = [];
   s = v.trim();
@@ -554,14 +555,16 @@ fn toml_string_list(v: text) -> vector<text> {
     }
     return out;
   }
-  u = toml_unquote(s);
-  if u != "" {
-    out += [u];
+  for part in toml_unquote(s).split(',') {
+    u = part.trim();
+    if u != "" {
+      out += [u];
+    }
   }
   out
 }
 
-// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional_libs` of `f`'s package
+// `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
 // once per bundle so emitted C carries the same `loft_clibs` / `loft_cboundlibs` metadata as Rust.
 pub fn register_package_c_libraries(e: el::El, f: text) {
   if e.default || f == "" {
@@ -574,7 +577,7 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
   toml = "{pkg_dir}/loft.toml";
   c_libs = toml_string_list(toml_raw(toml, "[c]", 0, "libs"));
   c_shims = toml_string_list(toml_raw(toml, "[c]", 0, "shim"));
-  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional_libs"));
+  c_opt = toml_string_list(toml_raw(toml, "[c]", 0, "optional-libs"));
   if len(c_libs) == 0 && len(c_shims) == 0 && len(c_opt) == 0 {
     return;
   }

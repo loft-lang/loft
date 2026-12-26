@@ -5736,7 +5736,14 @@ use a separate collection or add after the loop"
         var_nr: u16,
         skip_validate: bool,
     ) -> Type {
+        let divided = (matches!(op, "/=" | "%=") && Self::is_number(f_type)).then(|| {
+            let place = std::mem::take(&mut self.divided_place);
+            ((!place.is_empty()).then_some(place), *self.lexer.peek_pos())
+        });
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        if let Some((place, right_start)) = divided {
+            self.refuse_defaulted_divisor(op, place, &right_start, true);
+        }
         // `@FR-L-CapWrite` — a literal built in place leaves the body early; a record's cell
         // still comes into existence with its first bind.
         if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
@@ -5887,6 +5894,10 @@ use a separate collection or add after the loop"
             self.fix_place_before_value(code, to);
         }
         self.prefix_tuple_snapshot(code, outer_snapshot);
+        if let Some(held) = self.held_record.take() {
+            let bind = std::mem::replace(code, Value::Null);
+            *code = Value::Insert(vec![held, bind]);
+        }
         let value_fact = std::mem::take(&mut self.operand_fact);
         self.check_assignment(op, to, &place_fact, &value_fact);
         let taken = std::mem::replace(&mut self.assign_target_taken, outer_taken);
@@ -6891,6 +6902,13 @@ use a separate collection or add after the loop"
             let local = self.vars.name(*v).to_string();
             self.refuse_enum_as_number(&s_type, &declared, &local, &rhs_pos);
             s_type = crate::data::I64.clone();
+        }
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && *v < self.vars.count()
+            && !self.vars.is_argument(*v)
+        {
+            self.name_rebound_record(*v, code, &mut s_type);
         }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
         // built into it (`Parser::sandbox_built`); one other assignment anywhere in the body
@@ -9456,10 +9474,19 @@ use a separate collection or add after the loop"
         // A local holding a character count (`n = len(p)`, `i += len(pat)`): a text
         // bound read from it counts characters.  Another plain assignment ends that.
         if let Value::Var(lhs) = to.unspan() {
-            if self.counts_text_chars(code) && matches!(op, "=" | "+=" | "-=") {
-                self.char_count_locals.insert(*lhs);
+            let chars = self.counts_text_chars(code);
+            if chars && matches!(op, "=" | "+=" | "-=") {
+                self.vars.char_count_locals.insert(*lhs);
             } else if op == "=" {
-                self.char_count_locals.remove(lhs);
+                self.vars.char_count_locals.remove(lhs);
+            }
+            // One holding a byte offset (`i = s.find(x)!`, `i += size(pat)`) is its mirror; it
+            // stays one while only plain numbers are added to it.
+            let steps = matches!(op, "+=" | "-=");
+            if self.holds_byte_offset(code) && (steps || op == "=") {
+                self.vars.byte_offset_locals.insert(*lhs);
+            } else if !steps || chars {
+                self.vars.byte_offset_locals.remove(lhs);
             }
         }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
@@ -9481,10 +9508,10 @@ use a separate collection or add after the loop"
             };
             match bound {
                 Some(vk) => {
-                    self.len_bound_locals.insert(*lhs, vk);
+                    self.vars.len_bound_locals.insert(*lhs, vk);
                 }
                 None => {
-                    self.len_bound_locals.remove(lhs);
+                    self.vars.len_bound_locals.remove(lhs);
                 }
             }
         }
@@ -12884,6 +12911,13 @@ use a separate collection or add after the loop"
         }
         let mut to = code.clone();
         for op in ["=", "+=", "-=", "*=", "%=", "/="] {
+            if matches!(op, "/=" | "%=") && self.lexer.peek_token(op) {
+                let sign = *self.lexer.peek_pos();
+                self.divided_place = self
+                    .lexer
+                    .text_between(&stmt_start_pos, &sign)
+                    .unwrap_or_default();
+            }
             if self.lexer.has_token(op) {
                 // The `@FR-F-ParamTuple` promotion for the routes past the member-assignment branch above:
                 // a compound write to a parameter tuple's member (`t.0 += "!"`) writes it too.

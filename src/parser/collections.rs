@@ -363,6 +363,7 @@ impl Parser {
         // iter_var is {id}#next — the post-advance byte position (loop driver).
         // pre_var  is {id}#index — saved to the start position of the current char.
         let index_var = pre_var.unwrap();
+        self.vars.byte_offset_locals.extend([index_var, iter_var]);
         let res_var = self
             .vars
             .unique("for_result", &Type::Character, &mut self.lexer);
@@ -7740,6 +7741,7 @@ use #count instead"
             VarName::written(&format!("{result_name}#index")),
             &self.count_type(),
         );
+        let idx_var = self.vars.renew_counter(idx_var);
         self.vars.defined(idx_var);
         self.vars.in_use(idx_var, true);
 

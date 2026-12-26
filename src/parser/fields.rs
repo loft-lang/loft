@@ -3536,7 +3536,33 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.counts_text_chars(a)),
                 _ => false,
             },
-            Value::Var(n) => self.char_count_locals.contains(n),
+            Value::Var(n) => self.vars.char_count_locals.contains(n),
+            _ => false,
+        }
+    }
+
+    /// `@F97` — whether `v`, a bound of `char_slice` as written, is a BYTE offset: what a
+    /// text's `find`, `rfind` or `size` answers, a text loop's `#index` or `#after`, a sum or
+    /// difference with one as a term, one behind a `??` or a `!`, or a local holding one
+    /// (`byte_offset_locals`).  A term that counts characters says the author converts, so such
+    /// a bound is not judged.  The mirror of `counts_text_chars`; what it does not recognise is
+    /// a miss, never a false warning.
+    pub(crate) fn holds_byte_offset(&self, v: &Value) -> bool {
+        if self.counts_text_chars(v) {
+            return false;
+        }
+        match v.unspan() {
+            Value::Call(d, args) => match self.data.def(*d).name() {
+                "t_4text_find" | "t_4text_rfind" | "t_4text_size" | "OpSizeText"
+                | "OpCursorNextPos" => true,
+                "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.holds_byte_offset(a)),
+                _ => false,
+            },
+            Value::Var(n) => self.vars.byte_offset_locals.contains(n),
+            // The value a `??` or a `!` tests is the first thing its block binds.
+            Value::Block(b) if matches!(b.name, "ncc" | "ncr") => b.operators.first().is_some_and(
+                |o| matches!(o.unspan(), Value::Set(_, x) if self.holds_byte_offset(x)),
+            ),
             _ => false,
         }
     }
@@ -3604,7 +3630,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             {
                 crate::parser::operators::vec_key(&largs[0], &self.data)
             }
-            Value::Var(n) => self.len_bound_locals.get(n).copied(),
+            Value::Var(n) => self.vars.len_bound_locals.get(n).copied(),
             _ => None,
         };
         if bound.is_none() || bound != crate::parser::operators::vec_key(subject, &self.data) {

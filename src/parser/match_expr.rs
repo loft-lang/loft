@@ -581,7 +581,7 @@ impl Parser {
                     bindings: Vec::new(),
                     cond,
                 });
-                self.lexer.has_token(","); // optional trailing comma
+                self.optional_arm_separator();
                 continue;
             }
             // A SLICE pattern over a plain struct: the subject would have routed to the cursor
@@ -617,7 +617,7 @@ impl Parser {
                 let mut arm_body = Value::Null;
                 self.parse_match_arm_body(&Type::Unknown(0), &mut arm_body);
                 self.end_pattern_arm();
-                self.lexer.has_token(",");
+                self.optional_arm_separator();
                 continue;
             }
             // `@FR-P-Cap` at the arm root — `whole: Rect { w, h } => …` binds the matched subject
@@ -702,7 +702,7 @@ impl Parser {
                 }
                 has_wildcard = is_exhaustive;
                 arms.push(arm);
-                self.lexer.has_token(","); // optional trailing comma
+                self.optional_arm_separator();
                 if !has_wildcard {
                     continue;
                 }
@@ -839,7 +839,7 @@ impl Parser {
                     has_wildcard = exhaustive;
                 }
                 arms.extend(struct_arms);
-                self.lexer.has_token(",");
+                self.optional_arm_separator();
                 // @FR-M-Wild — a pattern with no literal field matches every struct, so an arm
                 // written after it can never be selected: say so, as the `_` arm does, and keep
                 // parsing the arms (a `break` left them to the closing brace, which reported
@@ -915,7 +915,7 @@ impl Parser {
                 // reference whose dependency parses later — #375); a clean skip
                 // keeps pass 1 from aborting before the dependency registers, so
                 // pass 2 (with the enum resolved) parses the arms normally.
-                self.lexer.has_token(",");
+                self.optional_arm_separator();
                 continue;
             }
 
@@ -1667,6 +1667,51 @@ impl Parser {
         }
     }
 
+    /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
+    /// closing `}` and after an arm whose body is a block (`=> { … }`), as in Rust.
+    pub(super) fn match_arm_separator(&mut self) {
+        if !self.wrong_arm_separator()
+            && !self.lexer.has_token(",")
+            && !self.lexer.peek_token("}")
+            && !self.arm_body_was_block
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are separated by a comma — write `,` after this arm"
+            );
+        }
+    }
+
+    /// The separator after an arm that is accepted without one.
+    pub(super) fn optional_arm_separator(&mut self) {
+        if !self.wrong_arm_separator() {
+            self.lexer.has_token(",");
+        }
+    }
+
+    /// A `;` where the comma after an arm belongs, reported and read past, so the arms after it
+    /// are parsed as arms.
+    fn wrong_arm_separator(&mut self) -> bool {
+        if !self.lexer.peek_token(";") {
+            return false;
+        }
+        if self.arm_body_was_block {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are not separated by `;` — remove it: an arm with a `{{ … }}` body needs no separator"
+            );
+        } else {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are separated by a comma — write `,` instead of `;`"
+            );
+        }
+        self.lexer.has_token(";")
+    }
+
     /// Parse one match arm's body in the type its SIBLING arms answer in.
     ///
     /// A match arm is an else arm: `@FR-N-Decl` checks the destination against the whole
@@ -1680,16 +1725,6 @@ impl Parser {
     /// carve-outs it already applies to `else`.  A BARE arm (`1 => x`) has no block tail,
     /// so the same conversion is asked here through the same `convert_admitting` /
     /// `validate_convert` pair, and the carve-outs are restated in the same order.
-    /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
-    /// closing `}` and after an arm whose body is a block (`=> { … }`), as in Rust.
-    pub(super) fn match_arm_separator(&mut self) {
-        if self.lexer.peek_token("}") || self.arm_body_was_block {
-            self.lexer.has_token(",");
-        } else {
-            self.lexer.token(",");
-        }
-    }
-
     pub(super) fn parse_match_arm_body(&mut self, expected: &Type, arm_code: &mut Value) -> Type {
         // A bare `null` arm, told from the SOURCE token; a block arm reports through
         // `block_tail_null_literal`, read in `parse_match_arm_body_inner`.

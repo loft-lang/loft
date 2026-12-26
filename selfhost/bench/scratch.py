@@ -542,28 +542,29 @@ STAGES = ("lil_elab", "lil_middle", "lil_vm")
 
 
 def tools():
-    """The tools by name, read from the `[program]` table of each `tools/<name>/loft.toml`:
-    `source`, the program to build; `tier`, `semantics` or `ship`, what GitHub offers (a build
-    here is the semantics one, ready sooner, unless the variable `tier_switch` names a tier);
+    """The tools by name: each `tools/<name>/` with a `scripts.toml`, the file only these scripts
+    read.  `source`, the program to build, is `[library] entry` of its `loft.toml`; `tier` of
+    `scripts.toml`, `semantics` or `ship`, is what GitHub offers (a build here is the semantics
+    one, ready sooner, unless the variable `tier_switch` names a tier);
     `artifact` and `in_artifact`, where the loft-in-loft workflow keeps it."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if root in _TOOLS:
         return _TOOLS[root]
     out = {}
-    for path in sorted(glob.glob(os.path.join(root, "tools", "*", "loft.toml"))):
+    for ours in sorted(glob.glob(os.path.join(root, "tools", "*", "scripts.toml"))):
+        home = os.path.dirname(ours)
+        name, path = os.path.basename(home), os.path.join(home, "loft.toml")
+        with open(ours, "rb") as fh:
+            row = tomllib.load(fh)
         with open(path, "rb") as fh:
             about = tomllib.load(fh)
-        row = about.get("program")
-        if row is None:
-            continue
-        name, home = os.path.basename(os.path.dirname(path)), os.path.dirname(path)
-        wrong = sorted(set(row) - {"entry", "tier"})
-        tier = row.get("tier", "semantics")
-        src = os.path.normpath(os.path.join(home, row.get("entry", "")))
+        wrong = sorted(set(row) - {"tier"})
+        tier = row.get("tier")
+        src = os.path.normpath(os.path.join(home, about.get("library", {}).get("entry", "")))
         if wrong:
-            sys.exit(f"{path}: [program] has no key {wrong[0]}: it takes entry and tier")
+            sys.exit(f"{ours}: it has no key {wrong[0]}: it takes tier")
         if tier not in ("semantics", "ship"):
-            sys.exit(f"{path}: tier is {tier!r}: it is semantics or ship")
+            sys.exit(f"{ours}: tier is {tier!r}: it is semantics or ship")
         if about["package"]["name"] != name:
             sys.exit(f"{path}: the directory and the package share one name")
         if not os.path.isfile(src):

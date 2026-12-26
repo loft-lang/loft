@@ -1233,6 +1233,20 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
   ex(ir::NdTuple { items: out }, if r.tp is TyOptional { ir::TyOptional { inner: res_tp } } else { res_tp })
 }
 
+// What a bound local holds of a length: a character count, a byte offset, or a vector's length
+// remembered with that vector (`length_locals`).  A declared bind notes it as a plain one does.
+pub fn note_length_bind(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node) {
+  el_length::track_char_count(e, vars, v, value, "=");
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      if !e.first_pass && len(args) == 1 && el_ex_vector::is_len(el::def(e, def_nr).name) {
+        vars.len_locals += [el_vars::LenLocal { var: v, vec: args[0] }];
+      }
+    },
+    _ => {}
+  }
+}
+
 // `Parser::expression`: one expression node.  `e.at` names its first token while it is
 // elaborated — what a refusal or a route met inside it reports — and the enclosing node's again
 // after it.
@@ -1241,7 +1255,7 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
 pub fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
   mark = e.pass1_unresolved;
   tmark = el_ex_bind::target_mention_open_name(vars, if rhs != null { name } else { "" });
-  r = el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const);
+  r = el_ex_member::with_held_record(e, el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const));
   el_ex_bind::target_mention_close(e, vars, tmark, r, if rhs != null { el::past_node(e, rhs!) } else { -1 });
   if rhs != null {
     dv = el_vars::var(vars, name);
@@ -1903,7 +1917,17 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
-  r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  counts = e.first_pass && op == "=";
+  if counts && fb_known >= 0 {
+    el_ex_member::count_bind(e, fb_known);
+  }
+  r = el_ex_member::with_held_record(e, assignment_inner(e, vars, at, fixed, op, target, rhs));
+  if counts && fb_known == -1 {
+    minted = match e.p.nodes[target] { SName { name: mn, made: mmade } => el_vars::var(vars, mn, el_vars::node_kind(mmade)), _ => -1 };
+    if minted >= 0 {
+      el_ex_member::count_bind(e, minted);
+    }
+  }
   if self_pushed {
     e.lambda_self_targets = e.lambda_self_targets[0..len(e.lambda_self_targets) - 1];
   }
@@ -2168,7 +2192,10 @@ fn keyed_group_member(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: integer, rhs: integer) -> Ex {
-  assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v)
+  if e.first_pass {
+    el_ex_member::count_bind(e, v);
+  }
+  el_ex_member::with_held_record(e, assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v))
 }
 
 // `@FR-B-Ref-Repoint`: a local linked to a field at one `&` bind and to a variable at another
@@ -2747,11 +2774,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     },
     _ => {}
   }
-  // `f#format = F`, `f#after = n`, `f#offset = n`, `f#size = n` (`call_to_set_op`'s file arms).
+  // `f#format = F`, `f#after = n`, `f#size = n` (`call_to_set_op`'s file arms); `f#offset` is no
+  // place, by any operator (`el_diag::emit_file_offset_err`).
   match e.p.nodes[target] {
     SVarAttr { var, attr, arg, tp } => {
       fv = el_vars::var(vars, var);
-      if op == "=" && (attr == "format" || attr == "after" || attr == "offset" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+      if attr == "offset" && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      if op == "=" && (attr == "format" || attr == "after" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
         return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!);
       }
     },
@@ -3540,6 +3571,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  if op == "=" && v >= 0 && !vars.vars[v].argument {
+    x = el_ex_member::name_rebound_record(e, vars, v, x);
+  }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
   // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a
   // block whose value lives in a store it mints (a comprehension, a `map`): the buffer is the
@@ -3959,16 +3993,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(el_ex_bind::declared_ahead(v, sunk!, reads_itself), ir::TyVoid);
     }
   }
-  el_length::track_char_count(e, vars, v, x.code, "=");
-  // `length_locals`: a local given a vector's length, remembered with that vector.
-  match el_ir::unspan(x.code) {
-    NdCall { def_nr, args } => {
-      if !e.first_pass && len(args) == 1 && el_ex_vector::is_len(el::def(e, def_nr).name) {
-        vars.len_locals += [el_vars::LenLocal { var: v, vec: args[0] }];
-      }
-    },
-    _ => {}
-  }
+  note_length_bind(e, vars, v, x.code);
   if el_vars::tp(vars, v) == ir::TyRefVar { inner: ir::TyText { dep: [] } } && x.tp is TyNull && len([for ntb in e.nullable_text_bufs if ntb.d == e.context && ntb.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
     x = ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvTextFromNull", []) }, ir::TyOptional { inner: ir::TyText { dep: [] } });
   }

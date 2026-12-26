@@ -458,7 +458,7 @@ parenthesisation — the one place they are not interchangeable by eye:
 a = 10;  b = 0;
 a / b ?? 0      // 0     — `??` is LOOSEST, so it discharges the division
 (a / b)?        // 0     — same, parenthesised
-a / b?          // null  — `?` is TIGHTEST: this is `a / (b?)`, and the DIVISION is undischarged
+a / b?          // refused — `?` is TIGHTEST: this is `a / (b?)`, a divisor of 0 (types.md `(N-Default-Div)`)
 ```
 
 ### Observability — a dropped write is reported where it is UNGUARDED
