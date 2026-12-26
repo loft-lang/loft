@@ -2531,7 +2531,7 @@ pub(crate) const OUTPUT_DEFAULT: OutputState = OutputState {
 // Sub-modules
 pub(super) mod abstract_alias;
 pub(super) mod builtins;
-pub(super) mod collections;
+pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
 pub(crate) use definitions::STORE_LOADS;

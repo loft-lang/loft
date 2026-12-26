@@ -303,6 +303,7 @@ pub(super) fn run_scan_phase(
         arm_lift_temps: HashSet::default(),
         handed_off: HashMap::default(),
         par_rows: HashMap::default(),
+        par_unreached: HashMap::default(),
         per_path_pairs: HashSet::default(),
         handle_views: HashSet::default(),
         owned_handle_members: HashSet::default(),
@@ -559,6 +560,9 @@ pub(super) fn run_scan_phase(
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
         .collect();
+    for v in hooked_par_rows(orig_code, &function, data) {
+        function.mark_par_row(v);
+    }
     let mut stopped: Vec<u16> = scopes
         .per_path_pairs
         .iter()
@@ -1015,6 +1019,28 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
         }
     });
     whole
+}
+
+/// `@FR-H-Drop`, loft#3053 — the variables bound to a row of a `par` loop that owns its rows (the
+/// row count is all they view) and whose type runs a hook at its end.  A worker's answer that is
+/// the caller's own record views that record too, and the caller releases it.
+/// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
+fn hooked_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    let mut out = Vec::new();
+    if crate::env_once!(std::env::var_os("LOFT_NO_PAR_ROW_HOOK").is_some()) {
+        return out;
+    }
+    let row = data.def_nr("n_parallel_buf_get_ref");
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n.unspan()
+            && reads_par_row(rhs, row)
+            && matches!(function.tp(*v).depend()[..], [len] if function.label(len).starts_with("_par_len_"))
+            && data.release_cascade_nr(function.tp(*v)) != u32::MAX
+        {
+            out.push(*v);
+        }
+    });
+    out
 }
 
 /// Does `rhs` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the

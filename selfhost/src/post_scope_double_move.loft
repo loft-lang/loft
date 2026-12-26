@@ -457,10 +457,10 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {
       earlier = if p.first.line == p.at.line { "earlier on this line" } else { "at line {p.first.line}" };
-      report(e, file, p.at, "`{scope_fn::name(f, p.v)}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {el_ex_base::display_type_name(e, scope_fn::tp(f, p.v))} value is released TWICE");
+      report(e, file, p.at, "`{scope_fn::shown_name(f, p.v)}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {el_ex_base::display_type_name(e, scope_fn::tp(f, p.v))} value is released TWICE");
     }
     for h in w.proj_found {
-      nm = scope_fn::name(f, h.v);
+      nm = scope_fn::shown_name(f, h.v);
       if is_caller_owned(w, h.v) {
         whose = if scope_fn::is_argument(f, h.v) { "`{nm}` is a parameter" } else { "`{nm}` holds its caller's record, copied off a parameter" };
         report(e, file, h.at, "{whose}, so the caller still owns what `{nm}` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE");
@@ -471,7 +471,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     // (A `-> &τ` answer is a view of the caller's place, with no second owner.)
     if !def.returned_ref {
       for h in w.ret_found {
-        nm = scope_fn::name(f, h.v);
+        nm = scope_fn::shown_name(f, h.v);
         whose = if scope_fn::is_argument(f, h.v) { "the parameter `{nm}`" } else { "`{nm}`, which holds its caller's record," };
         report(e, file, h.at, "a member of {whose} is returned here — the caller still owns that member through the argument it passed, and the caller's copy of the result releases it too, so this value is released TWICE");
       }
