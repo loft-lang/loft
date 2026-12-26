@@ -538,6 +538,18 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { print(\"needs a pinned library and a --lib directory that provides it\"); }",
     ),
     (
+        "unknown-manifest-name",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
+        "manifest-name-above-floor",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
+        "unknown-dependency",
+        "fn main() { print(\"needs a project manifest\"); }",
+    ),
+    (
         "layout-upgrade-refused",
         "fn main() { print(\"needs a project with a release baseline in layout.lock\"); }",
     ),
@@ -642,6 +654,17 @@ const NO_MINIMAL_TRIGGER: &[(&str, &str)] = &[
         // instead by `tests/lib_flag_override.rs`, which builds them.
         "lib-flag-override",
         "requires a pinned or path-declared library plus a --lib directory providing it",
+    ),
+    (
+        // `@C214` — the three say what is wrong in the program's own `loft.toml`, which a
+        // single source file does not have.  Covered instead by `tests/manifest_names.rs`.
+        "unknown-manifest-name",
+        "requires a project manifest",
+    ),
+    ("manifest-name-above-floor", "requires a project manifest"),
+    (
+        "unknown-dependency",
+        "requires a project manifest and a registry index",
     ),
     (
         // loft#940 — fires only for a LIBRARY source (@PLN102 C97 module-scoping). The same

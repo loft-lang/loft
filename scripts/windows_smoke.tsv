@@ -208,6 +208,7 @@ scripts/lil_tools_fetch.py	--help
 scripts/lil_tools_publish.py	--help
 scripts/lint_sweep.py	--help
 scripts/loop_marks.py	--help
+scripts/manifest_names.py	check
 scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
 scripts/null_text_matrix.py	--help

@@ -1,0 +1,249 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F16 — Functions & declarations, part: the names a package's own `loft.toml` may hold.  The
+// list is index/manifest_names.tsv, compiled in as `manifest_names::ROWS`.
+use diagnostics;
+use manifest_names;
+
+// One thing the manifest says that loft does not know, at its place in the file.
+pub struct Finding {
+  pub line: integer,
+  pub col: integer,
+  pub code: text,
+  pub message: text
+}
+
+// A dependency the manifest names without a `path`: it comes from the registry.
+pub struct Wanted {
+  pub name: text,
+  pub line: integer,
+  pub col: integer
+}
+
+pub struct Judged {
+  pub findings: vector<Finding>,
+  pub wanted: vector<Wanted>
+}
+
+struct Row { section: text, name: text, since: text, floor: boolean }
+
+fn rows() -> vector<Row> {
+  out: vector<Row> = [];
+  for l in manifest_names::ROWS.split('\n') {
+    f = l.split('\t');
+    if len(f) == 4 {
+      out += [Row { section: f[0]!, name: f[1]!, since: f[2]!, floor: f[3] == "yes" }];
+    }
+  }
+  out
+}
+
+// Section `s` as the manifest writes it is the list's section `pattern`: `*` stands for one
+// part, `**` for every part that follows.
+fn is_section(pattern: text, s: text) -> boolean {
+  if pattern.starts_with("[[") || s.starts_with("[[") {
+    return pattern == s;
+  }
+  want = pattern.split('.');
+  got = s.split('.');
+  for w in want {
+    if w == "**" {
+      return true;
+    }
+    g = got[w#index] ?? "";
+    if g == "" || (w != "*" && w != g) {
+      return false;
+    }
+  }
+  len(want) == len(got)
+}
+
+// Text `ln` without its comment; `#` inside a string is no comment.
+fn without_comment(ln: text) -> text {
+  quote = 0;
+  skip = false;
+  for i in 0..size(ln) {
+    c = ln.byte_at(i);
+    if skip {
+      skip = false;
+    } else if quote == 34 && c == 92 {
+      skip = true;
+    } else if quote != 0 {
+      if c == quote {
+        quote = 0;
+      }
+    } else if c == 34 || c == 39 {
+      quote = c;
+    } else if c == 35 {
+      return ln[0..i];
+    }
+  }
+  ln
+}
+
+// How many brackets of `ln` stay open, counted from `depth`; one inside a string is text.
+fn open_brackets(ln: text, depth: integer) -> integer {
+  n = depth;
+  quote = 0;
+  skip = false;
+  for i in 0..size(ln) {
+    c = ln.byte_at(i);
+    if skip {
+      skip = false;
+    } else if quote == 34 && c == 92 {
+      skip = true;
+    } else if quote != 0 {
+      if c == quote {
+        quote = 0;
+      }
+    } else if c == 34 || c == 39 {
+      quote = c;
+    } else if c == 91 || c == 123 {
+      n += 1;
+    } else if c == 93 || c == 125 {
+      n -= 1;
+    }
+  }
+  if n < 0 { 0 } else { n }
+}
+
+fn shown(s: text) -> text {
+  if s.starts_with("[[") { s } else { "[{s}]" }
+}
+
+fn section_error(list: vector<Row>, s: text) -> text {
+  names: vector<text> = [];
+  for r in list {
+    if !names.contains(r.section) && r.section.find("*") == null {
+      names += [r.section];
+    }
+  }
+  near = diagnostics::suggest_similar_capped(s, names);
+  hint = if near == "" { "" } else { " — did you mean `{shown(near)}`?" };
+  "a loft.toml has no section `{shown(s)}`{hint}"
+}
+
+fn name_error(list: vector<Row>, s: text, k: text) -> text {
+  if s == "" {
+    return "`{k}` stands before the first section of the loft.toml; a name belongs under one, as `[package]`";
+  }
+  names = [for r in list if is_section(r.section, s) { r.name }];
+  near = diagnostics::suggest_similar_capped(k, names);
+  if near != "" {
+    return "`{shown(s)}` has no name `{k}` — did you mean `{near}`?";
+  }
+  for r in list {
+    if r.name == k {
+      return "`{shown(s)}` has no name `{k}`; `{k}` belongs under `{shown(r.section)}`";
+    }
+  }
+  "`{shown(s)}` has no name `{k}`"
+}
+
+// What the manifest `content` says that loft does not know, and the dependencies it takes from
+// the registry.  `[thirdparty]` holds what scripts/thirdparty.py checks, so only its place in
+// the list is judged here.
+pub fn judge(content: text) -> Judged {
+  list = rows();
+  out = Judged { findings: [], wanted: [] };
+  required = "";
+  needs: vector<Finding> = [];
+  section = "";
+  known = true;
+  depth = 0;
+  for raw in content.split('\n') {
+    ln = without_comment(raw).trim();
+    at = raw#index + 1;
+    col = (raw.find(ln) ?? 0) + 1;
+    if ln == "" {
+      continue;
+    }
+    if depth > 0 {
+      depth = open_brackets(ln, depth);
+      continue;
+    }
+    if ln.starts_with("[") {
+      section = if ln.starts_with("[[") { ln.replace(" ", "") } else { ln.replace("[", "").replace("]", "").replace(" ", "") };
+      known = len([for r in list if is_section(r.section, section) || r.section.starts_with("{section}.") { 1 }]) > 0;
+      if !known {
+        out.findings += [Finding { line: at, col: col, code: "unknown-manifest-name", message: section_error(list, section) }];
+      }
+      continue;
+    }
+    eq = ln.find("=");
+    if eq == null {
+      continue;
+    }
+    depth = open_brackets(ln[eq! + 1..], 0);
+    if !known {
+      continue;
+    }
+    k = ln[0..eq!].trim().replace("\"", "").replace("'", "");
+    value = ln[eq! + 1..].trim();
+    hit = -1;
+    for r in list {
+      if hit < 0 && is_section(r.section, section) && (r.name == k || r.name == "*") {
+        hit = r#index;
+      }
+    }
+    if hit < 0 {
+      out.findings += [Finding { line: at, col: col, code: "unknown-manifest-name", message: name_error(list, section, k) }];
+      continue;
+    }
+    if section == "package" && k == "loft" {
+      required = value.replace("\"", "").replace("'", "").trim();
+    }
+    if section == "dependencies" && value.find("path") == null {
+      out.wanted += [Wanted { name: k, line: at, col: col }];
+    }
+    row = list[hit]!;
+    if row.floor && row.since != "first" {
+      needs += [Finding { line: at, col: col, code: row.since, message: "`{shown(section)} {k}`" }];
+    }
+  }
+  if required != "" {
+    for n in needs {
+      if !floor_reaches(required, n.code) {
+        out.findings += [Finding { line: n.line, col: n.col, code: "manifest-name-above-floor",
+          message: "{n.message} came with loft {n.code}, and `loft = \"{required}\"` admits an older one, which would pass over it; write `loft = \">={n.code}\"`" }];
+      }
+    }
+  }
+  out
+}
+
+// `manifest::floor_reaches`: a lower bound of constraint `req` (`>=`, `>`, `=` or a bare
+// version) is at least version `v`.  A part that does not parse reaches nothing.
+pub fn floor_reaches(req: text, v: text) -> boolean {
+  want = version_parts(v);
+  for part in req.split(',') {
+    p = trim(part);
+    low = if p.starts_with(">=") { p[2..] } else if p.starts_with("<") { "" } else if p.starts_with(">") || p.starts_with("=") { p[1..] } else { p };
+    got = version_parts(trim(low));
+    if len(got) == 3 && len(want) == 3 && (got[0] > want[0] || (got[0] == want[0] && (got[1] > want[1] || (got[1] == want[1] && got[2] >= want[2])))) {
+      return true;
+    }
+  }
+  false
+}
+
+// `manifest::parse_version`: `X`, `X.Y` or `X.Y.Z` as three numbers, or `[]` when it is not one.
+fn version_parts(s: text) -> vector<integer> {
+  r: vector<integer> = [];
+  if s == "" {
+    return r;
+  }
+  for piece in s.split('.') {
+    n = piece as integer?;
+    if n == null || len(r) == 3 {
+      return [];
+    }
+    r += [n!];
+  }
+  #decreases 3 - len(r)
+  while len(r) < 3 {
+    r += [0];
+  }
+  r
+}

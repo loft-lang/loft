@@ -1134,7 +1134,7 @@ fn the_c_arity_ceiling_is_the_same_on_both_backends() -> std::io::Result<()> {
     fa::write(
         dir.join("pkg/arity/loft.toml"),
         format!(
-            "[library]\nname = \"arity\"\nversion = \"0.1.0\"\n\n[c]\nlibs = \"../../{libname}\"\n"
+            "[package]\nname = \"arity\"\nversion = \"0.1.0\"\n\n[c]\nlibs = \"../../{libname}\"\n"
         ),
     )?;
     let sig = |n: usize| {
@@ -1549,7 +1549,7 @@ fn an_available_library_must_export_what_was_declared() -> std::io::Result<()> {
     fa::write(
         dir.join("pkg/skewlib/loft.toml"),
         format!(
-            "[library]\nname = \"skewlib\"\nversion = \"0.1.0\"\n\n[c]\noptional-libs = \"{so_str}\"\n"
+            "[package]\nname = \"skewlib\"\nversion = \"0.1.0\"\n\n[c]\noptional-libs = \"{so_str}\"\n"
         ),
     )?;
     fa::write(
@@ -3000,7 +3000,7 @@ fn a_c_library_handle_survives_the_round_trip_and_carries_its_error() -> std::io
     fa::create_dir_all(&pkg)?;
     fa::write(
         dir.join("mariadb").join("loft.toml"),
-        "[library]\nname = \"mariadb\"\nversion = \"0.0.1\"\n\n[c]\nlibs = \"libmariadb.so.3\"\n",
+        "[package]\nname = \"mariadb\"\nversion = \"0.0.1\"\n\n[c]\nlibs = \"libmariadb.so.3\"\n",
     )?;
     fa::write(
         pkg.join("mariadb.loft"),
@@ -3097,7 +3097,7 @@ fn a_c_binding_reaches_a_versioned_system_library_on_both_backends() -> std::io:
     fa::create_dir_all(&pkg)?;
     fa::write(
         dir.join("mariadb").join("loft.toml"),
-        "[library]\nname = \"mariadb\"\nversion = \"0.0.1\"\n\n[c]\nlibs = \"libmariadb.so.3\"\n",
+        "[package]\nname = \"mariadb\"\nversion = \"0.0.1\"\n\n[c]\nlibs = \"libmariadb.so.3\"\n",
     )?;
     fa::write(
         pkg.join("mariadb.loft"),

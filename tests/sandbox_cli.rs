@@ -343,7 +343,7 @@ fn a_c_binding_is_gated_by_native_ffi_not_by_a_capability_grant() {
     fa::create_dir_all(&pkg).unwrap();
     fa::write(
         dir.join("lib").join("cbind").join("loft.toml"),
-        "[library]\nname = \"cbind\"\nversion = \"0.0.1\"\n",
+        "[package]\nname = \"cbind\"\nversion = \"0.0.1\"\n",
     )
     .unwrap();
     // libc, so the binding needs no `[c] libs` entry and no library on disk:

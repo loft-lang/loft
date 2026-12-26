@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "lcshim"
 version = "0.1.0"
 

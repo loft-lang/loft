@@ -206,6 +206,16 @@ source = "build/game.pack"    # optional: where the bytes are on the build box.
                               # path a program passes.
 ```
 
+### The names of a manifest
+
+Every section and name is listed in [`index/manifest_names.tsv`](../../index/manifest_names.tsv);
+any other is an error for the package's own author, never for a program that uses the package
+([C214](DESIGN_DECISIONS_PLATFORM.md#c214--a-package-is-refused-to-its-own-author-for-a-name-its-lofttoml-may-not-hold)).
+A new name is one line there: its section, what it holds, the loft it came with, whether an older
+loft that passes over it would build or run the package differently (`floor`), and who reads it.
+Then `scripts/manifest_names.py write`.  A dependency is named as the registry lists it, or with
+its folder (`{ path = "../utils" }`).
+
 The `[[font]]` and `[[embed]]` tables, the `placement` key and the `[android]` table (the key
 a `--native-android --ship` app is signed with) are in [PACKAGES_MANIFEST_TABLES.md](PACKAGES_MANIFEST_TABLES.md).
 
