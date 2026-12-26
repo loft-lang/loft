@@ -1710,6 +1710,23 @@ impl Parser {
         } else {
             tp
         };
+        // `@FR-O-Buffer`, `@FR-H-Drop` — an arm without braces that yields nothing is the
+        // statement the braces would hold, so it stands in a list as that one does: what a
+        // statement displaces, lifts or exchanges is written into the list around it.
+        if !block_arm
+            && matches!(tp.base(), Type::Void)
+            && !matches!(arm_code.unspan(), Value::Null | Value::Block(_))
+        {
+            let mut steps = Vec::new();
+            match std::mem::replace(arm_code, Value::Null) {
+                // spliced flat, as `parse_block_inner` does
+                Value::Insert(ls) if !ls.is_empty() => {
+                    Self::move_insert_elements(&mut steps, ls);
+                }
+                stmt => steps.push(stmt),
+            }
+            *arm_code = v_block(steps, Type::Void, "block");
+        }
         // `(Slice-Value)` — an arm's value is a value position, so a vector slice there is the
         // fresh vector (loft#1941).
         let tp = self.slice_arm_as_vector(arm_code, tp);

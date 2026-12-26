@@ -551,6 +551,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `match` arm without braces does what the same arm in braces does.**  `0 => show(open(i))` left
+what `open` answered unreleased where that is a vector, `_ => r = Res { id: 5 }` dropped the old
+record without running its hook, and `0 => v = less(v)` in a loop emptied `v`.
+
 **A failed check inside a `par` worker makes a production run exit 1 on the interpreter too.**  With
 `--production`, an `assert` that fails is logged and the program goes on, and the run exits 1 at its
 end.  When the check ran inside a `par` worker or an arm of `parallel`, the interpreter exited 0

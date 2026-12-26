@@ -1939,6 +1939,20 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
   // Each arm runs instead of its siblings, so none shows another's write dead.
   writes = el_vars::set_writes_aside(vars);
   res = arm_body_inner(e, vars, body!, expected);
+  // `@FR-O-Buffer`, `@FR-H-Drop`: an arm without braces that yields nothing is the statement the
+  // braces would hold, so it stands in a list as that one does.
+  listed = match el_ir::unspan(res.code) { NdNull => true, NdBlock => true, _ => false };
+  if !(e.p.nodes[body!] is SBlock) && el_types::base(res.tp) is TyVoid && !listed {
+    steps: vector<ir::Node> = [];
+    match res.code {
+      NdInsert { items } if len(items) > 0 => {
+        // spliced flat, as `parse_block` does
+        steps = el_ex_assign::splice(steps, items);
+      },
+      _ => { steps += [el_ir::clone_node(res.code)]; }
+    }
+    res = ex(el_ir::v_block(steps, ir::TyVoid, "block"), ir::TyVoid);
+  }
   el_vars::put_writes_back(vars, writes);
   vars.enum_hint = prev_aeh;
   res
