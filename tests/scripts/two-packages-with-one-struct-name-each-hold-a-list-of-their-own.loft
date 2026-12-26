@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @ARGS: --lib tests/lib
+//
+// Two packages each declare a struct `Copy`, of another shape, and a function of the second
+// answers a list of its own.  The list's store is that of the second `Copy`, whichever package the
+// program reads first.
+//
+// loft-in-loft's elaborator left out of its image the name a library was loaded under, and the
+// bytecode writer finds the store's type by that name: it stopped with "an owned vector whose
+// wrapper type the image does not name".
+//
+// @FR-F-Ret, @FR-O-Derived.
+// @falsified-at: 5aec9c960 — loft-in-loft's interpreter refuses the program; the Rust answers right
+use dupstruct_a;
+use dupstruct_b;
+
+fn main() {
+  assert(len(dupstruct_a::numbered(3)) == 3, "the first package's list");
+  assert(dupstruct_b::told("none", 2) == "none", "no list");
+  assert(dupstruct_b::told("count", 2) == "2", "counted");
+  assert(dupstruct_b::told("all", 2) == "n1:10,n0:0", "read: {dupstruct_b::told("all", 2)}");
+  assert(dupstruct_b::both(3) == "3/n2:20,n1:10,n0:0", "beside the other: {dupstruct_b::both(3)}");
+  println("two structs of one name: ok");
+}

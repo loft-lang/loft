@@ -614,6 +614,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`const P = S { … };` works in a program without `main`.**  A file of definitions alone that spelled
+such a constant with the word `const` was refused with "Expect token ;"; without the word it was
+accepted.
+
 **A record or list read out of a call's answer is released once.**  `s = boxed(2)!.s`, `v =
 boxed(2)!.v` or a list of a call's answer bound a second time could release the same memory twice,
 and the program stopped with "a store was freed twice" or crashed.  So did a `match` with an arm

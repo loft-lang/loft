@@ -138,8 +138,8 @@ pub struct StaleInstance {
 }
 
 // A `use` short name or alias and the source it names (`Data::use_names`).
-// `SourceLabel` and `SourceFile` keep their own element types so `labels` and `source_files`
-// do not join `use_names` in one record set (`@FR-Col-Group`).
+// `SourceFile` keeps its own element type so `source_files`
+// does not join `use_names` in one record set (`@FR-Col-Group`).
 pub struct UseSource {
   pub name: text,
   pub source: integer
@@ -255,11 +255,6 @@ pub struct SubruleEdge {
   pub callee: integer,
   pub at: integer,
   pub consuming: boolean
-}
-
-pub struct SourceLabel {
-  pub name: text,
-  pub source: integer
 }
 
 pub struct SourceFile {
@@ -786,7 +781,6 @@ pub struct El {
   // imports, the imports waiting for their importer's use region to end, and the sources being
   // elaborated now (a library's own `use` of one of them is a cycle).
   pub use_names: hash<UseSource[name]>,
-  pub labels: vector<SourceLabel>,
   pub source_files: vector<SourceFile>,
   pub package_files: vector<text>,
   pub private: hash<PrivateImport[key]>,
@@ -1069,7 +1063,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     compound_params: [],
     nullable_text_bufs: [],
     use_names: [UseSource { name: "std", source: STD_SOURCE }],
-    labels: [],
     source_files: [],
     package_files: [],
     private: [],
@@ -1588,7 +1581,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.width32_files = [for x in base.width32_files { x }];
   e.bodies2 = [for x in base.bodies2 { x }];
   e.preloaded_uses = [for u in base.preloaded_uses { PreloadedUse { name: u.name, source: u.source } }];
-  e.labels = [for l in base.labels { SourceLabel { name: l.name, source: l.source } }];
+  e.b.data.source_labels = [for l in base.b.data.source_labels { ir::UseName { name: l.name, source: l.source } }];
   e.source_files = [for sf in base.source_files if sf.source != MAIN_SOURCE { SourceFile { name: sf.name, source: sf.source } }];
   e.package_files = [for pf in base.package_files { pf }];
   for pr in base.private {
@@ -1660,13 +1653,13 @@ pub fn use_add(el: El, short: text) {
   n = len(el.use_names) + 1;
   el.use_names += [UseSource { name: short, source: n }];
   known = false;
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == n {
       known = true;
     }
   }
   if !known {
-    el.labels += [SourceLabel { name: short, source: n }];
+    el.b.data.source_labels += [ir::UseName { name: short, source: n }];
   }
   el.source = n;
 }
@@ -1685,7 +1678,7 @@ pub fn source_label(el: El, source: integer) -> text {
   if source == MAIN_SOURCE {
     return "main";
   }
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == source {
       return l.name;
     }
@@ -1700,13 +1693,13 @@ pub fn key_source(el: El, source: integer, key: text) {
   if source == STD_SOURCE || source == MAIN_SOURCE || key == "" {
     return;
   }
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == source {
       l.name = key;
       return;
     }
   }
-  el.labels += [SourceLabel { name: key, source: source }];
+  el.b.data.source_labels += [ir::UseName { name: key, source: source }];
 }
 
 // `Data::note_source_file`: the file a source is read from, the first time it imports.

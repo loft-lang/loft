@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The other package with a struct `Copy`; this one is wider and owns a text.
+use dupstruct_a;
+
+pub struct Copy { pub name: text, pub weight: integer }
+
+fn named(n: integer) -> vector<Copy> {
+  out: vector<Copy> = [];
+  for i in 0..n { out = out[..0] + [Copy { name: "n{i}", weight: i * 10 }] + out[0..]; }
+  out
+}
+
+// The list is made after a `return`, so its buffer starts empty.
+pub fn told(sub: text, n: integer) -> text {
+  if sub == "none" { return "none"; }
+  copies = named(n);
+  if sub == "count" { return "{len(copies)}"; }
+  join([for c in copies { "{c.name}:{c.weight}" }], ",")
+}
+
+pub fn both(n: integer) -> text { "{len(dupstruct_a::numbered(n))}/{told("all", n)}" }
