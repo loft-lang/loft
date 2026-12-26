@@ -1307,6 +1307,20 @@ pub(super) fn def_reshape_hazards(
             });
             continue;
         }
+        // `@FR-I-Replace` — the walk's own copy has no name the author wrote.
+        if amp && super::view_walk::is_walk_copy_var(function, d.container) {
+            out.push(ReshapeRefusal {
+                file: file.to_string(),
+                line: d.line,
+                message: format!(
+                    "cannot use `{view_name}` after the loop — the loop's body replaces what the \
+                     loop walks, so it walks a copy of its own that ends with it, and \
+                     `{view_name}` names a place inside that copy. Move the last use of \
+                     `{view_name}` into the loop, or bind without `&` to keep a copy"
+                ),
+            });
+            continue;
+        }
         let message = match d.via {
             Some(callee) => format!(
                 "cannot call `{callee_name}` while `{view_name}` references a place inside \

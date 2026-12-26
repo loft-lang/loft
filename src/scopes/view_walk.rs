@@ -3069,6 +3069,7 @@ impl ViewWalk<'_> {
                     self.read_from
                         .insert(*v, places.iter().map(|((c, _), _)| *c).collect());
                 }
+                self.note_walk_copy(*v, rhs, &places);
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
                 for ((container, field), elems) in places {
@@ -3124,7 +3125,8 @@ impl ViewWalk<'_> {
     /// `@FR-B-Copy`, `@FR-H-ShortRef` — the innermost block closes: a plain bind of a variable
     /// declared outside it, read out of a store that ends with it (`x = k.sub[0]` for the item
     /// `k` of a list a call built), names nothing afterwards.  Its next use takes the copy at
-    /// the bind.
+    /// the bind.  A `&` link into a walk's own copy (`@FR-I-Replace`) ends the same way, and has
+    /// no copy to take: its next use is refused (`@FR-B-Ref-Reshape`, `reshape_refusals`).
     fn end_inner_stores(&mut self) {
         if crate::keys::inner_store_view_kept() {
             return;
@@ -3132,18 +3134,69 @@ impl ViewWalk<'_> {
         let closing = self.open.len();
         let mut ended: Vec<(u16, u16)> = Vec::new();
         for (v, _, _) in self.open[..closing - 1].iter().flatten() {
-            if self.plain_binds.contains(v)
-                && !self.shaken.contains_key(v)
-                && let Some(from) = self.inner_store_of(*v, closing, 0)
-            {
+            let link = self.function.is_amp_link(*v)
+                || is_place_link(self.function, *v)
+                || self.function.is_amp_container_link(*v);
+            if self.shaken.contains_key(v) {
+                continue;
+            }
+            let from = if link {
+                self.walk_copy_ending(*v, closing)
+            } else if self.plain_binds.contains(v) {
+                self.inner_store_of(*v, closing, 0)
+            } else {
+                None
+            };
+            if let Some(from) = from {
                 ended.push((*v, from));
             }
         }
         for (v, from) in ended {
-            let d = self.copy_disturbance(ViewCause::Written, from);
+            // A link's place is gone, as under a new value of its container; a plain bind copies.
+            let cause = if is_walk_copy_var(self.function, from) {
+                ViewCause::Reassigned
+            } else {
+                ViewCause::Written
+            };
+            let d = self.copy_disturbance(cause, from);
             self.shaken.insert(v, d);
             self.store_ended = true;
         }
+    }
+
+    /// Variable `v` is bound to a place in, or to the variable of, each of `places` or `rhs`:
+    /// note the walk's own copy its value lies in, as what it was read from.
+    fn note_walk_copy(&mut self, v: u16, rhs: &Value, places: &[((u16, u32), u8)]) {
+        let named = match rhs.unspan() {
+            Value::Var(r) => Some(*r),
+            _ => None,
+        };
+        let mut copies: Vec<u16> = Vec::new();
+        for r in places.iter().map(|((c, _), _)| *c).chain(named) {
+            if r >= self.function.count() {
+                continue;
+            }
+            let known = self.read_from.get(&r).into_iter().flatten().copied();
+            for c in std::iter::once(r)
+                .chain(self.function.tp(r).depend())
+                .chain(known)
+            {
+                if c != v && is_walk_copy_var(self.function, c) && !copies.contains(&c) {
+                    copies.push(c);
+                }
+            }
+        }
+        if !copies.is_empty() {
+            self.read_from.entry(v).or_default().extend(copies);
+        }
+    }
+
+    /// The walk's own copy that `v` was read from and that ends with the block being closed.
+    fn walk_copy_ending(&self, v: u16, closing: usize) -> Option<u16> {
+        self.read_from.get(&v)?.iter().copied().find(|c| {
+            is_walk_copy_var(self.function, *c)
+                && self.bound_at.get(c).is_some_and(|d| *d >= closing)
+        })
     }
 
     /// The variable of the block at depth `closing` that `v` reads out of, where its store ends
@@ -4129,6 +4182,12 @@ pub(crate) fn link_set_repoints(data: &Data, function: &Function, var: u16, valu
 /// `RefVar` only by a `&` bind; a `&` PARAMETER is `RefVar` too but is an argument, bound by
 /// its caller and never by a `Set` the walk sees.  @FR-B-Ref-Reshape keys on the aliasing
 /// relation, so both spellings reach it.
+/// Is `v` a walk's own copy of what it walks (`@FR-I-Replace`)?  Its store is released where the
+/// walk's block ends.
+pub(super) fn is_walk_copy_var(function: &Function, v: u16) -> bool {
+    v < function.count() && function.label(v).starts_with("__walk_cp_")
+}
+
 pub(super) fn is_place_link(function: &Function, v: u16) -> bool {
     !function.is_argument(v) && matches!(function.tp(v).base(), Type::RefVar(_))
 }
