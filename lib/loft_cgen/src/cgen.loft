@@ -339,7 +339,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     file_names: [],
     tids: cgen_names::type_idents_for(b, placed),
     cycles: [for _ in 0..len(b.data.definitions) { 0 }],
-    cids: cgen_names::const_idents(b),
+    cids: cgen_names::const_idents(b, placed),
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
     split_units: split,

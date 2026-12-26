@@ -252,8 +252,20 @@ pub fn type_idents(b: ir::Bundle) -> vector<text> {
 // `loft_cwords_<ident>`), by definition number: the constant's own name made an identifier,
 // never its number, which moves whenever a definition is added before it.  Two constants that
 // share a name keep their number beside it.  "" for a definition that is no constant.
-pub fn const_idents(b: ir::Bundle) -> vector<text> {
-  names: vector<text> = [for d in b.data.definitions { if d.def_type == 8 { c_ident(d.name) } else { "" } }];
+// @PLN249 B10b — a per-file build names a constant by its file's key and its name, as it names a
+// type: a unit built apart cannot see whether another file has a constant of the same name.
+pub fn const_idents(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
+  keyed = st.per_file || per_file::c_units_asked();
+  tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+  names: vector<text> = [for d in b.data.definitions {
+    if d.def_type != 8 {
+      ""
+    } else if keyed {
+      c_ident(lib_ids::fn_key(tn, b, d#index))
+    } else {
+      c_ident(d.name)
+    }
+  }];
   out: vector<text> = [];
   for n in names {
     if n == "" {
