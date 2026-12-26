@@ -1789,9 +1789,9 @@ impl ViewWalk<'_> {
                     );
                     continue;
                 }
-                self.shake_payload_views(place, w.at.depth, w.at.index);
+                self.shake_payload_views(place, w.at.depth, w.at.index, w.slot);
                 if let Some((root, at)) = self.through_views(place, w.at.depth) {
-                    self.shake_payload_views(root, at, None);
+                    self.shake_payload_views(root, at, None, w.slot);
                 }
             }
         }
@@ -3356,8 +3356,17 @@ impl ViewWalk<'_> {
     /// view deeper than the slot ends, and so does one AT its depth that holds the payload's
     /// address (`c = r.g`, typed `S?`), which cannot re-read the absence.  A handle typed as
     /// the slot itself (`__nullable<S>`, the lowering's own temp) reads the discriminant on
-    /// every use and is spared, as the view of an overwritten place is (`@FR-B-Disturb`).
-    fn shake_payload_views(&mut self, place: (u16, u32), depth: u8, index: Option<(u32, i32)>) {
+    /// every use and is spared, as the view of an overwritten place is (`@FR-B-Disturb`).  So is
+    /// a view of the record the slot lies IN (`k` in `for k in x.m { k.o = null }`, `@FR-I-Item`):
+    /// an inline field adds no element read, so that view has the slot's depth, and it holds the
+    /// place written, not what the old value owned.
+    fn shake_payload_views(
+        &mut self,
+        place: (u16, u32),
+        depth: u8,
+        index: Option<(u32, i32)>,
+        slot: Option<u16>,
+    ) {
         let slot_handles: Vec<(u16, Option<Disturbance>)> = self
             .open
             .iter()
@@ -3365,7 +3374,8 @@ impl ViewWalk<'_> {
             .filter(|(view, c, _)| {
                 *c == place.0
                     && self.view_depth.get(view) == Some(&depth)
-                    && self.data.is_nullable_wrapper(self.function.tp(*view))
+                    && (self.data.is_nullable_wrapper(self.function.tp(*view))
+                        || self.view_holds_slot(*view, slot))
             })
             .map(|(view, _, _)| (*view, self.shaken.get(view).copied()))
             .collect();
@@ -3380,6 +3390,17 @@ impl ViewWalk<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the record `view` names holds the tagged slot of row `slot` in its own bytes.
+    fn view_holds_slot(&self, view: u16, slot: Option<u16>) -> bool {
+        let (Some(db), Some(slot)) = (self.database, slot) else {
+            return false;
+        };
+        let tp = self.function.tp(view).peel_link();
+        tp.base().heap_def_nr().is_some_and(|d| {
+            super::disturbance::holds_slot_inline(db, self.data.def(d).known_type(), slot)
+        })
     }
 
     /// [`Self::shake_places_deeper`] counting the views AT `min_depth` and below, so a
