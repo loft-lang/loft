@@ -474,9 +474,9 @@ mod tests {
         for path in ["lib/p/src/p.loft", "app/../lib/p/src/p.loft"] {
             assert_eq!(name(&at(path), &roots), "p/src/p.loft", "by {path}");
         }
-        #[cfg(unix)]
+        if crate::file_access::symlink_if_allowed(top.join("lib/p"), top.join("app/q"))
+            .expect("a link")
         {
-            std::os::unix::fs::symlink(top.join("lib/p"), top.join("app/q")).expect("a link");
             assert_eq!(name(&at("app/q/src/p.loft"), &roots), "p/src/p.loft");
         }
         // Where nothing lies there, the steps are taken by the text alone.

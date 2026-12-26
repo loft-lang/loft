@@ -3723,11 +3723,7 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
 #[test]
 fn a_dependency_reached_by_another_path_is_built_apart_after_an_edit() {
     let loft = env!("CARGO_BIN_EXE_loft");
-    let mut ways = vec!["../lib/proc"];
-    if cfg!(unix) {
-        ways.push("deps/proc");
-    }
-    for way in ways {
+    for way in ["../lib/proc", "deps/proc"] {
         let dir = scratch("other_path");
         let _ = fa::remove_dir_all(&dir);
         for d in ["pk/src", "pk/deps", "lib/proc/src"] {
@@ -3763,8 +3759,12 @@ fn a_dependency_reached_by_another_path_is_built_apart_after_an_edit() {
         ] {
             fa::write(dir.join(file), text).expect("write a source");
         }
-        #[cfg(unix)]
-        fa::symlink("../../lib/proc", dir.join("pk/deps/proc")).expect("a link");
+        if way == "deps/proc"
+            && !fa::symlink_if_allowed(dir.join("lib/proc"), dir.join("pk/deps/proc"))
+                .expect("a link")
+        {
+            continue;
+        }
         let program = dir.join("pk");
         assert_eq!(build(loft, &program).answer, "answer 4", "{way}: the first");
         edit(&dir, "lib/proc/src/proc.loft", "{ 2 }", "{ 3 }");

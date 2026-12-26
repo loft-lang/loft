@@ -575,6 +575,20 @@ pub fn hard_link(from: impl HostPath, link: impl HostPath) -> io::Result<()> {
     run(from, |p| std::fs::hard_link(p, &dest))
 }
 
+/// [`symlink`], where this machine lets the process make one: `false` where Windows asks for a
+/// privilege the process does not hold.
+///
+/// # Errors
+/// Any other refusal of [`symlink`].
+pub fn symlink_if_allowed(target: impl HostPath, link: impl HostPath) -> io::Result<bool> {
+    // `ERROR_PRIVILEGE_NOT_HELD`; on Unix the number names no error.
+    const PRIVILEGE_NOT_HELD: i32 = 1314;
+    match symlink(target, link) {
+        Err(e) if e.raw_os_error() == Some(PRIVILEGE_NOT_HELD) => Ok(false),
+        made => made.map(|()| true),
+    }
+}
+
 /// A symbolic link `link` naming `target`.  On Windows a link is a file link or a directory
 /// link; it is the kind `target` is.
 ///
