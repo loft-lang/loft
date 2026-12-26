@@ -21,6 +21,7 @@ use el;
 use lil_test_run;
 use lil_c_driver;
 use program_layouts;
+use env_key;
 
 struct UsePair {
   label: text,
@@ -68,6 +69,8 @@ struct Job {
 struct JobOutcome {
   status: integer, // 0 = ok, 1 = refused (fallback to whole), 2 = failed (compile error)
   msg: text,
+  // The exit code of the process that refused the file, 0 where there is none.
+  code: integer = 0,
 }
 
 pub struct PerFileResult {
@@ -163,11 +166,7 @@ fn unit_prefix(units_dir: text, path: text) -> text {
 }
 
 fn unit_inputs() -> text {
-  lil_c_driver::fnv_hex([
-    env_variable("LOFT_WIDTH") ?? "",
-    env_variable("LOFT_CALL_CHAIN") ?? "",
-    env_variable("LOFT_PRODUCTION") ?? "",
-  ])
+  lil_c_driver::fnv_hex([env_key::unit_signature()])
 }
 
 fn unit_file(units_dir: text, path: text) -> text {
@@ -601,6 +600,52 @@ fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vecto
   cmd
 }
 
+fn take_header_file(from: text, state: text, name: text) {
+  dst = "{state}/hdr/{name}";
+  _ = delete(dst);
+  _ = move("{from}/{name}", dst);
+}
+
+// The file the header named `stem` describes, from the uses of the headers beside it and of the
+// ones the build holds.
+fn file_of_header(new_hdr: text, hdr_dir: text, stem: text) -> text {
+  for dir in [new_hdr, hdr_dir] {
+    for nm in list_dir(dir) ?? [] {
+      if nm.ends_with(".hdr.keys") {
+        for u in read_keys("{dir}/{nm}").uses {
+          if header_stem(u.label) == stem {
+            return u.path;
+          }
+        }
+      }
+    }
+  }
+  ""
+}
+
+// The unit of a library file with no function of its own: it says so, and an empty file is no unit.
+const NO_CODE = "/* no code */\n";
+
+// `store_absent_unit`: the job's C holds no unit of member `path`.  It has no code of its own, or
+// another job built it and stored its unit; "" where that holds, else what is wrong.
+fn store_absent_unit(state: text, path: text, label: text, built: boolean) -> text {
+  missing = "loft: the build of {path} wrote no code for the functions it declares";
+  keys = read_keys("{header_file("{state}/hdr", label)}.keys");
+  if !keys.valid {
+    return missing;
+  }
+  if built || !keys.bodied {
+    return if store_unit("{state}/units", path, NO_CODE) { "" } else { "loft: cannot store unit for {path}" };
+  }
+  if (file(unit_file("{state}/units", path)).content() ?? "") != "" { "" } else { missing }
+}
+
+// `has_unit`: does the store hold what the build of `lib` wrote?
+fn has_unit(units_dir: text, lib: Lib) -> boolean {
+  c = file(unit_file(units_dir, lib.path)).content();
+  c != null && (c! != "" || !lib.keys.bodied)
+}
+
 fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, job: Job, work: text, code: integer) -> JobOutcome {
   out_c = "{work}/unit.c";
   new_hdr = job_headers(state, work);
@@ -611,7 +656,7 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       return JobOutcome { status: 1, msg: (refused_txt ?? "").trim() };
     }
     err_txt = file("{work}/stderr.log").content() ?? "library build failed";
-    return JobOutcome { status: 2, msg: err_txt.trim_end() };
+    return JobOutcome { status: 2, msg: err_txt.trim_end(), code: code };
   }
   if trace_on() || (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
     err_txt = file("{work}/stderr.log").content() ?? "";
@@ -622,18 +667,24 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
     }
   }
   stems: vector<text> = [for mi in job.members { header_stem(libs[mi]!.label) }];
-  hdr_entries = list_dir(new_hdr);
-  if hdr_entries != null {
-    for nm in hdr_entries! {
-      dot = nm.find(".hdr") ?? -1;
-      if dot > 0 && stems.contains(nm[0..dot]) {
-        dst = "{state}/hdr/{nm}";
-        _ = delete(dst);
-        _ = move("{new_hdr}/{nm}", dst);
+  // The headers of files this job parsed itself, because the build held none, beside their files.
+  leaves: vector<UsePair> = [];
+  // The members this job compiled itself: it wrote their headers.
+  built: vector<text> = [];
+  for nm in list_dir(new_hdr) ?? [] {
+    dot = nm.find(".hdr") ?? -1;
+    if dot > 0 && stems.contains(nm[0..dot]) {
+      take_header_file(new_hdr, state, nm);
+      if !built.contains(nm[0..dot]) {
+        built += [nm[0..dot]];
+      }
+    } else if dot > 0 && nm.ends_with(".hdr") {
+      upath = file_of_header(new_hdr, "{state}/hdr", nm[0..dot]);
+      if upath != "" && env_variable("LOFT_NO_USED_HEADERS") == null && !exists("{state}/hdr/{nm}") {
+        leaves += [UsePair { label: nm[0..dot], path: lil_test_run::canonical_path(upath) }];
       }
     }
   }
-  remove_tree(new_hdr);
   c_raw = file(out_c).content() ?? "";
   mark = split_unit_mark();
   placed_mk = split_placed_mark();
@@ -653,7 +704,8 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       continue;
     }
     upath = lil_test_run::canonical_path(role[5..role.size()]);
-    if !own_paths.contains(upath) || body.find(placed_mk) != null {
+    left = [for lv in leaves if lv.path == upath { 1 }];
+    if (!own_paths.contains(upath) && len(left) == 0) || body.find(placed_mk) != null {
       continue;
     }
     if !store_unit("{state}/units", upath, stored_unit_text(main_dir, std_dir, upath, body)) {
@@ -663,10 +715,27 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       stored += [upath];
     }
   }
+  // Such a header is placed with its file's stored unit like a member's (`@FR-F-Order`), so the
+  // unit is stored first and the `.hdr` itself moves last: a job that finds it finds its keys.
+  for lv in leaves {
+    if !stored.contains(lv.path) {
+      _ = store_unit("{state}/units", lv.path, NO_CODE);
+    }
+    for nm in list_dir(new_hdr) ?? [] {
+      if nm.starts_with("{lv.label}.hdr.") {
+        take_header_file(new_hdr, state, nm);
+      }
+    }
+    take_header_file(new_hdr, state, "{lv.label}.hdr");
+  }
+  remove_tree(new_hdr);
   for mi in job.members {
     mp = libs[mi]!.path;
     if !stored.contains(mp) {
-      _ = store_unit("{state}/units", mp, "");
+      why = store_absent_unit(state, mp, libs[mi]!.label, built.contains(header_stem(libs[mi]!.label)));
+      if why != "" {
+        return JobOutcome { status: 2, msg: why };
+      }
     }
   }
   remove_tree(work);
@@ -767,7 +836,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
   }
 
   groups = ordered_groups(libs);
-  dirty: vector<boolean> = [for l in libs { !fresh(hdr_dir, l) || !exists(unit_file(units_dir, l.path)) }];
+  dirty: vector<boolean> = [for l in libs { !fresh(hdr_dir, l) || !has_unit(units_dir, l) }];
   level_of = levels_of(libs, groups);
   max_lvl = 0;
   for lv in level_of {
@@ -1045,7 +1114,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
     }
     cp = lil_test_run::canonical_path(sp.label);
     if cp != "" && cp != abs_file && !stored.contains(cp) {
-      _ = store_unit(units_dir, cp, "");
+      _ = store_unit(units_dir, cp, NO_CODE);
     }
   }
 
@@ -1056,7 +1125,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
       err_out = "the per-file build has no unit of {pp}; remove {state} and build again";
       return "";
     }
-    if utxt! != "" {
+    if utxt! != "" && utxt! != NO_CODE {
       head += [utxt!];
     }
   }
@@ -1072,7 +1141,7 @@ fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: te
   record_program_uses(b, st, state, lib_dirs);
   for lb in known_libs(state, hdr_dir) {
     if lb.keys.valid && !lb.keys.bodied && !exists(unit_file(units_dir, lb.path)) {
-      _ = store_unit(units_dir, lb.path, "");
+      _ = store_unit(units_dir, lb.path, NO_CODE);
     }
   }
   head.join("")
@@ -1176,7 +1245,7 @@ pub fn build_program_per_file_c(
     if prep.msg != "" {
       eprintln(prep.msg);
     }
-    return PerFileResult { status: 2, err_code: 1, cwd: false, msg: prep.msg };
+    return PerFileResult { status: 2, err_code: if prep.code != 0 { prep.code } else { 1 }, cwd: false, msg: prep.msg };
   }
 
   hdr_dir = "{state}/hdr";

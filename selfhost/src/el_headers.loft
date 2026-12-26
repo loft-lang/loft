@@ -1425,6 +1425,7 @@ pub fn note_copied_callees(e: el::El) {
     }
   }
   e.placed.compound = lines;
+  e.placed.importer_types = [for t in e.importer_types { per_file::ImporterUse { source: t.source, def: t.def } }];
   e.placed.shared = [for sv in e.shared_vecs { per_file::SharedAttr { rec: sv.rec, name: sv.name, tp: sv.tp } }];
 }
 

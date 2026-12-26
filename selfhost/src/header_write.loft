@@ -550,6 +550,51 @@ fn sorted_names(names: vector<text>) -> vector<text> {
 
 // Write `.hdr` and `.hdr.keys` for `source` to `hdr_path` (@PLN249).
 #long "inherited"
+// `reaches_of`: the files whose functions the bodies of file `source` call or take as a value, or
+// whose types it names from an importer, without using them.
+fn reaches_of(b: ir::Bundle, st: per_file::PlacedState, own_defs: vector<integer>, source: integer, used: vector<integer>) -> vector<integer> {
+  named: vector<integer> = [for t in st.importer_types if t.source == source { t.def }];
+  for d in own_defs {
+    for c in b.data.definitions[d]!.code {
+      note_static_callees(c, named);
+    }
+  }
+  sources: sorted<ReachedFile[source]> = [];
+  for d in named {
+    if d < 0 || d >= len(b.data.definitions) {
+      continue;
+    }
+    s = b.data.definitions[d]!.source;
+    if s > 1 && s != source && !used.contains(s) && sources[s] == null && per_file::get_source_path(st, s) != "" {
+      sources += [ReachedFile { source: s }];
+    }
+  }
+  [for r in sources { r.source }]
+}
+
+struct ReachedFile {
+  source: integer
+}
+
+// `static_callees`: the functions `n` calls and the ones it takes as a value.
+fn note_static_callees(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args: _ } => {
+      out += [def_nr];
+    },
+    NdFnRef { def_nr, var: _, t: _ } => {
+      out += [def_nr];
+    },
+    NdFnRefDnr { n: f } => {
+      out += [f];
+    },
+    _ => {}
+  }
+  for k in binds::children(n) {
+    note_static_callees(k, out);
+  }
+}
+
 pub fn write_header_for_source(
   b: ir::Bundle,
   bodies: hash<ParseBody[d]>,
@@ -726,6 +771,9 @@ pub fn write_header_for_source(
     lbl = per_file::get_source_label(st, b, ls);
     lp = per_file::get_source_path(st, ls);
     klines += ["@use {lbl}\t{per_file::stored_file(home, lp)}"];
+  }
+  for ls in reaches_of(b, st, own_defs, source, used_libs) {
+    klines += ["@reaches {per_file::get_source_label(st, b, ls)}\t{per_file::stored_file(home, per_file::get_source_path(st, ls))}"];
   }
   for ai in st.applied_imports {
     if ai.into_source == source {

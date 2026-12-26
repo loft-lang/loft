@@ -187,6 +187,8 @@ pub struct PlacedState {
   // Each closure record's attribute that shares a captured vector (`El::shared_vecs`), written with
   // the header of the record's file.
   pub shared: vector<SharedAttr>,
+  // The types files name from their importers (`El::importer_types`), for the header's `@reaches`.
+  pub importer_types: vector<ImporterUse>,
   // By definition number, for the header's `@mentions` and `@declared`: where the item of a
   // function the walk ranked starts and the names its body mentions (`<line> <column> <names>`, ""
   // for none), and how many parameters it had before its body was read, -1 where that is not known.
@@ -207,6 +209,12 @@ pub fn set_declared(st: PlacedState, d: integer, n: integer) {
     st.declared += [-1];
   }
   st.declared[d] = n;
+}
+
+// File `source` names type `def` of a file that uses it.
+pub struct ImporterUse {
+  pub source: integer,
+  pub def: integer
 }
 
 pub struct SharedAttr {
@@ -239,6 +247,7 @@ pub fn empty_placed_state() -> PlacedState {
     walk_effects: [],
     compound: [],
     shared: [],
+    importer_types: [],
     marks: [],
     declared: [],
   }
