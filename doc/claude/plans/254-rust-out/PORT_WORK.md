@@ -159,11 +159,11 @@ unknown escape; and of the sandbox that a script must end (no unproved `while`, 
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
 refusal names, and `sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
 
 | Order | What is left | State |
 |---|---|---|
 | 1 | A symbol of an external native package is not refused | read |
-| 2 | `index/stdlib_ungated.txt`, the reviewed list of functions without a gate, has no reader outside `src/` | read |
 | 3 | Both compilers: a text grown by formatting (`t += "{i}"`) is not counted as growth, so a budget admits it; `t += ","` is refused | run on the Rust |
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
