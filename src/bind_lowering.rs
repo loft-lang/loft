@@ -1908,6 +1908,8 @@ fn captured_call_arm(
     value: &Value,
     rb: &ReBind,
 ) -> Option<ReArm> {
+    // @FR-O-Proxy asks copy — a local that borrows nothing by its type takes a copy or a joined
+    // answer at this bind; nothing is freed here.
     if !function.is_captured(v)
         || function.is_argument(v)
         || function.is_skip_free(v)

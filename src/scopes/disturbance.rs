@@ -411,6 +411,7 @@ pub(super) fn overwritten_records(
                         ),
                         size: database.map(|db| u32::from(db.size(tp))),
                         homed: None,
+                        slot: None,
                     });
                 }
             }
@@ -424,6 +425,7 @@ pub(super) fn overwritten_records(
                         ),
                         size: Some(4),
                         homed: None,
+                        slot: None,
                     });
                 }
             }
@@ -439,6 +441,7 @@ pub(super) fn overwritten_records(
                         ),
                         size: Some(4),
                         homed: None,
+                        slot: None,
                     });
                 }
             }
@@ -494,6 +497,7 @@ pub(super) fn cleared_tagged_slots(
                     at: ContainerAt::at(depth, crate::use_analysis::root_element_index(data, slot)),
                     size: Some(u32::from(db.size(kt))),
                     homed: homed_payload_pos(data, db, kt),
+                    slot: Some(kt),
                 },
                 value_clears.contains(&at) || inner.contains(&at),
             ));
@@ -560,6 +564,25 @@ pub(super) struct Overwrite {
     /// ([`crate::data::Data::nullable_row_payload_homed`]): the payload's byte offset in the
     /// slot.  The clear frees that record, which a view of the payload names there.
     pub(super) homed: Option<u32>,
+    /// The type row of the cleared tagged slot; `None` for a record overwritten whole.
+    pub(super) slot: Option<u16>,
+}
+
+/// Whether a value of type row `tp` holds a slot of row `slot` in its own bytes: in a field, in a
+/// field of an inline field, or in a variant.  A record that does is not the slot's payload, nor
+/// inside it, since no inline payload can hold its own slot.
+pub(super) fn holds_slot_inline(db: &crate::database::Stores, tp: u16, slot: u16) -> bool {
+    use crate::database::Parts;
+    let within = |t: u16| t == slot || holds_slot_inline(db, t, slot);
+    match db.types.get(usize::from(tp)).map(|t| &t.parts) {
+        Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) => {
+            fields.iter().any(|f| within(f.content))
+        }
+        Some(Parts::Enum(values)) => values
+            .iter()
+            .any(|(row, _)| *row != tp && *row != u16::MAX && within(*row)),
+        _ => false,
+    }
 }
 
 /// Every container variable `code` GROWS — @FR-B-Disturb's fourth place-ending event.

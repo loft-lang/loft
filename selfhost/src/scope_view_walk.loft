@@ -2040,12 +2040,55 @@ fn is_nullable_wrapper_tp(b: ir::Bundle, t: ir::TypeT) -> boolean {
   d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.name.starts_with("__nullable<")
 }
 
-fn shake_payload_views_at(w: VW, b: ir::Bundle, c: integer, f: integer, depth: integer, ri: scope_view_places::ElemIdx?) {
+// Whether a value of type row `tp` holds a slot of row `slot` in its own bytes: in a field, in a
+// field of an inline field, or in a variant.  Such a record is not the slot's payload, nor inside
+// it, since no inline payload can hold its own slot.
+fn holds_slot_inline(b: ir::Bundle, tp: integer, slot: integer) -> boolean {
+  if tp < 0 || tp >= len(b.types) {
+    return false;
+  }
+  match b.types[tp]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields } => fields_hold_slot(b, fields, slot),
+    PtEnumValue { fields } => fields_hold_slot(b, fields, slot),
+    PtEnum { values } => {
+      for vp in values {
+        if vp.nr != tp && vp.nr != 65535 && (vp.nr == slot || holds_slot_inline(b, vp.nr, slot)) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn fields_hold_slot(b: ir::Bundle, fields: vector<ir::DbField>, slot: integer) -> boolean {
+  for fl in fields {
+    if fl.content == slot || holds_slot_inline(b, fl.content, slot) {
+      return true;
+    }
+  }
+  false
+}
+
+fn view_holds_slot(w: VW, b: ir::Bundle, view: integer, slot: integer) -> boolean {
+  d = match scope_fn::base(opt_names::peel_link(scope_fn::tp(w.f, view))) {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyReference { n } => n,
+    _ => -1
+  };
+  d >= 0 && d < len(b.data.definitions) && holds_slot_inline(b, b.data.definitions[d]!.known_type, slot)
+}
+
+// A tagged slot of row `slot` written null: the views of its payload end.  A handle typed as the
+// slot itself is spared, and so is a view of the record the slot lies in (`@FR-I-Item`: `k` in
+// `for k in x.m { k.o = null }`): it holds the place written, not what the old value owned.
+fn shake_payload_views_at(w: VW, b: ir::Bundle, c: integer, f: integer, depth: integer, ri: scope_view_places::ElemIdx?, slot: integer) {
   sv: vector<integer> = [];
   ssh: vector<integer> = [];
   sby: vector<integer> = [];
   for e in w.open {
-    if e.c == c && in_range(w, e.view) && (w.view_depth[e.view] ?? -1) == depth && is_nullable_wrapper_tp(b, scope_fn::tp(w.f, e.view)) && !scope_fn::has(sv, e.view) {
+    if e.c == c && in_range(w, e.view) && (w.view_depth[e.view] ?? -1) == depth && (is_nullable_wrapper_tp(b, scope_fn::tp(w.f, e.view)) || view_holds_slot(w, b, e.view, slot)) && !scope_fn::has(sv, e.view) {
       sv += [e.view];
       ssh += [w.shaken[e.view]!];
       sby += [w.shaken_by[e.view]!];
@@ -2220,10 +2263,10 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           ri_ck = scope_view_places::root_elem_idx(b, args[0]!);
           if q.v >= 0 {
             for sl_ck in overwritten_slots(w, q.v, q.f, sz_ck) {
-              shake_payload_views_at(w, b, q.v, sl_ck, q.depth, ri_ck);
+              shake_payload_views_at(w, b, q.v, sl_ck, q.depth, ri_ck, kt_ck!);
               r = resolve(w, q.v, sl_ck);
               if r.c != q.v {
-                shake_payload_views_at(w, b, r.c, r.f, r.depth + q.depth, null);
+                shake_payload_views_at(w, b, r.c, r.f, r.depth + q.depth, null, kt_ck!);
               }
             }
           }

@@ -5033,6 +5033,21 @@ pub(crate) fn discharged_variable(v: &Value) -> Option<&Value> {
     }
 }
 
+/// The local a `?` on a whole local reads where it is present: `if <x is present> { x } else
+/// { <a value of its own> }`.  On the other path the value lies in no place of the program.
+#[must_use]
+pub(crate) fn defaulted_local<'v>(data: &Data, v: &'v Value) -> Option<&'v Value> {
+    let Value::If(test, present, _) = v.unspan() else {
+        return None;
+    };
+    let (Value::Call(d, args), Value::Var(local)) = (test.unspan(), present.unspan()) else {
+        return None;
+    };
+    (data.def(*d).name() == "OpConvBoolFromRef"
+        && matches!(args.first().map(Value::unspan), Some(Value::Var(t)) if t == local))
+    .then(|| present.unspan())
+}
+
 /// The present arm of a tagged nullable slot's read ([`crate::data::tag_read_payload`]).
 pub(crate) use crate::data::tag_read_payload;
 

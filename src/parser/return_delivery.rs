@@ -962,6 +962,42 @@ impl Parser {
         !nullable_field(td)
     }
 
+    /// Is `v` a struct-enum one of whose variants owns heap: text, a collection or a child record?
+    pub(super) fn variants_own_heap(&self, v: u16) -> bool {
+        self.vars.tp(v).base().heap_def_nr().is_some_and(|td| {
+            let kt = self.data.def(td).known_type();
+            self.data.def_type(td) == DefType::Enum && kt != u16::MAX && self.database.owns_heap(kt)
+        })
+    }
+
+    /// loft#3076, `@FR-R-InPlaceLiteral` — what a literal of `variant` does before it is written
+    /// over the value `buf` holds: a struct-enum holding ANOTHER variant (`x = V { … };
+    /// x = I { … }; x`) is reset ([`crate::enum_place`]), or the writes would read the old
+    /// variant's bytes as children, texts and vectors of their own.  The same variant keeps its
+    /// slots, and a value that owns no heap has none: `None` for a type of that kind.
+    pub(crate) fn held_variant_reset(&mut self, buf: u16, variant: i32) -> Option<Value> {
+        let td = self.vars.tp(buf).base().heap_def_nr()?;
+        let kt = self.data.def(td).known_type();
+        if self.data.def_type(td) != DefType::Enum || kt == u16::MAX || !self.database.owns_heap(kt)
+        {
+            return None;
+        }
+        let row = self.database.types.get(usize::try_from(variant).ok()?)?;
+        let crate::database::Parts::EnumValue(disc, _) = &row.parts else {
+            return None;
+        };
+        let disc = i32::from(*disc);
+        let reset = crate::data::v_block(
+            crate::enum_place::reset(&self.data, &self.database, &Value::Var(buf), kt),
+            Type::Void,
+            "held_variant_reset",
+        );
+        let held = self.cl("OpGetEnum", &[Value::Var(buf), Value::Int(0)]);
+        let held = self.cl("OpConvIntFromEnum", &[held]);
+        let same = self.cl("OpEqInt", &[held, Value::Int(disc)]);
+        Some(v_if(same, Value::Null, reset))
+    }
+
     /// @PLN157 § V — redirect the literal's writes into the caller's buffer.
     ///
     /// The literal's `OpDatabase` becomes CONDITIONAL, and both halves are load-bearing:
