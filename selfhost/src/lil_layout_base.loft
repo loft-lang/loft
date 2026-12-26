@@ -23,6 +23,8 @@ const SOURCES = "--sources--\n";
 pub struct Baseline {
   // The release it was recorded as, "" for none.
   pub version: text,
+  // The one type a store of it is of, "" when it does not say.
+  pub root: text,
   pub dump: text,
   pub facts: text,
   // A line for each computed field: `Item.count <- inner.label since 2.0`.
@@ -36,6 +38,8 @@ pub struct Program {
   pub version: text,
   // The oldest release whose stores it reads, "" for all.
   pub floor: text,
+  // The last release that read older ones, "" for none named.
+  pub bridge: text,
 }
 
 pub struct Report {
@@ -49,7 +53,7 @@ pub struct Report {
 pub fn program_of(b: ir::Bundle, entry: text) -> Program {
   project = project_of(entry);
   m = lil_manifest::read(file("{project}/loft.toml").content() ?? "");
-  Program { b: b, project: project, version: m.version, floor: m.data_floor }
+  Program { b: b, project: project, version: m.version, floor: m.data_floor, bridge: m.data_bridge }
 }
 
 // The directory of the project a file is of, its own without one.
@@ -77,9 +81,10 @@ pub fn read(t: text) -> Baseline? {
   if !["LOFT-DSCHEMA v1", "LOFT-DSCHEMA v2", "LOFT-DSCHEMA v3"].contains(head[0]!) {
     return null;
   }
-  out = Baseline { version: "", dump: t[from + 4..size(t)], facts: "", sources: "" };
+  out = Baseline { version: "", root: "", dump: t[from + 4..size(t)], facts: "", sources: "" };
   for l in head {
     if l.starts_with("version=") { out.version = l[8..size(l)]; }
+    if l.starts_with("root=") { out.root = l[5..size(l)]; }
   }
   at = out.dump.find(FACTS);
   if at != null {
@@ -373,25 +378,85 @@ pub fn upgrades(p: Program) -> Report? {
     return out;
   }
   roots = outliving(p);
+  compared(p, base!, roots, out);
+  if out.problem != "" || len(out.made) + len(out.refused) > 0 { out } else { null }
+}
+
+// Can this program take over from the running one, whose stored values are laid out as the sidecar at
+// `path` says?  Null when they are its own.
+pub fn takes_over(p: Program, path: text) -> Report? {
+  out = Report { problem: "", made: [], refused: [] };
+  base = read(file(path).content() ?? "");
+  if base == null {
+    out.problem = "the running world.dschema is not a layout file";
+    return out;
+  }
+  if base!.root == "" {
+    out.problem = "the running world.dschema does not say which of its types is the store's root";
+    return out;
+  }
+  if p.floor != "" && base!.version != "" && lil_release::compare(base!.version, p.floor) < 0 {
+    by = if p.bridge == "" { "a release that reads both" } else { p.bridge };
+    out.problem = "this store was written by {base!.version}, and this program reads stores from {p.floor} on; open it once with {by}, then with this one";
+    return out;
+  }
+  tp = -1;
+  for t in p.b.types { if t.name == base!.root { tp = t#index; } }
+  if tp < 0 {
+    out.problem = "the running world is a `{base!.root}`, which this build does not define";
+    return out;
+  }
+  l = sidecars::described(p.b.types, [tp]);
+  if l.dump == base!.dump && l.facts == base!.facts {
+    return null;
+  }
+  changed(p, base!, [tp], out);
+  if out.problem == "" && len(out.refused) > 0 {
+    first = out.refused[0]!;
+    out.problem = "{first.at}: {first.why}";
+    if older(p, base!) {
+      out.problem = "the store was written by {base!.version}: {out.problem}; a routine `fn upgrade(from: Release, old: <the old fields>, item: <the type>)` can carry it across";
+    }
+  }
+  out
+}
+
+fn older(p: Program, base: Baseline) -> boolean {
+  p.version != "" && base.version != "" && lil_release::compare(base.version, p.version) < 0
+}
+
+// What becomes of the types `roots` of `base` in this program.
+fn changed(p: Program, base: Baseline, roots: vector<integer>, out: Report) -> lil_layout_text::Layout {
   routines = routines_of(p.b);
   ts = p.b.types;
   names = [for r in roots { ts[r]!.name }];
   wide = [for r in roots { r }];
   // (A release's own stores need no routine: it is for those of an earlier one.)
-  mine = [for r in routines if p.version != "" && (base!.version == "" || lil_release::compare(base!.version, p.version) < 0) { r }];
+  mine = [for r in routines if p.version != "" && (base.version == "" || older(p, base)) { r }];
   for r in mine {
     d = struct_named(p.b, r.old);
     if d >= 0 { wide += [p.b.data.definitions[d]!.known_type]; }
   }
   l = sidecars::described(ts, wide);
-  old = lil_layout_text::read(base!.dump, base!.facts);
+  old = lil_layout_text::read(base.dump, base.facts);
   now = lil_layout_text::read(l.dump, l.facts);
   out.problem = if old.problem != "" { old.problem } else { now.problem };
   if out.problem != "" {
-    return out;
+    return old;
   }
   c = lil_layout_change::between(old, now, names, mine);
   out.made = c.made;
+  out.refused = c.refused;
+  old
+}
+
+fn compared(p: Program, base: Baseline, roots: vector<integer>, out: Report) {
+  old = changed(p, base, roots, out);
+  if out.problem != "" {
+    return;
+  }
+  ts = p.b.types;
+  names = [for r in roots { ts[r]!.name }];
   for k in old.kinds {
     capital = size(k.name) > 0 && k.name.byte_at(0) >= 'A' as integer && k.name.byte_at(0) <= 'Z' as integer;
     if k.form != "base" && capital && !k.name.contains("::") && !names.contains(k.name) && len([for t in ts if t.name == k.name { 1 }]) == 0 {
@@ -399,11 +464,7 @@ pub fn upgrades(p: Program) -> Report? {
     }
   }
   out.made.sort();
-  all = [for r in c.refused { lil_layout_change::Refusal { at: r.at, why: "{r.at} — {r.why}" } }];
-  all += lost(p, roots, base!.sources, routines);
+  all = [for r in out.refused { lil_layout_change::Refusal { at: r.at, why: "{r.at} — {r.why}" } }];
+  all += lost(p, roots, base.sources, routines_of(p.b));
   out.refused = ordered(all);
-  if len(out.made) + len(out.refused) == 0 {
-    return null;
-  }
-  out
 }

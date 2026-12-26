@@ -196,7 +196,6 @@ line was read here; the rest is the ledger pass's reading; none was run.
 | Order | Fault | Where | Checked |
 |---|---|---|---|
 | 11 | The store-records checker has no keyed re-mint rule (Part 9, item 2) | `store_records*.loft` | read |
-| 14 | A program that serves is not swapped for its edited source: the tool does not say where the source, the libraries and itself are (`LOFT_LIVE_*`), and does not know the build the program asks for (`LOFT_CHECK_ARTIFACT`, `LOFT_CHECK_WORLD`) | `lil_cli.loft`, `lil_c_driver.loft` | in the source |
 
 Done, each with a test that is red on its fault:
 
@@ -209,6 +208,7 @@ Done, each with a test that is red on its fault:
 | 10 | A stored name with more `..` than there are directories names no file | `lib/loft_ir/tests/loft_ir_test.loft` |
 | 12 | A sidecar cut off before its facts is refused, as Rust's interpreter refuses it; a compiled program read the image | `tests/scripts/a-sidecar-that-is-not-one-refuses-its-image.loft` |
 | 13 | A GET is asked again on 502, 503 and 504, three times in all.  A program started and forgotten is let go of once it ends, its exit code kept: 300 of them left 301 dead entries in the process table, in Rust's interpreter too | `lib/process/tests-unix/many.loft` |
+| 14 | A program that serves can be swapped for its edited source: it is told where the source, the libraries and the tool are (`LOFT_LIVE_*`), the build it asks for says where it left the program (`LOFT_CHECK_ARTIFACT`), and one that cannot take over its world fails (`LOFT_CHECK_WORLD`).  The swap itself was not run on the port | `selfhost/tests/layout_test.loft` |
 | 15 | A compiled program has the terminal: what it writes is seen as it writes it, and it reads what is typed.  The tool kept all of it until the program ended, and gave it no input.  A crash is named | `selfhost/crt/tests/crt.loft` |
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither

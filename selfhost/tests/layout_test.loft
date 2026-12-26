@@ -6,6 +6,7 @@
 // of them.
 //
 // CHANNEL: the output and the exit code of the command, and the text of `layout.lock`.
+use crt;
 use process;
 
 struct Said {
@@ -118,5 +119,28 @@ fn test_a_package_is_not_released_over_it() {
   s = loft(["package", d]);
   assert(s.code == 1 && s.out.contains("Item.label is dropped, and 2.0.0 computes Item.count from it"), s.out);
   assert(lock(d).contains("\nversion=2.0.0\n"), "the baseline stays: {lock(d)}");
+  done(d);
+}
+
+// ---- The next instance of a running program ------------------------------------------------------------
+
+fn next(d: text, name: text, source: text) -> Said {
+  _ = file("{d}/{name}.loft").write("{source}\nfn main() {{ w = W {{ events: 0 }}; println(\"{{w.events}}\"); }}\n");
+  crt::set_env("LOFT_CHECK_WORLD", "{d}/a.store.dschema");
+  s = loft(["--check", "{d}/{name}.loft"]);
+  crt::unset_env("LOFT_CHECK_WORLD");
+  s
+}
+
+fn test_a_build_that_cannot_take_over_the_running_world_is_refused() {
+  d = room();
+  _ = file("{d}/w.loft").write("struct W {{ events: integer, name: text }}\nfn main() {{ w = W {{ events: 3, name: \"a\" }}; assert(store_persist_copy(w, \"{d}/a.store\"), \"kept\"); }}\n");
+  _ = loft(["--interpret", "{d}/w.loft"]);
+  s = next(d, "same", "struct W {{ events: integer, name: text }}");
+  assert(s.code == 0 && s.out == "ok\n", s.out);
+  s = next(d, "grown", "struct W {{ events: integer, name: text, bonus: integer = $.events * 10 }}");
+  assert(s.code == 0 && s.out.contains("the running world converts to this build:\n  W.bonus added"), s.out);
+  s = next(d, "refused", "struct W {{ events: integer, name: integer }}");
+  assert(s.code == 1 && s.out.contains("this build cannot take over the running world — W.name: changes from text to an integer"), s.out);
   done(d);
 }

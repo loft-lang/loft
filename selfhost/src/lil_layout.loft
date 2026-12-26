@@ -51,6 +51,26 @@ pub fn warn(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text) {
   }
 }
 
+// The build of a running program's next instance: may it be swapped in for the one that asks, whose
+// world `LOFT_CHECK_WORLD` describes?  Its errors say why not, and that one goes on.
+pub fn can_take_over(b: ir::Bundle, path: text) -> boolean {
+  world = env_variable("LOFT_CHECK_WORLD") ?? "";
+  if world == "" {
+    return true;
+  }
+  r = lil_layout_base::takes_over(lil_layout_base::program_of(b, lil_test_run::canonical_path(path)), world);
+  if r == null {
+    return true;
+  }
+  if r!.problem != "" {
+    eprintln("loft-live: this build cannot take over the running world — {r!.problem}");
+    return false;
+  }
+  eprintln("loft-live: the running world converts to this build:");
+  for m in r!.made { eprintln("  {m}"); }
+  true
+}
+
 fn accept(p: lil_layout_base::Program) -> integer {
   types = 0;
   t = lil_layout_base::recorded(p, types);

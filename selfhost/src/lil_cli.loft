@@ -1157,6 +1157,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     if b_chk == null {
       return rc_chk;
     }
+    if !lil_layout::can_take_over(b_chk!, file_name) {
+      return 1;
+    }
     println("ok");
     return 0;
   }
@@ -1207,12 +1210,14 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   c_tmp = lil_c_driver::default_native_emit_path(file_name);
-  // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`).
+  // A program a `[sandbox]` policy governs is built whole (`@FR-Cap-Deny`), and so is one whose types are
+  // held against a running program's.
   auto_per_file = open_world
     && per_file::active()
     && per_file::headers_dir() == ""
     && per_file::write_dir() == ""
     && per_file::check_dir() == ""
+    && (env_variable("LOFT_CHECK_WORLD") ?? "") == ""
     && !lil_test_run::is_sandboxed(file_name, project_dir);
   used_per_file = false;
   prog_cwd = false;
@@ -1231,6 +1236,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed_nat, open_world, rc_nat);
     if b_nat == null {
       return rc_nat;
+    }
+    if !lil_layout::can_take_over(b_nat!, file_name) {
+      return 1;
     }
     prog_cwd = b_nat!.cwd;
     rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
@@ -1255,11 +1263,17 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return built.exit_code;
   }
   if check_only {
-    println("ok");
+    // (The running program that asked for its next instance reads where that is.)
+    println(if (env_variable("LOFT_CHECK_ARTIFACT") ?? "") == "" { "ok" } else { "ok {lil_test_run::canonical_path(file_name)} {built.exe_path}" });
     return 0;
   }
   if has_dist_dir {
     return lil_c_driver::write_dist(built.exe_path, file_name, dist_dir);
+  }
+  // What a program that is edited while it runs asks its next instance of.
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+    at = told.find("=")!;
+    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
   }
   lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
 }

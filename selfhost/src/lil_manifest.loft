@@ -22,6 +22,8 @@ pub struct Manifest {
   pub loft: text,
   pub api_floor: text,
   pub data_floor: text,
+  // The last release that read stores older than that.
+  pub data_bridge: text,
   // Its tests run as a 32-bit program.
   pub width32: boolean,
   pub dependencies: vector<Dependency>,
@@ -70,7 +72,7 @@ fn listed(v: text) -> vector<text> {
 }
 
 pub fn read(content: text) -> Manifest {
-  out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", width32: false, dependencies: [], triggers: false, builders: [] };
+  out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", data_bridge: "", width32: false, dependencies: [], triggers: false, builders: [] };
   table = "";
   for raw in content.split('\n') {
     line = raw[0..before_comment(raw)].trim();
@@ -96,6 +98,8 @@ pub fn read(content: text) -> Manifest {
       out.api_floor = v;
     } else if table == "[package]" && key == "data_compatible_with" {
       out.data_floor = v;
+    } else if table == "[package]" && key == "data_bridge" {
+      out.data_bridge = v;
     } else if table == "[package]" && key == "width32" {
       out.width32 = v == "true";
     } else if (table == "[library]" || table == "[package]") && key == "entry" {
