@@ -55,7 +55,7 @@ not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and 
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2067,6 +2067,13 @@ def parse_shard(spec):
     return k, n
 
 
+def in_shard(names, shard):
+    """The programs of shard `(k, n)`, by a hash of the path: a new program joins one shard and moves
+    no other program, so a shard is the same sample from one commit to the next."""
+    k, n = shard
+    return [name for name in names if zlib.crc32(name.encode()) % n == k]
+
+
 def _git(args, cwd):
     p = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd)
     if p.returncode != 0:
@@ -2175,7 +2182,7 @@ def main():
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
     ap.add_argument("--timeout", type=int, default=300)
-    ap.add_argument("--shard", default=None, help="K/N: check every N-th defined corpus program from offset K")
+    ap.add_argument("--shard", default=None, help="K/N: check one of N parts of the defined corpus, a program's part by a hash of its path")
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")
     ap.add_argument("--only-failing", action="store_true",
@@ -2293,7 +2300,7 @@ def main():
             print(f"0 listed failing programs remain in the {corpus_label} corpus")
             return 0
     else:
-        names = [n for i, n in enumerate(corpus) if i % shard[1] == shard[0]] if shard else corpus
+        names = in_shard(corpus, shard) if shard else corpus
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")

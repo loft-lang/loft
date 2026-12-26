@@ -245,10 +245,11 @@ jobs:
           git -C loft-suite fetch -q --depth 1 origin "$pin"
           python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base" \
             --timings-tsv times/changed.tsv
+      # A program's part is a hash of its path, so a new cell moves no other program in or out.
       - name: A fixed sample of the corpus
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40 \
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 1/40 \
             --timings-tsv times/sample.tsv
       - uses: actions/upload-artifact@v4
         if: always()
