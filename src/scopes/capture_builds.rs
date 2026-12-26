@@ -323,17 +323,18 @@ fn note_join_arms(builds: &mut CaptureBuilds, c: u16, arms: &[u16]) {
     }
 }
 
-/// The buffer closure record `record` took capture `c` in: its own build's, else the last build's.
-/// A build over a choice took no single buffer, whatever a later build of `c` took.
-pub(super) fn backing_taken_by(builds: &CaptureBuilds, record: u16, c: u16) -> Option<u16> {
+/// Can closure record `record` hold capture `c` in buffer `v`: its own build's, else the last
+/// build's?  A build over a choice took no single buffer, whatever a later build of `c` took.
+/// Where a loop holds the build and binds `c` again, the build a later pass runs finds the buffer
+/// the loop bound, which is the last build's as well (loft#3079).
+pub(super) fn may_take_backing(builds: &CaptureBuilds, record: u16, c: u16, v: u16) -> bool {
     if builds.join_bound_builds.contains(&(record, c)) {
-        return None;
+        return false;
     }
-    builds
-        .built_backing
-        .get(&(record, c))
-        .or_else(|| builds.backing.get(&c))
-        .copied()
+    let own = builds.built_backing.get(&(record, c));
+    let again =
+        builds.records_built_in_loop.contains(&record) && builds.rebound_in_loop.contains(&c);
+    own == Some(&v) || (own.is_none() || again) && builds.backing.get(&c) == Some(&v)
 }
 
 /// The backing local a capture named AT THE CLOSURE BUILD — the store the record actually
@@ -433,7 +434,7 @@ pub(crate) fn capture_build_backings(
         data.def_nr("OpFnRefClosure")
     };
     let builds_records = (0..function.next_var()).any(|w| is_record_local(function, w));
-    captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
+    captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out);
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
     out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
@@ -1730,8 +1731,12 @@ pub(crate) fn backs_an_adopted_capture(
             // assigned once before it hands every pass's record the same store, the last
             // record holds it, and the frame's release of it is made conditional on that
             // record (`adoption_build_is_conditional`, a loop build being conditional).
-            && !built_with.rebound_in_loop.contains(&c)
+            // loft#3079 — a record built outside every loop is built once: it holds the backing of
+            // that build whatever a loop does with the capture ([`built_once_over`]).
+            && (!built_with.rebound_in_loop.contains(&c)
+                || built_once_over(data, function, built_with, c, v))
             && capture_is_adopted(data, function, built_with, c)
+            && !only_borrowed(data, function, built_with, c, v)
             && match built_with.backing.get(&c) {
                 // @FR-O-Latest — the record holds the store this capture named AT THE BUILD, so
                 // that is the one local whose free it takes over.  Reading the type dep instead
@@ -1767,6 +1772,39 @@ pub(crate) fn backs_an_adopted_capture(
     })
 }
 
+/// The record locals whose build took capture `c` in backing `v`.
+fn builds_over(builds: &CaptureBuilds, c: u16, v: u16) -> impl Iterator<Item = u16> {
+    builds
+        .built_backing
+        .iter()
+        .filter(move |&(&(_, x), &b)| x == c && b == v)
+        .map(|(&(record, _), _)| record)
+}
+
+/// loft#3079, `@FR-O-Latest` — does a record built outside every loop adopt capture `c` in backing
+/// `v`?  `LOFT_NO_BACKING_PER_RECORD=1` answers no.
+fn built_once_over(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    c: u16,
+    v: u16,
+) -> bool {
+    crate::keys::backing_per_record()
+        && builds_over(builds, c, v).any(|w| {
+            !builds.records_built_in_loop.contains(&w)
+                && record_takes_over(data, function, builds, w, c)
+        })
+}
+
+/// loft#3079, `@FR-L-CapOwn` — does every record built over backing `v` of capture `c` borrow it?
+/// Another record may adopt `c` in another backing; this one the frame releases.
+fn only_borrowed(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16, v: u16) -> bool {
+    crate::keys::backing_per_record()
+        && builds_over(builds, c, v).next().is_some()
+        && !builds_over(builds, c, v).any(|w| record_takes_over(data, function, builds, w, c))
+}
+
 /// Would [`mark_borrowed_captures`] ADOPT the capture named by local `c`?
 ///
 /// Asked through the record rather than off `c` alone, because that pass declines captures
@@ -1781,34 +1819,32 @@ pub(crate) fn backs_an_adopted_capture(
 /// that takes it over: any that does is the store's owner, whichever was built first
 /// (`@FR-L-CapOne`).
 fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
-    let name = function.name(c);
-    for w in 0..function.next_var() {
-        if !is_record_local(function, w) {
-            continue;
-        }
-        let Type::Reference(record, _) = function.tp(w) else {
-            continue;
-        };
-        let record = *record;
-        if !data.def(record).label().starts_with("__closure_") {
-            continue;
-        }
-        for a in 0..data.attributes(record) {
-            if capture_name(data, function, record, a) != name {
-                continue;
-            }
-            // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
-            if matches!(data.attr_type(record, a).base(), Type::Function(..)) {
-                continue;
-            }
-            if capture_attr_is_cascade_relevant(data, record, a)
-                && record_adopts_capture(data, function, builds, record, a)
-            {
-                return true;
-            }
-        }
+    (0..function.next_var()).any(|w| record_takes_over(data, function, builds, w, c))
+}
+
+/// [`capture_is_adopted`] for the record local `w` alone.
+fn record_takes_over(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    w: u16,
+    c: u16,
+) -> bool {
+    if !is_record_local(function, w) {
+        return false;
     }
-    false
+    let Type::Reference(record, _) = function.tp(w) else {
+        return false;
+    };
+    let record = *record;
+    data.def(record).label().starts_with("__closure_")
+        && (0..data.attributes(record)).any(|a| {
+            capture_name(data, function, record, a) == function.name(c)
+                // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
+                && !matches!(data.attr_type(record, a).base(), Type::Function(..))
+                && capture_attr_is_cascade_relevant(data, record, a)
+                && record_adopts_capture(data, function, builds, record, a)
+        })
 }
 
 /// The locals that BACK `start`, nearest first — the chain `frame_owns_capture_store` walks
@@ -2048,7 +2084,7 @@ fn captures_built_in_a_loop(
     set_dbref: u32,
     fn_closure: u32,
     in_loop: bool,
-    out: &mut HashSet<u16>,
+    out: &mut CaptureBuilds,
 ) {
     let inner = in_loop || matches!(node.unspan(), Value::Loop(_));
     if in_loop
@@ -2056,7 +2092,10 @@ fn captures_built_in_a_loop(
         && *d == set_dbref
         && let Some(c) = capture_arg_var(args.get(2), fn_closure)
     {
-        out.insert(c);
+        out.rebuilt_in_loop.insert(c);
+        if let Some(Value::Var(record)) = args.first().map(Value::unspan) {
+            out.records_built_in_loop.insert(*record);
+        }
     }
     node.unspan().for_each_child(&mut |ch| {
         captures_built_in_a_loop(ch, set_dbref, fn_closure, inner, out);

@@ -68,6 +68,34 @@ past an escape), `(L-CapOwn)` (:99, the take-over clause), `(L-CapOne)` (:147), 
 (2273, 2512, 2719 ×7, two unnumbered), `L-CapOwn/*` (1473–2504, 2747 ×5, seven unnumbered),
 `L-CapRebind/*`, `L-CapOne/*`; `tests/closure_share_use.rs` (three tests pinning M1's sites).
 
+**Owed here: a store left behind per pass.**  A closure written as an argument, over a local the
+loop gives a new value afterwards, keeps no store where the call is the last to use it
+(`closure_keep::records_ended_by_call`, loft#3079).  Three forms outlive that call, and each pass
+but the first two still leaves the local's old store unreleased; the answers are right.  A build in
+a local is released before its next build by an identity test (`release_on_rebuild`), which these
+are not given: one owner per closure value settles them.
+
+- the callee is a generator, and the `for` over it gives the local its new value:
+  `for x in walk(fn() -> integer { v[0]! }) { v = [i]; }`;
+- the callee hands the closure back: `g = same(fn() -> integer { v[0]! }); v = [i]; g()`;
+- another argument of the same call gives the local its new value.
+
+The last two are wrong where the elements run a drop hook: the closure owns the value it captured
+and releases it when it is built again, while the frame lets go of the loop's own backing only
+(`adopted_backing_detach`).  The backing from before the loop still names the released store, and its
+elements run their hooks out of it (`LOFT_STRICT_STORES=1` reports the read).  Expected, for
+`v = [D 1]; for i in 0..3 { both(fn() { v[0]!.n }, { v = [D i + 2]; v[0]!.n }) } fn() { v[0]!.n }`:
+`12 d1 23 d2 34 d3`, then `4 d4` through the returned closure, with no store read after its free.
+No cell pins it while it is wrong.
+
+A refusal would take both, at compile time and without a run-time test: a closure over a local whose
+elements run a drop hook, handed to a call it can outlive (the callee hands it back) or that binds
+the local in another argument, where the loop binds the local again.  For the other argument the
+cure to name is a statement of its own behind the call: `both(fn() { v[0]!.n }, n); v = [D n];` is
+right on both backends.  A copy taken ahead of the call (`w = v`) is no cure, since a droppable is
+not copied.  A closure handed back has no such rewrite yet.  The refusal's reach is not measured, and
+it is the owner's call.
+
 ### Steps
 
 **S1 — the per-function gate (S).**  `introspect_diff.sh --functions LIST` compares only the

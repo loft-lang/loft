@@ -331,11 +331,12 @@ def _chunk_name(chunk):
 
 
 def bound_memory():
-    """Hold every process started from here on to 4 GiB of address space where the platform can
-    (Linux): four programs run at a time on a 15 GB runner, and one that grows without end has to
-    fail by itself.  `LOFT_CHECK_MEMORY` names another number of GiB, 0 for none.  Called once the
-    tools are built, since a tool's own build takes more."""
-    gib = float(os.environ.get("LOFT_CHECK_MEMORY") or 4)
+    """Hold every process started from here on to 8 GiB of address space where the platform can
+    (Linux), so that a program that grows without end fails by itself.  Address space is more than
+    the memory a program uses: a walk over a deeply nested document reserves over 4 GiB of stacks
+    it hardly touches.  `LOFT_CHECK_MEMORY` names another number of GiB, 0 for none.  Called once
+    the tools are built, since a tool's own build takes more."""
+    gib = float(os.environ.get("LOFT_CHECK_MEMORY") or 8)
     if gib and sys.platform == "linux":
         import resource
         limit, (_, hard) = int(gib * (1 << 30)), resource.getrlimit(resource.RLIMIT_AS)
