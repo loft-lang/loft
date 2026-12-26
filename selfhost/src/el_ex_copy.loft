@@ -1435,6 +1435,69 @@ pub fn literal_backing(vars: el_vars::Vars, v: integer) -> integer {
 // by name.
 // `Parser::var_views_local`: does `v` borrow, through its deps and the stores minted for it
 // (`__vdb_N`, `__ref_N`: walked through), a local that is no parameter?
+// `Parser::nullable_record_views_a_temp` (`@FR-O-Witness` with `@FR-O-Buffer`): is `v` a nullable
+// record local that some bind in `code` hands a call which may answer an argument, where that
+// argument lives in a temporary of the statement (`t = pick(t, mk(3).code)`)?  The temporary has
+// no variable yet, so no borrow list names it.  Such a local takes the answer's own record, a view
+// of a store the statement releases: only a witnessed local copies out of it, never the buffer.  A
+// callee whose body is not read yet may answer any argument.  `LOFT_NO_TEMP_VIEW_UNRENAME=1`
+// answers no.
+pub fn nullable_record_views_a_temp(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) || env_variable("LOFT_NO_TEMP_VIEW_UNRENAME") != null {
+    return false;
+  }
+  vt = el_vars::tp(vars, v);
+  if !(vt is TyOptional) || !(match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false }) {
+    return false;
+  }
+  binds_a_temps_view(e, code, v)
+}
+
+fn binds_a_temps_view(e: el::El, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == v {
+      match el_ir::unspan(inner) {
+        NdCall { def_nr, args } => {
+          callee = el::def(e, def_nr);
+          if !starts_with(callee.name, "Op") {
+            unread = def_nr != e.context && callee.rust == "" && callee.native == "" && el_ir::is_null(callee.code[0] ?? ir::NdNull);
+            answers = el_types::deps(callee.returned[0] ?? ir::TyVoid);
+            for a in args {
+              if (unread || answers.contains(a#index)) && lives_in_a_temp(e, a) {
+                return true;
+              }
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if binds_a_temps_view(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `arg` the answer of a call, or a field or element read out of one?
+fn lives_in_a_temp(e: el::El, arg: ir::Node) -> boolean {
+  match el_ir::unspan(arg) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if own::is_projection_op(e.b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" {
+        len(args) > 0 && lives_in_a_temp(e, args[0])
+      } else {
+        !starts_with(nm, "Op")
+      }
+    },
+    NdCallRef { var: _, args: _ } => true,
+    _ => false
+  }
+}
+
 // `Parser::var_views_an_argument` (loft#1482): a local whose own borrows name a parameter — a
 // call that hands its argument back (`buf = keep(v)`).  Renamed onto the buffer, the caller
 // would adopt a view of its own argument: it takes `Bind`, copied in.

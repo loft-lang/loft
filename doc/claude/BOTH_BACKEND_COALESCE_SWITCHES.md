@@ -265,6 +265,12 @@ back once the body is whole and pass 2 copies the local into the buffer at each 
 rename: the store a bind displaces leaks, and a run that took the subject temp's store frees it
 twice or reads it after its release.  Guards
 `loft-suite/rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft`.
+The same holds for a returned nullable record local bound by a call that may answer an argument
+living in a temporary (`t = pick(t, mk(k).code)`), at the tail as well: the temporary has no
+variable the dep list could name (`Parser::nullable_record_views_a_temp`).
+**`LOFT_NO_TEMP_VIEW_UNRENAME=1`** keeps the rename, and the temporary's store is freed twice.
+Guard `O-Buffer/3057-…` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
 
 A `??`, `if` or `match` written to a nullable slot is bound to a name first when one of its arms
 is a captured record or a variable that holds one, so the slot takes a copy and the variable keeps

@@ -538,6 +538,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A nullable value built up in a loop and returned no longer stops the program.**
+`g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
+it is given, stopped with *a store was freed twice* on both backends.
+
 **A closure may capture a link to a text field.**  `q = &o.name; f = fn() -> text { q }` crashed
 the interpreter.  The closure now holds the text the link read when the closure was made, as it
 does for a link to a text variable.

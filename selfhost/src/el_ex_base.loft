@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_ex_copy;
 use el_length;
 use fold;
 use el_vars;
@@ -635,7 +636,7 @@ pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, bo
         views_another = true;
       }
     }
-    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) {
+    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) || el_ex_copy::nullable_record_views_a_temp(e, vars, code, r.local) {
       take_back_rename(e, vars, r);
     } else if dies_in_an_inner_block(code, r.local) {
       // Whether such a local's type runs a hook is known once every declaration is read

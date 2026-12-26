@@ -329,7 +329,13 @@ impl Parser {
         let mut block_locals = Vec::new();
         for r in renames {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
-            if views_another || binds_from_coalesce(&self.data.def(ctx).code, r.local) {
+            if views_another
+                || binds_from_coalesce(&self.data.def(ctx).code, r.local)
+                || self.nullable_record_views_a_temp(
+                    std::slice::from_ref(&self.data.def(ctx).code),
+                    r.local,
+                )
+            {
                 let def = &mut self.data.definitions[ctx as usize];
                 if let Some(name) =
                     take_back_rename(&mut def.attributes, &mut def.attr_names, &mut self.vars, &r)
@@ -786,8 +792,11 @@ impl Parser {
         let mixed_mid_return = self
             .mixed_mid_return_locals
             .contains(&(self.context, n.to_string()));
+        // `@FR-O-Witness` — the same mix, met whole at the tail.
+        let views_a_temp = !is_work_ref && self.nullable_record_views_a_temp(body, v);
         let allow_rename = !(bound_already
             || mixed_mid_return
+            || views_a_temp
             || unresolved_bind
             || renamed_too_late
             || nullable_vector_local
@@ -830,6 +839,7 @@ impl Parser {
             let held: Vec<&str> = [
                 ("bound_already", bound_already),
                 ("mixed_mid_return", mixed_mid_return),
+                ("views_a_temp", views_a_temp),
                 ("unresolved_bind", unresolved_bind),
                 ("renamed_too_late", renamed_too_late),
                 ("nullable_vector_local", nullable_vector_local),
@@ -931,6 +941,54 @@ impl Parser {
             return RetPromotion::AwaitReservedBuffer;
         }
         RetPromotion::Grow
+    }
+
+    /// `@FR-O-Witness` with `@FR-O-Buffer` — is `v` a nullable record local that some bind in
+    /// `code` hands a call which may answer an argument, where that argument lives in a temporary
+    /// of the statement (`t = pick(t, mk(3).code)`)?  The temporary has no variable yet, so no
+    /// borrow list names it.  Such a local takes the answer's own record, a view of a store the
+    /// statement releases, which only a witnessed local copies out of; renamed onto the buffer it
+    /// went on reading the released store.  A local that is never absent is written in place by
+    /// the bind and needs nothing.  A callee whose body is not read yet may answer any argument.
+    /// `LOFT_NO_TEMP_VIEW_UNRENAME=1` answers no.
+    fn nullable_record_views_a_temp(&self, code: &[Value], v: u16) -> bool {
+        let (inner, nullable) = self.vars.tp(v).peel_optional();
+        if !nullable
+            || !matches!(inner, Type::Reference(_, _) | Type::Enum(_, true, _))
+            || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_VIEW_UNRENAME").is_some())
+        {
+            return false;
+        }
+        code.iter().any(|op| {
+            op.any_node(&mut |n| {
+                let Value::Set(t, val) = n else {
+                    return false;
+                };
+                let Value::Call(d, args) = val.unspan() else {
+                    return false;
+                };
+                if *t != v || self.data.def(*d).name().starts_with("Op") {
+                    return false;
+                }
+                let unread = self.body_unread(*d);
+                let answers = self.data.def(*d).returned.depend();
+                args.iter().enumerate().any(|(i, a)| {
+                    (unread || answers.contains(&(i as u16))) && self.lives_in_a_temp(a)
+                })
+            })
+        })
+    }
+
+    /// Is `arg` the answer of a call, or a field or element read out of one?
+    fn lives_in_a_temp(&self, arg: &Value) -> bool {
+        match arg.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().is_some_and(|a| self.lives_in_a_temp(a))
+            }
+            Value::Call(d, _) => !self.data.def(*d).name().starts_with("Op"),
+            Value::CallRef(_, _) => true,
+            _ => false,
+        }
     }
 
     /// Does a value `materialize_return_into` would copy out of `tail` read `var`?  It descends

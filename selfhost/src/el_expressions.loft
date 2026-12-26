@@ -2033,7 +2033,7 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
       // the frame minted for it.  It is copied into the buffer instead, as Rust's
       // `classify_ret_promotion` decides; `LOFT_NO_CAPTURED_RETURN_COPY=1` renames it.)
       captured_here = !(el_types::base(el_vars::tp(vars, n)) is TyVector) && vars.cap_names.contains(el_vars::name_of(vars, n)) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null;
-      if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      if !captured_here && !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 && !el_ex_copy::nullable_record_views_a_temp(e, vars, code, n) {
         return n;
       }
       // (`@FR-R-Rebind`, U4, the bind form: a local whose one bind copies a by-value parameter

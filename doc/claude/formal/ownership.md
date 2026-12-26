@@ -543,7 +543,10 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 local a `return` answers before a `??` or a view of another store binds it
                 (`x = v[i]!`, `x = s.r`) is copied into the buffer at each return.  Renamed
                 onto it, the view pointed the buffer at the viewed store, and that store
-                was released through both names (loft#2965).  A CAPTURED such local — and one assigned
+                was released through both names (loft#2965).  A nullable record local bound
+                by a call that may answer an argument living in a TEMPORARY of the statement
+                (`t = pick(t, mk(k).code)`) is such a local too, though its dep list cannot
+                name the temporary (loft#3057).  A CAPTURED such local — and one assigned
                 more than once before a closure takes it — hands its witness to the
                 closure record at the build: a hidden owner slot beside the capture takes
                 the store the frame owned there, or the sentinel where the local held a

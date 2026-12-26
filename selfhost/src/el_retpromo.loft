@@ -530,7 +530,9 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // copied, never renamed: renamed, a null answer's default arm wrote into the sentinel
   // (loft#2233).  In a lambda with no buffer yet it awaits the reserved one.
   nullable_vector_local = !is_work_ref && vector_ret && (el_vars::tp(vars, v) is TyOptional || starts_with(ln, "__ncc_"));
-  allow_rename = !(bound_already || el_ex_base::mixed_mid_return(e, n) || el::unresolved_bind(e, v) || nullable_vector_local || wrong_shape || reassigned || declared_in_loop || returns_own_field || bound_to_vector_join || views_local || views_argument || (ctx.site == MID_RETURN && vector_ret));
+  // `@FR-O-Witness` — a nullable record local that a bind may leave viewing a temporary.
+  views_a_temp = !is_work_ref && el_ex_copy::nullable_record_views_a_temp(e, vars, code, v);
+  allow_rename = !(bound_already || el_ex_base::mixed_mid_return(e, n) || views_a_temp || el::unresolved_bind(e, v) || nullable_vector_local || wrong_shape || reassigned || declared_in_loop || returns_own_field || bound_to_vector_join || views_local || views_argument || (ctx.site == MID_RETURN && vector_ret));
   // A lambda whose buffer was reserved between the passes binds to it instead of renaming onto
   // it: the rename would put its argument slots out of the order the call site lowers against
   // (loft#1188).

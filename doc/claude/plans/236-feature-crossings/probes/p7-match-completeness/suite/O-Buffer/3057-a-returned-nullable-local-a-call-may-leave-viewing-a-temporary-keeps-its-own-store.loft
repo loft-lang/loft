@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-O-Buffer — a local that may view another store is never the function's return buffer: it
+// keeps its own store and is copied into the buffer at the exit.  A nullable record local bound by
+// a call that may answer its argument (`g = pick(g, mk(i).r)`) views the TEMPORARY that argument
+// lives in, which no borrow list names because it has no variable yet.  Renamed onto the buffer,
+// the local kept that view after the statement released the store: a read of a freed store, freed
+// again at the exit.
+// @FR-O-Witness: the local's binds mix a store of its own with a view.
+//
+// @catches: LOFT_NO_TEMP_VIEW_UNRENAME — the switch renames such a local onto the return buffer, which leaves it viewing a released store.
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1.
+
+struct R { v: integer, w: vector<integer> }
+
+struct Ex { r: R, p: (integer, R) }
+
+enum N { Lit { v: integer }, Two { a: N, b: N } }
+
+struct Coded { code: N }
+
+fn r(k: integer) -> R { R { v: k, w: [k] } }
+
+fn mk(k: integer) -> Ex { Ex { r: r(k), p: (1, r(k + 2)) } }
+
+fn coded(k: integer) -> Coded { Coded { code: Lit { v: k } } }
+
+fn pick(a: R?, b: R) -> R { if a == null { b } else { R { v: a!.v * 10 + b.v, w: [9] } } }
+
+fn join(a: N?, b: N) -> N { if a == null { b } else { Two { a: a!, b: b } } }
+
+fn a_field() -> R { g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g! }
+
+fn an_answer() -> R { g: R? = null; for i in 1..4 { g = pick(g, r(i)); } g! }
+
+fn a_tuple_member() -> R { g: R? = null; for i in 1..4 { g = pick(g, mk(i).p.1); } g! }
+
+fn answered_nullable() -> R? { g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g }
+
+fn once() -> R { g: R? = null; g = pick(g, mk(3).r); g! }
+
+fn in_the_body() -> R { g: R? = null; for i in 1..4 { if i == 3 { return g!; } g = pick(g, mk(i).r); } r(7) }
+
+fn declared_below() -> R { g: R? = null; for i in 1..4 { g = below(g, mk(i).r); } g! }
+
+fn below(a: R?, b: R) -> R { if a == null { b } else { R { v: a!.v * 10 + b.v, w: [9] } } }
+
+fn an_enum() -> N { t: N? = null; for i in 1..4 { t = join(t, coded(i).code); } t ?? Lit { v: -1 } }
+
+fn never_absent() -> R { g = r(0); for i in 1..4 { g = pick(null, mk(i).r); } g }
+
+fn named_first() -> R { g: R? = null; for i in 1..4 { x = mk(i); g = pick(g, x.r); } g! }
+
+#test
+fn test_a_loop_that_folds_over_temporaries() {
+  a = "{a_field()} {an_answer()} {a_tuple_member()} {answered_nullable()}";
+  assert(a == "{{v:123,w:[9]}} {{v:123,w:[9]}} {{v:345,w:[9]}} {{v:123,w:[9]}}", "a loop: {a}");
+  b = "{declared_below()} {an_enum()}";
+  assert(b == "{{v:123,w:[9]}} Two {{a:Two {{a:Lit {{v:1}},b:Lit {{v:2}}}},b:Lit {{v:3}}}}", "declared below, and an enum: {b}");
+}
+
+#test
+fn test_one_bind_and_a_return_in_the_body() {
+  a = "{once()} {in_the_body()}";
+  assert(a == "{{v:3,w:[3]}} {{v:12,w:[9]}}", "the temporary's own record, and the join of two: {a}");
+}
+
+#test
+fn test_what_was_right_stays_right() {
+  a = "{never_absent()} {named_first()}";
+  assert(a == "{{v:3,w:[3]}} {{v:123,w:[9]}}", "never absent, and named first: {a}");
+}
