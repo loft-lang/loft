@@ -1235,6 +1235,31 @@ impl Carries {
     }
 }
 
+/// `@FR-H-RefHome` — the references the record a call made in `buffer` holds.  A bind of the
+/// answer to the buffer's own variable (`h = f(s, h)`) forgets what the variable held before
+/// it; these are what it holds after.
+#[derive(Clone)]
+struct Refill {
+    buffer: u16,
+    points: Option<Pts>,
+    carried: Option<BTreeSet<u16>>,
+    linked: Option<BTreeSet<u16>>,
+}
+
+impl Refill {
+    fn put_back(&self, st: &mut State) {
+        if let Some(p) = &self.points {
+            st.points.insert(self.buffer, p.clone());
+        }
+        if let Some(c) = &self.carried {
+            st.carried.insert(self.buffer, c.clone());
+        }
+        if let Some(l) = &self.linked {
+            st.linked.insert(self.buffer, l.clone());
+        }
+    }
+}
+
 /// One record per creation site.
 #[derive(Clone, Default)]
 struct SiteRec {
@@ -1531,6 +1556,8 @@ struct Run<'a> {
     /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
     /// collection, from the IR's own binds.
     elem_hosts: BTreeMap<u16, u16>,
+    /// What the last call left in the buffer it was handed (`@FR-H-RefHome`).
+    refilled: Option<Refill>,
     /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
     /// (`leaving_points`) and one read through its holder after its record ended
     /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
@@ -2089,6 +2116,7 @@ fn run_fn<'a>(
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
+        refilled: None,
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),

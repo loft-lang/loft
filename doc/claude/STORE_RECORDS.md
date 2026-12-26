@@ -702,7 +702,10 @@ reference, so they veto no such finding (`points_found`).  A holder that leaves 
 back — still pointing at a store the frame released is a use after end (`leaving_points`);
 `LOFT_NO_REF_HOME=1` re-creates it.  A compiler temporary the frame frees, plainly or against the
 variable that may have taken its store, stays the owner of a record a reference is written from:
-`LOFT_NO_STAGED_REFERENCE=1` writes a reference to such a copy, and it reads as leaving.
+`LOFT_NO_STAGED_REFERENCE=1` writes a reference to such a copy, and it reads as leaving.  A callee
+makes its answer anew in the buffer it is handed, so what that record referred to before is gone
+and what the call linked into it stays when the answer is bound to the buffer's own variable
+(`h = f(s, h)`, `Run::refilled`).
 
 A closure record HOLDS what it captures: each capture slot, keyed by the record's store and
 offset, keeps the captured value, and the captured stores are handed on only when a value

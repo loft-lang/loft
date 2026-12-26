@@ -1079,6 +1079,7 @@ fn run_fn(
     taken_by: -1,
     taken: [],
     hosted_in: [],
+    refilled: [],
     fields_took: [],
     answer: sum_bottom(),
     answer_holds: false,
