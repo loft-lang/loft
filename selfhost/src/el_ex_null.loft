@@ -825,6 +825,7 @@ fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, wr
   or_text = if other == "" { "" } else { ", or `{name}#read as {other}` for {c} byte{if c == 1 { "" } else { "s" }}" };
   skip = if c > width { "; `{name}#after += {c - width}` skips bytes" } else { "" };
   el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  diagnostics::fix_last(e.diags, "leave the size out — `{name}#read as {written}`", "the file holds a `{written}` there — otherwise name the type of {c} bytes", "file I/O · @F40");
 }
 
 // The read itself, of type `rt` — the cast's, or (`read_target_type`) the type its destination
@@ -879,6 +880,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       wide = wire_binary_size(e, el_schema::content_type(e, inner));
       if given >= 0 && wide > 1 && given % wide != 0 {
         el::warn_past(e, "read-size-not-element-multiple", if at > 0 { el::past_node(e, arg!) + 1 + (at - el::past_node(e, arg!)) + 4 } else { e.at }, "f#read({given}) as vector<T> counts BYTES, and {given} is not a multiple of the {wide}-byte element width; this drops the trailing {given % wide} byte(s) and reads {given / wide} element(s)");
+        diagnostics::fix_last(e.diags, "pass the byte length — `element_count * {wide}`", "", "file I/O · @F40");
       }
       read = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp }]), n_code, ir::NdInt { n: row }]);
       return ex(el_ir::v_block([el_ir::v_set(tmp, ir::NdNull), read, ir::NdVar { n: tmp }], rt, "reading file"), rt);
@@ -1882,6 +1884,14 @@ pub fn refuse_step_by_name(e: el::El, vars: el_vars::Vars, at: integer, recv: ir
   shown = match el_ir::unspan(recv) { NdVar { n } => el_vars::written_name_of(vars, n), _ => "…" };
   written = if method { "{shown}.next()" } else { "next({shown})" };
   el::diag_error_coded(e, "step-written-as-call", at, "`{written}` is not the step: a cursor steps with `#next` after the place that holds it, `{shown}#next`");
+  place = el::start_pos_at(e, at);
+  if method {
+    diagnostics::fix_last_at(e.diags, "step the cursor with `#next`", "", "custom iterators · @F32", place.line, place.pos - 1, size(".next()"), "#next");
+  } else if shown != "…" {
+    diagnostics::fix_last_at(e.diags, "step the cursor with `#next`", "", "custom iterators · @F32", place.line, place.pos, size(written), "{shown}#next");
+  } else {
+    diagnostics::fix_last(e.diags, "step the cursor with `#next`", "write `#next` after the place `next(…)` was given", "custom iterators · @F32");
+  }
 }
 
 // `Parser::cursor_step` (`@FR-I-Cursor`): the `operator next` definition or bound stub for `tp`, or -1.

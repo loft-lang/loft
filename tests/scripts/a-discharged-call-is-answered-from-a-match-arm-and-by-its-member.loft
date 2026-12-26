@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A function that answers a discharged call: from the arms of a `match`, beside a literal or
+// another call, and by a vector member of the record the call made (loft#3077).  Loft in loft
+// refused each by name.
+//
+// CHANNEL: the assertions — each answer, read after a second call had the chance to take its store.
+// @falsified-at: 54a9bb815 — loft in loft: refused, "a function returning a record from something
+// other than a literal: block scalar_match" and "a `return` with a value of this type: TyVector".
+
+struct Slip { n: integer, t: text }
+struct Box { s: Slip, w: vector<integer> }
+
+fn made(i: integer) -> Slip? { if i == 9 { null } else { Slip { n: i, t: "t{i}" } } }
+fn boxed(i: integer) -> Box? { if i == 9 { null } else { Box { s: Slip { n: i, t: "s{i}" }, w: [i, i + 1] } } }
+
+fn from_calls(i: integer) -> Slip { match i { 2 => made(2)!, _ => made(i + 10)! } }
+fn beside_literal(i: integer) -> Slip { match i { 2 => made(2)!, 3 => Slip { n: 33, t: "x" }, _ => made(i + 20)! } }
+fn member_tail(i: integer) -> vector<integer> { boxed(i)!.w }
+fn member_return(i: integer) -> vector<integer> { return boxed(i)!.w; }
+fn member_early(i: integer) -> vector<integer> {
+  if i == 0 {
+    return [];
+  }
+  boxed(i)!.w
+}
+
+fn main() {
+  a = from_calls(2);
+  b = from_calls(5);
+  assert(a.n == 2 && a.t == "t2" && b.n == 15 && b.t == "t15", "{a} {b}");
+  c = beside_literal(2);
+  d = beside_literal(3);
+  e = beside_literal(4);
+  assert(c.t == "t2" && d.t == "x" && d.n == 33 && e.t == "t24", "{c} {d} {e}");
+  v = member_tail(4);
+  w = member_return(6);
+  x = member_early(7);
+  assert("{v} {w} {x} {len(member_early(0))}" == "[4,5] [6,7] [7,8] 0", "{v} {w} {x}");
+}

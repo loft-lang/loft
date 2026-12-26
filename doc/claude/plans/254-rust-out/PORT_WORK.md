@@ -113,6 +113,10 @@ The reading found more of the same, cured with them:
 - A `vector<T>?` answered by a comprehension or by a bare call, and a nullable vector proven present
   and written into a field, were refused:
   `tests/scripts/a-nullable-vector-answer-is-delivered-from-every-tail.loft`.
+- A `match` whose arms discharge a call, a vector member of a discharged call, and an early `return`
+  beside two calls that take a buffer were refused; the last kept `loft_ir::own` itself out.  A
+  vector function whose whole body is a `panic(…)` still is:
+  `tests/scripts/an-early-return-beside-two-calls-that-take-a-buffer.loft`.
 - A library was used without a `use` (`@FR-Disp-Trigger`) nowhere: `el_triggers.loft`,
   `el_auto_use.loft`, `selfhost/tests/triggers_test.loft`.
 - A `use` was looked for in fewer places than the Rust looks in (`LOFT_LIB`, `~/.loft/lib` and the
@@ -126,10 +130,8 @@ Left: `lil_middle` copies a node's children at each level of such a chain
 `place!` (`r.n! += 1`) is refused, its meaning not ruled; and a closure answered by a call and
 stored in a struct field, which the Rust refuses, is accepted and ends in a crash.
 
-Owed as well, and a whole feature that nobody has started: a library's private `type Handle = integer`,
-used as a number outside its file (`v[0]! + 1`, `v.sort()`, `sum(v)`), which the Rust refuses with
-`` `Handle` is abstract outside `units` `` (@C140, `src/parser/abstract_alias.rs`) and the port takes.
-Its cells are the refused programs of `tests/pub_visibility.rs`; read in the source, not run.
+Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
+`selfhost/src/abstract_alias.loft`, with its test).
 
 ## Part 5 — The port's package tool does what it says
 
@@ -181,30 +183,26 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 
 | Order | What | State |
 |---|---|---|
-| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash.sh` makes `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | run on the builds of this tree |
-| 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | read |
-| 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | read |
-| 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | the callers searched |
+| 1 | A source path with a backslash on a host where it is a name: `probes/src-ledger/backslash.sh` makes `weird\name.loft` and `weird/name.loft`; the Rust runs the first, the port the second | **done**: refused by the port on every host (`backslash_path.loft`, `selfhost/tests/backslash_path_test.loft`) |
+| 2 | The TLS sources: the port is handed ready `tls_lines` that `src/c/mod.rs` fills; nothing else lists the BearSSL files or builds the archive | **done** (`cgen_tls.loft`, `lil_tls.loft`, `selfhost/tests/cgen_tls_test.loft`) |
+| 3 | The wide ledger: `scripts/wide_ledger.py` and its Makefile targets read `LOFT_WIDE_LEDGER` output of the Rust binary | **done**: `scripts/wide_ledger.py --port` (`cgen_wide_ledger.loft`) |
+| 4 | The `.loft` tests in `selfhost/tests/` are run by `tests/selfhost.rs` alone | **done**: `selfhost/bench/run_selfhost_tests.py` |
 | 5 | Splitting into units left the two heading comments of the link directives behind (`cgen_units.loft`) | **done**, with the tests of `units.rs` and `split.rs` in `selfhost/tests/cgen_units_test.loft` and `cgen_split_test.loft` |
-| 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | read |
+| 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
 | 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  88 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), the pages a paged query fetches, the relayout of a tree and the network's repeats |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 
-**Done when** row 1 refuses the path (R18: `\` is an error on every host) and has a
-cell, rows 2 to 4 have a producer or a runner that needs no Rust, and row 6 is probed.
+**Done when** the rest of row 9 has its tests, and a running program is told of a `\` in a path
+(R18; how is question 4 of [QUESTIONS.md](QUESTIONS.md)).
 
 ## Part 8 — The tool's safeguards the port does not have
 
 From the last tranches of the ledger of the tests inside `src/` ([README § The rest of the
 tool](README.md#the-rest-of-the-tool)).  The security rows first.  "In the source" means the
-line was read here; the rest is the ledger pass's reading; none was run.
-
-| Order | Fault | Where | Checked |
-|---|---|---|---|
-| 5 | A diagnostic carries no fix: `--explain` shows nothing, and `loft fix` tries edits of its own.  The Rust adds a fix at some 150 places (`fix_last`), 16 of them with an edit | `diagnostics.loft`, the callers | in the source |
-| 11 | The store-records checker has no keyed re-mint rule (Part 9, item 2) | `store_records*.loft` | read |
+line was read here; the rest is the ledger pass's reading.  No row is open; what they left stands
+below the table.
 
 Done, each with a test that is red on its fault:
 
@@ -220,6 +218,8 @@ Done, each with a test that is red on its fault:
 | 14 | A program that serves can be swapped for its edited source: it is told where the source, the libraries and the tool are (`LOFT_LIVE_*`), the build it asks for says where it left the program (`LOFT_CHECK_ARTIFACT`), and one that cannot take over its world fails (`LOFT_CHECK_WORLD`).  The swap itself was not run on the port | `selfhost/tests/layout_test.loft` |
 | 4 | A diagnostic is shown with its source line, a caret and a count of the errors, in colour on a terminal, or one line each with `--errors=compact`: the Rust's text on 42 programs.  A program that is run is no longer judged as a test file: its `@EXPECT_…` comments expect nothing, and denied warnings stop a `--check` and not a run | `selfhost/tests/diagnostics_text_test.loft` |
 | 15 | A compiled program has the terminal: what it writes is seen as it writes it, and it reads what is typed.  The tool kept all of it until the program ended, and gave it no input.  A crash is named | `selfhost/crt/tests/crt.loft` |
+| 11 | The lifetime report knows a re-mint through a key | `selfhost/tests/lifetime_report_test.loft` |
+| 5 | A diagnostic says what to write instead, at the place it stands, and `loft fix` applies those edits alone; it guessed its own from the message.  On every program of the comparison: 74 fixes the same, none the Rust's alone, 2 the port's alone.  Codes the port does not raise bring none (`view-copied`, `walk-or-write` and 20 more) | `selfhost/tests/diagnostics_text_test.loft`; `probes/diag_compare.py --fixes` |
 | 6 | A fault that ends an interpreted program is shown with its source line and the calls that led there; a call too many names the function it was for, and what to write instead (`lil_fault`) | `tests/error_messages/cases/` 17–28: the 11 that compile give the Rust's text |
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
@@ -249,7 +249,7 @@ The kept image of the standard library is named by the content of its sources an
 `--migrate-long` changes code only (`selfhost/tests/migrate_long_test.loft`).  A string's `{ … }`
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
 
-Stand-ins that answer success: `debug`, `develop`, `cache prune`.  Their rows are in [src-ledger.tsv](src-ledger.tsv).
+`loft develop` and `loft cache status|prune` are ported (`selfhost/tests/develop_test.loft`, `cache_gc_test.loft`).
 
 **Done when** each row has a test that needs no Rust and goes red on the fault.
 
@@ -263,10 +263,12 @@ A condition of the switch (S7, R21).  Both compilers have the report, `LOFT_LIFE
    guarded free of that function a plain one.  [sites.tsv](probes/planted-free/sites.tsv) has
    128 places and what the Rust's checker says at each: `reported` for 40, `quiet` for 88.
    A quiet place is not always a miss: the plain free often harms nothing.
-2. **The rule the port lacks**: a re-mint through a key that ends the record the caller's store
-   held (`src/store_records/call.rs`, `shapes.rs`; off with `LOFT_RECORDS_NO_KEYED_REMINT_ENDS`).
-3. **The inspector.**  `introspect --show-ownership` prints the report's lines for the function
-   it shows.  The Rust gets this first; the port follows.
+2. **The rule the port lacked** — done: a re-mint through a key that ends the record the caller's
+   store held (off with `LOFT_RECORDS_NO_KEYED_REMINT_ENDS`).
+3. **The inspector** — done in both compilers: `introspect --show-ownership` prints the report's lines
+   for the function it shows.
+
+The 15 rows of `use_analysis.rs` have their tests in `selfhost/tests/lifetime_report_test.loft`.
 
 **Done when** item 1 still reads so, the port has a test for each of the 15 rows of
 `use_analysis.rs`, and both compilers' inspectors show the lines.

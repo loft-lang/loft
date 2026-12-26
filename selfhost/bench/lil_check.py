@@ -2168,7 +2168,8 @@ def main():
                     help="candidate or corpus programs to check (updates loft_in_loft.fails.tsv with --write)")
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
-    ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--timeout", type=int, default=int(os.environ.get("LOFT_CHECK_TIMEOUT") or 300),
+                    help="seconds one program may take; LOFT_CHECK_TIMEOUT gives a slower machine more")
     ap.add_argument("--shard", default=None, help="K/N: check one of N parts of the defined corpus, a program's part by a hash of its path")
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")

@@ -522,6 +522,8 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
   gone = if len(names) == 1 { "the node `{link}` names" } else { "{len(names)} nodes from the one `{link}` names on" };
   path = join(names, ".");
   el::diag_error(e, at, "`{link} = {link}.{path}` through a link to a list removes {gone}, and differs from the step `{link} = &{link}.{path}` by one `&` only: to remove, write `{word}`; to step on, write `{link} = &{link}.{path}`");
+  diagnostics::fix_last(e.diags, "remove with `{word}`", "the node `{link}` names is meant to go", "references `&T` · @F21");
+  diagnostics::fix_last(e.diags, "step with `{link} = &{link}.{path}`", "the code walks the list", "references `&T` · @F21");
   true
 }
 

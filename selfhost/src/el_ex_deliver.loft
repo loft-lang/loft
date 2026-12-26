@@ -397,7 +397,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           el::refuse(e, "a vector `return` before the body's end");
           return code;
         }
-      } else if tail_buf < 0 && early_lcall >= 0 && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
+      } else if tail_buf < 0 && early_lcall >= 0 && row >= 0 && (attr_nr(el::def(e, d), "__retbuf") >= 0 || el_ex_return::vector_buffer(e, vars) == rb) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
+        // (The buffer may carry the name of a work ref of the first pass: another call of the body
+        // that takes a buffer, `for d in listed(E) { … }`, moved the numbers since.)
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
             bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
@@ -1088,7 +1090,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // (So is a vector field of a user call's answer, `def(e, h).bounds` — `return_projects_into_local`'s
   // call leg, Rust's CopyBorrow — and a `reduce` block's accumulator, a fresh build
   // (`var_bound_from_fresh_call`): copied in on the second pass, `Bind`.)
-  call_field = !e.first_pass && call_field_tail(e, tail);
+  // (A held discharge's member, `made(2)!.w`, is `Bind` on its work ref from the first pass on.)
+  held_root = match ptail_blk { NdCall { args: hta } => if len(hta) > 0 && calls(e, ptail_blk, "OpGetField") && el_ex_base::held_discharge(hta[0]!) { el_types::deps(match el_ir::unspan(hta[0]!) { NdBlock { block: htb } => htb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid })[0] ?? -1 } else { -1 }, _ => -1 };
+  call_field = (!e.first_pass || held_root >= 0) && call_field_tail(e, tail);
   reduce_tail = !e.first_pass && match tail { NdBlock { block: rdb } => rdb[0].name == "reduce", _ => false };
   field_tail = field_tail || call_field;
   // (So is a vector member of a local tuple shadow, `__tp_p.0`, `@FR-F-ParamTuple`.)
@@ -1126,7 +1130,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     }
     // (A field of a local record at the tail: `Bind` on the record, copied in at the end.)
     if field_tail && local < 0 {
-      el_trace::retpromo(e, vars, place_root(e, ptail_blk), "Bind");
+      el_trace::retpromo(e, vars, if held_root >= 0 { held_root } else { place_root(e, ptail_blk) }, "Bind");
     }
     if tuple_tail >= 0 && local < 0 {
       el_trace::retpromo(e, vars, tuple_tail, "Bind");
@@ -2791,7 +2795,7 @@ pub fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
 // call leg — the answer may view the call's argument, so the field is copied before it escapes.
 fn call_field_tail(e: el::El, tail: ir::Node) -> boolean {
   match tail {
-    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), _ => false },
+    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), _ => el_ex_base::held_discharge(tfa[0]!) },
     _ => false
   }
 }

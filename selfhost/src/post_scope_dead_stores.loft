@@ -1942,6 +1942,7 @@ fn report_lost_sites(e: el::El, lost: vector<LostSite>, msg: text, def_file: tex
     seen += [PairU16 { a: ln, b: cl }];
     fl = if ls.has_pos && ls.file != "" { ls.file } else { def_file };
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
+    diagnostics::fix_last(e.diags, "bind a live reference: `{name} = &…`, and step with `{name} = &{name}.…`", "the write is meant to reach the place `{name}` was copied from", "reference · @F21");
   }
 }
 
@@ -2010,6 +2011,8 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     fl = if fw.has_pos && fw.file != "" { fw.file } else { def_file };
     msg = "'{name}' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.";
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
+    diagnostics::fix_last(e.diags, "bind a live reference: `{name} = &…`", "the write is meant to reach the place `{name}` was copied from", "reference · @F21");
+    diagnostics::fix_last(e.diags, "read the field of `{name}` after the write", "a copy WAS intended — then the written field is what should be read", "copy · @F106");
   }
 }
 
@@ -2043,6 +2046,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
           ppos = lookup_var_pos(vpos, pnm, def.position);
           pmsg = "'{pnm}' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.";
           diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", pmsg, def_file, ppos.a, ppos.b);
+          diagnostics::fix_last(e.diags, "declare the parameter `&`: `{pnm}: &…`", "the write is meant to reach the caller's `{pnm}`", "reference · @F21");
         }
         continue;
       }
@@ -2073,6 +2077,8 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
       pos = lookup_var_pos(vpos, name, def.position);
       msg = "'{name}' is mutated but its value is never read — the write is LOST. A whole-value bind (`{name} = …`) COPIES the heap value, so the mutation lands in the copy, not the source.";
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, def_file, pos.a, pos.b);
+      diagnostics::fix_last(e.diags, "bind a live reference: `{name} = &…`", "the write is meant to reach the source `{name}` was bound from", "reference · @F21");
+      diagnostics::fix_last(e.diags, "read `{name}` after the mutation", "a copy WAS intended — then the mutated `{name}` is what should be read", "copy · @F106");
     }
     report_lost_capture_writes(e, b, d_nr, mat, vs_copies, def_file, confined, apart, wm);
   }

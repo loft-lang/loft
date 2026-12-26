@@ -98,6 +98,8 @@ pub fn advise(e: el::El, d: integer, fields: const vector<integer>) {
       if last.attr - g.members[0]!.attr + 1 != len(g.members) {
         earlier = join([for m in g.members if m.attr != last.attr { "`{m.name}`" }], ", ");
         el::advise_past(e, "linked-group-apart", place(names, toks, last.name), "`{last.name}` shares one record set with {earlier}, which {if len(g.members) > 2 { "are" } else { "is" }} declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both");
+        diagnostics::fix_last(e.diags, "give `{last.name}` its own element type so the two stay independent", "they were meant to be separate collections", "keyed collections · @F7");
+        diagnostics::fix_last(e.diags, "declare them next to each other so the pairing reads as deliberate", "they were meant as two routes to one record set", "keyed collections · @F7");
       }
     }
   }
@@ -110,6 +112,8 @@ pub fn advise(e: el::El, d: integer, fields: const vector<integer>) {
         }
         if first != "" {
           el::advise_past(e, "linked-group-same-key", place(names, toks, later.name), "`{later.name}` and `{first}` are both `{later.route}` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `{later.name}` holds exactly what `{first}` holds");
+          diagnostics::fix_last(e.diags, "give `{later.name}` its own element type so the two tables stay apart", "they were meant to be separate tables", "keyed collections · @F7");
+          diagnostics::fix_last(e.diags, "remove `{later.name}`: it answers what `{first}` does", "a second route to the same records was meant", "keyed collections · @F7");
         }
       }
     }

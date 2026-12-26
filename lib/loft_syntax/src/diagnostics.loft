@@ -7,6 +7,9 @@
 // codes, script-desugar line remapping (`remap_lines`), and author-reach lint scoping (`LintScope`,
 // `loft#1260`, `loft#2364`).  The diagnostics collector of the catalogue (@I75).
 
+use diagnostics_fixes;
+pub use diagnostics_fixes::(Fix, Edit);
+
 pub DG_DEBUG = 0;
 pub DG_ADVICE = 1;
 pub DG_WARNING = 2;
@@ -17,25 +20,6 @@ pub SCOPE_NONE = 0;
 pub SCOPE_PROJECT = 1;
 pub SCOPE_DIRECTORY = 2;
 pub SCOPE_VIRTUAL = 3;
-
-// The rewrite of a fix that knows its place: `len` bytes at `line`:`col` become `text`, and
-// `len` 0 inserts there.
-pub struct Edit {
-  pub line: integer,
-  pub col: integer,
-  pub len: integer,
-  pub text: text,
-}
-
-// What to write instead: the second half of a diagnostic, shown on request (`--explain`).
-pub struct Fix {
-  pub title: text,
-  // What the author affirms by taking it; "" for a rewrite that the code alone decides
-  pub condition: text,
-  // The feature it uses and where to read of it, as `null coalescing · @F2`
-  pub door: text,
-  pub edit: vector<Edit> = [],
-}
 
 pub struct DiagEntry {
   pub level: integer,
@@ -206,6 +190,7 @@ pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_
     line: ln,
     col: cl,
     walk: d.walk_key,
+    fixes: diagnostics_fixes::of_code(code),
   }];
   if lvl > d.max_level {
     d.max_level = lvl;
@@ -232,6 +217,14 @@ pub fn fix_last_at(d: Diagnostics, title: text, condition: text, door: text, ln:
     door: door,
     edit: [Edit { line: ln, col: cl, len: length, text: write }],
   }];
+}
+
+// The rewrite of the first fix of the diagnostic just added: one its code alone words.
+pub fn edit_last(d: Diagnostics, ln: integer, cl: integer, length: integer, write: text) {
+  if d.last_dropped || len(d.entries) == 0 || len(d.entries[-1]!.fixes) == 0 || ln <= 0 {
+    return;
+  }
+  d.entries[-1]!.fixes[0]!.edit = [Edit { line: ln, col: cl, len: length, text: write }];
 }
 
 pub fn add_at(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: integer, cl: integer) {
@@ -262,6 +255,11 @@ pub fn remap_lines(d: Diagnostics, target_file: text, line_map: vector<integer>)
   for e in d.entries {
     if e.file == target_file && e.line >= 1 && e.line <= len(line_map) {
       e.line = line_map[e.line - 1]!;
+      for f in e.fixes {
+        for w in f.edit {
+          w.line = line_map[w.line - 1] ?? w.line;
+        }
+      }
     }
   }
 }

@@ -216,6 +216,7 @@ pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sig
   cure = if len(op) == 1 { quotient } else if known { "{left} = {quotient}" } else { "a = {quotient}" };
   who = if known { "`{owner}`" } else { "the divisor" };
   el::diag_error_coded(e, "default-as-divisor", el::past_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
+  diagnostics::fix_last(e.diags, "give the answer the default — `{cure}`", "0 is the right answer when {who} is missing or 0", "null coalescing · @F2");
 }
 
 fn is_number(t: ir::TypeT) -> boolean {
@@ -495,6 +496,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     if nn_fld != "" {
       // loft#1003 — a `??` after a not-null field read is warned as `redundant-coalesce`.
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
+      from = el::pos_at(e, el::past_node(e, l) - 1);
+      to = el::pos_at(e, el::past_node(e, r) - 1);
+      if from.line == to.line { diagnostics::edit_last(e.diags, from.line, from.pos, to.pos - from.pos, ""); }
     }
   }
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`

@@ -405,6 +405,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
               e.unhinted_set_refused = true;
               for sn in names {
                 diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "untyped-lambda-at-overload-set", "cannot infer the type of lambda parameter '{sn}': {uset}, so no single definition types the lambda — write its types, `fn({sn}: <type>) -> <ret> {{ … }}`", e.file, e.p.line[at] ?? 0, e.p.col[at] ?? 0);
+                diagnostics::fix_last(e.diags, "spell the lambda `fn({sn}: <type>) -> <ret> {{ … }}` with the types the intended definition takes", "the type picks the definition the call is meant to reach", "multiple dispatch · @F122");
               }
             }
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
