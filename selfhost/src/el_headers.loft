@@ -390,6 +390,11 @@ pub fn try_place_library(
   if hdir == "" || e.sandboxed {
     return false;
   }
+  // A file is parsed or placed, the same in both passes: one parsed because a stub had no type
+  // yet would find that type later, and the program would hold the file twice.
+  if is_parsed_source(e, f) {
+    return false;
+  }
   canon = el::absolute(f);
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {

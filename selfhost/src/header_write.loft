@@ -57,6 +57,36 @@ fn is_spelled_def(def: ir::Definition) -> boolean {
   def.name.starts_with("__tuple<") || def.name.starts_with("__nullable<") || def.name.starts_with("main_vector<") || def.instance_of >= 0
 }
 
+// `Data::parse_bodies`: a body that a header carries, as the parse left it.  The program that
+// places the file runs the scope pass over its copy, so a scoped body would be scoped twice.
+pub struct ParseBody {
+  pub d: integer,
+  pub code: vector<ir::Node>,
+  pub variables: ir::Function,
+}
+
+// The bodies of `b` a header carries, taken before the scope pass changes them.
+pub fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
+  out: hash<ParseBody[d]> = [];
+  for d in b.data.definitions {
+    if len(d.code) > 0 && per_file::body_carried(b, d#index) {
+      out += [ParseBody { d: d#index, code: d.code, variables: d.variables }];
+    }
+  }
+  out
+}
+
+// `headers::declaration_of`: definition `d` with the body its header holds.
+fn declared_with(b: ir::Bundle, bodies: hash<ParseBody[d]>, d: integer) -> ir::Definition {
+  out = b.data.definitions[d]!;
+  pb = bodies[d];
+  if pb != null {
+    out.code = pb.code;
+    out.variables = pb.variables;
+  }
+  out
+}
+
 // `own_of`: the definitions belonging to `source`'s own declarations (`0..own` in the header).
 pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
   out: vector<integer> = [];
@@ -64,8 +94,9 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     if d.source != source {
       continue;
     }
-    // Skip spelled types and their cascades, DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    // Skip what the program makes for its own calls — spelled types and their cascades, a generic's
+    // instance — and DT_VECTOR (6) and DT_UNKNOWN (0).
+    if is_spelled_def(d) || per_file::is_instance(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -280,8 +311,8 @@ fn remap_node(n: ir::Node, dm: hash<DefMapEntry[old_d]>, names: per_file::FileNa
   }
 }
 
-fn declaration_copy(b: ir::Bundle, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
-  orig = b.data.definitions[d_nr]!;
+fn declaration_copy(b: ir::Bundle, bodies: hash<ParseBody[d]>, d_nr: integer, dm: hash<DefMapEntry[old_d]>, tm: hash<TypeMapEntry[old_tp]>, names: per_file::FileNames, rows: hash<type_rows::RowArgs[op]>, row_to: hash<type_rows::RowTo[old]>, nums: hash<per_file::NumberArg[op]>) -> ir::Definition {
+  orig = declared_with(b, bodies, d_nr);
   keep_body = per_file::body_carried(b, d_nr);
   out = orig;
   out.source = HEADER_SOURCE;
@@ -416,6 +447,7 @@ pub fn compute_api_stamp(hdr_defs: vector<ir::Definition>, own_count: integer, f
 #long "inherited"
 pub fn write_header_for_source(
   b: ir::Bundle,
+  bodies: hash<ParseBody[d]>,
   st: per_file::PlacedState,
   c_refuses: vector<text>,
   proof: opt_non_sentinel::Proof,
@@ -442,12 +474,12 @@ pub fn write_header_for_source(
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];
   for d_nr in own_defs {
-    collect_refs_def(b.data.definitions[d_nr]!, per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    collect_refs_def(declared_with(b, bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
   }
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
-    def = b.data.definitions[d_nr]!;
+    def = declared_with(b, bodies, d_nr);
     if per_file::body_carried(b, d_nr) {
       for c in def.code { type_rows::collect(c, rows, body_tps); }
     }
@@ -515,7 +547,7 @@ pub fn write_header_for_source(
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_defs += [declaration_copy(b, bodies, d_nr, dm, tm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -647,7 +679,7 @@ pub fn write_header_for_source(
 }
 
 // Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
-pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text {
+pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState) -> text {
   wdir = per_file::write_dir();
   cdir = per_file::check_dir();
   if wdir == "" && cdir == "" {
@@ -673,7 +705,7 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, st, c_refuses, proof, s, hp) {
+      if !write_header_for_source(b, bodies, st, c_refuses, proof, s, hp) {
         return "cannot write header {hp}";
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {

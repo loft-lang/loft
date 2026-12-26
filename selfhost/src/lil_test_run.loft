@@ -595,6 +595,11 @@ pub fn compile_bundle_with_placed(
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+        with_headers = per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "";
+        bodies: hash<header_write::ParseBody[d]> = [];
+        if with_headers {
+          bodies = header_write::parse_bodies(b);
+        }
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
         if len(sr) > 0 {
           rep.stop_code = 5;
@@ -602,8 +607,8 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         e.placed.scoped = true;
-        if per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "" {
-          header_write::write_or_check_headers(b, e.placed);
+        if with_headers {
+          header_write::write_or_check_headers(b, bodies, e.placed);
         }
         pr = ir_passes::close_program(b, filled: scope_placed_facts::filled_elsewhere(e.placed));
         if len(pr) > 0 {

@@ -4478,6 +4478,56 @@ fn a_placed_library_reads_the_programs_types_whoever_calls_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-Art-Key` — an operand of a body that travels may hold a flag in the type number's top bit
+/// (a source given away, a linked group's view): the header names the type under it, and the
+/// program that places the file writes the flag back beside its own number.  `b` before `q` moves
+/// every type.  By hand: `x.next` is `mk(5)`, 5 then 6; the hash is emptied and filled with one.
+/// @falsified-at cb070dee8c: "no type ?32870 (in n_two)", the number with its flag.
+#[test]
+fn a_travelling_body_keeps_the_flag_beside_a_type_number() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("flagged");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (name, text) in [
+        (
+            "lib/b.loft",
+            "pub struct Bs { z: text }\npub struct Bt { z: vector<Bs>, w: hash<Bs[z]> }\n\
+             pub fn b1(n: integer) -> integer { t = Bt { z: [Bs { z: \"a\" }] }; n + len(t.z) }\n",
+        ),
+        (
+            "lib/q.loft",
+            r#"pub struct N { v: integer, next: N? }
+struct Pk { a: integer, b: text }
+struct Two { m: hash<Pk[b]>, s: sorted<Pk[a]> }
+fn mk(n: integer) -> N { N { v: n, next: N { v: n + 1 } } }
+pub fn two(o: &text, n: integer) {
+  x = N { v: 1, next: mk(n) };
+  x.next = mk(n + 1);
+  t = Two { m: [Pk { a: n, b: "k" }] };
+  t.m = [];
+  t.m += [Pk { a: 7, b: "z" }];
+  o += "{x.next!.v} {x.next!.next!.v} {len(t.m)} {t.m["z"]!.a}";
+}
+"#,
+        ),
+    ] {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for (used, more, want) in [
+        ("", "", "s5 6 1 7"),
+        ("use b;\n", " println(\"{b::b1(1)}\");", "s5 6 1 7\n2"),
+    ] {
+        let main = format!(
+            "{used}use q;\nstruct M {{ a: text }}\nfn main() {{ m = M {{ a: \"s\" }}; \
+             q::two(m.a, 4); println(m.a);{more} }}\n"
+        );
+        fa::write(dir.join("main.loft"), &main).expect("write the program");
+        assert_eq!(build(loft, &dir).answer, want, "with `{used}`");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249) — a library's unit holds no number of the program it was built
 /// for: written fresh by a program that uses `q` alone and by one that uses `b` before it, which
 /// moves every function and type, the unit is the same text.  A number left in it is read by
