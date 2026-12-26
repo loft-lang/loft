@@ -1115,6 +1115,10 @@ program ("a store was freed twice") or leaked one value.  Any other name was rig
 record, an interpreted program read the element after it was gone: it answered the new value, or
 stopped on freed memory.  `cur` is now a copy, as it was in a compiled program.
 
+**A write into a nullable field of a loop variable reaches the element, whatever is written.**  In
+`for k in x.m { k.o = f(1); }` the value was lost when it came from a call or was `null`; a literal
+arrived (#3070).
+
 **A returned closure keeps what the closure inside it captured.**  With `f` bound to one closure over
 `v`, and to another in a branch, `return fn() { f() + 1 }` could read `v` after it was released: a wrong
 answer, or a stop (#3073).
