@@ -4422,9 +4422,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // an arm that returns and the code after it) leave the cell one owner on each run,
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
             let body = self.data.def(parent_d).code().clone();
+            let cell = (self.vars).var(crate::variables::VarName::written(name));
             let coexist = |a: u32, b: u32| {
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
-                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+                    || !crate::scopes::lambdas_are_mutually_exclusive(&self.data, &body, a, b, cell)
             };
             let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
                 capturing[i + 1..]
@@ -4687,12 +4688,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         crate::typedef::lay_out_late(&mut self.data, &mut self.database, closure_rec);
     }
 
-    /// Record that the closure record `rec`'s attribute `name` shares the captured vector of
-    /// type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture shares its
-    /// pointee, as `closure_attr_type` stores it.
+    /// Record that the closure record `rec`'s attribute `name` shares the captured vector or keyed
+    /// collection of type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture
+    /// shares its pointee, as `closure_attr_type` stores it.
     pub(super) fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
         let tp = tp.peel_link();
-        if matches!(tp, Type::Vector(_, _)) {
+        if matches!(tp, Type::Vector(_, _)) || is_keyed(tp) {
             self.data
                 .closure_shared_vectors
                 .insert((rec, name.to_string()), tp.clone());
@@ -4881,6 +4882,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let walk_src = self.extract_walk_source(&expr, &in_type);
         let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
+        let named_source = self.name_loop_source(&id, &mut expr, &mut in_type);
         if matches!(in_type, Type::Vector(_, _)) {
             let vec_var = self.create_unique("vector", &in_type);
             // The loop iterates THIS temp, so its identity is load-bearing: materialising it
@@ -5079,6 +5081,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else {
             None
         };
+        if let Some(bind) = named_source {
+            fill = Value::Insert(vec![bind, fill]);
+        }
         let loop_state_var = self.vars.loop_state_var(for_var);
         let walk_rw = Self::build_walk_rewrite(
             walk_src,
