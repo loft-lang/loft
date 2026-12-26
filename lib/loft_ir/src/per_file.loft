@@ -407,6 +407,12 @@ pub fn is_made_for_calls(def: ir::Definition) -> boolean {
   is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
 }
 
+// A function's copy for one call shape (`n_two@st1`, `rewrite@cp4`): its origin's header does not
+// hold it, and a program that calls that shape makes its own.
+pub fn is_call_twin(def: ir::Definition) -> boolean {
+  def.def_type == 1 && (def.name.find("@st") != null || def.name.find("@cp") != null)
+}
+
 // `Data::is_synthesized_cascade`: a drop or copy cascade the compiler wrote.
 pub fn is_synthesized_cascade(b: ir::Bundle, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {

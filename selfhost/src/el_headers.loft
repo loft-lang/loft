@@ -244,7 +244,7 @@ fn build_def_lookup(e: el::El, tn: lib_ids::TypeNames) -> hash<KeyLookupEntry[ke
       }
     }
     lbl = per_file::get_source_label(e.placed, e.b, d.source);
-    dk = "{lbl}::{d.name}";
+    dk = header_write::variant_key(e.b, lbl, d);
     if out[dk] == null {
       out += [KeyLookupEntry { key: dk, def_nr: d#index }];
     }
@@ -376,7 +376,12 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
 // `headers::made_by_reader`: a stub the reader makes a definition of, as the parser makes it where
 // it meets the type — a tuple's record, a vector's store wrapper, a struct's `__nullable<S>`.
 fn made_by_reader(stub: ir::Definition) -> boolean {
-  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub)
+  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub) || variant_stub(stub)
+}
+
+// `Null` or `Some` of a `__nullable<S>`, made with its enum (`header_write::make_stub`).
+fn variant_stub(stub: ir::Definition) -> boolean {
+  stub.def_type == el::DT_ENUM_VALUE && stub.parent >= 0
 }
 
 fn nullable_stub(stub: ir::Definition) -> boolean {
@@ -402,6 +407,10 @@ fn make_stubs(e: el::El, hdr: LoadedHeader, made: vector<integer>, names: per_fi
       for t in types {
         header_write::collect_refs_type(t, named, rows);
       }
+      if variant_stub(stub) {
+        stub.parent = map_placed_def(stub.parent, hdr.own, placed_own, stub_map);
+        named = [stub.parent];
+      }
       if len([for n in named if n >= TUPLE_MARK && n < LATE_MARK { 1 }]) > 0 {
         waits += [si];
         continue;
@@ -421,6 +430,10 @@ fn make_stubs(e: el::El, hdr: LoadedHeader, made: vector<integer>, names: per_fi
 }
 
 fn made_stub(e: el::El, stub: ir::Definition, types: vector<ir::TypeT>) -> integer {
+  if variant_stub(stub) {
+    at = stub.name.rfind("::") ?? -2;
+    return el::variant_of(e, stub.parent, stub.name[at + 2..stub.name.size()]);
+  }
   if nullable_stub(stub) {
     return match types[0]! { TyReference { n } => el_types::nullable_enum_for(e, n), _ => -1 };
   }
