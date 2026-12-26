@@ -3080,11 +3080,14 @@ void loft_crt_vec_clear(int64_t store, int64_t rec, int64_t pos) {
  * A lookup's values are pushed one part at a time onto a KEY STACK, and the find takes the top
  * `n` parts: a key may itself be a lookup (`h[g[k].name]`), whose parts are pushed and popped
  * before the outer one's are pushed.  A text part is copied, so it outlives the interpreter's
- * text it came from until the find pops it. */
+ * text it came from until the find that pops it is done. */
 #define LOFT_CRT_KEYS 256
 static loft_kv loft_crt_kv[LOFT_CRT_KEYS];
 static char *loft_crt_kv_owned[LOFT_CRT_KEYS];
 static int loft_crt_nkv = 0;
+/* The text copies of the parts popped last: the lookup that popped them still reads them. */
+static char *loft_crt_kv_popped[LOFT_CRT_KEYS];
+static int loft_crt_npopped = 0;
 
 static void loft_crt_key_push(loft_cx *cx, loft_kv k, char *owned) {
     if (loft_crt_nkv >= LOFT_CRT_KEYS) {
@@ -3127,11 +3130,14 @@ void loft_crt_key_view(int64_t store, int64_t at) {
     loft_crt_key_push(cx, loft_kv_text(cx, *(const loft_str *) loft_crt_slot_at(cx, store, at)), 0);
 }
 
-/* The top `n` parts popped, their text copies released. */
+/* The top `n` parts popped.  A lookup copies its parts and pops them before it searches, so that a
+ * fault leaves no part behind; their texts are released by the next pop, when it is done. */
 static void loft_crt_key_pop(loft_cx *cx, int64_t n) {
+    (void) cx;
+    while (loft_crt_npopped > 0) free(loft_crt_kv_popped[--loft_crt_npopped]);
     while (n-- > 0 && loft_crt_nkv > 0) {
         loft_crt_nkv--;
-        free(loft_crt_kv_owned[loft_crt_nkv]);
+        if (loft_crt_kv_owned[loft_crt_nkv]) loft_crt_kv_popped[loft_crt_npopped++] = loft_crt_kv_owned[loft_crt_nkv];
         loft_crt_kv_owned[loft_crt_nkv] = 0;
     }
 }

@@ -670,9 +670,10 @@ ended in a segmentation fault; it now stops the program with the assertion's mes
 **A variant without fields that has a method of its own is no longer lost.**  With
 `enum Mix { Dot, Sq { side: integer }, Gap }` and a method on `Dot` and on `Gap`, `m: Mix = Mix.Gap`
 printed `null`, matched no arm, and `m.area()` answered `Dot`'s number (loft#3042).  It is now the
-value you wrote.  **If you saved such values:** a store written by an earlier release holds `null`
-for each of them, and which variant it was is not in the file, so it cannot be recovered.  The
-rest of that store loads as it was, and what you save from now on is right.
+value you wrote.  **If you saved such values, save them again:** a file written by 2026.12.0 or
+earlier holds `null` for each of them, and its method answers `null` where that release answered
+another variant's.  Which variant it was is not in the file, so it cannot be recovered.  A variant
+without a method of its own and the rest of the file read right, as does what you save from now on.
 
 **A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
 `struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
