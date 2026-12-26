@@ -1749,7 +1749,7 @@ impl Parser {
             return Type::Unknown(0);
         }
         let d_nr = self.fn_value_def(d_nr);
-        *code = Value::Int(d_nr as i32);
+        *code = self.named_fn_value(d_nr);
         self.data.def_used(d_nr);
         let n_args = self.data.attributes(d_nr);
         let arg_types: Vec<Type> = (0..n_args).map(|a| self.data.attr_type(d_nr, a)).collect();
@@ -3414,7 +3414,24 @@ that variable, field or element by its own name"
             *code = Value::FnRef(value_d as i32, u16::MAX, Box::new(tp));
         } else {
             let d_nr = self.fn_value_def(d_nr);
-            *code = Value::Int(d_nr as i32);
+            *code = self.named_fn_value(d_nr);
+        }
+    }
+
+    /// The value a function named without a call is: `d_nr` by its bare number, or — in a body
+    /// other files' units copy (`Data::body_travels`) — as the typed node a lambda's value is.
+    /// A header numbers a definition anew for each program that places it, and a bare number
+    /// cannot be told from an integer the author wrote.
+    pub(crate) fn named_fn_value(&self, d_nr: u32) -> Value {
+        self.fn_number_value(d_nr as i32, &self.lambda_fn_type(d_nr))
+    }
+
+    /// [`Self::named_fn_value`] of the function numbered `d`, of type `tp`.
+    fn fn_number_value(&self, d: i32, tp: &Type) -> Value {
+        if self.context != u32::MAX && self.data.body_travels(self.context) {
+            Value::FnRef(d, u16::MAX, Box::new(tp.clone()))
+        } else {
+            Value::Int(d)
         }
     }
 
@@ -9107,7 +9124,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             {
                 self.fn_ref_slot_through_temp(src, in_t)
             }
-            Value::Int(_) | Value::Call(_, _) => self.fn_ref_slot_through_temp(src, in_t),
+            Value::Int(_) | Value::Call(_, _) | Value::FnRef(_, u16::MAX, _) => {
+                self.fn_ref_slot_through_temp(src, in_t)
+            }
             _ => (src.clone(), Vec::new()),
         }
     }
@@ -9116,13 +9135,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// its fn type: the slot is written from the temporary's projection (`FnRefDnr`).
     fn fn_ref_slot_through_temp(&mut self, src: &Value, in_t: &Type) -> (Value, Vec<Value>) {
         let fn_type = in_t.without_deps();
+        let src = match src.unspan() {
+            Value::Int(d) if *d > 0 => self.fn_number_value(*d, &fn_type),
+            _ => src.clone(),
+        };
         let tmp = self.create_unique("__fn_ref_tmp", &fn_type);
         self.vars.defined(tmp);
         self.vars.set_skip_free(tmp);
         if !self.first_pass {
             self.change_var_type(tmp, &fn_type);
         }
-        (Value::FnRefDnr(tmp), vec![v_set(tmp, src.clone())])
+        (Value::FnRefDnr(tmp), vec![v_set(tmp, src)])
     }
 
     pub(crate) fn is_field(&self, val: &Value) -> bool {

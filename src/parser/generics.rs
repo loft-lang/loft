@@ -2062,40 +2062,35 @@ impl Parser {
         bindings: &[(u32, Type)],
     ) {
         code.for_each_child_mut(&mut |c| self.resolve_pending_reflection(c, bindings));
-        let concrete_from = |this: &mut Self, expr: Option<Value>, idx: i32| -> Type {
+        let concrete_from = |this: &mut Self, expr: Option<Value>, asked: &Type| -> Type {
             if let Some(Value::Var(v)) = expr.as_ref().map(Value::unspan)
                 && (*v as usize) < this.vars.count() as usize
             {
                 return this.vars.tp(*v).clone();
             }
-            this.pending_reflect_types
-                .get(idx as usize)
-                .cloned()
-                .map_or(Type::Unknown(0), |t| {
-                    let sub = Self::substitute_all(t, bindings);
-                    this.close_open(&sub, bindings)
-                })
+            let sub = Self::substitute_all(asked.clone(), bindings);
+            this.close_open(&sub, bindings)
         };
         if let Value::Call(d_nr, args) = code.unspan() {
             let d_nr = *d_nr;
             if args.len() == 3
                 && matches!(args[0].unspan(), Value::Int(Self::REFLECT_TYPE_PENDING))
-                && let Value::Int(idx) = *args[2].unspan()
+                && let Value::Block(asked) = args[2].unspan()
             {
                 let a1 = args[1].clone();
-                let concrete = concrete_from(self, Some(a1), idx);
+                let concrete = concrete_from(self, Some(a1), &asked.result);
                 let kt = self.reflect_type_id(&concrete);
                 *code = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
                 return;
             }
-            if args.len() == 4
+            if args.len() == 5
                 && matches!(args[2].unspan(), Value::Int(Self::REFLECT_FIELD_PENDING))
-                && let Value::Int(packed) = *args[3].unspan()
+                && let (Value::Int(stride), Value::Block(asked)) =
+                    (args[3].unspan(), args[4].unspan())
             {
-                let idx = packed & 0x00FF_FFFF;
-                let stride = (packed >> 24) & 0xFF;
+                let stride = *stride;
                 let (a0, a1) = (args[0].clone(), args[1].clone());
-                let concrete = concrete_from(self, Some(a0.clone()), idx)
+                let concrete = concrete_from(self, Some(a0.clone()), &asked.result)
                     .peel_link()
                     .clone();
                 let is_record = matches!(&concrete, Type::Reference(cd, _)
@@ -2121,9 +2116,9 @@ impl Parser {
             }
             if args.len() == 2
                 && matches!(args[0].unspan(), Value::Int(Self::TYPE_NAME_PENDING))
-                && let Value::Int(idx) = *args[1].unspan()
+                && let Value::Block(asked) = args[1].unspan()
             {
-                let concrete = concrete_from(self, None, idx);
+                let concrete = concrete_from(self, None, &asked.result);
                 *code = Value::Text(self.data.display_type_name(&concrete));
             }
         }

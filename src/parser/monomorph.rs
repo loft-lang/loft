@@ -2650,6 +2650,14 @@ impl Parser {
         )
     }
 
+    /// The file [`Parser::file_member`] held as definition `d`.
+    fn file_of_member(&self, d: i32) -> Option<u16> {
+        u32::try_from(d)
+            .ok()
+            .filter(|&d| d < self.data.definitions())
+            .map(|d| self.data.def(d).source)
+    }
+
     pub(super) fn lower_set_call(&mut self, bl: &crate::data::Block) -> Value {
         let expected = bl.result.clone();
         let mut source = u16::MAX;
@@ -2660,8 +2668,8 @@ impl Parser {
         let mut named: Vec<(String, Value, Type)> = Vec::new();
         for (i, op) in bl.operators.iter().enumerate() {
             match (i, op.unspan().clone()) {
-                (0, Value::Int(s)) => source = u16::try_from(s).unwrap_or(u16::MAX),
-                (1, Value::Int(s)) => home = u16::try_from(s).unwrap_or(home),
+                (0, Value::Int(d)) => source = self.file_of_member(d).unwrap_or(u16::MAX),
+                (1, Value::Int(d)) => home = self.file_of_member(d).unwrap_or(home),
                 (2, Value::Text(n)) => name = n,
                 (_, Value::Block(a)) if a.name == Self::TV_SELECT_ARG => {
                     let a = *a;

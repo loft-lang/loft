@@ -1053,6 +1053,8 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        // Before the first question of who may call a function (`Data::callable_elsewhere`).
+        self.data.note_copied_callees();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
         // its callee's parameters are read before any promotion renumbers them.
         crate::timeout::checkpoint_phase("parse/loop-walks");
