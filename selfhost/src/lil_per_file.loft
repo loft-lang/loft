@@ -606,6 +606,17 @@ fn take_header_file(from: text, state: text, name: text) {
   _ = move("{from}/{name}", dst);
 }
 
+// The header `stem` with what lies beside it, the `.hdr` itself last: a job that finds it finds its
+// keys, and a build stopped before it leaves the file without a header, so the next one builds it.
+fn take_header(from: text, state: text, stem: text) {
+  for nm in list_dir(from) ?? [] {
+    if nm.starts_with("{stem}.hdr.") {
+      take_header_file(from, state, nm);
+    }
+  }
+  take_header_file(from, state, "{stem}.hdr");
+}
+
 // The file the header named `stem` describes, from the uses of the headers beside it and of the
 // ones the build holds.
 fn file_of_header(new_hdr: text, hdr_dir: text, stem: text) -> text {
@@ -630,14 +641,16 @@ const NO_CODE = "/* no code */\n";
 // another job built it and stored its unit; "" where that holds, else what is wrong.
 fn store_absent_unit(state: text, path: text, label: text, built: boolean) -> text {
   missing = "loft: the build of {path} wrote no code for the functions it declares";
-  keys = read_keys("{header_file("{state}/hdr", label)}.keys");
-  if !keys.valid {
-    return missing;
+  if !built {
+    keys = read_keys("{header_file("{state}/hdr", label)}.keys");
+    if !keys.valid {
+      return missing;
+    }
+    if keys.bodied {
+      return if (file(unit_file("{state}/units", path)).content() ?? "") != "" { "" } else { missing };
+    }
   }
-  if built || !keys.bodied {
-    return if store_unit("{state}/units", path, NO_CODE) { "" } else { "loft: cannot store unit for {path}" };
-  }
-  if (file(unit_file("{state}/units", path)).content() ?? "") != "" { "" } else { missing }
+  if store_unit("{state}/units", path, NO_CODE) { "" } else { "loft: cannot store unit for {path}" }
 }
 
 // `has_unit`: does the store hold what the build of `lib` wrote?
@@ -674,7 +687,6 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
   for nm in list_dir(new_hdr) ?? [] {
     dot = nm.find(".hdr") ?? -1;
     if dot > 0 && stems.contains(nm[0..dot]) {
-      take_header_file(new_hdr, state, nm);
       if !built.contains(nm[0..dot]) {
         built += [nm[0..dot]];
       }
@@ -704,6 +716,11 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       continue;
     }
     upath = lil_test_run::canonical_path(role[5..role.size()]);
+    // A member this job placed too: a job beside it parsed the file first and left its header and
+    // unit, and nothing here says so where this C names none of the file's functions.
+    if len([for mi in job.members if libs[mi]!.path == upath && !built.contains(header_stem(libs[mi]!.label)) { 1 }]) > 0 {
+      continue;
+    }
     left = [for lv in leaves if lv.path == upath { 1 }];
     if (!own_paths.contains(upath) && len(left) == 0) || body.find(placed_mk) != null {
       continue;
@@ -716,19 +733,13 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
     }
   }
   // Such a header is placed with its file's stored unit like a member's (`@FR-F-Order`), so the
-  // unit is stored first and the `.hdr` itself moves last: a job that finds it finds its keys.
+  // unit is stored first and the header moves after it.
   for lv in leaves {
     if !stored.contains(lv.path) {
       _ = store_unit("{state}/units", lv.path, NO_CODE);
     }
-    for nm in list_dir(new_hdr) ?? [] {
-      if nm.starts_with("{lv.label}.hdr.") {
-        take_header_file(new_hdr, state, nm);
-      }
-    }
-    take_header_file(new_hdr, state, "{lv.label}.hdr");
+    take_header(new_hdr, state, lv.label);
   }
-  remove_tree(new_hdr);
   for mi in job.members {
     mp = libs[mi]!.path;
     if !stored.contains(mp) {
@@ -738,6 +749,10 @@ fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, jo
       }
     }
   }
+  for stem in built {
+    take_header(new_hdr, state, stem);
+  }
+  remove_tree(new_hdr);
   remove_tree(work);
   JobOutcome { status: 0, msg: "" }
 }
