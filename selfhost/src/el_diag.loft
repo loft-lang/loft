@@ -1998,7 +1998,8 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
       }
     }
     sug = if alias != "" { alias } else { diagnostics::suggest_similar_capped(name, cands) };
-    msg = if sug != "" { "Undefined type {name} — did you mean '{sug}'?" } else { "Undefined type {name}" };
+    as_bound = len([for bd in e.b.data.definitions if bd.bounds.contains(d) { 1 }]) > 0;
+    msg = if as_bound { "'{name}' is not a known interface" } else if sug != "" { "Undefined type {name} — did you mean '{sug}'?" } else { "Undefined type {name}" };
   }
   pos = el::def(e, d).position;
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);

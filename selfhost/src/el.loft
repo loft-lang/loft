@@ -578,6 +578,9 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
+  // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
+  // that binds the variable to a second type, or a short lambda that waits for the field's type.
+  pub lit_why: text,
   // The function the second pass is reading hands one of its parameters back from a tail (a
   // bare name in a tail or an arm): Rust's first pass gave its result that borrow, so a call of
   // it inside its own body gives no store away (`call_gives_away_its_store`).
@@ -990,6 +993,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     view_renamed: [],
     param_copy_binds: [],
     lit_unbound: -1,
+    lit_why: "",
     lambda_roots: [],
     declared_lambdas: [],
     lambda_next: [],

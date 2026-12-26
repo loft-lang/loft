@@ -49,7 +49,7 @@ fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT)
   if vname == "" {
     el::refuse(e, "an alternation element other than a variant");
   } else if !e.first_pass {
-    el::error_past(e, el::past_node(e, pattern), "'{vname}' is not a variant of {el_convert::source_type_name(e, element)}");
+    el::error_past(e, el::past_node(e, pattern), "'{vname}' is not a variant of {el_convert::source_type_name(e, element)}{binding_cure(e, pattern, vname)}");
   }
 }
 
@@ -1436,6 +1436,10 @@ pub fn rename_of(e: el::El, pat: integer) -> text {
   }
 }
 
+fn binding_cure(e: el::El, pat: integer, name: text) -> text {
+  if rename_of(e, pat) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" }
+}
+
 // `scalar_field_test` and its `|` alternatives over the field's copy `tmp`; a range is its own
 // `range_pattern` block there (`parse_match_pattern`).
 pub fn sub_pattern_cond(e: el::El, vars: el_vars::Vars, pat: integer, tmp: integer, ft: ir::TypeT) -> ir::Node? {
@@ -1511,7 +1515,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         name = if member != "" { member } else { pname };
         a = attr_nr(el::def(e, sd), name);
         if a < 0 {
-          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}"); } // `@FR-M-Total`
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}{binding_cure(e, pn, name)}"); } // `@FR-M-Total`
           return null;
         }
         ord = match el::def(e, sd).attributes[a].value[0] {
@@ -2168,7 +2172,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         if a < 0 {
           // (A lower-case name that names nothing meant to bind the subject: the message names
           // the spelling that does, `name: _` (`@FR-P-Cap`), as Rust's arm recovery does.)
-          cure = if rename_of(e, pn) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" };
+          cure = binding_cure(e, pn, name);
           if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}{cure}"); } // `@FR-M-Total`
           return null;
         }

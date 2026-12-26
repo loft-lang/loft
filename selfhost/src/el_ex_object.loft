@@ -764,6 +764,9 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   e.discovering += 1;
   got: vector<el_ex_generic::Binding> = [];
   e.lit_unbound = -1;
+  e.lit_why = "";
+  waiting = "";
+  bound_by: vector<text> = [];
   conflicted = false;
   for fi in fields {
     match e.p.nodes[fi] {
@@ -779,10 +782,14 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
             b = el_ex_generic::Binding { vars: [], types: [], ok: true };
             el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
             if b.ok {
+              if e.lit_why == "" { e.lit_why = second_binding(e, d, fname, b, got, bound_by, vt); }
               got += [b];
+              bound_by += [fname];
             } else {
               conflicted = true;
             }
+          } else {
+            waiting = fname;
           }
         }
       },
@@ -850,13 +857,46 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     if bound == null {
       if !conflicted {
         e.lit_unbound = v;
+        if waiting != "" && e.lit_why == "" {
+          tn = literal_type_name(e, d);
+          e.lit_why = "`{el::def(e, d).name} {{ … }}` cannot tell what {el_dispatch::type_var_spelling(el::def(e, v).name)} is — the `|…|` lambda in `{waiting}` takes its types from the field; spell it `fn(…) -> <type> {{ … }}`, or give the binding its type, `x: {tn}<integer> = {el::def(e, d).name} {{ … }}`";
+        }
       }
       return -1;
     }
     args += [el_types::without_deps(bound!)];
   }
+  if e.lit_why != "" {
+    return -1;
+  }
   inst = el_types::instance_def(e, template, args);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
+}
+
+fn literal_type_name(e: el::El, d: integer) -> text {
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { el::def(e, d).name }
+}
+
+// A field that binds a variable an earlier field bound, to a type its value does not convert to: why the
+// literal is refused, else "".
+fn second_binding(e: el::El, d: integer, field: text, now: el_ex_generic::Binding, earlier: vector<el_ex_generic::Binding>, by: vector<text>, given: ir::TypeT) -> text {
+  if el_types::base(given) is TyFunction {
+    return "";
+  }
+  for v in now.vars {
+    t = now.types[v#index] ?? ir::TyUnknown { n: 0 };
+    if el_types::is_unknown(t) || t is TyNull || t is TyVoid || t is TyNever { continue; }
+    for b in earlier {
+      for bv in b.vars {
+        first = b.types[bv#index] ?? ir::TyUnknown { n: 0 };
+        if bv != v || el_types::is_unknown(first) || first is TyNull || first is TyNever || el_types::any_names_type_var(e, [first]) { continue; }
+        if el_types::is_equal(e, el_types::base(first), el_types::base(t)) || el_convert::converts(e, t, first) { return ""; }
+        s = el_dispatch::type_var_spelling(el::def(e, v).name);
+        return "`{el::def(e, d).name} {{ … }}` binds {s} to {el_convert::source_type_name(e, first)} through `{by[b#index]!}` and to {el_convert::source_type_name(e, t)} through `{field}` — a type variable is one type in a literal; give `{field}` a value of the same type, or give the two fields a variable each";
+      }
+    }
+  }
+  ""
 }
 
 // `parse_object`'s refusal of a generic literal no field value binds (`@FR-E-Record`): the
@@ -864,11 +904,14 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
 // (`P<integer>` names nothing), so the cure names its enum.  "" where `literal_instance` left
 // every variable bound (or a field bound one two ways).
 pub fn unbound_literal_note(e: el::El, d: integer) -> text {
+  if e.lit_why != "" && d >= 0 {
+    return e.lit_why;
+  }
   if e.lit_unbound < 0 || d < 0 {
     return "";
   }
   name = el::def(e, d).name;
-  typed = if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { name };
+  typed = literal_type_name(e, d);
   tvn = el::def(e, e.lit_unbound).name;
   spelled = tvn[0..(tvn.find("#") ?? len(tvn))];
   "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"

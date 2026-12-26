@@ -4519,7 +4519,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if c == null {
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
-        el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; use a new variable name or cast with 'as'");
+        cure = if declared! is TySingle && x.tp is TyFloat { "a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single`" } else { "use a new variable name or cast with 'as'" };
+        el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; {cure}");
       } else {
         refuse_known(e, x.tp, "a value its declared type converts: {type_kind(x.tp)} to {type_kind(declared!)}");
       }
