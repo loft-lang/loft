@@ -1385,7 +1385,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // rewrite above has settled.  Must run after the loop, not inside it: the
     // verdict is the same `owns` fact `get_free_vars` uses, and that fact is only
     // final once the call-result rewrites (`make_independent`) have run.
-    mark_borrowed_captures(data, database);
+    mark_borrowed_captures(data, database, &fresh);
     // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
     // that ownership to another record holding the same store when it is released first.  Asked
     // here, where the release of a record that leaves on another path runs its cascade too.
