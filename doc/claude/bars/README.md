@@ -86,11 +86,7 @@ by correcting the reference pages the probes were written from. That second rout
 naming: a bar makes someone read the documentation adversarially, and that reading found
 defects the probes did not.
 
-The pattern tier, measured with Rust beside OCaml, surfaced six; the one still open:
-
-| from | issue | what it is |
-|---|---|---|
-| OCAML_BAR_PATTERNS C14 | [loft#3026](https://github.com/loft-lang/loft/issues/3026) | a name bound twice in one pattern is accepted and the last binding wins <!-- doc-lint: ok --> |
+The pattern tier, measured with Rust beside OCaml, surfaced six, all closed.
 
 Five of the six came from one instrument and not from a probe: `scripts/pattern_matrix.py`
 writes every pattern form at every position a pattern stands and compares each with the

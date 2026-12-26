@@ -322,6 +322,7 @@ impl Parser {
         // and reads them; the body reads them; nothing after the arm does.
         let frame = std::mem::take(&mut self.pattern_binds_pending);
         self.pattern_bind_frames.push(frame);
+        self.pattern_names.clear();
         // Trace point: match arm-arrow consumption.  Captures whether
         // the parser is looking at `->` (wrong), `=>` (right), or
         // something else (recover via `recover_to`).  Recurring

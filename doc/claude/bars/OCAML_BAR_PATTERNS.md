@@ -42,7 +42,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C11 constant as a pattern | **PASS** | an UPPER_CASE constant is compared at every position; a capitalised name that is no variant or constant is refused | `shipped` | `(P-Position)` |
 | C12 bind and test | **PASS** | `d: 1..=9`, `low: -1 \| 0`, `other: _` at every position; before alternatives the name holds whichever one matched | `floor` | `(P-Cap)` |
 | C13 alternation inside a pattern | **PASS** | `1 \| 2` lists two alternatives in a field, a tuple element and a slice element | `shipped` | `(P-Position)`, `(P-Alt)` |
-| C14 a name bound twice | FAIL | accepted: both bindings are made and the last wins, so `(x, x)` over `(1, 2)` answers `same 2`; `Rect { w: k, h: k }` gets no diagnostic at all | `open` | loft#3026 <!-- doc-lint: ok --> |
+| C14 a name bound twice | **PASS** | refused, naming the name and the cure (a guard `if a == b`), at every depth and in every form of binding, `(P-Linear)` | — | — |
 | C15 an arm no value reaches | PARTIAL | a repeated enum variant is `warning[unreachable-match-arm]`, and an arm after a catch-all is refused; a repeated scalar literal (`1 => …, 1 => …`) and a literal inside an earlier range (`0..10 => …, 5 => …`) are not reported | `low` | `(M-Wild)` |
 | C16 exhaustive over a tuple | **PASS** | the missing value is named, as OCaml names it (*"no arm of this `match` is sure to take `(A, B)`"*), the match is `integer?`, and a store into an `integer` is reported; a plain struct with a tested field the same. Rust refuses it | `shipped` | `(M-Total)` |
 | C16b a tuple covered by its arms | **PASS** | arms that together name every enum and boolean value need no `_`, and the match is not nullable | `shipped` | `(M-Total)` |
@@ -66,14 +66,12 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C32 an integer range covered | FAIL | runs and answers right, with `advice[match-scalar-hole]` and a `text?` type: two ranges that are every `u8` are not seen to be | `low` | `(M-Total)` |
 | C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
 
-**Score (C9–C33, capability, both backends):** 18 pass · 2 partial · 9 fail, of
+**Score (C9–C33, capability, both backends):** 19 pass · 2 partial · 8 fail, of
 29 probes.
 
 ### Open defects
 
-| entry | issue | what it is |
-|---|---|---|
-| C14 | [loft#3026](https://github.com/loft-lang/loft/issues/3026) | a name bound twice in one pattern is accepted and the last binding wins <!-- doc-lint: ok --> |
+None: every defect these probes found is closed, and what is left is a missing feature.
 
 ### What the findings come to
 
@@ -84,8 +82,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
   from its cells.
 - **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
   both and OCaml warns of both (C16).
-- **Two mistakes Rust and OCaml refuse are accepted**: a name bound twice (C14) and a scalar
-  arm no value reaches (C15).
+- **One mistake Rust and OCaml report is accepted**: a scalar arm no value reaches (C15).
 - **Writable today, each with a guard, a nested test or a line in the body**: an open-ended
   range (C10b), two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
   or a nested tuple taken apart in a bind or a parameter (C22b, C29).

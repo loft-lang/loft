@@ -33,6 +33,8 @@ impl Parser {
                     "duplicate field binding '{}' in match arm",
                     field_name
                 );
+                // Reported: the binding below is this same mistake, not a second one.
+                self.pattern_names.retain(|n| *n != field_name);
             }
             seen_fields.insert(field_name.clone());
 
@@ -376,6 +378,43 @@ impl Parser {
         if self.lexer.has_token("{") {
             self.lexer.recover_to(&["}"]);
             self.lexer.has_token("}");
+        }
+    }
+
+    /// `@FR-P-Linear` inside a slice group, whose branches bind their names together once the
+    /// group is read: `added` against the names its branch bound at `earlier` positions.
+    pub(super) fn note_branch_names<'a>(
+        &mut self,
+        earlier: impl Iterator<Item = &'a (String, usize, Type)>,
+        added: &[(String, usize, Type)],
+    ) {
+        let outer = std::mem::replace(
+            &mut self.pattern_names,
+            earlier.map(|(n, _, _)| n.clone()).collect(),
+        );
+        for (name, _, _) in added {
+            self.note_pattern_name(name);
+        }
+        self.pattern_names = outer;
+    }
+
+    /// `@FR-P-Linear` — the pattern binds `name` here; a name it bound already is refused.
+    /// Every capture is made by `pattern_binding` or `bind_match_field_capture`, which ask this,
+    /// as does an alternative that writes an earlier one's slot.  An arm's next alternative, its
+    /// guard (`in_guard`) and its `=>` each start from no names (`pattern_names.clear()`).
+    pub(super) fn note_pattern_name(&mut self, name: &str) {
+        if !self.pattern_names.iter().any(|n| n == name) {
+            self.pattern_names.push(name.to_string());
+            return;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "'{}' is bound twice in this pattern — give each value a name of its own, and \
+                 compare them in a guard: `if a == b`",
+                name
+            );
         }
     }
 

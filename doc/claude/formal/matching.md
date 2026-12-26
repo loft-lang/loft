@@ -298,6 +298,12 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              arm, a tuple element, a field sub-pattern, a slice element.  Where the arm carries a
              guard, (P-Guard) decides which listed pattern commits: the first whose bindings
              also pass the guard (@C162).
+  (P-Linear) ONE PATTERN BINDS A NAME ONCE.  A second binding of a name in the same pattern, at
+             any depth and by any form — a field, a tuple or slice element, `n: pat`, `..rest`,
+             the arm's own `w:` — is refused; two values are compared in a guard,
+             `(a, b) if a == b`.  Each alternative of a `|` binds its names afresh, beside those
+             bound before the alternation (P-Alt-Same); a guard is no part of the pattern, so a
+             `match` in it binds its own.
   (P-Guard)  a GUARDED arm `pat if cond => body`: run `pat` from κ; on Match(binds,κ') evaluate
              `cond` under σ extended with `binds`.  cond true ⟹ the arm commits (Match(binds,κ'));
              cond false ⟹ the arm ⇓ Fail — exactly as if `pat` had not matched (P-Atomic keeps the
@@ -434,9 +440,6 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 OPEN: **0** — the closed entries, `D-match-1` to `-29`, are in
 [matching-history.md](matching-history.md).  `scripts/pattern_matrix.py` is the instrument for
 `(P-Position)`: every pattern form at every position, each cell held to what the form fixes.
-
-One question the rules above do not answer: whether one pattern may bind a name TWICE (it may
-today, the last binding winning: loft#3026).  It wants a rule here before its fix. <!-- doc-lint: ok -->
 
 P-Alt and P-Cap hold at every position, over literals and variants alike.  A capture of a whole tuple views its place
 (P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's

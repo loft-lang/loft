@@ -527,3 +527,79 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
   }
   r
 }
+
+// `@FR-P-Linear` — the names pattern `pn` binds, added to `names`; one already there is bound
+// twice and refused (`Parser::note_pattern_name`).  Each alternative starts from the names
+// bound before the alternation, and what any of them binds is bound after it.
+pub fn linear_names(e: el::El, pn: integer, names: vector<text>) {
+  match e.p.nodes[pn] {
+    PName { member, fields, braces, at } => {
+      bn = el_ex_pattern::rename_of(e, pn);
+      if bn != "" {
+        note_name(e, at, bn, names);
+      } else if braces || len(fields) > 0 || member != "" {
+        for f in fields {
+          linear_names(e, f, names);
+        }
+      }
+    },
+    PFieldPat { name, pat, at } => {
+      if pat == null { note_name(e, at, name, names); } else { linear_names(e, pat!, names); }
+    },
+    PCap { name, pat, at } => {
+      note_name(e, at, name, names);
+      // (A bare name after the `:` is a sub-rule, or an element type: it binds nothing.)
+      if pat != null && !(e.p.nodes[pat!] is PName && el_ex_pattern::rename_of(e, pat!) != "") {
+        linear_names(e, pat!, names);
+      }
+    },
+    PAlt { alts } => alternative_names(e, alts, names),
+    PGroup { seqs } => alternative_names(e, seqs, names),
+    PSeq { items } => { for i in items { linear_names(e, i, names); } },
+    PQuant { pat } => { if pat != null { linear_names(e, pat!, names); } },
+    PSlice { elems } => { for i in elems { linear_names(e, i, names); } },
+    PTuple { elems } => { for i in elems { linear_names(e, i, names); } },
+    PRest { name, at } => { if name != "" && name != "_" { note_name(e, at, name, names); } },
+    _ => {}
+  }
+}
+
+fn alternative_names(e: el::El, alts: vector<integer>, names: vector<text>) {
+  before = names;
+  for a in alts {
+    // (A bare name between `|` is a value the subject is compared with.)
+    if el_ex_pattern::rename_of(e, a) != "" {
+      continue;
+    }
+    one: vector<text> = before;
+    linear_names(e, a, one);
+    for n in one {
+      if !names.contains(n) {
+        names += [n];
+      }
+    }
+  }
+}
+
+fn note_name(e: el::El, at: integer, name: text, names: vector<text>) {
+  if names.contains(name) {
+    el::diag_error(e, at, "'{name}' is bound twice in this pattern — give each value a name of its own, and compare them in a guard: `if a == b`");
+    return;
+  }
+  names += [name];
+}
+
+// The names one arm's patterns bind, each pattern a list of its own: whichever matches binds its
+// names.  A name before the first holds whichever matched, so the later ones may not bind it too.
+pub fn arm_names(e: el::El, pats: vector<integer>, names: vector<text>) {
+  whole = if len(pats) > 0 { match e.p.nodes[pats[0]!] { PCap { name } => name, _ => "" } } else { "" };
+  for p in pats {
+    one: vector<text> = if p#index > 0 && whole != "" { [whole] } else { [] };
+    linear_names(e, p, one);
+    for n in one {
+      if !names.contains(n) {
+        names += [n];
+      }
+    }
+  }
+}

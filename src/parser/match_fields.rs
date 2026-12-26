@@ -30,6 +30,7 @@ impl Parser {
         name_aliases: &mut Vec<(String, Option<u16>)>,
     ) -> u16 {
         let field_read = self.get_field(variant_def_nr, attr_idx, subject_val.clone());
+        self.note_pattern_name(field_name);
         let v_nr = self.create_unique(&format!("mv_{field_name}"), field_type);
         // The binding's VALUE reads through a nullable slot's tag; the
         // ORIGIN recorded below stays the slot's own read, since a write
@@ -237,6 +238,7 @@ impl Parser {
                     if !binds {
                         // The sub-pattern alone reads the field.
                     } else if let Some((var_nr, shared_ty)) = shared.get(&capture).cloned() {
+                        self.note_pattern_name(&capture);
                         let ok = self.shared_slot_accepts(&capture, &field_type, &shared_ty);
                         // Skip the assignment into the shared slot on a confirmed
                         // type mismatch — a `text`→`integer` store is incoherent and
@@ -314,8 +316,9 @@ impl Parser {
     /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
     /// seals the pattern's names.  A `match` inside the guard seals arms of its own: left in
     /// reach, the outer arm's names were sealed as the inner arm's, ended with it, and the outer
-    /// body found them unknown.
+    /// body found them unknown.  The pattern is over, so its names are no longer a pattern's.
     pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.pattern_names.clear();
         let held = std::mem::take(&mut self.pattern_binds_pending);
         let r = read(self);
         self.pattern_binds_pending = held;

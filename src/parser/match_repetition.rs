@@ -775,6 +775,7 @@ impl Parser {
                     }
                     self.lexer.token("}");
                 }
+                self.note_branch_names(branch.iter().flat_map(|(_, _, f)| f.iter()), &fields);
                 if valid {
                     branch.push((disc, vdef, fields));
                 }
@@ -1419,6 +1420,7 @@ impl Parser {
                 }
                 self.lexer.token("}");
             }
+            self.note_branch_names(std::iter::empty(), &fields);
             if valid {
                 alts.push((disc, vdef, fields, tests));
             }

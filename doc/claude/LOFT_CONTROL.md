@@ -540,6 +540,9 @@ element, and a slice element before or after the `..`.
 `w: A | B` names the value whichever alternative takes it.  Reading a field through `w` then
 warns unless the body checks the variant first, for `w` may hold either.
 
+One pattern binds a name once: `(x, x)` is refused, and two values are compared in a guard,
+`(a, b) if a == b` (`@FR-P-Linear`).
+
 **Bind a variant's fields or leave.**  A `match` is a value, and an arm that leaves — `return`,
 `break`, `continue` — fits any type (`(C-Never)`), so one line takes a field out of the variant
 you expect and leaves on any other.  It is loft's `let … else`, and the shape tree-walking code

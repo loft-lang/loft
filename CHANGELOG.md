@@ -16,6 +16,11 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**One pattern binds a name once.**  `(x, x) => …` and `Rect { w: k, h: k } => …` were accepted
+with the last value winning, and read as a test for equality.  They are refused now: give each
+value a name of its own, and compare them in a guard, `(a, b) if a == b`.  No library or game
+we checked writes one.
+
 **A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
 The standard library answers those calls, as it does `filter` on a vector, which was refused
 already.  A library with such a method on the path changed what `g.filter(p)` did in a program

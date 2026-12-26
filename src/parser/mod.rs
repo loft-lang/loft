@@ -1458,6 +1458,9 @@ pub struct Parser {
     /// seals them into a frame of `pattern_bind_frames`; the end of the arm's body restores
     /// that frame, so an arm's names end with the arm.
     pattern_binds_pending: Vec<(String, Option<u16>)>,
+    /// `@FR-P-Linear` — the names the pattern being read has bound so far, one alternative's at
+    /// a time: a second binding of one of them is refused (`note_pattern_name`).
+    pattern_names: Vec<String>,
     pattern_bind_frames: Vec<Vec<(String, Option<u16>)>>,
     /// @PLN167 C1 — the kind of each `&text` link bound so far on pass 2, keyed by
     /// `(function, variable)`: `true` for a text field or element (the store kind), `false` for
@@ -2927,6 +2930,7 @@ impl Parser {
             alias_spelled: Vec::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
+            pattern_names: Vec::new(),
             pattern_bind_frames: Vec::new(),
             text_link_kinds: std::collections::HashMap::new(),
             bind_spellings: std::collections::HashMap::new(),

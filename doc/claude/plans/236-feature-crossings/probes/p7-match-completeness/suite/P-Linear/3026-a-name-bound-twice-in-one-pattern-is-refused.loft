@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Linear — one pattern binds a name once.  Both bindings were made and the last won, so
+// `(x, x)` took every pair and read as a test for equality.  Each form of binding is one row:
+// a tuple element, a field, a slice element and its rest, a value below another pattern, a
+// name before a pattern, the arm's own name, and one alternative of several.
+//
+// @EXPECT_ERROR: 'x' is bound twice in this pattern — give each value a name of its own, and compare them in a guard: `if a == b`
+// @EXPECT_ERROR: 'k' is bound twice in this pattern
+// @EXPECT_ERROR: 'a' is bound twice in this pattern
+// @EXPECT_ERROR: 'r' is bound twice in this pattern
+// @EXPECT_ERROR: 'n' is bound twice in this pattern
+// @EXPECT_ERROR: 'm' is bound twice in this pattern
+// @EXPECT_ERROR: 'w' is bound twice in this pattern
+// @EXPECT_ERROR: 'q' is bound twice in this pattern
+
+enum E { A { x: integer, y: integer }, B { x: integer, y: integer }, C }
+
+struct P { x: integer, y: integer }
+
+fn a_tuple(t: (integer, integer)) -> integer { match t { (0, _) => 0, (x, x) => x } }
+
+fn a_field(e: E) -> integer { match e { A { x: k, y: k } => k, _ => 0 } }
+
+fn an_element(v: vector<integer>) -> integer { match v { [a, a] => a, _ => 0 } }
+
+fn a_rest(v: vector<integer>) -> integer { match v { [r, ..r] => len(r), _ => 0 } }
+
+fn below(t: (P, integer)) -> integer { match t { (P { x: 0 }, _) => 0, (P { x: n }, n) => n } }
+
+fn named(t: (integer, integer)) -> integer { match t { (m: 1, m: 2) => m, _ => 0 } }
+
+fn the_whole(e: E) -> integer { match e { w: A { x: w } => 1, _ => 0 } }
+
+fn an_alternative(e: E) -> integer { match e { A { x: q, y: 1 } | B { x: q, y: q } => q, _ => 0 } }
+
+fn main() { println("never runs"); }

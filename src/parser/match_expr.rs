@@ -630,6 +630,7 @@ impl Parser {
             // beside the pattern's own names; `other: _ => …` is the catch-all that binds it.
             let root_capture =
                 self.root_capture(&subject_val, &subject_type, &mut hoisted_bindings);
+            let arm_names = self.pattern_names.clone();
             // `@FR-G-Pat-Group` — `(A | B) =>`: the parentheses group the arm's alternatives.
             let grouped = self.lexer.has_token("(");
             let Some(first_ident) = self.lexer.has_identifier() else {
@@ -1124,6 +1125,7 @@ impl Parser {
                         continue;
                     }
                     let disc = self.variant_disc(e_nr, is_struct, ev, &vname);
+                    self.pattern_names.clone_from(&arm_names);
                     let mut stmts_i: Vec<Value> = Vec::new();
                     let mut conds_i: Vec<Value> = Vec::new();
                     let names_i = if self.lexer.peek_token("{") {
@@ -2544,6 +2546,7 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
+        self.note_pattern_name(name);
         let before = self.vars.var(crate::variables::VarName::written(name));
         // The variable's OWN name must differ from the spelling (`e#1`, never `e`): the arm's
         // end re-points the spelling, and a lookup by the variable's own name — the return

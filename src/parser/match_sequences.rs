@@ -1691,6 +1691,7 @@ impl Parser {
             let start = self.pattern_binds_pending.len();
             let mut binds_i: Vec<Value> = Vec::new();
             let mut conds_i: Vec<Value> = Vec::new();
+            self.pattern_names.clear();
             parse_one(self, &mut binds_i, &mut conds_i);
             let added: Vec<(String, Option<u16>)> =
                 self.pattern_binds_pending.drain(start..).collect();
