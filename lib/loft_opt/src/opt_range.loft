@@ -82,7 +82,7 @@ struct Answer {
 pub struct Calls {
   answers: vector<Answer>,
   depth: integer,
-  // In a per-file build, the file of the function being written (`range::enter_home`): a callee
+  // @PLN249 B10 — in a per-file build, the file of the function being written (`range::enter_home`): a callee
   // of another file has its body in a unit compiled apart, and its range is unknown.
   pub home: text,
 }

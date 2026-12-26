@@ -58,7 +58,8 @@ pub fn ensure_archive(runtime_dir: text, cc_in: text, err: &text) -> text {
     src = "{dir}/{sources[i]!}";
     obj = "{stage}/{i}.o";
     objs += [obj];
-    cargs: vector<text> = ["-std=c11", "-O2", "-fPIC", "-w", "-I{dir}"];
+    // No `-std`: strict C11 hides the `getentropy` the seeder calls.
+    cargs: vector<text> = ["-O2", "-fPIC", "-w", "-I{dir}"];
     if w32 {
       cargs += ["-DLOFT_WIDTH32"];
     }

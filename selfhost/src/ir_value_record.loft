@@ -113,7 +113,7 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
   for p in vr.params {
     ir_vr_shape::add(public, p.d);
   }
-  // In a per-file build every function another file can call keeps its record for those
+  // @PLN249 B10 — in a per-file build every function another file can call keeps its record for those
   // callers: their units are written apart from this one.
   public = [for d in public if (b.data.definitions[d]!.pub_visible || binds::callable_elsewhere(b, d)) && b.data.definitions[d]!.native == "" && b.data.definitions[d]!.def_type == 1 { d }];
   public.sort();

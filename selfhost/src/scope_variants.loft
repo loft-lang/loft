@@ -979,7 +979,7 @@ fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> 
     && !has_yield(body_of(b, g))
 }
 
-// Can `caller` take a variant of `g`?  Always, but in a per-file build only one of its own file or
+// @PLN249 B16 — can `caller` take a variant of `g`?  Always, but in a per-file build only one of its own file or
 // of the standard library: a variant is written beside its callee's body, and a callee of another
 // file has its body in a unit compiled apart, which a call from here must not change.
 fn in_reach(b: ir::Bundle, caller: integer, g: integer) -> boolean {

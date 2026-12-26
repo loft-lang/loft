@@ -31,7 +31,7 @@ const STRUCT = 5;
 pub struct Writes {
   free: vector<boolean>,
   active: vector<boolean>,
-  // In a per-file build, the file of the function the questions are asked for (`Facts::homes`):
+  // @PLN249 B10 — in a per-file build, the file of the function the questions are asked for (`Facts::homes`):
   // a callee of another file is answered as unknown, never from its body.
   pub home: text,
   // What a split table's writer never emits (`as_emitted_by_tables`), read as nothing: the

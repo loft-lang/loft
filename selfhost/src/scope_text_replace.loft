@@ -258,6 +258,7 @@ fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, 
       continue;
     }
     def = b.data.definitions[f]!;
+    // @PLN249 — a function another file's unit calls has callers this build does not see.
     if binds::callable_elsewhere(b, f) || !value_only_text_params(def, replace) {
       continue;
     }
