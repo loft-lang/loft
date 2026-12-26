@@ -509,9 +509,13 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
 // Does `g` fill the buffer it is handed, as
 // `@FR-R-Place`'s buffer-is-the-place clause asks: a loft-defined body with no `OpDatabase` into
 // any argument slot.
-fn fills_its_buffer(b: ir::Bundle, g: integer) -> boolean {
+pub fn fills_its_buffer(b: ir::Bundle, g: integer, filled: vector<integer>) -> boolean {
   if g < 0 || g >= len(b.data.definitions) {
     return false;
+  }
+  // A function placed from its file's header has no body here to ask.
+  if filled.contains(g) {
+    return true;
   }
   def = b.data.definitions[g]!;
   if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
@@ -573,10 +577,12 @@ struct Cx {
   body: ir::Node,
   place_on: boolean,
   set_counts: vector<integer>,
+  // The functions placed from a header that fill the buffer they are handed.
+  filled: vector<integer>,
 }
 
 // Pair the temps with their one consuming append.
-pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
+pub fn element_first(b: ir::Bundle, d: integer, filled: vector<integer> = []) -> ElemFirstMap {
   def = b.data.definitions[d]!;
   f = def.variables;
   body = def.code[0]!;
@@ -588,7 +594,7 @@ pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
   // Rebind counts, decl-style Sets excluded (the move-append convention).
   counts: vector<integer> = [for _ in f.variables { 0 }];
   count_sets(b, body, f, counts);
-  cx = Cx { d: d, f: f, body: body, place_on: place_on, set_counts: counts };
+  cx = Cx { d: d, f: f, body: body, place_on: place_on, set_counts: counts, filled: filled };
   walk_blocks(b, cx, body, out_map);
   comprehension_rows(b, cx, body, out_map);
   // A temp or an element serving TWO admitted pairs is beyond this keying.
@@ -974,7 +980,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
           NdCall { def_nr, args } => {
             hi = if def_nr >= 0 && def_nr < len(b.data.definitions) { binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!) } else { null };
             deps = own::tp_depend(f, var);
-            if fills_its_buffer(b, def_nr) && hi != null && arg_var(args, hi!) == buf && len(deps) == 1 && deps[0]! == buf && buffer_serves_one_call(b, cx.body, buf) {
+            if fills_its_buffer(b, def_nr, cx.filled) && hi != null && arg_var(args, hi!) == buf && len(deps) == 1 && deps[0]! == buf && buffer_serves_one_call(b, cx.body, buf) {
               decls += [Decl { tmp: var, key: buf, k: k, kend: k + 1, call: true, cargs: args }];
             }
           },

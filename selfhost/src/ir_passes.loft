@@ -165,7 +165,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
 }
 
 // `close_program`'s passes over `b`, in order.  Answers the functions a pass refuses by name.
-pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector<text> {
+pub fn close_program(b: ir::Bundle, observes_entries: boolean = false, filled: vector<integer> = []) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
   // ledger_sites, arg_copy, value_record, gen_inline, leaf_inline, tail_self, zero_count, exp_pow,
@@ -235,18 +235,18 @@ pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector
   _ = ir_keyed_entry::rewrite_program(b);
   // `@FR-R-ElemFirst` — a literal-built vector appended once as a record field is built in the
   // appended element.
-  refused += ir_elem_first::rewrite_program(b);
+  refused += ir_elem_first::rewrite_program(b, filled);
   // `@FR-R-TextLen` — a loop counts a text's length once, until the text is written.
   ir_text_len::rewrite_program(b);
   // `@FR-R-LoopBuffer` — a vector local declared `[]` inside a loop keeps its store and its
   // vector across the passes.  LAST of the rewrites: it leaves every buffer another rule owns.
-  _ = ir_loop_buffer::rewrite_program(b);
+  _ = ir_loop_buffer::rewrite_program(b, filled);
   // `@FR-R-CompleteWrite` — a copy into a field of an element its literal just minted is flagged
   // fresh.
   ir_complete_write::rewrite_program(b);
   // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
   // across the passes.
-  _ = ir_loop_record::rewrite_program(b);
+  _ = ir_loop_record::rewrite_program(b, filled);
   // @PLN239 P3 S5 — a call rebind hands its local as the return buffer; ahead of the let-go
   // cut, which reads the `re_bind` answer this changes.
   ir_rebind_buffer::rewrite_program(b);

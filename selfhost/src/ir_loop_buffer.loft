@@ -54,8 +54,8 @@ pub fn calls_a_generator(b: ir::Bundle, n: ir::Node) -> boolean {
 }
 
 // Every buffer another rewrite owns is left.
-fn leave_owned(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, buffers: vector<integer>) -> vector<integer> {
-  owners = ir_buffer_owner::owners(b, d, apr);
+fn leave_owned(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, buffers: vector<integer>, filled: vector<integer>) -> vector<integer> {
+  owners = ir_buffer_owner::owners(b, d, apr, filled);
   [for v in buffers if ir_buffer_owner::owner_of(owners, v) == "" { v }]
 }
 
@@ -159,7 +159,7 @@ fn rewrite_top(v: ir::Node, buffers: vector<integer>, ops: Ops, done: Done) -> i
 
 // Every admitted buffer of the program rewritten;
 // answers how many.
-pub fn rewrite_program(b: ir::Bundle) -> integer {
+pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
   if (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {
     return 0;
   }
@@ -189,7 +189,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if len(buffers) == 0 {
       continue;
     }
-    buffers = leave_owned(b, d_nr, apr, buffers);
+    buffers = leave_owned(b, d_nr, apr, buffers, filled);
     if len(buffers) == 0 {
       continue;
     }

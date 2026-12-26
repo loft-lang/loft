@@ -70,7 +70,7 @@ fn int_of(args: vector<ir::Node>, i: integer) -> integer? {
 
 // Every admitted loop record rewritten; answers how
 // many.
-pub fn rewrite_program(b: ir::Bundle) -> integer {
+pub fn rewrite_program(b: ir::Bundle, filled: vector<integer> = []) -> integer {
   if (env_variable("LOFT_NO_LOOP_RECORD") ?? "0") != "0" || (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {
     return 0;
   }
@@ -92,12 +92,12 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if !ir_pass_tree::has_body(d) || ir_pass_tree::is_operator(d) || d.rust != "" || ir_loop_buffer::calls_a_generator(b, d.code[0]!) {
       continue;
     }
-    total += literal_clause(b, d#index, apr, ops);
+    total += literal_clause(b, d#index, apr, ops, filled);
     found = ir_loop_records::loop_records(b, d#index);
     if len(found) == 0 {
       continue;
     }
-    recs = admit(b, d#index, found, apr, ops);
+    recs = admit(b, d#index, found, apr, ops, filled);
     if len(recs) == 0 {
       continue;
     }
@@ -122,10 +122,10 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
 }
 
 // The admitted records of function `d` the rewrite takes.
-fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, apr: opt_apart_records::Plan, ops: Ops) -> vector<Rec> {
+fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> vector<Rec> {
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
   // A record another rule owns is left to it.
-  owned = ir_buffer_owner::owners(b, d, apr);
+  owned = ir_buffer_owner::owners(b, d, apr, filled);
   def = b.data.definitions[d]!;
   out: vector<Rec> = [];
   for lr in found {
@@ -443,8 +443,8 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
 // THE LITERAL CLAUSE: a literal's temporary minted
 // inside a loop keeps its store across the passes, its mint taken only where it holds no store;
 // answers how many temporaries it kept.
-fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> integer {
-  kept = literal_temporaries(b, d, apr, ops);
+fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> integer {
+  kept = literal_temporaries(b, d, apr, ops, filled);
   if len(kept) == 0 {
     return 0;
   }
@@ -719,7 +719,7 @@ fn collect_nodes(n: ir::Node, out: vector<ir::Node>) {
 
 // The temporaries of function `d` the literal
 // clause keeps.
-fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> vector<integer> {
+fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops, filled: vector<integer>) -> vector<integer> {
   def = b.data.definitions[d]!;
   f = def.variables;
   nodes: vector<ir::Node> = [];
@@ -773,7 +773,7 @@ fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, 
   }
   lit_check(b, l, def.code[0]!, false, ops);
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
-  owned = ir_buffer_owner::owners(b, d, apr);
+  owned = ir_buffer_owner::owners(b, d, apr, filled);
   out: vector<integer> = [];
   for t in l.tv {
     if l.tl[t#index]! && at_of(l.declined, t) < 0 && at_of(complete, t) >= 0 && ir_buffer_owner::owner_of(owned, t) == "" {

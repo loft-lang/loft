@@ -9,6 +9,7 @@ use per_file;
 use call_groups;
 use binds;
 use opt_non_sentinel;
+use ir_elem_pairs;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
 pub const FACT_APPENDS_ONLY = "appends_only";
@@ -32,6 +33,7 @@ pub const FACT_VECTOR_WRITES = "vector_writes";
 pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
 pub const FACT_BUFFER_EXITS = "buffer_exits";
+pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
 pub const FACT_TUPLE_READS = "tuple_reads";
 
@@ -60,6 +62,7 @@ pub const ALL_FACT_NAMES = [
   "keeps_offered",
   "walk_effects",
   "buffer_exits",
+  "fills_buffer",
   "c_refuses",
   "tuple_reads",
 ];
@@ -80,6 +83,12 @@ pub fn placed_fact(st: per_file::PlacedState, d: integer, name: text) -> text? {
     return null;
   }
   per_file::placed_fact(st, d, name)
+}
+
+// The functions placed from a header that fill the buffer they are handed (`@FR-R-ElemFirst`):
+// a caller may hand one the field its answer goes to.
+pub fn filled_elsewhere(st: per_file::PlacedState) -> vector<integer> {
+  [for f in st.facts_elsewhere if f.name == FACT_FILLS_BUFFER { f.d }]
 }
 
 // Query a placed fact on `d` parsed as space-separated parameter indices (`null` when not placed).
@@ -248,6 +257,9 @@ pub fn facts_of_fn(b: ir::Bundle, st: per_file::PlacedState, c_refuses: vector<t
   }
   if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "1" }];
+  }
+  if binds::hidden_return_buffer_attr(def) != null && ir_elem_pairs::fills_its_buffer(b, d, []) {
+    out += [FactPair { name: FACT_FILLS_BUFFER, answer: "1" }];
   }
   cr = c_refuses[d] ?? "";
   if cr != "" {

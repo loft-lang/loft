@@ -67,8 +67,9 @@ fn var_reads(n: ir::Node, out: vector<integer>) {
 }
 
 // Every owned buffer and record local of function `d`, with
-// its one owner; `apr` is the program's apart-record plan.
-pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan) -> Owners {
+// its one owner; `apr` is the program's apart-record plan, `filled` the placed functions that fill
+// their buffer (`@FR-R-ElemFirst`).
+pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, filled: vector<integer> = []) -> Owners {
   out = Owners { vars: [], why: [] };
   def = b.data.definitions[d]!;
   apart = opt_apart_vector::roles(b, d);
@@ -105,7 +106,7 @@ pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan) -> Owners
   }
   // `@FR-R-ElemFirst` — a temp built inside its appended element (after the IR's own pass, a
   // pair it declined).
-  for p in ir_elem_pairs::element_first(b, d).pairs {
+  for p in ir_elem_pairs::element_first(b, d, filled).pairs {
     for bd in p.binds {
       claim(out, bd.vdb, ELEM_FIRST);
     }
