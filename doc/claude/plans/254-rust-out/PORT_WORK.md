@@ -113,6 +113,10 @@ The reading found more of the same, cured with them:
 - A `vector<T>?` answered by a comprehension or by a bare call, and a nullable vector proven present
   and written into a field, were refused:
   `tests/scripts/a-nullable-vector-answer-is-delivered-from-every-tail.loft`.
+- A `match` whose arms discharge a call, a vector member of a discharged call, and an early `return`
+  beside two calls that take a buffer were refused; the last kept `loft_ir::own` itself out.  A
+  vector function whose whole body is a `panic(…)` still is:
+  `tests/scripts/an-early-return-beside-two-calls-that-take-a-buffer.loft`.
 - A library was used without a `use` (`@FR-Disp-Trigger`) nowhere: `el_triggers.loft`,
   `el_auto_use.loft`, `selfhost/tests/triggers_test.loft`.
 - A `use` was looked for in fewer places than the Rust looks in (`LOFT_LIB`, `~/.loft/lib` and the
