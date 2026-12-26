@@ -470,13 +470,14 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
     };
     let set_dbref = data.def_nr("OpSetDbRef");
     let get_dbref = data.def_nr("OpGetDbRef");
-    let free_distinct = data.def_nr("OpFreeRefIfDistinct");
+    let frees = [data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct")];
     // The slots the build already releases itself (a record capture's rebuild,
-    // `OpFreeRefIfDistinct(OpGetDbRef(old, off), c)`): those are not released twice.
+    // `OpFreeRefIfDistinct(OpGetDbRef(old, off), c)`, or `OpFreeRef` of the slot where it takes a
+    // copy of its own): those are not released twice.
     let mut released: Vec<i32> = Vec::new();
     build.any_node(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
-            && *d == free_distinct
+            && frees.contains(d)
             && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
             && *g == get_dbref
             && let Some(Value::Int(off)) = gargs.get(1).map(Value::unspan)

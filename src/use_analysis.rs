@@ -11571,6 +11571,11 @@ fn lambda_written_fields(
     written
 }
 
+/// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
+pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
+    lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).contains(&at)
+}
+
 /// The capture fields (record offsets) a lambda's argument is a place of — [`arg_roots`] with
 /// the capture read (`OpGetDbRef(__closure, offset)`) in the place of a variable.
 pub(crate) fn field_roots(data: &Data, arg: &Value, cp: u16) -> Vec<i32> {

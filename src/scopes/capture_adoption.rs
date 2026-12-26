@@ -676,11 +676,15 @@ fn strip_borrowed_displaced_releases(
             offs.entry(record).or_default().push(i32::from(off));
         }
     }
-    let (get_dbref, free_if) = (
-        data.def_nr("OpGetDbRef"),
-        data.def_nr("OpFreeRefIfDistinct"),
-    );
-    fn strip(v: &mut Value, vars: &Function, offs: &HashMap<u32, Vec<i32>>, gd: u32, fi: u32) {
+    let get_dbref = data.def_nr("OpGetDbRef");
+    let frees = [data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct")];
+    fn strip(
+        v: &mut Value,
+        vars: &Function,
+        offs: &HashMap<u32, Vec<i32>>,
+        gd: u32,
+        frees: [u32; 2],
+    ) {
         // The release of slot `o` of the record `holder` reads: the build's local `w`, or —
         // in a fn field's write, `fn_ref_field_set` — the record IN the field, which the
         // write's leading ops read in its place (`parser::closures`), so any holder there.
@@ -688,7 +692,7 @@ fn strip_borrowed_displaced_releases(
             let Value::Call(d, args) = then.unspan() else {
                 return false;
             };
-            *d == fi
+            frees.contains(d)
                 && matches!(args.first().map(Value::unspan),
                     Some(Value::Call(g, ga)) if *g == gd
                         && w.is_none_or(|w| matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
@@ -738,7 +742,7 @@ fn strip_borrowed_displaced_releases(
                 !release_of(first, None, slots)
             });
         }
-        v.for_each_child_mut(&mut |c| strip(c, vars, offs, gd, fi));
+        v.for_each_child_mut(&mut |c| strip(c, vars, offs, gd, frees));
     }
     for d_nr in 0..data.definitions() {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
@@ -750,7 +754,7 @@ fn strip_borrowed_displaced_releases(
             data.def(d_nr).variables(),
             &offs,
             get_dbref,
-            free_if,
+            frees,
         );
         data.definitions[d_nr as usize].code = code;
     }
@@ -1878,6 +1882,29 @@ fn returned_records_by_arm(data: &Data, function: &Function, d_nr: u32) -> Vec<V
         .collect()
 }
 
+/// Does the slot named `attr` of the record `local` hold the store of `v`, by name or through
+/// `v` as its backing?  A slot is looked up by its capture's name, and a pass's own copy of a
+/// value bears the name of what it copies (`loop_captures::copy`): the build says which of the
+/// two locals it took, and a record holding the copy holds nothing of the original.
+fn slot_takes_store_of(
+    function: &Function,
+    builds: &CaptureBuilds,
+    local: u16,
+    attr: &str,
+    v: u16,
+) -> bool {
+    let named = function.var(crate::variables::VarName::written(attr));
+    let taken = builds.adopted.get(&local).and_then(|caps| {
+        caps.iter()
+            .map(|(c, _)| *c)
+            .find(|&c| c != named && function.is_skip_free(c) && function.name(c) == attr)
+    });
+    match taken {
+        Some(copy) => copy == v,
+        None => function.name(v) == attr || builds.backing.get(&named) == Some(&v),
+    }
+}
+
 /// The closure-record local whose cascade releases the store capture `v` names, if any.
 ///
 /// `@FR-L-CapOwn` — the frame gives up its own release only because some record's cascade takes
@@ -1946,13 +1973,9 @@ pub(super) fn owning_record_locals(
         for owner in owners {
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
-            if attr == name
-                || clos_half.as_deref() == Some(attr.as_str())
+            if clos_half.as_deref() == Some(attr.as_str())
                 || arg_name.as_deref() == Some(attr.as_str())
-                || builds
-                    .backing
-                    .get(&function.var(crate::variables::VarName::written(&attr)))
-                    == Some(&v)
+                || slot_takes_store_of(function, builds, local, &attr, v)
             {
                 locals.push(local);
             }
@@ -1991,7 +2014,6 @@ pub(super) fn shared_slot_keeps_frame_release(
     builds: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    let name = function.name(v).to_string();
     let (adopters, _) = capture_store_adopters(data, function, builds);
     adopters.values().any(|group| {
         group.len() > 1
@@ -1999,13 +2021,9 @@ pub(super) fn shared_slot_keeps_frame_release(
             && !group_every_record_leaves(data, function, d_nr, group)
             && !group_leaver_is_per_run(data, function, d_nr, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
-            && group.iter().any(|&(_, record, a)| {
+            && group.iter().any(|&(local, record, a)| {
                 let attr = super::capture_builds::capture_name(data, function, record, a);
-                attr == name
-                    || builds
-                        .backing
-                        .get(&function.var(crate::variables::VarName::written(&attr)))
-                        == Some(&v)
+                slot_takes_store_of(function, builds, local, &attr, v)
             })
     })
 }

@@ -235,6 +235,7 @@ impl Scopes<'_> {
             sources: return_sources,
             arm_dropped,
             moved_out,
+            built,
         } = delivered;
         // loft#1628 — a holder's hook runs only where it holds a record other than the one
         // this return hands out.
@@ -341,6 +342,7 @@ impl Scopes<'_> {
                 && self.closure_keep.plain_rebound
                 && self.closure_keep.records.contains(&v);
             if v == ret_var
+                || built.contains(&v)
                 || (suppress_source(function, v) && !gated_record)
                 || self.moved_join_vars.contains(&v)
                 // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.

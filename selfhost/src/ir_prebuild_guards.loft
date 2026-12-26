@@ -18,6 +18,7 @@ struct Ops {
   op_db_np: integer,
   op_null_ref: integer,
   op_free_distinct: integer,
+  op_free: integer,
   op_get_dbref: integer
 }
 
@@ -80,7 +81,8 @@ fn prebuild_guard_of(ops: Ops, op: ir::Node) -> integer {
       }
       match scope_fn::unspan(t) {
         NdCall { def_nr: d, args } => {
-          if d != ops.op_free_distinct || len(args) == 0 {
+          // (`OpFreeRef` where the build takes a copy of its own, `scope_loop_captures`.)
+          if (d != ops.op_free_distinct && d != ops.op_free) || len(args) == 0 {
             return -1;
           }
           match scope_fn::unspan(args[0]!) {
@@ -160,6 +162,7 @@ pub fn rewrite_program(b: ir::Bundle) {
     op_db_np: lower::find(b, "OpDatabaseNP") ?? -1,
     op_null_ref: lower::find(b, "OpNullRefSentinel") ?? -1,
     op_free_distinct: lower::find(b, "OpFreeRefIfDistinct") ?? -1,
+    op_free: lower::find(b, "OpFreeRef") ?? -1,
     op_get_dbref: lower::find(b, "OpGetDbRef") ?? -1
   };
   if ops.op_free_distinct < 0 || ops.op_get_dbref < 0 {
