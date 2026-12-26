@@ -2054,8 +2054,8 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let _ = writeln!(keys, "@declared {i} {n}");
     }
     for (i, borrows) in &header.swept {
-        let list: String = borrows.iter().map(|b| format!(" {b}")).collect();
-        let _ = writeln!(keys, "@swept {i}{list}");
+        let list: Vec<String> = borrows.iter().map(u16::to_string).collect();
+        let _ = writeln!(keys, "@swept {i} {}", list.join(" "));
     }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();

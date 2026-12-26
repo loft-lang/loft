@@ -1377,7 +1377,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
-    crate::use_analysis::unpin_return_classes(data);
+    crate::use_analysis::unpin_return_classes(data, &fresh);
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

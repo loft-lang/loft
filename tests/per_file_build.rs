@@ -1211,6 +1211,63 @@ fn main() {
     );
 }
 
+/// `@FR-O-Oracle`, `@FR-R-TailSelf` (@PLN253) — a caller reads the class of its callee's answer as the
+/// scope pass left it, which is what a header carries, and not off the body a later rewrite
+/// reshaped: `q::down` answers its parameter or a call of itself, a loop once the self-call is a
+/// jump.  The whole build then read a plain borrow and copied into `w`; `p` alone read the
+/// header's join and bound.  Answers by hand: `down` hands back the record it was given, so
+/// `7 + n` for each `n`, and `a` is still 7 afterwards.
+/// @falsified-at 8ef2f546ed: `p`'s unit binds `w` by a join where its cut copies.
+#[test]
+fn a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped() {
+    each_member_alone_is_its_cut(
+        "tail_self_class",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Row { pub key: text, pub n: integer }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn total(a: r::Row, n: integer) -> integer {
+  w = q::down(a, n) ?? r::Row { key: "d", n: 0 };
+  w.n + n
+}
+pub fn least() -> integer { 0 }
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn down(b: r::Row, n: integer) -> r::Row? {
+  if n <= p::least() { return b; }
+  down(b, n - 1)
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+fn main() {
+  a = r::Row { key: "a", n: 7 };
+  for n in 0..3 {
+    print("{p::total(a, n)} ");
+  }
+  println("{a.n}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "7 8 9 7",
+    );
+}
+
 /// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
 /// whatever name the type table gives the record, and a file's lambdas are numbered by the file
 /// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The

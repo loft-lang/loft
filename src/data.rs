@@ -6715,6 +6715,9 @@ pub struct Data {
     /// every ask about a function from it (`use_analysis::pin_return_classes`).
     pub pinned_classes: HashMap<u32, (u8, u16)>,
     pub class_pinned: bool,
+    /// Each function's return class as the scope pass left its body, encoded alike: what every
+    /// ask after the pass answers (`use_analysis::unpin_return_classes`).
+    pub settled_classes: HashMap<u32, (u8, u16)>,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -7897,6 +7900,7 @@ impl Data {
             parse_facts: HashMap::new(),
             pinned_classes: HashMap::new(),
             class_pinned: false,
+            settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),

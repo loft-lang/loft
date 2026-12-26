@@ -2265,7 +2265,7 @@ pub fn renumber_vars_enabled() -> bool {
 
 /// `LOFT_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is the
 /// one its body had as parsed (`use_analysis::pin_return_classes`), whichever function the
-/// pass has reached (@PLN253 B12).
+/// pass has reached; after it, the one the pass left (`unpin_return_classes`) (@PLN253 B12).
 pub fn pin_return_class_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_PIN_RETURN_CLASS"))
