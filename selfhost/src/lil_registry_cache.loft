@@ -7,6 +7,7 @@
 // trusted key signed them, how old they are, and never going back to an older one
 // (PKG_REGISTRY_TRUST.md).  Also where a package is unpacked, in one step.
 
+use crt;
 use process;
 use lil_integrity;
 
@@ -119,7 +120,7 @@ pub fn replace_file(path: text, bytes: const vector<u8>) -> boolean {
   if !write_bytes(tmp, bytes) {
     return false;
   }
-  if path_sep() == '\\' {
+  if crt::windows() {
     // (`move` takes no name that is there, and a Windows without a shell has no `mv`.)
     _ = delete(path);
     return move(tmp, path).ok();

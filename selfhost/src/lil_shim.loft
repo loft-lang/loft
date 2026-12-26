@@ -277,22 +277,18 @@ pub fn clear(dir: text) {
   _ = rmdir(dir);
 }
 
-fn windows() -> boolean {
-  path_sep() == '\\'
-}
-
 fn mac() -> boolean {
   host() == "Darwin"
 }
 
 // `Linux`, `Darwin`, `Windows`, or what else the system calls itself.
 pub fn host() -> text {
-  if windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
+  if crt::windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
 }
 
 // The file name of a shared library on this host.
 fn library_file(stem: text) -> text {
-  if windows() { "{stem}.dll" } else if mac() { "lib{stem}.dylib" } else { "lib{stem}.so" }
+  if crt::windows() { "{stem}.dll" } else if mac() { "lib{stem}.dylib" } else { "lib{stem}.so" }
 }
 
 // The shim of the package at `pkg_dir`, built from `sources` as a shared library in its
@@ -343,7 +339,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
     args += ["-Wl,-install_name,@rpath/{file_name}"];
   }
   args += ["-o", "{at}/{file_name}"] + sources;
-  if windows() {
+  if crt::windows() {
     args += ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"];
   }
   args += ["-lm"];

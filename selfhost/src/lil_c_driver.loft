@@ -326,7 +326,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   key = fnv_hex(key_parts);
   cdir = native_cache_dir_for(prog_path);
   _ = mkdir_all(cdir);
-  exe_ext = if path_sep() == '\\' { ".exe" } else { "" };
+  exe_ext = if crt::windows() { ".exe" } else { "" };
   no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "";
   cached = "{cdir}/native-c-{key}{exe_ext}";
   if !no_cache && crt::own_file(cached) {
@@ -335,7 +335,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   tmp_tag = "{ticks()}";
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
   msvc = is_msvc(cc);
-  link_libs: vector<text> = libs + (if path_sep() == '\\' { [] } else { ["-lm", "-lpthread", "-ldl"] });
+  link_libs: vector<text> = libs + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
   // What the shims include from elsewhere (`lil_shim::stage`).
   inc = "{cdir}/.inc-{key}-{tmp_tag}";
   incs = ["-I{runtime_dir}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
@@ -534,7 +534,7 @@ pub fn write_dist(exe_path: text, prog_path: text, dist_dir: text) -> integer {
     eprintln("loft: cannot create output directory {dist_dir}");
     return 2;
   }
-  exe_ext = if path_sep() == '\\' { ".exe" } else { "" };
+  exe_ext = if crt::windows() { ".exe" } else { "" };
   dst = "{dist_dir}/{file_stem(prog_path)}{exe_ext}";
   bytes = read_bytes(exe_path);
   if bytes == null || !write_bytes(dst, bytes!) {

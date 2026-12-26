@@ -4598,6 +4598,15 @@ int64_t loft_crt_own_file(const char *path, int64_t plen) {
 #endif
 }
 
+/* 1 on Windows. */
+int64_t loft_crt_windows(void) {
+#if defined(_WIN32)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
 /* `tighten_cache_binary`: a kept file is its owner's alone. */
 int64_t loft_crt_close_file(const char *path, int64_t plen) {
     if (!path || plen <= 0 || plen >= 4096) return 0;
