@@ -2861,7 +2861,7 @@ impl ViewWalk<'_> {
         });
     }
 
-    /// `v` is bound again: what the walk knew of its earlier value no longer holds.
+    /// A new bind of `v`: nothing the walk knows of the value before it holds after it.
     fn forget_view(&mut self, v: u16) {
         self.shaken.remove(&v);
         self.maybe_own.remove(&v);
