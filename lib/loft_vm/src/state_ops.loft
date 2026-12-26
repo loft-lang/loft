@@ -361,7 +361,9 @@ fn place_of(self: state::State, pc: integer) -> text {
   d = -1;
   best = -1;
   for st in self.starts {
-    if st > 0 && st <= pc && st > best {
+    // A definition without a body shares its start with the next one that has a body, and has no
+    // name here.
+    if st > 0 && st <= pc && st > best && len(self.names[st#index] ?? "") > 0 {
       best = st;
       d = st#index;
     }

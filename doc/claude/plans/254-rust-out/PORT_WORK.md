@@ -281,15 +281,6 @@ placed from a header is trusted as a native: all nine still go wrong on `61df71c
 `rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
 the port's interpreter.
 
-**Files to leave alone until loft#3021 is joined** (a bind that copies the element or field it
-names; both halves are being changed).  In `selfhost/src/`: `scope_copy_events` and
-`scope_view_places` (both new), `scope_view_walk`, `scope_call_writes`, `scope_value_struct`,
-`scope_placed_facts`, `scope_phase`, `scope_fn`, `scope_par_writes`, `scope_check`,
-`scope_const_fn`, `scope_scan`, `scope_reshape_refusals`, `scope_capture_builds`,
-`scope_capture_adoption`, `el_walk_places`, `ir_gen_inline`, `ir_elem_pairs`,
-`post_scope_lints`, `header_write`.  A row that needs one of them waits: take the next one and
-name the row and the file in the commit message.
-
 ## How to hand it over
 
 One push per row or per few rows, each with the C comparison of its programs in the commit text

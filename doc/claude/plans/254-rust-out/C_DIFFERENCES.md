@@ -19,7 +19,7 @@ A cell named by its rule is in the language suite (`rules/` or `attic/`).
 ## The elaborator and the port
 
 1. **Other hidden variables** (`__disp`): `2929-a-closure-a-branch-may-share-is-borrowed-by-the-records-that-stay`,
-   where Rust makes one `__disp` more (`scope_capture_builds.loft`, waiting on `loft#3021`);
+   where Rust makes one `__disp` more (`scope_capture_builds.loft`);
    and `cgen`'s `-> const &T?` positional reader twins (`#2714`) on
    `tests/scripts/a-decoded-value-is-read-at-its-position.loft`.
 
@@ -46,6 +46,5 @@ to become the same.
 
 13. A remove loop without `_walk_next` and `_walk_own_at`:
     `a-disturbance-ends-every-place-a-view-can-name`,
-    `n_test_a_remove_loop_over_a_group_member_terminates` (`el_walk_places.loft`, waiting on
-    `loft#3021`).  Not tried: nested walks, `rev`, the removal of another element than the
-    current one.
+    `n_test_a_remove_loop_over_a_group_member_terminates` (`el_walk_places.loft`).
+    Not tried: nested walks, `rev`, the removal of another element than the current one.
