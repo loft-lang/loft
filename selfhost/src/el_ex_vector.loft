@@ -156,6 +156,9 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // Made on the second pass only, as Rust's `db_tp` is.
   cast_row = -1;
   alias = last_width_cast(e, rhs);
+  if vt is TyInteger && alias < 0 && !e.default && !(e.p.nodes[rhs] is SAs) {
+    el::warn_past(e, "file-write-width", el::past_node(e, rhs), "`f += <integer>` without a width cast writes 8 bytes, and a binary file (BigEndian / LittleEndian) usually wants an exact width");
+  }
   match vt {
     TyInteger { spec } => {
       w = if alias >= 0 { el::def(e, alias).forced_size } else { 0 };
@@ -1217,6 +1220,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
     el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
+    warn_char_bound_index(e, vars, x.code, i.code, at, false);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
       code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
@@ -2055,6 +2059,25 @@ pub fn element_read(e: el::El, c: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// `for i in 0..len(s)` walks a count of characters, and `s[i]` or `s.byte_at(i)` reads a byte.
+pub fn warn_char_bound_index(e: el::El, vars: el_vars::Vars, s: ir::Node, i: ir::Node, at: integer, by_call: boolean) {
+  iv = match el_ir::unspan(i) { NdVar { n } => n, _ => -1 };
+  if e.first_pass || e.default || iv < 0 || (env_variable("LOFT_NO_STRICT_INDEX_TEXT") ?? "") != "" {
+    return;
+  }
+  bound = el_vars::loop_len_bound(vars, iv);
+  if bound is NdNull || !same_vector(e, bound, s) {
+    return;
+  }
+  nm = el_vars::name_of(vars, iv);
+  what = if by_call {
+    "`byte_at({nm})` reads bytes — this truncates by one byte per multi-byte character and is silent on ASCII"
+  } else {
+    "`text[{nm}]` is byte-indexed — this under-runs / misreads multi-byte text"
+  };
+  el::warn_past(e, "text-index-char-bound", at, "index `{nm}` walks `0..len(text)` (a character count) but {what}");
 }
 
 // The local a `vec_key` vector is reached through: the local itself, or the record a field is of.

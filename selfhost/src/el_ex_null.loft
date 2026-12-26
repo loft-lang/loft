@@ -444,11 +444,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // the native `int32_t`, so the branches meet at the subject's `i32` — the full width would
   // carry 64-bit work into a 32-bit body and refuse its narrowing.
   both32 = el_types::regime32(e) && el_types::width32_int(lhs) && el_types::width32_int(d.tp);
-  if (lhs is TyInteger || lhs is TySingle) && (d.tp is TyFloat) {
-    result = ir::TyFloat;
-  } else if (lhs is TyInteger) && (d.tp is TySingle) {
-    result = ir::TySingle;
-  } else if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !both32 && !el_convert::value_fits(e, vars, d.code, lhs) {
+  // (A float default for an integer is no integer: the coalesce answers the value's own type, so the
+  // default is refused below rather than the value widened.)
+  if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !both32 && !el_convert::value_fits(e, vars, d.code, lhs) {
     result = ir::TyInteger { spec: wide_spec() };
   }
   dc = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, result) };
@@ -855,6 +853,12 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         el::refuse(e, "a file read of a vector with no store type");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      // `n` counts BYTES: one that is no multiple of the element's width drops the rest.
+      given = match n_code { NdInt { n: gn } => gn, _ => -1 };
+      wide = wire_binary_size(e, el_schema::content_type(e, inner));
+      if given >= 0 && wide > 1 && given % wide != 0 {
+        el::warn_past(e, "read-size-not-element-multiple", if at > 0 { el::past_node(e, arg!) + 1 + (at - el::past_node(e, arg!)) + 4 } else { e.at }, "f#read({given}) as vector<T> counts BYTES, and {given} is not a multiple of the {wide}-byte element width; this drops the trailing {given % wide} byte(s) and reads {given / wide} element(s)");
+      }
       read = el::cl(e, "OpReadFile", [ir::NdVar { n: fv }, el::cl(e, "OpCreateStack", [ir::NdVar { n: tmp }]), n_code, ir::NdInt { n: row }]);
       return ex(el_ir::v_block([el_ir::v_set(tmp, ir::NdNull), read, ir::NdVar { n: tmp }], rt, "reading file"), rt);
     },
@@ -957,7 +961,7 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     xb = el_types::base(el_types::peel_link(el_vars::tp(vars, fv)));
     held_ok = xb is TyReference || xb is TyVector || match xb { TyEnum { is_ref } => is_ref, _ => false };
     if !e.first_pass && !held_ok {
-      el::refuse(e, "a `#errors` of a variable holding no parsed record or vector");
+      el::error_past(e, if at >= 0 { at + 3 } else { e.at + 3 }, "`{var}#errors` asks a parsed record or vector for the errors of its parse, and `{var}` is {el_convert::source_type_name(e, el_vars::tp(vars, fv))}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if pf >= 0 {
@@ -1143,8 +1147,42 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       return ex(ir::NdVar { n: c }, count_type(e));
     }
   }
+  past = if at >= 0 { at + 3 } else { e.at + 3 };
+  if attr == "break" || attr == "continue" {
+    if !e.first_pass {
+      el::error_past(e, past, no_such_loop(vars, var, attr));
+    }
+    return ex(ir::NdNull, ir::TyNever);
+  }
+  if el_vars::var(vars, var) >= 0 && arg == null && tp == null && attr != "read" {
+    if !e.first_pass {
+      el::error_past(e, past, "Unknown loop attribute '{var}#{attr}'; use #index, #count, #first, #last, #after, #remove, or #break");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   el::refuse(e, "a variable attribute: #{attr}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// `not_a_loop_variable`: `var#break` where `var` is no variable an enclosing loop binds, and what
+// can be written instead.
+fn no_such_loop(vars: el_vars::Vars, var: text, verb: text) -> text {
+  if len(vars.active_loops) == 0 && vars.whiles == 0 {
+    return if verb == "break" {
+      "Cannot break outside a loop: `{var}#break` leaves a loop of this function, and a function cannot end its caller's loop — answer a value the loop tests (`if !step(c) {{ break; }}`), or take the rest of the cursor"
+    } else {
+      "Cannot continue outside a loop"
+    };
+  }
+  open: vector<text> = [];
+  for lv in rev(vars.active_loops) {
+    nm = el_vars::written_name_of(vars, lv);
+    if nm != "" && !open.contains("`{nm}#{verb}`") {
+      open += ["`{nm}#{verb}`"];
+    }
+  }
+  cure = if len(open) == 0 { "a plain `{verb}`" } else { "a plain `{verb}` for the innermost loop, or {join(open, " or ")}" };
+  "`{var}` is not a loop variable — `{var}#{verb}` names the loop to {verb} by the variable that loop binds, and no enclosing loop binds `{var}`; write {cure}"
 }
 
 fn loop_cursor_of_var(vars: el_vars::Vars, lv: integer) -> integer {
@@ -1364,6 +1402,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
         el::diag_error(e, at, "`?` needs a default here, but {def_reason} — discharge with `?? <default>` instead, or keep the value nullable");
       }
       return ex(x.code, b);
+    }
+    if !e.first_pass && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) {
+      never_null = not_null_field_name(e, pe!, x.tp);
+      if never_null != "" {
+        el::warn_past(e, "redundant-default-fallback", at + 1, "Redundant `?` — '{never_null}' is 'not null', so the type default is never used");
+      }
     }
     // `build_default`'s record arm: a plain struct defaults to `S {}`, every field its default
     // (`@FR-D-Rec`).  A type variable has no default of its own — `@FR-D-Scalar` … `@FR-D-Rec`

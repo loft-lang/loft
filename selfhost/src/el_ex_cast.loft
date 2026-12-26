@@ -291,7 +291,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           if first_v == "" && len(el::def(e, ten).attributes) > 0 {
             first_v = el::def(e, ten).attributes[0]!.name;
           }
-          el::diag_warn(e, "", cast_at, "`as {ten_nm}` answers `{first_v}`, the first variant, when the text names no variant of `{ten_nm}`");
+          el::warn_past(e, "enum-parse-default", cast_at + 2, "`as {ten_nm}` answers `{first_v}`, the first variant, when the text names no variant of `{ten_nm}`");
           th = el_vars::create_unique(vars, "_ncc", tto);
           thv = ir::NdVar { n: th };
           tparse = el::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, ten).known_type }]);
@@ -518,13 +518,13 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     }
     if sn != "" && vn != "" && el_ir::unspan(x.code) is NdVar {
       if !e.first_pass {
-        el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when `{sn}` holds another variant");
+        el::warn_past(e, "variant-cast-default", cast_at + 2, "`as {vn}` answers a `{vn}` with every field at its default when {sn} holds another variant");
       }
       return ex_some(spelled_variant_cast(e, vars, sn, vn, tn, smade));
     }
     if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => el::def(e, sxd).name == "OpGetField" || el::def(e, sxd).name == "OpGetVector", _ => false } {
       if !e.first_pass {
-        el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when the value holds another variant");
+        el::warn_past(e, "variant-cast-default", cast_at + 2, "`as {vn}` answers a `{vn}` with every field at its default when the value holds another variant");
       }
       return ex_some(defaulted_variant_cast(e, vars, ae, tn));
     }

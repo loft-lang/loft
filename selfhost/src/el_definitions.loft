@@ -1975,6 +1975,12 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
           continue;
         }
         if (name == "loft" || name == "builtin") && !e.default {
+          if name == "builtin" {
+            if !e.first_pass {
+              el::error_past(e, at + 2, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
+            }
+            continue;
+          }
           el::refuse(e, "a `#{name}` outside the standard library");
           return false;
         }
@@ -2307,7 +2313,7 @@ pub fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Posi
     } else if el::def(e, bd).def_type == el::DT_UNKNOWN {
       has_fwd = true;
     } else if el::def(e, bd).def_type != el::DT_INTERFACE {
-      el::refuse(e, "a bound that names no interface declared above it");
+      el::diag_error_pos(e, pos.file, pos.line, pos.pos, "'{b}' is not an interface — bounds must be interface names");
       return -1;
     }
     e.b.data.definitions[h].bounds += [bd];
@@ -2316,6 +2322,11 @@ pub fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Posi
     e.forward_bound_holders += [h];
   }
   h
+}
+
+// A type variable as its header spells it: a holder's name is `<spelling>#n`.
+fn type_var_spelling(holder: text) -> text {
+  holder.split('#')[0] ?? holder
 }
 
 // Does any source hold a definition of this name?
@@ -2360,7 +2371,7 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       }
       for a in 1..10 {
         if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_substitute::bound_stub_name(hname, method, a)) >= 0 {
-          el::refuse(e, "two bounds requiring one method at two arities");
+          el::diag_error_pos(e, pos.file, pos.line, pos.pos, "the bounds on '{type_var_spelling(hname)}' require two different '{method}' — one taking {a} parameter(s) and one taking {len(c.attributes)} — and a method call resolves its receiver before its arguments, so only one of them can be reached. Bound '{type_var_spelling(hname)}' by the interface that declares the one this body calls, and give the other its own generic");
           return false;
         }
       }

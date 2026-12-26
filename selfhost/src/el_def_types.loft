@@ -207,6 +207,10 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       slot = true;
     }
   }
+  // (A paste re-points one text buffer: a value built across two names one that is not there.)
+  if x.tp is TyText && len([for wv in 0..len(vars.vars) if el_ir::reads_var(x.code, wv) { wv }]) > 1 {
+    slot = true;
+  }
   if !plain || slot {
     el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
@@ -781,7 +785,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
     e.b.data.definitions[d].def_type = el::DT_INTERFACE;
     e.b.data.definitions[d].position = ipos;
   } else if e.first_pass {
-    el::refuse(e, "an interface over an existing name");
+    el::error_past(e, nt + 1, "Cannot redefine interface '{name}'");
   }
   // `Parser::parse_interface`'s superbounds (`@FR-G-Iface`): each pass keeps the names that are
   // interfaces now, skipping a cycle; the second pass reports the rest — a name nothing declares,

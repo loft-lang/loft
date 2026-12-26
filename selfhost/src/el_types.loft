@@ -1045,7 +1045,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return null;
         }
         if name == "trie" && len(keys) != 1 {
-          el::refuse(e, "a trie over more than one key");
+          el::diag_error(e, at, "trie<T[k]> keys on exactly ONE text field, got {len(keys)} — a trie orders one key's bytes, so several keys have no order to share; use `sorted<T[a, b]>` for a multi-field order");
           return null;
         }
         for k in keys {

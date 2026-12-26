@@ -1313,6 +1313,18 @@ pub fn diag_past(el: El, lvl: integer, code: text, peek: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
 }
 
+pub fn warn_past(el: El, code: text, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_WARNING, code, peek, msg);
+}
+
+pub fn advise_past(el: El, code: text, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_ADVICE, code, peek, msg);
+}
+
+pub fn error_past(el: El, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_ERROR, "", peek, msg);
+}
+
 pub fn diag_warn(el: El, code: text, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_WARNING, code, at, msg);
 }

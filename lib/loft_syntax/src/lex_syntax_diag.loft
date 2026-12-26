@@ -116,6 +116,171 @@ fn is_missing_rhs_closer(t: Tok) -> boolean {
   t is Semi || t is RParen || t is RBrace || t is RBracket || t is Comma
 }
 
+// Is token `i` between the braces of a struct or enum declaration?
+fn in_type_body(p: syntax::Syntax, i: integer) -> boolean {
+  depth = 0;
+  k = i - 1;
+  #decreases k
+  while k >= 0 {
+    t = p.src[k]!;
+    if t is RBrace {
+      depth += 1;
+    } else if t is LBrace {
+      if depth == 0 {
+        // (A variant's fields stand one brace further in.)
+        if (tok_at(p, k - 1) is Ident) && (tok_at(p, k - 2) is KwStruct || tok_at(p, k - 2) is KwEnum) { return true; }
+        if !(tok_at(p, k - 1) is Ident) || !(tok_at(p, k - 2) is LBrace || tok_at(p, k - 2) is Comma) { return false; }
+      } else {
+        depth -= 1;
+      }
+    }
+    k -= 1;
+  }
+  false
+}
+
+// A refusal at the end of token `i`, where the reader stands once it has read it.
+fn after(p: syntax::Syntax, i: integer, file: text, d: diagnostics::Diagnostics, msg: text) {
+  diagnostics::add_at(d, diagnostics::DG_ERROR, msg, file, p.eline[i] ?? 1, p.ecol[i] ?? 1);
+}
+
+fn upper_case(nm: text) -> boolean {
+  for c in nm {
+    if c >= 'a' && c <= 'z' { return false; }
+  }
+  true
+}
+
+// Shapes that look like loft and are not, each with its own words.
+fn known_shape(p: syntax::Syntax, f: integer, file: text, d: diagnostics::Diagnostics) -> boolean {
+  cur = tok_at(p, f);
+  prev = tok_at(p, f - 1);
+  next = tok_at(p, f + 1);
+  if cur is Arrow && in_match(p, f) {
+    after(p, f, file, d, "match arm separator is `=>`, not `->`");
+    return true;
+  }
+  if cur is Hash && next is LBracket && (f == 0 || prev is Semi || prev is RBrace) {
+    after(p, f + 1, file, d, "Unknown file directive '#' (expected '#cwd', '#link', '#package' or '#width')");
+    after(p, f + 1, file, d, "Syntax error: unexpected '['");
+    return true;
+  }
+  note = if cur is Hash { f } else if next is Hash { f + 1 } else { -1 };
+  if note >= 0 && in_type_body(p, note) {
+    nm = match tok_at(p, note + 1) { Ident { name } => name, _ => "" };
+    if nm != "" && nm != "lexeme" {
+      after(p, note + 2, file, d, "unknown field annotation `#{nm}` (expected `#lexeme`)");
+      return true;
+    }
+  }
+  if cur is KwFor && prev is Comma && in_bracket(p, f) {
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "a `for` comprehension is a whole vector literal and takes no other elements beside it — build it on its own, `[for x in v {{ … }}]`, and add the others with `+=`", file, p.line[f] ?? 1, p.col[f] ?? 1);
+    return true;
+  }
+  if (cur is KwAnd || cur is AndAnd || cur is KwOr || cur is OrOr) && prev is RBrace {
+    open = f - 2;
+    #decreases open
+    while open > 0 && !(p.src[open]! is LBrace) { open -= 1; }
+    is_at = open - 1;
+    #decreases is_at
+    while is_at > 0 && !(p.src[is_at]! is KwIs) && !(p.src[is_at]! is Semi) { is_at -= 1; }
+    if p.src[is_at]! is KwIs {
+      subj_at = is_at - 1;
+      #decreases subj_at
+      while subj_at > 0 && !(p.src[subj_at]! is KwIf) && !(p.src[subj_at]! is Semi) { subj_at -= 1; }
+      subj = written(p, subj_at + 1, is_at);
+      shape = "{written(p, is_at + 1, open)} {{ {written(p, open + 1, f - 1)} }}";
+      after(p, f, file, d, "a field capture cannot be combined with a condition — `is {shape}` binds its fields for the body that follows it, and nowhere else.  Nest the test, `if {subj} is {shape} {{ if … {{ … }} }}`, or use a `match` guard, `match {subj} {{ {shape} if … => …, _ => … }}`");
+      return true;
+    }
+  }
+  if cur is KwElse && prev is RBrace {
+    after(p, f, file, d, "`else` after a statement belongs to a store — `place = value else {{ … }}` runs when the write did not take; this statement writes no place");
+    return true;
+  }
+  // `Shape.Dot { … }`: a variant's constructor is spelled with `::`.
+  vb = if cur is LBrace { f } else if next is LBrace { f + 1 } else { -1 };
+  if vb >= 3 && (tok_at(p, vb - 2) is Dot) {
+    en = match tok_at(p, vb - 3) { Ident { name } => name, _ => "" };
+    va = match tok_at(p, vb - 1) { Ident { name: vn } => vn, _ => "" };
+    if en != "" && va != "" && starts_upper(en) && starts_upper(va) {
+      after(p, vb, file, d, "`{en}.{va}` is the variant with every field at its default, and does not take fields — build it with `{en}::{va} {{ … }}` or `{va} {{ … }}`");
+      return true;
+    }
+  }
+  if cur is LParen && next is LBrace && (prev is Ident) && (tok_at(p, f - 2) is KwFn) {
+    after(p, f + 1, file, d, "Expect attribute");
+    after(p, f + 1, file, d, "Syntax error: unexpected '{{'");
+    return true;
+  }
+  // `Foo x = 5` and `CFG p = P { … }` between the declarations: a constant takes no type.
+  if (cur is Ident) && (next is Ident) && (f == 0 || prev is Semi || prev is RBrace) && (tok_at(p, f + 2) is Assign) {
+    after(p, f + 1, file, d, "Expect token =");
+    if !upper_case(match cur { Ident { name: cn } => cn, _ => "" }) {
+      after(p, f + 1, file, d, "Expect constants to be in upper case style");
+      stop = f + 3;
+      #decreases len(p.src) - stop
+      while stop + 1 < len(p.src) && !(p.src[stop]! is Semi) && (p.line[stop + 1] ?? 0) == (p.line[f] ?? 0) { stop += 1; }
+      if !(p.src[stop]! is Semi) { after(p, stop, file, d, "Expect token ;"); }
+    }
+    return true;
+  }
+  false
+}
+
+fn starts_upper(nm: text) -> boolean { nm != "" && nm[0] >= 'A' && nm[0] <= 'Z' }
+
+fn written(p: syntax::Syntax, from: integer, till: integer) -> text {
+  out = "";
+  for i in from..till {
+    out += match p.src[i]! { Ident { name } => name, _ => spell(p.src[i]!) };
+    if p.src[i]! is Comma { out += " "; }
+  }
+  out
+}
+
+// Is token `i` between the arms of a `match`?
+fn in_match(p: syntax::Syntax, i: integer) -> boolean {
+  depth = 0;
+  k = i - 1;
+  #decreases k
+  while k >= 0 {
+    t = p.src[k]!;
+    if t is RBrace {
+      depth += 1;
+    } else if t is LBrace {
+      if depth == 0 {
+        for back in rev(0..k) {
+          b = p.src[back]!;
+          if b is KwMatch { return true; }
+          if b is Semi || b is LBrace || b is RBrace { return false; }
+        }
+        return false;
+      }
+      depth -= 1;
+    }
+    k -= 1;
+  }
+  false
+}
+
+fn in_bracket(p: syntax::Syntax, i: integer) -> boolean {
+  depth = 0;
+  k = i - 1;
+  #decreases k
+  while k >= 0 {
+    t = p.src[k]!;
+    if t is RBracket || t is RParen || t is RBrace {
+      depth += 1;
+    } else if t is LBracket || t is LParen || t is LBrace {
+      if depth == 0 { return t is LBracket; }
+      depth -= 1;
+    }
+    k -= 1;
+  }
+  false
+}
+
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.
 #long "inherited"
 pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
@@ -147,6 +312,10 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     return;
   }
 
+  if known_shape(p, f, target_file, d) {
+    return;
+  }
+
   // `&T` in a cast (`x as &T`), collection type argument (`vector<&T>`), tuple type (`(&T, U)`),
   // struct field (`f: &T`), or type alias (`type A = &T`): `&` is valid only on a variable,
   // parameter, or return type (`-> &T`).  Scan tokens on the failing line `ln` because PEG
@@ -171,6 +340,8 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
           bad_amp = true;
         } else if (p1 is Assign) && (p2 is Ident) && (tok_at(p, ti - 3) is KwType) {
           bad_amp = true;
+        } else if (p1 is Colon) && in_type_body(p, ti) {
+          bad_amp = true;
         }
       }
       if bad_amp {
@@ -179,7 +350,7 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
         diagnostics::add_at(
           d,
           diagnostics::DG_ERROR,
-          "`&` marks a variable, a parameter or a return type as a link to a place",
+          "`&` marks a variable, a parameter or a return type as a link to a place (`fn f(x: &T) -> &T`, `x = &a`); a field, an element or a tuple member holds a value and cannot be a link — drop the `&` (a field that points into another store is `reference<T>`)",
           target_file,
           amp_ln,
           amp_col
@@ -197,7 +368,7 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     diagnostics::add_at(
       d,
       diagnostics::DG_ERROR,
-      "`&` marks a variable, a parameter or a return type as a link to a place",
+      "`&` marks a variable, a parameter or a return type as a link to a place (`fn f(x: &T) -> &T`, `x = &a`); a field, an element or a tuple member holds a value and cannot be a link — drop the `&` (a field that points into another store is `reference<T>`)",
       target_file,
       ln,
       cl

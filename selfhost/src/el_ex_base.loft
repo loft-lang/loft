@@ -2708,6 +2708,12 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
         }
       }
     }
+    if keyed_kind(t) {
+      if !e.first_pass || declared {
+        refuse_keyed_element(e, t, lit);
+      }
+      return null;
+    }
     el::refuse(e, "a vector of this element type: {type_kind(t)}");
     return null;
   }
@@ -3155,6 +3161,17 @@ pub fn refused_build() -> Built {
   Built { x: ex(ir::NdNull, ir::TyUnknown { n: 0 }), items: [], elem: ir::TyUnknown { n: 0 } }
 }
 
+pub fn refuse_keyed_element(e: el::El, t: ir::TypeT, past: integer) {
+  kind = match el_types::base(t) {
+    TyHash { n: _ } => "hash",
+    TySorted { n: _ } => "sorted",
+    TyIndex { n: _ } => "index",
+    TyRadix { n: _ } => "spatial",
+    _ => "trie"
+  };
+  el::error_past(e, past, "a `{kind}` cannot be a vector ELEMENT — a keyed collection has no element form anything can write, so `vector<{kind}<…>>` could only ever be declared and stay empty. Hold it in a struct and make a vector of THAT: the extra record is what the element would have been anyway.");
+}
+
 pub fn keyed_kind(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyHash { n: _ } => true,
@@ -3384,6 +3401,9 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     // `a > b` and `a >= b` are resolved as `b < a` and `b <= a`: the refusal names the
     // operands in the order the author wrote them.
     wt = if (written == ">" || written == ">=") && op != written && len(types) == 2 { [types[1]!, types[0]!] } else { types };
+    if unmarked_method(e, written, wt) {
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
     cure = operator_cure(e, written, wt);
     on = if len(wt) == 2 { "'{el_convert::source_type_name(e, wt[0]!)}' and '{el_convert::source_type_name(e, wt[1]!)}'" } else { "'{el_convert::source_type_name(e, wt[0]!)}'" };
     el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
@@ -3434,6 +3454,28 @@ fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
   b = el_types::base(el_types::unlink(t));
   pe = if order { el_types::variant_parent(e, b) } else { -1 };
   el_convert::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
+}
+
+// `@FR-Op-Mark`: the type has a method of the operator's name, written without `operator`.
+fn unmarked_method(e: el::El, spelled: text, types: vector<ir::TypeT>) -> boolean {
+  if len(types) != 2 || programs_own_type(e, types[0]!) < 0 {
+    return false;
+  }
+  form = operator_form_of(spelled, 2);
+  recv = el_types::base(el_types::unlink(types[0]!));
+  m = if form == "" { -1 } else { el_ex_member::find_fn(e, form, recv) };
+  if m < 0 || el::def(e, m).operator_form {
+    return false;
+  }
+  takes = [for a in el::def(e, m).attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }];
+  if len(takes) != 2 {
+    return false;
+  }
+  t = el_convert::source_type_name(e, recv);
+  given = el_types::base(types[1]!);
+  answers = if el_types::is_equal(e, el_types::base(el_types::unlink(takes[1]!)), given) { el_convert::source_type_name(e, el::def(e, m).returned[0] ?? ir::TyVoid) } else { "…" };
+  el::diag_error(e, -1, "`{t}` has a method `{form}`, but `{spelled}` reaches only one written with `operator`: declare it `operator {form}(self: {t}, other: {el_convert::source_type_name(e, given)}) -> {answers}`");
+  true
 }
 
 // `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
