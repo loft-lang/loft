@@ -584,6 +584,7 @@ fn seed_link_cx(x: Cx) {
     x.fn_values[d] = true;
     _ = cgen_fnval::fn_number(x, d);
   }
+  cgen_fnval::seed_calls(x, x.seed.calls);
 }
 
 fn last_line_of(s: text) -> text {
