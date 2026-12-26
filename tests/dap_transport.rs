@@ -1047,9 +1047,10 @@ fn reverse_continue_walks_back_to_the_floor() {
 // stopped is answered and changes nothing: the next `continue` runs to the end.
 #[test]
 fn pause_stops_a_running_program_and_continue_resumes_it() {
-    const SRC: &str = "fn main() {\n  n = 0;\n  for i in 0..20000000 { n += i % 7; }\n  println(\"done {n}\");\n}\n";
-    // sum(i % 7 for i in 0..20_000_000), computed outside loft.
-    const DONE: &str = "done 59999997";
+    const SRC: &str = "fn main() {\n  n = 0;\n  for i in 0..5000000 { n += i % 7; }\n  println(\"done {n}\");\n}\n";
+    // sum(i % 7 for i in 0..5_000_000), computed outside loft: seconds of work, so the pause lands
+    // in the run, and the rest of it ends well inside the 30 s `recv` waits.
+    const DONE: &str = "done 14999995";
 
     // 1. A pause during the run.
     let mut d = Dap::start();
