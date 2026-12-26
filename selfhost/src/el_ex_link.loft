@@ -39,6 +39,7 @@ use el_ex_tuple;
 use el_expressions;
 use diagnostics;
 use el_ex_substitute;
+use types;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain` — is the caller's too, so a
@@ -89,6 +90,42 @@ pub fn fully_written_by_literal(e: el::El, td: integer) -> boolean {
     return true;
   }
   !has_nullable_field(e, td)
+}
+
+// `Parser::variants_own_heap`: is `v` a struct-enum one of whose variants owns heap?
+pub fn variants_own_heap(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  td = heap_def(el_types::base(el_vars::tp(vars, v)));
+  if td < 0 || el::def(e, td).def_type != el::DT_ENUM {
+    return false;
+  }
+  kt = el::def(e, td).known_type;
+  kt >= 0 && kt != 65535 && types::owns_heap(e.b.types, kt)
+}
+
+// `Parser::held_variant_reset` (`@FR-R-InPlaceLiteral`, loft#3076): what a literal does before it
+// is written over the value `buf` holds, `alloc` being the `OpDatabase(buf, variant)` it skips. A
+// struct-enum holding another variant is reset, or the writes would read the old variant's bytes
+// as children, texts and vectors of their own.  Null for a value of any other kind.
+pub fn held_variant_reset(e: el::El, vars: el_vars::Vars, buf: integer, alloc: ir::Node) -> ir::Node? {
+  if !variants_own_heap(e, vars, buf) {
+    return null;
+  }
+  row = match alloc {
+    NdCall { args } => match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 },
+    _ => -1
+  };
+  if row < 0 || row >= len(e.b.types) {
+    return null;
+  }
+  disc = match e.b.types[row]!.parts[0] ?? ir::PtBase { PtEnumValue { value } => value, _ => -1 };
+  if disc < 0 {
+    return null;
+  }
+  at = ir::NdVar { n: buf };
+  held = el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [at, ir::NdInt { n: 0 }])]);
+  same = el::cl(e, "OpEqInt", [held, ir::NdInt { n: disc }]);
+  kt = el::def(e, heap_def(el_types::base(el_vars::tp(vars, buf)))).known_type;
+  el_ir::v_if(same, ir::NdNull, el_ir::v_block(own::enum_place_reset(e.b, at, kt), ir::TyVoid, "held_variant_reset"))
 }
 
 pub fn has_nullable_field(e: el::El, td: integer) -> boolean {
