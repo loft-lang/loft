@@ -3000,7 +3000,7 @@ pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) ->
   if d >= len(cache.dend) {
     return "";
   }
-  attrs = &b.data.definitions[d]!.attributes;
+  def = &b.data.definitions[d]!;
   places: vector<integer> = [];
   for ei in cache.dstart[d]!..cache.dend[d]! {
     e = cache.dmap[ei]!;
@@ -3018,14 +3018,14 @@ pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) ->
     }
     slot = pl / 8589934592;
     fld = pl % 8589934592;
-    for a in attrs {
+    for a in def.attributes {
       j = a#index;
       tp = a.typedef[0] ?? ir::TyVoid;
       if j == slot || !may_name_element(tp) {
         continue;
       }
       // A parameter whose record the place holds no value of is never asked (`place_holds`).
-      if slot < opt_vr_fnvalue::CAPTURE && slot < len(attrs) && !place_holds_memo(cache, b, attrs[slot]!.typedef[0] ?? ir::TyVoid, fld, tp) {
+      if slot < opt_vr_fnvalue::CAPTURE && slot < len(def.attributes) && !place_holds_memo(cache, b, def.attributes[slot]!.typedef[0] ?? ir::TyVoid, fld, tp) {
         continue;
       }
       if callee_param_dead_on(cache, b, d, slot, j, fld) {
