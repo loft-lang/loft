@@ -63,7 +63,7 @@ use crate::keys::{Content, DbRef};
 use crate::store::{Store, StoreChange};
 use std::collections::HashMap;
 use std::fmt::{Debug, Formatter, Write as _};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 // the `--html` build compiles for wasm32-unknown-unknown
 // WITHOUT the `wasm` feature (the feature carries wasm-bindgen
@@ -809,9 +809,11 @@ pub struct Stores {
     /// agree on this typed shape, so the native path needs no 20-byte byte
     /// serialization (distinct from the interpreter's `par_fn_buffer_stack`).
     pub par_fn_native_buffer_stack: Vec<Vec<(u32, DbRef)>>,
-    /// Shared runtime logger.  Set by `main.rs` after the State is created.
-    /// Cloned (Arc clone) into worker Stores so all threads share a single logger.
-    pub logger: Option<Arc<Mutex<crate::logger::Logger>>>,
+    /// The run's logger, set by `main.rs` after the State is created and shared by every
+    /// worker's `Stores`; what this context counted is `log`.
+    pub logger: Option<Arc<crate::logger::Logger>>,
+    /// This context's counts and log handle ([`crate::logger::LogContext`]).
+    pub log: crate::logger::LogContext,
     /// Set to `true` when a loft `panic()` or failed `assert` fires in production mode
     /// (where the error is logged instead of aborting).  `main.rs` checks this after
     /// execution and exits with code 1 so shell scripts can detect failure.
@@ -1032,6 +1034,7 @@ impl Clone for Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: self.logger.clone(),
+            log: self.log.for_worker(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,
@@ -1243,9 +1246,40 @@ impl Stores {
     /// recorded where a refusal inside a single `Store` can reach it
     /// ([`crate::runtime_error::register_run_logger`]).
     pub fn set_logger(&mut self, logger: crate::logger::Logger) {
-        let logger = Arc::new(Mutex::new(logger));
+        let logger = Arc::new(logger);
         crate::runtime_error::register_run_logger(&logger);
         self.logger = Some(logger);
+    }
+
+    /// Whether this is a production run: a failed check or a panic is logged and the program
+    /// goes on (@C66).
+    #[must_use]
+    pub fn in_production(&self) -> bool {
+        self.logger.as_ref().is_some_and(|l| l.is_production())
+    }
+
+    /// Log a record from this context; without a logger, nothing.
+    pub fn log(&mut self, sev: crate::logger::Severity, file: &str, line: u32, msg: &str) {
+        if let Some(logger) = &self.logger {
+            logger.log(&mut self.log, sev, file, line, msg);
+        }
+    }
+
+    /// Whether a record of `sev` from `file` would be written; without a logger, none is.
+    #[must_use]
+    pub fn log_on(&self, sev: crate::logger::Severity, file: &str) -> bool {
+        self.logger.as_ref().is_some_and(|l| l.enabled(sev, file))
+    }
+
+    /// Log a runtime fault from this context ([`crate::logger::Logger::log_runtime_kind`]).
+    pub fn log_fault(
+        &mut self,
+        kind: &crate::runtime_error::RuntimeErrorKind,
+        position: Option<&crate::lexer::Position>,
+    ) {
+        if let Some(logger) = &self.logger {
+            logger.log_runtime_kind(&mut self.log, kind, position);
+        }
     }
 
     /// Grow `allocations` to `high_water` slots (the `par` dispenser's
@@ -1901,6 +1935,7 @@ impl Stores {
             par_fn_buffer_stack: Vec::new(),
             par_fn_native_buffer_stack: Vec::new(),
             logger: None,
+            log: crate::logger::LogContext::default(),
             had_fatal: false,
             fault_line: 0,
             runtime_error: None,
@@ -2022,22 +2057,14 @@ impl Stores {
     ///   `runtime_error` so the dispatch loop's short-circuit fires
     ///   and main.rs renders the typed error
     pub fn raise_runtime(&mut self, kind: crate::runtime_error::RuntimeErrorKind) {
-        let production = self
-            .logger
-            .as_ref()
-            .and_then(|l| l.lock().ok())
-            .is_some_and(|l| l.config.production);
+        let production = self.in_production();
         // `--dev-soft-halt` mirror of the `State::raise` path: when the env var
         // is set, demote to log-and-continue regardless of `logger.production`
         // so a single run surfaces every fault site.
         let dev_soft_halt =
             std::env::var("LOFT_DEV_SOFT_HALT").is_ok_and(|v| v == "1" || v == "true");
         if production || dev_soft_halt {
-            if let Some(logger) = &self.logger
-                && let Ok(mut lg) = logger.lock()
-            {
-                lg.log_runtime_kind(&kind, None);
-            }
+            self.log_fault(&kind, None);
             if dev_soft_halt {
                 crate::loft_eprintln!("soft-halt: {}", kind.describe());
             }
@@ -2149,16 +2176,14 @@ impl Stores {
             self.raise_runtime(kind);
             return;
         }
-        if let Some(logger) = &self.logger
-            && let Ok(mut lg) = logger.lock()
-        {
+        if self.logger.is_some() {
             let position = self.frames.running_position().map(|mut p| {
                 if line != 0 {
                     p.line = line;
                 }
                 p
             });
-            lg.log_runtime_kind(&kind, position.as_ref());
+            self.log_fault(&kind, position.as_ref());
         }
     }
 
@@ -2277,21 +2302,17 @@ impl Stores {
         {
             return;
         }
-        if let Some(logger) = &self.logger
-            && let Ok(mut lg) = logger.lock()
-        {
-            let usable_hi = i64::from(min) + i64::from(all_ones) - 1;
-            lg.log(
-                crate::logger::Severity::Warn,
-                "nullable-narrow-field",
-                pos,
-                &format!(
-                    "value {val} written to a nullable narrow field collides with the null \
+        let usable_hi = i64::from(min) + i64::from(all_ones) - 1;
+        self.log(
+            crate::logger::Severity::Warn,
+            "nullable-narrow-field",
+            pos,
+            &format!(
+                "value {val} written to a nullable narrow field collides with the null \
                      sentinel and reads back as null (usable {min}..={usable_hi}); declare the \
                      field `not null`, or keep values within the usable range"
-                ),
-            );
-        }
+            ),
+        );
     }
 
     /// Stores-side counterpart of `State::vec_get_or_raise`.  Same body, calls

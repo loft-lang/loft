@@ -11800,7 +11800,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     let conf_path = logger::Logger::resolve_config_path(log_conf.as_deref(), &abs_file);
     let mut lg = logger::Logger::from_config_file(&conf_path, &abs_file);
     if production {
-        lg.config.production = true;
+        lg = lg.forced_production();
     }
     state.database.set_logger(lg);
 
