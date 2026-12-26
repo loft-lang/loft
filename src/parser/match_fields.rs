@@ -311,12 +311,23 @@ impl Parser {
         bound
     }
 
+    /// `@FR-P-Guard` — read an arm's guard, which stands between the pattern and the `=>` that
+    /// seals the pattern's names.  A `match` inside the guard seals arms of its own: left in
+    /// reach, the outer arm's names were sealed as the inner arm's, ended with it, and the outer
+    /// body found them unknown.
+    pub(super) fn in_guard<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let held = std::mem::take(&mut self.pattern_binds_pending);
+        let r = read(self);
+        self.pattern_binds_pending = held;
+        r
+    }
+
     /// Parse an optional `if <expr>` guard clause.
     pub(super) fn parse_optional_guard(&mut self) -> Option<Value> {
         if self.lexer.has_token("if") {
             let at = *self.lexer.pos();
             let mut guard_code = Value::Null;
-            let guard_type = self.expression(&mut guard_code);
+            let guard_type = self.in_guard(|p| p.expression(&mut guard_code));
             self.record_guard(&guard_code, at);
             if !self.first_pass && guard_type != Type::Boolean {
                 diagnostic!(

@@ -546,6 +546,9 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `match` inside a guard no longer ends the names of the arm around it.**
+`(x, y) if (match x { 3 => true, _ => false }) => x + y` was refused with *Unknown variable 'x'*.
+
 **A nullable value built up in a loop and returned no longer stops the program.**
 `g: R? = null; for i in 1..4 { g = pick(g, mk(i).r); } g!`, where `pick` may hand back the value
 it is given, stopped with *a store was freed twice* on both backends.
