@@ -7,7 +7,11 @@
  * and runs it.  A failed CHECK names its line and ends the run of that file with 1. */
 #ifndef LOFT_TESTS_CHECK_H
 #define LOFT_TESTS_CHECK_H
+#ifdef TEST_WHOLE_UNIT
+#include "unit.h"
+#else
 #include "loft_crt.h"
+#endif
 #include <stdarg.h>
 
 static const char *t_name = "";
@@ -29,7 +33,9 @@ static void t_fail(const char *file, int line, const char *what, const char *fmt
 #define CHECK(c, ...) do { if (!(c)) t_fail(__FILE__, __LINE__, #c, "" __VA_ARGS__); } while (0)
 #define SAME(a, b) do { long long t_a = (long long) (a), t_b = (long long) (b); \
     if (t_a != t_b) t_fail(__FILE__, __LINE__, #a " == " #b, "%lld, not %lld", t_a, t_b); } while (0)
-#define RUN(f) do { t_name = #f; f(); t_ran++; } while (0)
+/* `LOFT_TEST_ONLY=<name>` runs that test alone. */
+#define RUN(f) do { const char *t_only = getenv("LOFT_TEST_ONLY"); \
+    if (!t_only || !*t_only || !strcmp(t_only, #f)) { t_name = #f; f(); t_ran++; } } while (0)
 #define DONE() do { printf("%d passed\n", t_ran); return 0; } while (0)
 
 /* The seeded sequence every churn here is driven by (xorshift): the same on every machine. */

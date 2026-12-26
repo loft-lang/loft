@@ -184,6 +184,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | read |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
+| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  88 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), the pages a paged query fetches, the relayout of a tree and the network's repeats |
 
 **Done when** row 1 refuses the path (R18: `\` is an error on every host) and has a
 cell, rows 2 to 4 have a producer or a runner that needs no Rust, and row 6 is probed.

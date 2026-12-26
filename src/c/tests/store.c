@@ -149,6 +149,7 @@ static void read_and_write_claim_no_alignment(void) {
     memcpy(&got, loft_at(cx, s, r, 4), 8);
     memcpy(&was, loft_at(cx, s, r, 12), 4);
     CHECK(got == v && was == -7);
+    CHECK(!memcmp(s->buf + (size_t) r * 8 + 4, &v, 8) && !memcmp(s->buf + (size_t) r * 8 + 12, &w, 4), "each where its offset says");
     gone(s);
 }
 
@@ -311,19 +312,21 @@ static void a_lazy_free_block_beside_a_tree_is_claimed_at_its_position(void) {
     drop(s, a);
     CHECK(s->lazy && s->free_root != 0);
     SAME(loft_st_claim_at(cx, s, a, 5), a);
-    CHECK(claimed(s, a));
-    CHECK(claim(s, 5) != a, "a claimed block handed out");
+    CHECK(claimed(s, a) && !lazily(s, a), "claimed, and no longer free");
+    SAME(s->dead_words, 0);
+    /* Past the store's end too, where a claim looks through the lazily freed blocks. */
+    for (int i = 0; i < 20; i++) CHECK(claim(s, 5) != a, "a claimed block handed out");
     sound(s);
     gone(s);
 }
 #endif
 
 static void below_the_floor_a_lazy_store_grows_rather_than_sweeps(void) {
-    loft_store_t *s = made(64, 1, 1);
+    loft_store_t *s = made(64, 1, 0);
     uint32_t r[10];
     for (int i = 0; i < 10; i++) r[i] = claim(s, 5);
     for (int i = 0; i < 8; i++) drop(s, r[i]);
-    CHECK(s->dead_words < LOFT_LAZY_FLOOR_WORDS);
+    SAME(s->dead_words, 40);
     claim(s, 41);
     CHECK(s->size > 64 && s->lazy);
     gone(s);

@@ -25,6 +25,8 @@ CHECKED = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
 SETTINGS = {
     "store": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"], ["-DLOFT_POISON"]],
 }
+# Tests over sockets and child processes as Unix has them.
+UNIX_ONLY = {"bytes"}
 # The builds whose `<test> layout` must print the same: they differ in the structure that holds a
 # free block, never in which block a claim takes.
 SAME_LAYOUT = {"store": [[], ["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"]]}
@@ -35,7 +37,7 @@ def run(cmd, **kw):
 
 
 def compile_test(test, flags, out, checked):
-    libs = [] if sys.platform == "win32" else ["-lm", "-lpthread"]
+    libs = [] if sys.platform == "win32" else ["-lm", "-lpthread", "-ldl"]
     # -O1: the headers name routines a later header defines, and only the optimiser drops them.
     return run([CC, "-O1", "-g", "-w", *(CHECKED if checked else []), *flags, "-I", str(HERE.parent),
                 "-I", str(HERE), str(HERE / f"{test}.c"), "-o", str(out), *libs])
@@ -48,7 +50,9 @@ def one(test, flags, out, checked):
     if built.returncode:
         return name, False, "does not build:\n" + built.stderr, ""
     # A poison build keeps every buffer a growth leaves: that is its work, not a leak.
-    env = {**os.environ, "ASAN_OPTIONS": "detect_leaks=0"} if "-DLOFT_POISON" in flags else None
+    env = {**os.environ, "TMPDIR": str(out.parent)}
+    if "-DLOFT_POISON" in flags:
+        env["ASAN_OPTIONS"] = "detect_leaks=0"
     try:
         ran = run([str(out)], timeout=600, env=env)
         layout = run([str(out), "layout"], timeout=600).stdout if flags in SAME_LAYOUT.get(test, []) else ""
@@ -65,6 +69,10 @@ def main():
     for n in names:
         if not (HERE / f"{n}.c").is_file():
             sys.exit(f"no test {n}.c in {HERE}")
+    if sys.platform == "win32":
+        for n in sorted(UNIX_ONLY & set(names)):
+            print(f"skipped {n}: it needs Unix sockets and child processes")
+        names = [n for n in names if n not in UNIX_ONLY]
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "probe.c"

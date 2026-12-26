@@ -1,0 +1,449 @@
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * How the collections lie in their store: a vector's room, an arena's chunks, a hash's inline table
+ * and the radix tree under a spatial and a trie.  What they answer is asked in loft; this asks what
+ * they hold, which only shows as memory, speed or a corrupt image. */
+#include "check.h"
+
+static loft_cx *const cx = &loft_main_cx;
+
+static loft_store_t *store_of(loft_ref r) { return &cx->stores[r.store_nr]; }
+
+/* A fresh store with one record of `words`, its fields zero. */
+static loft_ref host(uint32_t words) {
+    uint32_t nr = loft_store_new(cx);
+    loft_ref r = { (uint16_t) nr, loft_st_claim(cx, &cx->stores[nr], words), 8, 0 };
+    loft_zero_fill(cx, store_of(r), r.rec);
+    return r;
+}
+
+/* ---- vectors (`@FR-Col-Capacity`) ---- */
+
+static uint32_t room(loft_ref v) {
+    loft_store_t *s = store_of(v);
+    return loft_rec_words(cx, s, loft_u32(cx, s, v.rec, v.pos));
+}
+static void push(loft_ref v, uint32_t size) {
+    loft_ref e = loft_vec_append(cx, v, size);
+    CHECK(e.rec != 0);
+    memset(loft_at(cx, store_of(e), e.rec, e.pos), 1, size);
+    loft_vec_finish(cx, v);
+}
+
+static void the_start_room_is_88_bytes_of_elements(void) {
+    static const uint32_t want[][2] = { { 8, 12 }, { 200, 51 }, { 1, 12 } };
+    for (int i = 0; i < 3; i++) {
+        loft_ref v = host(2);
+        push(v, want[i][0]);
+        SAME(room(v), want[i][1]);
+        loft_free_ref(cx, v);
+    }
+}
+
+static void a_full_vector_grows_to_twice_what_it_needs(void) {
+    loft_ref v = host(2);
+    for (int i = 1; i <= 25; i++) {
+        push(v, 8);
+        SAME(room(v), i <= 11 ? 12 : i <= 24 ? 25 : 51);
+        SAME(loft_vec_len(cx, v), i);
+    }
+    loft_free_ref(cx, v);
+}
+
+static void an_insert_takes_the_same_growth_step(void) {
+    loft_ref v = host(2);
+    for (int i = 1; i <= 12; i++) {
+        loft_ref e = loft_vec_insert(cx, v, 8, 0);
+        int64_t x = i;
+        memcpy(loft_at(cx, store_of(e), e.rec, e.pos), &x, 8);
+        SAME(room(v), i <= 11 ? 12 : 25);
+        SAME(loft_vec_len(cx, v), i);
+    }
+    for (int i = 0; i < 12; i++) {
+        loft_ref e = loft_vec_get(cx, v, 8, i);
+        int64_t x;
+        memcpy(&x, loft_at(cx, store_of(e), e.rec, e.pos), 8);
+        SAME(x, 12 - i);
+    }
+    loft_free_ref(cx, v);
+}
+
+static void a_known_count_is_reserved_exactly(void) {
+    static const uint32_t want[][2] = { { 3, 4 }, { 5, 6 }, { 9, 10 }, { 2, 10 } };
+    loft_ref v = host(2);
+    for (int i = 0; i < 4; i++) {
+        loft_vec_reserve(cx, v, want[i][0], 8);
+        SAME(room(v), want[i][1]);
+        SAME(loft_vec_len(cx, v), 0);
+    }
+    loft_free_ref(cx, v);
+}
+
+/* The null reference, and a field that holds no vector: neither touches a store. */
+static void mutators_on_null_are_safe_noops(void) {
+    loft_ref none = loft_ref_null(cx);
+    SAME(loft_vec_append(cx, none, 8).rec, 0);
+    SAME(loft_vec_insert(cx, none, 8, 0).rec, 0);
+    CHECK(!loft_vec_remove(cx, none, 8, 0));
+    loft_vec_clear(cx, none);
+    loft_vec_sort(cx, none, 8, 0, 0, 0);
+    loft_vec_reverse(cx, none, 8);
+    loft_vec_reserve(cx, none, 9, 8);
+    SAME(loft_vec_len(cx, none), 0);
+    static const int64_t at[] = { 0, 5, -1, INT64_MAX, INT64_MIN };
+    for (int i = 0; i < 5; i++) SAME(loft_vec_get(cx, none, 8, at[i]).rec, 0);
+}
+
+static void an_extreme_index_names_no_element(void) {
+    loft_ref v = host(2);
+    for (int i = 0; i < 3; i++) push(v, 8);
+    static const int64_t at[] = { INT64_MIN, INT64_MAX, INT64_MIN + 1, 4294967295LL, -4294967295LL, 4294967296LL, 3, -4 };
+    for (int i = 0; i < 8; i++) SAME(loft_vec_get(cx, v, 8, at[i]).rec, 0);
+    CHECK(loft_vec_get(cx, v, 8, 2).rec != 0 && loft_vec_get(cx, v, 8, -3).rec != 0);
+    SAME(loft_vec_get(cx, v, 8, -3).pos, 8);
+    loft_free_ref(cx, v);
+}
+
+/* ---- an arena's chunks ---- */
+
+static void every_index_lands_in_exactly_one_slot(void) {
+    uint32_t index = 1, k, off;
+    for (uint32_t chunk = 0; chunk < 12; chunk++) {
+        uint32_t slots = chunk < 7 ? 64u << chunk : 8192;
+        SAME(loft_ar_chunk_slots(cx, chunk), slots);
+        for (uint32_t at = 0; at < slots; at++, index++) {
+            loft_ar_locate(cx, index, 24, &k, &off);
+            if (k != chunk || off != LOFT_AR_SLOT0 + at * 24) CHECK(0, "entry %u: chunk %u offset %u", index, k, off);
+        }
+    }
+}
+
+static void chunk_starts_are_the_running_total(void) {
+    uint32_t total = 0;
+    for (uint32_t k = 0; k < 16; k++) {
+        SAME(loft_ar_first_index_of(cx, k), total);
+        total += loft_ar_chunk_slots(cx, k);
+    }
+}
+
+static void slots_fit_inside_their_chunk(void) {
+    static const uint32_t strides[] = { 8, 16, 24, 64 };
+    for (int i = 0; i < 4; i++)
+        for (uint32_t k = 0; k < 10; k++) {
+            uint32_t chunk, off, last = loft_ar_first_index_of(cx, k + 1);
+            loft_ar_locate(cx, last, strides[i], &chunk, &off);
+            SAME(chunk, k);
+            CHECK(off + strides[i] <= loft_ar_chunk_words(cx, k, strides[i]) * 8, "stride %u, chunk %u", strides[i], k);
+            loft_ar_locate(cx, loft_ar_first_index_of(cx, k) + 1, strides[i], &chunk, &off);
+            SAME(off, LOFT_AR_SLOT0);
+        }
+}
+
+static uint32_t arena(loft_ref r) {
+    uint32_t t = loft_st_claim(cx, store_of(r), 16);
+    loft_zero_fill(cx, store_of(r), t);
+    return t;
+}
+
+static void every_chunk_carries_the_owner(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = arena(r), rec, off;
+    for (int i = 1; i <= 500; i++) SAME(loft_ar_alloc_at(cx, s, t, 16, 77, &rec, &off), i);
+    uint32_t dir = loft_u32(cx, s, t, LOFT_AR_DIR_FLD);
+    for (uint32_t k = 0; k <= loft_ar_chunk_of(cx, 499); k++) {
+        uint32_t c = loft_ar_chunk_rec(cx, s, dir, k);
+        CHECK(c != 0, "chunk %u", k);
+        SAME(loft_u32(cx, s, c, LOFT_AR_OWNER_FLD), 77);
+    }
+    loft_free_ref(cx, r);
+}
+
+static void a_freed_slot_is_reused_and_cleared(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = arena(r), rec[4], off[4], again, at;
+    for (uint32_t i = 1; i <= 3; i++) {
+        SAME(loft_ar_alloc_at(cx, s, t, 24, 9, &rec[i], &off[i]), i);
+        memset(loft_at(cx, s, rec[i], off[i]), 0x5A, 24);
+    }
+    loft_ar_free(cx, s, t, 2, 24);
+    SAME(loft_ar_alloc_at(cx, s, t, 24, 9, &again, &at), 2);
+    CHECK(again == rec[2] && at == off[2]);
+    const uint8_t *b = (const uint8_t *) loft_at(cx, s, again, at);
+    for (int i = 0; i < 24; i++) SAME(b[i], 0);
+    SAME(*(const uint8_t *) loft_at(cx, s, rec[1], off[1]), 0x5A);
+    SAME(*(const uint8_t *) loft_at(cx, s, rec[3], off[3]), 0x5A);
+    SAME(loft_ar_alloc_at(cx, s, t, 24, 9, &again, &at), 4);
+    loft_free_ref(cx, r);
+}
+
+static void appending_a_chunk_never_moves_an_existing_slot(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = arena(r), rec[3000], off[3000];
+    for (uint32_t i = 0; i < 3000; i++) {
+        loft_ar_alloc_at(cx, s, t, 8, 1, &rec[i], &off[i]);
+        loft_set_u32(cx, s, rec[i], off[i], i);
+    }
+    for (uint32_t i = 0; i < 3000; i++) {
+        SAME(loft_u32(cx, s, rec[i], off[i]), i);
+        SAME(loft_ar_index_of(cx, s, t, rec[i], off[i], 8), i + 1);
+    }
+    loft_free_ref(cx, r);
+}
+
+/* An image copies whole records, so a byte the table did not write would carry an old value out. */
+static void a_new_inline_table_holds_no_byte_it_did_not_write(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t old = loft_st_claim(cx, s, 400);
+    (void) loft_st_claim(cx, s, 2);
+    memset(loft_at(cx, s, old, 4), 0xEE, 400 * 8 - 4);
+    loft_st_delete(cx, s, old);
+    uint32_t t = loft_h_inline_create(cx, s, 16, 24, r.rec);
+    CHECK(t >= old && t < old + 400, "the table lies where the old bytes were");
+    for (uint32_t b = LOFT_H_RESERVED * 8; b < loft_rec_words(cx, s, t) * 8; b += 4)
+        if (loft_u32(cx, s, t, b) != 0) CHECK(0, "byte %u holds %08x", b, loft_u32(cx, s, t, b));
+    loft_free_ref(cx, r);
+}
+
+/* ---- the radix tree ---- */
+
+static const loft_key axis[] = { { 1, 0, 0 } }, plane[] = { { 1, 0, 0 }, { 1, 8, 0 } }, word[] = { { 6, 0, 0 } };
+
+static uint32_t point(loft_store_t *s, int64_t x, int64_t y) {
+    uint32_t r = loft_st_claim(cx, s, 3);
+    memcpy(loft_at(cx, s, r, 8), &x, 8);
+    memcpy(loft_at(cx, s, r, 16), &y, 8);
+    return r;
+}
+static int64_t x_of(loft_store_t *s, uint32_t r) {
+    int64_t x;
+    memcpy(&x, loft_at(cx, s, r, 8), 8);
+    return x;
+}
+static uint32_t probe_x(loft_store_t *s, uint32_t t, int64_t x) {
+    loft_kv kv = loft_kv_int(cx, x);
+    loft_rx_key p = loft_rx_probe(cx, axis, 1, 0, &kv, 1);
+    return loft_rx_get(cx, s, t, &p);
+}
+
+/* The nodes below `c`, whose parent is `parent` and splits on `bit`; its records counted in *recs. */
+static uint32_t below(loft_store_t *s, uint32_t t, int32_t c, uint32_t parent, int64_t bit, uint32_t *recs) {
+    CHECK(c != 0, "node %u has an empty child", parent);
+    if (LOFT_RX_REC(c)) {
+        CHECK(loft_rec_words(cx, s, (uint32_t) c) > 0, "record %d is not claimed", c);
+        ++*recs;
+        return 0;
+    }
+    uint32_t n = LOFT_RX_NODE_ID(c);
+    CHECK(n <= loft_u32(cx, s, t, LOFT_RX_NODES), "node %u was never made", n);
+    SAME(loft_rx_node_parent(cx, s, t, n), parent);
+    CHECK((int64_t) loft_rx_node_bit(cx, s, t, n) > bit, "node %u splits no later than its parent", n);
+    bit = loft_rx_node_bit(cx, s, t, n);
+    return 1 + below(s, t, loft_rx_child(cx, s, t, n, 0), n, bit, recs) + below(s, t, loft_rx_child(cx, s, t, n, 1), n, bit, recs);
+}
+
+/* One node fewer than records, each splitting later than its parent and naming it, every record
+ * reached once and in key order. */
+static void well_formed(loft_store_t *s, uint32_t t, const loft_key *keys, int nk, int text, uint32_t want) {
+    uint32_t recs = 0, nodes, seen = 0, prev = 0, bit;
+    int first;
+    SAME(loft_rx_len(cx, s, t), want);
+    if (want == 0) {
+        SAME(loft_rx_top(cx, s, t), 0);
+        return;
+    }
+    nodes = below(s, t, loft_rx_top(cx, s, t), 0, -1, &recs);
+    SAME(recs, want);
+    SAME(nodes, want - 1);
+    loft_rx_iter it = loft_rx_straight(cx, s, t, 0);
+    for (uint32_t r = it.rec; r != 0; r = loft_rx_step(cx, s, t, &it, 1)) {
+        if (prev) {
+            loft_rx_key a = loft_rx_rec_key(cx, s, keys, nk, text, prev), b = loft_rx_rec_key(cx, s, keys, nk, text, r);
+            CHECK(loft_rx_first_diff(cx, &a, &b, &bit, &first) && !first, "record %u walks after %u", r, prev);
+        }
+        prev = r;
+        seen++;
+    }
+    SAME(seen, want);
+}
+
+static void a_thousand_inserts_keep_the_tree_well_formed(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = loft_rx_init(cx, s, 0);
+    t_seed(1);
+    well_formed(s, t, axis, 1, 0, 0);
+    for (uint32_t i = 1; i <= 1000; i++) {
+        t = loft_rx_insert(cx, s, t, point(s, (int64_t) t_next(UINT32_MAX) - 2000000000, 0), axis, 1, 0);
+        well_formed(s, t, axis, 1, 0, i);
+    }
+    loft_free_ref(cx, r);
+}
+
+static void inserting_a_held_record_again_changes_nothing(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = loft_rx_init(cx, s, 0), a = point(s, 5, 0), b = point(s, -9, 0);
+    /* A tree of one record has no node to tell the two apart by. */
+    t = loft_rx_insert(cx, s, t, a, axis, 1, 0);
+    t = loft_rx_insert(cx, s, t, a, axis, 1, 0);
+    well_formed(s, t, axis, 1, 0, 1);
+    t = loft_rx_insert(cx, s, t, b, axis, 1, 0);
+    t = loft_rx_insert(cx, s, t, a, axis, 1, 0);
+    t = loft_rx_insert(cx, s, t, b, axis, 1, 0);
+    well_formed(s, t, axis, 1, 0, 2);
+    loft_free_ref(cx, r);
+}
+
+static void a_removed_node_is_the_next_one_made(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    uint32_t t = loft_rx_init(cx, s, 0), recs[64];
+    t_seed(6);
+    for (int i = 0; i < 64; i++) t = loft_rx_insert(cx, s, t, recs[i] = point(s, t_next(100000), 0), axis, 1, 0);
+    uint32_t made = loft_u32(cx, s, t, LOFT_RX_NODES);
+    for (int i = 0; i < 2000; i++) {
+        uint32_t at = t_next(64);
+        CHECK(loft_rx_remove(cx, s, t, recs[at], axis, 1, 0));
+        CHECK(!loft_rx_remove(cx, s, t, recs[at], axis, 1, 0), "a record it does not hold");
+        int64_t x = t_next(100000);
+        memcpy(loft_at(cx, s, recs[at], 8), &x, 8);
+        t = loft_rx_insert(cx, s, t, recs[at], axis, 1, 0);
+        SAME(loft_u32(cx, s, t, LOFT_RX_NODES), made);
+        SAME(probe_x(s, t, x) != 0, 1);
+    }
+    well_formed(s, t, axis, 1, 0, 64);
+    loft_free_ref(cx, r);
+}
+
+/* The order is the key's, never the record number's: `ab` is below `abc` where its own number is the
+ * larger, and records of one key lie together in number order. */
+static void a_text_key_orders_before_its_extension_whatever_the_records(void) {
+    loft_rx_key ab, abc;
+    memset(&ab, 0, sizeof ab);
+    ab.keys = word;
+    ab.nk = ab.text = 1;
+    abc = ab;
+    ab.bytes = (const uint8_t *) "ab";
+    ab.len = 2;
+    ab.id = 0x70000001;
+    abc.bytes = (const uint8_t *) "abc";
+    abc.len = 3;
+    abc.id = 0x70000002;
+    loft_rx_text_bits(cx, &ab, 1);
+    loft_rx_text_bits(cx, &abc, 1);
+    uint32_t bit;
+    int first;
+    CHECK(loft_rx_first_diff(cx, &ab, &abc, &bit, &first) && first == 0, "`ab` comes first");
+    CHECK(loft_rx_first_diff(cx, &abc, &ab, &bit, &first) && first == 1);
+}
+
+static void records_of_one_text_key_lie_together(void) {
+    loft_ref r = host(2);
+    loft_store_t *s = store_of(r);
+    static const char *const texts[] = { "abc", "ab", "ab" };
+    uint32_t t = loft_rx_init(cx, s, 0), recs[3];
+    for (int i = 0; i < 3; i++) {
+        recs[i] = loft_st_claim(cx, s, 2);
+        loft_zero_fill(cx, s, recs[i]);
+        loft_ref f = { r.store_nr, recs[i], 8, 0 };
+        loft_set_text(cx, f, 0, loft_lit(cx, texts[i], strlen(texts[i])));
+        t = loft_rx_insert(cx, s, t, recs[i], word, 1, 1);
+    }
+    well_formed(s, t, word, 1, 1, 3);
+    uint32_t low = recs[1] < recs[2] ? recs[1] : recs[2], high = recs[1] ^ recs[2] ^ low;
+    loft_rx_iter it = loft_rx_straight(cx, s, t, 0);
+    SAME(it.rec, low);
+    SAME(loft_rx_step(cx, s, t, &it, 1), high);
+    SAME(loft_rx_step(cx, s, t, &it, 1), recs[0]);
+    loft_kv kv = loft_kv_text(cx, loft_lit(cx, "ab", 2));
+    loft_rx_key p = loft_rx_probe(cx, word, 1, 1, &kv, 1);
+    SAME(loft_rx_get(cx, s, t, &p), low);
+    loft_free_ref(cx, r);
+}
+
+/* Every point of a box has a key between those of its corners: a key never falls when an axis grows. */
+static void the_spatial_key_grows_with_each_axis(void) {
+    t_seed(3);
+    for (int i = 0; i < 20000; i++) {
+        uint64_t a[2] = { loft_rx_coord(cx, (int64_t) t_next(4000) - 2000), loft_rx_coord(cx, (int64_t) t_next(4000) - 2000) };
+        uint64_t b[2] = { a[0], a[1] }, ca[2], cb[2];
+        b[i & 1] += 1 + t_next(3000);
+        loft_rx_morton(cx, 2, a, ca);
+        loft_rx_morton(cx, 2, b, cb);
+        CHECK(loft_rx_code_gt(cx, cb, ca, 2), "step %d", i);
+    }
+}
+
+/* A box query jumps the stretches of the walk that lie outside it.  Two crowds stand at the far
+ * corners of a wide box's key range: reading them would show as steps, which the budget of a walk
+ * counts, so the box is asked of a tree whose stated length leaves no room for them. */
+static void a_box_walk_skips_the_gaps(void) {
+    loft_ref c = host(3);
+    loft_store_t *s = store_of(c);
+    uint32_t inside = 0, n;
+    t_seed(11);
+    for (int i = 0; i < 4000; i++) {
+        /* A band along the lower edge and one far above it, the box between them nearly empty. */
+        int64_t x = t_next(1024), y = i % 200 == 0 ? 500 + (int64_t) t_next(8) : (i & 1 ? (int64_t) t_next(300) : 700 + (int64_t) t_next(300));
+        loft_rx_add(cx, c, point(s, x, y), plane, 2, 0);
+        inside += y >= 490 && y <= 515;
+    }
+    int64_t from[] = { 0, 490 }, till[] = { 1023, 515 };
+    uint32_t *recs = loft_rx_box(cx, c, plane, 2, from, till, 5000, &n);
+    SAME(n, inside);
+    CHECK(n >= 20);
+    free(recs);
+    /* The walk may take four steps more than the tree's stated length. */
+    uint32_t t = loft_rx_tree(cx, c), real = loft_rx_len(cx, s, t);
+    loft_set_u32(cx, s, t, LOFT_RX_LEN, 12 * n);
+    recs = loft_rx_box(cx, c, plane, 2, from, till, 5000, &n);
+    SAME(n, inside);
+    free(recs);
+    loft_set_u32(cx, s, t, LOFT_RX_LEN, real);
+    loft_free_ref(cx, c);
+}
+
+static void records_at_one_point_are_all_kept(void) {
+    loft_ref c = host(3);
+    loft_store_t *s = store_of(c);
+    static const int64_t at[][2] = { { 5, 7 }, { 1, 1 }, { 5, 7 }, { 9, 9 }, { 5, 7 } };
+    uint32_t n, run = 0;
+    for (int i = 0; i < 5; i++) loft_rx_add(cx, c, point(s, at[i][0], at[i][1]), plane, 2, 0);
+    SAME(loft_rx_count(cx, c), 5);
+    uint32_t *recs = loft_rx_records(cx, c, &n);
+    SAME(n, 5);
+    for (uint32_t i = 0; i < n; i++) run += x_of(s, recs[i]) == 5 && (i == 1 || i == 2 || i == 3);
+    SAME(run, 3);
+    free(recs);
+    loft_free_ref(cx, c);
+}
+
+int main(void) {
+    RUN(the_start_room_is_88_bytes_of_elements);
+    RUN(a_full_vector_grows_to_twice_what_it_needs);
+    RUN(an_insert_takes_the_same_growth_step);
+    RUN(a_known_count_is_reserved_exactly);
+    RUN(mutators_on_null_are_safe_noops);
+    RUN(an_extreme_index_names_no_element);
+    RUN(every_index_lands_in_exactly_one_slot);
+    RUN(chunk_starts_are_the_running_total);
+    RUN(slots_fit_inside_their_chunk);
+    RUN(every_chunk_carries_the_owner);
+    RUN(a_freed_slot_is_reused_and_cleared);
+    RUN(appending_a_chunk_never_moves_an_existing_slot);
+    RUN(a_new_inline_table_holds_no_byte_it_did_not_write);
+    RUN(a_thousand_inserts_keep_the_tree_well_formed);
+    RUN(inserting_a_held_record_again_changes_nothing);
+    RUN(a_removed_node_is_the_next_one_made);
+    RUN(a_text_key_orders_before_its_extension_whatever_the_records);
+    RUN(records_of_one_text_key_lie_together);
+    RUN(the_spatial_key_grows_with_each_axis);
+    RUN(a_box_walk_skips_the_gaps);
+    RUN(records_at_one_point_are_all_kept);
+    DONE();
+}
