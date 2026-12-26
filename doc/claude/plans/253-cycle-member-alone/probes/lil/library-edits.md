@@ -82,6 +82,25 @@ struct Mine { a: integer }
 fn main() { m = Mine { a: 1 }; println("{q::tag(m, r::Row { key: "a", n: 7 })}"); }
 ```
 
-Answer: `{key:"a",n:7}`, twice, and again after a line is added to `lib/q.loft`.  Not run yet: the
-defect is read from `header_write::remap_node`, which maps the definitions of a body and none of
-its type numbers.
+Answer: `{key:"a",n:7}`, twice, and again after a line is added to `lib/q.loft`.  The second build
+is refused: "a generic instance whose template has no second-pass body".
+
+A written `&text` parameter carries the type numbers across (`header_write::remap_node` maps the
+definitions of a body and none of its type numbers):
+
+```loft
+// lib/q.loft
+use r;
+pub fn put(o: &text, a: r::Row) { o += "{a}"; v = [a, a]; o += "{v}"; }
+
+// main.loft
+use r;
+use q;
+struct Mine { a: text }
+fn main() { m = Mine { a: "s" }; q::put(m.a, r::Row { key: "a", n: 7 }); println("{m.a}"); }
+```
+
+Answer: `s{key:"a",n:7}[{key:"a",n:7},{key:"a",n:7}]`, twice.  With three lines added to
+`main.loft` that declare two structs, one with a vector of the other, and format it, the second
+build says "a new record in a collection other than a vector": the number names another type.  No
+program is known where that answers wrong without a refusal.
