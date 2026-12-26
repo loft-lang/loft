@@ -12,7 +12,9 @@
 // transcribed (`scope_check` refuses where it may fire).
 // Part of the scope and lifetime tracker (`@I60`).
 
+use binds;
 use ir;
+use own;
 use scope_fn;
 use scope_args;
 use ir_pass_tree;
@@ -303,11 +305,7 @@ fn literal_site(b: ir::Bundle, bind: ir::Node, write: ir::Node, ids: Ids, me: Me
   if buf_at < 0 {
     return null;
   }
-  code = code_of(b, me, f);
-  if code == null {
-    return null;
-  }
-  if answers_only(b, code!, 65535, buf_at) { Site { lift: lift, host: host, buf_at: buf_at } } else { null }
+  if callee_answers_only(b, me, f, 65535, buf_at) { Site { lift: lift, host: host, buf_at: buf_at } } else { null }
 }
 
 // `Definition::hidden_return_buffer_attr`, -1 for none.
@@ -451,11 +449,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> Plan? {
   if arg_at < 0 {
     return null;
   }
-  code = code_of(b, me, f);
-  if code == null {
-    return null;
-  }
-  if answers_only(b, code!, arg_at, buf_at) { Plan { host: host, buf_at: buf_at } } else { null }
+  if callee_answers_only(b, me, f, arg_at, buf_at) { Plan { host: host, buf_at: buf_at } } else { null }
 }
 
 // The value a node answers: a block's last operator, read through.
@@ -467,6 +461,58 @@ fn tail(v: ir::Node) -> ir::Node {
     },
     _ => scope_fn::unspan(v)
   }
+}
+
+// `answers_only` of callee `f`: of its body here, or, for a callee placed from its header
+// (@PLN249 B10), as that header says (`host_answers_fact`).
+fn callee_answers_only(b: ir::Bundle, me: Me, f: integer, arg: integer, buf: integer) -> boolean {
+  fact = own::placed_fact(b, f, "host_answers");
+  if fact != null {
+    want = if arg == 65535 { "b" } else { "{arg}" };
+    return hidden_return_buffer_at(b.data.definitions[f]!) == buf && fact!.split(' ').contains(want);
+  }
+  code = code_of(b, me, f);
+  code != null && answers_only(b, code!, arg, buf)
+}
+
+// The `host_answers` line of function `d` for its header, "" for none: `b` where every answer is
+// its hidden buffer, each parameter `p` where every answer is `p` or the buffer, and `r<p>` beside
+// such a `p` the body rebinds.
+pub fn host_answers_fact(b: ir::Bundle, d: integer) -> text {
+  def = &b.data.definitions[d]!;
+  buf = hidden_return_buffer_at(def);
+  if buf < 0 || len(def.code) == 0 {
+    return "";
+  }
+  code = def.code[0]!;
+  out: vector<text> = [];
+  if answers_only(b, code, 65535, buf) {
+    out += ["b"];
+  }
+  for a in def.attributes {
+    p = a#index;
+    if p == buf || a.hidden || !answers_only(b, code, p, buf) {
+      continue;
+    }
+    out += ["{p}"];
+    if rebinds(b, code, p) {
+      out += ["r{p}"];
+    }
+  }
+  out.join(" ")
+}
+
+// Does `n`, or a node under it, write the slot of variable `v`?
+fn rebinds(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  if binds::writes_slot_here(b, n, v, false) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if rebinds(b, c, v) {
+      return true;
+    }
+  }
+  false
 }
 
 struct Answers { ok: boolean = true, answers: integer = 0 }

@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which value parameters a function only READS (`@FR-R-ValueRecord`'s pointer clause): the C
+// passes such a parameter by pointer.  Asked by the C writer of every function it calls, and by
+// the header writer, which records the answer for the files that place the function.
+
+use ir;
+use cgen_types;
+use loop_shape;
+use opt_apart_value;
+use lower;
+use opt_non_sentinel;
+use own;
+
+const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
+
+// The parameter positions of `d` at which a tuple the source writes is only read: three or more
+// SCALAR members (a member the callee owns, a text, is freed by it, which the caller's struct
+// still holds).  A function placed from its header answers as that header says (@PLN249).
+pub fn tuple_read_params(b: ir::Bundle, d: integer) -> vector<integer> {
+  placed = own::placed_fact(b, d, "tuple_reads");
+  if placed != null {
+    return own::placed_numbers(b, d, "tuple_reads") ?? [];
+  }
+  def = &b.data.definitions[d]!;
+  body = if len(def.code) == 0 { ir::NdNull } else { def.code[0]! };
+  out: vector<integer> = [];
+  i = 0;
+  for v in def.variables.variables {
+    if !v.argument {
+      continue;
+    }
+    wide = match cgen_types::base(v.type_def[0] ?? ir::TyVoid) {
+      TyTuple { elems } => len(elems) >= 3 && all_scalar(elems),
+      _ => false,
+    };
+    if wide && param_read_only(b, body, v#index) {
+      out += [i];
+    }
+    i += 1;
+  }
+  out
+}
+
+// The `tuple_reads` line of every function with a body here, by definition number, "" for none:
+// what `vr_ptr_params` answers for it, none for a function with an `__apv` twin, whose call site
+// writes its own arguments.
+pub fn tuple_read_facts(b: ir::Bundle) -> vector<text> {
+  twins = opt_apart_value::plan(b).twin_rec;
+  out: vector<text> = [];
+  for def in b.data.definitions {
+    d = def#index;
+    if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) || (twins[d] ?? -1) >= 0 {
+      out += [""];
+    } else {
+      out += [[for p in tuple_read_params(b, d) { "{p}" }].join(" ")];
+    }
+  }
+  out
+}
+
+fn all_scalar(ts: vector<ir::TypeT>) -> boolean {
+  for t in ts {
+    if !scalar(t) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `t` a scalar (`data::is_scalar`): a type no heap stands behind?
+fn scalar(t: ir::TypeT) -> boolean {
+  match cgen_types::base(t) {
+    TyInteger { spec: _ } => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+    _ => false,
+  }
+}
+
+// Does `body` only read parameter `a`: never rebind it, write into it, or hand it where it may
+// be written?  A view of a sub-record of `a` is held to the same (`view_of` the root it projects,
+// -1 for none), four views deep; one stored as a reference is kept past the call.
+pub fn param_read_only(b: ir::Bundle, body: ir::Node, a: integer, view_of: integer = -1, depth: integer = 0) -> boolean {
+  get_field = lower::find(b, "OpGetField") ?? -1;
+  calls: vector<ir::Node> = [];
+  views: vector<integer> = [];
+  ok = [true];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdSet { var, inner } => {
+        if var == a {
+          if view_of < 0 || !yields_sub_place(inner, view_of, get_field) {
+            ok[0] = false;
+          }
+        } else if yields_sub_place(inner, a, get_field) {
+          views += [var];
+        }
+      },
+      NdTuplePut { var, idx: _, inner: _ } => { if var == a { ok[0] = false; } },
+      NdCall { def_nr: _, args: _ } => { calls += [n]; },
+      _ => {},
+    }
+  });
+  if !ok[0]! {
+    return false;
+  }
+  for c in calls {
+    match c {
+      NdCall { def_nr, args } => {
+        if def_nr < 0 || def_nr >= len(b.data.definitions) {
+          continue;
+        }
+        def = &b.data.definitions[def_nr]!;
+        name = def.name;
+        for x in args {
+          i = x#index;
+          writes_into = (name.starts_with("OpSet") && i == 0) || (name == "OpCopyRecord" && i == 1);
+          is_a = loop_shape::var_of(loop_shape::unspan(x)) == a;
+          if writes_into && mentions(x, a) {
+            return false;
+          }
+          if name == "OpSetDbRef" && i == 2 && (yields_sub_place(x, a, get_field) || (view_of >= 0 && is_a)) {
+            return false;
+          }
+          // A view is held to the writes and keeps above: any other operation reads it.
+          if !is_a || view_of >= 0 {
+            continue;
+          }
+          read = SCALAR_GETTERS.contains(name) || name == "OpGetField" || name == "OpConvBoolFromRef" || name == "OpRefIsNull" || name == "OpFreeRef" || name == "OpFreeRefIfDistinct" || name == "OpClear" || (name == "OpCopyRecord" && i == 0);
+          if !read && !name.starts_with("Op") && i < len(def.attributes) {
+            read = match cgen_types::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) {
+              TyRefVar { inner: _ } => false,
+              _ => true,
+            };
+          }
+          if !read {
+            return false;
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  for v in views {
+    if depth >= 4 || !param_read_only(b, body, v, a, depth + 1) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does a node of `v` name variable `a`?
+pub fn mentions(v: ir::Node, a: integer) -> boolean {
+  hit = [false];
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdVar { n: x } => { if x == a { hit[0] = true; } },
+      _ => {},
+    }
+  });
+  hit[0]!
+}
+
+// Is `x` variable `a`, or a field path under it?
+fn rooted(x: ir::Node, a: integer, get_field: integer) -> boolean {
+  match loop_shape::unspan(x) {
+    NdVar { n } => n == a,
+    NdCall { def_nr, args } => def_nr == get_field && len(args) > 0 && rooted(args[0]!, a, get_field),
+    _ => false,
+  }
+}
+
+// Does `x` evaluate to a SUB-RECORD of variable `a`: a field path, or a branch or block that
+// answers one?
+fn yields_sub_place(x: ir::Node, a: integer, get_field: integer) -> boolean {
+  match loop_shape::unspan(x) {
+    NdCall { def_nr, args } => def_nr == get_field && len(args) > 0 && rooted(args[0]!, a, get_field),
+    NdIf { cond: _, t, f } => yields_sub_place(t, a, get_field) || yields_sub_place(f, a, get_field),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && yields_sub_place(ops[len(ops) - 1]!, a, get_field)
+    },
+    _ => false,
+  }
+}

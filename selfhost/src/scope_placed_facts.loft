@@ -13,6 +13,7 @@ use el_closure_flow;
 use el_refhome;
 use binds;
 use opt_non_sentinel;
+use opt_tuple_reads;
 use opt_vr_disturb;
 use ir_elem_pairs;
 use ir_loop_records;
@@ -22,6 +23,7 @@ use scope_link_reaim;
 use scope_nested_refs;
 use scope_par_safety;
 use scope_place_result;
+use scope_rebind_place;
 use scope_view_walk;
 
 pub const FACT_SUB_RULE_PURE = "sub_rule_pure";
@@ -36,6 +38,7 @@ pub const FACT_COMPOUND = "compound";
 pub const FACT_DEAD_AT = "dead_at";
 pub const FACT_STORED_PAIRS = "stored_pairs";
 pub const FACT_PAR_WRITE = "par_write";
+pub const FACT_REBIND_SAFE = "rebind_safe";
 pub const FACT_REMOVES = "removes";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
@@ -69,6 +72,7 @@ pub const ALL_FACT_NAMES = [
   "reassigns_ref",
   "frame_records",
   "buffer_complete",
+  "rebind_safe",
   "writes_buffer",
   "keeps_closure",
   "returns_non_sentinel",
@@ -239,6 +243,7 @@ pub struct ProgramFacts {
   pub whole_ref: vector<text>,
   pub disturbs: vector<text>,
   pub removes: vector<text>,
+  pub tuple_reads: vector<text>,
   pub walk_effects: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
@@ -253,6 +258,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     whole_ref: scope_nested_refs::whole_ref_facts(b),
     disturbs: opt_vr_disturb::disturbs_facts(b),
     removes: opt_vr_disturb::removes_facts(b),
+    tuple_reads: opt_tuple_reads::tuple_read_facts(b),
     walk_effects: st.walk_effects,
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
@@ -314,11 +320,19 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     if ir_loop_records::buffer_complete(b, d, 0) {
       out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
     }
+    rebinds = scope_rebind_place::rebind_safe_fact(b, d);
+    if rebinds != "" {
+      out += [FactPair { name: FACT_REBIND_SAFE, answer: rebinds }];
+    }
     if scope_place_result::writes_buffer_at_every_exit(b, d, buf!) {
       out += [FactPair { name: FACT_WRITES_BUFFER, answer: "{buf!}" }];
     }
     if scope_place_result::callee_keeps_an_offered_record(b, d, buf!) {
       out += [FactPair { name: FACT_KEEPS_OFFERED, answer: "{buf!}" }];
+    }
+    answered = scope_host_store::host_answers_fact(b, d);
+    if answered != "" {
+      out += [FactPair { name: FACT_HOST_ANSWERS, answer: answered }];
     }
   }
   vw = scope_args::vector_writes_fact(b, d);
@@ -336,6 +350,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   if opt_non_sentinel::callee_returns_non_sentinel(b, proof, d) {
     out += [FactPair { name: FACT_RETURNS_NON_SENTINEL, answer: "" }];
   }
+  add_answer(out, FACT_TUPLE_READS, program.tuple_reads, d);
   kept = el_closure_flow::closure_keeps_fact(b, d);
   if kept != "" {
     out += [FactPair { name: FACT_KEEPS_CLOSURE, answer: kept }];

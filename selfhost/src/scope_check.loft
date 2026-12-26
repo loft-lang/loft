@@ -372,7 +372,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
       // `@FR-R-Rebind` (after `return_field`, refused above where it would fire), on the body as
       // it stands: the oracle it asks reads the definition's own code.
-      if scope_rebind_place::has_candidate(b, code) {
+      if scope_rebind_place::has_site(b, d, code) {
         parse_code: vector<ir::Node> = [for c in d.code { c }];
         parse_fn = scope_fn::copy_function(d.variables);
         b.data.definitions[d_nr].variables = ph.function;
