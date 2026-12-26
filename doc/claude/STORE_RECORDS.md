@@ -583,7 +583,8 @@ binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_m
 answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
 (`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
 captured view that is copied (`@FR-H-Materialise`) names the frame's buffer, and the closure's
-record releases it: the buffer is let go at the build (`note_materialised_capture`);
+record releases it: the buffer is let go at the build (`note_materialised_capture`), and a
+later bind mints it again (`lazy_fills`, `@FR-L-CapRebind`);
 `LOFT_NO_MATERIALISED_CAPTURE_LET_GO=1` lets both release it.  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps

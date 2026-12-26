@@ -1304,7 +1304,9 @@ pub(super) fn lift_viewed_capture(
     viewers.into_iter().find(|&c| {
         function.is_captured(c)
             && !built_with.rebuilt_in_loop.contains(&c)
-            && !built_with.reassigned_after_build.contains(&c)
+            // (A copied view: each bind fills its buffer, which `insert_lift_let_go` mints again.)
+            && (!built_with.reassigned_after_build.contains(&c)
+                || function.materialised_views.contains(&c))
             && capture_is_adopted(data, function, built_with, c)
     })
 }
@@ -1612,34 +1614,26 @@ pub(crate) fn backs_an_adopted_capture(
 /// that takes it over: any that does is the store's owner, whichever was built first
 /// (`@FR-L-CapOne`).
 fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
-    let name = function.name(c);
-    for w in 0..function.next_var() {
-        if !is_record_local(function, w) {
-            continue;
-        }
-        let Type::Reference(record, _) = function.tp(w) else {
-            continue;
-        };
-        let record = *record;
-        if !data.def(record).label().starts_with("__closure_") {
-            continue;
-        }
-        for a in 0..data.attributes(record) {
-            if capture_name(data, function, record, a) != name {
-                continue;
-            }
-            // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
-            if matches!(data.attr_type(record, a).base(), Type::Function(..)) {
-                continue;
-            }
-            if capture_attr_is_cascade_relevant(data, record, a)
-                && record_adopts_capture(data, function, builds, record, a)
-            {
-                return true;
-            }
-        }
+    (0..function.next_var()).any(|w| record_takes(data, function, builds, w, c))
+}
+
+/// Is `w` the local of a closure record that takes over the store captured local `c` names?
+fn record_takes(data: &Data, function: &Function, builds: &CaptureBuilds, w: u16, c: u16) -> bool {
+    if !is_record_local(function, w) {
+        return false;
     }
-    false
+    let Type::Reference(record, _) = function.tp(w) else {
+        return false;
+    };
+    let record = *record;
+    data.def(record).label().starts_with("__closure_")
+        && (0..data.attributes(record)).any(|a| {
+            capture_name(data, function, record, a) == function.name(c)
+                // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
+                && !matches!(data.attr_type(record, a).base(), Type::Function(..))
+                && capture_attr_is_cascade_relevant(data, record, a)
+                && record_adopts_capture(data, function, builds, record, a)
+        })
 }
 
 /// The locals that BACK `start`, nearest first — the chain `frame_owns_capture_store` walks
@@ -2359,28 +2353,109 @@ fn arm_written_joins(
 /// right after the build stores the local into the closure record adopting it: the record
 /// releases that store from there on, and the temp's plain release at every exit frees it only
 /// on the exits before the build.  The adopting record is the one `capture_is_adopted` reads.
+///
+/// `@FR-L-CapRebind` — a copied view bound again after the build: the temp is the buffer the
+/// next bind fills, so each record that adopts the local lets it go, and each fill mints it
+/// first where no store is left (`@FR-O-LazyBuffer`).
 pub(super) fn insert_lift_let_go(
     code: &mut Value,
-    function: &Function,
+    function: &mut Function,
     data: &Data,
+    builds: &CaptureBuilds,
     pairs: &[(u16, u16)],
 ) {
     let set_dbref = data.def_nr("OpSetDbRef");
     let null = data.def_nr("OpNullRefSentinel");
     for &(v, c) in pairs {
-        let Some(w) = adopting_record(data, function, c) else {
-            continue;
+        let rebound = builds.reassigned_after_build.contains(&c);
+        let records: Vec<u16> = if rebound {
+            (0..function.next_var())
+                .filter(|&w| record_takes(data, function, builds, w, c))
+                .collect()
+        } else {
+            adopting_record(data, function, c).into_iter().collect()
         };
-        let builds = |n: &Value| {
-            n.any_node(&mut |m| {
-                matches!(m.unspan(), Value::Call(d, a) if *d == set_dbref
-                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
-                    && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
-            })
-        };
-        let let_go = Value::Set(v, Box::new(Value::Call(null, Vec::new())));
-        place_after(code, &builds, &let_go);
+        for w in records {
+            let built = |n: &Value| {
+                n.any_node(&mut |m| {
+                    matches!(m.unspan(), Value::Call(d, a) if *d == set_dbref
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
+                        && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
+                })
+            };
+            let let_go = Value::Set(v, Box::new(Value::Call(null, Vec::new())));
+            place_after(code, &built, &let_go);
+        }
+        if rebound {
+            lazy_fills(code, function, data, v);
+        }
     }
+}
+
+/// `@FR-L-CapRebind` — a copied view that a loop captures and binds again: its buffer is minted
+/// where a fill finds no store, so `rebound_captures` can let the buffer go where a record still
+/// holds that store.
+pub(super) fn mint_rebound_buffers(
+    code: &mut Value,
+    function: &mut Function,
+    data: &Data,
+    buffers: &HashMap<u16, u16>,
+) {
+    if buffers.is_empty()
+        || crate::env_once!(crate::keys::env_set("LOFT_NO_MATERIALISED_CAPTURE_LET_GO"))
+    {
+        return;
+    }
+    let mut rebound = HashSet::default();
+    captures_rebound_in_a_loop(code, data.def_nr("OpSetDbRef"), u32::MAX, &mut rebound);
+    let mut rebound: Vec<u16> = rebound.into_iter().collect();
+    rebound.sort_unstable();
+    for c in rebound {
+        if let Some(&v) = buffers.get(&c)
+            && !function.is_lazy_buffer(v)
+        {
+            lazy_fills(code, function, data, v);
+        }
+    }
+}
+
+/// The buffer `v` starts at the sentinel, and each fill mints it first where it holds no store
+/// (`@FR-O-LazyBuffer`).
+fn lazy_fills(code: &mut Value, function: &mut Function, data: &Data, v: u16) {
+    function.mark_lazy_buffer(v);
+    let mint = crate::data::v_if(
+        Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(v)]),
+        Value::Insert(vec![crate::data::v_set(v, Value::Null)]),
+        Value::Null,
+    );
+    mint_fills(code, data, v, &mint);
+}
+
+/// Put `mint` ahead of every fill of the buffer `v` (`OpReplaceVector(v, …)`,
+/// `OpReplaceKeyed(…, v, …)`), which stands in a statement list.
+fn mint_fills(n: &mut Value, data: &Data, v: u16, mint: &Value) {
+    if let Value::Insert(ops) = n {
+        let fills = |op: &Value| {
+            let Value::Call(d, args) = op.unspan() else {
+                return false;
+            };
+            let at = match data.def(*d).name() {
+                "OpReplaceVector" => 0,
+                "OpReplaceKeyed" => 1,
+                _ => return false,
+            };
+            matches!(args.get(at).map(Value::unspan), Some(Value::Var(x)) if *x == v)
+        };
+        let mut i = 0;
+        while i < ops.len() {
+            if fills(&ops[i]) {
+                ops.insert(i, mint.clone());
+                i += 1;
+            }
+            i += 1;
+        }
+    }
+    n.for_each_child_mut(&mut |ch| mint_fills(ch, data, v, mint));
 }
 
 /// The closure-record local whose type holds `c` as a capture: the record

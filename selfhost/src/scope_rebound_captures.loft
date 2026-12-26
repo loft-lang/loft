@@ -227,9 +227,31 @@ pub fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> in
         }
       }
     },
+    NdInsert { items } => return minted_buffer(items),
     _ => {}
   }
   -1
+}
+
+// The buffer a copied view is filled into, `{ if <b is null> { b = null }; <fill b>; b }`
+// (`scope_capture_builds::mint_rebound_buffers`), -1 for any other list.
+fn minted_buffer(items: vector<ir::Node>) -> integer {
+  if len(items) != 3 {
+    return -1;
+  }
+  bk = ir_pass_tree::var_of(items[2]!) ?? -1;
+  match scope_fn::unspan(items[0]!) {
+    NdIf { t } => match scope_fn::unspan(t) {
+      NdInsert { items: mint } => if len(mint) == 1 {
+        match scope_fn::unspan(mint[0]!) {
+          NdSet { var, inner } => if var == bk && scope_fn::unspan(inner) is NdNull { bk } else { -1 },
+          _ => -1
+        }
+      } else { -1 },
+      _ => -1
+    },
+    _ => -1
+  }
 }
 
 fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
@@ -376,6 +398,10 @@ fn remint_of(op: ir::Node, database: integer, is_null: integer) -> integer {
       NdCall { def_nr: d, args } => if is_null >= 0 && d == is_null && len(args) > 0 {
         return ir_pass_tree::var_of(args[0]!) ?? -1;
       },
+      _ => {}
+    },
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdInsert { items } => return minted_buffer(items),
       _ => {}
     },
     NdInsert { items } => if len(items) > 0 {

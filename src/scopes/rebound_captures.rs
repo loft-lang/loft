@@ -205,8 +205,27 @@ pub(super) fn built_backing(rhs: &Value, database: u32, get_field: u32) -> Optio
             }
             _ => None,
         },
+        Value::Insert(ops) => minted_buffer(ops),
         _ => None,
     }
+}
+
+/// The buffer a copied view is filled into, `{ if <b is null> { b = null }; <fill b>; b }`
+/// (`capture_builds::mint_rebound_buffers`), or `None` for any other list.
+fn minted_buffer(ops: &[Value]) -> Option<u16> {
+    let [guard, _, last] = ops else { return None };
+    let Value::Var(b) = last.unspan() else {
+        return None;
+    };
+    let Value::If(_, mint, _) = guard.unspan() else {
+        return None;
+    };
+    let Value::Insert(mint) = mint.unspan() else {
+        return None;
+    };
+    matches!(mint.as_slice(), [one] if matches!(one.unspan(), Value::Set(x, v)
+        if x == b && matches!(v.unspan(), Value::Null)))
+    .then_some(*b)
 }
 
 /// The locals some `Set` assigns outside every loop — the function-scope bindings.
@@ -240,6 +259,10 @@ fn remint_of(op: &Value, database: u32, is_null: u32) -> Option<u16> {
                 Some(Value::Var(b)) => Some(*b),
                 _ => None,
             },
+            _ => None,
+        },
+        Value::Set(_, rhs) => match rhs.unspan() {
+            Value::Insert(ops) => minted_buffer(ops),
             _ => None,
         },
         Value::Insert(ops) => ops.first().and_then(|f| remint_of(f, database, u32::MAX)),

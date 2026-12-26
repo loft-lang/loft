@@ -610,32 +610,37 @@ fn has_list(m: vector<scope_scan::VarList>, c: integer) -> boolean {
 // Would `mark_borrowed_captures` ADOPT the capture
 // named by local `c`, asked through the first record attribute that captures it?  Not off `c`
 // alone: the pass declines captures this frame owns (loft#1248's minting capture).
+//
+// Several records may capture `c`: any that takes the store over is its owner (`@FR-L-CapOne`).
 pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
-  nm = scope_fn::name(f, c);
   for w in 0..scope_fn::count(f) {
-    if !is_record_local(f, w) {
+    if record_takes(b, f, builds, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `w` the local of a closure record that takes over the store captured local `c` names?
+fn record_takes(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, w: integer, c: integer) -> boolean {
+  if !is_record_local(f, w) {
+    return false;
+  }
+  record = match scope_fn::tp(f, w) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
+    return false;
+  }
+  nm = scope_fn::name(f, c);
+  for at in b.data.definitions[record]!.attributes {
+    a = at#index;
+    if capture_name(b, f, record, a) != nm || scope_fn::base(at.typedef[0] ?? ir::TyVoid) is TyFunction {
       continue;
     }
-    record = match scope_fn::tp(f, w) {
-      TyReference { n } => n,
-      _ => -1
-    };
-    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
-      continue;
-    }
-    for at in b.data.definitions[record]!.attributes {
-      a = at#index;
-      if capture_name(b, f, record, a) != nm {
-        continue;
-      }
-      if scope_fn::base(at.typedef[0] ?? ir::TyVoid) is TyFunction {
-        continue;
-      }
-      // Several records may capture `c`: any that takes the store over is its owner
-      // (`@FR-L-CapOne`).
-      if scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) {
-        return true;
-      }
+    if scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) {
+      return true;
     }
   }
   false
@@ -704,7 +709,9 @@ pub fn lift_viewed_capture(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds
   for e in lift_viewers {
     c = e.v;
     if c != v && scope_fn::has(e.items, v) && (best < 0 || c < best) && scope_fn::is_captured(f, c)
-      && !scope_fn::has(builds.rebuilt_in_loop, c) && !scope_fn::has(builds.reassigned_after_build, c)
+      && !scope_fn::has(builds.rebuilt_in_loop, c)
+      // (A copied view: each bind fills its buffer, which `insert_lift_let_go` mints again.)
+      && (!scope_fn::has(builds.reassigned_after_build, c) || scope_fn::has(f.materialised_views, c))
       && capture_is_adopted(b, f, builds, c) {
       best = c;
     }
@@ -715,7 +722,11 @@ pub fn lift_viewed_capture(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds
 // For each `(temp, captured local)` pair, let the
 // temp go with a null right after the build stores the local into the closure record adopting
 // it: the record releases that store from there on (loft#2756, `@FR-H-FreeTwice`).
-pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs: vector<integer>) -> ir::Node {
+//
+// `@FR-L-CapRebind` — a copied view bound again after the build: the temp is the buffer the next
+// bind fills, so each record that adopts the local lets it go, and each fill mints it first where
+// no store is left (`@FR-O-LazyBuffer`).
+pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, builds: CaptureBuilds, pairs: vector<integer>) -> ir::Node {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   null_op = scope_fn::def_nr(b, "OpNullRefSentinel");
   out = code;
@@ -725,14 +736,82 @@ pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs:
     v = pairs[i]!;
     c = pairs[i + 1]!;
     i += 2;
+    let_go = scope_fn::v_set(v, ir::NdCall { def_nr: null_op, args: [] });
+    if scope_fn::has(builds.reassigned_after_build, c) {
+      for w in 0..scope_fn::count(f) {
+        if record_takes(b, f, builds, w, c) {
+          out = place_after(out, set_dbref, w, c, let_go).node;
+        }
+      }
+      out = lazy_fills(b, out, f, v);
+      continue;
+    }
     w = adopting_record(b, f, c);
     if w < 0 {
       continue;
     }
-    let_go = scope_fn::v_set(v, ir::NdCall { def_nr: null_op, args: [] });
     out = place_after(out, set_dbref, w, c, let_go).node;
   }
   out
+}
+
+// A copied view that a loop captures and binds again: its buffer is minted where a fill finds no
+// store, so `rebound_captures` can let the buffer go where a record still holds that store
+// (`@FR-L-CapRebind`).
+pub fn mint_rebound_buffers(b: ir::Bundle, code: ir::Node, f: ir::Function, buffers: vector<integer>) -> ir::Node {
+  if len(buffers) == 0 || env_variable("LOFT_NO_MATERIALISED_CAPTURE_LET_GO") != null {
+    return code;
+  }
+  rebound: vector<integer> = [];
+  captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), -1, rebound);
+  out = code;
+  for c in rebound {
+    v = scope_scan::get(buffers, c);
+    if v >= 0 && !f.variables[v]!.lazy_buffer {
+      out = lazy_fills(b, out, f, v);
+    }
+  }
+  out
+}
+
+// The buffer `v` starts at the sentinel, and each fill mints it first where it holds no store
+// (`@FR-O-LazyBuffer`).
+fn lazy_fills(b: ir::Bundle, code: ir::Node, f: ir::Function, v: integer) -> ir::Node {
+  f.variables[v].lazy_buffer = true;
+  mint = ir::NdIf {
+    cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [ir::NdVar { n: v }] },
+    t: ir::NdInsert { items: [scope_fn::v_set(v, ir::NdNull)] },
+    f: ir::NdNull
+  };
+  minted_fills(b, code, v, mint)
+}
+
+// Does `op` fill the buffer `v` (`OpReplaceVector(v, …)`, `OpReplaceKeyed(…, v, …)`)?
+fn fills(b: ir::Bundle, op: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => {
+      name = b.data.definitions[def_nr]!.name;
+      len(args) > 1 && (name == "OpReplaceVector" && var_of(args[0]) == v || name == "OpReplaceKeyed" && var_of(args[1]) == v)
+    },
+    _ => false
+  }
+}
+
+// `n` with `mint` ahead of every fill of the buffer `v`, which stands in a statement list.
+fn minted_fills(b: ir::Bundle, n: ir::Node, v: integer, mint: ir::Node) -> ir::Node {
+  match n {
+    NdInsert { items } => {
+      out: vector<ir::Node> = [];
+      for op in items {
+        if fills(b, op, v) {
+          out += [mint];
+        }
+        out += [minted_fills(b, op, v, mint)];
+      }
+      ir::NdInsert { items: out }
+    },
+    _ => ir_pass_tree::with_children(n, [for ch in scope_fn::children(n) { minted_fills(b, ch, v, mint) }])
+  }
 }
 
 // The closure-record local whose type holds `c` as a

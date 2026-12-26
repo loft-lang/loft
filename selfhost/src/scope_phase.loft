@@ -529,7 +529,8 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   }
   code = scope_buffers::reuse_record_buffers(s, b, code, function);
   code = scope_buffers::lazy_buffer_mints(s, b, code, function);
-  code = scope_capture_builds::insert_lift_let_go(b, code, function, s.lift_let_go);
+  code = scope_capture_builds::insert_lift_let_go(b, code, function, s.capture_build_backing, s.lift_let_go);
+  code = scope_capture_builds::mint_rebound_buffers(b, code, function, s.materialise_buffers);
   // Skipped by a sweep as a view, and an owner by the end of the scan: a later bind stripped its
   // deps.
   late_now: vector<integer> = [];

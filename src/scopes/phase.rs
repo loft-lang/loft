@@ -804,7 +804,19 @@ pub(super) fn run_scan_phase(
         &reassigned_locals(&scopes),
     );
     lazy_buffer_mints(&mut code, &mut function, data);
-    super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
+    super::capture_builds::insert_lift_let_go(
+        &mut code,
+        &mut function,
+        data,
+        &scopes.capture_build_backing,
+        &scopes.lift_let_go,
+    );
+    super::capture_builds::mint_rebound_buffers(
+        &mut code,
+        &mut function,
+        data,
+        &scopes.materialise_buffers,
+    );
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
