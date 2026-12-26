@@ -843,6 +843,9 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
   }
   p = view_source_place_depth(b, u);
   if p == null {
+    if binds::choice_projection(b, u, true) {
+      choice_places(b, u, f, env, depth, out);
+    }
     return;
   }
   c = p!.v;
@@ -893,15 +896,91 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
   out += [VPlace { v: c, f: p!.f, depth: p!.depth }];
 }
 
-fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
-  k = len(ops) - 1;
-  #decreases k
-  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
-    k -= 1;
-  }
-  if k < 0 {
+// `@FR-B-View`, `@FR-B-Disturb` — the places a part of a CHOICE views (`(v[0] ?? d).inner`,
+// `(if c { a } else { b }).inner`): those the choice names, one per arm, with the projections
+// applied below each.  Unnamed, a removal from `v` or a write of `a` never reached the binding
+// and it read the record that moved into its place.
+fn choice_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+  if depth > 16 {
     return;
   }
+  read = binds::borrowing_unwrap(value);
+  if read != null {
+    choice_places(b, read!, f, env, depth + 1, out);
+    return;
+  }
+  if !binds::choice_projection(b, value, true) {
+    choice_arm_places(b, value, f, env, depth, out);
+    return;
+  }
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => {
+      inner: vector<VPlace> = [];
+      choice_places(b, args[0]!, f, env, depth + 1, inner);
+      is_field = scope_args::def_name(b, def_nr) == "OpGetField";
+      off = if is_field { int_arg(args, 1) } else { null };
+      for ip in inner {
+        pf = if ip.depth == 0 && off != null { if ip.f == ANY { off! } else { ip.f + off! } } else { ip.f };
+        note_place(out, ip.v, pf, if is_field { ip.depth } else { min(ip.depth + 1, MAXD) });
+      }
+    },
+    _ => {}
+  }
+}
+
+// The places the arms of a choice answer, for a projection below it.  `view_place_in` with a
+// whole local counted: `a` itself is no view of `a`, and a part read out of it is.
+fn choice_arm_places(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+  if depth > 16 {
+    return;
+  }
+  match scope_fn::unspan(value) {
+    NdIf { t, f: e } => if own::variant_check_subject(b, t, e) == null {
+      choice_arm_places(b, t, f, env, depth + 1, out);
+      choice_arm_places(b, e, f, env, depth + 1, out);
+      return;
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 && binds::borrowing_unwrap(value) == null && (place_ref_inner_vw(block[0]!) is NdNull) {
+        choice_arm_places(b, ops[len(ops) - 1]!, f, env_with(ops, env), depth + 1, out);
+        return;
+      }
+    },
+    NdVar { n: x } => if len([for sp in env.steps if sp.var == x { 1 }]) == 0 {
+      k = len(env.vars) - 1;
+      while k >= 0 {
+        if env.vars[k]! == x {
+          choice_arm_places(b, env.vals[k]!, f, env, depth + 1, out);
+          return;
+        }
+        k -= 1;
+      }
+      if !scope_fn::is_hidden_container(f, x) {
+        note_place(out, x, ANY, 0);
+      }
+      return;
+    },
+    _ => {}
+  }
+  view_place_in(b, value, f, env, depth + 1, out);
+}
+
+// Add a viewed place; one already there keeps the deeper of the two depths.
+fn note_place(out: vector<VPlace>, v: integer, fld: integer, depth: integer) {
+  for o in out {
+    if o.v == v && o.f == fld {
+      if depth > o.depth {
+        out[o#index].depth = depth;
+      }
+      return;
+    }
+  }
+  out += [VPlace { v: v, f: fld, depth: depth }];
+}
+
+// `env` with what the statements of a value block bind.
+fn env_with(ops: vector<ir::Node>, env: Env) -> Env {
   inner = Env { vars: [for x in env.vars { x }], vals: [for x in env.vals { x }], steps: env.steps };
   for o in ops {
     match scope_fn::unspan(o) {
@@ -912,7 +991,19 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
       _ => {}
     }
   }
-  view_place_in(b, ops[k]!, f, inner, depth + 1, out);
+  inner
+}
+
+fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
+  k = len(ops) - 1;
+  #decreases k
+  while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
+    k -= 1;
+  }
+  if k < 0 {
+    return;
+  }
+  view_place_in(b, ops[k]!, f, env_with(ops, env), depth + 1, out);
 }
 
 // The bytes of the record view `v` names; unknown reads as
