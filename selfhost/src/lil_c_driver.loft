@@ -12,9 +12,11 @@ use ir;
 use per_file;
 use cgen;
 use crt;
+use lil_kept_file;
 use process;
 use lil_test_ann;
 use lil_test_run;
+use lil_shim;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -27,46 +29,20 @@ fn split_unit_mark() -> text {
 }
 
 pub fn make_cmd(prog: text, extra: vector<text>) -> process::Command {
-  c: process::Command = "x";
-  c.argv = [prog] + extra;
-  c.refused = "";
-  c
+  lil_shim::command(prog, extra)
 }
 
 pub fn is_msvc(cc: text) -> boolean {
-  nm = lil_test_run::base_name(cc).to_lowercase();
-  nm == "cl" || nm == "cl.exe" || nm == "clang-cl" || nm == "clang-cl.exe"
-}
-
-fn probe_cc(cand: text) -> boolean {
-  if cand == "" {
-    return false;
-  }
-  flag = if is_msvc(cand) { "/?" } else { "--version" };
-  r = make_cmd(cand, [flag]).run(timeout: 5000);
-  r.code >= 0 && r.code != 127
+  lil_shim::is_msvc(cc)
 }
 
 pub fn cc_program() -> text {
-  env_loft = env_variable("LOFT_CC") ?? "";
-  if env_loft != "" {
-    return env_loft;
-  }
-  env_cc = env_variable("CC") ?? "";
-  if env_cc != "" {
-    return env_cc;
-  }
-  for cand in ["cc", "gcc", "clang", "cl"] {
-    if probe_cc(cand) {
-      return cand;
-    }
-  }
-  ""
+  lil_shim::compiler()
 }
 
 pub fn has_c_compiler() -> boolean {
   cc = cc_program();
-  cc != "" && probe_cc(cc)
+  cc != "" && lil_shim::probe(cc)
 }
 
 // `@C102` — the native toolchain summary line printed second by `loft --version`.
@@ -182,18 +158,7 @@ pub fn default_native_emit_path(prog_path: text) -> text {
 }
 
 pub fn fnv_hex(parts: vector<text>) -> text {
-  h1 = 5381;
-  h2 = 216613626;
-  for p in parts {
-    for i in 0..p.size() {
-      b = p.byte_at(i);
-      h1 = (((h1 * 33) ^ b) & 1073741823);
-      h2 = (((h2 * 65599) + b) & 1073741823);
-    }
-    h1 = ((h1 * 33) ^ 255) & 1073741823;
-    h2 = ((h2 * 65599) + 255) & 1073741823;
-  }
-  "{h1:08x}{h2:08x}"
+  lil_shim::key_of(parts)
 }
 
 pub fn units_jobs() -> integer {
@@ -207,23 +172,6 @@ pub fn units_jobs() -> integer {
   4
 }
 
-fn copy_file_bytes(src: text, dst: text) -> boolean {
-  bs = read_bytes(src);
-  if bs == null {
-    return false;
-  }
-  write_bytes(dst, bs!)
-}
-
-// Keep `src` as `dst`: written under a private name and moved, so a concurrent build sees the
-// whole file or none.
-fn publish_file(src: text, dst: text, tag: text) {
-  staged = "{dst}.{tag}.tmp";
-  if !copy_file_bytes(src, staged) || !move(staged, dst).ok() {
-    _ = delete(staged);
-  }
-}
-
 fn native_cache_dir_for(prog_path: text) -> text {
   env_dir = env_variable("LOFT_NATIVE_CACHE_DIR") ?? "";
   if env_dir != "" {
@@ -233,122 +181,63 @@ fn native_cache_dir_for(prog_path: text) -> text {
   if d == "" { ".loft/cache" } else { "{d}/.loft/cache" }
 }
 
-// Discover `[c] shim = "..."` files from `loft.toml` manifests along `prog_path` and `lib_dirs`.
-pub fn find_package_c_shims(prog_path: text, lib_dirs: vector<text>) -> vector<text> {
-  shims: vector<text> = [];
-  roots: vector<text> = [];
-  cur = lil_test_run::parent_dir(lil_test_run::canonical_path(prog_path));
-  for _ in 0..6 {
-    if cur != "" && !roots.contains(cur) {
-      roots += [cur];
-    }
-    if cur == "" || cur == "/" {
-      break;
-    }
-    cur = lil_test_run::parent_dir(cur);
-  }
-  for ld in lib_dirs {
-    cld = lil_test_run::canonical_path(ld);
-    if cld != "" && !roots.contains(cld) {
-      roots += [cld];
-    }
-    pld = lil_test_run::parent_dir(cld);
-    if pld != "" && !roots.contains(pld) {
-      roots += [pld];
-    }
-  }
-  for r in roots {
-    toml = "{r}/loft.toml";
-    txt = file(toml).content();
-    if txt == null {
-      continue;
-    }
-    in_c = false;
-    for raw in (txt ?? "").split('\n') {
-      ln = raw.trim();
-      if ln.starts_with("[") {
-        in_c = ln == "[c]";
-        continue;
-      }
-      if in_c && ln.starts_with("shim") {
-        q1 = ln.find("\"") ?? -1;
-        q2 = ln.rfind("\"") ?? -1;
-        if q1 >= 0 && q2 > q1 {
-          rel = ln[q1 + 1..q2];
-          sp = if rel.starts_with("/") { rel } else { "{r}/{rel}" };
-          if exists(sp) && !shims.contains(sp) {
-            shims += [sp];
-          }
-        }
+// What a unit links beside itself, a line of it each (`cgen_clibs::tables`): a shim's sources, a
+// library's file or its `-l`, a flag of the linker.
+pub fn linked(c_src: text) -> vector<text> {
+  open = "/* link: ";
+  out: vector<text> = [];
+  if c_src.contains("\n{open}") {
+    for l in c_src.split('\n') {
+      if l.starts_with(open) && l.ends_with(" */") {
+        out += [l[open.size()..l.size() - 3]];
       }
     }
   }
-  shims
+  out
 }
 
+fn is_c_source(path: text) -> boolean {
+  path.ends_with(".c")
+}
+
+// The shims' sources among `links`.
+pub fn linked_sources(links: vector<text>) -> vector<text> {
+  [for l in links if is_c_source(l) { l }]
+}
+
+// The linker's argument for the system's library `name`, declared by its Linux file name: exactly that
+// file for GNU ld, the plain name elsewhere.
+fn link_by_name(name: text, gnu: boolean) -> text {
+  if gnu {
+    return "-l:{name}";
+  }
+  stem = if name.starts_with("lib") { name[3..] } else { name };
+  "-l{stem[..stem.find(".") ?? stem.size()]}"
+}
+
+// What the machine at hand says about the program's C libraries (`c::c_library_facts`).
 fn resolve_c_library_facts(b: ir::Bundle) {
   if len(b.c_libraries) == 0 {
     return;
   }
-  export_dyn = if path_sep() == '\\' {
-    ""
-  } else {
-    u = make_cmd("uname", ["-s"]).run(timeout: 5000);
-    if u.stdout.trim() == "Darwin" { "-Wl,-export_dynamic" } else { "-Wl,-export-dynamic" }
-  };
+  host = lil_shim::host();
+  export_dyn = if host == "Windows" { "" } else if host == "Darwin" { "-Wl,-export_dynamic" } else { "-Wl,-export-dynamic" };
   for ci in 0..len(b.c_libraries) {
-    if b.c_libraries[ci]!.export_dynamic == "" {
-      b.c_libraries[ci].export_dynamic = export_dyn;
+    b.c_libraries[ci].export_dynamic = export_dyn;
+    if b.c_libraries[ci]!.shim != "" {
+      // Its sources are compiled with the unit that calls them, so no built one can be an old one.
+      b.c_libraries[ci].name = "{b.c_libraries[ci]!.package}_shim";
+      continue;
     }
-    pkg_dir = b.c_libraries[ci]!.pkg_dir;
-    pkg_nm = b.c_libraries[ci]!.package;
-    shim = b.c_libraries[ci]!.shim;
-    opt = b.c_libraries[ci]!.optional;
-    if shim != "" && b.c_libraries[ci]!.archive == "" {
-      na_dir = "{pkg_dir}/native-auto";
-      entries: vector<text> = [];
-      if path_sep() != '\\' {
-        ls_r = make_cmd("ls", ["-1t", na_dir]).run(timeout: 5000);
-        if ls_r.code == 0 {
-          for ln in ls_r.stdout.split('\n') {
-            s = ln.trim();
-            if s != "" {
-              entries += [s];
-            }
-          }
-        }
-      }
-      if len(entries) == 0 {
-        for f in file(na_dir).files() {
-          entries += [lil_test_run::base_name(f.path)];
-        }
-      }
-      pref = "lib{pkg_nm}_shim_";
-      picked_so = "";
-      picked_a = "";
-      for ent in entries {
-        if picked_so == "" && ent.starts_with(pref) && (ent.ends_with(".so") || ent.ends_with(".dylib")) {
-          dot = ent.rfind(".") ?? -1;
-          a_cand = "{ent[0..dot]}.a";
-          if exists("{na_dir}/{a_cand}") {
-            picked_so = "{na_dir}/{ent}";
-            picked_a = "{na_dir}/{a_cand}";
-          }
-        }
-      }
-      if picked_so != "" {
-        b.c_libraries[ci].name = picked_so;
-        b.c_libraries[ci].shipped = picked_so;
-        b.c_libraries[ci].archive = picked_a;
-        lazy = len([for o in b.c_libraries if o.optional && o.pkg_dir == pkg_dir { 1 }]) > 0;
-        b.c_libraries[ci].links = if lazy { "-Wl,--whole-archive\n{picked_a}\n-Wl,--no-whole-archive" } else { picked_a };
-      }
-    } else if !opt && shim == "" && b.c_libraries[ci]!.links == "" {
-      nm = b.c_libraries[ci]!.name;
-      b.c_libraries[ci].links = if nm.starts_with("-l") { nm } else { "-l{nm}" };
-    } else if opt && b.c_libraries[ci]!.variants == "" {
-      nm = b.c_libraries[ci]!.name;
-      b.c_libraries[ci].variants = "lib{nm}.so";
+    nm = b.c_libraries[ci]!.name;
+    own = lil_shim::shipped(nm, b.c_libraries[ci]!.pkg_dir);
+    b.c_libraries[ci].shipped = own;
+    if b.c_libraries[ci]!.optional {
+      b.c_libraries[ci].variants = lil_shim::host_spellings(nm).join("\n");
+    } else if own != "" {
+      b.c_libraries[ci].links = own;
+    } else {
+      b.c_libraries[ci].links = link_by_name(nm, host == "Linux");
     }
   }
 }
@@ -424,10 +313,14 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   c_src = raw_c ?? "";
   flags = cc_flags(tier);
-  shims = find_package_c_shims(prog_path, lib_dirs);
-  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src];
-  for sh in shims {
-    key_parts += [sh, file(sh).content() ?? ""];
+  links = linked(c_src);
+  shims = linked_sources(links);
+  libs = [for l in links if !is_c_source(l) { l }];
+  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
+  for l in libs {
+    if !l.starts_with("-") {
+      key_parts += ["{file(l).size} {mtime(l)}"];
+    }
   }
   key = fnv_hex(key_parts);
   cdir = native_cache_dir_for(prog_path);
@@ -435,13 +328,16 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   exe_ext = if path_sep() == '\\' { ".exe" } else { "" };
   no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "";
   cached = "{cdir}/native-c-{key}{exe_ext}";
-  if !no_cache && exists(cached) && is_file(cached) {
+  if !no_cache && crt::own_file(cached) {
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
   }
   tmp_tag = "{ticks()}";
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
   msvc = is_msvc(cc);
-  link_libs: vector<text> = if path_sep() == '\\' { [] } else { ["-lm", "-lpthread", "-ldl"] };
+  link_libs: vector<text> = libs + (if path_sep() == '\\' { [] } else { ["-lm", "-lpthread", "-ldl"] });
+  // What the shims include from elsewhere (`lil_shim::stage`).
+  inc = "{cdir}/.inc-{key}-{tmp_tag}";
+  incs = ["-I{runtime_dir}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
@@ -478,7 +374,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       uo = "{split_dir}/u_{idx}.o";
       objs += [uo];
       cached_o = "{ucache_dir}/unit-{ukey}.o";
-      if !no_cache && exists(cached_o) && is_file(cached_o) && copy_file_bytes(cached_o, uo) {
+      if !no_cache && lil_kept_file::take(cached_o, uo) {
         continue;
       }
       if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
@@ -519,7 +415,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
             at += 1;
             continue;
           }
-          if exists(todo_cached[k]!) && copy_file_bytes(todo_cached[k]!, todo_uo[k]!) {
+          if lil_kept_file::take(todo_cached[k]!, todo_uo[k]!) {
             crt::unclaim(held, "{todo_cached[k]!}.claim");
             to_start.remove(at);
             done_u += 1;
@@ -549,7 +445,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           k = act_i[ai]!;
           cd = act_p[ai]!.code;
           if cd == 0 && !no_cache {
-            publish_file(todo_uo[k]!, todo_cached[k]!, tmp_tag);
+            _ = lil_kept_file::keep(todo_uo[k]!, todo_cached[k]!, tmp_tag);
           }
           crt::unclaim(act_claim[ai]!, "{todo_cached[k]!}.claim");
           act_i.remove(ai);
@@ -576,9 +472,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       for sh in shims {
         so = "{split_dir}/shim_{sh#index}.o";
         sargs = if msvc {
-          msvc_args(flags + ["-I{runtime_dir}"]) + ["/c", sh, "/Fo{so}"]
+          msvc_args(flags + incs) + ["/c", sh, "/Fo{so}"]
         } else {
-          flags + ["-I{runtime_dir}", "-c", sh, "-o", so]
+          flags + incs + ["-c", sh, "-o", so]
         };
         rc_s = make_cmd(cc, sargs).run(timeout: timeout_ms);
         if !rc_s.ok {
@@ -591,7 +487,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     if !failed {
       largs = if msvc {
-        msvc_args(flags) + objs + ["/Fe{tmp_exe}"]
+        msvc_args(flags) + objs + libs + ["/Fe{tmp_exe}"]
       } else {
         flags + objs + link_libs + ["-o", tmp_exe]
       };
@@ -606,12 +502,14 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     _ = rmdir(split_dir);
   } else {
     cargs = if msvc {
-      msvc_args(flags + ["-I{runtime_dir}"]) + [c_path] + shims + ["/Fe{tmp_exe}"]
+      msvc_args(flags + incs) + [c_path] + shims + libs + ["/Fe{tmp_exe}"]
     } else {
-      flags + ["-I{runtime_dir}", c_path] + shims + link_libs + ["-o", tmp_exe]
+      flags + incs + [c_path] + shims + link_libs + ["-o", tmp_exe]
     };
     run_res = make_cmd(cc, cargs).run(timeout: timeout_ms);
   }
+
+  lil_shim::clear(inc);
 
   if !run_res.ok || !exists(tmp_exe) {
     _ = delete(tmp_exe);
@@ -622,9 +520,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   if no_cache {
     return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 };
   }
-  if move(tmp_exe, cached).ok() || exists(cached) {
+  if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
-    _ = crt::chmod_exec(cached);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
   }
   BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 }
@@ -795,6 +692,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     b = compiled!;
     is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
+    resolve_c_library_facts(b);
     unit = if is_script {
       cgen::emit_program_placed(b, placed, rt!)
     } else {

@@ -415,6 +415,8 @@ mod cursor {
 
 /// The programs `start()` left running, by the handle the library holds.
 static STARTED: Mutex<Option<HashMap<i64, Running>>> = Mutex::new(None);
+/// Those that ended before anyone asked, by their handle: their exit codes ([`sweep`]).
+static ENDED: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
 static NEXT_HANDLE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
 
 fn started<T>(f: impl FnOnce(&mut HashMap<i64, Running>) -> T) -> T {
@@ -422,6 +424,23 @@ fn started<T>(f: impl FnOnce(&mut HashMap<i64, Running>) -> T) -> T {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(g.get_or_insert_with(HashMap::new))
+}
+
+fn ended<T>(f: impl FnOnce(&mut HashMap<i64, i64>) -> T) -> T {
+    let mut g = ENDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(g.get_or_insert_with(HashMap::new))
+}
+
+/// Let go of every started program that has ended, keeping its code.  A program that starts one
+/// after another and never asks held each in the process table until its own end.
+fn sweep() {
+    let gone: Vec<(i64, Running)> = started(|t| t.extract_if(|_, p| !p.alive()).collect());
+    for (h, mut p) in gone {
+        let code = p.finish().map_or(-1, crate::platform::process::exit_code);
+        ended(|t| t.insert(h, code));
+    }
 }
 
 fn number(w: Option<&String>) -> Option<i64> {
@@ -465,6 +484,9 @@ fn control(enc: &str, input: &str) -> Option<(i64, String, String)> {
                 return Some((-1, String::new(), MALFORMED.to_string()));
             };
             // Out of the table while it is waited on, so another caller is not held up.
+            if let Some(code) = ended(|t| t.remove(&h)) {
+                return Some((1, code.to_string(), String::new()));
+            }
             let Some(mut p) = started(|t| t.remove(&h)) else {
                 return Some((-1, String::new(), String::new()));
             };
@@ -488,7 +510,10 @@ fn control(enc: &str, input: &str) -> Option<(i64, String, String)> {
                     .map_or(-1, crate::platform::process::exit_code);
                 (1, code.to_string(), String::new())
             }
-            None => none(),
+            None => match number(words.first()).and_then(|h| ended(|t| t.remove(&h))) {
+                Some(code) => (1, code.to_string(), String::new()),
+                None => none(),
+            },
         },
         "lines" => match words.split_first() {
             Some((which, argv)) => cursor::open(which == "err", argv, input),
@@ -531,6 +556,7 @@ fn start(argv: &[String]) -> (i64, String, String) {
             "an empty command: there is no program to run".to_string(),
         );
     };
+    sweep();
     match Spawn::new(Program::search(program))
         .args(rest)
         .stdin(std::process::Stdio::null())

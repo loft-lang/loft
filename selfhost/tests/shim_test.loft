@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — `lil_shim`: a package's own C is built from what it is made of.  The port took the newest
+// file in `native-auto` whatever it was built from, and built none itself.
+//
+// Needs a C compiler; each test stops at its first line where there is none.
+use loft_ir;
+use lil_shim;
+
+struct Place { dir: text }
+
+fn place(name: text) -> Place {
+  p = Place { dir: "{temp_dir() ?? "/tmp"}/loft-shim-{name}-{ticks()}" };
+  for d in ["dep/c", "user/c"] { _ = mkdir_all("{p.dir}/{d}"); }
+  p.put("dep/loft.toml", "[package]\nname = \"dep\"\n[c]\nshim = \"c/dep.c\"\n");
+  p.put("dep/c/dep.h", "#define DEP_N 7\n");
+  p.put("dep/c/dep.c", "#include \"dep.h\"\nint dep_n(void) {{ return DEP_N; }}\n");
+  p.put("user/loft.toml", "[package]\nname = \"user\"\n\n[c]\nshim = \"c/one.c, c/two.c\"\n");
+  p.put("user/c/own.h", "#define OWN 1\n");
+  p.put("user/c/one.c", "#include \"dep/dep.h\"\n#  include \"own.h\"\n#include \"loft_width.h\"\nint user_one(void) {{ return DEP_N + OWN; }}\n");
+  p.put("user/c/two.c", "int user_two(void) {{ return 2; }}\n");
+  p
+}
+
+fn put(self: Place, path: text, body: text) { _ = file("{self.dir}/{path}").write(body); }
+
+fn sources(self: const Place) -> vector<text> {
+  [for s in lil_shim::manifest_list("{self.dir}/user", "[c]", "shim") { "{self.dir}/user/{s}" }]
+}
+
+fn build(self: const Place, why: &text) -> text {
+  own = self.sources();
+  lil_shim::library("{self.dir}/user", own, own + ["{self.dir}/dep/c/dep.c"], lil_shim::runtime_dir(), why)
+}
+
+// Built once for the same sources, and again for a changed source, header, or header of a dependency.
+fn test_a_shim_is_named_by_all_it_is_made_of() {
+  if lil_shim::compiler() == "" { return; }
+  p = place("key");
+  why = "";
+  first = p.build(why);
+  assert(why == "" && first != "" && exists(first), "{first}: {why}");
+  assert(p.build(why) == first, "the same sources are the same library");
+  seen = [first];
+  for change in ["user/c/two.c", "user/c/own.h", "dep/c/dep.h"] {
+    p.put(change, "{file("{p.dir}/{change}").content() ?? ""}\n/* changed */\n");
+    so = p.build(why);
+    assert(why == "" && exists(so) && !seen.contains(so), "after {change}: {so} {why}");
+    seen += [so];
+  }
+  assert((list_dir("{p.dir}/user/native-auto") ?? []).filter(|n| { n.starts_with(".") }).len() == 0, "nothing is left of the builds");
+  lil_shim::clear(p.dir);
+}
+
+fn test_a_shim_that_cannot_be_built_says_why() {
+  if lil_shim::compiler() == "" { return; }
+  p = place("bad");
+  why = "";
+  p.put("user/c/two.c", "int user_two(void) {{ return }}\n");
+  assert(p.build(why) == "", "no library of C that does not compile");
+  assert(why.contains("did not compile") && why.contains("two.c"), why);
+  _ = delete("{p.dir}/user/c/two.c");
+  assert(p.build(why) == "" && why.contains("two.c`, which is not there"), why);
+  lil_shim::clear(p.dir);
+}
+
+fn test_a_manifest_lists_as_a_text_or_an_array() {
+  p = place("list");
+  assert(lil_shim::manifest_list("{p.dir}/user", "[c]", "shim") == ["c/one.c", "c/two.c"], "one text with commas");
+  p.put("user/loft.toml", "[package]\nshim = \"no\"\n[c]\n# shim = \"c/no.c\"\nshim = [\"a.c\", \"b.c\"] # both\n");
+  got = lil_shim::manifest_list("{p.dir}/user", "[c]", "shim");
+  assert(got == ["a.c", "b.c"], "an array: {got}");
+  lil_shim::clear(p.dir);
+}
+
+// The version stands before the ending on a Mac, and nowhere on Windows.
+fn test_a_library_is_spelled_as_the_host_does() {
+  linux = "libpq.so.5";
+  assert(lil_shim::spellings(linux, "Linux") == [linux], "Linux");
+  mac = lil_shim::spellings(linux, "Darwin");
+  assert(mac == [linux, "libpq.5.dylib", "libpq.dylib"], "{mac}");
+  win = lil_shim::spellings("lib/{linux}", "Windows");
+  assert(win == ["lib/{linux}", "lib/pq.dll", "lib/libpq.dll"], "{win}");
+  assert(lil_shim::spellings("winsqlite3.dll", "Darwin") == ["winsqlite3.dll"], "a name of its own");
+}
+
+fn test_only_a_quoted_include_is_followed() {
+  got = lil_shim::quoted_includes("#include <a.h>\n  #  include   \"b/c.h\" /* x */\n// #include \"d.h\"\n#includ \"e.h\"\n#include \"f.h\"");
+  assert(got == ["b/c.h", "f.h"], "{got}");
+}

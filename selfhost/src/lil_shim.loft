@@ -1,0 +1,462 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the C a package brings: `[c] shim`, sources loft compiles itself, and `[c] libs` /
+// `optional-libs`, shared libraries by their Linux name.  A native program compiles the shims with
+// its own unit (`lil_c_driver`); the interpreter needs them as shared libraries, built here beside
+// the package and named by everything they are compiled from, so a changed source or header is
+// another file and never the old one again.
+
+use ir;
+use crt;
+use process;
+
+// A program and its arguments, none of them read by a shell.
+pub fn command(prog: text, extra: vector<text>) -> process::Command {
+  c: process::Command = "x";
+  c.argv = [prog] + extra;
+  c.refused = "";
+  c
+}
+
+pub fn is_msvc(cc: text) -> boolean {
+  ["cl", "cl.exe", "clang-cl", "clang-cl.exe"].contains(cc.basename().to_lowercase())
+}
+
+pub fn probe(cand: text) -> boolean {
+  if cand == "" {
+    return false;
+  }
+  r = command(cand, [if is_msvc(cand) { "/?" } else { "--version" }]).run(timeout: 5000);
+  r.code >= 0 && r.code != 127
+}
+
+// The C compiler: `LOFT_CC`, `CC`, or the first of the usual names that runs; "" for none.
+pub fn compiler() -> text {
+  for name in ["LOFT_CC", "CC"] {
+    given = env_variable(name) ?? "";
+    if given != "" {
+      return given;
+    }
+  }
+  for cand in ["cc", "gcc", "clang", "cl"] {
+    if probe(cand) {
+      return cand;
+    }
+  }
+  ""
+}
+
+// A key over `parts`: sixteen hexadecimal digits.
+pub fn key_of(parts: vector<text>) -> text {
+  h1 = 5381;
+  h2 = 216613626;
+  for p in parts {
+    for i in 0..p.size() {
+      b = p.byte_at(i);
+      h1 = (((h1 * 33) ^ b) & 1073741823);
+      h2 = (((h2 * 65599) + b) & 1073741823);
+    }
+    h1 = ((h1 * 33) ^ 255) & 1073741823;
+    h2 = ((h2 * 65599) + 255) & 1073741823;
+  }
+  "{h1:08x}{h2:08x}"
+}
+
+// The files `source` includes by a quoted name, as written.
+pub fn quoted_includes(source: text) -> vector<text> {
+  out: vector<text> = [];
+  for raw in source.split('\n') {
+    ln = raw.trim();
+    if !ln.starts_with("#") {
+      continue;
+    }
+    ln = ln[1..].trim();
+    if !ln.starts_with("include") {
+      continue;
+    }
+    ln = ln["include".size()..].trim();
+    if ln.starts_with("\"") {
+      name = ln[1..];
+      end = name.find("\"");
+      if end != null {
+        out += [name[..end!]];
+      }
+    }
+  }
+  out
+}
+
+// The package directory a file is in: the nearest one above it with a manifest, "" for none.
+pub fn package_of(path: text) -> text {
+  at = path.dir();
+  for _ in 0..16 {
+    if at == "" || at == "/" || exists("{at}/loft.toml") {
+      break;
+    }
+    at = at.dir();
+  }
+  if at != "" && exists("{at}/loft.toml") { at } else { "" }
+}
+
+// One `key = "…"` of the manifest's `section`, "" for none.
+fn manifest_value(dir: text, section: text, key: text) -> text {
+  here = false;
+  for raw in (file("{dir}/loft.toml").content() ?? "").split('\n') {
+    ln = raw.trim();
+    if ln.starts_with("[") {
+      here = ln == section;
+    } else if here && !ln.starts_with("#") {
+      eq = ln.find("=");
+      if eq != null && ln[..eq!].trim() == key {
+        q1 = ln.find("\"") ?? -1;
+        q2 = ln.rfind("\"") ?? -1;
+        return if q1 >= 0 && q2 > q1 { ln[q1 + 1..q2] } else { "" };
+      }
+    }
+  }
+  ""
+}
+
+// The list under `key` of the manifest's `section`: one string with commas, or an array on one line.
+pub fn manifest_list(dir: text, section: text, key: text) -> vector<text> {
+  out: vector<text> = [];
+  for part in manifest_value(dir, section, key).split(',') {
+    item = part.replace("\"", "").trim();
+    if item != "" {
+      out += [item];
+    }
+  }
+  out
+}
+
+fn package_name(dir: text) -> text {
+  name = manifest_value(dir, "[package]", "name");
+  if name != "" { name } else { dir.basename() }
+}
+
+pub struct Included {
+  // As the including source names it.
+  pub name: text,
+  // Where it is.
+  pub path: text,
+  // The package whose header it is, for a header of a dependency (`"<package>/<header>.h"`).
+  pub from: text,
+}
+
+// The header `name` of package `dep`: beside one of that package's own shim sources, all of which are
+// in `all` — what a dependency offers another package's C (@C165).
+fn of_dependency(name: text, all: vector<text>) -> text {
+  cut = name.find("/");
+  if cut == null {
+    return "";
+  }
+  for s in all {
+    pkg = package_of(s);
+    if pkg != "" && package_name(pkg) == name[..cut!] {
+      at = "{s.dir()}/{name[cut! + 1..]}";
+      if exists(at) {
+        return at;
+      }
+    }
+  }
+  ""
+}
+
+// Every header `sources` reach through a quoted include, each file once: beside the file that names
+// it, else a dependency's, else one of the runtime's.  A name found nowhere is the compiler's to say.
+pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> vector<Included> {
+  out: vector<Included> = [];
+  seen: vector<text> = [];
+  todo: vector<text> = [for s in sources { s }];
+  at = 0;
+  for _ in 0..4096 {
+    if at >= len(todo) {
+      break;
+    }
+    path = todo[at] ?? "";
+    at += 1;
+    for name in quoted_includes(file(path).content() ?? "") {
+      from = "";
+      found = path.dir().resolve(name);
+      if !exists(found) {
+        found = of_dependency(name, all);
+        if found != "" {
+          from = name[..name.find("/") ?? 0];
+        } else {
+          found = "{runtime_dir}/{name}";
+        }
+      }
+      if exists(found) && !seen.contains(found) {
+        seen += [found];
+        out += [Included { name: name, path: found, from: from }];
+        todo += [found];
+      }
+    }
+  }
+  out
+}
+
+// The standard library's compiled bodies, which the toolchain's own shim includes: written by this
+// loft, so they are the ones its programs run.
+BODIES = "loft_bodies.c";
+
+fn wants_bodies(sources: vector<text>) -> boolean {
+  for s in sources {
+    if (file(s).content() ?? "").contains(BODIES) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn own_program() -> text {
+  "{program_directory()}/loft"
+}
+
+// What a build of `sources` is made from, for its key: each source and header by name and content,
+// and the loft that writes the compiled bodies where one asks for them.
+pub fn made_from(sources: vector<text>, all: vector<text>, runtime_dir: text) -> vector<text> {
+  parts: vector<text> = [];
+  for s in sources {
+    pkg = package_of(s);
+    parts += [if pkg != "" { s[pkg.size()..] } else { s }, file(s).content() ?? ""];
+  }
+  for h in headers(sources, all, runtime_dir) {
+    parts += [h.name, file(h.path).content() ?? ""];
+  }
+  if wants_bodies(sources) {
+    parts += ["{file(own_program()).size} {mtime(own_program())}"];
+  }
+  if (env_variable("LOFT_WIDTH") ?? "") == "32" {
+    parts += ["w32"];
+  }
+  parts
+}
+
+// Put into `dir`, which the compile searches, what `sources` include that is not beside them or in
+// the runtime's directory.  Answers whether there is anything there.
+pub fn stage(dir: text, sources: vector<text>, all: vector<text>, runtime_dir: text) -> boolean {
+  any = false;
+  for h in headers(sources, all, runtime_dir) {
+    if h.from != "" {
+      to = "{dir}/{h.name}";
+      _ = mkdir_all(to.dir());
+      bytes = read_bytes(h.path);
+      any = (bytes != null && write_bytes(to, bytes!)) || any;
+    }
+  }
+  if wants_bodies(sources) {
+    _ = mkdir_all(dir);
+    any = true;
+    stub = "{dir}/stub.loft";
+    _ = file(stub).write("fn main() {{\n}}\n");
+    r = command(own_program(), ["--emit-c-bodies", "{dir}/{BODIES}", stub]).run(timeout: 300000);
+    if !r.ok || !exists("{dir}/{BODIES}") {
+      eprintln("loft: the compiled standard-library bodies were not written ({r.stderr.trim()}); their loft bodies run");
+      _ = file("{dir}/{BODIES}").write("int64_t loft_body_find(const char *name, int64_t len) {{ (void) name; (void) len; return -1; }}\nint64_t loft_body_call(int64_t entry, int64_t stk, int64_t sp) {{ (void) entry; (void) stk; (void) sp; return -1; }}\nint64_t loft_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p) {{ (void) entry; (void) stk; (void) sp; (void) s; (void) r; (void) p; return -1; }}\n");
+    }
+  }
+  any
+}
+
+// Take away a directory `stage` or `library` filled.
+pub fn clear(dir: text) {
+  for name in list_dir(dir) ?? [] {
+    at = "{dir}/{name}";
+    if is_dir(at) && !is_symlink(at) { clear(at); } else { _ = delete(at); }
+  }
+  _ = rmdir(dir);
+}
+
+fn windows() -> boolean {
+  path_sep() == '\\'
+}
+
+fn mac() -> boolean {
+  host() == "Darwin"
+}
+
+// `Linux`, `Darwin`, `Windows`, or what else the system calls itself.
+pub fn host() -> text {
+  if windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
+}
+
+// The file name of a shared library on this host.
+fn library_file(stem: text) -> text {
+  if windows() { "{stem}.dll" } else if mac() { "lib{stem}.dylib" } else { "lib{stem}.so" }
+}
+
+// The shim of the package at `pkg_dir`, built from `sources` as a shared library in its
+// `native-auto`, or the one built from the same before.  "" with the reason in `why`.
+pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_dir: text, why: &text) -> text {
+  for s in sources {
+    if !exists(s) {
+      why = "`[c] shim` of `{pkg_dir}` names `{s}`, which is not there";
+      return "";
+    }
+  }
+  parts = made_from(sources, all, runtime_dir);
+  origin = key_of(parts);
+  out_dir = "{pkg_dir}/native-auto";
+  cc = compiler();
+  if cc == "" {
+    // One built from the same sources by another compiler serves.
+    for name in list_dir(out_dir) ?? [] {
+      if name.ends_with(".src") && (file("{out_dir}/{name}").content() ?? "") == origin {
+        built = "{out_dir}/{name[..name.size() - 4]}";
+        if exists(built) {
+          return built;
+        }
+      }
+    }
+    why = "`[c] shim` of `{pkg_dir}` needs a C compiler, and there is none (set LOFT_CC or CC)";
+    return "";
+  }
+  said = command(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
+  file_name = library_file("{package_name(pkg_dir)}_shim_{key_of([origin, cc, said.stdout, said.stderr])}");
+  to = "{out_dir}/{file_name}";
+  if exists(to) {
+    return to;
+  }
+  // Built under its final name in a directory of its own and moved: a linker records the name it was
+  // given, and a reader sees the whole library or none.
+  at = "{out_dir}/.stage.{ticks()}";
+  if !mkdir_all(at).ok() {
+    why = "cannot make `{at}` for the `[c] shim` of `{pkg_dir}`";
+    return "";
+  }
+  _ = stage(at, sources, all, runtime_dir);
+  args = ["-O2", "-fPIC", "-shared", "-I{at}", "-I{runtime_dir}"];
+  if (env_variable("LOFT_WIDTH") ?? "") == "32" {
+    args += ["-DLOFT_WIDTH32"];
+  }
+  if mac() {
+    args += ["-Wl,-install_name,@rpath/{file_name}"];
+  }
+  args += ["-o", "{at}/{file_name}"] + sources;
+  if windows() {
+    args += ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"];
+  }
+  args += ["-lm"];
+  r = command(cc, args).run(timeout: 300000);
+  if r.ok && exists("{at}/{file_name}") {
+    _ = file("{to}.src").write(origin);
+    // (Another build may have been first; it made the same.)
+    _ = move("{at}/{file_name}", to);
+  } else {
+    why = "the `[c] shim` of `{pkg_dir}` did not compile.\n{r.stderr.trim()}";
+  }
+  clear(at);
+  if exists(to) { to } else { "" }
+}
+
+// The declared name of a `[c]` library, then the same library as this host spells it: a manifest
+// carries one string, the Linux one (`libpq.so.5`).
+pub fn spellings(name: text, system: text) -> vector<text> {
+  out = [name];
+  so = name.find(".so");
+  if so == null || (system != "Darwin" && system != "Windows") {
+    return out;
+  }
+  dir = if name.contains("/") { "{name.dir()}/" } else { "" };
+  stem = name.basename();
+  stem = stem[..stem.find(".so") ?? stem.size()];
+  version = name[so! + 3..];
+  if system == "Darwin" {
+    if version != "" {
+      out += ["{dir}{stem}{version}.dylib"];
+    }
+    out += ["{dir}{stem}.dylib"];
+  } else {
+    if stem.starts_with("lib") {
+      out += ["{dir}{stem[3..]}.dll"];
+    }
+    out += ["{dir}{stem}.dll"];
+  }
+  out
+}
+
+// `spellings` on the machine this runs on.
+pub fn host_spellings(name: text) -> vector<text> {
+  spellings(name, if name.contains(".so") { host() } else { "" })
+}
+
+// The directory of the runtime's C headers: the one said, else the one of the tree this loft runs from.
+pub fn runtime_dir() -> text {
+  said = env_variable("LOFT_RUNTIME_DIR") ?? "";
+  if said != "" {
+    return said;
+  }
+  for start in [program_directory(), env_variable("PWD") ?? ""] {
+    at = start;
+    for _ in 0..12 {
+      if at == "" || at == "/" {
+        break;
+      }
+      if exists("{at}/src/c/loft_rt.h") {
+        return "{at}/src/c";
+      }
+      at = at.dir();
+    }
+  }
+  "src/c"
+}
+
+// The library `name` where the package at `pkg_dir` ships it, "" for one the system has.
+pub fn shipped(name: text, pkg_dir: text) -> text {
+  for s in host_spellings(name) {
+    at = if s.starts_with("/") { s } else { pkg_dir.resolve(s) };
+    if exists(at) {
+      return at;
+    }
+  }
+  ""
+}
+
+fn lines(t: text) -> vector<text> {
+  if t == "" { [] } else { [for l in t.split('\n') { l }] }
+}
+
+// Give the interpreter the C of program `b`: every shim built and opened, every `[c] libs` library
+// opened, every optional one named for its first use.  Answers what is missing, "" for nothing — a
+// library that does not open is not an error by itself: only the call that needs it is.
+pub fn load(b: ir::Bundle) -> text {
+  crt::libraries_clear();
+  if len(b.c_libraries) == 0 {
+    return "";
+  }
+  headers_at = runtime_dir();
+  all: vector<text> = [];
+  for c in b.c_libraries {
+    all += lines(c.shim);
+  }
+  for c in b.c_libraries {
+    syms = symbols(b, c.pkg_dir);
+    if c.shim != "" {
+      why = "";
+      so = library(c.pkg_dir, lines(c.shim), all, headers_at, why);
+      if so == "" {
+        return why;
+      }
+      _ = crt::library(so.basename(), c.pkg_dir, [so], [], false);
+    } else {
+      own = shipped(c.name, c.pkg_dir);
+      cands = (if own != "" { [own] } else { [] }) + host_spellings(c.name);
+      _ = crt::library(c.name, c.pkg_dir, cands, syms, c.optional);
+    }
+  }
+  ""
+}
+
+// The C symbols the bindings of the package at `pkg_dir` name.
+fn symbols(b: ir::Bundle, pkg_dir: text) -> vector<text> {
+  out: vector<text> = [];
+  for d in b.data.definitions {
+    if d.c_symbol != "" && d.position.file.starts_with("{pkg_dir}/") && !out.contains(d.c_symbol) {
+      out += [d.c_symbol];
+    }
+  }
+  out
+}

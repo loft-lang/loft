@@ -17,6 +17,7 @@ use crt;
 use debug_log;
 use lil_test_ann;
 use lil_stage_wire;
+use lil_shim;
 
 STD_SOURCE = 0;
 MAIN_SOURCE = 1;
@@ -181,6 +182,13 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   src_dir = lil_stage_wire::parent_dir(f);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
+  why_c = lil_shim::load(b);
+  if why_c != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: {why_c}";
+    rep.failed = 1;
+    return rep;
+  }
   crt::clear_args();
   for ua in ann.user_args {
     crt::add_arg(ua);
@@ -494,6 +502,11 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
   src_dir = lil_stage_wire::parent_dir(prog_path);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
+  why_c = lil_shim::load(b!);
+  if why_c != "" {
+    eprintln("loft: {why_c}");
+    return 1;
+  }
   crt::clear_args();
   eff_args = if len(user_args) > 0 { user_args } else { ann.user_args };
   for ua in eff_args {

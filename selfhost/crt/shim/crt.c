@@ -947,31 +947,122 @@ void loft_crt_ref_text_append_view(int64_t s, int64_t r, int64_t p, int64_t stk,
  * slot's width (`args`: `b` a byte, `c` four bytes, `i` eight; the first deepest under `top`)
  * and handed over as a 64-bit integer, the answer narrowed to the C return's width and sign
  * (`ret_bits` 0 for none).  -1 in `*ok` where the symbol is not found or the arity is past the
- * ladder; the caller stops the run then. */
+ * ladder; the caller stops the run then.  `ret_bits` 65 and 33 are a `double` and a `float`; 66 is a
+ * `char *` the loft side holds as a text: its bytes copied (null stays null, @C80), never freed, and
+ * written to the text whose reference lies at `top`. */
 #define LOFT_CRT_CCALLS 4096
+int64_t loft_crt_long_bits(void) { return (int64_t) (8 * sizeof(long)); }
+int64_t loft_crt_char_signed(void) { return (char) -1 < 0; }
+
+/* A C function called on `n` arguments, each a 64-bit integer.  One that takes fewer than its rung
+ * leaves the rest unread. */
+#define LOFT_CRT_A4(i) a[i], a[i + 1], a[i + 2], a[i + 3]
+#define LOFT_CRT_A16(i) LOFT_CRT_A4(i), LOFT_CRT_A4(i + 4), LOFT_CRT_A4(i + 8), LOFT_CRT_A4(i + 12)
+#define LOFT_CRT_T4 int64_t, int64_t, int64_t, int64_t
+#define LOFT_CRT_T16 LOFT_CRT_T4, LOFT_CRT_T4, LOFT_CRT_T4, LOFT_CRT_T4
+#define LOFT_CRT_CALL(R, f, n) \
+    ((n) == 0 ? ((R (*)(void)) (f))() \
+     : (n) <= 16 ? ((R (*)(LOFT_CRT_T16)) (f))(LOFT_CRT_A16(0)) \
+                 : ((R (*)(LOFT_CRT_T16, LOFT_CRT_T16)) (f))(LOFT_CRT_A16(0), LOFT_CRT_A16(16)))
 static void *loft_crt_cfn[LOFT_CRT_CCALLS];
+
+/* The program's C libraries (`Data::c_libraries`), put in the tables a compiled unit fills from
+ * its own (`loft_cl`, `loft_cls`, `loft_col`): so a symbol is looked for, and
+ * `c_library_available` answers, as there.  `cands` and `syms`: one a line.  An optional one is
+ * opened when it is first asked for; any other now, 0 where none of its candidates opens. */
+#define LOFT_CRT_LIBS 64
+static const char *loft_crt_cl[LOFT_CRT_LIBS];
+static const char *const *loft_crt_cls[LOFT_CRT_LIBS];
+static loft_c_optlib loft_crt_col[LOFT_CRT_LIBS];
+static char *loft_crt_copy(const char *s, int64_t n) {
+    char *c = (char *) malloc((size_t) n + 1);
+    if (!c) { fputs("loft: out of memory\n", stderr); abort(); }
+    memcpy(c, s, (size_t) n);
+    c[n] = 0;
+    return c;
+}
+/* The lines of `s` as a table that ends in a null. */
+static const char *const *loft_crt_lines(const char *s, int64_t n) {
+    int64_t rows = 0;
+    for (int64_t i = 0; i < n; i++) rows += s[i] == '\n';
+    const char **out = (const char **) malloc(sizeof *out * (size_t) (rows + 2));
+    if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
+    int64_t at = 0;
+    size_t k = 0;
+    while (at < n) {
+        int64_t end = at;
+        while (end < n && s[end] != '\n') end++;
+        out[k++] = loft_crt_copy(s + at, end - at);
+        at = end + 1;
+    }
+    out[k] = 0;
+    return out;
+}
+int64_t loft_crt_library(const char *name, int64_t nl, const char *pkg, int64_t pl, const char *cands, int64_t cl,
+                         const char *syms, int64_t sl, int64_t optional) {
+    loft_cx *cx = &loft_main_cx;
+    if (loft_ncl >= LOFT_CRT_LIBS || loft_ncol >= LOFT_CRT_LIBS) return 0;
+    const char *const *cv = loft_crt_lines(cands, cl);
+    if (optional) {
+        loft_c_optlib o = { loft_crt_copy(name, nl), loft_crt_copy(pkg, pl), cv, loft_crt_lines(syms, sl) };
+        loft_crt_col[loft_ncol++] = o;
+        loft_col = loft_crt_col;
+        return 1;
+    }
+#if defined(LOFT_DL)
+    for (const char *const *c = cv; *c && loft_ncbl_handles < 64; c++) {
+        void *h = loft_dl_open(cx, *c, LOFT_DL_LOCAL);
+        if (!h) continue;
+        loft_cbl_handles[loft_ncbl_handles++] = h;
+        loft_crt_cl[loft_ncl] = loft_crt_copy(name, nl);
+        loft_crt_cls[loft_ncl++] = loft_crt_lines(syms, sl);
+        loft_cl = loft_crt_cl;
+        loft_cls = loft_crt_cls;
+        return 1;
+    }
+#endif
+    return 0;
+}
+/* Another program in this process: none of the last one's libraries or symbols are its. */
+void loft_crt_libraries_clear(void) {
+    memset(loft_crt_cfn, 0, sizeof loft_crt_cfn);
+    loft_ncl = 0;
+    loft_ncol = 0;
+#if defined(LOFT_DL)
+    loft_ncbl_handles = 0;
+    memset(loft_fs_loft_c_optlib_open_handles, 0, sizeof loft_fs_loft_c_optlib_open_handles);
+    memset(loft_fs_loft_c_optlib_open_tried, 0, sizeof loft_fs_loft_c_optlib_open_tried);
+#endif
+}
+/* A `#c` symbol: what the process has and the opened libraries export, then an optional library
+ * whose package names it, opened now (`loft_c_lazy_sym`). */
+static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
+    void *p = loft_c_bound_sym(cx, sym);
+    for (uint32_t i = 0; !p && i < loft_ncol; i++) {
+        for (const char *const *s = loft_col[i].syms; !p && *s; s++) {
+            if (strcmp(*s, sym) == 0) p = loft_c_lazy_sym(cx, sym, loft_col[i].pkg);
+        }
+    }
+    return p;
+}
 int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symlen, const char *args,
                         int64_t nargs, int64_t ret_bits, int64_t ret_signed, int64_t idx, int64_t *ok,
                         int64_t okn) {
     loft_cx *cx = &loft_main_cx;
     if (okn < 1) return 0;
     ok[0] = -1;
-    if (nargs < 0 || nargs > 16 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
+    if (nargs < 0 || nargs > 32 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
     void *f = loft_crt_cfn[idx];
     if (!f) {
-        /* What the process has loaded, by the runtime's own lookup (`dlsym` on POSIX, every
-         * module's `GetProcAddress` on Windows); a host with no loader finds nothing. */
-#if defined(LOFT_DL)
-        f = loft_dl_self_sym(cx, sym);
-#endif
+        f = loft_crt_c_sym(cx, sym);
         if (!f) return 0;
         loft_crt_cfn[idx] = f;
     }
-    int64_t a[16] = { 0 };
+    int64_t a[32] = { 0 };
     /* A text argument (`t`) is its 16-byte view; C reads to the first NUL, so it gets a
      * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`).
      * A vector argument (`v`, or `V` with its element count) is its 16-byte `loft_ref`. */
-    char *owned[16] = { 0 };
+    char *owned[32] = { 0 };
     int64_t owned_n = 0;
     int64_t bytes = 0;
     int64_t c_nargs = 0;
@@ -980,7 +1071,7 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         bytes += (ak == 't' || ak == 'v' || ak == 'V') ? 16 : 8;
         c_nargs += (ak == 'V') ? 2 : 1;
     }
-    if (c_nargs > 16) return 0;
+    if (c_nargs > 32) return 0;
     int64_t at = top - bytes;
     int64_t ci = 0;
     for (int64_t k = 0; k < nargs; k++) {
@@ -1014,39 +1105,28 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         else { memcpy(&a[ci++], q, 8); }
         at += 8;
     }
+    int64_t r = 0;
     if (ret_bits == 65) {
-        typedef double (*d0)(void);
-        typedef double (*d16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                              int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        double dr = (c_nargs == 0) ? ((d0) f)()
-            : ((d16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
-        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
-        ok[0] = 0;
-        int64_t bits = 0;
-        memcpy(&bits, &dr, 8);
-        return bits;
-    }
-    if (ret_bits == 33) {
-        typedef float (*g0)(void);
-        typedef float (*g16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                             int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        float fr = (c_nargs == 0) ? ((g0) f)()
-            : ((g16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
-        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
-        ok[0] = 0;
-        uint32_t bits = 0;
+        double dr = LOFT_CRT_CALL(double, f, c_nargs);
+        memcpy(&r, &dr, 8);
+    } else if (ret_bits == 33) {
+        float fr = LOFT_CRT_CALL(float, f, c_nargs);
+        uint32_t bits;
         memcpy(&bits, &fr, 4);
-        return (int64_t) bits;
+        r = (int64_t) bits;
+    } else {
+        r = LOFT_CRT_CALL(int64_t, f, c_nargs);
     }
-    typedef int64_t (*f0)(void);
-    typedef int64_t (*f16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                           int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-    int64_t r;
-    if (c_nargs == 0) r = ((f0) f)();
-    else r = ((f16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                       a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+    /* Before the arguments' copies go: the answer may point into one. */
+    if (ret_bits == 66) {
+        loft_ref to;
+        memcpy(&to, loft_crt_slot_at(cx, stk, top), sizeof to);
+        loft_text *t = (loft_text *) loft_place(cx, to, 0);
+        if (t) {
+            loft_text_free(cx, t);
+            *t = loft_text_from_cstr(cx, (const char *) (intptr_t) r);
+        }
+    }
     for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
     ok[0] = 0;
     switch (ret_bits) {
@@ -4119,6 +4199,7 @@ int64_t loft_crt_kernel(int64_t which, int64_t a, int64_t b, const char *s, int6
     case 36: return loft_kernel_client_udp_bound(cx);
     case 37: loft_kernel_client_frame(cx); return 0;
     case 38: return loft_kernel_swap_step(cx);
+    case 39: return loft_c_library_available(cx, t);
     default: return LOFT_NULL;
     }
 }
@@ -4389,6 +4470,36 @@ int64_t loft_crt_chmod_exec(const char *path, int64_t plen) {
     memcpy(pb, path, (size_t) plen);
     pb[plen] = '\0';
     return chmod(pb, 0755) == 0 ? 1 : 0;
+#endif
+}
+
+/* `cache_safe_to_execute`: a file loft kept for itself and will run or link — a file and no link,
+ * this user's own, closed to everybody else, and without the bits that lend its owner's rights.
+ * Windows keeps no such bits: a file that is no link. */
+int64_t loft_crt_own_file(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+#if defined(_WIN32)
+    DWORD at = GetFileAttributesA(pb);
+    return at != INVALID_FILE_ATTRIBUTES && !(at & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+#else
+    struct stat st;
+    return lstat(pb, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 06077) == 0;
+#endif
+}
+
+/* `tighten_cache_binary`: a kept file is its owner's alone. */
+int64_t loft_crt_close_file(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+#if defined(_WIN32)
+    return 1;
+#else
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    return chmod(pb, 0700) == 0;
 #endif
 }
 

@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-S-Gate — an image is read only beside a sidecar that says its layout, and a text that is not one
+// is refused, never guessed at.  Each text below is the good one with a single thing wrong.
+
+struct Item { id: integer, v: integer }
+
+struct Box { all: hash<Item[id]> }
+
+fn loaded(path: text, sidecar: text) -> text {
+  f = file("{path}.dschema");
+  _ = f.write(sidecar);
+  b = Box { all: [] };
+  if store_load(b, path) { "{b.all[2]?.v ?? -1}" } else { "refused" }
+}
+
+#test
+fn test_only_a_whole_sidecar_admits_its_image() {
+  path = "{temp_dir() ?? "/tmp"}/loft_sidecar_{now()}_{ticks()}.store";
+  b = Box { all: [] };
+  b.all += [Item { id: 1, v: 5 }, Item { id: 2, v: 7 }];
+  assert(store_persist_copy(b, path), "written");
+  good = file("{path}.dschema").content() ?? "";
+  assert(good.starts_with("LOFT-DSCHEMA v3\n") && good.contains("--facts--\n"), good);
+  assert(loaded(path, good) == "7", "the sidecar it was written with");
+  wrong = [
+    "not a sidecar\n",
+    "",
+    good.replace("LOFT-DSCHEMA", "LOFT-DSCHEMB"),
+    good.replace("LOFT-DSCHEMA v3", "LOFT-DSCHEMA v9"),
+    // A version-1 text has no `root=` line.
+    good.replace("LOFT-DSCHEMA v3", "LOFT-DSCHEMA v1"),
+    // Cut off before the facts.
+    good[0..good.find("--facts--") ?? 0],
+    good.replace("hash=", "hush="),
+    good.replace("\n--\n", "\n"),
+    good.replace("v@8:integer", "v@8:float")
+  ];
+  for w in wrong {
+    got = loaded(path, w);
+    assert(got == "refused", "text {w#index} admitted the image: {got}");
+  }
+  assert(loaded(path, good) == "7", "and the good one still does");
+  _ = delete(path);
+  _ = delete("{path}.dschema");
+}

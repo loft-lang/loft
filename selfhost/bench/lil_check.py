@@ -286,7 +286,9 @@ def write_fails(rows, fails_path=FAILS, header=FAILS_HEADER):
 
 
 def _fmt_comp(cv, cwhat):
-    return "pass" if cv == "pass" and cwhat.startswith("=") else (
+    # (A round under other switches is held to the program's answers: the two writers spell a unit
+    # the same only as they write it by default.)
+    return "pass" if cv == "pass" and (cwhat.startswith("=") or os.environ.get(ALSO_ROUND)) else (
         "pass, unit differs" if cv == "pass" else f"{cv} {cwhat.splitlines()[0] if cwhat else ''}".strip())
 
 

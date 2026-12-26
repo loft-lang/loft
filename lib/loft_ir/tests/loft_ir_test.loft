@@ -3,6 +3,7 @@
 
 // @FR-Art-Name — standalone testbed for `loft_ir` (@PLN242 L2).
 
+use per_file;
 use ir;
 use narrow;
 
@@ -14,4 +15,18 @@ fn test_ir_schema_and_narrow_slots() {
   sl = narrow::slot_of(sp, false, 1, false);
   assert(sl.kind == "Byte", "u8 slot kind: {sl.kind}");
   assert(narrow::get_op(sl.kind) == "OpGetByte", "u8 stack getter");
+}
+
+// @I73 — a header's stored file name is read from the header's directory in whatever checkout it is in;
+// one with more `..` than there are directories names no file, never one found elsewhere.
+#test
+fn test_a_stored_name_is_read_from_its_home() {
+  for home in ["/work/app/.loft/hdr", "/x/hdr"] {
+    top = home[0..home.rfind("/") ?? 0];
+    assert(per_file::found_file(home, "../lib/a.loft") == "{top}/lib/a.loft", per_file::found_file(home, "../lib/a.loft"));
+    assert(per_file::found_file(home, "./b.loft") == "{home}/b.loft", per_file::found_file(home, "./b.loft"));
+  }
+  assert(per_file::found_file("/a", "../x.loft") == "/x.loft", "as far as the root");
+  assert(!exists(per_file::found_file("/a", "../../etc/passwd")) && per_file::found_file("/a", "../../../x.loft") == "<../../../x.loft>", per_file::found_file("/a", "../../../x.loft"));
+  assert(per_file::found_file("/a", "<probe>") == "<probe>" && per_file::found_file("/a", "default/01_code.loft") == "default/01_code.loft", "names that are no path");
 }

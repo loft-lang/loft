@@ -13,6 +13,7 @@
 use ir;
 use own;
 use binds;
+use c_signature;
 use gen_facts;
 use lower;
 use types;
@@ -322,131 +323,24 @@ pub fn tables(b: ir::Bundle, img: ir::RunImage) {
   debug_tables(b, img);
 }
 
-fn c_words(s: text) -> text {
-  out: vector<text> = [];
-  for w in s.split(' ') {
-    t = w.trim();
-    if t != "" {
-      out += [t];
-    }
-  }
-  out.join(" ")
-}
-
-// Host C integer/void width for `ir_store::run_image_c_call`: "v", "s8".."u64", or "" otherwise.
-fn c_int_code(src: text) -> text {
-  n = c_words(src.trim());
-  if n == "void" { return "v"; }
-  if n == "char" || n == "signed char" || n == "int8_t" { return "s8"; }
-  if n == "unsigned char" || n == "uint8_t" || n == "_Bool" || n == "bool" { return "u8"; }
-  if n == "short" || n == "short int" || n == "signed short" || n == "int16_t" { return "s16"; }
-  if n == "unsigned short" || n == "unsigned short int" || n == "uint16_t" { return "u16"; }
-  if n == "int" || n == "signed" || n == "signed int" || n == "int32_t" { return "s32"; }
-  if n == "unsigned" || n == "unsigned int" || n == "uint32_t" { return "u32"; }
-  if n == "long" || n == "long int" || n == "signed long" || n == "long long" || n == "long long int" || n == "signed long long" || n == "ssize_t" || n == "intptr_t" || n == "ptrdiff_t" || n == "int64_t" || n == "loft_int" {
-    return "s64";
-  }
-  if n == "unsigned long" || n == "unsigned long int" || n == "unsigned long long" || n == "unsigned long long int" || n == "size_t" || n == "uintptr_t" || n == "uint64_t" || n == "loft_uint" {
-    return "u64";
-  }
-  ""
-}
-
-fn c_ret_code(src: text) -> text {
-  n = c_words(src.trim());
-  if n == "double" { return "f64"; }
-  if n == "float" { return "f32"; }
-  c_int_code(src)
-}
-
-fn c_vec_ok(inner: ir::TypeT) -> boolean {
-  match inner {
-    TyOptional { inner: _ } => false,
-    TyInteger { spec } => {
-      codes = spec.max - spec.min + 2;
-      w = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
-      w >= 4 || spec.min == 0
-    },
-    TyBoolean => true,
-    TyCharacter => true,
-    TyFloat => true,
-    TySingle => true,
-    TyReference { n: _, dep: _ } => true,
-    _ => false,
-  }
-}
-
-fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
+// How the interpreter passes and takes back a value of loft type `t` at a `#c` call: "b" one byte, "c"
+// four, "i" eight, "f" and "g" a float and a single, "t" a text, "v" nothing.
+fn c_slot_letter(t: ir::TypeT) -> text {
   match bgen::base(t) {
-    TyVoid => if allow_void { "v" } else { "" },
     TyBoolean => "b",
-    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
+    TyEnum { n: _, is_ref, dep: _ } => if is_ref { "i" } else { "b" },
     TyCharacter => "c",
-    TyInteger { spec: _ } => "i",
-    TyFloat => if allow_void { "f" } else { "" },
-    TySingle => if allow_void { "g" } else { "" },
-    // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
-    TyText { dep: _ } => if allow_void { "" } else { "t" },
-    TyVector { inner, dep: _ } => if allow_void || !c_vec_ok(inner) { "" } else { "v" },
-    _ => "",
+    TyFloat => "f",
+    TySingle => "g",
+    TyText { dep: _ } => "t",
+    TyVoid => "v",
+    _ => "i",
   }
 }
 
-fn plan_c_args(letters: vector<text>, cparams: vector<text>) -> text? {
-  p = len(letters);
-  a = len(cparams);
-  if a < p || a > 2 * p {
-    return null;
-  }
-  ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
-  ways[p * (a + 1) + a] = 1;
-  i = p - 1;
-  while i >= 0 {
-    ch = letters[i]!;
-    c = a - 1;
-    while c >= 0 {
-      cp = cparams[c]!;
-      w = 0;
-      if ch == "t" {
-        if cp == "p" { w = ways[(i + 1) * (a + 1) + c + 1]!; }
-      } else if ch == "v" {
-        if cp == "p" {
-          if c + 1 < a && cparams[c + 1]! != "p" {
-            w += ways[(i + 1) * (a + 1) + c + 2]!;
-          }
-          w += ways[(i + 1) * (a + 1) + c + 1]!;
-        }
-      } else if cp != "" {
-        w = ways[(i + 1) * (a + 1) + c + 1]!;
-      }
-      ways[i * (a + 1) + c] = if w > 2 { 2 } else { w };
-      c -= 1;
-    }
-    i -= 1;
-  }
-  if ways[0]! == 0 {
-    return null;
-  }
-  out = "";
-  c = 0;
-  for lch in letters {
-    k = lch#index;
-    if lch == "v" {
-      if c + 1 < a && cparams[c + 1]! != "p" && ways[(k + 1) * (a + 1) + c + 2]! > 0 {
-        out += "V";
-        c += 2;
-      } else {
-        out += "v";
-        c += 1;
-      }
-    } else {
-      out += lch;
-      c += 1;
-    }
-  }
-  out
-}
-
+// The `#c` binding `name` as the interpreter calls it, "" where it cannot:
+// `symbol;arguments;c answer;loft answer`.  An argument is `c_slot_letter`'s, or "v" / "V" for a vector
+// as its pointer / its pointer and its count.
 fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   def_nr = -1;
   for d in b.data.definitions {
@@ -461,44 +355,30 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   if def.c_sig == "" || !bgen::body_null(def) {
     return "";
   }
-  sig = def.c_sig.trim();
-  open = sig.find("(") ?? -1;
-  if open < 0 || !sig.ends_with(")") {
-    return "";
-  }
-  ret = c_ret_code(sig[0..open]);
-  if ret == "" {
-    return "";
-  }
-  inner = sig[open + 1..sig.size() - 1].trim();
-  cparams: vector<text> = [];
-  if inner != "" && inner != "void" {
-    for piece in inner.split(',') {
-      p = piece.trim();
-      pc = if p.ends_with("*") { "p" } else { c_int_code(p) };
-      if p == "..." || pc == "" || pc == "v" {
-        return "";
-      }
-      cparams += [pc];
-    }
-  }
-  letters: vector<text> = [];
+  why = "";
+  sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return "";
+  types: vector<ir::TypeT> = [];
   for a in def.attributes {
-    if own::attr_label(a).starts_with("__") || a.name.starts_with("#") {
-      continue;
+    if !own::attr_label(a).starts_with("__") && !a.name.starts_with("#") {
+      types += [a.typedef[0] ?? ir::TyVoid];
     }
-    ch = c_slot_letter(a.typedef[0] ?? ir::TyVoid, false);
-    if ch == "" {
-      return "";
-    }
-    letters += [ch];
   }
-  args = plan_c_args(letters, cparams) ?? return "";
-  answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
-  if answer == "" {
-    return "";
+  picks = c_signature::plan([for t in types { c_signature::shape_of(t, false) }], sig) ?? return "";
+  args = "";
+  for o in picks {
+    args += if o == "vc" { "V" } else if o == "s" { c_slot_letter(types[o#index]!) } else { o };
   }
-  "{def.c_symbol};{args};{ret};{answer}"
+  r = sig.ret;
+  ret = if r.kind == "void" {
+    "v"
+  } else if r.kind == "float" {
+    "f{r.bits}"
+  } else if r.kind == "ptr" {
+    "u64"
+  } else {
+    "{if r.signed { "s" } else { "u" }}{r.bits}"
+  };
+  "{def.c_symbol};{args};{ret};{c_slot_letter(def.returned[0] ?? ir::TyVoid)}"
 }
 
 fn trace_name_of(d: ir::Definition) -> text {

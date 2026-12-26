@@ -31,6 +31,8 @@ def _raise_stack():
 
 
 _TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT", "LOFT_MEMORY_LIMIT")
+# These ask for the program's stores; a compiling stage would report the ones it held itself.
+_TARGET_LEAK_CHECKS = ("LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK")
 
 
 def _stage_env(for_vm=False):
@@ -39,6 +41,9 @@ def _stage_env(for_vm=False):
         v = env.pop(k, None)
         if for_vm and v is not None:
             env["LOFT_CRT_" + k[5:]] = v
+    if not for_vm:
+        for k in _TARGET_LEAK_CHECKS:
+            env.pop(k, None)
     return env
 
 

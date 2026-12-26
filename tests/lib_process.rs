@@ -9,7 +9,7 @@
 // reader) and the contract of a finished run, `start.loft` a program running beside this one
 // and path holes (@PLN184 P7), `../tests-unix/tree.loft` the tree a stop or a timeout takes
 // with it — both also under the emulated Windows host, where a path hole must still reach
-// its file.  Each
+// its file — and `../tests-unix/many.loft` that a program nobody waits for leaves no dead entry.  Each
 // must print `ok` on the interpreter AND the compiled backend: the native is one body behind
 // two calling conventions, and this is what keeps the second one honest.  The composition
 // matrix spawns nothing and runs on every host; the drain gate and `start.loft` spawn `sh`.
@@ -101,6 +101,16 @@ mod spawns_sh {
     #[test]
     fn a_stop_takes_the_tree_compiled() {
         run("--native", "../tests-unix/tree.loft");
+    }
+
+    #[test]
+    fn forgotten_programs_are_let_go_of_interpreted() {
+        run("--interpret", "../tests-unix/many.loft");
+    }
+
+    #[test]
+    fn forgotten_programs_are_let_go_of_compiled() {
+        run("--native", "../tests-unix/many.loft");
     }
 
     #[test]

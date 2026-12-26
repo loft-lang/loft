@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a `#c` binding's C function answers, as loft holds it: a `char*` as a text of its own
+// (a null pointer as null, an empty string as the empty text), a pointer as the handle it is, an `int`
+// at its own width and sign.  The functions are the C library's, so nothing has to be installed.
+
+fn from(s: text, c: integer) -> text?;
+#c "strchr" "char*(const char*, int)"
+
+fn last(s: text, c: integer) -> text?;
+#c "strrchr" "char*(const char*, int)"
+
+fn surely(s: text, part: text) -> text;
+#c "strstr" "char*(const char*, const char*)"
+
+fn found(bytes: vector<u8>, b: integer, n: integer) -> integer;
+#c "memchr" "void*(const void*, int, size_t)"
+
+fn order(a: text, b: text) -> integer;
+#c "strcmp" "int(const char*, const char*)"
+
+fn negated(n: integer) -> integer;
+#c "abs" "int(int)"
+
+struct Named { name: text, rest: text? }
+
+fn after_dash(s: text) -> text {
+  from(s, 45) ?? "none"
+}
+
+#test
+fn test_a_string_is_a_text_of_its_own() {
+  assert(from("a/b/c", 47) == "/b/c", "{from("a/b/c", 47) ?? "null"}");
+  assert(last("a/b/c", 47) == "/c", "{last("a/b/c", 47) ?? "null"}");
+  // A null pointer is null, and the end of the string is the empty text.
+  assert(from("abc", 47) == null, "not found is null");
+  assert(from("abc", 0) == "" && from("abc", 0) != null, "the end is empty, not null");
+  // It points into the argument's copy, which is gone after the call.
+  s = "one-two-three";
+  s = from(s, 45) ?? "";
+  assert(s == "-two-three", s);
+  s += from(s, 119) ?? "";
+  assert(s == "-two-threewo-three", s);
+  assert(surely("naïve ☂ day", "☂") == "☂ day", surely("naïve ☂ day", "☂"));
+}
+
+#test
+fn test_wherever_a_text_can_stand() {
+  n = Named { name: surely("key=value", "="), rest: from("key=value", 118) };
+  assert(n.name == "=value" && n.rest == "value", "{n.name} {n.rest ?? "null"}");
+  n.rest = from("abc", 122);
+  assert(n.rest == null, "a field set to none");
+  assert(after_dash("a-b") == "-b" && after_dash("ab") == "none", "answered on");
+  all = [for w in ["x:1", "y:22", "z"] { from(w, 58) ?? "?" }];
+  assert(all.join(",") == ":1,:22,?", all.join(","));
+  assert("{surely("abc", "b")}{surely("abc", "c")}" == "bcc", "in a format");
+  assert(len(surely("abcdef", "cd")) == 4 && surely(surely("abcdef", "c"), "e") == "ef", "as an argument");
+  t = "";
+  for i in 0..300 {
+    t = surely("{i}:{i * 2}", ":");
+  }
+  assert(t == ":598", t);
+}
+
+#test
+fn test_a_handle_and_a_signed_answer() {
+  b = [1 as u8, 2 as u8, 3 as u8];
+  assert(found(b, 2, 3) != 0 && found(b, 9, 3) == 0, "a pointer is a number, and null is 0");
+  assert(found(b, 3, 3) - found(b, 1, 3) == 2, "two bytes apart");
+  assert(order("a", "b") < 0 && order("b", "a") > 0 && order("a", "a") == 0, "a negative int stays negative");
+  assert(negated(-7) == 7, "and goes in as one");
+}

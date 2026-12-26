@@ -103,6 +103,14 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     self.c_call_native(idx);
     return;
   }
+  if h == natives::N_SET_BRIDGE_DEST {
+    // Where the text the next `#c` call answers goes.  It stays readable above the stack, and that call
+    // follows with nothing between, so there is `loft_crt_c_call` takes it from.
+    if self.can_pop(16) {
+      self.stack_pos -= 16;
+    }
+    return;
+  }
   if h == natives::N_REFLECT_TYPE {
     self.reflect_type_native();
     return;
@@ -763,7 +771,8 @@ pub fn stack_trace(self: state::State) {
 }
 
 // A program's own `#c` binding (`RunImage.cnatives`): its arguments popped at their slot
-// widths, the C function called through `crt::c_call`, the answer pushed at its slot's width.
+// widths, the C function called through `crt::c_call`, the answer pushed at its slot's width — a text
+// written to the destination `N_SET_BRIDGE_DEST` left.
 pub fn c_call_native(self: state::State, idx: integer) {
   desc = self.cnatives[idx] ?? "";
   parts = desc.split(';');
@@ -780,11 +789,11 @@ pub fn c_call_native(self: state::State, idx: integer) {
   if !self.can_pop(8 * n) {
     return;
   }
-  bits = if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
+  bits = if answer == "t" { 66 } else if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
   if (self.lio[0] ?? -1) < 0 {
-    self.stop("not carried: the C function {sym} (not found in the process)");
+    self.stop("`#c` symbol '{sym}' not found — it is not in this process and no loaded library exports it. If it comes from an `[c] optional-libs` library, that library is not installed: ask `c_library_available(\"<soname>\")` before calling. Otherwise declare the library it comes from, or check the spelling");
     return;
   }
   self.stack_pos -= 8 * n;

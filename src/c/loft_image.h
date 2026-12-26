@@ -950,7 +950,8 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
             }
             line = end < fence ? end : 0;
         }
-        ok = ok && has_hash;
+        /* From version 2 the facts follow the dump: a text cut off before them is not whole. */
+        ok = ok && has_hash && (ver < 2 || strstr(fence + 4, "--facts--\n"));
     }
     if (!ok) {
         loft_gate_refuse(cx, who, path, "its layout sidecar cannot be read");

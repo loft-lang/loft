@@ -78,11 +78,12 @@ N_JV = 60;
 pub N_KERNEL = 400;
 pub N_KERNEL_TEXT = 450;
 pub N_KERNEL_FETCH = 460;
-KERNEL_COUNT = 39;
-KERNEL_SHAPES = [21, 0, 1, 0, 0, 0, 1, 41, 30, 12, 0, 1, 2, 2, 31, 11, 12, 12, 41, 1, 0, 0, 11, 51, 0, 1, 2, 1, 0, 0, 0, 1, 12, 31, 1, 0, 1, 2, 0];
+KERNEL_COUNT = 40;
+KERNEL_SHAPES = [21, 0, 1, 0, 0, 0, 1, 41, 30, 12, 0, 1, 2, 2, 31, 11, 12, 12, 41, 1, 0, 0, 11, 51, 0, 1, 2, 1, 0, 0, 0, 1, 12, 31, 1, 0, 1, 2, 0, 31];
 // Natives the `State` carries itself (`is_state_native`), past the `N_JV` range.
 pub N_STACK_TRACE = 200;
 pub N_C_CALL = 201;
+pub N_SET_BRIDGE_DEST = 232;
 pub N_REFLECT_TYPE = 202;
 pub N_TYPE_NAMED = 203;
 pub N_REFLECT_FIELD = 204;
@@ -122,6 +123,7 @@ pub fn native_handler(name: text) -> integer {
     // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
     "n___loop_check" => N_ASSERT,
     "n_stack_trace" => N_STACK_TRACE,
+    "n_set_bridge_dest" => N_SET_BRIDGE_DEST,
     "n_kernel_listen" => N_KERNEL + 0,
     "n_kernel_pump" => N_KERNEL + 1,
     "n_kernel_next_event" => N_KERNEL + 2,
@@ -161,6 +163,8 @@ pub fn native_handler(name: text) -> integer {
     "n_kernel_client_udp_bound" => N_KERNEL + 36,
     "n_kernel_client_frame" => N_KERNEL + 37,
     "n_kernel_swap_step" => N_KERNEL + 38,
+    // Not the engine's: a text asked, a boolean answered, as those are.
+    "n_c_library_available" => N_KERNEL + 39,
     "n_kernel_event_payload_dest" => N_KERNEL_TEXT + 0,
     "n_kernel_sync_payload_dest" => N_KERNEL_TEXT + 1,
     "n_kernel_client_event_payload_dest" => N_KERNEL_TEXT + 2,
@@ -545,7 +549,7 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
 // keyed entries, which read the record target's facts it derives once; `stack_trace`, which
 // reads the frame list; a program's own `#c` binding, which the image describes.
 pub fn is_state_native(nh: integer) -> boolean {
-  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL || nh == N_STORE_BIND_LAZY
+  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_SET_BRIDGE_DEST || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL || nh == N_STORE_BIND_LAZY
 }
 
 // Whether `light` carries native handler `nh`.

@@ -938,8 +938,29 @@ pub fn ref_text_append_view(s: integer, r: integer, p: integer, stk: integer, at
   c_ref_text_append_view(s, r, p, stk, at);
 }
 
+// The bits of a C `long`, and whether a plain `char` has a sign, on this machine.
+pub fn c_long_bits() -> integer;
+#c "loft_crt_long_bits" "int64_t()"
+
+pub fn c_char_signed() -> boolean;
+#c "loft_crt_char_signed" "int64_t()"
+
 fn c_c_call(stk: integer, top: integer, sym: text, symlen: integer, args: text, nargs: integer, ret_bits: integer, ret_signed: boolean, idx: integer, ok: vector<integer>) -> integer;
 #c "loft_crt_c_call" "int64_t(int64_t, int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t*, int64_t)"
+
+fn c_library(name: text, nl: integer, pkg: text, pl: integer, cands: text, cl: integer, syms: text, sl: integer, optional: boolean) -> integer;
+#c "loft_crt_library" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+
+// A C library of the running program: `name` as its package at `pkg` declares it, `cands` the files
+// or sonames to try, `syms` the symbols its package binds.  False where it does not open.
+pub fn library(name: text, pkg: text, cands: vector<text>, syms: vector<text>, optional: boolean) -> boolean {
+  cs = cands.join("\n");
+  ss = syms.join("\n");
+  c_library(name, name.size(), pkg, pkg.size(), cs, cs.size(), ss, ss.size(), optional) != 0
+}
+
+pub fn libraries_clear();
+#c "loft_crt_libraries_clear" "void()"
 
 // A program's own `#c` binding called on its arguments under `top` (`State::c_call_native`):
 // the answer, `ok[0]` -1 where the symbol was not found.
@@ -2959,6 +2980,23 @@ pub fn unset_env(name: text) {
 
 pub fn chmod_exec(path: text) -> boolean {
   c_chmod_exec(path, path.size()) != 0
+}
+
+fn c_own_file(path: text, plen: integer) -> integer;
+#c "loft_crt_own_file" "int64_t(const char*, int64_t)"
+
+fn c_close_file(path: text, plen: integer) -> integer;
+#c "loft_crt_close_file" "int64_t(const char*, int64_t)"
+
+// Is `path` a file loft may run or link because it kept it itself: no link, this user's own, closed to
+// everybody else?  (A project's `.loft/cache` can come with the project.)
+pub fn own_file(path: text) -> boolean {
+  c_own_file(path, path.size()) != 0
+}
+
+// Close `path` to everybody else.
+pub fn close_file(path: text) -> boolean {
+  c_close_file(path, path.size()) != 0
 }
 
 fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;

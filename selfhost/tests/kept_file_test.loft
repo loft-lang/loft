@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The files loft keeps to run again (`lil_kept_file`, @I73): one that others may write, a link and one
+// that lends its owner's rights are not used, and make way for a fresh one.
+//
+// CHANNEL: the assertions — what is taken, and what stands under the name afterwards.
+use lil_kept_file;
+use crt;
+use process;
+
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-kept-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn mode(path: text, bits: text) {
+  c: process::Command = "chmod {bits} {process::path(path)}";
+  assert(c.run().ok, "chmod {bits}");
+}
+
+// Windows has no such bits; its files are closed by the user's profile.
+fn has_modes() -> boolean { path_sep() != '\\' }
+
+#test
+fn test_what_is_kept_is_taken() {
+  d = room();
+  _ = file("{d}/built").write("mine");
+  assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "none yet");
+  assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t"), "kept");
+  assert(lil_kept_file::take("{d}/kept", "{d}/to") && file("{d}/to").content() == "mine", "taken");
+  assert((list_dir(d) ?? []).join(" ") == "built kept to", (list_dir(d) ?? []).join(" "));
+}
+
+#test
+fn test_a_file_others_may_reach_is_not() {
+  if !has_modes() { return; }
+  d = room();
+  _ = file("{d}/built").write("mine");
+  for bits in ["755", "720", "702", "4700", "2700"] {
+    _ = file("{d}/kept").write("planted");
+    mode("{d}/kept", bits);
+    assert(!crt::own_file("{d}/kept") && !lil_kept_file::take("{d}/kept", "{d}/to"), bits);
+    assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t") && file("{d}/kept").content() == "mine", "{bits}: replaced");
+    _ = delete("{d}/kept");
+  }
+}
+
+#test
+fn test_a_link_and_a_directory_are_not() {
+  if !has_modes() { return; }
+  d = room();
+  _ = file("{d}/built").write("mine");
+  _ = file("{d}/elsewhere").write("planted");
+  mode("{d}/elsewhere", "700");
+  assert(crt::own_file("{d}/elsewhere"), "the file itself would do");
+  c: process::Command = "ln -s {process::path("{d}/elsewhere")} {process::path("{d}/kept")}";
+  assert(c.run().ok, "link");
+  assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "a link");
+  assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t") && !is_symlink("{d}/kept"), "replaced");
+  assert(file("{d}/elsewhere").content() == "planted", "what it named is untouched");
+  mode(d, "700");
+  assert(!crt::own_file(d) && !crt::own_file("{d}/none") && !crt::own_file(""), "no file");
+}
+
+#test
+fn test_another_builds_file_stays() {
+  d = room();
+  _ = file("{d}/first").write("one");
+  _ = file("{d}/second").write("two");
+  assert(lil_kept_file::keep("{d}/first", "{d}/kept", "a") && lil_kept_file::keep("{d}/second", "{d}/kept", "b"), "both answer");
+  assert(file("{d}/kept").content() == "one", "the first stays");
+}

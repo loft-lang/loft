@@ -71,13 +71,22 @@ pub fn stored_file(home: text, file: text) -> text {
   "{start}{[for i in same..len(to) { to[i]! }].join("/")}"
 }
 
-// The file a stored `name` stands for in this checkout.
+// The file a stored `name` stands for in this checkout.  A name that climbs past the root stands for
+// none (`<…>`): read without the steps too many it would be a file somewhere else.
 pub fn found_file(home: text, name: text) -> text {
   if !name.starts_with("./") && !name.starts_with("../") {
     return name;
   }
-  from = path_parts(home).join("/");
-  "/{path_parts("/{from}/{name}").join("/")}"
+  parts = path_parts(home);
+  for seg in name.split('/') {
+    if seg == ".." {
+      if len(parts) == 0 { return "<{name}>"; }
+      parts.remove(len(parts) - 1);
+    } else if seg != "" && seg != "." {
+      parts += [seg];
+    }
+  }
+  "/{parts.join("/")}"
 }
 
 // The names a header written into `home` gives, `own` being the file it is of.

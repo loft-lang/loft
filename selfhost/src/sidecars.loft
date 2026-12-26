@@ -264,6 +264,27 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
   "{lines.join("\n")}\n"
 }
 
+// The layout of `roots` and every type they hold, for a baseline: no store has it.
+pub struct Described {
+  pub dump: text,
+  pub facts: text,
+  // The hash of the dump, in digits.
+  pub hash: text,
+  // The one root's name, "" for more.
+  pub root: text,
+}
+
+pub fn described(ts: vector<ir::DbType>, roots: vector<integer>) -> Described {
+  nodes = layout_closure(ts, roots);
+  dump = render_dump(ts, nodes);
+  Described {
+    dump: dump,
+    facts: render_facts(ts, nodes, descriptor_name_ids(ts, nodes)),
+    hash: limbs_to_dec(fnv1a_limbs(dump)),
+    root: if len(roots) == 1 { tp_name(ts, roots[0]!) } else { "" }
+  }
+}
+
 fn fnv1a_limbs(dump: text) -> vector<integer> {
   h0 = 8997;
   h1 = 33826;

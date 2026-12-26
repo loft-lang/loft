@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a `#c` binding whose C signature does not fit its loft declaration is refused where it is
+// written.  A call through a wrong one fails nowhere: it answers a plausible number, or writes past
+// the end of a vector.  Every one of these was once accepted in silence by one of the two compilers
+// but for its number of arguments (@PLN254).
+
+struct Point { x: integer, y: integer }
+
+// @EXPECT_ERROR: a variadic C function cannot be bound directly
+fn variadic(s: text) -> integer;
+#c "printf" "int(const char*, ...)"
+
+// @EXPECT_ERROR: in the return type of `struct timeval(int)`: `struct timeval` is not a C type this binding understands
+fn by_value(t: integer) -> integer;
+#c "lc_when" "struct timeval(int)"
+
+// @EXPECT_ERROR: `int` is not a C signature
+fn no_list(t: integer) -> integer;
+#c "lc_none" "int"
+
+// @EXPECT_ERROR: #c "sqrt": parameter 1 cannot be bound: a float cannot cross directly
+// @EXPECT_ERROR: #c "sqrt": parameter 1 is a 64-bit float, which travels in an SSE register
+fn a_float(v: float) -> float;
+#c "sqrt" "double(double)"
+
+// @EXPECT_ERROR: #c "lc_point": parameter 1 cannot be bound: a reference to a loft record cannot cross
+fn a_record(p: Point) -> integer;
+#c "lc_point" "int(void*)"
+
+// @EXPECT_ERROR: #c "lc_null": parameter 1 cannot be bound: a nullable value cannot cross into C
+fn a_null(n: integer?) -> integer;
+#c "lc_null" "long(long)"
+
+// @EXPECT_ERROR: #c "lc_texts": parameter 1 cannot be bound: a `vector<text>` cannot cross
+fn texts(v: vector<text>) -> integer;
+#c "lc_texts" "int(char*, int)"
+
+// @EXPECT_ERROR: #c "lc_bytes": parameter 1 cannot be bound: a `vector<i8>` or `vector<i16>` cannot cross
+fn signed_bytes(v: vector<i8>) -> integer;
+#c "lc_bytes" "int(const signed char*, int)"
+
+// @EXPECT_ERROR: 8-byte float elements — but C parameter 1 is `const float *`, striding 4 bytes
+fn wrong_width(v: vector<float>, n: integer) -> integer;
+#c "lc_width" "int(const float*, int64_t, int)"
+
+// @EXPECT_ERROR: parameter 2 is `text` in loft but `signed 32-bit integer` in C
+fn wrong_place(n: integer, s: text) -> integer;
+#c "lc_place" "int(int, int)"
+
+// @EXPECT_ERROR: the C signature takes 3 parameter(s), the loft declaration needs between 1 and 2
+fn too_many(v: vector<integer>) -> integer;
+#c "lc_many" "int(const int64_t*, int, int)"
+
+// @EXPECT_ERROR: the loft declaration returns nothing but the C signature returns `signed 32-bit integer`
+fn wants_nothing(n: integer);
+#c "lc_answer" "int(int)"
+
+// @EXPECT_ERROR: the loft declaration returns `integer` but the C signature returns `void`
+fn wants_a_value(n: integer) -> integer;
+#c "lc_no_answer" "void(int)"
+
+// @EXPECT_ERROR: `lc_ptr` returns `void*`, which cannot come back as a loft `text`
+fn no_string(n: integer) -> text;
+#c "lc_ptr" "void*(int)"
+
+// @EXPECT_ERROR: the C signature returns a 32-bit float, so the loft declaration must return `single`, not `float`
+fn half_float(n: integer) -> float;
+#c "lc_half" "float(int)"
+
+// @EXPECT_ERROR: #c "lc_maybe": the return type cannot be bound: a nullable value cannot cross into C
+fn maybe(n: integer) -> integer?;
+#c "lc_maybe" "int(int)"
+
+#test
+fn test_declared_and_never_called() {
+  assert(true, "the declarations are what is asked about");
+}
