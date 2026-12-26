@@ -1566,7 +1566,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         if_copied = built != null;
       }
-      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) {
+      // (…and the `!` of a nullable local kept off the buffer, `g!`, behind its null test.)
+      if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc" || unwraps_a_nullable_local(vars, ncb[0]), _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;
       }
@@ -2770,6 +2771,15 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
     },
     _ => n
   }
+}
+
+// Is `bl` the `!` of a nullable local of this body (`g!`), its value the local itself?
+fn unwraps_a_nullable_local(vars: el_vars::Vars, bl: ir::Block) -> boolean {
+  if bl.name != "ncr" || len(bl.operators) == 0 {
+    return false;
+  }
+  v = match el_ir::unspan(bl.operators[-1]!) { NdVar { n } => n, _ => -1 };
+  v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && el_vars::tp(vars, v) is TyOptional
 }
 
 // The visible parameter an arm's `!` unwrap (an `ncr` block) projects out of, or -1: the

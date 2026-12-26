@@ -323,7 +323,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       continue;
     }
     // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
-    if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
+    // (A nullable record too, its null the reference's own: `ref(P)["p"]?`.)
+    opt_rec_param = !in_boxed_tail && x.tp is TyOptional && (xb is TyReference || el_convert::struct_enum(xb));
+    if param_member && (opt_rec_param || (!(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)))) {
       pmn = match el_ir::unspan(x.code) { NdVar { n: pmv2 } => pmv2, _ => -1 };
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [pmn])];
