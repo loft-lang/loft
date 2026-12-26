@@ -1235,6 +1235,31 @@ impl Carries {
     }
 }
 
+/// `@FR-H-RefHome` — the references the record a call made in `buffer` holds.  A bind of the
+/// answer to the buffer's own variable (`h = f(s, h)`) forgets what the variable held before
+/// it; these are what it holds after.
+#[derive(Clone)]
+struct Refill {
+    buffer: u16,
+    points: Option<Pts>,
+    carried: Option<BTreeSet<u16>>,
+    linked: Option<BTreeSet<u16>>,
+}
+
+impl Refill {
+    fn put_back(&self, st: &mut State) {
+        if let Some(p) = &self.points {
+            st.points.insert(self.buffer, p.clone());
+        }
+        if let Some(c) = &self.carried {
+            st.carried.insert(self.buffer, c.clone());
+        }
+        if let Some(l) = &self.linked {
+            st.linked.insert(self.buffer, l.clone());
+        }
+    }
+}
+
 /// One record per creation site.
 #[derive(Clone, Default)]
 struct SiteRec {
@@ -1522,14 +1547,17 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
-    /// work-ref): each still owns the record it holds, wherever a reference to it is written.
+    /// The compiler temporaries the function frees (`OpFreeRef`, or `OpFreeRefIfDistinct` against
+    /// the variable that may have taken the store: a lift, a literal's work-ref, a staged copy):
+    /// each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
     /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
     /// variable each is an element of: a reference written into an element is held by its
     /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
     /// collection, from the IR's own binds.
     elem_hosts: BTreeMap<u16, u16>,
+    /// What the last call left in the buffer it was handed (`@FR-H-RefHome`).
+    refilled: Option<Refill>,
     /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
     /// (`leaving_points`) and one read through its holder after its record ended
     /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
@@ -2088,6 +2116,7 @@ fn run_fn<'a>(
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
+        refilled: None,
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
@@ -2196,6 +2225,11 @@ fn run_fn<'a>(
                     && !crate::keys::guarded_free_reset_off() =>
             {
                 run.cond_resets.insert(at);
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
+                    && vars.is_compiler_generated(*x)
+                {
+                    run.freed_temps.insert(*x);
+                }
             }
             _ => {}
         }

@@ -2,7 +2,8 @@ name: Round on integration-ready (reports, holds nothing back)
 
 # What a pass on `integration` leaves out for its length, over the commit `integration-ready`
 # stands on: a few programs built with loft and the libraries they use, on both backends, the
-# loft-in-loft corpus whole, the C backend's sweep, and the tests with loft's own checks on.  `tools-build.yml` starts it when it moves the branch.  Linux only:
+# loft-in-loft corpus whole, the C backend's sweep, the tests with loft's own checks on, and the
+# programs that answered otherwise on the last release.  `tools-build.yml` starts it when it moves the branch.  Linux only:
 # Windows and macOS are the pull request's.  A red round holds nothing back; it says before a pull
 # request does what would be red there.  `scripts/ready_overview.py` reads the last one.
 #
@@ -225,6 +226,31 @@ jobs:
       - name: Test
         if: matrix.check != ''
         run: scripts/invariant_sweep.sh ${{ matrix.check }}
+
+  release:
+    # @windows-exempt: compares two Linux builds
+    name: beside the last release (${{ matrix.shard }}/2)
+    needs: [loft, corpus]
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-suite
+      - name: Get loft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: The programs that were right on the last release and answer otherwise now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_compare.py --new target/release/loft --shard ${{ matrix.shard }}/2
 
   timings:
     # @windows-exempt: keeps the figures of the Linux jobs above

@@ -1708,7 +1708,14 @@ fn fn_disturbance_in(e: el::El, f: ir::Function, node: ir::Node, walked: ir::Typ
     },
     NdCallRef { var: _ } => true,
     NdYield { inner: _ } => true,
-    NdSet { var: v, inner } => if el_types::base(fn_var_tp(f, v)) is TyRefVar { true } else { fn_disturbance_in(e, f, inner, walked) },
+    NdSet { var: v, inner } => {
+      vt = fn_var_tp(f, v);
+      if el_types::base(vt) is TyRefVar || (!(el_ir::unspan(inner) is NdNull) && !scope_fn::is_compiler_generated(f, v) && el_ex_walk::rebind_frees_walk(e, vt, [walked])) {
+        true
+      } else {
+        fn_disturbance_in(e, f, inner, walked)
+      }
+    },
     NdReturn { inner } => fn_disturbance_in(e, f, inner, walked), NdDrop { inner } => fn_disturbance_in(e, f, inner, walked), NdTuplePut { inner } => fn_disturbance_in(e, f, inner, walked),
     NdIf { cond, t, f: fb } => fn_disturbance_in(e, f, cond, walked) || fn_disturbance_in(e, f, t, walked) || fn_disturbance_in(e, f, fb, walked),
     NdIter { create, next, init } => fn_disturbance_in(e, f, create, walked) || fn_disturbance_in(e, f, next, walked) || fn_disturbance_in(e, f, init, walked),

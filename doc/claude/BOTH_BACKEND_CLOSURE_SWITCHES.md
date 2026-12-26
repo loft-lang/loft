@@ -36,6 +36,11 @@ closure record that owns a capture through its owner slot (`<capture>__own`) rel
 cascade — with it off (`scopes/owner_handover.rs`), a record released while another live record
 captures the same store hands the ownership over.  The bisect step for a closure that reads a
 store an earlier sibling closure released.
+**`LOFT_NO_VIEWED_LIFT_HANDOFF=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) leaves the store of
+a captured local bound a second time through `!` or `??` (`k = b.o!`, `k = mk().o!`, `k = mk() ?? d`)
+with the compiler temp that holds it, which frees it under a closure that leaves the function — with it
+off (`capture_adoption::viewed_temp_holders`), the build hands it to the record's owner slot.  Guard
+`L-CapOwn/3082-a-returned-closure-keeps-the-value-a-second-bind-read-through-a-default.loft`.
 **`LOFT_NO_CAPTURED_RETURN_COPY=1`** (`@FR-O-Buffer`, `@FR-L-CapHeap`, the parser's return
 promotion, BOTH backends) still renames a returned record local that a closure built in the
 function captures onto the hidden return buffer.  With it off (`Parser::classify_ret_promotion`

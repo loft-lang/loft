@@ -3164,6 +3164,15 @@ pub fn ref_home_disabled() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_REF_HOME"))
 }
 
+/// `@FR-H-RefSet` — `LOFT_NO_STAGED_REFERENCE=1` stages a `reference<T>` field of a literal as any
+/// record field is, a copy of the record the value names (`Parser::stage_reference`): the holder
+/// then names a record that ends with the frame.
+#[must_use]
+pub fn staged_reference_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_STAGED_REFERENCE"))
+}
+
 /// @PLN155 phase 2b — which readers DECLINE on `Own::Unknown` instead of keeping the answer
 /// they gave when the fail-open still spelled itself `Owned`?
 ///
@@ -4069,6 +4078,15 @@ pub fn captured_vector_one_backing() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
 }
 
+/// `LOFT_NO_CAPTURED_COPY_BACKING=1` — a captured vector copied out of a container the body then
+/// changes is copied into a buffer the local does not name, not into a backing of its own
+/// (`capture_views`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_copy_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_COPY_BACKING"))
+}
+
 /// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
 /// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
 #[must_use]
@@ -4670,6 +4688,16 @@ pub fn arm_tail_stores() -> bool {
 pub fn lift_view_capture() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
+}
+
+/// `LOFT_NO_VIEWED_LIFT_HANDOFF=1` — a captured local bound a second time to a place read through
+/// `!` or `??` (`k = b.o!`) leaves the store with the compiler temp that holds it, where the
+/// closure record has an owner slot for it: the temp frees it at the frame's end, under a
+/// closure that leaves (`scopes::capture_adoption::viewed_temp_holders`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn viewed_lift_handoff() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_LIFT_HANDOFF"))
 }
 
 /// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` — a literal's work-ref whose store a captured local adopted

@@ -2001,6 +2001,19 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
+  // A callee makes its answer anew in the buffer it is handed: what the record there referred to
+  // before is gone.
+  refill_b = -1;
+  if helper_links() && d >= 0 && d < len(r.b.data.definitions) {
+    ba = binds::hidden_return_buffer_attr(r.b.data.definitions[d]!) ?? -1;
+    if ba >= 0 && ba < len(args) {
+      refill_b = match binds::unspan_node(args[ba]!) { NdVar { n: bv } => bv, _ => -1 };
+    }
+  }
+  if refill_b >= 0 {
+    s.points = vpts_rem(s.points, refill_b);
+    s.linked = vpts_rem(s.linked, refill_b);
+  }
   // A callee's link of one argument's own record into another (`fn made(w: Win) -> Mesh {
   // w.mesh(9) }` links `w` into the buffer it answers): the holder argument names the store the
   // linked argument holds (`Run.links`, `@FR-H-RefHome`, loft#2859).
@@ -2021,6 +2034,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
     }
+  }
+  r.refilled = [];
+  if refill_b >= 0 {
+    r.refilled = [Refill { buffer: refill_b, points: vpts_get(s.points, refill_b) ?? [], linked: vpts_get(s.linked, refill_b) ?? [] }];
   }
   // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
   if nm == "OpSetDbRef" && len(args) > 2 {
