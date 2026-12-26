@@ -551,19 +551,6 @@ pub struct Parser {
     /// A sandboxed script may mutate host data only via allow-listed `*.write`
     /// ops, never a raw field/element assignment.  Keyed by def_nr (idempotent).
     pub(crate) sandbox_raw_writes: HashMap<u32, crate::lexer::Position>,
-    /// @PLN110 3a — locals currently holding a `len(X)` result (`n = len(s)`), so
-    /// `for i in 0..n` carries the same strict-index bound as the inline
-    /// `for i in 0..len(s)`.  The two forms are the same units error, and the
-    /// bound-to-a-local one is what the published `cbor` encoder shipped, so a lint
-    /// that saw only the inline form would have missed the real bug.  Any other
-    /// assignment to the local DROPS its entry, so an unclear binding yields a miss
-    /// rather than a false warning.  Cleared per function.
-    pub(crate) len_bound_locals: HashMap<u16, crate::parser::operators::VecKey>,
-    /// The locals that hold a count of a text's characters: assigned from a
-    /// `len(text)` or a sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read
-    /// from one lands short on multi-byte text (`counts_text_chars`).  Another plain
-    /// assignment drops the local.  Cleared per function.
-    pub(crate) char_count_locals: HashSet<u16>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -2543,7 +2530,7 @@ pub(crate) const OUTPUT_DEFAULT: OutputState = OutputState {
 // Sub-modules
 pub(super) mod abstract_alias;
 pub(super) mod builtins;
-pub(super) mod collections;
+pub(crate) mod collections;
 pub(super) mod control;
 pub(super) mod definitions;
 pub(crate) use definitions::STORE_LOADS;
@@ -2807,8 +2794,6 @@ impl Parser {
             last_field_target: None,
             param_locks: HashMap::new(),
             sandbox_param_overrides: HashMap::new(),
-            len_bound_locals: HashMap::new(),
-            char_count_locals: HashSet::new(),
             pending_param_locks: Vec::new(),
             pending_param_facts: Vec::new(),
             type_fact: crate::data::AliasFact::Plain,

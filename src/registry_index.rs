@@ -565,7 +565,8 @@ pub fn is_exact_pin(constraint: &str) -> bool {
 /// do), so resolution never picks a release the load would then refuse (loft#1890).  A
 /// version with no floor, or one whose floor cannot be read, is judged by the loader as it
 /// always was: an unreadable floor is not satisfied, so it is skipped here too.
-fn floor_admits(ver: &Version) -> bool {
+#[must_use]
+pub fn floor_admits(ver: &Version) -> bool {
     ver.loft.is_empty()
         || crate::manifest::check_version(&ver.loft, crate::manifest::LOFT_RUNNING_VERSION)
             == crate::manifest::VersionCheck::Satisfied
@@ -623,7 +624,8 @@ fn dragged(ver: &Version, kept: &dyn Fn(&str) -> Option<String>) -> Option<(Stri
 /// The newest release of the TOOLCHAIN package, by the same yanked and prerelease rules as
 /// [`find_best_version`] but with no `loft` floor: a loft release's floor names the loft IT
 /// needs, and the self-updater exists to fetch exactly a release the running loft is older
-/// than — a floor filter there would hide every update from the loft that needs it.
+/// than — a floor filter there would hide every update from the loft that needs it.  A refused
+/// range asks it too, for the release only its floor held back.
 #[must_use]
 pub fn find_newest_release<'a>(
     pkg: &'a Package,

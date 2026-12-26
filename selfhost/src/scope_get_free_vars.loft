@@ -54,6 +54,9 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers (`@FR-B-Ref-Uniform`).
   link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
+  // `@FR-O-Complete`, loft#3054.
+  // `LOFT_NO_PAR_EXIT_DROP=1` drops a `par` loop's results past its last row alone.
+  every_exit = env_variable("LOFT_NO_PAR_EXIT_DROP") == null;
   for v in vars {
     t = scope_fn::tp(f, v);
     gated_record = env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null && s.closure_keep.plain_rebound && scope_fn::has(s.closure_keep.records, v);
@@ -67,6 +70,25 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     // A return source's buffer is the caller's; through `base()`, for a `τ?` has the same layout
     // and store (`@FR-L-Null`).
     if scope_fn::has(delivered.sources, v) && scope_fn::is_dbref(scope_fn::base(t)) && !gated_record {
+      continue;
+    }
+    // `@FR-O-Complete` — a `par` loop's results end where its row count does: in the turn of the
+    // sweep, so after everything the body made and before what stood around the loop, and the
+    // innermost loop's first, for the buffers stand on a stack and the loop around it reads the
+    // topmost.
+    drop = scope_scan::get(s.par_rows, v);
+    if drop >= 0 && (every_exit || scope_scan::get(s.var_scope, v) == to_scope) {
+      ls += scope_drops::par_unreached_hooks(s, b, v);
+      ls += [ir::NdCall { def_nr: drop, args: [] }];
+      continue;
+    }
+    // `@FR-H-Drop`, loft#3053 — a `par` loop's row ends with its round.  Its store is the queue's,
+    // so the hook is all there is to run here.
+    if scope_fn::has(s.par_hooked, v) {
+      hook = scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped);
+      if hook != null {
+        ls += [hook!];
+      }
       continue;
     }
     if s.closure_keep.gated && scope_fn::has(s.closure_keep.records, v) {
@@ -253,17 +275,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   readers_before_their_witnesses(s, ls);
   for r in pass_records {
     ls += [scope_fn::v_set(r, ir::NdNull)];
-  }
-  // `@FR-O-Complete`, loft#3054 — a `par` loop's results, after every release that may still read
-  // a row, the innermost loop's first: the buffers stand on a stack, and the body of a loop
-  // around this one reads the topmost.
-  // `LOFT_NO_PAR_EXIT_DROP=1` drops them past the loop's last row alone.
-  every_exit = env_variable("LOFT_NO_PAR_EXIT_DROP") == null;
-  for v in vars {
-    drop = scope_scan::get(s.par_rows, v);
-    if drop >= 0 && (every_exit || scope_scan::get(s.var_scope, v) == to_scope) {
-      ls += [ir::NdCall { def_nr: drop, args: [] }];
-    }
   }
   ls
 }

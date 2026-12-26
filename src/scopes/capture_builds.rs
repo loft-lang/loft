@@ -332,6 +332,23 @@ pub(super) fn escaping_record_holds_buffer(
 /// map, and neither is one whose build this body does not contain.  Both fall back to the type
 /// dep, which is the only fact available for them and is right whenever the local is assigned
 /// once.
+/// Record the `__lift_N` buffer allocated for a materialised collection view `c` that a closure
+/// build in this body adopted (`capture_build_backings` runs before `materialise_buffers` mints
+/// those buffers).
+pub(super) fn note_materialised_backing(builds: &mut CaptureBuilds, c: u16, bk: u16) {
+    if builds
+        .adopted
+        .values()
+        .any(|caps| caps.iter().any(|(x, _)| *x == c))
+    {
+        builds.backing.insert(c, bk);
+        let all = builds.backings_at_builds.entry(c).or_default();
+        if !all.contains(&bk) {
+            all.push(bk);
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one walk over a build and its backings; to be split at the release file-split row"
@@ -480,7 +497,9 @@ pub(crate) fn capture_build_backings(
                 // of the LAST such call — so a rebind after the build had the frame keep the
                 // build-time buffer's free and give up the new one's, which nobody adopted
                 // (loft#1862, one vector store per rebind).
-                _ if let Some(b) = super::backings::call_buffer_of(rhs, function) => {
+                _ if let Some(b) = super::backings::call_buffer_of(rhs, function)
+                    .or_else(|| super::backings::materialised_buffer_of(rhs, function)) =>
+                {
                     latest.insert(*v, b);
                 }
                 // A right-hand side that names no single root leaves no backing to remember,
@@ -2352,6 +2371,7 @@ fn arm_written_joins(
                 && *x == v
             {
                 let owner = super::backings::call_buffer_of(rhs, function)
+                    .or_else(|| super::backings::materialised_buffer_of(rhs, function))
                     .or_else(|| super::backings::literal_backing_of(rhs, function, data));
                 last = Some((std::ptr::from_ref(n), owner));
             }

@@ -5288,6 +5288,7 @@ impl Parser {
                 crate::variables::VarName::written(&format!("{id}#index")),
                 &self.count_type(),
             );
+            let index_var = self.vars.renew_counter(index_var);
             self.vars.defined(index_var);
             self.lexer.token("in");
             let loop_nr = self.vars.start_loop();
@@ -5862,7 +5863,7 @@ impl Parser {
                 {
                     crate::parser::operators::vec_key(&largs[0], &self.data)
                 }
-                Value::Var(n) => self.len_bound_locals.get(n).copied(),
+                Value::Var(n) => self.vars.len_bound_locals.get(n).copied(),
                 _ => None,
             };
             if let Some(vk) = vk {
@@ -6080,10 +6081,11 @@ impl Parser {
         let ivar = if name == "$" || name == "_" {
             self.create_unique("index", &in_type.clone())
         } else {
-            self.create_var(
+            let counter = self.create_var(
                 crate::variables::VarName::written(&format!("{name}#index")),
                 &in_type,
-            )
+            );
+            self.vars.renew_counter(counter)
         };
         let mut ls = Vec::new();
         // A `rev(...)` wrapping a slice subscript (`rev(v[2..5])`) arrives via the

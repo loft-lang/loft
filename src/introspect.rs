@@ -753,6 +753,8 @@ fn emit_ownership(
         w,
         "# store ownership is backend-shared (interp + native lower the same verdict)"
     )?;
+    let mut lifetime_lines: Option<std::collections::BTreeMap<(String, String), Vec<String>>> =
+        None;
     for d_nr in 0..end_def {
         let def = data.def(d_nr);
         if def.def_type != DefType::Function {
@@ -894,6 +896,13 @@ fn emit_ownership(
             };
             writeln!(w, "  delivery: {}  — {note}", def.returned.show(data, vars))?;
         }
+        let by_fn =
+            lifetime_lines.get_or_insert_with(|| crate::lifetime_check::lines_by_function(data));
+        if let Some(lines) = by_fn.get(&(def.variables.file.clone(), def.name().to_string())) {
+            for line in lines {
+                writeln!(w, "  {line}")?;
+            }
+        }
         writeln!(w)?;
     }
     Ok(())
@@ -961,4 +970,108 @@ fn emit_types(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
         writeln!(w)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{Block, Deps, Position, Type};
+
+    fn make_options(fn_filter: Vec<String>) -> Options {
+        Options {
+            sections: vec![Section::Ownership],
+            bytecode_out: None,
+            slots_out: None,
+            types_out: None,
+            diff_against: None,
+            trace_lines: Vec::new(),
+            resolution_context: None,
+            why: None,
+            json: false,
+            fn_filter,
+            all_fns: false,
+            lib_dirs: Vec::new(),
+            install_dir: String::new(),
+        }
+    }
+
+    #[test]
+    fn show_ownership_prints_lifetime_report_lines_for_shown_function() {
+        let mut data = Data::new();
+        let std_pos = Position {
+            file: "default/01_code.loft".to_string().into(),
+            line: 1,
+            pos: 1,
+        };
+        let op_db = data.add_def("OpDatabase", &std_pos, DefType::Function);
+        let op_get_field = data.add_def("OpGetField", &std_pos, DefType::Function);
+
+        data.source = 1;
+        let pos = Position {
+            file: "t.loft".to_string().into(),
+            line: 10,
+            pos: 1,
+        };
+        let row_d = data.add_def("Row", &pos, DefType::Struct);
+        let box_d = data.add_def("Box", &pos, DefType::Struct);
+        let box_tp = Type::Reference(box_d, Deps::none());
+        let mut lex = crate::lexer::Lexer::from_str("", "t.loft");
+        data.add_attribute(&mut lex, op_get_field, "rec", box_tp.clone());
+        data.definitions[op_get_field as usize].returned = Type::Reference(box_d, Deps::frame1(0));
+
+        let bad_d = data.add_def("n_clear_caller", &pos, DefType::Function);
+        let mut bad_vars = variables::Function::new("n_clear_caller", "t.loft");
+        let c_var = bad_vars.add_temp_var("c", &box_tp);
+        bad_vars.become_argument(c_var);
+        let k_var = bad_vars.add_temp_var("k", &Type::Hash(row_d, Vec::new(), Deps::frame1(c_var)));
+        data.definitions[bad_d as usize].variables = bad_vars;
+        data.definitions[bad_d as usize].code = Value::Block(Box::new(Block {
+            name: "body",
+            operators: vec![
+                Value::Line(12),
+                Value::Set(
+                    k_var,
+                    Box::new(Value::Call(
+                        op_get_field,
+                        vec![Value::Var(c_var), Value::Int(0)],
+                    )),
+                ),
+                Value::Call(op_db, vec![Value::Var(k_var), Value::Int(0)]),
+            ],
+            result: Type::Void,
+            scope: 0,
+            var_size: 0,
+        }));
+
+        let clean_d = data.add_def("n_clean", &pos, DefType::Function);
+        let mut clean_vars = variables::Function::new("n_clean", "t.loft");
+        let x_var = clean_vars.add_temp_var("x", &Type::Boolean);
+        clean_vars.become_argument(x_var);
+        data.definitions[clean_d as usize].variables = clean_vars;
+        data.definitions[clean_d as usize].returned = Type::Boolean;
+        data.definitions[clean_d as usize].code = Value::Block(Box::new(Block {
+            name: "body",
+            operators: vec![Value::Return(Box::new(Value::Var(x_var)))],
+            result: Type::Void,
+            scope: 0,
+            var_size: 0,
+        }));
+
+        let end_def = data.definitions();
+        let mut buf = Vec::new();
+        emit_ownership(
+            &mut buf,
+            &data,
+            end_def,
+            &make_options(vec!["n_clear_caller".to_string()]),
+        )
+        .expect("emit_ownership");
+        let out = String::from_utf8(buf).expect("utf8");
+        assert!(
+            out.contains("  t.loft\tn_clear_caller\t@FR-O-Borrow\twrong-end\tline 12\t")
+                && out.contains("clears the caller's store `c`")
+                && !out.contains("fn n_clean "),
+            "expected lifetime report line in introspect --show-ownership output:\n{out}"
+        );
+    }
 }

@@ -207,6 +207,20 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     })
 }
 
+/// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
+pub(super) fn materialised_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    if let Value::Insert(ops) = rhs.unspan()
+        && ops.len() == 2
+        && matches!(ops[0].unspan(), Value::Call(..))
+        && let Value::Var(tmp) = ops[1].unspan()
+        && (*tmp as usize) < function.count() as usize
+        && function.is_lift_temp(*tmp)
+    {
+        return Some(*tmp);
+    }
+    None
+}
+
 /// The owner of a call through a function value (`{ __ref_p2_N = f(…); __ref_p2_N }`): such a call
 /// is handed no buffer, so the store it answers is given to one (`@FR-O-Owner`).
 pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {

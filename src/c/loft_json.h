@@ -533,11 +533,6 @@ static int loft_jp_scan_number(loft_cx *cx, const loft_jp *p, size_t start, loft
         if (i >= len || b[i] < '0' || b[i] > '9') return loft_jfail(cx, f, i, "expected digit in exponent");
         while (i < len && b[i] >= '0' && b[i] <= '9') i++;
     }
-    char buf[400];
-    size_t n = i - start;
-    if (n >= sizeof buf) n = sizeof buf - 1;
-    memcpy(buf, b + start, n);
-    buf[n] = 0;
     if (!fractional) {
         /* What `strtoll` over the whole span answers, read in place: an optional `-` and digits
          * only, within int64 — anything else (an exponent, an overflow) is the float parse's. */
@@ -559,7 +554,7 @@ static int loft_jp_scan_number(loft_cx *cx, const loft_jp *p, size_t start, loft
         }
     }
     v->kind = LOFT_JV_NUMBER;
-    v->n = strtod(buf, 0);
+    v->n = loft_float_of_text(cx, (loft_str) { (const char *) b + start, i - start });
     *end = i;
     return 1;
 }

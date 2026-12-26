@@ -730,6 +730,10 @@ struct Scopes<'s> {
     /// The local that holds a `par` loop's row count owns the buffer of its results: the
     /// definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
     par_rows: HashMap<u16, u32>,
+    /// The rows of a `par` loop no round reached, where their type runs a hook at its end
+    /// (`@FR-H-Drop`, loft#3053): by the local that holds the row count, the loop's index and
+    /// the hook on the row it names.
+    par_unreached: HashMap<u16, (u16, Value)>,
     /// The `(destination, source)` pairs [`Self::handed_off`] was minted for — the copies
     /// whose hand-off is per path. Keyed by the PAIR because one source may be handed to
     /// different destinations on different arms, and a bare source would then set the flag at

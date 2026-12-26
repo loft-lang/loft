@@ -254,11 +254,15 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
                 }
                 for &k in rows.of.get(&op).map_or(&[][..], Vec::as_slice) {
                     if let Some(Value::Int(row)) = args.get_mut(k) {
-                        // `OpCopyRecord`'s flag bits stay beside the row (`keys::COPY_TP_MASK`).
+                        // Flag bits stay beside the row: two of `OpCopyRecord`'s
+                        // (`keys::COPY_TP_MASK`), and the top bit of any other operator's (a
+                        // source given away, a linked group's view).  `u16::MAX` is no type.
                         let mask = if op == rows.copy_record {
                             i32::from(crate::keys::COPY_TP_MASK)
-                        } else {
+                        } else if *row == i32::from(u16::MAX) {
                             -1
+                        } else {
+                            0x7FFF
                         };
                         if let Ok(mut t) = u16::try_from(*row & mask) {
                             m.type_nr(&mut t);

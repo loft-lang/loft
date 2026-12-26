@@ -413,7 +413,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     // `fn_ref_slot_dnr` does: numbered before what follows the literal.)
     if el_types::base(inner) is TyFunction {
       for fx in xs {
-        if !built[fx#index] && el_ir::unspan(fx.code) is NdInt {
+        if !built[fx#index] && match el_ir::unspan(fx.code) { NdInt => true, NdFnRef { var: fxw } => fxw == el::NO_TYPE, _ => false } {
           ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(inner), []));
           el_vars::set_defined(vars, ftmp);
           el_vars::set_skip_free(vars, ftmp, "fn_ref_slot_dnr");
@@ -1103,6 +1103,7 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   // value as a call's is) go through the temporary (`fn_ref_slot_through_temp`).
   through_temp = match el_ir::unspan(val) {
     NdInt { n: _ } => true,
+    NdFnRef { def_nr: _, var: fw } => fw == el::NO_TYPE,
     NdCall { def_nr: _, args: _ } => true,
     NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base",
     _ => false
@@ -1113,7 +1114,11 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   tmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(ft), []));
   el_vars::set_defined(vars, tmp);
   el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
-  el_ir::v_block([el_ir::v_set(tmp, val), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
+  src = match el_ir::unspan(val) {
+    NdInt { n: d } => if d > 0 { el_ex_name::fn_number_value(e, d, el_types::with_deps(el_types::base(ft), [])) } else { val },
+    _ => val
+  };
+  el_ir::v_block([el_ir::v_set(tmp, src), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
 }
 
 // (@C116, `@FR-L-Escape`).

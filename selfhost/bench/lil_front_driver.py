@@ -108,7 +108,7 @@ def main(argv=None):
                 if tok in ("--show-bytecode", "--show-slots", "--show-types", "--show-ownership", "--all-fns", "--json"):
                     vflags.append(tok)
                     i += 1
-                elif tok == "--fn" and i + 1 < len(args):
+                elif tok in ("--fn", "--slots-out", "--bytecode-out", "--types-out") and i + 1 < len(args):
                     vflags.extend([tok, args[i + 1]])
                     i += 2
                 elif tok in ("--lib", "--project") and i + 1 < len(args):
@@ -166,6 +166,47 @@ def main(argv=None):
             if rc != 0 or not os.path.isfile(raw_p):
                 return rc
             return _run_passthrough([middle, "--close", raw_p, out_store, std_path])
+
+        if cmd0 == "--emit-std":
+            if len(args) < 3:
+                print("usage: run_front --emit-std <out.store> <default_dir>", file=sys.stderr)
+                return 2
+            return _run_passthrough([elab, "--emit-std", args[1], args[2]])
+
+        if cmd0 == "--emit-run-image":
+            eflags = []
+            pos_args = []
+            i = 1
+            while i < len(args):
+                tok = args[i]
+                if tok in ("--lib", "--project") and i + 1 < len(args):
+                    eflags.extend([tok, args[i + 1]])
+                    i += 2
+                elif tok in ("--no-warnings", "--deny-warnings", "--open-world", "--ship"):
+                    if tok == "--ship":
+                        os.environ["LOFT_SHIP"] = "1"
+                    eflags.append(tok)
+                    i += 1
+                elif tok in ("--log-conf", "--timeout", "--width") and i + 1 < len(args):
+                    i += 2
+                elif tok == "--production":
+                    i += 1
+                else:
+                    pos_args.append(tok)
+                    i += 1
+            if len(pos_args) < 3:
+                print("usage: run_front --emit-run-image [flags...] <out.run> <program.loft> <std.store>", file=sys.stderr)
+                return 2
+            out_run, spec, std_path = pos_args[0], pos_args[1], pos_args[2]
+            raw_p = os.path.join(tmp, "p.raw.store")
+            closed_p = os.path.join(tmp, "p.closed.store")
+            rc = _run_passthrough([elab, "--emit-raw", "--mode", "image", *eflags, raw_p, spec, std_path])
+            if rc != 0 or not os.path.isfile(raw_p):
+                return rc
+            rc = _run_passthrough([middle, "--close", raw_p, closed_p, std_path])
+            if rc != 0 or not os.path.isfile(closed_p):
+                return rc
+            return _run_passthrough([vm, "--emit-run-image", closed_p, out_run], for_vm=True)
 
         if cmd0 == "--pure":
             eflags = []

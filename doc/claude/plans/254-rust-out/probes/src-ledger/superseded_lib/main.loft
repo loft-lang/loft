@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Probe entry for @PLN254 Part 7 row 6 (`loft --interpret --check --explain --lib doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/lib doc/claude/plans/254-rust-out/probes/src-ledger/superseded_lib/main.loft`):
+// Rust emits `advice[superseded-call]: \`stale\` is superseded — use \`fresh\` (the old form keeps working)`;
+// the port's `post_scope_lints.loft` (locked while `loft#3021` is open) scans only the entry file's
+// `SFn` declarations and one fixed name (`sum_of`), so a `#superseded` function in `oldlib` is silent.
+
+use oldlib;
+
+fn main() {
+  println("{oldlib::stale(41)}");
+}

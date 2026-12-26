@@ -13,6 +13,10 @@ use el_types;
 use el_schema;
 use call_groups;
 use scope_placed_facts;
+use type_rows;
+use el_dispatch;
+use header_write;
+use scope_fn;
 
 pub const TUPLE_MARK = 268435456;
 pub const LATE_MARK = 536870912;
@@ -240,7 +244,7 @@ fn build_def_lookup(e: el::El, tn: lib_ids::TypeNames) -> hash<KeyLookupEntry[ke
       }
     }
     lbl = per_file::get_source_label(e.placed, e.b, d.source);
-    dk = "{lbl}::{d.name}";
+    dk = header_write::variant_key(e.b, lbl, d);
     if out[dk] == null {
       out += [KeyLookupEntry { key: dk, def_nr: d#index }];
     }
@@ -304,46 +308,56 @@ fn map_placed_type_t(t: ir::TypeT, own: integer, placed_own: vector<integer>, st
   }
 }
 
-fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>, names: per_file::FileNames) -> ir::Node {
+// Definition `n`, held in an expression as an integer.
+fn map_placed_number(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::Node {
+  match n { NdInt { n: d } => ir::NdInt { n: map_placed_def(d, own, placed_own, stub_map) }, _ => n }
+}
+
+fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>, names: per_file::FileNames, nums: hash<per_file::NumberArg[op]>) -> ir::Node {
   match n {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: map_placed_def(def_nr, own, placed_own, stub_map), args: [for a in args { map_placed_node(a, own, placed_own, stub_map, names) }] },
+    NdCall { def_nr, args } => {
+      nd = map_placed_def(def_nr, own, placed_own, stub_map);
+      k = per_file::number_operand(nums, nd, args);
+      ir::NdCall { def_nr: nd, args: [for a in args { if a#index == k { map_placed_number(a, own, placed_own, stub_map) } else { map_placed_node(a, own, placed_own, stub_map, names, nums) } }] }
+    },
     NdFnRef { def_nr, var, t } => ir::NdFnRef {
       def_nr: map_placed_def(def_nr, own, placed_own, stub_map),
       var: var,
       t: [for ft in t { map_placed_type_t(ft, own, placed_own, stub_map) }],
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: map_placed_node(inner, own, placed_own, stub_map, names) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: map_placed_node(inner, own, placed_own, stub_map, names) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: per_file::position_as(names, pos), inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
     NdIf { cond, t, f } => ir::NdIf {
-      cond: map_placed_node(cond, own, placed_own, stub_map, names),
-      t: map_placed_node(t, own, placed_own, stub_map, names),
-      f: map_placed_node(f, own, placed_own, stub_map, names),
+      cond: map_placed_node(cond, own, placed_own, stub_map, names, nums),
+      t: map_placed_node(t, own, placed_own, stub_map, names, nums),
+      f: map_placed_node(f, own, placed_own, stub_map, names, nums),
     },
-    NdReturn { inner } => ir::NdReturn { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
-    NdDrop { inner } => ir::NdDrop { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
-    NdYield { inner } => ir::NdYield { inner: map_placed_node(inner, own, placed_own, stub_map, names) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: map_placed_node(inner, own, placed_own, stub_map, names) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { map_placed_node(a, own, placed_own, stub_map, names) }] },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names) }] },
-    NdTuple { items } => ir::NdTuple { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { map_placed_node(ar, own, placed_own, stub_map, names) }] },
+    NdReturn { inner } => ir::NdReturn { inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
+    NdDrop { inner } => ir::NdDrop { inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
+    NdYield { inner } => ir::NdYield { inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: map_placed_node(inner, own, placed_own, stub_map, names, nums) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { map_placed_node(a, own, placed_own, stub_map, names, nums) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names, nums) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { map_placed_node(it, own, placed_own, stub_map, names, nums) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { map_placed_node(ar, own, placed_own, stub_map, names, nums) }] },
     NdBlock { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
-      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map, names) }];
+      held = per_file::number_operands_of_block(bl.name);
+      bl.operators = [for op in bl.operators { if op#index < held { map_placed_number(op, own, placed_own, stub_map) } else { map_placed_node(op, own, placed_own, stub_map, names, nums) } }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
-      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map, names) }];
+      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map, names, nums) }];
       ir::NdLoop { block: [bl] }
     },
     NdIter { var, create, next, init } => ir::NdIter {
       var: var,
-      create: map_placed_node(create, own, placed_own, stub_map, names),
-      next: map_placed_node(next, own, placed_own, stub_map, names),
-      init: map_placed_node(init, own, placed_own, stub_map, names),
+      create: map_placed_node(create, own, placed_own, stub_map, names, nums),
+      next: map_placed_node(next, own, placed_own, stub_map, names, nums),
+      init: map_placed_node(init, own, placed_own, stub_map, names, nums),
     },
     _ => n,
   }
@@ -357,6 +371,150 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
     }
   }
   false
+}
+
+// `headers::made_by_reader`: a stub the reader makes a definition of, as the parser makes it where
+// it meets the type — a tuple's record, a vector's store wrapper, a struct's `__nullable<S>`.
+fn made_by_reader(stub: ir::Definition) -> boolean {
+  stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") || stub.name.starts_with("main_vector{{") || stub.name.starts_with("opt_main_vector{{") || nullable_stub(stub) || variant_stub(stub)
+}
+
+// `Null` or `Some` of a `__nullable<S>`, made with its enum (`header_write::make_stub`).
+fn variant_stub(stub: ir::Definition) -> boolean {
+  stub.def_type == el::DT_ENUM_VALUE && stub.parent >= 0
+}
+
+fn nullable_stub(stub: ir::Definition) -> boolean {
+  stub.def_type == el::DT_ENUM && len(stub.returned) > 0 && stub.returned[0]! is TyReference
+}
+
+// `headers::make_tuples`: the definition of each stub in `made`, its number in `stub_map` in place
+// of its mark; a stub that names another waits for it.  Why not, or "".
+fn make_stubs(e: el::El, hdr: LoadedHeader, made: vector<integer>, names: per_file::FileNames, placed_own: vector<integer>, stub_map: &vector<integer>) -> text {
+  left = made;
+  #ends "a round without progress answers; every other takes at least one entry out of `left`"
+  while len(left) > 0 {
+    waits: vector<integer> = [];
+    for si in left {
+      stub = hdr.bundle.data.definitions[si]!;
+      stub.position = per_file::position_as(names, stub.position);
+      types = [for a in stub.attributes { map_placed_type_t(a.typedef[0] ?? ir::TyVoid, hdr.own, placed_own, stub_map) }];
+      if nullable_stub(stub) {
+        types = [map_placed_type_t(stub.returned[0]!, hdr.own, placed_own, stub_map)];
+      }
+      named: vector<integer> = [];
+      rows: vector<integer> = [];
+      for t in types {
+        header_write::collect_refs_type(t, named, rows);
+      }
+      if variant_stub(stub) {
+        stub.parent = map_placed_def(stub.parent, hdr.own, placed_own, stub_map);
+        named = [stub.parent];
+      }
+      if len([for n in named if n >= TUPLE_MARK && n < LATE_MARK { 1 }]) > 0 {
+        waits += [si];
+        continue;
+      }
+      nr = made_stub(e, stub, types);
+      if nr < 0 {
+        return "no definition of {stub.name}";
+      }
+      stub_map[si - hdr.own] = nr;
+    }
+    if len(waits) == len(left) {
+      return "no definition of {hdr.bundle.data.definitions[left[0]!]!.name}";
+    }
+    left = waits;
+  }
+  ""
+}
+
+fn made_stub(e: el::El, stub: ir::Definition, types: vector<ir::TypeT>) -> integer {
+  if variant_stub(stub) {
+    at = stub.name.rfind("::") ?? -2;
+    return el::variant_of(e, stub.parent, stub.name[at + 2..stub.name.size()]);
+  }
+  if nullable_stub(stub) {
+    return match types[0]! { TyReference { n } => el_types::nullable_enum_for(e, n), _ => -1 };
+  }
+  if stub.name.starts_with("__tuple{{") || stub.name.starts_with("opt___tuple{{") {
+    return el_types::tuple_def(e, types, stub.position);
+  }
+  match types[0] ?? ir::TyVoid {
+    TyVector { inner } => {
+      if inner is TyTuple {
+        el_schema::tuple_wrapper(e, inner, stub.position);
+      }
+      nm = el_types::elem_name(e, inner);
+      if nm == "" {
+        nm = el_types::key_name(e, el_types::without_deps(inner));
+      }
+      el_schema::make_vector_def(e, inner, nm, stub.position, true, narrow_early: false);
+      el_schema::wrapper_def_of(e, inner, nm)
+    },
+    _ => -1
+  }
+}
+
+// Declaration `i` of header `hdr` with this program's numbers.
+fn placed_declaration(
+  hdr: LoadedHeader,
+  i: integer,
+  f: text,
+  placed_src: integer,
+  names: per_file::FileNames,
+  nums: hash<per_file::NumberArg[op]>,
+  tp_lu: hash<KeyLookupEntry[key]>,
+  placed_own: vector<integer>,
+  stub_map: vector<integer>
+) -> ir::Definition {
+  decl = hdr.bundle.data.definitions[i]!;
+  decl.source = placed_src;
+  decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
+  decl.variables.file = per_file::file_as(names, decl.variables.file);
+  // Map `known_type` via `hdr.type_keys`.
+  if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
+    tk_idx = decl.known_type - lib_ids::BASE_TYPES;
+    if tk_idx >= 0 && tk_idx < len(hdr.type_keys) {
+      tk = hdr.type_keys[tk_idx]!;
+      thit = tp_lu[tk];
+      if thit != null {
+        decl.known_type = thit.def_nr;
+      } else {
+        // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
+        decl.known_type = el_schema::NO_TYPE;
+      }
+    } else {
+      decl.known_type = el_schema::NO_TYPE;
+    }
+  }
+  if decl.parent >= 0 {
+    decl.parent = map_placed_def(decl.parent, hdr.own, placed_own, stub_map);
+  }
+  if decl.closure_record >= 0 {
+    decl.closure_record = map_placed_def(decl.closure_record, hdr.own, placed_own, stub_map);
+  }
+  if decl.instance_of >= 0 {
+    decl.instance_of = map_placed_def(decl.instance_of, hdr.own, placed_own, stub_map);
+  }
+  decl.type_params = [for tp in decl.type_params { map_placed_def(tp, hdr.own, placed_own, stub_map) }];
+  decl.bounds = [for bd in decl.bounds { map_placed_def(bd, hdr.own, placed_own, stub_map) }];
+  decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
+  decl.attributes = [for a in decl.attributes {
+    na = a;
+    na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
+    na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
+    na
+  }];
+  fn_copy = decl.variables;
+  fn_copy.variables = [for v in decl.variables.variables {
+    nv = v;
+    nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
+    nv
+  }];
+  decl.variables = fn_copy;
+  decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names, nums) }];
+  decl
 }
 
 // Attempt to place library `id` (at canonical file `f`, label `pkg_label`) from `LOFT_HEADERS`.
@@ -375,6 +533,11 @@ pub fn try_place_library(
   // `@FR-Cap-Deny` — admission judges the body of every function a policy designates or reaches,
   // and a placed library has none: under a policy each file is parsed (`Parser::place_at`).
   if hdir == "" || e.sandboxed {
+    return false;
+  }
+  // A file is parsed or placed, the same in both passes: one parsed because a stub had no type
+  // yet would find that type later, and the program would hold the file twice.
+  if is_parsed_source(e, f) {
     return false;
   }
   canon = el::absolute(f);
@@ -460,6 +623,7 @@ pub fn try_place_library(
     }
   }
   stub_map: vector<integer> = [];
+  made: vector<integer> = [];
   total_defs = len(hdr.bundle.data.definitions);
   for si in hdr.own..total_defs {
     sdef = hdr.bundle.data.definitions[si]!;
@@ -468,13 +632,9 @@ pub fn try_place_library(
       stub_map += [found.def_nr];
       continue;
     }
-    if sdef.name.starts_with("__tuple{{") || sdef.name.starts_with("opt___tuple{{") || sdef.name.starts_with("main_vector{{") || sdef.name.starts_with("opt_main_vector{{") {
-      // Synthesize a local copy of the spelled definition on the fly.
-      nd = sdef;
-      nd.source = 1;
-      new_nr = len(e.b.data.definitions);
-      e.b.data.definitions += [nd];
-      stub_map += [new_nr];
+    if made_by_reader(sdef) {
+      made += [si];
+      stub_map += [TUPLE_MARK + si];
       continue;
     }
     is_late = false;
@@ -527,58 +687,34 @@ pub fn try_place_library(
   base_nr = len(e.b.data.definitions);
   placed_own: vector<integer> = [for i in 0..hdr.own { base_nr + i }];
   names = per_file::placing_names(hdir, f);
+  nums = per_file::def_number_args(e.b);
 
   for i in 0..hdr.own {
-    decl = hdr.bundle.data.definitions[i]!;
-    decl.source = placed_src;
-    decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
-    decl.variables.file = per_file::file_as(names, decl.variables.file);
-    // Map `known_type` via `hdr.type_keys`.
-    if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
-      tk_idx = decl.known_type - lib_ids::BASE_TYPES;
-      if tk_idx >= 0 && tk_idx < len(hdr.type_keys) {
-        tk = hdr.type_keys[tk_idx]!;
-        thit = tp_lu[tk];
-        if thit != null {
-          decl.known_type = thit.def_nr;
-        } else {
-          // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
-          decl.known_type = el_schema::NO_TYPE;
-        }
-      } else {
-        decl.known_type = el_schema::NO_TYPE;
-      }
-    }
-    if decl.parent >= 0 {
-      decl.parent = map_placed_def(decl.parent, hdr.own, placed_own, stub_map);
-    }
-    if decl.closure_record >= 0 {
-      decl.closure_record = map_placed_def(decl.closure_record, hdr.own, placed_own, stub_map);
-    }
-    if decl.instance_of >= 0 {
-      decl.instance_of = map_placed_def(decl.instance_of, hdr.own, placed_own, stub_map);
-    }
-    decl.type_params = [for tp in decl.type_params { map_placed_def(tp, hdr.own, placed_own, stub_map) }];
-    decl.bounds = [for bd in decl.bounds { map_placed_def(bd, hdr.own, placed_own, stub_map) }];
-    decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
-    decl.attributes = [for a in decl.attributes {
-      na = a;
-      na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
-      na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names) }];
-      na
-    }];
-    fn_copy = decl.variables;
-    fn_copy.variables = [for v in decl.variables.variables {
-      nv = v;
-      nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
-      nv
-    }];
-    decl.variables = fn_copy;
-    decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names) }];
-
+    decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
     e.b.data.definitions += [decl];
     el::register_placed_def(e, placed_src, decl.name, new_d);
+  }
+
+  if len(made) > 0 {
+    why = make_stubs(e, hdr, made, names, placed_own, stub_map);
+    if why != "" {
+      el::refuse(e, "`{eff_label}` read from its header: {why}");
+      return true;
+    }
+    for i in 0..hdr.own {
+      e.b.data.definitions[placed_own[i]!] = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
+    }
+  }
+
+  if len(hdr.bundle.types) > 0 {
+    e.placed_rows += [el::PlacedRows {
+      from: base_nr,
+      to: base_nr + hdr.own,
+      label: eff_label,
+      keys: hdr.type_keys,
+      types: [for t in hdr.bundle.types { t }]
+    }];
   }
 
   // Record `@bodied`, `@writes`, `@calls`, `@fact`.
@@ -665,6 +801,73 @@ pub fn try_place_library(
   true
 }
 
+// Give the type numbers in the placed bodies this program's numbers, once the types of every file
+// are laid out (`@FR-Art-Key`): the type of the same key, or a new row where no type has it.  The
+// first pass reads no placed body before this.
+pub fn settle_rows(e: el::El) {
+  if len(e.placed_rows) == 0 {
+    return;
+  }
+  rows = type_rows::row_args(e.b);
+  for pr in e.placed_rows {
+    lu = build_type_lookup(e, lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
+    to: hash<type_rows::RowTo[old]> = [];
+    for k in pr.keys {
+      hit = lu[k];
+      if hit != null {
+        to += [type_rows::RowTo { old: lib_ids::BASE_TYPES + k#index, to: hit.def_nr }];
+      }
+    }
+    // A row is added after those it holds; one that holds an unknown type is never ready.
+    added = true;
+    while added {
+      added = false;
+      for t in pr.types {
+        old = lib_ids::BASE_TYPES + t#index;
+        if to[old] != null || len(t.parts) == 0 {
+          continue;
+        }
+        if len([for c in type_rows::contents(t) if type_rows::is_own(c) && to[c] == null { 1 }]) > 0 {
+          continue;
+        }
+        made = type_rows::renumber_row(t, to);
+        nr = match made.parts[0]! {
+          PtVector { content } => el_schema::vector_type(e, content),
+          _ => {
+            e.b.types += [made];
+            len(e.b.types) - 1
+          }
+        };
+        to += [type_rows::RowTo { old: old, to: nr }];
+        added = true;
+      }
+    }
+    for d in pr.from..pr.to {
+      for c in el::def(e, d).code {
+        report_unknown_rows(e, pr, c, rows, to);
+      }
+      e.b.data.definitions[d].code = [for c in el::def(e, d).code { type_rows::renumber(c, rows, to) }];
+      e.b.data.definitions[d].attributes = [for a in el::def(e, d).attributes {
+        na = a;
+        na.value = [for av in a.value { type_rows::renumber(av, rows, to) }];
+        na
+      }];
+    }
+  }
+  e.placed_rows = [];
+}
+
+// A body that names a type this program cannot find or make is refused, never read as another.
+fn report_unknown_rows(e: el::El, pr: el::PlacedRows, n: ir::Node, rows: hash<type_rows::RowArgs[op]>, to: hash<type_rows::RowTo[old]>) {
+  named: vector<integer> = [];
+  type_rows::collect(n, rows, named);
+  for r in named {
+    if to[r] == null {
+      el::refuse(e, "a body of `{pr.label}` read from its header names a type this program does not have: {pr.keys[r - lib_ids::BASE_TYPES] ?? "?"}");
+    }
+  }
+}
+
 // Resolve `LATE_MARK` definition references and deferred `@calls` edges once the lone member's
 // header sweep has declared its own types and functions (@PLN249 B18 step 2, `headers::bind_late`).
 pub fn bind_late(e: el::El) {
@@ -681,6 +884,7 @@ pub fn bind_late(e: el::El) {
   }
 
   if len(resolved) > 0 {
+    nums = per_file::def_number_args(e.b);
     for di in 0..len(e.b.data.definitions) {
       d = e.b.data.definitions[di]!;
       if !e.placed.placed_sources.contains(d.source) {
@@ -701,7 +905,7 @@ pub fn bind_late(e: el::El) {
       d.attributes = [for a in d.attributes {
         na = a;
         na.typedef = [for at in a.typedef { resolve_late_type(at, resolved) }];
-        na.value = [for av in a.value { resolve_late_node(av, resolved) }];
+        na.value = [for av in a.value { resolve_late_node(av, resolved, nums) }];
         na
       }];
       fn_copy = d.variables;
@@ -711,7 +915,7 @@ pub fn bind_late(e: el::El) {
         nv
       }];
       d.variables = fn_copy;
-      d.code = [for c in d.code { resolve_late_node(c, resolved) }];
+      d.code = [for c in d.code { resolve_late_node(c, resolved, nums) }];
       e.b.data.definitions[di] = d;
     }
   }
@@ -783,46 +987,55 @@ fn resolve_late_type(t: ir::TypeT, resolved: vector<integer>) -> ir::TypeT {
   }
 }
 
-fn resolve_late_node(n: ir::Node, resolved: vector<integer>) -> ir::Node {
+fn resolve_late_number(n: ir::Node, resolved: vector<integer>) -> ir::Node {
+  match n { NdInt { n: d } => ir::NdInt { n: resolve_late_nr(d, resolved) }, _ => n }
+}
+
+fn resolve_late_node(n: ir::Node, resolved: vector<integer>, nums: hash<per_file::NumberArg[op]>) -> ir::Node {
   match n {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: resolve_late_nr(def_nr, resolved), args: [for a in args { resolve_late_node(a, resolved) }] },
+    NdCall { def_nr, args } => {
+      nd = resolve_late_nr(def_nr, resolved);
+      k = per_file::number_operand(nums, nd, args);
+      ir::NdCall { def_nr: nd, args: [for a in args { if a#index == k { resolve_late_number(a, resolved) } else { resolve_late_node(a, resolved, nums) } }] }
+    },
     NdFnRef { def_nr, var, t } => ir::NdFnRef {
       def_nr: resolve_late_nr(def_nr, resolved),
       var: var,
       t: [for ft in t { resolve_late_type(ft, resolved) }],
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_late_node(inner, resolved) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_late_node(inner, resolved) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_late_node(inner, resolved, nums) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_late_node(inner, resolved, nums) },
     NdIf { cond, t, f } => ir::NdIf {
-      cond: resolve_late_node(cond, resolved),
-      t: resolve_late_node(t, resolved),
-      f: resolve_late_node(f, resolved),
+      cond: resolve_late_node(cond, resolved, nums),
+      t: resolve_late_node(t, resolved, nums),
+      f: resolve_late_node(f, resolved, nums),
     },
-    NdReturn { inner } => ir::NdReturn { inner: resolve_late_node(inner, resolved) },
-    NdDrop { inner } => ir::NdDrop { inner: resolve_late_node(inner, resolved) },
-    NdYield { inner } => ir::NdYield { inner: resolve_late_node(inner, resolved) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: resolve_late_node(inner, resolved) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { resolve_late_node(a, resolved) }] },
-    NdInsert { items } => ir::NdInsert { items: [for it in items { resolve_late_node(it, resolved) }] },
-    NdTuple { items } => ir::NdTuple { items: [for it in items { resolve_late_node(it, resolved) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { resolve_late_node(ar, resolved) }] },
+    NdReturn { inner } => ir::NdReturn { inner: resolve_late_node(inner, resolved, nums) },
+    NdDrop { inner } => ir::NdDrop { inner: resolve_late_node(inner, resolved, nums) },
+    NdYield { inner } => ir::NdYield { inner: resolve_late_node(inner, resolved, nums) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: resolve_late_node(inner, resolved, nums) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { resolve_late_node(a, resolved, nums) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { resolve_late_node(it, resolved, nums) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { resolve_late_node(it, resolved, nums) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { resolve_late_node(ar, resolved, nums) }] },
     NdBlock { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { resolve_late_type(rt, resolved) }];
-      bl.operators = [for op in bl.operators { resolve_late_node(op, resolved) }];
+      held = per_file::number_operands_of_block(bl.name);
+      bl.operators = [for op in bl.operators { if op#index < held { resolve_late_number(op, resolved) } else { resolve_late_node(op, resolved, nums) } }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
       bl.result = [for rt in bl.result { resolve_late_type(rt, resolved) }];
-      bl.operators = [for op in bl.operators { resolve_late_node(op, resolved) }];
+      bl.operators = [for op in bl.operators { resolve_late_node(op, resolved, nums) }];
       ir::NdLoop { block: [bl] }
     },
     NdIter { var, create, next, init } => ir::NdIter {
       var: var,
-      create: resolve_late_node(create, resolved),
-      next: resolve_late_node(next, resolved),
-      init: resolve_late_node(init, resolved),
+      create: resolve_late_node(create, resolved, nums),
+      next: resolve_late_node(next, resolved, nums),
+      init: resolve_late_node(init, resolved, nums),
     },
     _ => n,
   }
@@ -859,5 +1072,73 @@ pub fn refuse_lone_cycles(e: el::El) {
       el::diag_error(e, -1, "{per_file::LONE_REFUSED} {nm} is in a cross-file call cycle");
       return;
     }
+  }
+}
+
+// `Data::note_copied_callees`: the functions a body that travels names, in a per-file build.  Every
+// such body is read, copied by this program or not: what a file's unit offers is a fact of the
+// file alone.  A closure written in one is made again with the copy, so its body counts too.
+pub fn note_copied_callees(e: el::El) {
+  if !e.placed.per_file {
+    return;
+  }
+  nums = per_file::def_number_args(e.b);
+  named: vector<integer> = [];
+  work: vector<integer> = [for d in e.b.data.definitions if per_file::body_travels(e.b, d#index) { d#index }];
+  #ends "a round pops one entry, and a definition is pushed only when it enters `named`"
+  while len(work) > 0 {
+    d = work[-1]!;
+    work = work[..-1];
+    for c in el::def(e, d).code {
+      note_named(e, c, nums, named, work);
+    }
+  }
+  e.placed.copied_callees = named;
+}
+
+// Function `f` is named: `value` where it is a function value, whose own body is walked too.
+fn note_function(e: el::El, f: integer, value: boolean, named: &vector<integer>, work: &vector<integer>) {
+  if f < 0 || f >= len(e.b.data.definitions) || named.contains(f) {
+    return;
+  }
+  def = el::def(e, f);
+  if def.def_type != el::DT_FUNCTION || ir::is_stdlib_source(def.position.file) {
+    return;
+  }
+  named += [f];
+  if value {
+    work += [f];
+  }
+}
+
+fn note_named(e: el::El, n: ir::Node, nums: hash<per_file::NumberArg[op]>, named: &vector<integer>, work: &vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      note_function(e, def_nr, false, named, work);
+      k = per_file::number_operand(nums, def_nr, args);
+      if k >= 0 {
+        note_function(e, match args[k]! { NdFnRef { def_nr: w } => w, NdInt { n: w } => w, _ => -1 }, true, named, work);
+      }
+    },
+    NdFnRef { def_nr } => note_function(e, def_nr, true, named, work),
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "tvselect" && len(bl.operators) >= 3 {
+        // Which member of the set an instance calls is decided by its types.
+        called = match bl.operators[2]! { NdText { s } => s, _ => "" };
+        for op in bl.operators[..2] {
+          src = el_dispatch::file_of_member(e, per_file::number_of(op), -1);
+          if src >= 0 {
+            for f in el_dispatch::set_members(e, el::source_nr(e, src, called)) {
+              note_function(e, f, false, named, work);
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_named(e, c, nums, named, work);
   }
 }

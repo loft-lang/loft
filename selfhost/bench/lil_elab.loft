@@ -34,6 +34,7 @@ use el_contract;
 use ir;
 use load;
 use front_bundle;
+use frontend;
 use report;
 use script;
 use diagnostics;
@@ -732,6 +733,24 @@ fn main() {
     run_defs(rest);
     return;
   }
+  if cmd == "--emit-std" {
+    if len(rest) < 2 {
+      eprintln("usage: lil_elab --emit-std <out.store> <default_dir>");
+      exit(2);
+    }
+    out_std = rest[0] ?? "";
+    def_dir = rest[1] ?? "default";
+    e = frontend::standard_library(def_dir);
+    if len(e.refused) > 0 {
+      eprintln("stopped: standard library refused: {e.refused[0] ?? ""}");
+      exit(3);
+    }
+    if !load::save(e.b, out_std) {
+      eprintln("stopped: cannot write std image {out_std}");
+      exit(2);
+    }
+    return;
+  }
   if cmd == "--legacy-raw" {
     if len(rest) < 4 {
       eprintln("usage: lil_elab --legacy-raw <out_raw.store> <prog.loft> <image.store> <std.store>");
@@ -789,6 +808,12 @@ fn main() {
     out_raw = pos_args[0] ?? "";
     spec = pos_args[1] ?? "";
     std_path = pos_args[2] ?? "";
+    for gp in [out_raw, spec, cli_project] + cli_libs {
+      if gp.find("\\") != null {
+        eprintln("loft: the path `{gp}` contains `\\`; write `/` as the path separator");
+        exit(2);
+      }
+    }
     std = load::load(std_path);
     if std == null {
       eprintln("stopped: cannot load std image {std_path}");
@@ -881,6 +906,12 @@ fn main() {
     manifest_out = pos_args[1] ?? "";
     std_path = pos_args[2] ?? "";
     inputs: vector<text> = [for j in 3..len(pos_args) { pos_args[j]! }];
+    for gp in [cli_project] + cli_libs + inputs {
+      if gp.find("\\") != null {
+        eprintln("loft: the path `{gp}` contains `\\`; write `/` as the path separator");
+        exit(2);
+      }
+    }
     std = load::load(std_path);
     if std == null {
       eprintln("stopped: no std image at {std_path}");

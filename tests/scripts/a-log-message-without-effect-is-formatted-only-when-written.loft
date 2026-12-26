@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
-// would be written; every other message is evaluated as before.  Run with a `log.conf` at
-// level `warn`: info records stay below it, warn records are written, and loud or faulting
-// messages (`tag`, `/ z`, `total`, `depth`, `#pure` `fmod`) run whatever the level.
-// @falsified-at: a4ebe97e6f, 1117a72565 — scored via companion `.stdout` and `.log.expected`.
-//
+// `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record would be
+// written (`log.conf`: level `warn`); one that prints or may fault runs whatever the level.
+// @falsified-at: a4ebe97e6f, 1117a72565 — with every message, and with a `#pure` callee, taken as quiet (tests/quiet_log.rs)
+// CHANNEL: the output beside `.stdout`, and the log's records beside `.log.expected`.
+// WITNESS: `tag0 tag1 tag2` are gone from the output; the `[divide_by_zero]` record of `fmod` is gone.
+// HOLDS: the warn records, and both files with LOFT_NO_QUIET_LOG=1.
 // @ARMED: default
 // @ARMED: LOFT_NO_QUIET_LOG=1
 // @ARMED: --ship

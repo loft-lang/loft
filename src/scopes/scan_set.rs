@@ -422,6 +422,7 @@ impl Scopes<'_> {
             let drop = data.def_nr(&format!("n_parallel_buf_drop{kind}"));
             self.par_rows.insert(v, drop);
         }
+        self.par_row_bound(v, value, function, data);
         // Read before any rewrite below rescans the value as statements of its own: after that
         // the value is the buffer alone, and the copy that moved `v` is a statement before it.
         if *value != Value::Null
@@ -1750,6 +1751,11 @@ impl Scopes<'_> {
             if keyed_view && let Some(ktp) = keyed_type_id(self.database, data, function.tp(v)) {
                 let tp = function.tp(v).without_deps();
                 let tmp = self.materialise_buffer(function, &tp, v);
+                super::capture_builds::note_materialised_backing(
+                    &mut self.capture_build_backing,
+                    v,
+                    tmp,
+                );
                 function.set_skip_free(v);
                 if crate::keys::captured_copy_backing() {
                     function.depend(v, tmp);
@@ -1763,6 +1769,11 @@ impl Scopes<'_> {
                 {
                     let tp = Type::Vector(inner.clone(), Deps::none());
                     let tmp = self.materialise_buffer(function, &tp, v);
+                    super::capture_builds::note_materialised_backing(
+                        &mut self.capture_build_backing,
+                        v,
+                        tmp,
+                    );
                     // The local NAMES the buffer; the buffer owns the store and frees it once
                     // at function exit.  Left owning, the local's own scope-exit `OpFreeRef`
                     // releases the buffer's store — harmless at function scope and fatal in a

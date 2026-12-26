@@ -27,7 +27,7 @@ typedef struct { char *key; int sev; } loft_log_level;
 typedef struct loft_log_rate {
     char *file; /* 0 for a free slot */
     uint64_t hash;
-    int64_t line, window_us;
+    loft_word line, window_us;
     uint32_t count, before, suppressed;
     int sev;
 } loft_log_rate;
@@ -36,7 +36,7 @@ typedef struct loft_log_rate {
  * changed.  A changed config is a new value; the earlier ones stay, one per edit of the file. */
 typedef struct loft_log_conf {
     char *path;
-    int64_t mtime;
+    loft_word mtime;
     int level, production, daily;
     uint64_t max_size;
     uint32_t max_files, rate;
@@ -57,7 +57,7 @@ LOFT_STATE struct {
     int ready;
     char *file, *base;
     loft_log_conf *conf;
-    int64_t checked_us;
+    loft_word checked_us;
     int sized;      /* `size` and `ymd` were taken from the log file (`loft_log_sized`) */
     uint64_t size;  /* bytes in the log */
     uint32_t ymd;   /* the day the log is of */
@@ -104,14 +104,14 @@ static char *loft_log_dirname(loft_cx *cx, const char *p) {
     return s ? loft_log_dup(cx, p, s == p ? 1 : (size_t) (s - p)) : loft_log_dup(cx, ".", 1);
 }
 
-static int64_t loft_log_mtime(loft_cx *cx, const char *p) {
+static loft_word loft_log_mtime(loft_cx *cx, const char *p) {
 #if defined(LOFT_POSIX)
     struct stat st;
-    return p && stat(p, &st) == 0 ? (int64_t) LOFT_ST_MTIME_NS(st) : -1;
+    return p && stat(p, &st) == 0 ? (loft_word) LOFT_ST_MTIME_NS(st) : -1;
 #elif defined(_WIN32)
     /* Whole seconds, so the length tells two edits within one apart. */
     struct _stat64 st;
-    return p && loft_wstat64(p, &st) == 0 ? (int64_t) st.st_mtime * 1000000000 + (int64_t) (st.st_size % 1000000000) : -1;
+    return p && loft_wstat64(p, &st) == 0 ? (loft_word) st.st_mtime * 1000000000 + (loft_word) (st.st_size % 1000000000) : -1;
 #else
     return p && loft_log_exists(cx, p) ? 0 : -1;
 #endif
@@ -321,23 +321,23 @@ static void loft_log_init(loft_cx *cx) {
 /* The UTC time as `YYYY-MM-DDTHH:MM:SS.mmmZ` (`utc_timestamp`), and today's date as
  * year * 10000 + month * 100 + day (`today_ymd`). */
 static uint32_t loft_log_clock(loft_cx *cx, char *out) {
-    int64_t ms;
+    loft_word ms;
 #if defined(LOFT_POSIX)
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
-    ms = (int64_t) t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    ms = (loft_word) t.tv_sec * 1000 + t.tv_nsec / 1000000;
 #elif defined(_WIN32)
     ms = loft_win_wall_ms(cx);
 #else
-    ms = (int64_t) time(0) * 1000;
+    ms = (loft_word) time(0) * 1000;
 #endif
     {
-        int64_t secs = ms / 1000, rem = secs % 86400;
-        int64_t z = secs / 86400 + 719468;
-        int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+        loft_word secs = ms / 1000, rem = secs % 86400;
+        loft_word z = secs / 86400 + 719468;
+        loft_word era = (z >= 0 ? z : z - 146096) / 146097;
         uint64_t doe = (uint64_t) (z - era * 146097);
         uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        int64_t y = (int64_t) yoe + era * 400;
+        loft_word y = (loft_word) yoe + era * 400;
         uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
         uint64_t mp = (5 * doy + 2) / 153;
         uint64_t d = doy - (153 * mp + 2) / 5 + 1;
@@ -475,8 +475,8 @@ static void loft_log_rotate(loft_cx *cx, const loft_log_conf *cf, uint32_t today
 /* `check_reload`: at most every five seconds one thread looks whether the config changed, and
  * publishes what it then says; the others go on with the settings they have.  Answers the time it
  * read. */
-static int64_t loft_log_reload(loft_cx *cx) {
-    int64_t now = loft_now_us(cx), checked, m;
+static loft_word loft_log_reload(loft_cx *cx) {
+    loft_word now = loft_now_us(cx), checked, m;
     char *text, *conf_dir;
     loft_log_conf *old, *cf;
     LOFT_PUB_GET(loft_lg.checked_us, checked);
@@ -608,7 +608,7 @@ static uint8_t loft_log_on(loft_cx *cx, loft_int sev, loft_str file) {
 }
 
 /* `<utc> <SEV>  <file>:<line>  <message>`, written; the log rotated first when that is due. */
-static void loft_log_line(loft_cx *cx, const loft_log_conf *cf, int sev, const char *rel, int64_t line, loft_str message) {
+static void loft_log_line(loft_cx *cx, const loft_log_conf *cf, int sev, const char *rel, loft_word line, loft_str message) {
     loft_text out = { 0, 0, 0 };
     char ts[40], head[96];
     uint32_t today = loft_log_clock(cx, ts);
@@ -631,7 +631,7 @@ static void loft_log_line(loft_cx *cx, const loft_log_conf *cf, int sev, const c
 }
 
 /* The line that stands for the records a site's limit held back. */
-static void loft_log_notice(loft_cx *cx, int sev, const char *file, int64_t line, uint32_t suppressed) {
+static void loft_log_notice(loft_cx *cx, int sev, const char *file, loft_word line, uint32_t suppressed) {
     char what[80];
     loft_str m;
     m.p = what;
@@ -639,14 +639,14 @@ static void loft_log_notice(loft_cx *cx, int sev, const char *file, int64_t line
     loft_log_line(cx, loft_log_settings(cx), sev, file, line, m);
 }
 
-static uint64_t loft_log_hash(loft_cx *cx, const char *file, int64_t line) {
+static uint64_t loft_log_hash(loft_cx *cx, const char *file, loft_word line) {
     uint64_t h = UINT64_C(14695981039346656037) ^ (uint64_t) line;
     for (; *file; file++) h = (h ^ (uint8_t) *file) * UINT64_C(1099511628211);
     return h ^ (h >> 29);
 }
 
 /* The slot of a site in a table that has room, its own or a free one. */
-static loft_log_rate *loft_log_slot(loft_cx *cx, loft_log_counts *t, uint64_t hash, const char *file, int64_t line) {
+static loft_log_rate *loft_log_slot(loft_cx *cx, loft_log_counts *t, uint64_t hash, const char *file, loft_word line) {
     uint32_t i = (uint32_t) hash & (t->cap - 1);
     while (t->at[i].file && (t->at[i].hash != hash || t->at[i].line != line || strcmp(t->at[i].file, file)))
         i = (i + 1) & (t->cap - 1);
@@ -655,7 +655,7 @@ static loft_log_rate *loft_log_slot(loft_cx *cx, loft_log_counts *t, uint64_t ha
 
 /* A table of `cap` slots (a power of two) with the sites of `old` whose window holds. `old` is
  * freed; what a dropped site held back is said. */
-static void loft_log_rehash(loft_cx *cx, loft_log_counts *t, uint32_t cap, int64_t now) {
+static void loft_log_rehash(loft_cx *cx, loft_log_counts *t, uint32_t cap, loft_word now) {
     loft_log_counts old = *t;
     uint32_t i;
     t->at = (loft_log_rate *) calloc(cap, sizeof *t->at);
@@ -678,7 +678,7 @@ static void loft_log_rehash(loft_cx *cx, loft_log_counts *t, uint32_t cap, int64
 
 /* Room for one more site.  Sites whose window is over go first, so that a run which logs from
  * ever new places keeps no more of them than one window saw. */
-static void loft_log_room(loft_cx *cx, loft_log_counts *t, int64_t now) {
+static void loft_log_room(loft_cx *cx, loft_log_counts *t, loft_word now) {
     if (t->cap == 0) loft_log_rehash(cx, t, 16, now);
     if ((t->n + 1) * 4 <= t->cap * 3) return;
     loft_log_rehash(cx, t, t->cap, now);
@@ -686,7 +686,7 @@ static void loft_log_room(loft_cx *cx, loft_log_counts *t, int64_t now) {
 }
 
 /* Count a record of a site in this context; whether it may be written. */
-static int loft_log_admit(loft_cx *cx, int64_t now, uint32_t rate, int sev, const char *file, int64_t line) {
+static int loft_log_admit(loft_cx *cx, loft_word now, uint32_t rate, int sev, const char *file, loft_word line) {
     uint64_t hash = loft_log_hash(cx, file, line);
     loft_log_counts *t = &cx->log_counts;
     loft_log_rate *e = t->cap ? loft_log_slot(cx, t, hash, file, line) : 0;
@@ -724,7 +724,7 @@ static int loft_log_admit(loft_cx *cx, int64_t now, uint32_t rate, int sev, cons
 static void loft_log_counts_start(loft_cx *cx, loft_cx *worker) {
     const loft_log_counts *from = &cx->log_counts;
     loft_log_counts *to = &worker->log_counts;
-    int64_t now;
+    loft_word now;
     uint32_t i;
     if (!from->n) return;
     now = loft_now_us(cx);
@@ -788,11 +788,11 @@ static void loft_log_end(loft_cx *cx) {
 
 /* `limited`: 0 for a report that carries a limit of its own, which is written past the rate limit
  * and counted nowhere. */
-static void loft_log_put(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line, int limited) {
+static void loft_log_put(loft_cx *cx, int sev, loft_str message, loft_str file, loft_word line, int limited) {
     const loft_log_conf *cf;
     char *shown;
     const char *rel;
-    int64_t now;
+    loft_word now;
 #ifdef LOFT_HOSTED
     if (cx->host_stores) {
         loft_hosted->log(cx->host_stores, (uint32_t) sev, message.p, message.len, file.p, file.len, (uint32_t) line);
@@ -812,20 +812,20 @@ static void loft_log_put(loft_cx *cx, int sev, loft_str message, loft_str file, 
     free(shown);
 }
 
-static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line) {
+static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, loft_word line) {
     loft_log_put(cx, sev, message, file, line, 1);
 }
 
-static void loft_log_info(loft_cx *cx, loft_str m, loft_str f, int64_t l) { loft_log_record(cx, LOFT_SEV_INFO, m, f, l); }
-static void loft_log_warn(loft_cx *cx, loft_str m, loft_str f, int64_t l) { loft_log_record(cx, LOFT_SEV_WARN, m, f, l); }
-static void loft_log_error(loft_cx *cx, loft_str m, loft_str f, int64_t l) { loft_log_record(cx, LOFT_SEV_ERROR, m, f, l); }
-static void loft_log_fatal(loft_cx *cx, loft_str m, loft_str f, int64_t l) { loft_log_record(cx, LOFT_SEV_FATAL, m, f, l); }
+static void loft_log_info(loft_cx *cx, loft_str m, loft_str f, loft_word l) { loft_log_record(cx, LOFT_SEV_INFO, m, f, l); }
+static void loft_log_warn(loft_cx *cx, loft_str m, loft_str f, loft_word l) { loft_log_record(cx, LOFT_SEV_WARN, m, f, l); }
+static void loft_log_error(loft_cx *cx, loft_str m, loft_str f, loft_word l) { loft_log_record(cx, LOFT_SEV_ERROR, m, f, l); }
+static void loft_log_fatal(loft_cx *cx, loft_str m, loft_str f, loft_word l) { loft_log_record(cx, LOFT_SEV_FATAL, m, f, l); }
 
 /* A halting fault in a production run (`production_logged`): logged as
  * `[<label>] <prefix><message>` at its kind's severity, and the program carries on; the run
  * exits 1 at its end.  0 outside production, where the caller halts. */
 static int loft_log_production_fault(loft_cx *cx, int sev, const char *label, const char *prefix, loft_str message,
-                                     loft_str file, int64_t line) {
+                                     loft_str file, loft_word line) {
     loft_text m = { 0, 0, 0 };
     loft_log_init(cx);
     if (!loft_log_settings(cx)->production) return 0;

@@ -27,6 +27,8 @@ use el_vp_census;
 use el_ex_closure;
 use el_ex_walk;
 use el_ex_substitute;
+use el_ex_literal;
+use el_ex_vector;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -464,7 +466,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el_vars::set_defined(vars, pr);
   }
   int_t = el_ex_base::count_type(e);
-  idx = el_vars::add_variable(vars, "{result}#index", int_t, el_vars::Written);
+  idx = el_vars::index_variable(vars, result, int_t);
   el_vars::set_defined(vars, idx);
   len_var = el_vars::create_unique(vars, "par_len", int_t);
   el_vars::set_defined(vars, len_var);
@@ -525,12 +527,12 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   base_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
   fill = if len(ex_inits) == 0 { base_fill } else { ir::NdInsert { items: [base_fill] + ex_inits } };
   fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: d }];
-  if empty_body(b.code) {
+  if empty_body(b.code) && !el_types::type_owns(e, ret, []) {
     discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
     return el_ex_base::Ex { code: el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"), tp: ir::TyVoid };
   }
   i = ir::NdVar { n: idx };
-  code = bind_row(vars, ln, b.code, bv, len_var, lane_read(e, ln, i));
+  code = bind_row(e, vars, ln, b.code, bv, b_tp, "_{result}_row{w.loop_nr}", len_var, lane_read(e, ln, i));
   acc = if !destr && elem_is_linked_array(e, elem) {
     el::cl(e, "OpVectorRefNullable", [v, i])
   } else {
@@ -572,26 +574,82 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
 // `@FR-C-Par`: the body, `bv` its row's value, read ONCE, where its round starts: the buffer `read`
 // reads is the topmost of its kind there, and a `par` loop inside the body stands its own on top
 // of it.  So a text row's bytes are copied: the body may write `b`, and may read it past an
-// inner loop.
-fn bind_row(vars: el_vars::Vars, ln: Lane, body: ir::Node, bv: integer, len_var: integer, read: ir::Node) -> ir::Node {
+// inner loop.  A row the body gives another value (`r = mk(8)`, `r += […]`) is moved into a
+// local first, under `row_name`.
+fn bind_row(e: el::El, vars: el_vars::Vars, ln: Lane, body: ir::Node, bv: integer, b_tp: ir::TypeT, row_name: text, len_var: integer, read: ir::Node) -> ir::Node {
+  init = [el_ir::v_set(bv, read)];
   if ln.label == " ref" {
-    // The row is the queue's, which `par_len` holds: `b` views it.
-    el_vars::set_skip_free(vars, bv, "build_parallel_for_ir");
-    if len(el_types::deps(el_vars::tp(vars, bv))) == 0 {
-      el_vars::set_type(vars, bv, el_types::with_deps(el_vars::tp(vars, bv), [len_var]));
+    // `b` is the program's variable, under a name of the lowering's: what a statement of the
+    // body does with it is what it does with any local.
+    el_vars::mark_user_named(vars, bv, "build_parallel_for_ir");
+    views = if len(el_types::deps(b_tp)) == 0 { [len_var] } else { el_types::deps(b_tp) };
+    own_value = match el_types::base(el_vars::tp(vars, bv)) {
+      TyVector { inner: _ } => true,
+      TyReference { n: _ } => true,
+      TyEnum { n: _, is_ref } => is_ref,
+      _ => false
+    };
+    if own_value && gives_value(body, bv) {
+      row = el_vars::add_variable(vars, row_name, el_types::with_deps(b_tp, views), el_vars::Made);
+      el_vars::set_defined(vars, row);
+      el_vars::set_skip_free(vars, row, "build_parallel_for_ir");
+      el_vars::mark_user_named(vars, row, "build_parallel_for_ir");
+      el_vars::in_use(vars, row, true);
+      for d in el_types::deps(b_tp) {
+        el_vars::make_independent(vars, bv, d);
+      }
+      init = [el_ir::v_set(row, read)] + par_row_to_local(e, vars, bv, row);
+    } else {
+      // The row is the queue's, which `par_len` holds: `b` views it.
+      el_vars::set_skip_free(vars, bv, "build_parallel_for_ir");
+      if len(el_types::deps(el_vars::tp(vars, bv))) == 0 {
+        el_vars::set_type(vars, bv, el_types::with_deps(el_vars::tp(vars, bv), [len_var]));
+      }
     }
   }
   // A call through `b` names it by its variable number, which the use count does not see.
   el_vars::in_use(vars, bv, true);
-  init = el_ir::v_set(bv, read);
   match body {
     NdBlock { block } => {
       b0 = block[0];
-      b0.operators = [init] + b0.operators;
+      b0.operators = init + b0.operators;
       ir::NdBlock { block: [b0] }
     },
-    _ => el_ir::v_block([init, body], ir::TyVoid, "par row")
+    _ => el_ir::v_block(init + [body], ir::TyVoid, "par row")
   }
+}
+
+// `@FR-B-Copy`, loft#3053 — the statements that give the local `v` the value of `row`, a row of a
+// `par` queue, as `b = row` written in the body would.  The row's store is the queue's to free, so
+// what `v` holds later needs a store of `v`'s own, and `v` has that one from its first value on.
+fn par_row_to_local(e: el::El, vars: el_vars::Vars, v: integer, row: integer) -> vector<ir::Node> {
+  match el_types::base(el_vars::tp(vars, v)) {
+    TyVector { inner } => {
+      rows = el_ex_base::vector_rows(e, inner, 0, true);
+      if rows == null {
+        el::refuse(e, "a `par` result of this vector type given another value: {el_ex_base::type_kind(inner)}");
+        return [];
+      }
+      copy = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+      made = el_ex_literal::literal_store(e, vars, v, rows!);
+      made + [el::cl(e, copy, [ir::NdVar { n: v }, ir::NdVar { n: row }, ir::NdInt { n: el_ex_vector::append_row(e, inner) }])]
+    },
+    _ => [el_ir::v_set(v, ir::NdVar { n: row })]
+  }
+}
+
+// Does a statement in `n` give the local `v` a value?
+fn gives_value(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == v { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if gives_value(c, v) {
+      return true;
+    }
+  }
+  false
 }
 
 // `elem_borrow_bindings`: every local a `Set` in the body binds to
@@ -980,6 +1038,7 @@ fn element_size(e: el::El, elem: ir::TypeT) -> integer {
   }
 }
 
+// (A result whose end runs a hook is not dropped unseen: the loop releases it, loft#3053.)
 fn empty_body(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdNull => true,
@@ -1741,7 +1800,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       }
     }
     int_t = el_ex_base::count_type(e);
-    idx = el_vars::add_variable(vars, "{plan.result_name}#index", int_t, el_vars::Written);
+    idx = el_vars::index_variable(vars, plan.result_name, int_t);
     el_vars::set_defined(vars, idx);
     len_var = el_vars::create_unique(vars, "par_len", int_t);
     el_vars::set_defined(vars, len_var);
@@ -1754,14 +1813,14 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     }
     el_vars::set_defined(vars, bv);
     fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: w_d }];
-    if empty_body(body_node) {
+    if empty_body(body_node) && !el_types::type_owns(e, ret, []) {
       discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
       ids += [s.id];
       built += [el_ex_base::text_dest(e, vars, el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"))];
       continue;
     }
     i = ir::NdVar { n: idx };
-    code = bind_row(vars, ln, body_node, bv, len_var, lane_read(e, ln, i));
+    code = bind_row(e, vars, ln, body_node, bv, b_tp, "_{plan.result_name}_row{plan.loop_nr}", len_var, lane_read(e, ln, i));
     acc = if elem_is_linked_array(e, elem) {
       el::cl(e, "OpVectorRefNullable", [v, i])
     } else {

@@ -41,6 +41,7 @@ use per_file;
 use binds;
 use front_bundle;
 use el_headers;
+use link_types;
 use header_write;
 use scope;
 use scope_check;
@@ -259,6 +260,8 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
+  // Before the first question of who may call a function (`per_file::callable_elsewhere`).
+  el_headers::note_copied_callees(e);
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
@@ -279,6 +282,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_drop::synth_drop_cascades(e);
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
+  link_types::adopt(e);
   el_ship_assertions::strip(e);
 }
 
@@ -593,6 +597,11 @@ pub fn compile_bundle_with_placed(
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+        with_headers = per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "";
+        bodies: hash<header_write::ParseBody[d]> = [];
+        if with_headers {
+          bodies = header_write::parse_bodies(b);
+        }
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
         if len(sr) > 0 {
           rep.stop_code = 5;
@@ -600,8 +609,8 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         e.placed.scoped = true;
-        if per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "" {
-          header_write::write_or_check_headers(b, e.placed);
+        if with_headers {
+          header_write::write_or_check_headers(b, bodies, e.placed);
         }
         pr = ir_passes::close_program(b);
         if len(pr) > 0 {

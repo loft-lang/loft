@@ -727,10 +727,15 @@ pub fn file_attr(e: el::El, vars: el_vars::Vars, fv: integer, attr: text) -> Ex 
 // `call_to_set_op`'s file arms: `#format` sets the field (`OpSetEnum`), `#after` seeks and
 // stores the position (`OpSeekFile`, `OpSetInt`), `#size` is `set_file_size`; `#offset` cannot be
 // set (`el_diag::emit_file_offset_err`).
-pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rhs: integer) -> Ex {
+pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rhs: integer, op: text = "=", target: integer = -1) -> Ex {
   it = el::def(e, el::def_nr(e, "OpSizeFile")).returned[0];
   et = if attr == "format" { ir::TyEnum { n: el::def_nr(e, "Format"), is_ref: false, dep: [] } } else { it };
+  // (`f#after += n`: the word read, composed with the value.)
+  held = if op == "=" { ex(ir::NdNull, ir::TyVoid) } else { el_ex_assign::expression(e, vars, target) };
   x = el_ex_assign::expression(e, vars, rhs);
+  if op != "=" {
+    x = el_ex_operator::builtin_op(e, vars, op[..-1], held, x, spelled: op);
+  }
   v0 = stored(e, vars, x, et);
   if v0 == null {
     refuse_known(e, x.tp, "a file attribute set to a value of this type: {type_kind(x.tp)}");
