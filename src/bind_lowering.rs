@@ -495,6 +495,9 @@ pub struct ReBind {
     pub nullable_local: bool,
     /// `v` has an owner witness that releases its stores (`@FR-O-Witness`).
     pub witnessed: bool,
+    /// `v` is a captured local with no owner witness, and this bind gives it a store of its own
+    /// (`captured_call_arm`): the slot names nothing the copy may refill, and nothing is released.
+    pub captured_bind: bool,
     /// `v` adopted a construction buffer's store, which that buffer releases (loft#1522).
     pub buffer_kept: bool,
     /// The hidden buffer the right-hand call is handed, as a witness of the displaced free.
@@ -1190,6 +1193,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         rhs_is_new_record,
         nullable_local,
         witnessed,
+        captured_bind: false,
         buffer_kept,
         buffer_witness,
         exchange: false,
@@ -1197,7 +1201,12 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         stash_distinct: false,
         stash_for_null_only,
     };
-    rb.arm = re_arm(data, d_nr, function, v, value, &rb);
+    if let Some(arm) = captured_call_arm(data, d_nr, function, v, value, &rb) {
+        rb.arm = arm;
+        rb.captured_bind = true;
+    } else {
+        rb.arm = re_arm(data, d_nr, function, v, value, &rb);
+    }
     let first = match rb.free {
         DisplacedFree::Pre { witness } => Some(witness),
         DisplacedFree::Stash if stash_for_null_only => pre,
@@ -1653,6 +1662,36 @@ fn opaque_call_destination(
             && !crate::keys::buffer_opaque_call_off())
 }
 
+/// `@FR-B-Copy` — the local and the record a rebind of the CAPTURED local `v` from another whole
+/// local copies.  A captured local owns nothing by the proxy, so the owner's copy arm declines
+/// it, yet its value is no less its own: a loop's element bound plainly
+/// (`for e in v { if c { r = e; return fn() { r.n }; } }`) left `r` naming the vector's store,
+/// which the closure then released a second time (loft#3010).  `None` for a view (deps) and
+/// for a local the frame does not free.  `LOFT_NO_CAPTURED_LOCAL_COPY=1` answers `None`.
+fn captured_whole_copy(
+    data: &Data,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> Option<(u16, u32)> {
+    let Value::Var(src) = value.unspan() else {
+        return None;
+    };
+    let tp = function.tp(v);
+    if *src == v
+        || !function.is_captured(v)
+        || function.is_argument(v)
+        || function.is_skip_free(v)
+        || !tp.depend().is_empty()
+        || crate::keys::captured_local_copy_off()
+    {
+        return None;
+    }
+    let rec = tp.base().heap_def_nr()?;
+    let src_d = function.record_copy_source(data, v, *src)?;
+    data.copies_as(rec, src_d).then_some((*src, rec))
+}
+
 /// The arm of a reassignment, given its facts: the tests in the order the old chain took them.
 #[expect(
     clippy::too_many_lines,
@@ -1736,6 +1775,13 @@ fn re_arm(
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
+    if !rb.owned_ref
+        && !rb.buffer_kept
+        && !rb.witnessed
+        && let Some((src, rec)) = captured_whole_copy(data, function, v, value)
+    {
+        return ReArm::VarCopy { src, d_nr: rec };
+    }
     if !((rb.owned_ref || rb.witnessed || rb.buffer_kept) && !rb.s1_substituted) {
         return ReArm::Plain;
     }
@@ -1784,6 +1830,11 @@ fn re_arm(
             // `LOFT_NO_FRESH_COPY_OF_VIEW=1`.
             && !(!rb.rhs_may_alias_v && !crate::keys::fresh_copy_of_view_off()))
         && !function.is_view_elided(v)
+        // `@FR-B-RefType-Return` — a call that answers a PLACE (`-> &S`), bound into a local that
+        // keeps its deps, is a view of the argument, as at a first bind.  A witnessed local's
+        // witness takes no store from it (`scopes::witness_set_kind`), so nothing released the
+        // copy the interpreter made here.
+        && !(data.def(fn_nr).returned_ref && !rb.owned_ref && !tp.depend().is_empty())
         // `@FR-O-Move` — an answer the callee minted in the buffer it was handed transfers to
         // the binding at every bind, as the first-bind arm and the C writer take it: the
         // displaced free is witnessed by that buffer (`buffer_witness`), and the scope pass
@@ -1838,6 +1889,49 @@ fn re_arm(
         return ReArm::ElementCopy { d_nr: rec };
     }
     ReArm::Plain
+}
+
+/// `@FR-B-Copy`, `@FR-L-CapHeap` — the arm of a bind of a loft function's answer into a CAPTURED
+/// local that has no owner witness.  By the proxy such a local owns nothing
+/// (`Function::owns_its_binding`), because the closure record owns the store it named at the
+/// build; that settles who frees, and not what the bind leaves in the local.  Bound plainly,
+/// `k = part(x)` left `k` in `x`'s store, which the record then released too.  So the call joins or
+/// copies as it does at the local's first bind ([`first_arm`]): the two differ only in that a null
+/// went into the slot earlier, for a local a `??` reads before the closure is built.  A whole
+/// local has [`captured_whole_copy`] and a projection its own arm.
+/// `LOFT_NO_CAPTURED_BIND_COPY=1` answers `None`.
+fn captured_call_arm(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+    rb: &ReBind,
+) -> Option<ReArm> {
+    if !function.is_captured(v)
+        || function.is_argument(v)
+        || function.is_skip_free(v)
+        || !function.tp(v).depend().is_empty()
+        || rb.owned_ref
+        || rb.witnessed
+        || rb.buffer_kept
+        || rb.s1_substituted
+        || rb.rhs_reads_v
+        || rb.rhs_is_new_record
+        || crate::keys::captured_bind_copy_off()
+    {
+        return None;
+    }
+    let fn_nr = crate::use_analysis::callee_of(data, d_nr, value)?;
+    match first_arm(data, d_nr, function, v, value) {
+        FirstArm::CallCopy { d_nr } | FirstArm::NullableCallCopy { d_nr } => {
+            Some(ReArm::CallCopy { d_nr, fn_nr })
+        }
+        FirstArm::CallJoin { d_nr, base } | FirstArm::NullableCallJoin { d_nr, base } => {
+            Some(ReArm::Join { d_nr, base })
+        }
+        _ => None,
+    }
 }
 
 /// `@FR-H-Move` — is `value` an owned-join `??` a bind moved into its local

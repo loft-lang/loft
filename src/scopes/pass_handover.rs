@@ -287,12 +287,17 @@ fn handed_at_exit(n: &Value, data: &Data) -> Option<u16> {
 }
 
 /// The slot by which record local `r` owns the vector captured as `x` where the slot the closure
-/// reads only borrows it (`<x>__exit`).
+/// reads only borrows it (`<x>#exit`).
 fn owner_slot(data: &Data, stores: &Stores, vars: &Function, r: u16, x: u16) -> Option<u16> {
     let Type::Reference(record, _) = vars.tp(r).base() else {
         return None;
     };
-    let a = capture_slot(data, vars, *record, &format!("{}__exit", vars.name(x)));
+    let a = capture_slot(
+        data,
+        vars,
+        *record,
+        &format!("{}{}", vars.name(x), crate::data::EXIT_SLOT),
+    );
     (a != usize::MAX)
         .then(|| stores.position(data.def(*record).known_type(), &data.attr_name(*record, a)))
 }

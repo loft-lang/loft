@@ -923,12 +923,33 @@ pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer
   false
 }
 
+// `Parser::is_captured_record` (`@FR-L-CapHeap`): does the name at `n` stand for a captured record?
+// It is read out of the closure, so a link to it is a view of that record, as a link to a field
+// of it is.
+fn names_captured_record(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SName { name, member } => {
+      if member != "" || el_vars::var(vars, name) >= 0 {
+        return false;
+      }
+      for c in e.captures {
+        if c.name == name {
+          t = el_types::base(el_types::peel_link(c.tp));
+          return t is TyReference || el_convert::struct_enum(t);
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 pub fn assign_amp_place_rhs(e: el::El, vars: el_vars::Vars, rhs_syn: integer) -> boolean {
   ao = match e.p.nodes[rhs_syn] { SUnary { op, e: o } => if op == "&" { o ?? -1 } else { -1 }, _ => -1 };
   if ao < 0 {
     return false;
   }
-  if !(e.p.nodes[ao] is SName) {
+  if !(e.p.nodes[ao] is SName) || names_captured_record(e, vars, ao) {
     return true;
   }
   if e.first_pass {

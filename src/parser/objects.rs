@@ -1231,7 +1231,7 @@ impl Parser {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
                     let fn_d_nr = self.fn_value_def(fn_d_nr);
-                    *code = Value::Int(fn_d_nr as i32);
+                    *code = self.named_fn_value(fn_d_nr);
                     self.data.def_used(fn_d_nr);
                     self.record_sandbox_fn_ref(fn_d_nr);
                     self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
@@ -1516,7 +1516,7 @@ impl Parser {
             match (fq != u32::MAX).then(|| self.data.def_type(fq)) {
                 Some(DefType::Function) => {
                     let fq = self.fn_value_def(fq);
-                    *code = Value::Int(fq as i32);
+                    *code = self.named_fn_value(fq);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
                     self.refuse_breaking_fn_value(fq);
@@ -1756,7 +1756,7 @@ impl Parser {
                     match self.overload_as_value(dnr, name) {
                         Some(member) => {
                             let member = self.fn_value_def(member);
-                            *code = Value::Int(member as i32);
+                            *code = self.named_fn_value(member);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
                             self.refuse_breaking_fn_value(member);
@@ -1862,7 +1862,7 @@ impl Parser {
                 && !self.at_binding_name()
             {
                 let fn_d_nr = self.fn_value_def(fn_d_nr);
-                *code = Value::Int(fn_d_nr as i32);
+                *code = self.named_fn_value(fn_d_nr);
                 self.data.def_used(fn_d_nr);
                 self.record_sandbox_fn_ref(fn_d_nr);
                 self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
@@ -6777,6 +6777,97 @@ impl Parser {
         Some(*o)
     }
 
+    /// `@FR-H-RefSet`, `@FR-R-InPlaceLiteral` — take the reference `value` answers before the
+    /// literal's first write, for a `reference<T>` field whose value reads the literal's
+    /// destination `dest` or a view of it.
+    ///
+    /// A value that only names a place (`d`, `b.d`) reads no content, so writing the literal
+    /// first changes nothing it answers.  Nor does one written into the function's own return
+    /// buffer that reads the parameters alone: a caller hands that buffer over a parameter's
+    /// record only where the literal leaves no read of it unstaged (`@FR-R-Rebind`).  Every other
+    /// value (`if o.h.n > 1 { d } else { e }`) is bound as itself to a temp that views what the
+    /// value names: no copy is made, and the temp frees nothing.
+    fn stage_reference(
+        &mut self,
+        value: &mut Value,
+        tp: &Type,
+        dest: u16,
+        hoists: &mut Vec<Value>,
+    ) {
+        let own_buffer = self.return_buffer().is_some_and(|(_, buf)| buf == dest);
+        let reads_param_only = || {
+            !value.reads_var(dest)
+                && self
+                    .vars
+                    .store_viewers(dest)
+                    .iter()
+                    .all(|&w| self.vars.is_argument(w) || !value.reads_var(w))
+        };
+        if self.names_a_place(value) || own_buffer && reads_param_only() {
+            return;
+        }
+        let mut named: Vec<u16> = Vec::new();
+        self.reference_roots(value, &mut named);
+        let mut view = tp.without_deps();
+        for v in named {
+            view = view.depending(v);
+        }
+        let tmp = self.vars.work_refs(&view, &mut self.lexer);
+        self.change_var_type(tmp, &view);
+        self.vars.set_skip_free(tmp);
+        let reference = std::mem::replace(value, Value::Var(tmp));
+        let alias = self.cl("OpRefAlias", &[reference]);
+        hoists.push(v_set(tmp, alias));
+    }
+
+    /// Does `value` only name a place: a variable, or a field at a fixed offset of one?
+    fn names_a_place(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::Var(_) => true,
+            Value::Call(d, args) if self.data.def(*d).name() == "OpGetField" => {
+                args.first().is_some_and(|a| self.names_a_place(a))
+            }
+            _ => false,
+        }
+    }
+
+    /// The variables whose records the reference `value` answers may name, over every arm it
+    /// answers through.  A value that is none of these forms adds nothing, which leaves its
+    /// temp a view of no variable: `scopes::stored_reference_homes` then judges the temp itself.
+    fn reference_roots(&self, value: &Value, out: &mut Vec<u16>) {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                self.reference_roots(t, out);
+                self.reference_roots(f, out);
+            }
+            Value::Block(b) => {
+                if let Some(last) = b.operators.last() {
+                    self.reference_roots(last, out);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.reference_roots(last, out);
+                }
+            }
+            Value::Var(v) if !out.contains(v) => out.push(*v),
+            Value::Call(d, args) if crate::use_analysis::is_projection_op(&self.data, *d) => {
+                if let Some(base) = args.first() {
+                    self.reference_roots(base, out);
+                }
+            }
+            Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
+                if let Some(Value::Var(buf)) = args.last().map(Value::unspan)
+                    && self.vars.is_compiler_generated(*buf)
+                    && !out.contains(buf)
+                {
+                    out.push(*buf);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Does rebuilding the place `(root, off)` release a record, through a hook, that the
     /// literal's initialisers must be computed BEFORE?
     ///
@@ -7475,7 +7566,19 @@ impl Parser {
             // copied it in — and on pass 1, which has no projection road, it had been built in
             // place, leaving that attempt's `_elm_N` declared and unused.  Only what the ITEMS
             // read decides, so the receiver is masked first; `[vb.inner.n]` still declines.
-            let staged = if let Some((xv, xoff)) = self_read_root
+            // `@FR-H-RefSet` — a `reference<T>` field stores the reference itself, so what is
+            // staged for one is the reference, never a copy of its record: the copy is the
+            // frame's, freed at its end under the reference just stored (loft#3063).
+            let stored_reference = matches!(td.base(), Type::Reference(_, deps) if deps.is_pointer_marker())
+                && !crate::keys::staged_reference_off();
+            if stored_reference
+                && let Some((xv, xoff)) = self_read_root
+                && self.reads_place(&value, xv, xoff)
+            {
+                self.stage_reference(&mut value, &exp_tp, xv, &mut sinks.hoists);
+            }
+            let staged = if !stored_reference
+                && let Some((xv, xoff)) = self_read_root
                 && (if primed {
                     let mut items = value.clone();
                     mask_receiver(&mut items, &receiver);

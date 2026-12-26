@@ -1067,13 +1067,13 @@ fn exit_hand_capture(
             data,
             function,
             record,
-            &format!("{}__exit", function.name(c)),
+            &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
         ) != usize::MAX;
     plain.then_some(true)
 }
 
 /// loft#2889, `@FR-L-CapOwn` — the release of `v` where a build in [`CaptureBuilds::exit_hands`]
-/// captured the store it holds: the store goes to the `__exit` slot of the record the field
+/// captured the store it holds: the store goes to the `#exit` slot of the record the field
 /// holds NOW, made where the field holds none (a callee wrote a lambda that captures nothing).
 /// That record's cascade is the store's one release, on every run; the null test picks where
 /// the record comes from, never who releases.
@@ -1098,7 +1098,7 @@ pub(super) fn exit_handover(
                 data,
                 function,
                 *record,
-                &format!("{}__exit", function.name(c)),
+                &format!("{}{}", function.name(c), crate::data::EXIT_SLOT),
             );
             if a == usize::MAX {
                 continue;
@@ -2060,7 +2060,9 @@ pub(super) fn record_lets_go(record: u16, off: i32, data: &Data) -> Value {
 /// Every record in `owners` adopted the capture, at field offset `off`.  First, each record
 /// that is there and is not one the return hands out (by store identity) lets go of the field,
 /// so its cascade, run at its own release later in this sweep, frees nothing of it: a record
-/// left behind never frees (`(L-CapOwn)`).  `rets` are the fn-refs this return may hand out.
+/// left behind never frees (`(L-CapOwn)`).  `rets` are the fn-refs this return may hand out, and
+/// `captors` the closures it may hand out that hold the record in a slot of theirs, one list per
+/// owner ([`super::capture_adoption::leaver_slots`]).
 /// Then the frame frees the store unless a record still holds the field — the one that
 /// leaves, which takes the release over.  With none returned every record lets go and the
 /// frame's release is the one.
@@ -2068,6 +2070,7 @@ pub(super) fn free_unless_leaver_holds(
     v: u16,
     owners: &[(u16, i32)],
     rets: &[u16],
+    captors: &[Vec<super::capture_adoption::LeaverSlot>],
     hook: Option<Value>,
     data: &Data,
 ) -> Value {
@@ -2085,7 +2088,7 @@ pub(super) fn free_unless_leaver_holds(
         )
     };
     let mut out = Vec::new();
-    for &(r, off) in owners {
+    for (i, &(r, off)) in owners.iter().enumerate() {
         let detach = Value::Call(
             data.def_nr("OpSetDbRef"),
             vec![
@@ -2105,6 +2108,38 @@ pub(super) fn free_unless_leaver_holds(
                 Value::Null,
             )
         });
+        // Nor held by a closure the return hands out, down to the slot that names the record.
+        let distinct = |r: u16, held: Value| {
+            Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), held])
+        };
+        let detach = captors
+            .get(i)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .rev()
+            .fold(detach, |inner, slot| {
+                let mut holds = Value::Boolean(true);
+                if let (Some(h), Some(&(outer, _))) = (slot.ret, slot.path.last()) {
+                    holds = v_if(
+                        distinct(outer, call("OpFnRefClosure", h, data)),
+                        Value::Boolean(false),
+                        holds,
+                    );
+                }
+                for (n, &(captor, at)) in slot.path.iter().enumerate() {
+                    let inner_record = if n == 0 { r } else { slot.path[n - 1].0 };
+                    holds = v_if(
+                        present(captor),
+                        v_if(
+                            distinct(inner_record, field(captor, at)),
+                            Value::Boolean(false),
+                            holds,
+                        ),
+                        Value::Boolean(false),
+                    );
+                }
+                v_if(holds, Value::Null, inner)
+            });
         out.push(v_if(present(r), detach, Value::Null));
     }
     let kept = owners
@@ -2185,7 +2220,7 @@ fn frame_local_name(data: &Data, function: &Function, record: u32, a: usize) -> 
     if let Some((digits, local)) = name.strip_prefix('f').and_then(|r| r.split_once("__"))
         && !digits.is_empty()
         && digits.bytes().all(|b| b.is_ascii_digit())
-        && data.def(record).label().starts_with("__closure_u_")
+        && data.def(record).is_union_record()
     {
         return if digits.parse::<u32>().is_ok_and(|f| ids.contains(&f)) {
             local.to_string()

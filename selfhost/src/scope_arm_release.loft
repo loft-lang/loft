@@ -228,6 +228,63 @@ pub fn possible_records(f: ir::Function, code: ir::Node, c: integer) -> vector<i
   h.records
 }
 
+// `@FR-L-CapOne` — where record local `record` may be held at an exit that hands out the fn-refs
+// `rets` besides in one of those: in the slot of a closure that captured the fn-ref the record was
+// bound to and is handed out itself, through any depth of captors.
+pub fn leaver_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, record: integer, rets: vector<integer>) -> vector<scope_capture_builds::LeaverSlot> {
+  out: vector<scope_capture_builds::LeaverSlot> = [];
+  if env_variable("LOFT_NO_CAPTOR_LEAVER") != null {
+    return out;
+  }
+  names: vector<scope_scan::VarList> = [];
+  for h in 0..scope_fn::count(f) {
+    if scope_fn::base(scope_fn::tp(f, h)) is TyFunction && !scope_fn::fn_label(f, h).starts_with("__ret_") {
+      names += [scope_scan::VarList { v: h, items: possible_records(f, s.def_code, h) }];
+    }
+  }
+  slots_walk(s, b, f, rets, names, record, [], out);
+  out
+}
+
+fn slots_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, rets: vector<integer>, names: vector<scope_scan::VarList>, r: integer, path: vector<integer>, out: vector<scope_capture_builds::LeaverSlot>) {
+  unnamed = true;
+  handed: vector<integer> = [];
+  for e in names {
+    if !scope_fn::has(e.items, r) {
+      continue;
+    }
+    unnamed = false;
+    if scope_fn::has(rets, e.v) {
+      handed += [e.v];
+    }
+    captors = scope_capture_adoption::leaving_captors(s, b, f, e.v);
+    for big in captors {
+      if big#index % 2 != 0 || big == r || len(path) >= 16 {
+        continue;
+      }
+      on_path = false;
+      for p in path {
+        if p#index % 2 == 0 && p == big {
+          on_path = true;
+        }
+      }
+      if !on_path {
+        slots_walk(s, b, f, rets, names, big, path + [big, captors[big#index + 1]!], out);
+      }
+    }
+  }
+  if len(path) == 0 {
+    return;
+  }
+  if unnamed {
+    // Built as it is returned: no name holds it but the return.
+    out += [scope_capture_builds::LeaverSlot { path: path, ret: -1 }];
+  }
+  for h in handed {
+    out += [scope_capture_builds::LeaverSlot { path: path, ret: h }];
+  }
+}
+
 const LAST = 1000000000;
 
 fn follow(h: Holding, n: ir::Node, v: integer, before: integer) {

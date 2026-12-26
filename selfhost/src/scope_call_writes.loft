@@ -838,6 +838,14 @@ fn written_names_of_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, cp: in
   }
 }
 
+// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
+pub fn lambda_writes_capture(b: ir::Bundle, d_nr: integer, at: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
+  nd = len(b.data.definitions);
+  cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
+  cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
+  scope_fn::has(lambda_written_fields(b, d_nr, cd, cm, []), at)
+}
+
 pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {
   cd = if len(cw_done) > 0 { cw_done } else { memo_done(b) };
   cm = if len(cw_mask) > 0 { cw_mask } else { memo_mask(b) };

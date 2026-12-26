@@ -338,6 +338,16 @@ impl ViewWalk<'_> {
     /// The places `at` may stand for, itself first, each with the names passed on the way.
     /// Past a plain bind only when `through_plain`.
     fn places_of(&self, at: Named, through_plain: bool) -> Vec<Reached> {
+        self.places_by(at, through_plain, |x| self.stands_for(x))
+    }
+
+    /// [`Self::places_of`], where `stands_for` says what a name stands for.
+    fn places_by(
+        &self,
+        at: Named,
+        through_plain: bool,
+        stands_for: impl Fn(u16) -> Vec<Named>,
+    ) -> Vec<Reached> {
         let mut out: Vec<Reached> = vec![(at, Vec::new())];
         let mut i = 0;
         while i < out.len() && out.len() < 64 {
@@ -346,7 +356,7 @@ impl ViewWalk<'_> {
             if !through_plain && self.names().plain.contains(&x.var) {
                 continue;
             }
-            for n in self.stands_for(x.var) {
+            for n in stands_for(x.var) {
                 if n.var == at.var || via.contains(&n.var) || n.var == x.var {
                     continue;
                 }
@@ -371,6 +381,25 @@ impl ViewWalk<'_> {
             }
         }
         out
+    }
+
+    /// The plain binds `v` was read through, and where in each (`k = x.m[0]; y = k.v[0]`: `y`
+    /// lies in `k`).  An open view names the root it resolves to, `x`; a write through a plain
+    /// bind goes to that bind's own copy, which `v` views once there is one.
+    fn plain_names_of(&self, v: u16) -> Vec<Reached> {
+        let names = self.names();
+        let itself = Named {
+            var: v,
+            field: 0,
+            depth: 0,
+            index: None,
+            exact: true,
+        };
+        let mut through = self.places_by(itself, true, |x| {
+            names.of.get(&x).cloned().unwrap_or_default()
+        });
+        through.retain(|(n, _)| n.var != v && names.plain.contains(&n.var));
+        through
     }
 
     /// The variables of [`Self::places_of`].
@@ -422,6 +451,16 @@ impl ViewWalk<'_> {
         let f = fields.iter().find(|f| u32::from(f.position) == off)?;
         let a = self.data.attr(*rec, &f.name);
         (a != usize::MAX).then(|| self.data.attr_type(*rec, a).base().clone())
+    }
+
+    /// Is a value of `tp` a tag and the payload it decides on (a struct-enum, a slot that may be
+    /// null)?  Its tag written, the payload beside it is another one or none.
+    fn is_tagged(&self, tp: Option<&Type>) -> bool {
+        match tp {
+            Some(Type::Enum(_, payload, _)) => *payload,
+            Some(Type::Reference(d, _)) => self.data.def_type(*d) != DefType::Struct,
+            _ => false,
+        }
     }
 
     /// Can the change `w` be seen in a value of `view`'s type?  Two places that share storage
@@ -563,7 +602,8 @@ impl ViewWalk<'_> {
             if v == n.var || hit.contains(&v) {
                 continue;
             }
-            let views = self.places_of(view, true);
+            let mut views = self.places_of(view, true);
+            views.extend(self.plain_names_of(v));
             if (views.iter().any(|(p, _)| aliased.contains(&p.var))
                 || self.meet(&write, &views, span, self.view_size(v)))
                 && self.shows(v, changed)
@@ -604,13 +644,15 @@ impl ViewWalk<'_> {
                     },
                     _ => None,
                 };
-                let whole = matches!(name, "OpCopyRecord" | "OpMoveField");
+                let tp = self.place_type(target);
+                let whole = matches!(name, "OpCopyRecord" | "OpMoveField")
+                    || name == "OpSetEnum" && slot == Some(0) && self.is_tagged(tp.as_ref());
                 for at in self.written_at(target, slot.unwrap_or(ANY_FIELD)) {
                     writes.push((
                         at,
                         if whole { u32::MAX } else { 1 },
                         Changed {
-                            tp: self.place_type(target),
+                            tp: tp.clone(),
                             scalar: slot.is_some() && scalar_set(name),
                         },
                     ));
@@ -742,7 +784,8 @@ impl ViewWalk<'_> {
             if written.contains(&v) || hit.iter().any(|(h, _)| *h == v) {
                 continue;
             }
-            let views = self.vars_at(view.var, true);
+            let mut views = self.vars_at(view.var, true);
+            views.extend(self.plain_names_of(v).into_iter().map(|(n, _)| n.var));
             let by_name = |r: u16| {
                 self.vars_at(r, false).iter().any(|w| {
                     views.contains(w) || self.aliases_of(*w).iter().any(|a| views.contains(a))
@@ -846,6 +889,11 @@ pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Ve
         Some((var, at)) if v >= at.min(var) => None,
         _ => Some(v),
     };
+    // Two captures that may be one record stand in one variable: it is its own alias.
+    let captures_share = |v: u16| {
+        matches!(function.tp(v).base(), Type::Reference(rec, _)
+            if crate::data::captures_may_share(data, *rec))
+    };
     (0..function.count())
         .filter(|&v| function.is_argument(v))
         .filter_map(|v| {
@@ -855,6 +903,11 @@ pub(super) fn param_aliases(function: &Function, data: &Data) -> HashMap<u16, Ve
                     Some((var, at)) if at == p => var,
                     _ => p,
                 })
+                .chain(
+                    closure
+                        .filter(|&(var, _)| var == v && captures_share(var))
+                        .map(|(var, _)| var),
+                )
                 .collect();
             (!others.is_empty()).then_some((v, others))
         })

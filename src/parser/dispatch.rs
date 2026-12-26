@@ -384,6 +384,21 @@ impl Parser {
             .all(|p| p.value != crate::data::Value::Null)
     }
 
+    /// File `source`, held in a template's body as a definition it declares: `likely` where
+    /// that is one.  A header renumbers every definition a travelling body names, while a
+    /// file's own number differs per program.  `Int(-1)` for no file (`u16::MAX`).
+    fn file_member(&self, source: u16, likely: u32) -> Value {
+        let declares = |d: u32| self.data.def(d).source == source;
+        let member = if source == u16::MAX {
+            None
+        } else if likely < self.data.definitions() && declares(likely) {
+            Some(likely)
+        } else {
+            (0..self.data.definitions()).find(|&d| declares(d) && self.data.def(d).pub_visible)
+        };
+        Value::Int(member.map_or(-1, |d| d as i32))
+    }
+
     /// `(G-Mono)` for a call written inside a generic (@PLN165 B3b, @FR-G-Select): where an argument is typed
     /// by a type VARIABLE, which member of the name's overload set the call reaches depends on
     /// what the variable becomes — `wrap<U>` calling `show(x)` reaches `show(x: Cat)` in the
@@ -425,10 +440,9 @@ impl Parser {
             return None;
         }
         let ret = ret.without_deps();
-        let home = i32::from(self.data.source);
         let mut ops = vec![
-            Value::Int(i32::from(source)),
-            Value::Int(home),
+            self.file_member(source, selected),
+            self.file_member(self.data.source, self.context),
             Value::Text(name.to_string()),
         ];
         for (v, t) in list.iter().zip(types) {

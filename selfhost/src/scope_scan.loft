@@ -2470,6 +2470,11 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
       temps += [t];
     }
   }
+  for t in scope_capture_adoption::viewed_temp_holders(b, f, c, list_of(s.lift_viewers, c)) {
+    if !scope_fn::has(temps, t) {
+      temps += [t];
+    }
+  }
   buffers: vector<integer> = [];
   for e in s.capture_build_backing.buffer_adopted {
     hit = false;
@@ -2651,7 +2656,10 @@ fn prologue_reservations(body: ir::Node, x: integer) -> integer {
 // `disturbed-write:local` else, at the disturbing statement (`vp_views`' entry: function, file,
 // line, detail).
 pub fn vp_census_view(s: Scopes, f: ir::Function, v: integer) {
-  row = s.vp_views[v] ?? "";
+  vp_census_row(s.vp_views[v] ?? "", f, v);
+}
+
+pub fn vp_census_row(row: text, f: ir::Function, v: integer) {
   if row == "" {
     return;
   }

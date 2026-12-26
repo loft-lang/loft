@@ -1486,7 +1486,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       vpcode = ir::NdNull;
       if !e.first_pass {
         vptxt = vpxs[0]!.code;
-        if !(vpxs[0]!.tp is TyText) {
+        if !(el_types::base(vpxs[0]!.tp) is TyText) {
           vpc = el_convert::convert(e, vars, vptxt, vpxs[0]!.tp, ir::TyText { dep: [] }, false);
           if vpc == null {
             el::refuse(e, "a `vector<{vpe}>.parse` argument that converts to no text");
@@ -2490,7 +2490,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // `a.0 += [k]`: the ordinary append over the member (`parse_append_vector`) — a `_vec_N`
         // naming it, sized, each item pushed, and the member set to it where it was null.
         app_inner = match el_types::base(mt) { TyVector { inner: ai } => ai, _ => ir::TyVoid };
-        if op == "+=" && !(app_inner is TyVoid) && (el_ex_literal::push_op(app_inner) != "" || app_inner is TyText) && match e.p.nodes[rhs!] { SVecLit { items: ais } => len(ais) > 0 && len([for aii in ais if (e.p.nodes[aii] is SRepeat) { aii }]) == 0, _ => false } {
+        if op == "+=" && !(app_inner is TyVoid) && (el_ex_literal::push_op(app_inner) != "" || el_types::base(app_inner) is TyText) && match e.p.nodes[rhs!] { SVecLit { items: ais } => len(ais) > 0 && len([for aii in ais if (e.p.nodes[aii] is SRepeat) { aii }]) == 0, _ => false } {
           aitems = match e.p.nodes[rhs!] { SVecLit { items: ais2 } => ais2, _ => [] };
           vt2 = el_types::with_deps(el_types::without_deps(el_types::base(mt)), [tvar]);
           av = el_vars::create_unique(vars, "vec", vt2);
@@ -2513,14 +2513,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           el_vars::in_use(vars, tvar, true);
           aat = ir::NdVar { n: av };
           aops: vector<ir::Node> = [el_ir::v_set(av, ir::NdTupleGet { var: tvar, idx: tix }), el::cl(e, "OpPreAllocVector", [aat, ir::NdInt { n: len(aitems) }, ir::NdInt { n: elem_size(app_inner) }])];
-          tvk = if app_inner is TyText { el_ex_base::vector_store(e, app_inner, "text") } else { -1 };
+          tvk = if el_types::base(app_inner) is TyText { el_ex_base::vector_store(e, el_types::base(app_inner), "text") } else { -1 };
           for ax in axs {
             asv = stored(e, vars, ax, app_inner);
             if asv == null {
               refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {type_kind(ax.tp)}");
               return ex(ir::NdNull, ir::TyVoid);
             }
-            if app_inner is TyText {
+            if el_types::base(app_inner) is TyText {
               aops += [
                 el_ir::v_set(aelm, el::cl(e, "OpNewRecord", [aat, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])),
                 el::cl(e, "OpSetText", [ir::NdVar { n: aelm }, ir::NdInt { n: 0 }, asv!]),
@@ -2584,7 +2584,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // appended — then stored (each `+=` takes its own `__work_N`).
         // (Minted on the second pass alone: the first pass's work texts are numbered without it,
         // and a text tail's buffer promoted there keeps its name.)
-        if op == "+=" && mt is TyText && (el_types::base(tx.tp) is TyText || e.first_pass) {
+        if op == "+=" && el_types::base(mt) is TyText && (el_types::base(tx.tp) is TyText || e.first_pass) {
           if e.first_pass {
             return ex(ir::NdNull, ir::TyVoid);
           }
@@ -3226,10 +3226,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     SName { name: rn, member: rm } => rm == "" && el_vars::var(vars, rn) >= 0 && el_vars::var(vars, rn) != v && el_vars::tp(vars, el_vars::var(vars, rn)) is TyVector,
     _ => false
   };
-  // A `&text` parameter written whole writes the caller's text: a plain `Set` (`F-ParamRef`).
+  // A `&text` or `&text?` parameter written whole writes the caller's text: a plain `Set`
+  // (`F-ParamRef`; the `?` is another spelling of the same place, `@FR-N-Shape`).
   // (…so is one bound a call's answer, `out = tag(…)`; and `t = t + …` appends through the
   // link, the self-append below.)
-  ref_text = match el_vars::tp(vars, v) { TyRefVar { inner } => inner is TyText, _ => false };
+  ref_text = match el_vars::tp(vars, v) { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false };
   keyed_lit_rebind = (e.p.nodes[rhs!] is SVecLit) && (el_vars::tp(vars, v) is TyHash || el_vars::tp(vars, v) is TySorted || el_vars::tp(vars, v) is TyIndex) && !el_vars::is_compiler_generated(vars, v) && !hidden_param(e, vars, v) && !el_ex_closure::mentions_name(e, rhs!, el_vars::name_of(vars, v));
   if !link && !from_vector && !ref_text && !keyed_lit_rebind && vars.vars[v].argument && !el_ex_call::scalar(el_types::base(el_vars::tp(vars, v))) && !(el_types::base(el_vars::tp(vars, v)) is TyText) && !hidden_param(e, vars, v) {
     el::refuse(e, "a rebound parameter of a heap type: `{el_vars::name_of(vars, v)}` from {syn_kind(e, rhs!)}");
@@ -3571,6 +3572,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     x = ex(rx!.code, el_types::with_deps(rx!.tp, kept_deps));
   }
+  // A capture a guard proved present links the record the slot holds, as `&u!` does: pass 1 met it
+  // as a variable, whose type is the record's.
+  if op == "=" && amp_rhs && v >= 0 && is_nullable_wrapper(e, x.tp) {
+    hx = el_ex_into::dense_read(e, vars, x, el_types::without_deps(el_vars::tp(vars, v)));
+    x = ex(hx.code, if hx.tp is TyOptional { el_types::base(hx.tp) } else { hx.tp });
+  }
+  if op == "=" && !amp_rhs && v >= 0 && amp_live && el_ex_assign_link::refuse_other_variant(e, el_types::base(el_vars::tp(vars, v)), x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // (…and a struct enum's `E?` field slot bound to a local is the pointer too,
   // `read_through_enum_slot`.)
   if op == "=" && !is_nullable_wrapper(e, x.tp) && !(match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false }) {
@@ -3910,6 +3920,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     _ => {}
   }
   if el_vars::tp(vars, v) == ir::TyRefVar { inner: ir::TyText { dep: [] } } && x.tp is TyNull && len([for ntb in e.nullable_text_bufs if ntb.d == e.context && ntb.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
+    x = ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvTextFromNull", []) }, ir::TyOptional { inner: ir::TyText { dep: [] } });
+  }
+  // `@FR-B-Ref-Write`: a `null` written through a `&text?` is the text's own null.
+  if x.tp is TyNull && match el_vars::tp(vars, v) { TyRefVar { inner: nti } => nti is TyOptional && el_types::base(nti) is TyText, _ => false } {
     x = ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvTextFromNull", []) }, ir::TyOptional { inner: ir::TyText { dep: [] } });
   }
   promoted_text = (match el_vars::tp(vars, v) { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false }) && el_types::base(x.tp) is TyText;

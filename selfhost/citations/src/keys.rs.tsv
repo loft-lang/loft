@@ -4,6 +4,7 @@ port	lib/loft_ir/src/ir.loft
 port	selfhost/src/el_yield_fn.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C127	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-H-RefSet	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_ex_into::stage_reference`), and cites the rule there.
 registered	@C155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Op-Const	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_definitions::const_operand`), and cites the rule there.
 registered	@C80	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.

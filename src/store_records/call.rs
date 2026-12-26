@@ -1890,6 +1890,22 @@ impl Run<'_> {
         {
             Self::carry_points(&mut s, src, dst);
         }
+        // A callee makes its answer anew in the buffer it is handed: what the record there
+        // referred to before is gone.
+        let refilled = if super::helper_links() {
+            def.hidden_return_buffer_attr()
+                .and_then(|i| match args.get(i).map(Value::unspan) {
+                    Some(Value::Var(b)) => Some(*b),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        if let Some(b) = refilled {
+            s.points.remove(&b);
+            s.carried.remove(&b);
+            s.linked.remove(&b);
+        }
         // …and a callee's copy between two of its arguments (`fn put(o: Bag, v: vector<H>) {
         // o.items = v }`), from the callee's own records (`Run::carries`).
         if let Some(pairs) = self.carries.pairs.get(&d) {
@@ -1936,6 +1952,12 @@ impl Run<'_> {
                 }
             }
         }
+        self.refilled = refilled.map(|b| super::Refill {
+            buffer: b,
+            points: s.points.get(&b).cloned(),
+            carried: s.carried.get(&b).cloned(),
+            linked: s.linked.get(&b).cloned(),
+        });
         // A null written into a capture slot (`OpSetDbRef(w, off, OpNullRefSentinel())`, a
         // stand-down letting a record give up its capture): the slot holds null from here.
         if d == ops.set_dbref

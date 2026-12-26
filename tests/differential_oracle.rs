@@ -208,9 +208,8 @@ fn wasm_toolchain_present() -> bool {
     target && wasmtime
 }
 
-/// The THIRD backend: compile `path` to `wasm32-wasip2` (`--native-wasm`) and run
-/// it under `wasmtime`, capturing the program's observable outcome. WASM shares the
-/// native Rust generator, so this pins interp == native == WASM by construction. A
+/// The THIRD backend: compile `path` for WebAssembly (`--native-wasm`, the C the native build
+/// writes) and run it under `wasmtime`, capturing the program's observable outcome.  A
 /// COMPILE failure (a codegen shape that breaks wasm — the compound-`&&` /
 /// format-hook / text-if class this cycle broke BOTH native and wasm) is returned
 /// as the compile outcome, which reads as a static reject and is caught by the
@@ -241,6 +240,8 @@ fn run_wasm(path: &Path) -> Option<ModeRun> {
         });
     }
     let run = loft::platform::process::harness_command("wasmtime")
+        // A halt unwinds through WebAssembly exceptions, which some releases leave off.
+        .args(["-W", "exceptions=y"])
         .arg(&out)
         .output()
         .unwrap_or_else(|e| panic!("failed to run wasmtime: {e}"));
@@ -375,7 +376,7 @@ fn halt_opt_out(path: &Path) -> Option<String> {
 /// Run the whole corpus on both backends; a divergence on ANY program is a
 /// caught cross-backend bug. Heavy (rustc per program) — `#[ignore]` by default.
 #[test]
-#[ignore = "differential oracle — runs nightly in ci.yml's `test` job (the Differential oracle step); by hand: --test differential_oracle -- --ignored"]
+#[ignore = "differential oracle — runs nightly in ci.yml's `test` job (the Differential oracle step) and on integration-ready; by hand: --test differential_oracle -- --ignored"]
 fn oracle_corpus_agrees_across_backends() {
     let mut report = Vec::new();
     for path in corpus() {
@@ -462,7 +463,7 @@ fn oracle_corpus_agrees_across_backends() {
             let t = run_mode("--interpret", &twin_path, &[]);
             d.extend(twin_divergences(&interp, &t, &twin));
         }
-        // THIRD backend: headless WASM (wasm32-wasip2 / wasmtime), when the toolchain is present.
+        // THIRD backend: headless WASM (wasmtime), when the toolchain is present.
         // wasm shares the native Rust generator, so a shape that compiles native but breaks wasm —
         // OR breaks BOTH (the compound-&& / format-hook / text-if class this cycle) — is caught here.
         if let Some(why) = wasm_opt_out(&path) {

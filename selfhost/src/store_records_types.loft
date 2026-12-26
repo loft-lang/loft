@@ -880,6 +880,15 @@ pub fn sum_eq(x: Summary, y: Summary) -> boolean {
 }
 
 pub struct TakenSlot { off: integer, sk: integer }
+// `Refill`: the references the record a call made in `buffer` holds.  A bind of the answer to the
+// buffer's own variable (`h = f(s, h)`) forgets what the variable held before it; these are what it
+// holds after.
+pub struct Refill {
+  pub buffer: integer,
+  pub points: vector<Pt>,
+  pub linked: vector<Pt>,
+}
+
 pub struct HostedIn { record: integer, h: integer, slot: integer }
 pub struct FieldTook { h: integer, slot: integer, sk: integer, ends: boolean }
 
@@ -1016,6 +1025,9 @@ pub struct Run {
   // The struct and field each closure record built in a field stands in, and the stores those
   // records hold, with whether the record releases each.
   pub hosted_in: vector<HostedIn>,
+  // `Run::refilled`: what the last call left in the buffer it was handed (`@FR-H-RefHome`), or
+  // none.
+  pub refilled: vector<Refill>,
   pub fields_took: vector<FieldTook>,
   pub answer: Summary,
   pub answer_holds: boolean,

@@ -44,6 +44,7 @@ use el_ex_deliver;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
+use el_ex_return;
 use el_ex_name;
 use el_ex_proof;
 use el_ex_tuple;
@@ -738,7 +739,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
                 reads = true;
               }
             }
-            if reads {
+            stored_tp = if el::def(e, def_nr).name == "OpSetDbRef" { stored_reference_type(e, d, args[1]!) } else { ir::TyVoid };
+            if reads && !(stored_tp is TyVoid) {
+              held = stage_reference(e, vars, args[-1]!, stored_tp, v, staged);
+              ops[op#index] = ir::NdCall { def_nr: def_nr, args: args[..-1] + [held] };
+            } else if reads {
               // Typed as the value it holds (`exp_tp`): a block declares it, borrows included.
               tp = match el_ir::unspan(args[-1]) {
                 NdBlock { block } => block[0].result[0] ?? el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0],
@@ -2060,7 +2065,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         if !e.first_pass && len(vars.lit_place) == 1 {
           lroot0 = if vars.lit_root >= 0 { vars.lit_root } else { v };
           lplace0 = vars.lit_place[0]!;
-          if !(at is TyOptional) && struct_ref(e, at) >= 0 && !el_types::is_pointer(at) && !el_types::owns_droppable(e, struct_ref(e, at), []) && (el_ir::unspan(fc!) is NdVar || el_ex_copy::record_read(e, el_ir::unspan(fc!))) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+          if el_types::is_pointer(el_types::base(at)) && env_variable("LOFT_NO_STAGED_REFERENCE") == null && literal_place_read(e, vars, fc!, lroot0, lplace0) {
+            fc = stage_reference(e, vars, fc!, at, lroot0, vars.lit_stage);
+          } else if !(at is TyOptional) && struct_ref(e, at) >= 0 && !el_types::is_pointer(at) && !el_types::owns_droppable(e, struct_ref(e, at), []) && (el_ir::unspan(fc!) is NdVar || el_ex_copy::record_read(e, el_ir::unspan(fc!))) && literal_place_read(e, vars, fc!, lroot0, lplace0) {
             if nearest_root_field_off(e, lplace0, lroot0) >= 0 {
               lfd = struct_ref(e, at);
               lfk = ir::NdInt { n: el::def(e, lfd).known_type };
@@ -2232,6 +2239,85 @@ fn open_field_reads(n: ir::Node, t: integer) -> vector<ir::Node> {
     out += open_field_reads(c, t);
   }
   out
+}
+
+// The type of the `reference<T>` field of struct `d` at byte `pos`, or void for any other field.
+fn stored_reference_type(e: el::El, d: integer, pos: ir::Node) -> ir::TypeT {
+  if env_variable("LOFT_NO_STAGED_REFERENCE") != null {
+    return ir::TyVoid;
+  }
+  at_byte = match el_ir::unspan(pos) { NdInt { n: p } => p, _ => -1 };
+  for a in el::def(e, d).attributes {
+    if at_byte >= 0 && field_position(e, d, a.name) == at_byte && el_types::is_pointer(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
+      return a.typedef[0]!;
+    }
+  }
+  ir::TyVoid
+}
+
+// `@FR-H-RefSet`, `@FR-R-InPlaceLiteral` (`Parser::stage_reference`): what a `reference<T>` field
+// of a literal written into `dest` stores, its value reading `dest` or a view of it.  A value that
+// only names a place reads no content, and one written into the function's own return buffer that
+// reads the parameters alone is staged by no one: both stay as they are.  Every other value is
+// bound as itself, ahead of the literal's first write, to a temp that views what the value names:
+// never a copy, whose record ends with the frame (loft#3063).
+fn stage_reference(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT, dest: integer, before: vector<ir::Node>) -> ir::Node {
+  if names_a_place(e, value) {
+    return value;
+  }
+  if el_ex_return::return_buffer(e, vars) == dest && !el_ir::reads_var(value, dest) {
+    params_only = true;
+    for w in el_ex_copy::store_viewers(vars, dest) {
+      if !vars.vars[w].argument && el_ir::reads_var(value, w) {
+        params_only = false;
+      }
+    }
+    if params_only {
+      return value;
+    }
+  }
+  named: vector<integer> = [];
+  reference_roots(e, vars, value, named);
+  view = el_types::with_deps(el_types::without_deps(tp), named);
+  tmp = el_vars::work_ref(vars, view);
+  _ = el_vars::change_var_type(e, vars, tmp, view);
+  el_vars::set_skip_free(vars, tmp, "stage_reference");
+  before += [el_ir::v_set(tmp, el::cl(e, "OpRefAlias", [value]))];
+  ir::NdVar { n: tmp }
+}
+
+// Does `value` only name a place: a variable, or a field at a fixed offset of one?
+fn names_a_place(e: el::El, value: ir::Node) -> boolean {
+  match el_ir::unspan(value) {
+    NdVar { n: _ } => true,
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) > 0 && names_a_place(e, args[0]!),
+    _ => false
+  }
+}
+
+// The variables whose records the reference `value` answers may name, over every arm it answers
+// through.  Any other form adds nothing: `check_stored_reference_homes` then judges the temp itself.
+fn reference_roots(e: el::El, vars: el_vars::Vars, value: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(value) {
+    NdIf { t, f } => {
+      reference_roots(e, vars, t, out);
+      reference_roots(e, vars, f, out);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { reference_roots(e, vars, block[0]!.operators[-1]!, out); },
+    NdInsert { items } => if len(items) > 0 { reference_roots(e, vars, items[-1]!, out); },
+    NdVar { n } => if !out.contains(n) { out += [n]; },
+    NdCall { def_nr, args } => {
+      if projection_op(el::def(e, def_nr).name) {
+        if len(args) > 0 { reference_roots(e, vars, args[0]!, out); }
+      } else if !starts_with(el::def(e, def_nr).name, "Op") && len(args) > 0 {
+        match el_ir::unspan(args[-1]!) {
+          NdVar { n: buf } => if el_vars::is_compiler_generated(vars, buf) && !out.contains(buf) { out += [buf]; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
 }
 
 // `reads_place(value, root, off)`: does `value` read the destination's root variable — every

@@ -376,7 +376,9 @@ impl Run<'_> {
                 } else {
                     Vec::new()
                 };
+                self.refilled = None;
                 let (mut st, out) = self.assign(v, *x, val, st)?;
+                let refilled = self.refilled.take();
                 if child_rec {
                     if let Some((h, slot, _)) = self.hosted_place(val, "OpChildRec") {
                         self.hosted_in.insert(*x, (h, slot));
@@ -416,6 +418,9 @@ impl Run<'_> {
                 for src in carried_from {
                     if src != *x {
                         Self::carry_points(&mut st, src, *x);
+                    } else if let Some(r) = refilled.as_ref().filter(|r| r.buffer == src) {
+                        // `h = f(s, h)`: the answer is `h`'s own record, made anew by the call.
+                        r.put_back(&mut st);
                     }
                 }
                 self.frame_reads(&mut st, *x, val);

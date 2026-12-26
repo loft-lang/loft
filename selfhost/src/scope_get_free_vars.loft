@@ -21,6 +21,7 @@ use scope_witness;
 use scope_closure_keep;
 use scope_capture_builds;
 use scope_capture_adoption;
+use scope_arm_release;
 use opt_names;
 
 // The frees a scope exit emits.  Free placement is
@@ -59,7 +60,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   for v in vars {
     t = scope_fn::tp(f, v);
     gated_record = env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null && s.closure_keep.plain_rebound && scope_fn::has(s.closure_keep.records, v);
-    if v == ret_var || scope_fn::has(s.moved_join_vars, v) {
+    if v == ret_var || scope_fn::has(delivered.built, v) || scope_fn::has(s.moved_join_vars, v) {
       continue;
     }
     // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
@@ -904,7 +905,13 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       scope_scan::set_add(rets, ret_var);
     }
     rets = scope_tuple_members::sorted_ints(rets);
-    guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, owner_hook(s, b, f, v, guarded_hooks))];
+    captors: vector<scope_capture_builds::OwnerSlots> = [];
+    for o in owners {
+      if o#index % 2 == 0 {
+        captors += [scope_capture_builds::OwnerSlots { slots: scope_arm_release::leaver_slots(s, b, f, o, rets) }];
+      }
+    }
+    guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, captors, owner_hook(s, b, f, v, guarded_hooks))];
   } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {

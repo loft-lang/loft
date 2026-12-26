@@ -283,12 +283,22 @@ impl Cx<'_> {
             );
             rows.push(format!("[{tp}] = {row}"));
         }
+        // A split build's table is the link's, read by every unit (`Cx::parse_number`).
+        let (storage, types_of) = if self.split_units.get() {
+            ("", "")
+        } else {
+            (
+                "static ",
+                "static const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_types; }\n",
+            )
+        };
         let _ = writeln!(
             out,
-            "static const loft_ptype loft_ptypes[{}] = {{ {} }};\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_types; }}",
+            "{storage}const loft_ptype loft_ptypes[{}] = {{ {} }};",
             u32::from(last) + 1,
             rows.join(", ")
         );
+        out.push_str(types_of);
         out
     }
 
