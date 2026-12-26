@@ -145,11 +145,13 @@ fn rewrite_block(
         let Some(at) = data.def(callee).hidden_return_buffer_attr() else {
             continue;
         };
+        let Some(&Value::Var(buffer)) = cargs.get(at).map(Value::unspan) else {
+            continue;
+        };
         if !matches!(
             data.def(callee).attributes()[at].typedef.base(),
             Type::Vector(..)
-        ) || !matches!(cargs.get(at).map(Value::unspan), Some(Value::Var(_)))
-        {
+        ) {
             continue;
         }
         // The append: `dst += k`, a later statement of this block.
@@ -196,6 +198,8 @@ fn rewrite_block(
         let vars = &mut data.definitions[f as usize].variables;
         let b0 = vars.add_unique("ba_b0", &int_tp, u16::MAX);
         let kl = vars.add_unique("ba_kl", &int_tp, u16::MAX);
+        // `k` holds nothing now, so it is no name the buffer's elements are released through.
+        vars.make_independent(k, buffer);
         let len_dst = Value::Call(len_op, vec![Value::Var(dst)]);
         for s in &mut ops[i + 1..j] {
             serve_lengths(s, data, k, dst, kl, b0);

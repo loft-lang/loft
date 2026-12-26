@@ -8508,7 +8508,9 @@ of S could tell: by reading dst — which it does only through its length, serve
 the growth — or by never reaching the append, which no statement of S can.  The rewritten
 append is (R-AppendTwin)'s shape, so on native f builds its result after dst's elements, and
 neither k's buffer nor the copy exists; the interpreter makes the same calls in the same order
-with one local fewer.  cbor's `encode_map` encodes each key into k, records its offset and
+with one local fewer.  k's type stops naming the call's buffer, so where the elements run a drop
+hook no release asks k (guard `loft-suite/rules/rewrites/R-BoundAppend/3098-a-bound-call-whose-elements-have-a-drop-hook-is-appended.loft`).
+cbor's `encode_map` encodes each key into k, records its offset and
 length, and appends it: `encode` 7.04 → 5.78 ms native (−17.9 %, the hand-written form exactly),
 hash unchanged.  `LOFT_NO_BOUND_APPEND=1` keeps the bind and the copy;
 `LOFT_TRACE_BOUND_APPEND=1` names each append moved.  Site: `src/bound_append.rs`, in the scope
