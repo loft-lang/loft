@@ -225,7 +225,7 @@ fn a_finished_program_is_not_served_to_another_loft_or_kind_of_build() {
     write_main(dir, "struct Bag { rows: hash<r::Row[key]> }");
     let loft = Path::new(env!("CARGO_BIN_EXE_loft"));
     // Beside the binary under test, where it finds the same standard library.
-    let other = loft.with_file_name(format!(
+    let other = fa::parent(loft).expect("a directory").join(format!(
         "loft-other-{}{}",
         std::process::id(),
         std::env::consts::EXE_SUFFIX
