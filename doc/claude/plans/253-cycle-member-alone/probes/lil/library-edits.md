@@ -55,6 +55,33 @@ Answer: `copied 7` twice, then `14`; and the same after a line is added to `lib/
 compilers parse `r` from source there: the job of `q` does not know the program's hook, which the
 header of `r` names.
 
+## 5a: a function that answers its parameter or a new record
+
+```loft
+// lib/q.loft
+pub struct Row { pub key: text, pub n: integer }
+pub fn pick(a: Row, c: boolean) -> Row { if c { a } else { Row { key: "new", n: 9 } } }
+
+// main.loft
+use q;
+fn go(i: integer) -> text {
+  r = q::Row { key: "k{i}", n: i };
+  x = q::pick(r, i % 2 == 0);
+  x.n += 100;
+  y = q::pick(r, true);
+  "{r} {x} {y}"
+}
+fn main() { for i in 0..3 { println(go(i)); } }
+```
+
+Answer: `{key:"k0",n:0} {key:"k0",n:100} {key:"k0",n:0}`, then `{key:"k1",n:1} {key:"new",n:109}
+{key:"k1",n:1}`, then `{key:"k2",n:2} {key:"k2",n:102} {key:"k2",n:2}`.  Build it, add a line to
+`main.loft`, and build it again with `LOFT_STRICT_STORES=1`: the answers stay right, and loft in
+loft reports `not freed at program exit: Row×7`.  Its fresh build and Rust's second build report
+nothing.  Rust reads the class of `pick`'s answer from the header's `@returns`; loft in loft reads
+it off the declared type.  The same with an early return out of a loop over a `vector<Row>`
+parameter: `Row×6`.
+
 ## 5f: a local keyed collection in a library alone
 
 ```loft
