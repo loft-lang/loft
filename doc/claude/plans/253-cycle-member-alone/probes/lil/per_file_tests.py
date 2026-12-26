@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rust's own tests of the per-file build, run over another executable.
 
-    per_file_tests.py EXE [--target DIR] [--jobs N] [--known FILE] [FILTER…]
+    per_file_tests.py EXE [--target DIR] [--jobs N] [--known FILE] [--log FILE] [FILTER…]
 
 `tests/per_file_build.rs` runs the `loft` cargo built beside it, by a path fixed when it is
 compiled.  This builds the tests in a target directory of their own, puts a script that runs EXE at
@@ -11,6 +11,7 @@ one property of the per-file build the port has.
 
 --known names a file of tests known to fail, one a line; the exit is 1 when a test outside it
 fails, or when one in it passes.  Without it the failing tests are printed and the exit is 0.
+--log keeps what the tests printed.
 """
 
 import argparse
@@ -42,6 +43,7 @@ def main():
     ap.add_argument("--target", default=str(ROOT / "target" / "per-file-tests"))
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--known")
+    ap.add_argument("--log")
     a = ap.parse_args()
     exe = pathlib.Path(a.exe).resolve()
     target = pathlib.Path(a.target).resolve()
@@ -65,6 +67,8 @@ def main():
     finally:
         loft.unlink(missing_ok=True)
         shutil.move(held, loft)
+    if a.log:
+        pathlib.Path(a.log).write_text(run.stdout + run.stderr, encoding="utf-8")
     verdicts = dict(re.findall(r"^test (\S+) \.\.\. (ok|FAILED)$", run.stdout, re.M))
     if not verdicts:
         sys.exit("VOID: no test ran\n" + run.stderr[-2000:])
