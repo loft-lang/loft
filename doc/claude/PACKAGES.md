@@ -471,6 +471,16 @@ for it skips that version when resolving (`registry_index.rs`), the daily build 
 release take it.  `LOFT_VERSION=<v>` at build time stamps a build explicitly; release builds
 take theirs from the tag.  Guard: `manifest::tests::a_dated_daily_version_orders_between_its_release_and_the_next`.
 
+**The floor is tested, by `scripts/last_release.py`.**  Library CI builds loft `main`, so a
+package that uses a name newer than the release its floor names passes there and fails for
+every user of that release.  One job therefore installs the last published release, never a
+pre-release, and runs each package's tests on it, interpreted, with the dependencies that
+release resolves.  A floor newer than the release is not tested on it, and the log says so.  A
+release too old to read the `#test` mark runs a copy of the tests without it; any other new
+syntax in a test is red, as it is in the source.  `scripts/registry_maintain.sh` refuses to
+publish a floor older than the last release and names the line to write; a release that is
+already out stays as it is.
+
 ### Cycle detection
 
 Circular dependencies are rejected:

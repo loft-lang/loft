@@ -194,6 +194,8 @@ scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
 scripts/invariant_sweep.sh	--help
 scripts/join.py	--help
+scripts/last_release.py	--help
+scripts/last_release_test.py	--help
 scripts/late_reads.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
