@@ -4,10 +4,9 @@
 
 Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind
 `LOFT_PLACE_OVER_PARSED`), P3a and most of P3a′.  With `LOFT_RENUMBER_VARS` and
-`LOFT_PIN_RETURN_CLASS` on in both builds, 71 of the 79 files in the last census give their cut
-alone (§ The census); both switches are off by default.  Open: the 8 other files, the two
-defaults, P1, P3b, P3c, P4, P5 and P6.  The census is older than the tree: the large `use`
-cycle of `selfhost/src` has since grown to 135 files, so step 1 below measures again.
+`LOFT_PIN_RETURN_CLASS` on in both builds, each of the 135 files of the elaborator's cycle gives
+its cut alone (census on `7b173d8a74`; § The census is the older one of 79); both switches are
+off by default.  Open: the two defaults, P1, P3b, P3c, P4, P5 and P6, each by its steps below.
 
 This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
 because it changes what a build concludes, not only how it is scheduled.
@@ -34,12 +33,12 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 
 | step | item | proven by | Rust | loft in loft |
 |---|---|---|---|---|
-| 1a | recount and census on the present tree | done for the elaborator's cycle, 135 files on `7c012dcf8f`: 131 equal their cuts; 3 differ in a wrapper's name in a comment (step 2), `el_ex_assign` in one record buffer (3b) | built | step 9 |
+| 1a | recount and census on the present tree | the elaborator's cycle, 135 files on `7b173d8a74`: every one equals its cut | built | step 9 |
 | 1b | the same for `lil_middle`, `lil_vm` and `cgen` | a table of every file | open | step 9 |
-| 2 | B4, a type's number in a `@type` comment | the files of that row equal their cuts | open | open |
+| 2 | B4, a type's number in a `@type` comment: the wrapper is named by its element's identity | the census of `7b173d8a74`; guard `a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first` | built | the same name written (`cgen_link`); its census is step 9 |
 | 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut in the census of `7c012dcf8f`; guard `a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration` | built | open |
 | 3b | `el_ex_assign`: a placed callee read later taken as one without a body on pass 2; and a work ref numbered before an argument | equals its cut; the census has no row that differs; guard `a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later`; a guard for the number is owed | built, its census open | open |
-| 3c | what the elaborator's cycle does not hold: generated pairs of files that use each other (`probes/cycle_member/cycle_pairs.py`, shapes `records`, `values` and `mixed`) | no seed differs over 500 of each shape, on the build that closes the plan | built: the causes cured are 3d–3f; the first 59 `records` from seed 400 and 241 `values` from seed 151 are equal | open |
+| 3c | what the elaborator's cycle does not hold: generated pairs of files that use each other (`probes/cycle_member/cycle_pairs.py`, shapes `records`, `values` and `mixed`) | no seed differs over 500 of each shape, on the build that closes the plan | built: the causes cured are 3d–3f; equal so far: `records` 1–40, 101–200 and 400–458, `values` 1–40 and 101–391, `mixed` 1–250 but for 20, 46 and 228, which are `loft#3041`'s and equal with its cure | open |
 | 3d | a body moved into its store twin (`f@hs`): the callee it only reads asked as placed, and its calls in the header's `@calls`, without which `in_call_cycles` missed the cycle too | guard `a_lone_member_sees_through_a_body_moved_into_its_store_twin` | built | the first half open; loft in loft splits no body |
 | 3e | a frame-result twin called across files (`Cx::body_seen`) | guard `no_unit_calls_a_frame_result_twin_of_another_files_function` | built | open |
 | 3f | the borrows the body sweep gave a return, where the final walk drops them: the header line `@swept` | guard `a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return`; no line where the two agree | built | open |
@@ -353,7 +352,7 @@ What the 57 units and the 2 refusals hold, by blocker:
   each file alone call the shared `n_pick`.  Only a build without headers makes
   `n_pick_cp1`.  So `argument_view@cp4`'s caller is in `el_ex_member` itself, and its
   decision differs alone; that is re-measured once B18's walk is joined.
-- **B4 — a type's number in its name.**  A comment line names `vector<Group>#10329` in the
+- **B4 — fixed (step 2): a type's number in its name.**  A comment line names `vector<Group>#10329` in the
   cut and `#12008` alone (`el_buffers`); 14 such names program-wide, and the `main__` type
   comments differ in 20 files.
 - **B5 — what the program has once lands in its first unit.**  `el_walk` alone holds the
