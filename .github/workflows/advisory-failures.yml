@@ -47,6 +47,7 @@ on:
 
 permissions:
   contents: read
+  checks: read           # why a job did not run
   issues: write
   pull-requests: write   # the one summary comment on the PR
   actions: write         # the single retry of a run whose failures were all the runner's
