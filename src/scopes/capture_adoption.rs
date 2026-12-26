@@ -3213,6 +3213,38 @@ pub(super) fn join_arm_holders(function: &Function, builds: &CaptureBuilds, c: u
         })
 }
 
+/// `@FR-L-CapOwn` — the compiler temps capture `c` only VIEWS after a second bind through `!` or
+/// `??`: the `__lift_N` that holds the copy of a place (`k = b.o!`, `lifts`), the buffer of a call
+/// the place is read out of (`k = mk().o!`) and a `??` subject (`k = mk() ?? d`), which `c`'s deps
+/// name.  The frame releases each at its end, under a record that leaves.
+///
+/// Not a temp whose value owns a droppable: its hook runs where the temp is released, and the
+/// owner slot has only the capture's type to run hooks of.
+pub(super) fn viewed_temp_holders(
+    data: &Data,
+    function: &Function,
+    c: u16,
+    lifts: &[u16],
+) -> Vec<u16> {
+    let label = |t: u16, of: &[&str]| of.iter().any(|p| function.label(t).starts_with(p));
+    let frees = |t: u16| {
+        !function.is_argument(t)
+            && !function.is_skip_free(t)
+            && function.tp(t).base().heap_def_nr().is_some()
+            // @FR-O-Proxy asks free — an owner's store is handed over, and its free with it.
+            && function.tp(t).depend().is_empty()
+    };
+    let lifted = lifts.iter().copied().filter(|&t| label(t, &["__lift_"]));
+    let read =
+        function.tp(c).depend().into_iter().filter(|&t| {
+            t != c && t < function.count() && label(t, &["__ref_", "__ncc_"]) && frees(t)
+        });
+    lifted
+        .chain(read)
+        .filter(|&t| !data.type_owns_droppable_anywhere(function.tp(t)))
+        .collect()
+}
+
 /// Does the closure record own the store behind capture `a` of `record`, as seen
 /// from the defining frame `function`?  See [`mark_borrowed_captures`].
 pub(super) fn record_adopts_capture(
