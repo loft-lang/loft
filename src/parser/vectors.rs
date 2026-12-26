@@ -10488,7 +10488,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// hand back what it was given, or a branch or block ending in one?  Any other value is a
     /// construction, a copy already made or a call's own record: nothing else names it.
     fn may_answer_a_borrow(&self, v: &Value) -> bool {
-        self.an_arm_answers(v, &[], &|e| match e {
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && self.vars.is_argument(*x),
             Value::Call(d, _) => {
                 crate::use_analysis::names_a_place(&self.data, *d)
@@ -10547,7 +10547,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// parser temporary, named with a leading `_`, holds a value the expression built), a
     /// member of a tuple local, or a record projection.  `@FR-T-Cons`.
     fn compound_answers_place(&self, v: &Value) -> bool {
-        self.an_arm_answers(v, &[], &|e| match e {
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
             Value::Var(x) => *x < self.vars.count() && !self.vars.label(*x).starts_with('_'),
             Value::TupleGet(b, _) => *b < self.vars.count(),
             Value::Call(d, _) => crate::use_analysis::names_a_place(&self.data, *d),
