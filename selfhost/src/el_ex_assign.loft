@@ -2718,8 +2718,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if attr == "offset" && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      if op == "=" && (attr == "format" || attr == "after" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
-        return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!);
+      if (op == "=" && attr == "format" || op.ends_with("=") && rhs != null && (attr == "after" || attr == "size")) && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+        return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!, op: op, target: target);
       }
     },
     _ => {}
