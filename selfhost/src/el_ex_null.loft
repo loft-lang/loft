@@ -6,6 +6,7 @@
 // a cursor's `#next`, a variable's and a file's attributes) and the token helpers they share.
 // `if` arms are `el_ex_if`, the operators `el_ex_operator`, and `return`, `break` and the
 // buffers a borrowing value is delivered into `el_ex_return`.
+use binds;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1570,7 +1571,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
 pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT) -> ir::TypeT {
   heap = struct_ref(e, b) >= 0 || el_convert::struct_enum(b);
   match el_ir::unspan(subject) {
-    NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && loft_defined(el::def(e, def_nr)) { el_types::without_deps(b) } else { b },
+    NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref && (binds::loft_defined(e.b, def_nr) || def_nr == e.context) { el_types::without_deps(b) } else { b },
     _ => b
   }
 }

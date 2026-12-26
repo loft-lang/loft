@@ -16,6 +16,7 @@
 // (`e = mk()[1]`), and the operand of a call whose kept answer can hold it (a place, a closure).
 // `LOFT_NO_READ_SCOPE=1` leaves every read value as it was.
 
+use binds;
 use ir;
 use el;
 use el_ir;
@@ -238,7 +239,7 @@ fn rv_reads_operands(e: el::El, d: integer) -> boolean {
   if starts_with(nm, "Op") {
     return own::is_projection_op(e.b, d) || is_length_op_name(nm) || is_value_reader(nm) || starts_with(nm, "OpFormat");
   }
-  el_ex_null::loft_defined(el::def(e, d)) || is_length_op_name(nm)
+  binds::loft_defined(e.b, d) || is_length_op_name(nm)
 }
 
 // Can the answer of `d` hold one of its operands — a place return, a closure, an answer typed

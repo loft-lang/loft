@@ -11,6 +11,7 @@
 // The twins of `Parser::parse_map`, `parse_filter`, `stage_cursor`, `collect_stage`,
 // `collected_cursor`, `walk_chain_cursor`, `chain_stage_source`, `map_element` and
 // `report_chain_callback_writes`.
+use binds;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -368,7 +369,7 @@ pub fn report_callback_writes(e: el::El) {
       }
     }
     key = "{s.at}:{d}";
-    if !el_ex_null::loft_defined(el::def(e, d)) || seen.contains(key) {
+    if !binds::loft_defined(e.b, d) || seen.contains(key) {
       continue;
     }
     seen += [key];

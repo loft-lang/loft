@@ -826,7 +826,7 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
     // `@FR-O-Detach` — so is one that reads the local it replaces: from the second evaluation
     // the local views the buffer the call is handed, and only a bind of its own swaps that
     // buffer for another before the call clears it.
-    NdCall { def_nr } => if own::opaque_call_tail_lift() && target >= 0 && el_ir::reads_var(code, target) && el_ex_null::loft_defined(el::def(e, def_nr)) || copies_whole_vector(e, vars, code) { 1 } else { 0 },
+    NdCall { def_nr } => if own::opaque_call_tail_lift() && target >= 0 && el_ir::reads_var(code, target) && binds::loft_defined(e.b, def_nr) || copies_whole_vector(e, vars, code) { 1 } else { 0 },
     _ => if copies_whole_vector(e, vars, code) { 1 } else { 0 }
   }
 }

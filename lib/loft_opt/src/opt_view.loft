@@ -343,7 +343,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
           on_r = len(args) > 0 && loop_shape::unspan(args[0]) == NdVar { n: r };
           // A native op with the view as its first operand that is no read, no in-place set
           // and no comparison re-seats or releases the place.
-          native = !binds::has_code(callee) || callee.rust != "";
+          native = binds::native_callee(b, def_nr) || callee.rust != "";
           compare = name == "OpEqRef" || name == "OpNeRef" || name == "OpConvBoolFromRef" || name == "OpRefIsNull";
           if on_r && native && !name.starts_with("OpGet") && !opt_writes::in_place_set(name) && !compare && name != "OpCopyRecord" {
             state[0] = true;
@@ -572,7 +572,7 @@ fn apart_node(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: inte
         if apart {
           def = b.data.definitions[def_nr]!;
           // A call into a store apart from `r`'s is its operands; a release there is nothing.
-          if binds::has_code(def) && !def.name.starts_with("Op") {
+          if !binds::native_callee(b, def_nr) && !def.name.starts_with("Op") {
             return ir::NdInsert { items: apart_all(b, facts, d, r, args) };
           }
           if def.name == "OpFreeRef" || def.name == "OpFreeRefIfDistinct" {

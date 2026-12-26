@@ -9,6 +9,7 @@
 // one of them is copied at its bind (`@FR-B-Copy`), and a call that writes one shakes its
 // views.
 
+use binds;
 use ir;
 use opt_vr_leaves;
 use own;
@@ -151,6 +152,17 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
   }
   if cw_done[callee]! {
     return cw_mask[callee]!;
+  }
+  // A function placed from its header has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, callee, "writes");
+  if placed != null {
+    of_header = 0;
+    for p in placed! {
+      if p < 60 {
+        of_header = of_header | (1 << p);
+      }
+    }
+    return of_header;
   }
   def = &b.data.definitions[callee]!;
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, callee) {
@@ -313,7 +325,7 @@ pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, 
         return written;
       }
       pmask = callee_written_mask(b, callee, cd, cm, []);
-      no_body = len(def.code) == 0 || (def.code[0]! is NdNull);
+      no_body = binds::native_callee(b, callee);
       safe_native = def.name == "n_hash_sorted" || def.name == "n_hash_unsorted";
       for arg in args {
         i = arg#index;
@@ -541,7 +553,7 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<
           }
         } else {
           pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
-          no_body = len(cdef.code) == 0 || (cdef.code[0]! is NdNull);
+          no_body = binds::native_callee(b, callee);
           for arg in args {
             i = arg#index;
             off3 = field_root(b, arg, cp);

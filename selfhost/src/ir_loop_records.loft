@@ -1036,9 +1036,9 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
     TyEnum { n: _, is_ref, dep: _ } => is_ref,
     _ => false
   };
-  ir_pass_tree::has_body(callee) && callee.rust == "" && !callee.returned_ref
+  !binds::native_callee(b, g) && callee.rust == "" && !callee.returned_ref
     && !dv.argument && !dv.captured && !dv.view_elided && dv.owner_witness == own::MAX
-    && count_of(sets, dst) == 1 && is_rec && binds::is_loft_defined(callee)
+    && count_of(sets, dst) == 1 && is_rec && binds::loft_defined(b, g)
 }
 
 // Every mention of `v`, judged by its parent.
@@ -1096,7 +1096,7 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
         gd = b.data.definitions[g]!;
         name = gd.name;
         first = len(args) > 0 && is_v(args[0]!, v);
-        native = !ir_pass_tree::has_body(gd) || gd.rust != "";
+        native = binds::native_callee(b, g) || gd.rust != "";
         on_vec_field = false;
         if native && name != "OpGetField" && len(args) > 0 {
           ga = call_named(b, args[0]!, "OpGetField");

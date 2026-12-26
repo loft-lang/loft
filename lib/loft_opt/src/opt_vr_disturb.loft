@@ -1635,7 +1635,7 @@ fn na_walk(b: ir::Bundle, dmap: vector<DPlace>, def: ir::Definition, n: ir::Node
         cdef = b.data.definitions[def_nr]!;
         nm = cdef.name;
         first_is_root = len(args) > 0 && is_root(args[0]!, root);
-        if nm.starts_with("n_") && len(cdef.code) > 0 && !(cdef.code[0]! is NdNull) {
+        if nm.starts_with("n_") && !binds::native_callee(b, def_nr) {
           for a in args {
             if is_root(a, root) {
               reaches = false;

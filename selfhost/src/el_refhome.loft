@@ -2627,7 +2627,7 @@ fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>
       }
       first = opt_length::writes_first(callee.name);
       second = callee.name == "OpCopyRecord" || callee.name == "OpRemove";
-      user = len(callee.code) > 0 && ((callee.code[0] ?? ir::NdNull) is NdBlock);
+      user = binds::loft_defined(e.b, def_nr);
       // (A callee pass 2 has read already — declared above, or the library's — answers by its
       // summary; any other is taken to write every parameter.)
       finished = def_nr < e.context || callee.source != e.source;

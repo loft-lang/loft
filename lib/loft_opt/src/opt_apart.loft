@@ -69,7 +69,7 @@ fn growth_call(b: ir::Bundle, stmt: ir::Node) -> ir::Node {
         return ir::NdNull;
       }
       def = b.data.definitions[def_nr]!;
-      if !growth_op(def.name) && !binds::has_code(def) {
+      if !growth_op(def.name) && binds::native_callee(b, def_nr) {
         return ir::NdNull;
       }
       for a in args {
@@ -195,7 +195,7 @@ fn op_name(b: ir::Bundle, d: integer) -> text {
 
 fn store_free_call(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  binds::has_code(def) && !own::is_dbref(binds::base(def.returned[0] ?? ir::TyVoid)) && !opt_writes::call_writes_store(b, w, d)
+  !binds::native_callee(b, d) && !own::is_dbref(binds::base(def.returned[0] ?? ir::TyVoid)) && !opt_writes::call_writes_store(b, w, d)
 }
 
 fn list(b: ir::Bundle, w: opt_writes::Writes, s: Walk, ops: vector<ir::Node>, tail: integer) {

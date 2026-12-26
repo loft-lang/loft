@@ -625,7 +625,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     match unspanned {
       NdCall { def_nr: fn_nr, args } => {
         callee = b.data.definitions[fn_nr]!;
-        if callee.name.starts_with("n_") && len(callee.code) > 0 && !(callee.code[0]! is NdNull) && !binds::return_adopts_fresh_store(callee) {
+        if callee.name.starts_with("n_") && !binds::native_callee(b, fn_nr) && !binds::return_adopts_fresh_store(callee) {
           for arg in args {
             av = match arg { NdVar { n } => n, NdSet { var } => var, _ => -1 };
             if av >= 0 {

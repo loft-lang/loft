@@ -14,6 +14,7 @@
 // number per caller) before its first body is written, which the prelude and the call key by.
 // Part of the native C generator (`@I68`).
 
+use binds;
 use cgen_transient;
 use ir;
 use cgen::(Cx);
@@ -924,11 +925,7 @@ fn call_args(v: ir::Node) -> vector<ir::Node> {
 }
 
 fn has_body(b: ir::Bundle, d: integer) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) {
-    return false;
-  }
-  c = b.data.definitions[d]!.code[0] ?? ir::NdNull;
-  !(c is NdNull)
+  d >= 0 && d < len(b.data.definitions) && !binds::native_callee(b, d)
 }
 
 // `version_flag`: the flag the enclosing loops' prelude decided for site `k`, when its held

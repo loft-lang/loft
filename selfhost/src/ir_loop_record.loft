@@ -10,6 +10,7 @@
 // (the refill clause clearing each vector field instead), and an early exit's free followed by
 // `p = null`.
 
+use binds;
 use ir;
 use scope_fn;
 use lower;
@@ -694,7 +695,7 @@ fn lit_call(b: ir::Bundle, l: Lit, op: integer, a: vector<ir::Node>, in_loop: bo
     }
     return;
   }
-  native = op < 0 || op >= len(b.data.definitions) || !ir_pass_tree::has_body(b.data.definitions[op]!) || b.data.definitions[op]!.rust != "";
+  native = op < 0 || op >= len(b.data.definitions) || binds::native_callee(b, op) || b.data.definitions[op]!.rust != "";
   deps: vector<integer> = if native { [] } else { own::depend_of(b.data.definitions[op]!.returned[0] ?? ir::TyVoid) };
   for c in a {
     t = literal_of(c, ops);

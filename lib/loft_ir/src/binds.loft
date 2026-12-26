@@ -754,6 +754,13 @@ pub fn loft_defined(b: ir::Bundle, d: integer) -> boolean {
   (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!)
 }
 
+// Is callee `d` native to a CALLER that asks what it does (`Data::is_native_callee`): no code
+// here, and no loft body placed from a header?  A write analysis reads a native as one that may
+// write every argument; a placed function says what it writes in its header.
+pub fn native_callee(b: ir::Bundle, d: integer) -> boolean {
+  !has_code(b.data.definitions[d]!) && (b.data.answers_elsewhere[d] ?? 0) <= 0
+}
+
 // Does a call of `d` answer a generator's handle: a loft function answering an iterator?
 pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
   loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
