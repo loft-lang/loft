@@ -594,7 +594,7 @@ fn started(op: ir::Node, q: integer, p: integer) -> ir::Node {
 }
 
 // A vector backing (`__vdb_N`) of the wrapper record `wrapper`: the next free number.
-fn backing(f: ir::Function, wrapper: integer) -> integer {
+pub fn backing(f: ir::Function, wrapper: integer) -> integer {
   k = 1;
   for _ in 0..len(f.names) + 1 {
     if len([for n in f.names if n.made && n.name == "__vdb_{k}" { 1 }]) == 0 {
