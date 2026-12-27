@@ -316,6 +316,9 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
     x = el_ex_assign::expression(e, vars, rhs);
     vars.expect_node = saved_en;
     vars.expect = saved_et.tp;
+    if el_convert::refuse_link_apart(e, vars, v, x.tp, rhs) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if el_types::base(el_types::peel_link(x.tp)) is TyVector {
       vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };

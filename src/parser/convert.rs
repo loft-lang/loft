@@ -1774,7 +1774,8 @@ impl Parser {
                 && !matches!(is_type, Type::Optional(_))
                 && !matches!(should, Type::Optional(_))
                 && src_elems.iter().zip(dst_elems.iter()).any(|(s, d)| {
-                    self.changes_representation(s, d) || Self::member_owes_range_guard(code, s, d)
+                    self.member_changes_representation(s, d)
+                        || Self::member_owes_range_guard(code, s, d)
                 })
             {
                 let tmp = self.create_unique("_tconv", is_type);

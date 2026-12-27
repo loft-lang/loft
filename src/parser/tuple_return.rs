@@ -21,11 +21,7 @@ impl Parser {
         context: &str,
         pos: &Position,
     ) -> bool {
-        // The same key is the same tuple: a record shared by two modules' tuples keeps the members
-        // of the one that made it (`@FR-G-Key`), which are not this tuple's own.
-        let shared = matches!((t.base(), result), (Type::Tuple(elems), Type::Reference(d, _))
-            if self.data.tuple_key(elems) == self.data.def(*d).name());
-        if self.first_pass || shared || self.tuple_members_fit(result, t) != Some(false) {
+        if self.first_pass || !self.tuple_misfit(result, t) {
             return false;
         }
         let declared = self
@@ -33,6 +29,16 @@ impl Parser {
             .unwrap_or_else(|| result.clone());
         self.refuse_convert(context, t, &declared, pos);
         true
+    }
+
+    /// Has the tuple `have` a member that does not go into its member of `want`, or another number
+    /// of them?  Asked of a returned tuple and of one written whole through a `&` link.
+    pub(crate) fn tuple_misfit(&mut self, want: &Type, have: &Type) -> bool {
+        // The same key is the same tuple: a record shared by two modules' tuples keeps the members
+        // of the one that made it (`@FR-G-Key`), which are not this tuple's own.
+        let shared = matches!((have.base(), want), (Type::Tuple(elems), Type::Reference(d, _))
+            if self.data.tuple_key(elems) == self.data.def(*d).name());
+        !shared && self.tuple_members_fit(want, have) == Some(false)
     }
 
     /// The store each member of a returned tuple owes before the record is written from it, as a
@@ -70,7 +76,7 @@ impl Parser {
             }
             Value::Tuple(members) => {
                 for (member, (h, w)) in members.iter_mut().zip(have.iter().zip(want)) {
-                    if !self.changes_representation(h, w) {
+                    if !self.member_changes_representation(h, w) {
                         continue;
                     }
                     if matches!(member.unspan(), Value::Tuple(_))
@@ -131,7 +137,7 @@ impl Parser {
             || !elems
                 .iter()
                 .zip(&declared)
-                .all(|(x, y)| x.is_equal(y) || self.changes_representation(x, y))
+                .all(|(x, y)| x.is_equal(y) || self.member_changes_representation(x, y))
         {
             return None;
         }
@@ -282,7 +288,7 @@ impl Parser {
                 && elems
                     .iter()
                     .zip(&declared)
-                    .any(|(s, d)| self.changes_representation(s, d))
+                    .any(|(s, d)| self.member_changes_representation(s, d))
             {
                 let mut members = Vec::with_capacity(elems.len());
                 for (i, (s, d)) in elems.iter().zip(&declared).enumerate() {

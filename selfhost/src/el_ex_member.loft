@@ -373,13 +373,13 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // represents it — a fn-ref's `i32`, a tuple's `__tuple<…>` (loft#1500, loft#1498).
   if d < 0 && !call && (el_types::base(rt) is TyFunction) {
     if !e.first_pass {
-      el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(rt))}.{name}");
+      el::diag_error(e, -1, "Unknown field {el_convert::source_type_name(e, el_types::base(rt))}.{name}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if d < 0 && foreign_member_cure(x.tp, name) != "" {
     if !e.first_pass {
-      el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
+      el::diag_error(e, -1, "Unknown field {el_convert::source_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1128,7 +1128,7 @@ fn fn_value_arg_refused(e: el::El, vars: el_vars::Vars, x: Ex, pt: ir::TypeT, nr
   }
   callee = fn_value_name(vars, v);
   shown = if callee == "" { "a function value" } else { callee };
-  el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
+  el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, x.tp)} on argument {nr + 1} of call to {shown}{el_convert::enum_number_cure(e, x.tp, pt)}");
   true
 }
 
@@ -2644,7 +2644,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       } else if el_ex_loop::nullable_collection_refusal(e, match x.tp { TyRefVar { inner: pri2 } => pri2, _ => x.tp }, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
         return ex(ir::NdNull, ir::TyNever);
       } else if fcure != "" {
-        el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
+        el::diag_error(e, at, "Unknown field {el_convert::source_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
       } else if tvd >= 0 {
         tvn = el::def(e, tvd).name;
         hi = tvn.find("#");

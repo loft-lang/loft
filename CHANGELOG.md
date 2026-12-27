@@ -23,6 +23,27 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
+`data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
+text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
+
+**A compiled program holds a store it loads over the network to `LOFT_MAX_DOWNLOAD` too.**  The
+interpreter always did: past 512 MiB, or what the setting says, the load is refused.  A setting that
+does not read as a size is now said, and the standard limit stays.
+
+**A value of the wrong type is refused in two places that took it.**  A `hash`, `index`, `sorted`,
+`trie` or `spatial` field in a struct literal took a number, a text or a record, and a returned tuple
+with a text, a record or a collection in it took any value there (`-> (integer, text) { (1, 2) }`).
+Such a program crashed or answered wrong; the compiler now names the two types (#3150, #3151).  A
+member that may not fit a narrow one, as in `-> (u8, text) { (300, "t") }`, gave 0 and is refused too,
+as in every other tuple; it needs a fallback or a mask: `(v & 255, "t")` (#3157).
+
+**A tuple is written and answered at its declared member types.**  `w = two()` through a
+`w: &(integer, integer)` wrote nothing at all, and `w = (1, 2.5)` wrote the bits of the float; the
+first is now written and the second refused.  An integer returned beside a text where a `float` is
+declared read as a number near zero, and a member of a named tuple read where a `boolean` is declared
+was false for 0, 256 and 2.5; both are converted, as a value of its own is (#3153, #3161, #3162).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
@@ -739,17 +760,8 @@ followed from a hash.  They now run last declared first, as they do outside a lo
 `json_errors()`, and the column in a record's `#errors`, counted bytes, so each `é` or `中` before
 the fault moved them to the right.  They count characters; `(byte 10)` is still the byte (#3149).
 
-**A tuple returned with a text, a record or a collection holds its declared types.**  Such a tuple
-was not checked: `-> (integer, text) { (1, 5) }` compiled and then stopped or printed something
-else (#3151), `-> (float, text) { (n, "t") }` read the integer `n` as a float (#3153), and
-`-> (u8, text) { (300, "t") }` gave 0 (#3157).  The first and the last are now refused, as in
-every other tuple, and the integer is converted.  A member that may not fit needs a fallback or a
-mask: `(v & 255, "t")`.
-
-**A keyed field in a struct literal takes what an assignment to it takes.**  `H { items: 5 }`, with
-`items` a `hash`, `sorted`, `index` or `spatial`, compiled and read corrupt memory; it is now
-refused, as `h.items = 5` is.  `H { items: h }` with `h` a `&hash` parameter, which stopped the
-program, now copies the hash (#3150).
+**A `&hash` parameter fills a keyed field of a struct literal.**  `H { items: h }` with `h` a
+`&hash` parameter stopped the program; it now copies the hash (#3150).
 
 **In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
 `k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
@@ -787,6 +799,18 @@ where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 `k = x.sub[0]!` and `x = o.sub[0]`, `k` read whatever was built next.  The same held for an entry of a
 hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
 now refused there, as before a call's answer.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
 
 **A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
 `if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every

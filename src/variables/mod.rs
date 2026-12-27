@@ -5243,7 +5243,13 @@ impl Function {
     ///
     /// Everything else keeps the general message: for a genuine type change (`sorted<…>`
     /// → `T`) `as` is the right instrument, which is what it was written for.
-    fn reject_retype(&self, var_nr: u16, type_def: &Type, data: &Data, lexer: &mut Lexer) {
+    pub(crate) fn reject_retype(
+        &self,
+        var_nr: u16,
+        type_def: &Type,
+        data: &Data,
+        lexer: &mut Lexer,
+    ) {
         let var_tp = &self.variables[var_nr as usize].type_def;
         // `Never` is the POISON an already-reported expression leaves behind, not
         // a type the author wrote — there is no source spelling for it, so "cannot change

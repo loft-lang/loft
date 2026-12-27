@@ -5538,13 +5538,34 @@ use a separate collection or add after the loop"
         let Type::RefVar(inner) = self.vars.tp(p).base() else {
             return None;
         };
-        let (record, n) = match inner.base() {
-            Type::Tuple(elems) => (None, elems.len()),
+        let declared = inner.base().clone();
+        let (record, members) = match &declared {
+            Type::Tuple(elems) => (None, elems.clone()),
             Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => {
-                (Some(*d), self.data.def(*d).attributes.len())
+                (Some(*d), self.stored_tuple_elements(&declared))
             }
             _ => return None,
         };
+        // The link's tuple keeps its type, so each member is converted to the declared one, as
+        // in a declared local (`@FR-C-Tuple`), or the write is refused.
+        let n = members.len();
+        let want = Type::Tuple(members).without_deps();
+        let mut value = rhs.clone();
+        let given = matches!(rhs_tp.base(), Type::Tuple(m) if m.len() == n);
+        if self.first_pass && !given {
+            return Some(Value::Null);
+        }
+        if !self.first_pass {
+            if !given || self.tuple_misfit(&declared, rhs_tp) {
+                self.vars
+                    .reject_retype(p, rhs_tp, &self.data, &mut self.lexer);
+                return Some(Value::Null);
+            }
+            self.narrow_store_checks(&mut value, &want, rhs_tp);
+            if record.is_none() || self.changes_representation(rhs_tp, &want) {
+                self.convert(&mut value, rhs_tp, &want);
+            }
+        }
         // RECORD-backed: the right-hand side is built as a record of the link's OWN
         // `__tuple<…>` type — the builder a record-backed tuple local's `t = (…)` uses, which
         // converts each member into the member type (a list literal into a `hash` member) and
@@ -5557,13 +5578,13 @@ use a separate collection or add after the loop"
             let rec = Type::Reference(d, Deps::none());
             let w = self.vars.work_refs(&rec, &mut self.lexer);
             let kt = self.data.def(d).known_type();
-            let mut built = rhs.clone();
+            let mut built = value;
             self.rewrite_tail_tuple_with_work_ref(d, kt, w, &mut built);
             let copy = self.copy_ref(&Value::Var(p), &Value::Var(w), &rec);
             return Some(v_block(vec![built, copy], Type::Void, "ref_tuple_write"));
         }
-        let tmp = self.create_unique("wtuple", &rhs_tp.without_deps());
-        let mut steps = vec![v_set(tmp, rhs.clone())];
+        let tmp = self.create_unique("wtuple", &want);
+        let mut steps = vec![v_set(tmp, value)];
         for i in 0..n {
             steps.push(Value::TuplePut(
                 p,

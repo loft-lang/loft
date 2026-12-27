@@ -27,6 +27,7 @@ use own;
 use el_expressions;
 use el_materialize;
 use el_ex_assign;
+use el_ex_closure;
 use el_ex_place;
 use el_ex_object;
 use el_ex_call;
@@ -212,16 +213,19 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if !el::def(e, e.context).returned_ref && el_types::base(v.tp) is TyTuple && el_types::base(result) is TyReference {
       v = ex(el_ex_tuple::store_returned_members(e, vars, v.code, v.tp, result), v.tp);
     }
+    if !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     if !e.first_pass && el_ex_call::report_same_named_pair(e, result, v.tp, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_types::base(v.tp) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(v.tp), el_types::base(result)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
@@ -869,6 +873,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     rc = stored(e, vars, v, result);
     if rc == null {
+      // (A named tuple whose member changes representation is read member by member, as a declared
+      // local's is.)
+      rc = match el_types::base(result) { TyTuple { elems: rels } => el_ex_closure::tuple_declared(e, vars, v, rels), _ => null };
+    }
+    if rc == null {
+      if !e.first_pass && el_convert::plain_scalar(el_types::base(v.tp)) && el_convert::plain_scalar(el_types::base(result)) {
+        el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return");
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
       refuse_known(e, v.tp, "a `return` value its declared type converts: {type_kind(v.tp)} to {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);
     }

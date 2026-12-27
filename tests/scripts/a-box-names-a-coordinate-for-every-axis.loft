@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-S-Paged: a box query on an image is refused when a corner misses an axis; it never reads what
+// lies past the end of the corner.  Stood only as a unit test of the Rust (plan 254).
+//
+// CHANNEL: the count, and what arrived.
+// @falsified-at: none — the refusal is as old as the query; what fails here is another reader.
+
+struct Pin { x: integer, y: integer }
+
+fn main() {
+  img = "{temp_dir() ?? "."}/loft-box-{now()}-{ticks()}.store";
+  pins: spatial<Pin[x, y]> = [];
+  for i in 0..20 { pins += [Pin { x: i, y: i }]; }
+  assert(store_persist_copy(pins, img), "written");
+  few: spatial<Pin[x, y]> = [];
+  assert_eq(store_load_box(few, img, [0], [5, 5], 100), 0, "the first corner misses an axis");
+  assert_eq(store_load_box(few, img, [0, 0], [5], 100), 0, "the second one does");
+  assert_eq(store_load_box(few, img, [], [], 100), 0, "both miss them all");
+  assert_eq(len(few), 0, "and nothing arrived");
+  assert_eq(store_load_box(few, img, [0, 0], [5, 5], 100), 6, "with every axis it answers");
+  assert_eq(len(few), 6, "those six");
+  _ = delete(img);
+  _ = delete("{img}.dschema");
+}

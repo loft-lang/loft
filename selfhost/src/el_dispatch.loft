@@ -919,7 +919,7 @@ fn holds(members: vector<ir::NameNr>, en: integer, name: text) -> boolean {
 }
 
 // The members a set named `name` carries.
-fn overload_routines(e: el::El, name: text) -> vector<integer> {
+pub fn overload_routines(e: el::El, name: text) -> vector<integer> {
   set_members(e, el::def_nr(e, name))
 }
 
