@@ -1032,7 +1032,7 @@ fn run_job(
             crate::unit_times::Row {
                 front_ms: Some(ms),
                 front_kib: ran.peak_kib,
-                program: abs_file.to_string(),
+                program: loft::source_name::name(abs_file, &prepared.roots()),
                 ..crate::unit_times::Row::default()
             },
         ));

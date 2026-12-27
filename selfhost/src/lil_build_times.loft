@@ -68,6 +68,10 @@ pub struct Report {
   phases: vector<Phase>,
   // The headers' directory of a per-file build, which holds the table; "" for another build.
   pub dir: text,
+  // What the table names a file from (`cgen_names::name_from`), as a header does, so it holds in
+  // another checkout.
+  pub main_dir: text,
+  pub std_dir: text,
   pub front: vector<FrontCost>
 }
 
@@ -78,7 +82,7 @@ pub fn asked() -> boolean {
 
 pub fn start() -> Report {
   t = clock();
-  Report { asked: asked(), begun: t, mark: t, phases: [], dir: "", front: [] }
+  Report { asked: asked(), begun: t, mark: t, phases: [], dir: "", main_dir: "", std_dir: "", front: [] }
 }
 
 // Milliseconds since the program started.

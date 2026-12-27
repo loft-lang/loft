@@ -802,7 +802,7 @@ fn run_job_batch(state: text, main_dir: text, std_dir: text, roots: text, lib_di
         if code == 0 {
           procs += [lil_build_times::Proc { what: job_name(libs, jobs[k]!), wall_ms: wall, used: used }];
           for mi in jobs[k]!.members {
-            row = lil_build_times::empty_row(cgen_names::name_from(libs[mi]!.path, main_dir, std_dir), abs_file);
+            row = lil_build_times::empty_row(cgen_names::name_from(libs[mi]!.path, main_dir, std_dir), cgen_names::name_from(abs_file, main_dir, std_dir));
             row.front_ms = wall;
             row.front_kib = used.peak_kib;
             rows += [row];
@@ -1279,6 +1279,8 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
   state = "";
   prep = prepare_libraries(abs_file, lib_dirs, main_dir, std_dir, times, state);
   times.dir = "{state}/hdr";
+  times.main_dir = main_dir;
+  times.std_dir = std_dir;
   p = Prepared {
     status: if prep.status == 1 || (prep.status != 0 && prep.code != 0) { 1 } else if prep.status != 0 { 2 } else { 0 },
     msg: prep.msg,

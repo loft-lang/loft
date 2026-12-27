@@ -13,6 +13,7 @@ use per_file;
 use cgen;
 use cgen_clibs;
 use cgen_bodies;
+use cgen_names;
 use cgen_tls;
 use crt;
 use lil_kept_file;
@@ -406,6 +407,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     // Each unit's row in the table of costs, by the file it holds, and the rows of the units to
     // compile with where each one's cost is told.
     unit_rows: vector<lil_build_times::Row> = [];
+    prog_abs = lil_test_run::canonical_path(prog_path);
+    rows_from = if times.main_dir != "" { times.main_dir } else { cgen_names::program_dir(prog_abs) };
+    prog_name = cgen_names::name_from(prog_abs, rows_from, times.std_dir);
     todo_row: vector<integer> = [];
     todo_size: vector<integer> = [];
     objs: vector<text> = [];
@@ -428,7 +432,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       def_flag = if first_unit { "-DLOFT_SPLIT_OWN" } else { "-DLOFT_SPLIT_USE" };
       first_unit = false;
       holds = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
-      unit_row = lil_build_times::empty_row(holds, prog_path);
+      unit_row = lil_build_times::empty_row(cgen_names::name_from(holds, rows_from, times.std_dir), prog_name);
       unit_row.unit_bytes = body.size();
       unit_row.front_ms = lil_build_times::front_ms(times, holds);
       unit_rows += [unit_row];
