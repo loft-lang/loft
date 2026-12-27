@@ -1091,22 +1091,39 @@ impl ViewWalk<'_> {
             .collect()
     }
 
+    /// `@FR-P-Cap-View` — does `stmt` bind the capture `v` before every read it makes of it?
+    /// What ended `v` on an earlier turn of a loop is then no longer what `v` views, and in
+    /// front of `stmt` there is nothing to copy yet (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
+    fn capture_bound_within(&self, stmt: &Value, v: u16) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_BOUND_WITHIN").is_some())
+            && super::capture_keep::ends_with_its_place(self.function, v)
+            && super::capture_keep::binds_before_reads(stmt, v)
+    }
+
     /// Note the captures a closure `stmt` builds holds.
     fn note_captures_built(&mut self, stmt: &Value) {
-        let Some(keeps) = self.keeps.as_mut() else {
+        if self.keeps.is_none() {
             return;
-        };
+        }
+        let mut held: Vec<u16> = Vec::new();
         if stmt.any_node(
             &mut |n| matches!(n, Value::Var(v) if self.function.label(*v).starts_with("___clos")),
         ) {
             stmt.walk(&mut |n| {
                 if let Value::Var(v) = n
+                    && !held.contains(v)
                     && self.function.is_captured(*v)
                     && super::capture_keep::views_a_place(self.function, *v)
                 {
-                    keeps.build(*v);
+                    held.push(*v);
                 }
             });
+        }
+        held.retain(|v| !self.capture_bound_within(stmt, *v));
+        if let Some(keeps) = self.keeps.as_mut() {
+            for v in held {
+                keeps.build(v);
+            }
         }
     }
 
@@ -1724,12 +1741,28 @@ impl ViewWalk<'_> {
         match v.unspan() {
             Value::Call(d, args) => {
                 let d = *d;
-                for a in args {
-                    if !self.walk_leading_values(a) {
+                let mut quiet = true;
+                for (i, a) in args.iter().enumerate() {
+                    if self.walk_leading_values(a) {
+                        continue;
+                    }
+                    // `@FR-P-Cap-View` — an operand with an effect in front of a match: what it
+                    // ends is noted first, and the match is then walked in its order, so a
+                    // capture its arm ends and reads is seen (`LOFT_NO_VALUE_AFTER_EFFECT=1`).
+                    if self.keeps.is_none()
+                        || crate::env_once!(
+                            std::env::var_os("LOFT_NO_VALUE_AFTER_EFFECT").is_some()
+                        )
+                        || !args[i + 1..]
+                            .iter()
+                            .any(|later| later.any_node(&mut |n| carries_statements(n)))
+                    {
                         return false;
                     }
+                    self.leaf(a);
+                    quiet = false;
                 }
-                crate::same_read::pure(self.data, &Value::Call(d, Vec::new()))
+                quiet && crate::same_read::pure(self.data, &Value::Call(d, Vec::new()))
             }
             Value::Set(_, rhs) => {
                 self.walk_leading_values(rhs);
@@ -4599,7 +4632,8 @@ impl ViewWalk<'_> {
         used.extend(self.plain_parents(&used));
         for v in used {
             if let Some(cause) = self.shaken.get(&v).copied() {
-                if let Some(k) = self.keeps.as_mut() {
+                let within = self.keeps.is_some() && self.capture_bound_within(stmt, v);
+                if let Some(k) = self.keeps.as_mut().filter(|_| !within) {
                     if self.function.text_payload_views.contains(&v) {
                         if k.read_text(v) {
                             k.note(v, cause, false);

@@ -45,6 +45,83 @@ pub(super) fn ends_with_its_place(function: &Function, v: u16) -> bool {
     views_a_place(function, v) || function.text_payload_views.contains(&v)
 }
 
+/// Does `code` give `v` a value in front of every read it makes of it, on every path?
+pub(super) fn binds_before_reads(code: &Value, v: u16) -> bool {
+    let mut early = false;
+    let bound = bound_after(code, v, false, &mut early);
+    !early && (bound.0 || bound.1 || code.any_node(&mut |n| binds(n, v)))
+}
+
+/// Does `node` give `v` a value?  Its `null` at a block's entry is none.
+fn binds(node: &Value, v: u16) -> bool {
+    matches!(node, Value::Set(x, value) if *x == v && !matches!(value.unspan(), Value::Null))
+}
+
+/// Is `v` bound after `node`, where it was `bound` before: on the paths `node` answers true, and
+/// on those it answers false?  A pattern's test binds its captures and answers true, so the arm
+/// has them and the arms after it do not; a path that leaves reaches neither.  `early` is set by
+/// a read of `v` where it is not bound.  A form not named here evaluates its parts in order and
+/// answers one thing on every path.
+fn bound_after(node: &Value, v: u16, bound: bool, early: &mut bool) -> (bool, bool) {
+    let both = |b: bool| (b, b);
+    match node.unspan() {
+        Value::Boolean(answer) => (bound || !answer, bound || *answer),
+        Value::Var(x) | Value::TupleGet(x, _) | Value::FnRefDnr(x) => {
+            *early |= *x == v && !bound;
+            both(bound)
+        }
+        Value::Set(_, value) => {
+            let (t, f) = bound_after(value, v, bound, early);
+            both((t && f) || binds(node.unspan(), v))
+        }
+        Value::If(test, then, other) => {
+            let (yes, no) = bound_after(test, v, bound, early);
+            let t = bound_after(then, v, yes, early);
+            let f = bound_after(other, v, no, early);
+            (t.0 && f.0, t.1 && f.1)
+        }
+        Value::Block(b) => {
+            let mut at = both(bound);
+            for op in &b.operators {
+                at = bound_after(op, v, at.0 && at.1, early);
+            }
+            at
+        }
+        Value::Insert(ops) => {
+            let mut at = both(bound);
+            for op in ops {
+                at = bound_after(op, v, at.0 && at.1, early);
+            }
+            at
+        }
+        // A body that runs no time binds nothing.
+        Value::Loop(b) => {
+            let mut at = bound;
+            for op in &b.operators {
+                let (t, f) = bound_after(op, v, at, early);
+                at = t && f;
+            }
+            both(bound)
+        }
+        Value::Return(value) => {
+            bound_after(value, v, bound, early);
+            both(true)
+        }
+        Value::Break(_) | Value::Continue(_) => both(true),
+        other => {
+            if let Value::CallRef(x, _) | Value::Iter(x, ..) | Value::FnRef(_, x, _) = other {
+                *early |= *x == v && !bound;
+            }
+            let mut at = bound;
+            other.for_each_child(&mut |child| {
+                let (t, f) = bound_after(child, v, at, early);
+                at = t && f;
+            });
+            both(at)
+        }
+    }
+}
+
 /// Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
 pub(super) fn views_a_place(function: &Function, v: u16) -> bool {
     (function.pattern_captures.contains(&v) || function.label(v).starts_with("_mv_"))

@@ -710,6 +710,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A match inside a larger value keeps what it matched.**  In `add(log(1), match e { B { k } => { e =
+other(); k.n }, … })` the arm read `k` out of the new `e`; it reads the value it matched.  In a loop,
+`x = if c { e = next(); P { n: match e { … } } } else { … }` could stop the interpreter with an
+internal error, depending on what ran before it.
+
 **A closure and the frame share a part of a value that has no name, where the part is bound once.**
 In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
