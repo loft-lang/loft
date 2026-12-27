@@ -968,8 +968,81 @@ pub fn kept_plain_captures(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ve
     return [];
   }
   kept = kept_captures(b, code, f);
+  if env_variable("LOFT_NO_JOINED_VIEW_CAPTURE") == null {
+    if len([for v in 0..scope_fn::count(f) if captured_view(f, v) { 1 }]) > 0 {
+      joined_view_captures(b, code, f, kept);
+    }
+  }
   links_reach_their_places(f, kept);
   [for v in kept if v >= 0 && v < scope_fn::count(f) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) && !views_a_parameter(f, v) { v }]
+}
+
+fn captured_view(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < scope_fn::count(f) && scope_fn::is_captured(f, v) && len(own::tp_depend(f, v)) > 0
+}
+
+// `@FR-L-CapOwn` (loft#3198) — the captured views whose bind is no one place: a `??`, an `if` or a
+// `match` that views a container on one path and holds a record of its own, another container's or
+// none on the other.  A closure releases the store its capture names, so for a view of one place
+// the frame leaves that container to the closure.  Which store such a join names is a fact of the
+// run; the copy is the closure's on every path.
+fn joined_view_captures(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
+  match n {
+    NdSet { var: v, inner } => if captured_view(f, v) && !scope_fn::has(out, v)
+      && (scope_fn::tp(f, v) is TyOptional || names_a_join(b, inner)) {
+      out += [v];
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    joined_view_captures(b, ch, f, out);
+  }
+}
+
+// Is the place `value` answers in one of several stores?  A branch says so where it is the value,
+// the subject a `!` tests (held in a temp of its own), or what a projection reads out of
+// (`b.t?.v`).  A tuple's member behind such a temp counts as well: the tuple releases it whatever
+// captured it.
+fn names_a_join(b: ir::Bundle, value: ir::Node) -> boolean {
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  if len(tails) != 1 {
+    return len(tails) > 1;
+  }
+  match tails[0]! {
+    NdVar { n: t } => {
+      bound = last_bound(value, t);
+      if bound == null {
+        return false;
+      }
+      scope_fn::unspan(bound!) is NdTupleGet || names_a_join(b, bound!)
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || def_nr < 0 {
+        return false;
+      }
+      nm = scope_args::def_name(b, def_nr);
+      place = own::is_projection_op(b, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable";
+      place && names_a_join(b, args[0]!)
+    },
+    _ => false
+  }
+}
+
+// What the last `Set` of `t` inside `n` binds it to.
+fn last_bound(n: ir::Node, t: integer) -> ir::Node? {
+  out: ir::Node? = null;
+  match n {
+    NdSet { var: v, inner } => if v == t { out = inner; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    deeper = last_bound(ch, t);
+    if deeper != null {
+      out = deeper;
+    }
+  }
+  out
 }
 
 // Does what `v` borrows from lead to a parameter?

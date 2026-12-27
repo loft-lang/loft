@@ -538,14 +538,22 @@ fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: 
     insert_in_loops(code, false, &mut |op| {
         slots_written_by(op, facts, data)
             .into_iter()
-            .map(|(s, c)| release_unless_named(s, c, facts, vars, data))
+            .map(|(s, c)| release_unless_named(s, c, facts, vars, data, &HashSet::default()))
             .collect()
     });
 }
 
 /// Free the store slot `s` of a live record holds unless another name still holds it — the
-/// captured local `c`, one of its backings, or another record's slot for it.
-fn release_unless_named(s: Slot, c: u16, facts: &Rebound, vars: &Function, data: &Data) -> Value {
+/// captured local `c`, one of its backings, or another record's slot for it.  A local of `ended`,
+/// whose block is over where the release stands, names nothing any more.
+fn release_unless_named(
+    s: Slot,
+    c: u16,
+    facts: &Rebound,
+    vars: &Function,
+    data: &Data,
+    ended: &HashSet<u16>,
+) -> Value {
     let distinct = data.def_nr("OpDistinctStore");
     let held = data.def_nr("OpConvBoolFromRef");
     let live = data.def_nr("OpStoreLive");
@@ -579,6 +587,7 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, vars: &Function, data:
             Value::Call(data.def_nr("OpSetDbRef"), clear),
         ]);
     }
+    others.retain(|o| !matches!(o, Value::Var(x) if ended.contains(x)));
     for other in others.into_iter().rev() {
         test = v_if(
             Value::Call(distinct, vec![old.clone(), other]),
@@ -629,6 +638,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         return;
     }
     let free = data.def_nr("OpFreeRef");
+    let ended = locals_of_loops(code, vars);
     let releases = |op: &Value| -> Option<(u16, Vec<Value>)> {
         let Value::Call(d, args) = op.unspan() else {
             return None;
@@ -643,7 +653,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, vars, data));
+                    out.push(release_unless_named(*s, *c, facts, vars, data, &ended));
                 }
             }
         }
@@ -666,6 +676,22 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, d
             }
         }
     });
+}
+
+/// The locals whose block lies in a loop: behind the loop they have ended.
+fn locals_of_loops(code: &Value, vars: &Function) -> HashSet<u16> {
+    fn walk(n: &Value, in_loop: bool, scopes: &mut HashSet<u16>) {
+        let inner = in_loop || matches!(n.unspan(), Value::Loop(_));
+        if inner && let Value::Block(bl) | Value::Loop(bl) = n.unspan() {
+            scopes.insert(bl.scope);
+        }
+        n.for_each_child(&mut |c| walk(c, inner, scopes));
+    }
+    let mut scopes = HashSet::default();
+    walk(code, false, &mut scopes);
+    (0..vars.count())
+        .filter(|&v| scopes.contains(&vars.scope(v)))
+        .collect()
 }
 
 /// Hand every block's statement list outside a `Loop` to `patch`.

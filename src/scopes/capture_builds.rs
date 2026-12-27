@@ -600,7 +600,14 @@ pub(crate) fn capture_build_backings(
                 if super::witness::is_value_branch(rhs) {
                     out.branch_bound.insert(*v);
                 }
-                join_arm_stores(rhs, function, data)
+                // A copy of a place read out of a choice (`c = b.t?.v`) is no arm of it.
+                if function.materialised_views.contains(v)
+                    && matches!(rhs.unspan(), Value::Call(..))
+                {
+                    Vec::new()
+                } else {
+                    join_arm_stores(rhs, function, data)
+                }
             } else {
                 Vec::new()
             };
@@ -1454,7 +1461,8 @@ pub(super) fn rebound_join_capture(builds: &CaptureBuilds, c: u16) -> bool {
 /// captures ask it, and the captured local cannot answer for either: one assigned again behind
 /// its build or built in a loop ([`rebound_join_capture`]), whose local names another store or
 /// null by then, and one whose build may not run, whose
-/// local names the arm that ran though no record holds it (loft#3118).  Every record that owns
+/// local names the arm that ran though no record holds it (loft#3118).  Nor can one whose block has
+/// `ended`: `r = { c = …; f = fn() { c.x }; f() }` (loft#3198).  Every record that owns
 /// the capture is listed: each holds the store the local named at its own build.  One that stays
 /// in the frame only borrows a capture bound again behind it (`mark_borrowed_captures`), so there
 /// the frame's plain release stands.
@@ -1467,6 +1475,7 @@ pub(super) fn join_capture_slots(
     d_nr: u32,
     built_with: &CaptureBuilds,
     v: u16,
+    ended: impl Fn(u16) -> bool,
 ) -> Vec<(u16, u16)> {
     let rebound = (0..function.next_var()).find(|&c| {
         c != v
@@ -1482,7 +1491,7 @@ pub(super) fn join_capture_slots(
     }
     let Some(c) = rebound.or_else(|| {
         join_capture_witness(data, function, built_with, v)
-            .filter(|&c| adoption_build_is_conditional(function, built_with, c))
+            .filter(|&c| ended(c) || adoption_build_is_conditional(function, built_with, c))
     }) else {
         return Vec::new();
     };

@@ -124,6 +124,7 @@ mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod joined_captures;
 mod kept_closure;
 mod last_use;
 mod loop_captures;

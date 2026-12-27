@@ -2268,7 +2268,7 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
       NdSet { var, inner } => {
         // (Assigned a branch, the variable may point into what any arm delivers.)
         tails: vector<ir::Node> = [];
-        scope_witness::value_tails(inner, tails);
+        scope_fn::value_tails(inner, tails);
         into: vector<integer> = [];
         for t in tails {
           r = borrow_root(b, t);

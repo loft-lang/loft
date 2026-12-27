@@ -4377,6 +4377,15 @@ pub fn viewed_value_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
 }
 
+/// `LOFT_NO_JOINED_VIEW_CAPTURE=1` — a captured local bound by a branch that views a container on one
+/// path (`c = w[i] ?? d`) keeps the view (`scopes::joined_captures`), and a temp such a
+/// local is read from is released against its buffer alone: the store is freed twice.
+#[must_use]
+pub fn joined_view_capture_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_JOINED_VIEW_CAPTURE"))
+}
+
 /// `LOFT_NO_LOOP_BUILDS_COEXIST=1` — two closures built in opposite arms inside a loop count as
 /// never built on one run (`@FR-L-CapOne`), though two passes run two arms: both own the value
 /// and it is freed twice, and a written scalar both share is not refused.

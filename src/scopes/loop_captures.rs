@@ -76,6 +76,9 @@ enum Why {
 #[derive(Default)]
 struct Plan {
     copies: HashMap<*const Value, Vec<u16>>,
+    /// The builds among them whose record ends with its pass: it borrows, so the pass releases
+    /// their copies.
+    confined: HashSet<*const Value>,
     /// The captures a build leaves out: nothing its closure reads lies in them.
     unread: HashMap<*const Value, Vec<u16>>,
     /// The parts of a nameless value that a closure shares with a write, and the keyed ones, where
@@ -344,7 +347,12 @@ fn plan(
                     plan.refused
                         .push((b.at.line, crossed.unwrap_or(u16::MAX), x, why));
                 }
-                None => plan.copies.entry(b.node).or_default().push(x),
+                None => {
+                    plan.copies.entry(b.node).or_default().push(x);
+                    if confined.contains(record) {
+                        plan.confined.insert(b.node);
+                    }
+                }
             }
         }
     }
@@ -627,14 +635,17 @@ fn take(
         leave_out(&mut b.operators, xs, data);
     }
     if let Some(xs) = plan.copies.get(&node) {
+        let borrowed = plan.confined.contains(&node);
         let mut named: HashMap<u16, u16> = HashMap::default();
         for &x in xs {
-            named.entry(x).or_insert_with(|| copy(x, vars, data, ahead));
+            named
+                .entry(x)
+                .or_insert_with(|| copy(x, borrowed, vars, data, ahead));
             copied.insert(x);
         }
         if let Value::Block(b) = n {
             let fresh = b.name == FIELD_BUILD;
-            read_the_copies(&mut b.operators, &named, fresh, vars, data);
+            read_the_copies(&mut b.operators, &named, fresh, borrowed, vars, data);
         }
         return;
     }
@@ -665,6 +676,7 @@ fn read_the_copies(
     ops: &mut Vec<Value>,
     named: &HashMap<u16, u16>,
     fresh: bool,
+    borrowed: bool,
     vars: &Function,
     data: &Data,
 ) {
@@ -681,6 +693,7 @@ fn read_the_copies(
             *held = Value::Var(*c);
             if let Value::Var(r) = record.unspan()
                 && !fresh
+                && !borrowed
                 && !data.type_owns_droppable_anywhere(vars.tp(*r))
             {
                 let old = call("OpGetDbRef", vec![record.clone(), slot.clone()]);
@@ -753,15 +766,18 @@ fn own_from_bind(x: u16, code: &mut Value, vars: &mut Function, data: &Data) {
 }
 
 /// The statements that copy `x`, into `ahead`; answers the local that holds the copy.
-fn copy(x: u16, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16 {
+fn copy(x: u16, borrowed: bool, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16 {
     let tp = vars.tp(x).base().without_deps();
     // Named as the slot it fills: a capture is looked up by its local's name.
     let name = vars.name(x).to_string();
     let first = vars.add_temp_var(&name, &tp);
     let c = vars.copy_variable(first);
     vars.set_captured(c);
-    // The build that follows gives it to the record on every run: the frame has no release of it.
-    vars.set_skip_free(c);
+    // The build that follows gives it to the record on every run: the frame has no release of it,
+    // unless the record ends with its pass and borrows.
+    if !borrowed {
+        vars.set_skip_free(c);
+    }
     copy_into(c, x, &tp, None, data, ahead);
     c
 }
