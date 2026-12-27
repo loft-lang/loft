@@ -2956,6 +2956,13 @@ impl Scopes<'_> {
             && function.is_lift_temp(root)
         {
             function.depend(v, root);
+            // A closure that captured `v` took the lift's store: where its build may not run, the
+            // frame's release asks the record (loft#3125).
+            super::capture_builds::note_materialised_backing(
+                &mut self.capture_build_backing,
+                v,
+                root,
+            );
         } else if self.multi_assigned.contains(&ov)
             && crate::data::is_dbref(function.tp(v).base())
             && let Some(root) = call_view_root(&set_value, data)

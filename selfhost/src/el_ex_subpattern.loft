@@ -161,7 +161,8 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
   }
   sd = payload_enum(e, ft);
   plain = sd < 0 && !is_nullable_wrapper(e, ft) && el_convert::plain_enum(el_types::base(ft));
-  if sd >= 0 || plain {
+  rd = if sd < 0 && !plain { record_def(e, ft) } else { -1 };
+  if sd >= 0 || plain || rd >= 0 {
     members = grouped(e, pn);
     if len(members) == 1 {
       return sub_pattern(e, vars, members[0]!, read, ft, src);
@@ -182,8 +183,11 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
       return r;
     }
   }
-  if record_def(e, ft) >= 0 && (e.p.nodes[pn] is PName) {
+  if rd >= 0 && (e.p.nodes[pn] is PName) {
     return record_pattern(e, vars, pn, read, ft, src);
+  }
+  if rd >= 0 && (e.p.nodes[pn] is PAlt || e.p.nodes[pn] is PCap) {
+    return record_alternatives(e, vars, pn, read, ft, rd, src);
   }
   // A number, a text, a boolean or a character: one read of it, tested against each alternative
   // in turn (`@FR-P-Alt`).
@@ -205,10 +209,8 @@ pub fn sub_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, 
 fn variant_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, sd: integer, src: integer) -> Sub? {
   r = Sub { test: null, conds: [], binds: [], names: [] };
   match e.p.nodes[pn] {
-    PAlt { alts } => {
-      items: vector<integer> = [];
-      items += alts;
-      va = el_ex_pattern::value_alt(e, vars, items, sd, ft, read, src);
+    PAlt { at: _ } | PCap { at: _ } => {
+      va = el_ex_pattern::value_alt(e, vars, alternatives(e, pn), sd, ft, read, src);
       if va == null {
         return null;
       }
@@ -263,15 +265,59 @@ fn plain_variants(e: el::El, vars: el_vars::Vars, alts: vector<integer>, read: i
   test ?? ir::NdBoolean { b: false }
 }
 
-// A plain struct's own pattern `S { … }`: a struct has no tag, so it asks only its fields — and,
-// where the position may hold none (`S?`), that it is there.
-fn record_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
+// The alternatives `pn` lists, or itself.
+fn alternatives(e: el::El, pn: integer) -> vector<integer> {
+  match e.p.nodes[pn] { PAlt { alts } => alts, _ => [pn] }
+}
+
+// The record at a position of type `ft`, read through its tag where it may be absent.
+fn record_read(e: el::El, vars: el_vars::Vars, read: ir::Node, ft: ir::TypeT, src: integer) -> Ex? {
   borrows: vector<integer> = if src >= 0 { [src] } else { [] };
-  x: Ex? = if is_nullable_wrapper(e, ft) {
+  if is_nullable_wrapper(e, ft) {
     el_ex_into::read_through_tag(e, vars, ex(read, ir::TyEnum { n: el_types::struct_enum_def(ft), is_ref: true, dep: borrows }))
   } else {
     ex(read, el_types::with_deps(ft, borrows))
-  };
+  }
+}
+
+// Is the record there, asked where the position may hold none (`S?`); null where it always does.
+fn record_present(e: el::El, x: Ex, ft: ir::TypeT) -> ir::Node? {
+  if x.tp is TyOptional || is_nullable_wrapper(e, ft) {
+    el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x.code])])
+  } else {
+    null
+  }
+}
+
+// `S { a: 1 } | S { a: 2 }` and `x: S` over a plain struct (`@FR-P-Alt`, `@FR-P-Cap`): a struct
+// enum's alternation without a tag.
+fn record_alternatives(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, rd: integer, src: integer) -> Sub? {
+  r = Sub { test: null, conds: [], binds: [], names: [] };
+  // The struct is declared further down: the second pass reads the pattern.
+  if e.first_pass && el::def(e, rd).def_type != el::DT_STRUCT {
+    return r;
+  }
+  x = record_read(e, vars, read, ft, src);
+  if x == null {
+    return null;
+  }
+  va = el_ex_pattern::value_alt(e, vars, alternatives(e, pn), rd, ir::TyReference { n: rd, dep: [] }, x!.code, src);
+  if va == null {
+    return null;
+  }
+  if va!.cond != null {
+    r.conds += [va!.cond!];
+  }
+  r.binds += va!.binds;
+  r.names += va!.aliases;
+  r.test = record_present(e, x!, ft);
+  r
+}
+
+// A plain struct's own pattern `S { … }`: a struct has no tag, so it asks only its fields — and,
+// where the position may hold none (`S?`), that it is there.
+fn record_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, ft: ir::TypeT, src: integer) -> Sub? {
+  x = record_read(e, vars, read, ft, src);
   if x == null {
     return null;
   }
@@ -283,9 +329,7 @@ fn record_pattern(e: el::El, vars: el_vars::Vars, pn: integer, read: ir::Node, f
   r.conds += sa!.conds;
   r.binds += sa!.binds;
   r.names += sa!.names;
-  if x!.tp is TyOptional || is_nullable_wrapper(e, ft) {
-    r.test = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x!.code])]);
-  }
+  r.test = record_present(e, x!, ft);
   r
 }
 
@@ -430,6 +474,9 @@ pub fn refuse_capital_name(e: el::El, pn: integer, t: ir::TypeT, what: text) {
   }
   name = el_ex_pattern::capital_name(e, pn);
   en = match el_types::base(t) { TyEnum { n } => if is_nullable_wrapper(e, t) { -1 } else { n }, _ => -1 };
+  if en < 0 && el_ex_pattern::struct_over_value(e, pn, t) {
+    return;
+  }
   if en >= 0 {
     el::diag_error(e, e.p.nodes[pn].at, "'{name}' is not a variant of {el::def(e, en).name}");
   } else {

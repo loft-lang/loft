@@ -92,11 +92,49 @@ pub fn par_row_bound(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
     return;
   }
   to = scope_scan::mapped(s, index);
-  read = if to == index { value } else { el_ir::replace_var(value, index, ir::NdVar { n: to }) };
-  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [read] };
-  run = ir::NdCall { def_nr: release_cascade_nr(s, b, scope_fn::tp(f, v)), args: [read] };
+  reads: vector<integer> = [];
+  if !row_reads(value, scope_fn::def_nr(b, "n_parallel_buf_get_ref"), reads) {
+    scope_scan::refuse(s, "drops::par_row_bound: a row read through more than its fields");
+    return;
+  }
   s.par_unreached = [for u in s.par_unreached if u.len != len_var { u }];
-  s.par_unreached += [scope_scan::ParUnreached { len: len_var, index: to, hook: ir::NdIf { cond: live, t: run, f: ir::NdNull } }];
+  s.par_unreached += [scope_scan::ParUnreached { len: len_var, index: to, cascade: release_cascade_nr(s, b, scope_fn::tp(f, v)), reads: reads }];
+}
+
+// The reads around the row in `n`, the outermost first, each as its definition, the number of its
+// arguments behind the first, and those: they are constants (a field's place and type).  False for
+// any other argument.
+fn row_reads(n: ir::Node, row: integer, out: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr == row {
+        return true;
+      }
+      if len(args) == 0 {
+        return false;
+      }
+      out += [def_nr, len(args) - 1];
+      for a in args[1..] {
+        match scope_fn::unspan(a) {
+          NdInt { n: c } => { out += [c]; },
+          _ => { return false; }
+        }
+      }
+      row_reads(args[0]!, row, out)
+    },
+    _ => false
+  }
+}
+
+// The row the local `index` names, read as `reads` says from place `at` on (`row_reads`).
+fn read_row(b: ir::Bundle, index: integer, reads: vector<integer>, at: integer) -> ir::Node {
+  if at >= len(reads) {
+    return ir::NdCall { def_nr: scope_fn::def_nr(b, "n_parallel_buf_get_ref"), args: [ir::NdVar { n: index }] };
+  }
+  behind = at + 2 + reads[at + 1]!;
+  args: vector<ir::Node> = [read_row(b, index, reads, behind)];
+  args += [for c in reads[at + 2..behind] { ir::NdInt { n: c } }];
+  ir::NdCall { def_nr: reads[at]!, args: args }
 }
 
 // The variable that names the row in a read of a `par` queue's row, -1 for none.
@@ -123,10 +161,11 @@ pub fn par_unreached_hooks(s: scope_scan::Scopes, b: ir::Bundle, len_var: intege
       i = ir::NdVar { n: u.index };
       next = scope_fn::op(b, "OpAddInt", [i, ir::NdInt { n: 1 }]);
       past = scope_fn::op(b, "OpLeInt", [ir::NdVar { n: len_var }, i]);
+      live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [read_row(b, u.index, u.reads, 0)] };
       return [el_ir::v_loop([
         scope_fn::v_set(u.index, next),
         ir::NdIf { cond: past, t: ir::NdBreak { n: 0 }, f: ir::NdNull },
-        u.hook
+        ir::NdIf { cond: live, t: ir::NdCall { def_nr: u.cascade, args: [read_row(b, u.index, u.reads, 0)] }, f: ir::NdNull }
       ], "par rows not reached")];
     }
   }
@@ -694,6 +733,14 @@ pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
     found = x;
   }
   found
+}
+
+// Is call buffer `k`'s value one a local of another scope names, so that the elements were released
+// where that scope ended (`scope_get_free_vars::unbuilt_capture_release`)?  The buffer's own hook
+// reads the local (`drop_hook`), which is written only while its scope runs.
+pub fn delivered_elsewhere(f: ir::Function, k: integer, exited: vector<integer>) -> boolean {
+  x = delivered_binding(f, k);
+  x >= 0 && !scope_fn::has(exited, x)
 }
 
 // `@FR-H-Drop`, the reassignment clause for a VECTOR

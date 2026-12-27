@@ -29,10 +29,12 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
                                                 check specific `.loft` test files (including newly
                                                 added files outside the baseline); --write updates
                                                 corpus entries in loft_in_loft.fails.tsv
-  lil_check.py --changed [BASE] [--jobs N]      check every corpus program the branch changed since
+  lil_check.py --changed [BASE] [--shard K/N]   check every corpus program the branch changed since
                                                 its merge base with BASE (default origin/main): its
                                                 own `.loft` tests and the suite cells between the two
                                                 pins; what a change must hold on loft-in-loft
+                                                (any run leaves out `SLOW_PROGRAMS`, each named);
+                                                --shard takes one part of them, by a hash of the path
   lil_check.py --write [--jobs N]               sweep the defined corpus and re-pin
                                                 loft_in_loft.fails.tsv to what still fails
   lil_check.py --build-tool {runner,<tool>,cli} [--out DIR]
@@ -55,7 +57,7 @@ not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and 
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time, zlib
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +76,13 @@ import verdict_cache  # noqa: E402
 FAILS = os.path.join(HERE, "loft_in_loft.fails.tsv")
 ATTIC_FAILS = os.path.join(HERE, "loft_in_loft.attic.fails.tsv")
 RUNTIME_DIR = os.path.join(ROOT, "src", "c")
+# This run's check tools and standard-library image, by the names `lil_loft.py` and the C build
+# read.  A checked program that runs `lil_loft.py` takes them instead of building the compiler
+# inside its own test, and a program that links the runner's shim (`selfhost/crt`) gets that
+# shim made from them: it includes `loft_bodies.c`, which no checkout holds
+# (`scratch._ensure_port_crt_archive`).  No part of a kept verdict's key: a run hands over the
+# tools that key already names.
+RUN_TOOLS = verdict_cache.HANDED
 DIAGNOSTIC_ANN = re.compile(r"^\s*//\s*(?:@EXPECT_ERROR:|@EXPECT_WARNING:|#warn\s)", re.M)
 SCRIPT_ANN = re.compile(r"^\s*//\s*@SCRIPT\b", re.M)
 IGNORE_HEADER_RE = re.compile(r"^\s*//\s*@IGNORE\b")
@@ -321,6 +330,19 @@ def _chunk_name(chunk):
     return "batch of " + str(len(names)) + ": " + ", ".join(names)
 
 
+def bound_memory():
+    """Hold every process started from here on to 8 GiB of address space where the platform can
+    (Linux), so that a program that grows without end fails by itself.  Address space is more than
+    the memory a program uses: a walk over a deeply nested document reserves over 4 GiB of stacks
+    it hardly touches.  `LOFT_CHECK_MEMORY` names another number of GiB, 0 for none.  Called once
+    the tools are built, since a tool's own build takes more."""
+    gib = float(os.environ.get("LOFT_CHECK_MEMORY") or 8)
+    if gib and sys.platform == "linux":
+        import resource
+        limit, (_, hard) = int(gib * (1 << 30)), resource.getrlimit(resource.RLIMIT_AS)
+        resource.setrlimit(resource.RLIMIT_AS, (limit if hard < 0 else min(limit, hard), hard))
+
+
 def _proc_untimed(cmd, env, timeout, cwd=None):
     with subprocess.Popen(
         cmd,
@@ -328,7 +350,7 @@ def _proc_untimed(cmd, env, timeout, cwd=None):
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
-        env=env,
+        env={**env, **RUN_TOOLS},
         cwd=cwd,
         start_new_session=(os.name != "nt"),
     ) as p:
@@ -374,7 +396,8 @@ def _parse_test_meta(src):
             nm = m_fn.group(1)
             if not raw[:len(raw) - len(raw.lstrip())]:
                 src_fns.append(nm)
-                if re.match(r"^(?:pub\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)", tr):
+                # (One that answers a text has a hidden buffer, so it is no test: `Data::program_tests`.)
+                if re.match(r"^(?:pub\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)(?!\s*->\s*text\b)", tr):
                     zero_arg_fns.append(nm)
                 if p_test:
                     marked_fns.append(nm)
@@ -547,11 +570,99 @@ def _apply_armed_run(base_cenv, run_spec):
     return cenv
 
 
+HARNESS_LOFT = None
+_HARNESS_LOCK = threading.Lock()
+_HARNESS_MEMO = {}
+HARNESS_PROGRAM = "fn twice(n: integer) -> integer { n * 2 }\nfn main() { println(\"{twice(21)}\"); }\n"
+
+
+def _made_once(name, made_from, make):
+    """`target/selfhost-tools/<name>-<key>`, filled by `make(directory)` the first time.  One
+    directory per loft and `made_from`, so a test's environment, which its stage records are keyed
+    by, is the same in every run."""
+    with open(HARNESS_LOFT, "rb") as fh:
+        key = hashlib.sha256(fh.read() + made_from).hexdigest()[:16]
+    where = os.path.join(ROOT, "target", "selfhost-tools", f"{name}-{key}")
+    if not os.path.isdir(where):
+        os.makedirs(os.path.dirname(where), exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".harness-", dir=os.path.dirname(where))
+        failure = make(tmp)
+        if failure:
+            shutil.rmtree(tmp, ignore_errors=True)
+            sys.exit(failure)
+        try:
+            os.rename(tmp, where)
+        except OSError:
+            # Another check on this tree made it first.
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not os.path.isdir(where):
+                raise
+    return where
+
+
+def _harness_images(env):
+    """The image pair `tests/selfhost.rs` hands the port's own tests: the image of a program with
+    `fn twice` and `fn main`, and a file that is no image."""
+    def make(tmp):
+        prog = os.path.join(tmp, "prog.loft")
+        with open(prog, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(HARNESS_PROGRAM)
+        with open(os.path.join(tmp, "not.store"), "wb") as fh:
+            fh.write(b"not a store")
+        r = subprocess.run([HARNESS_LOFT, "--emit-image", os.path.join(tmp, "prog.store"), prog],
+                           env={**env, "LOFT_NO_CACHE": "1"}, capture_output=True, text=True)
+        return "" if r.returncode == 0 else (
+            f"loft --emit-image wrote no image for the port's tests: {r.stderr.strip()}")
+
+    with _HARNESS_LOCK:
+        if "images" not in _HARNESS_MEMO:
+            where = _made_once("harness-images", HARNESS_PROGRAM.encode("utf-8"), make)
+            _HARNESS_MEMO["images"] = {
+                "LOFT_SELFHOST_IMAGE": os.path.join(where, "prog.store"),
+                "LOFT_SELFHOST_NOT_AN_IMAGE": os.path.join(where, "not.store"),
+            }
+    return _HARNESS_MEMO["images"]
+
+
+def _harness_kernels(env):
+    """`LOFT_SELFHOST_KERNELS` for the port's own tests: `<kernel>.c`, the C the Rust compiler
+    writes for each program of `selfhost/kernels/`, as `tests/selfhost.rs` makes it.   Its other
+    kinds (the images, the slots, the C tables) are not made here: a test that reads one of those
+    needs it added to `one`."""
+    kernels = sorted(glob.glob(os.path.join(ROOT, "selfhost", "kernels", "*.loft")))
+
+    def one(tmp, kernel):
+        stem = os.path.splitext(os.path.basename(kernel))[0]
+        r = subprocess.run([HARNESS_LOFT, "--emit-c", os.path.join(tmp, f"{stem}.c"), kernel],
+                           cwd=ROOT, env={**env, "LOFT_NO_CACHE": "1", "LOFT_NO_COMPLETE_WRITE": "1"},
+                           capture_output=True, text=True)
+        return "" if r.returncode == 0 else (
+            f"loft wrote no C for the kernel {stem} the port's tests read: {r.stderr.strip()}")
+
+    def make(tmp):
+        with cf.ThreadPoolExecutor(4) as pool:
+            return next(filter(None, pool.map(lambda k: one(tmp, k), kernels)), "")
+
+    with _HARNESS_LOCK:
+        if "kernels" not in _HARNESS_MEMO:
+            made_from = b""
+            for source in kernels + sorted(glob.glob(os.path.join(ROOT, "default", "*.loft"))):
+                with open(source, "rb") as fh:
+                    made_from += source.encode("utf-8") + b"\0" + fh.read() + b"\0"
+            _HARNESS_MEMO["kernels"] = {
+                "LOFT_SELFHOST_KERNELS": _made_once("harness-kernels", made_from, make)}
+    return _HARNESS_MEMO["kernels"]
+
+
 def _base_cell_env_for(src, base_env):
     cenv = {**base_env, "LOFT_LEAK_CHECK": "1", "LOFT_NATIVE_LEAK_CHECK": "1",
             "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     if DIAGNOSTIC_ANN.search(src) is not None:
         cenv.pop("LOFT_NO_WARNINGS", None)
+    if "LOFT_SELFHOST_IMAGE" in src:
+        cenv.update(_harness_images(base_env))
+    if "LOFT_SELFHOST_KERNELS" in src:
+        cenv.update(_harness_kernels(base_env))
     m = STORE_LIMIT_RE.search(src)
     if m:
         cenv["LOFT_STORE_LIMIT"] = m.group(1)
@@ -711,7 +822,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             return cached_v
 
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, {**cenv, **RUN_TOOLS}, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     no_cache = bool(cenv.get("LOFT_NO_CACHE") or cenv.get("LOFT_NATIVE_NO_CACHE"))
     check_leak = bool(cenv.get("LOFT_NATIVE_LEAK_CHECK") or cenv.get("LOFT_LEAK_CHECK"))
@@ -1268,7 +1379,7 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     shims = _pkg_shim_sos(f, libs)
     cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, {**cenv, **RUN_TOOLS}, timeout, cc=cc_prog, flags=cc_flags, libs=cc_libs, cwd=run_cwd,
     )
     if rc_cc != 0 or not exe:
         return front_err, f"armed-fail nobuild {err_cc[:40]}"
@@ -2068,6 +2179,35 @@ def _git(args, cwd):
     return p.stdout
 
 
+# Programs no run checks through the port's two halves unless it is given them by name, and says
+# so: the front end alone takes minutes on each, since they read the port's own sources.  Rust
+# still runs each of them in every PR (`tests/selfhost.rs`).  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
+SLOW_PROGRAMS = {
+    "selfhost/tests/lifetime_report_test.loft":
+        "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
+    "selfhost/tests/op_names_test.loft":
+        "reads the runner's sources: lil_elab takes 268 s and 4.5 GB, then refuses it",
+    "selfhost/tests/load_test.loft":
+        "reads the loader's sources: lil_elab takes 147 s, lil_middle is not done after 300 s; "
+        "and it wants the images tests/selfhost.rs writes",
+}
+
+
+def leave_out_slow(names):
+    """`names` without `SLOW_PROGRAMS`, each one left out named with its reason."""
+    for n in names:
+        if n in SLOW_PROGRAMS:
+            print(f"NOT CHECKED\t{n}\t{SLOW_PROGRAMS[n]}; Rust runs it in tests/selfhost.rs, name it to check it here")
+    return [n for n in names if n not in SLOW_PROGRAMS]
+
+
+def changed_part(names, shard):
+    """What one part of a `--changed` run checks: `names` without the slow programs, which every
+    part names, and of the rest those of `shard`, or all where there is none."""
+    names = leave_out_slow(names)
+    return in_shard(names, shard) if shard else names
+
+
 def changed_programs(base, suite, corpus_set, attic=False):
     """The corpus programs the branch changed since its merge base with `base`: the tree's own
     `.loft` tests (committed or not) and the suite cells between the base's pin and the
@@ -2227,8 +2367,8 @@ def main():
     if STATS.on:
         verdict_cache.OBSERVER = STATS.note
     cand_args = list(o.files) + list(o.candidates)
-    if o.changed and (o.shard or o.discover or o.only_failing or cand_args):
-        sys.exit("--changed cannot be combined with --shard, --discover, --only-failing, or candidate files")
+    if o.changed and (o.discover or o.only_failing or cand_args):
+        sys.exit("--changed cannot be combined with --discover, --only-failing, or candidate files")
     if o.shard and (o.discover or o.only_failing or cand_args):
         sys.exit("--shard cannot be combined with --discover, --only-failing, or candidate files")
     if o.only_failing and (o.discover or cand_args):
@@ -2267,9 +2407,11 @@ def main():
     skipped = []
     explicit_paths = {}
     if o.changed:
-        cand_args = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
+        changed = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
+        cand_args = changed_part(changed, shard)
+        part = f" (part {o.shard})" if shard else ""
+        print(f"{len(cand_args)} corpus programs to check of {len(changed)} changed since {o.changed}{part}", flush=True)
         if not cand_args:
-            print(f"0 corpus programs changed since {o.changed}")
             return 0
     if cand_args:
         entries, skipped = resolve_candidates(cand_args, suite)
@@ -2288,7 +2430,9 @@ def main():
             print(f"0 listed failing programs remain in the {corpus_label} corpus")
             return 0
     else:
-        names = in_shard(corpus, shard) if shard else corpus
+        names = leave_out_slow(in_shard(corpus, shard) if shard else corpus)
+    global HARNESS_LOFT
+    HARNESS_LOFT = o.loft
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
@@ -2319,6 +2463,15 @@ def main():
             sys.exit("the empty program wrote no image")
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
+        RUN_TOOLS.update(LOFT_LIL_CGEN=cgen, LOFT_LIL_STD_STORE=std)
+        # A program that runs the loft-written compiler itself is handed the one built beside the
+        # given stages (`--build-tool runner` writes both): without it, it builds all three.
+        beside = os.path.join(os.path.dirname(os.path.abspath(pre_stages)), "run_front") if given else ""
+        if not given:
+            RUN_TOOLS["LOFT_LIL_RUNNER"] = pre_runner or build_runner(o.loft, None, env)
+        elif os.access(beside, os.X_OK):
+            RUN_TOOLS["LOFT_LIL_RUNNER"] = beside
+        bound_memory()
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None

@@ -156,6 +156,10 @@ def run(loft, cell, mode, env_name, trace):
         LOFT_PER_FILE="0",
     )
     env[env_name] = trace
+    if mode == "--native-c":
+        # The rows are written while the C is: building and running it adds none, and it was nine
+        # tenths of the census.
+        env["LOFT_CC"] = "true"
     try:
         subprocess.run(
             [loft, mode, "--tests", os.path.basename(cell)],

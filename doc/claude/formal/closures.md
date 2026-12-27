@@ -144,7 +144,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  loop, or that two names from outside keep, owns a COPY of the outer value, made with
                  it, so the frame releases the value and each record its copy.  Where a program could
                  tell the copy, the closure is refused: the value is written after the build, a
-                 `drop` runs at its release, or it is no struct, enum or vector (loft#3010).  The record's
+                 `drop` runs at its release, or it is no struct, enum or vector (loft#3010).  A captured
+                 PART of a value that no name holds (`v = made(i).items`, a loop's variable over it, a
+                 link into it) is a place in what only the statement keeps.  The record takes the value
+                 over whole where that is one call's answer, made ahead of every loop or not kept past
+                 its pass; elsewhere it owns a copy of the part, and of each view into it that it reads.
+                 Where releasing the value runs a `drop`, the closure is refused: the program keeps the
+                 whole value in a variable and reads the part through it (loft#3139).  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
                  A record built in a fn field of a struct that stays in the frame is left

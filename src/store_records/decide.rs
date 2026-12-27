@@ -156,6 +156,20 @@ impl Run<'_> {
                         .map(|(v, _)| *v)
                         .collect();
                     let x_stores = Self::stores_of(&Self::pts(s, x));
+                    // `@FR-L-CapOwn` — the record releases what this slot holds, hooks and all, so
+                    // `x` owes none for the elements a call delivered in that store.
+                    if let crate::data::Type::Reference(record, _) =
+                        self.data.def(self.d_nr).variables.tp(*w).base()
+                        && let Some(off) = Self::const_offset(ga.get(1))
+                        && self.type_cascade_frees(*record).contains(&off)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_RECORDS_NO_SLOT_OWES_HOOK").is_some()
+                        )
+                    {
+                        for k in &x_stores {
+                            s.owed.remove(k);
+                        }
+                    }
                     let x_is_clos = self.is_closure_record(x);
                     for (&k, info) in &mut s.stores {
                         if !info.has(LIVE) {

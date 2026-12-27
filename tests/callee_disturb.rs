@@ -208,6 +208,63 @@ fn the_advice_names_a_payload_binding_as_written() {
     );
 }
 
+/// `@FR-P-Cap-View`, `@FR-B-View` — a capture is copied in front of the statement that disturbs its
+/// place, so a write AHEAD of that reaches the subject and only a write after it goes to the copy.
+/// The author is told of the second alone, and not of an arm that disturbs nothing.  A `text`
+/// capture's write back that is dropped after the disturbance is told the same way.
+#[test]
+fn the_advice_is_given_where_a_write_follows_the_disturbance() {
+    let dir = std::env::temp_dir().join(format!("loft-disturb-order-{}", std::process::id()));
+    loft::file_access::create_dir_all(&dir).expect("scratch dir");
+    let file = dir.join("order.loft");
+    loft::file_access::write(
+        &file,
+        "struct N { xs: vector<integer> }\n\
+         struct S { nodes: vector<N> }\n\
+         fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }\n\
+         fn after(s: S) -> integer {\n\
+           match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }\n\
+         }\n\
+         fn ahead(s: S) -> integer {\n\
+           match s.nodes[0] { N { xs } => { xs += [7]; k = add(s, N { xs: [] }); k + len(xs) } }\n\
+         }\n\
+         fn alone(s: S) -> integer {\n\
+           match s.nodes[0] { N { xs } => { xs += [7]; len(xs) } }\n\
+         }\n\
+         fn main() {\n\
+           a = S { nodes: [N { xs: [1, 2] }] }; print(\"{after(a)} {a.nodes[0].xs} \");\n\
+           b = S { nodes: [N { xs: [1, 2] }] }; print(\"{ahead(b)} {b.nodes[0].xs} \");\n\
+           c = S { nodes: [N { xs: [1, 2] }] }; print(\"{alone(c)} {c.nodes[0].xs}\\n\");\n\
+         }\n",
+    )
+    .expect("write probe");
+    let out = loft()
+        .arg("--interpret")
+        .arg(&file)
+        .output()
+        .expect("failed to invoke loft");
+    let (stdout, err) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        stdout.contains("4 [1,2] 4 [1,2,7] 3 [1,2,7]"),
+        "a write ahead of the growth reaches `s`, one after it does not:\n{stdout}\n{err}"
+    );
+    assert!(
+        err.contains(
+            "in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add`"
+        ),
+        "the write after the growth misses `s`, and the author is told:\n{err}"
+    );
+    for quiet in ["ahead", "alone"] {
+        assert!(
+            !err.contains(&format!("in `{quiet}`,")),
+            "the write in `{quiet}` reaches `s`, so there is nothing to tell:\n{err}"
+        );
+    }
+}
+
 /// The summary admits exactly the callees that disturb a caller's container through a parameter.
 /// `mk` is the control that matters most: it GROWS `__retbuf.els` building its own result, and
 /// counting a hidden return buffer as a caller's container would report a disturbance at every

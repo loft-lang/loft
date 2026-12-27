@@ -1606,7 +1606,10 @@ static void loft_index_group(loft_cx *cx, loft_ref primary, uint32_t prim, int n
     loft_ref c = loft_field(cx, parent, v->pos);
     for (int64_t i = 0; i < len; i++) {
         loft_ref r = { primary.store_nr, loft_u32(cx, loft_store_of(cx, primary), arr, 8 + 4 * (uint32_t) i), 8, 0 };
-        if (r.rec == 0 || (nullable && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2)) continue;
+        if (r.rec == 0) continue;
+        /* A second vector lists every record, a null element too; only a key can be missing. */
+        if (v->kind == LOFT_M_ARRAY) { loft_array_append(cx, c, r); continue; }
+        if (nullable && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
         if (v->kind == LOFT_M_HASH) (void) loft_hash_insert(cx, 0, 0, c, r, v->keys, v->nk, 1);
         else if (v->kind == LOFT_M_INDEX) (void) loft_ix_insert(cx, 0, 0, c, r, v->keys, v->nk, 1);
         else if (v->kind >= LOFT_M_SPATIAL)
@@ -1631,8 +1634,9 @@ static void loft_relink_record(loft_cx *cx, const loft_tdesc *T, const loft_tdes
         const loft_fld *vf = &d->fields[v];
         if (!vf->view || vf->group != o + 1u) continue;
         const loft_tdesc *vt = &T[vf->type];
-        /* A null element of a `vector<S?>` owner has no key (view 2). */
-        if (vf->view == 2 && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
+        /* A null element of a `vector<S?>` owner has no key (view 2), and a place in a vector. */
+        int listed = vt->kind == LOFT_T_ORDERED && !vt->nk;
+        if (vf->view == 2 && !listed && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
         loft_ref c = loft_field(cx, to, vf->pos);
         if (vt->kind == LOFT_T_HASH) (void) loft_hash_insert(cx, 0, 0, c, r, vt->keys, vt->nk, 1);
         else if (vt->kind == LOFT_T_INDEX) (void) loft_ix_insert(cx, 0, 0, c, r, vt->keys, vt->nk, 1);

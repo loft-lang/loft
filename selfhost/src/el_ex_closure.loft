@@ -462,6 +462,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // as well, and that slot owns the store (loft#3007).
       if e.context >= 0 && env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") == null {
         viewed: vector<text> = [];
+        // `own::viewed_values` reads a loop variable off the variables themselves.
+        el_vars::mark_loop_vars(vars, vars.vars);
         droppable = [for x in vars.vars { opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
         for rc in raw_caps {
           rv = el_vars::program_var(vars, rc);
@@ -470,6 +472,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
               on = vars.vars[o]!.name;
               if !viewed.contains(on) && !raw_caps.contains(on) && !el_vars::binding_ended(vars, o) {
                 viewed += [on];
+                if e.first_pass && on.ends_with("#source") {
+                  e.captured_sources += ["{e.context}:{on}"];
+                }
               }
             }
           }

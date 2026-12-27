@@ -278,6 +278,7 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         ),
         None => common::timing::Suite::unbounded("loft_suite_whole_corpus"),
     };
+    let mut failed: Vec<String> = Vec::new();
     for entry in files {
         let name = fa::file_name(&entry).unwrap_or_default();
         if skip.contains(name.as_str()) {
@@ -287,9 +288,20 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         let unit = suite.begin(&name);
         let outcome = run_test(entry, false, false);
         suite.end(&name, unit);
-        outcome?;
+        // Every program is run before the verdict, so one red does not hide the next.
+        if let Err(e) = outcome {
+            failed.push(format!("{name}: {e}"));
+        }
     }
-    suite.finish()
+    suite.finish()?;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "{} program(s) failed:\n  {}",
+        failed.len(),
+        failed.join("\n  ")
+    )))
 }
 
 /// The limit guards at the real limits (`tests/limits_full/`) on the interpreter.  The

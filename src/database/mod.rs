@@ -178,6 +178,13 @@ impl Field {
             .find(|&m| fields[m].other_indexes().first() != Some(&u16::MAX))
     }
 
+    /// Is field `i` one a record's text and its comparison go through: a field outside every
+    /// linked group, or the group's first declared member (`@FR-Col-Group`).  The member that
+    /// owns the records may be another one ([`Self::group_owner`]).
+    pub(crate) fn group_written(fields: &[Field], i: usize) -> bool {
+        fields[i].other_indexes.iter().all(|m| usize::from(*m) > i)
+    }
+
     /// @PLN11 D2a read seam — `other_indexes` is module-private; expose it
     /// `pub(crate)` so the schema materializer (`crate::ir_store`) can cache it.
     #[must_use]

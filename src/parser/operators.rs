@@ -52,8 +52,8 @@ impl Parser {
         holder: &Type,
         member: &Type,
     ) -> Option<u16> {
-        if !member.depend().is_empty()
-            || !crate::data::is_dbref(member.base())
+        if !crate::data::is_dbref(member.base())
+            || !member.depend().is_empty()
             || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_MEMBER_HOLD").is_some())
         {
             return None;
@@ -133,6 +133,15 @@ impl Parser {
         args[0] = Value::Var(w);
         *member = member.with_deps(&crate::data::Deps::frame1(w));
         self.held_record = Some(v_set(w, record));
+    }
+
+    /// Is `v` a local of the program that pass 1 renamed onto the return buffer?  It is a parameter
+    /// by slot on pass 2, and every bind of it is still a copy (`@FR-B-Copy`): pass 1 renamed it
+    /// because it is.  `LOFT_NO_BUFFER_MEMBER_COPY=1` answers no, and such a local views a store
+    /// this frame releases.
+    pub(crate) fn is_renamed_return_buffer(&self, v: u16) -> bool {
+        self.return_buffer().is_some_and(|(_, buffer)| buffer == v)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_MEMBER_COPY").is_some())
     }
 
     /// Read the member `code` projects out of a work-ref that holds the projected record.
@@ -4028,9 +4037,13 @@ impl Parser {
                         self.tuple_member_not_a_literal(code);
                     }
                 } else {
-                    let holder_tp = t.clone();
+                    // Only a record that borrows nothing can need holding.
+                    let holder = matches!(t.base(), Type::Reference(_, held) if held.is_empty())
+                        .then(|| t.clone());
                     t = self.field(code, t);
-                    if let Some(w) = self.hold_member_of_temp(code, &holder_tp, &t) {
+                    if let Some(holder) = holder
+                        && let Some(w) = self.hold_member_of_temp(code, &holder, &t)
+                    {
                         t = t.with_deps(&crate::data::Deps::frame1(w));
                     }
                 }

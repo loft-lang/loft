@@ -8797,6 +8797,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             .iter()
             .map(|&v| self.vars.name(v).to_string())
             .collect();
+        // What the second pass asks of a loop's own name for its source (`name_loop_source`).
+        for &v in &found {
+            if self.vars.name(v).ends_with("#source") {
+                self.vars.set_captured(v);
+            }
+        }
         std::mem::swap(&mut self.vars, outer);
         let record = self.data.def(d_nr).closure_record();
         for name in names {

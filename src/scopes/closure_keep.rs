@@ -2125,7 +2125,7 @@ pub(crate) fn pass_confined_records(
     let mut walk = confinement_walk(data, function);
     walk.walk(code, usize::MAX);
     let mut out = walk.settle(data, function);
-    out.extend(super::capture_binds::lending_records(data, function));
+    out.extend(super::capture_binds::lending_records(data, function, code));
     out
 }
 
@@ -2348,6 +2348,63 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
     }
 }
 
+/// The local whose value field `a` of closure record type `record` captures, `u16::MAX` for none.
+fn captured_local(data: &Data, function: &Function, record: u32, a: usize) -> u16 {
+    function.var(crate::variables::VarName::written(
+        &super::capture_builds::capture_name(data, function, record, a),
+    ))
+}
+
+/// A closure built as an ARGUMENT of a call to a loft function inside a loop: no local holds it,
+/// so it is released with the statement.
+struct ArgumentBuild {
+    record: u16,
+    callee: u32,
+    arg: usize,
+    loop_id: usize,
+    /// The locals the call's arguments bind.
+    args_set: HashSet<u16>,
+}
+
+/// loft#3079 — the closure record types built only as an argument of a call that is the last thing
+/// to use them ([`ends_with_call`]): no later statement finds one alive.
+pub(super) fn records_ended_by_call(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> HashSet<u32> {
+    // Asked of every function on every compile, and most build no closure: answered before any of
+    // the walk's sets is built.
+    if !(0..function.count()).any(|v| function.label(v).starts_with("___clos_")) {
+        return HashSet::default();
+    }
+    let mut walk = confinement_walk(data, function);
+    walk.walk(code, usize::MAX);
+    walk.argument_builds
+        .iter()
+        .filter_map(|build| {
+            walk.called_argument(data, function, build)
+                .filter(|&record| ends_with_call(data, function, build, record))
+        })
+        .collect()
+}
+
+/// loft#3079, `@FR-L-CapOwn` — is a [`called_argument`](ConfinementWalk::called_argument) dead before
+/// any capture of it takes another store?  Yes where the callee is done with it when it answers (a
+/// generator calls it at each step) and no argument of the call binds a capture: the frame then
+/// owns every store such a local holds, whatever the loop assigns after the call.  Not for a
+/// captured function value: the frame has no release of its own where that is bound again.
+/// `LOFT_NO_CALL_ENDS_ARGUMENT=1` answers no.
+fn ends_with_call(data: &Data, function: &Function, build: &ArgumentBuild, record: u32) -> bool {
+    crate::keys::call_ends_argument()
+        && !matches!(data.def(build.callee).returned.base(), Type::Iterator(..))
+        && !(0..data.attributes(record)).any(|a| {
+            let c = captured_local(data, function, record, a);
+            build.args_set.contains(&c)
+                || (c != u16::MAX && matches!(function.tp(c).base(), Type::Function(..)))
+        })
+}
+
 /// The one walk [`pass_confined_records`] reads its facts from.
 struct ConfinementWalk {
     release_ops: HashSet<u32>,
@@ -2362,10 +2419,7 @@ struct ConfinementWalk {
     read_as_value: HashSet<u16>,
     /// `(fn-ref, record local)`: a build that captured the fn-ref's closure.
     held_in: Vec<(u16, u16)>,
-    /// `(record local, callee, argument index, loop id)`: a closure built as an ARGUMENT of a
-    /// call to a loft function inside a loop — no local holds it, so it is released with the
-    /// statement.
-    argument_builds: Vec<(u16, u32, usize, usize)>,
+    argument_builds: Vec<ArgumentBuild>,
     /// Record locals a closure build leaves the function through (`return`, `yield`).
     leaving: HashSet<u16>,
     /// `(fn-ref local, holder, callee, argument index)`: `g = callee(…, f, …)` inside a loop
@@ -2381,7 +2435,7 @@ struct ConfinementWalk {
     fn_refs: HashSet<u16>,
     /// `builds`, at function scope too (`usize::MAX`): what [`closure_classes`] reads.
     all_builds: Vec<(u16, u16, usize)>,
-    /// `argument_builds`, at function scope too.
+    /// `(record local, callee, argument index, loop id)`: `argument_builds`, at function scope too.
     all_argument_builds: Vec<(u16, u32, usize, usize)>,
     /// Every record local a closure build names, wherever it stands.
     every_build: HashSet<u16>,
@@ -2465,8 +2519,10 @@ impl ConfinementWalk {
             Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Null) => return,
             // `g = callee(…, f, …)` or `g = callee(…, fn…, …)` in a loop (loft#2514): the
             // argument is a flow into `g`, judged in `confined`, not a value read of `f`.
+            // A `g` that holds no function takes none (`a = ask(fn…)`): an argument build.
             Value::Set(g, rhs)
                 if loop_id != usize::MAX
+                    && (self.fn_refs.contains(g) || !crate::keys::call_ends_argument())
                     // `LOFT_NO_RETURNED_CLOSURE_CONFINED=1` reads the argument as a value read.
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_RETURNED_CLOSURE_CONFINED").is_some()
@@ -2513,7 +2569,13 @@ impl ConfinementWalk {
                     if let Some(rec) = Self::built_record(a) {
                         self.all_argument_builds.push((rec, *d, i, loop_id));
                         if loop_id != usize::MAX {
-                            self.argument_builds.push((rec, *d, i, loop_id));
+                            self.argument_builds.push(ArgumentBuild {
+                                record: rec,
+                                callee: *d,
+                                arg: i,
+                                loop_id,
+                                args_set: args.iter().flat_map(super::phase::assigned_in).collect(),
+                            });
                         }
                     }
                 }
@@ -2549,6 +2611,28 @@ impl ConfinementWalk {
             &self.loft_fns,
             &mut asked,
         )
+    }
+
+    /// The record type of a closure built as an argument, where no fn-ref local holds it, it
+    /// leaves through no `return`, and the callee only calls it.
+    fn called_argument(
+        &self,
+        data: &Data,
+        function: &Function,
+        build: &ArgumentBuild,
+    ) -> Option<u32> {
+        if self.leaving.contains(&build.record)
+            || self.builds.iter().any(|&(_, r, _)| r == build.record)
+            || !self.only_called(data, build.callee, build.arg)
+        {
+            return None;
+        }
+        match function.tp(build.record).base() {
+            Type::Reference(record, _) if data.def(*record).label().starts_with("__closure_") => {
+                Some(*record)
+            }
+            _ => None,
+        }
     }
 
     /// The record types every build of which is confined, given what is read as a value.
@@ -2593,18 +2677,15 @@ impl ConfinementWalk {
         // …and a record built as a call's argument in a loop, bound to no fn-ref local,
         // leaving through no `return`, to a callee that only calls it: it is released with
         // its statement, every pass, and nothing can hold it past that.
-        for &(rec, callee, arg, loop_id) in &self.argument_builds {
-            if !self.leaving.contains(&rec)
-                && !self.builds.iter().any(|&(_, r, _)| r == rec)
-                && self.only_called(data, callee, arg)
-                && let Type::Reference(record, _) = function.tp(rec).base()
-                && data.def(*record).label().starts_with("__closure_")
-                // A capture that loop assigns is another store every pass (`s = build(|i|
-                // s.a + i)`): what the record holds is settled by identity there
-                // (`rebound_captures`), not by this verdict.
-                && !self.capture_set_in(data, function, *record, loop_id)
+        for build in &self.argument_builds {
+            if let Some(record) = self.called_argument(data, function, build)
+                // A capture that loop assigns is another store every pass.  A record that ends
+                // with its call is gone before the assignment; what any other holds is settled by
+                // identity (`rebound_captures`), not by this verdict.
+                && (ends_with_call(data, function, build, record)
+                    || !self.capture_set_in(data, function, record, build.loop_id))
             {
-                out.insert(*record);
+                out.insert(record);
             }
         }
         // …and one built in the argument of `g = callee(…, fn…, …)`: the record reaches `g`
@@ -2646,9 +2727,7 @@ impl ConfinementWalk {
             if !old && !super::capture_adoption::capture_attr_is_cascade_relevant(data, record, a) {
                 return false;
             }
-            let c = function.var(crate::variables::VarName::written(
-                &super::capture_builds::capture_name(data, function, record, a),
-            ));
+            let c = captured_local(data, function, record, a);
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {
                     ids.contains(&loop_id) && (old || ids.iter().any(|&i| i != loop_id))

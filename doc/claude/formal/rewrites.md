@@ -4474,7 +4474,8 @@ whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/
                  view — a write, an append, a removal, a whole copy into a local that
                  borrows nothing, a field, an argument, a return, a tuple, a capture;
                  a buffer handed to two calls; a result local bound twice or
-                 nullable; a function answering a text, whose text buffer is numbered
+                 nullable; a τ that owns a droppable, whose hooks run where `x`'s
+                 scope ends (H-Drop), which no release of the caller's buffer does; a function answering a text, whose text buffer is numbered
                  after the ref; and every function the rule's own list declines.
 ```
 

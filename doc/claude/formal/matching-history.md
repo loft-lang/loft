@@ -6,6 +6,20 @@
 > what it cost, and what closed it.  The rules doc carries the CURRENT state (how many are open,
 > and which); everything below is the record behind it.
 
+## Deviations carried by matching.md until 2026-12-27
+
+* **D-match-31** *(opened 2026-12-26, CLOSED 2026-12-27, loft#3156)* — `(P-Point)`,
+  `(G-Pat-Group)` and `(P-Alt)` for a plain struct below the arm.  `(S)`, `(S | S)`,
+  `S {…} | S {…}` and `(x: S)` took only a value equal to the record they spell, a field left out
+  read as zero, and `s: T` over an `S` compiled.  The one reader
+  took a struct's pattern only where the next token was that struct's own name; anything else fell
+  to the scalar path, which built a record from the pattern and compared the value with it.  The
+  reader now asks which form a struct's pattern has, and a plain struct goes through the struct
+  enum's alternation without a tag: each branch asks its fields' tests alone, and one without
+  tests takes every value.  196 of 304 matrix cells (8 positions, 38 patterns) were wrong; what is
+  still refused is `S | _`, `null | S`, as for a variant, and a parenthesised struct pattern as
+  the WHOLE arm.  Guards, in the suite: `rules/matching/P-Point/3156-*.loft`.
+
 ## Deviations carried by matching.md until 2026-12-25
 
 * **D-match-28** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3027)* — `(M-Total)` and

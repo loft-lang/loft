@@ -1961,6 +1961,16 @@ pub fn loop_value_of_index(v: Vars, nr: integer) -> ir::Node {
   ir::NdNull
 }
 
+// `Variable::was_loop_var` on each of `on`, a function's variables so far: the elaborator keeps the
+// fact in `loop_vars`, across its passes, and a reader of the variables alone finds it here.
+pub fn mark_loop_vars(v: Vars, on: vector<ir::Variable>) {
+  for l in v.loop_vars {
+    if l >= 0 && l < len(on) {
+      on[l].was_loop_var = true;
+    }
+  }
+}
+
 // `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
 // assigns it, inside its own loop, so the scope pass reserves no slot for it elsewhere (loft#1135).
 pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
@@ -2559,12 +2569,7 @@ pub fn stored(v: Vars) -> ir::Function {
       f.variables[x#index].viewed = [for d in x { d }];
     }
   }
-  // `Variable::was_loop_var`: a variable that has served as a loop's (`loop_var`).
-  for l in v.loop_vars {
-    if l >= 0 && l < len(f.variables) {
-      f.variables[l].was_loop_var = true;
-    }
-  }
+  mark_loop_vars(v, f.variables);
   for c in v.pattern_captures {
     if c >= 0 && c < len(f.variables) {
       f.variables[c].pattern_capture = true;

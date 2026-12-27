@@ -110,24 +110,6 @@ fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
   opt_vr_leaves::owns_droppable(b, t) || opt_lease::copy_reach(b, t).leases
 }
 
-// The function a copy site calls on the new structure: the type's copy cascade when its members
-// lease, else its own `OpCopy`, else none.
-pub fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
-  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
-    return opt_names::NONE;
-  }
-  def = b.data.definitions[type_def]!;
-  spelling = def.name;
-  if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent < len(b.data.definitions) {
-    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
-  }
-  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpCopyAll");
-  if nr != opt_names::NONE {
-    return nr;
-  }
-  opt_lease::copy_hook_nr(b, type_def)
-}
-
 // The copy cascade's tail walk for a vector of `elem`.  It is looked up
 // in the vector type's own source, where the cascade is declared (loft#2436).
 fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
@@ -520,7 +502,7 @@ fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
     return false;
   }
   for d in b.data.definitions {
-    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || copy_cascade_nr(b, d#index) != opt_names::NONE) {
+    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || opt_lease::copy_cascade_nr(b, d#index) != opt_names::NONE) {
       return true;
     }
   }
@@ -624,7 +606,7 @@ fn emit_site(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, rec_d: in
   fresh = fresh_src || len(from_vars) == 0 || all_lifts(cx.fr.f, from_vars);
   if lease == LEASE_MOVE && !fresh {
     if opt_lease::leases_whole(b, rec_d) && !opt_vr_leaves::owns_droppable(b, ir::TyReference { n: rec_d, dep: [] }) {
-      cascade = copy_cascade_nr(b, rec_d);
+      cascade = opt_lease::copy_cascade_nr(b, rec_d);
       if cascade != opt_names::NONE {
         cx.sites_node += [node];
         cx.sites_call += [ir::NdCall { def_nr: cascade, args: [dst] }];
@@ -633,7 +615,7 @@ fn emit_site(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, rec_d: in
     return;
   }
   if lease == LEASE_REFUSE && opt_lease::leases_whole(b, rec_d) {
-    cascade = copy_cascade_nr(b, rec_d);
+    cascade = opt_lease::copy_cascade_nr(b, rec_d);
     if cascade != opt_names::NONE {
       cx.sites_node += [node];
       cx.sites_call += [ir::NdCall { def_nr: cascade, args: [dst] }];

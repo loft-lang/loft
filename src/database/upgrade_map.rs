@@ -840,6 +840,14 @@ impl Deriver<'_> {
         Some(at)
     }
 
+    /// New type `tp` holds its elements in the order they came.
+    fn is_vector(&self, tp: u16) -> bool {
+        matches!(
+            self.new.nodes.get(&tp),
+            Some(LayoutNode::Vector(_) | LayoutNode::Array(_))
+        )
+    }
+
     /// The fields a record gains and loses, reported as changes; `false` when it does both in
     /// one upgrade with no `upgrade` routine to carry a moved value (`@FR-L-Upgrade-Routine`),
     /// which looks like a rename and is refused.
@@ -907,8 +915,9 @@ impl Deriver<'_> {
             return None;
         }
         let data = |f: &LayoutField| f.is_data();
-        // In each index group the FIRST member that has stored data is converted; the others
-        // receive the same records through it.  Writing a default into a later member would
+        // In each index group ONE member that has stored data is converted, a vector before a
+        // keyed one, as the vector owns the group's records (`Stores::mark_group_views`); the
+        // others receive the same records through it.  Writing a default into a later member would
         // overwrite what filing through the first one put there.
         let old_index = |f: &LayoutField| of.iter().position(|o| data(o) && o.name == f.name);
         let group_source = |at: usize| -> Option<usize> {
@@ -925,17 +934,18 @@ impl Deriver<'_> {
                 .iter()
                 .copied()
                 .filter(|m| nf.get(*m).is_some_and(|f| old_index(f).is_some()))
-                .min()?;
+                .min_by_key(|m| (!self.is_vector(nf[*m].content), *m))?;
             (first != at).then_some(first)
         };
+        let sources: Vec<Option<usize>> = (0..nf.len()).map(group_source).collect();
         let mut plan = Vec::with_capacity(nf.len());
         let mut ok = true;
-        for (at, f) in nf.iter().enumerate() {
+        for (f, source) in nf.iter().zip(sources) {
             if !data(f) {
                 plan.push(FieldFrom::Layout);
                 continue;
             }
-            if let Some(source) = group_source(at) {
+            if let Some(source) = source {
                 if old_index(f).is_none() {
                     // Reported here instead of as a default.
                     self.map.changes.retain(|c| {

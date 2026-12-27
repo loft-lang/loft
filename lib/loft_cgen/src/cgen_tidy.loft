@@ -659,7 +659,10 @@ fn defined_name(l: text) -> Defined? {
 // whole text is what names them.  Repeated until nothing changes, since a function dropped may
 // have been its callee's last caller.
 pub fn drop_unnamed(program: text, runtime_end: text) -> text {
-  drop_unnamed_keeping(program, runtime_end, [])
+  // Named first: answered straight from the call, an imported module's function leaves the text
+  // behind on the interpreter (loft#3144).
+  kept = drop_unnamed_keeping(program, runtime_end, []);
+  kept
 }
 
 // @PLN249 keeps each function named in `keep`: files this per-file build does not see call the unit

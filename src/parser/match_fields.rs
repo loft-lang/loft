@@ -13,6 +13,16 @@ use crate::data::Deps;
 use crate::data::IntegerSpec;
 use std::collections::HashSet;
 
+/// How a sub-pattern over a plain struct is written.
+enum StructPattern {
+    /// `( … )`
+    Group,
+    /// `S { … } | S { … }`, or `x: S`
+    Alternation,
+    /// `S`, `S { … }` — or the name of something else
+    Named(String),
+}
+
 impl Parser {
     /// One field capture of a struct-enum pattern: a fresh `mv_<field>` slot bound to the
     /// field's value, named `field_name` for the arm body (the old binding goes to
@@ -378,6 +388,13 @@ impl Parser {
             self.skip_braced_block();
             return None;
         }
+        // Nor can a group over it, or another struct's name.
+        if self.undeclared_struct(field_type)
+            && (self.lexer.peek_token("(") || self.peek_capital_name().is_some())
+        {
+            self.lexer.recover_to(&[",", ")", "}", "=>", "]"]);
+            return None;
+        }
         // `@FR-M-Absent` at this position — `null` takes an absent value and nothing else, of any
         // type; a number, a text, a boolean and a plain enum list it beside other alternatives
         // below, on their one read.
@@ -418,7 +435,7 @@ impl Parser {
         // alternation commits to its first match: an arm guard that rejects it rejects the arm,
         // with no retry of the next alternative here (@C162).
         if let Some((e_nr, true)) = self.pattern_variant_enum(field_type)
-            && self.sub_pattern_lists_alternatives()
+            && (self.sub_pattern_lists_alternatives() || self.lexer.peek_named_arg().is_some())
         {
             let src = self.match_borrow_source(&field_val);
             self.parse_slice_alternation_element(
@@ -578,19 +595,54 @@ impl Parser {
         };
         if let Type::Reference(s_nr, _) = rec_type.peel_link()
             && self.data.def_type(*s_nr) == DefType::Struct
-            && self
-                .peek_pattern_name()
-                .is_some_and(|(id, _)| id == self.data.def(*s_nr).name())
+            && let Some(form) = self.struct_pattern_form()
         {
             let s_nr = *s_nr;
-            self.has_pattern_name();
-            self.parse_struct_sub_pattern(
-                s_nr,
-                &rec_val,
-                arm_stmts,
-                field_conditions,
-                name_aliases,
-            );
+            match form {
+                // `@FR-G-Pat-Group` — the pattern inside it.
+                StructPattern::Group => {
+                    self.lexer.token("(");
+                    let test = self.parse_field_sub_pattern(
+                        field_val,
+                        field_type,
+                        arm_stmts,
+                        field_conditions,
+                        name_aliases,
+                    );
+                    self.lexer.token(")");
+                    return test;
+                }
+                // `@FR-P-Alt`, `@FR-P-Cap` — `S { a: 1 } | S { a: 2 }`, `(x: S)`: a variant's
+                // alternation, without a tag to ask.
+                StructPattern::Alternation => {
+                    let src = self.match_borrow_source(&field_val);
+                    self.parse_slice_alternation_element(
+                        s_nr,
+                        &rec_val,
+                        src,
+                        arm_stmts,
+                        field_conditions,
+                        false,
+                    );
+                }
+                StructPattern::Named(name) if name == self.data.def(s_nr).name() => {
+                    self.has_pattern_name();
+                    self.parse_struct_sub_pattern(
+                        s_nr,
+                        &rec_val,
+                        arm_stmts,
+                        field_conditions,
+                        name_aliases,
+                    );
+                }
+                // `@FR-P-Point` — a name that is not this struct's: read as a value, it built a
+                // record of the other struct, which no value equals (loft#3156).
+                StructPattern::Named(name) => {
+                    self.refuse_struct_pattern(&name, s_nr);
+                    self.lexer.recover_to(&[",", ")", "}", "=>", "]"]);
+                    return Some(Value::Boolean(false));
+                }
+            }
             if !rec_type.peel_optional().1 {
                 return None;
             }
@@ -617,9 +669,57 @@ impl Parser {
         ))
     }
 
+    /// How the sub-pattern at the cursor is written, over a value of a plain struct type; `None`
+    /// for one that names no struct (`_`, a literal).
+    fn struct_pattern_form(&mut self) -> Option<StructPattern> {
+        if self.sub_pattern_lists_alternatives() || self.lexer.peek_named_arg().is_some() {
+            return Some(StructPattern::Alternation);
+        }
+        if self.lexer.peek_token("(") {
+            return Some(StructPattern::Group);
+        }
+        let (name, path) = self.peek_pattern_name()?;
+        (path || name.starts_with(char::is_uppercase)).then_some(StructPattern::Named(name))
+    }
+
+    /// A struct pattern that does not name the struct `s_nr` of the value it is asked of.
+    pub(super) fn refuse_struct_pattern(&mut self, written: &str, s_nr: u32) {
+        if self.first_pass {
+            return;
+        }
+        // `@FR-F-Surface` — a name that only a bare `use lib;` provides gets that cure.
+        let cure = if self.data.def_nr(written) == u32::MAX {
+            self.data
+                .import_cure("Undefined type", written, self.data.source)
+        } else {
+            None
+        };
+        if let Some(msg) = cure {
+            diagnostic!(self.lexer, Level::Error, "{msg}");
+        } else {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "'{}' does not match struct type {}",
+                written,
+                self.data.def(s_nr).name()
+            );
+        }
+    }
+
     /// On pass 1, is the parser at `S {` for a type `S` that is still a forward stub — named
     /// above its declaration, so its fields are not known yet?
     pub(super) fn undeclared_struct_pattern(&self, tp: &Type) -> bool {
+        self.undeclared_struct(tp)
+            && self.peek_capital_name().is_some_and(|id| {
+                let pointer = self.tagged_pointer_type(tp).map(|(_, pointer)| pointer);
+                matches!(pointer.as_ref().unwrap_or(tp).base(),
+                    Type::Unknown(nr) | Type::Reference(nr, _) if id == self.data.def(*nr).name())
+            })
+    }
+
+    /// On pass 1, is `tp` a type that is named above its declaration?
+    fn undeclared_struct(&self, tp: &Type) -> bool {
         // A `S?` element or field is the tagged `__nullable<S>` from pass 1 on, its payload a
         // reference to the stub.
         let pointer = self.tagged_pointer_type(tp).map(|(_, pointer)| pointer);
@@ -627,10 +727,7 @@ impl Parser {
         else {
             return false;
         };
-        self.first_pass
-            && *nr != 0
-            && self.data.def_type(*nr) == DefType::Unknown
-            && matches!(&self.lexer.peek().has, LexItem::Identifier(id) if *id == self.data.def(*nr).name())
+        self.first_pass && *nr != 0 && self.data.def_type(*nr) == DefType::Unknown
     }
 
     /// The declared type a forward stub field type `Unknown(T)` (or `Unknown(T)?`) names, once
@@ -694,6 +791,16 @@ impl Parser {
             &[field_type.clone(), field_type.clone()],
         );
         eq
+    }
+
+    /// The plain struct `name` names, or `u32::MAX`.
+    fn pattern_struct(&self, name: &str) -> u32 {
+        let nr = self.data.def_nr(name);
+        if nr != u32::MAX && self.data.def_type(nr) == DefType::Struct {
+            nr
+        } else {
+            u32::MAX
+        }
     }
 
     /// One operand of a scalar pattern — a literal, a constant, a range bound — parsed above the
@@ -772,6 +879,24 @@ impl Parser {
                 v_block(vec![cond], Type::Boolean, "or_pattern"),
                 Type::Boolean,
             );
+        }
+        // A struct's own name over a value that is no struct: read as an expression it named a
+        // type, and the comparison was left with one operand (loft#3156).
+        if let Some((name, _)) = self.peek_pattern_name()
+            && self.pattern_struct(&name) != u32::MAX
+        {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "cannot match {} against pattern of type {}",
+                    subject_type.source_name(&self.data),
+                    name
+                );
+            }
+            self.has_pattern_name();
+            self.skip_braced_block();
+            return (Value::Boolean(false), Type::Boolean);
         }
         let pat_pos = *self.lexer.pos();
         let mut lit = Value::Null;

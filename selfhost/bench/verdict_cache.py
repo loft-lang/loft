@@ -882,12 +882,25 @@ def lil_def_why(rec, want):
     return "self-host tool changed"
 
 
+def _of_a_failed_rust_run(rec):
+    """Says this kept record that Rust's own run failed?"""
+    said = str(rec.get("v") or rec.get("fr") or "") if isinstance(rec, dict) else ""
+    return "oracle exit" in said or said.startswith("oracle-fail")
+
+
+def _stage_records(root, cl, pk):
+    """A program's kept stage verdicts, without those of a failed Rust run: they are asked again,
+    since what that run lacked (time, a tool handed on) stands in no key."""
+    recs = _read_vfile(_stage_verdict_file(root, cl, pk))
+    return {k: r for k, r in recs.items() if not _of_a_failed_rust_run(r)}
+
+
 def get_lil_defined_verdict(root, loft, env, path, libs=(), osig=""):
     cl = closures(root, loft, env)
     if cl.get("keep") and osig is None:
         return None, None
     pk = prog_digest(path, libs)
-    all_v = _read_vfile(_stage_verdict_file(root, cl, pk))
+    all_v = _stage_records(root, cl, pk)
     frec = all_v.get("lil_def_front")
     crec = all_v.get("lil_def_comp")
     fd, cd = lil_def_digests(cl, osig)
@@ -934,6 +947,14 @@ def image_pair_sha(path, prefix=b""):
     return h.hexdigest()[:24]
 
 
+# What `lil_check` hands every program it runs (its tools, the images a test reads), on the Rust
+# side as on the port's: a test that runs `lil_loft.py` would build the compiler instead.
+HANDED = {}
+# This run's failed Rust runs.  They are not kept on disk: the key does not name `HANDED`, so a
+# failure for want of a tool would outlive its cure.
+_FAILED_RUNS = {}
+
+
 def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False):
     """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, with `native`
     of the program `loft` compiles, cached when deterministic."""
@@ -949,18 +970,20 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
     mode = ("script" if is_script else "tests") + ("-native" if native else "")
     key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
     cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
-    hit = _read_zlib_pickle(cpath)
-    if hit is not None:
+    hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
+    if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
     flags = [*(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
         p = subprocess.run([loft, *flags, path], capture_output=True, text=True, errors="replace",
-                           env=cenv, timeout=timeout, cwd=cwd)
+                           env={**cenv, **HANDED}, timeout=timeout, cwd=cwd)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return -9, "", "timeout"
     combined = out + err
-    if rc != -9 and (not job_tmp or job_tmp not in combined) and str(os.getpid()) not in combined:
+    if rc not in (0, -9):
+        _FAILED_RUNS[cpath] = (rc, out, err)
+    elif rc == 0 and (not job_tmp or job_tmp not in combined) and str(os.getpid()) not in combined:
         _write_zlib_pickle(cpath, (rc, out, err))
     return rc, out, err
 
@@ -1010,7 +1033,7 @@ def get_lil_stage_chain(root, loft, env, path, libs=()):
     """Return `(cl, verdicts_dict)` for content-addressed stage lookup in `lil_check`."""
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    return cl, _read_vfile(_stage_verdict_file(root, cl, pk))
+    return cl, _stage_records(root, cl, pk)
 
 
 def update_lil_stage_chain(root, loft, env, path, libs, updates):

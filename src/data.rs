@@ -6249,7 +6249,7 @@ impl Definition {
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
-            return Self::source_name_of_key(key);
+            return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
         let mut marks = false;
@@ -6267,17 +6267,17 @@ impl Definition {
 
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
-    fn source_name_of_key(key: &str) -> String {
+    fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
         // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
         let key = key.split('@').next().unwrap_or(key);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest.to_string();
+            return rest;
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest.to_string(),
-            None => key.get(2..).unwrap_or(key).to_string(),
+            Some(parts) => parts.rest,
+            None => key.get(2..).unwrap_or(key),
         }
     }
 
@@ -6325,6 +6325,12 @@ impl Definition {
 
     #[must_use]
     pub fn original_name(&self) -> String {
+        self.source_name().to_string()
+    }
+
+    /// [`Self::original_name`], read in place.
+    #[must_use]
+    pub fn source_name(&self) -> &str {
         // A GENERIC is keyed as a function is (`n_<name>`, `t_<LEN><type>_<name>`), and the
         // name its author wrote is decoded the same way.  Answered raw, `n_type_name` never
         // equalled `type_name`: a program's generic of a special form's name was not counted
@@ -6333,7 +6339,7 @@ impl Definition {
         if matches!(self.def_type, DefType::Function | DefType::Generic) {
             Self::source_name_of_key(&self.name)
         } else {
-            self.name.clone()
+            &self.name
         }
     }
 

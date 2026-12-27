@@ -405,7 +405,9 @@ pub fn viewed_values(vars: vector<ir::Variable>, v: integer, droppable: vector<b
 // The locals of this frame, each named by the program, that link or droppable `v` borrows from.
 fn named_deps(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>) -> vector<integer> {
   out: vector<integer> = [];
-  if !vars[v]!.amp_link && !vars[v]!.amp_container_link && !droppable[v]! {
+  // A loop variable over records is a place in the walked vector whatever it holds.
+  walks = vars[v]!.was_loop_var && holds_record(vars[v]!.type_def[0] ?? ir::TyVoid);
+  if !vars[v]!.amp_link && !vars[v]!.amp_container_link && !walks && !droppable[v]! {
     return out;
   }
   hidden = depend_of(vars[v]!.type_def[0] ?? ir::TyVoid);
@@ -430,6 +432,14 @@ fn named_deps(vars: vector<ir::Variable>, v: integer, droppable: vector<boolean>
     }
   }
   out
+}
+
+fn holds_record(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference => true,
+    TyOptional { inner } => holds_record(inner),
+    _ => false
+  }
 }
 
 fn holds_fn(t: ir::TypeT) -> boolean {
@@ -1480,8 +1490,12 @@ fn remove_value(v: vector<integer>, x: integer) {
   }
 }
 
-// Is `op` a release: a free, a drop cascade, a guarded one, or an insert
-// of releases with resets.
+// Is `op` a release: a free, a drop cascade, a guarded one (`if <holds> <release> else null`, or
+// `if <a record holds it> null else <release>`), or a release with its reset (`{ OpFreeRef(w); w =
+// OpNullRefSentinel() }`, an owner witness's)?  The one reading the bytecode writer, the C writer,
+// the scope pass and the store records share of which statement of a block is no value.  Every
+// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
+// contract is stated over this notion.
 pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
   match bare(op) {
     NdCall { def_nr: d, args: _ } => {
@@ -1494,7 +1508,7 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
         || (nm.starts_with("t_") && (nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")))
         || nm == "n_set_store_lock"
     }
-    NdIf { cond: _, t, f } => (bare(f) is NdNull) && is_release_statement(b, t),
+    NdIf { cond: _, t, f } => ((bare(f) is NdNull) && is_release_statement(b, t)) || ((bare(t) is NdNull) && is_release_statement(b, f)),
     NdInsert { items } => {
       any_rel = false;
       for it in items {

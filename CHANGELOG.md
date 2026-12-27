@@ -28,6 +28,18 @@ dependency was passed over without a word; in your own package it is now an erro
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
 also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
 
+**A closure kept from a loop cannot read a list that the loop still changes.**  In
+`for e in v { if e.n == k { v.remove(0); f = fn() { e.n + len(v) }; } }` the closure keeps `e`, which
+belongs to one pass, and `v`, which later passes change.  It gave the right answer and left a record
+behind.  It is now refused.  Copy the list inside the loop, `own = v`, and use `own` in the closure.
+
+**A closure cannot keep a part of a value that has no name, where releasing that value runs an
+`operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
+that was already released, or its `drop` was lost; a few such programs were right and are refused
+with the rest.  Keep the whole value in a variable and read the part from it in the closure:
+`b = find(1) ?? Box { items: [] }`, then `b.items`.  Without an `operator drop` the closure keeps the
+part, or a copy of it, and `v = find(1)!.items` works in a loop too.
+
 **A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
 value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
 and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
@@ -89,6 +101,11 @@ value a name of its own, and compare them in a guard, `(a, b) if a == b`.
 It is now refused.  Write the source by its own name in the closure (`s = 7`, `o.a = 7`), or, for a
 count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
 collections write through as before.
+
+**Emptying a list ends the links into it.**  After `c = &v[0]`, a new value for `v` was refused
+while `c` was still in use, but `v = []` was accepted, and a write through `c` was lost.  It is now
+refused too.  Move the `v = []` after the last use of `c`, or bind without the `&` (`c = v[0]!`) to
+work on a copy.
 
 **An object that refers to a record of a loop may not be kept past the loop.**  A graphics
 material refers to the shader it was made from.  In
@@ -205,6 +222,14 @@ games we checked, no program converts an enum this way.
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
 integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
+
+**A struct's pattern means the same in parentheses and among alternatives.**  Inside another
+pattern, `W { s: (S { a: 1 } | S { a: 2 }) }` compared the fields it leaves out with zero, so it
+missed an `S { a: 1, b: 7 }`, and `(S)` took only a record of zeros.  Nothing said so.  Such an arm
+now takes the values it names, and a `_` after an arm that takes them all is refused as elsewhere.
+`[(S)]`, `[(S { a: 1 } | S { a: 2 })]` and `[(x: S)]`, refused in 2026.12.0, are accepted.  A
+pattern that names another struct, `s: T` where the field holds an `S`, was accepted and is refused
+now.  Remove that arm, or name the right struct.
 
 **An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
 or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
@@ -685,6 +710,26 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A function that may answer no list gives the caller a copy of a parameter's list.**  A function
+declared `-> vector<T>?` that answered its parameter, or a field of it, handed out the list itself:
+`x = f(t); x += [9];` changed `t` as well.  Where another way out of the function answered a call, the
+list was released twice and the caller's own was lost.  A `return match` with a parameter in one arm
+did the same for a plain `vector<T>`.  A record that an early `return` builds no longer ends a compiled
+program with a segmentation fault.
+
+**A list built in a loop out of calls' answers is still there after the function returns it.**
+`w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
+released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
+list bound that way on one branch stopped with "a store was freed twice".
+
+**A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
+value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
+depending on what the memory had held before (#3155).
+
+**A library that runs in a process of its own says why it does not load.**  With
+`placement = "process"`, a library that could not be loaded stopped the program with "malformed
+error frame".  The message now carries the reason, with the file and the line.
+
 **An append reads its list before a function value in it runs.**  With `f = count`,
 `c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
 calls now see the list as it was, as they do when `count` is called by its name (#3123).
@@ -783,6 +828,18 @@ the field the enum's type if it must hold either.
 `if i == 0 { f = fn() { len(v) }; } else { g = fn() { len(v) * 2 }; }` in a loop, both closures
 released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
 closures that both change one number are refused, as they are outside a loop.
+
+**A closure made in a loop keeps what it reads.**  `for x in v { if x.n == k { return fn() { x.n }; } }`
+handed out a closure that read a list already released, and gave a wrong number without a word.  So
+did a closure over a part of a value without a name (`v = made(i).items`), and one over an element
+of that part or a link into it.
+
+**A list that a closure may keep runs each `drop` when no closure kept it.**  With
+`v = rows(i); if c { f = fn() { v[0]!.n }; }` in a loop, the elements of the passes that made no
+closure were released without their `operator drop`, or at the function's end.
+
+**A list a call answers runs each `drop` in a function called from a loop.**  `x = pair(i)` in such a
+function was built in a buffer the caller uses again, and the elements' `operator drop` never ran.
 
 **A closure that keeps a loop's variable keeps the list it came from.**  After
 `for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
