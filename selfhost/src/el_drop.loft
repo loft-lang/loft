@@ -512,11 +512,15 @@ fn element_def(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     TyIterator { step: _ } => el::source_nr(e, el::STD_SOURCE, "iterator"),
     TyVector { inner } => {
-      nm = el_types::elem_name(e, inner);
-      if nm == "" {
-        nm = el_types::type_key_name(e, inner);
+      // (By what it holds, whichever source recorded it: this runs with the program's source
+      // current, where a library's vector type has no name.)
+      want = el_types::without_deps(inner);
+      for d in e.b.data.definitions {
+        if d.def_type == el::DT_VECTOR && match d.returned[0] ?? ir::TyVoid { TyVector { inner: held } => el_types::without_deps(held) == want, _ => false } {
+          return d#index;
+        }
       }
-      if nm == "" { -1 } else { el::def_nr(e, "vector<{nm}>") }
+      -1
     },
     _ => -1
   }

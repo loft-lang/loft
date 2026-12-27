@@ -538,7 +538,7 @@ pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::Type
       nm = el_types::elem_name(e, inner);
       // (`Data::vector_def` makes the definitions only: the store types are numbered where
       // the program first uses them, after the structs.)
-      if nm != "" && el_schema::wants_vector_def(e, nm) {
+      if nm != "" && el_schema::wants_vector_def(e, nm, inner) {
         el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el_ex_for::statement_end(e, at)), true, narrow_early: false);
       }
       // (A tuple element, which `elem_name` names none of: `z = zip(a, b)` binding a

@@ -984,7 +984,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         }
         ft = el::def(e, vd).attributes[fa]!.typedef[0];
         pnm0 = el_types::elem_name(e, el_types::without_deps(ft));
-        if pnm0 != "" && el_schema::wants_vector_def(e, pnm0) {
+        if pnm0 != "" && el_schema::wants_vector_def(e, pnm0, el_types::without_deps(ft)) {
           fa0 = if e.at >= 0 { e.at } else { 0 };
           #decreases len(e.p.src) - fa0
           while fa0 < len(e.p.src) && !(e.p.src[fa0] is FatArrow) {
@@ -1138,7 +1138,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
     pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
-    if pnm != "" && el_schema::wants_vector_def(e, pnm) {
+    if pnm != "" && el_schema::wants_vector_def(e, pnm, el_types::without_deps(proj!.ft)) {
       fa = if e.at >= 0 { e.at } else { 0 };
       #decreases len(e.p.src) - fa
       while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
@@ -1893,7 +1893,7 @@ pub fn empty_vector_arm(e: el::El, vars: el_vars::Vars, body: integer?, expected
     ein = match evt { TyVector { inner } => inner, _ => ir::TyVoid };
     enm = el_types::elem_name(e, ein);
     if enm != "" {
-      if el_schema::wants_vector_def(e, enm) {
+      if el_schema::wants_vector_def(e, enm, ein) {
         match e.p.nodes[body!] {
           SVecLit { at } => { el_schema::make_vector_def(e, ein, enm, el::pos_at(e, closing_bracket(e, at)), true, narrow_early: false); },
           _ => {}

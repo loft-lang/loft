@@ -143,7 +143,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     el_vars::set_defined(vars, own);
     el_vars::depend(vars, elm, own);
     el_ex_literal::vector_of(e, inner);
-    db = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>"), dep: [] });
+    db = el_vars::work_vec_db(vars, ir::TyReference { n: el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner)), dep: [] });
     el_vars::depend(vars, own, db);
     vars.own_buffer_hit = true;
     return [];
@@ -469,7 +469,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       out += fstage;
       xs = fs4;
     } else if !keyed && el_ex_into::indexes_name(e, n, el_vars::name_of(vars, froot)) {
-      fmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>");
+      fmd = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner));
       if fmd >= 0 {
         fsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
         el_vars::set_defined(vars, fsrc);

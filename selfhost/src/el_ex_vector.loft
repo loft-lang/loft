@@ -483,7 +483,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if (tv_elem || (place && heap_elem)) && el_types::elem_name(e, elem) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, elem)}>") < 0 {
+  if (tv_elem || (place && heap_elem)) && el_types::elem_name(e, elem) != "" && el_schema::wrapper_def_of(e, elem, el_types::elem_name(e, elem)) < 0 {
     el_schema::make_vector_def(e, elem, el_types::elem_name(e, elem), el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), true, narrow_early: false);
   }
   subj = if sv >= 0 { ir::NdVar { n: sv } } else { el_ir::unspan(x.code) };
