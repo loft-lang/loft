@@ -982,7 +982,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               inm = el_dispatch::source_type_name(e, item);
               el::diag_error(e, cast_at, "a `{enm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           if cd < 0 {
             return ex(ir::NdNull, to0);
@@ -1089,7 +1089,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           inm = el_dispatch::source_type_name(e, item);
           el::diag_error(e, cast_at, "a range of `{inm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
-        return ex(ir::NdNull, ir::TyNever);
+        return ex(ir::NdNull, to0);
       }
       if rcd < 0 {
         return ex(ir::NdNull, to0);
@@ -1141,7 +1141,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               inm = el_dispatch::source_type_name(e, inner);
               el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           can_rem = cursor_can_remove(e, vars, sx.code);
           cargs = [sx.code, lo_x.code, hi_x.code, ir::NdBoolean { b: sinc }, ir::NdBoolean { b: open_hi }, ir::NdBoolean { b: rev_pending }];
@@ -1179,7 +1179,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               fnm = el_dispatch::source_type_name(e, sx.tp);
               el::diag_error(e, cast_at, "a `{fnm}` walks `character`, so its cursor is `iterator<character>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           sub_args: vector<ir::Node> = match el_ir::unspan(sx_full.code) {
             NdCall { def_nr: tsd, args: tsa } => if el::def(e, tsd).name == "OpGetTextSub" && len(tsa) == 3 { tsa } else { [] },
@@ -1255,7 +1255,7 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
           inm = el_dispatch::source_type_name(e, kitem);
           el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
-        return ex(ir::NdNull, ir::TyNever);
+        return ex(ir::NdNull, to0);
       }
       if kcd < 0 {
         return ex(ir::NdNull, to0);
@@ -1343,7 +1343,7 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
       inm = el_dispatch::source_type_name(e, citem);
       el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
     }
-    return ex(ir::NdNull, ir::TyNever);
+    return ex(ir::NdNull, to0);
   }
   can_vrem = (helper == "__cursor_vector" || helper == "__cursor_vector_rev") && cursor_can_remove(e, vars, x.code);
   // `@FR-R-CursorPlain` — the twin that notes nothing is instantiated beside it, for the pass
