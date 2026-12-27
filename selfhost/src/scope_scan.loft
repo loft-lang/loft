@@ -1336,8 +1336,14 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     _ => {}
   }
   match val {
-    NdVar { n: ov } => ir::NdVar { n: mapped(s, ov) },
+    // `@FR-L-Null` — a local whose type is `null` has one value and so no place in the frame: a read
+    // of it is that value.
+    NdVar { n: ov } => if scope_fn::tp(f, ov) is TyNull { ir::NdNull } else { ir::NdVar { n: mapped(s, ov) } },
     NdSet { var: ov, inner } => {
+      // And a bind of one keeps nothing: a branch or a block it is bound from is only run.
+      if scope_fn::tp(f, ov) is TyNull && (scope_fn::unspan(inner) is NdIf || scope_fn::unspan(inner) is NdBlock) {
+        return scan(s, b, ir::NdDrop { inner: inner }, f);
+      }
       rw = respelled_group_write(s, b, ov, inner, f);
       if rw != null {
         return scope_scan_set::scan_set(s, b, ov, rw!, f);
