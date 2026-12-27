@@ -294,7 +294,7 @@ impl OpSets {
 }
 
 /// Is `op` a RELEASE statement — a free, a drop cascade, a guarded one (`if <holds a record>
-/// <release> else null`), or a release with its reset (`{ OpFreeRef(w); w =
+/// <release> else null`, or `if <a record holds it> null else <release>`), or a release with its reset (`{ OpFreeRef(w); w =
 /// OpNullRefSentinel() }`, an owner witness's at a scope exit)?  Such a statement yields no
 /// value, so a value block's value is the last statement before its releases.  The one
 /// reading the C writer (`is_free`), the rustc writer (`is_void_value`) and the store records
@@ -315,7 +315,10 @@ pub fn is_release_statement(data: &Data, op: &crate::data::Value) -> bool {
                     && (name.ends_with(crate::data::Data::DROP_SUFFIX)
                         || name.ends_with("_OpDropAll")))
         }
-        Value::If(_, t, e) => matches!(e.unspan(), Value::Null) && is_release_statement(data, t),
+        Value::If(_, t, e) => {
+            (matches!(e.unspan(), Value::Null) && is_release_statement(data, t))
+                || (matches!(t.unspan(), Value::Null) && is_release_statement(data, e))
+        }
         Value::Insert(items) => {
             items.iter().any(|i| is_release_statement(data, i))
                 && items.iter().all(|i| {

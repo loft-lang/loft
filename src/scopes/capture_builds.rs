@@ -2270,10 +2270,22 @@ pub(super) fn free_unless_slot_holds(
         Some(hook) => Value::Insert(vec![hook, free]),
         None => free,
     };
-    slots.iter().rev().fold(free, |release, &(w, pos)| {
+    let slots: Vec<(u16, i32)> = slots.iter().map(|&(w, pos)| (w, i32::from(pos))).collect();
+    unless_slot_holds(v, &slots, free, data)
+}
+
+/// `release`, on the runs where none of the closure records in `slots` — `(record local, slot
+/// position)` — was built holding `v`'s store (`@FR-L-CapOwn`).
+pub(super) fn unless_slot_holds(
+    v: u16,
+    slots: &[(u16, i32)],
+    release: Value,
+    data: &Data,
+) -> Value {
+    slots.iter().rev().fold(release, |release, &(w, pos)| {
         let held = Value::Call(
             data.def_nr("OpGetDbRef"),
-            vec![Value::Var(w), Value::Int(i32::from(pos))],
+            vec![Value::Var(w), Value::Int(pos)],
         );
         let elsewhere = v_if(
             any_record_built(&[w], data),

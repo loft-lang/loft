@@ -4099,7 +4099,11 @@ pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bo
 
 /// What the projections of `value` are read out of: the first node below them that is none.
 /// `None` when `value` itself is no projection.
-fn projected_source<'a>(data: &Data, value: &'a Value, nullable_reads: bool) -> Option<&'a Value> {
+pub(crate) fn projected_source<'a>(
+    data: &Data,
+    value: &'a Value,
+    nullable_reads: bool,
+) -> Option<&'a Value> {
     let mut cur = value.unspan();
     let mut projected = false;
     // A `!` unwrap peeled below: the element read it bound is checked non-null.

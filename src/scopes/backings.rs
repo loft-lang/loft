@@ -345,14 +345,17 @@ pub(super) fn construction_work_ref(rhs: &Value, function: &Function) -> Option<
 /// and neither is a backing that is an ARGUMENT: that is the caller's buffer, a literal backing
 /// renamed onto the return buffer included, and what it holds is being handed back.  Only a local
 /// the program DECLARED is asked: a compiler temp with the same dep is a vector built INSIDE that
-/// store — an inner vector of a nested literal — which the outer vector owns.
+/// store — an inner vector of a nested literal — which the outer vector owns.  The source of a
+/// loop whose element a closure captured is one the closure names (loft#3125), so it is asked.
 pub(super) fn outer_collection_backing(
     function: &Function,
     v: u16,
     exited: &std::collections::HashSet<u16>,
     on_this_path: Option<u16>,
 ) -> Option<u16> {
-    if !matches!(function.tp(v).base(), Type::Vector(_, _)) || function.is_compiler_generated(v) {
+    if !matches!(function.tp(v).base(), Type::Vector(_, _))
+        || function.is_compiler_generated(v) && !function.is_captured(v)
+    {
         return None;
     }
     // The backing the latest bind on THIS path filled, where the scan recorded one (loft#1607);

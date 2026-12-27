@@ -1022,6 +1022,13 @@ pub fn free_unless_slot_holds(s: scope_scan::Scopes, v: integer, slots: vector<i
   if hook != null {
     release = ir::NdInsert { items: [hook!, release] };
   }
+  unless_slot_holds(s, v, slots, release)
+}
+
+// `release`, on the runs where none of the closure records in `slots` (`record local * 65536 + slot
+// position`) was built holding `v`'s store (`@FR-L-CapOwn`).
+pub fn unless_slot_holds(s: scope_scan::Scopes, v: integer, slots: vector<integer>, release0: ir::Node) -> ir::Node {
+  release = release0;
   i = len(slots) - 1;
   while i >= 0 {
     w = slots[i]! / 65536;

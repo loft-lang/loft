@@ -1504,7 +1504,7 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
         || (nm.starts_with("t_") && (nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")))
         || nm == "n_set_store_lock"
     }
-    NdIf { cond: _, t, f } => (bare(f) is NdNull) && is_release_statement(b, t),
+    NdIf { cond: _, t, f } => ((bare(f) is NdNull) && is_release_statement(b, t)) || ((bare(t) is NdNull) && is_release_statement(b, f)),
     NdInsert { items } => {
       any_rel = false;
       for it in items {
