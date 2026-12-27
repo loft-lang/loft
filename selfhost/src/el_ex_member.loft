@@ -1235,7 +1235,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       list += [l!];
       continue;
     }
-    x = el_ex_into::dense_read(e, vars, x, pt);
+    // A list slot or a field of `S?` handed to an `S?` parameter is read through its tag, as a
+    // named function's argument is (`@FR-L-Null-Which`).
+    x = el_ex_into::dense_read(e, vars, x, if pt is TyOptional && !e.first_pass { el_types::base(pt) } else { pt });
     c = stored(e, vars, x, pt);
     if c == null && fn_value_arg_refused(e, vars, x, pt, len(list), v) {
       list += [x.code];

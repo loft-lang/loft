@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `(a ?? b) ?? c` is `a ?? b ?? c`, in any number of brackets, and a default after a value that
+// is there by its form (a literal, `f()!`, `f() ?? return …`) is never run: each record a `??`
+// makes is released once, by the name it is bound to (@FR-H-FreeTwice, @FR-G-Assoc, @FR-N-Coal,
+// loft#3248).
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+
+struct E { n: integer, t: vector<integer> }
+struct H { e: E? }
+enum G { A { v: vector<integer> }, B }
+
+fn mk(n: integer) -> E? { if n == 0 { return null; } E { n: n, t: [n] } }
+fn view(h: H) -> E? { h.e }
+fn named(s: text) -> E? { if s == "" { return null; } E { n: len(s), t: [1] } }
+fn kind(n: integer) -> G? { if n == 0 { return null; } G::A { v: [n] } }
+
+fn after_chain(a: integer, b: integer) -> integer { x = (mk(a) ?? mk(b)) ?? E { n: 9, t: [] }; x.t += [4]; x.n * 10 + len(x.t) }
+fn after_call(a: integer, b: integer) -> integer { x = (mk(a) ?? mk(b)) ?? mk(7)!; x.t += [4]; x.n * 10 + len(x.t) }
+fn after_view(a: integer, h: H) -> integer { x = (mk(a) ?? view(h)) ?? mk(7)!; x.t += [4]; x.n * 10 + len(x.t) }
+fn after_local(a: integer, b: integer) -> integer {
+  last = E { n: 6, t: [] };
+  x = (mk(a) ?? mk(b)) ?? last;
+  x.t += [4];
+  x.n * 10 + len(x.t) + 100 * len(last.t)
+}
+fn two_brackets(a: integer, b: integer) -> integer { x = ((mk(a) ?? mk(b))) ?? mk(7)!; x.n }
+fn three_deep(a: integer, b: integer) -> integer { x = ((mk(a) ?? mk(b)) ?? mk(0)) ?? mk(7)!; x.n }
+fn or_leave(a: integer, b: integer) -> integer { x = (mk(a) ?? return -1) ?? mk(b)!; x.n }
+fn asked(a: integer, b: integer) -> integer { x = mk(a)! ?? mk(b)!; x.n }
+fn literal(a: integer, b: integer) -> integer { x = E { n: a, t: [a] } ?? mk(b)!; x.n + len(x.t) }
+fn of_kind(a: integer, b: integer) -> integer {
+  x = kind(a)! ?? kind(b)!;
+  match x { A { v } => len(v) + v[0], B => 0 }
+}
+
+fn main() {
+  assert(after_chain(1, 2) == 12 && after_chain(0, 2) == 22 && after_chain(0, 0) == 91, "a literal last");
+  assert(after_call(1, 2) == 12 && after_call(0, 2) == 22 && after_call(0, 0) == 72, "a call last");
+  h = H { e: E { n: 5, t: [5] } };
+  assert(after_view(1, h) == 12 && after_view(0, h) == 52 && after_view(0, H { e: null }) == 72, "a view inside");
+  assert(len(h.e!.t) == 1, "the field keeps its own record");
+  assert(after_local(1, 2) == 12 && after_local(0, 2) == 22 && after_local(0, 0) == 61, "a local last, and it is copied");
+  assert(two_brackets(1, 2) == 1 && two_brackets(0, 2) == 2 && two_brackets(0, 0) == 7, "two pairs of brackets");
+  assert(three_deep(1, 2) == 1 && three_deep(0, 2) == 2 && three_deep(0, 0) == 7, "a chain in a chain");
+  assert(or_leave(1, 2) == 1 && or_leave(0, 2) == -1, "the return belongs to the brackets");
+  assert(asked(1, 2) == 1 && literal(3, 2) == 4 && of_kind(4, 2) == 5, "a value that is there");
+  k = 2;
+  s = (named("") ?? named("a{"b{k}"}")) ?? mk(7)!;
+  assert(s.n == 3, "a text with holes inside the brackets");
+}
