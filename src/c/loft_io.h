@@ -391,6 +391,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
         memcpy(out + o, parts, used - 1);
         o += used - 1;
     }
+    /* Nothing left of a relative name is the working directory, as `PathText` spells it. */
+    if (o == 0) out[o++] = '.';
     out[o] = 0;
     LOFT_NORM_END();
 #undef LOFT_NORM_END
