@@ -1330,6 +1330,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if w < 0 && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
+      // (Kept past the tail's own borrows, as a whole parameter handed back is.)
+      if !vars.mid_params.contains(proot) {
+        vars.mid_params += [proot];
+      }
       ret = el::def(e, d).returned[0];
       if !el_types::deps(ret).contains(pa) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [pa])];
@@ -1352,6 +1356,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       vattrs += [va];
     }
     if len(vattrs) > 0 {
+      for dv in el_types::deps(v.tp) {
+        if !vars.mid_params.contains(dv) {
+          vars.mid_params += [dv];
+        }
+      }
       vret = el::def(e, d).returned[0];
       vdeps = el_types::deps(vret);
       for va in vattrs {
