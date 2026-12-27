@@ -58,9 +58,9 @@ def main():
         needs = {"LOFT_SELF_EXE": str(exe),
                  **{k: os.environ[k] for k in ("LOFT_LIL_STD_STORE", "LOFT_RUNTIME_DIR") if k in os.environ}}
         sets = " ".join(f"{k}={shlex.quote(v)}" for k, v in needs.items())
-        loft.write_text(
-            f'#!/bin/sh\nexport {sets} PWD="$(pwd -P)"\n'
-            f'exec {shlex.quote(str(exe))} "$@"\n', encoding="utf-8")
+        shim = (f'#!/bin/sh\nexport {sets} PWD="$(pwd -P)"\n'
+                f'exec {shlex.quote(str(exe))} "$@"\n')
+        loft.write_text(shim, encoding="utf-8")
         loft.chmod(0o755)
         run = subprocess.run([str(tests), "--test-threads", str(a.jobs), *a.filters], cwd=ROOT,
                              capture_output=True, text=True, errors="replace", check=False)
