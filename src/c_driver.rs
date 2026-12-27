@@ -1302,7 +1302,7 @@ fn split_build(
     for (i, unit) in units.iter().enumerate() {
         let (head, body) = unit.split_once("*/\n").unwrap_or(("", unit));
         let file = head.strip_prefix("file ").unwrap_or(head).to_string();
-        if body.contains("\nint main(") {
+        if body.contains("n_main(loft_cx *cx) {") || body.contains("n_main__fr(loft_cx *cx) {") {
             program.clone_from(&file);
         }
         sizes.push((file.clone(), body.len() as u64));

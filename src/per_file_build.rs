@@ -1017,7 +1017,7 @@ fn run_job(
             store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label, own)?;
         }
         rows.push((
-            m.path.clone(),
+            loft::source_name::name(&m.path, &prepared.roots()),
             crate::unit_times::Row {
                 front_ms: Some(ms),
                 front_kib: ran.peak_kib,

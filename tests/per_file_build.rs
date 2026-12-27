@@ -6906,6 +6906,60 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A library file's front end and its C compile are one row of one table, beside the headers,
+/// under the name its unit has; the row names the program it was built for.
+/// @falsified-at dec2a75f9b (two tables, the front end's under the file's whole path).
+#[test]
+fn a_per_file_build_keeps_one_row_for_each_file() {
+    let dir = scratch("one_row");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("scratch");
+    fa::write(
+        dir.join("main.loft"),
+        "use two;\nfn main() { println(\"{two::twice(4)}\"); }\n",
+    )
+    .expect("write");
+    for body in ["n * 2", "n + n"] {
+        fa::write(
+            dir.join("lib/two.loft"),
+            format!("pub fn twice(n: integer) -> integer {{ {body} }}\n"),
+        )
+        .expect("write");
+        let run = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .current_dir(&dir)
+            .env("LOFT_NATIVE_CACHE_DIR", dir.join("cache"))
+            .env("LOFT_TIMEOUT", "300")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "8",
+            "{err}"
+        );
+    }
+    let tables: Vec<PathBuf> = files_below(&dir)
+        .into_iter()
+        .filter(|f| fa::file_name(f).is_some_and(|n| n == "times.tsv"))
+        .collect();
+    assert_eq!(tables.len(), 1, "{tables:?}");
+    let table = fa::read_to_string(&tables[0]).expect("the table");
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .filter(|l| l.contains("two.loft\t"))
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 1, "{table}");
+    assert_eq!(rows[0][0], "lib/two.loft", "{table}");
+    assert!(
+        [1, 3, 5].iter().all(|&at| !rows[0][at].is_empty()),
+        "front end, C compile and size: {table}"
+    );
+    assert!(rows[0][6].ends_with("main.loft"), "{table}");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// loft#3110, `@FR-F-Reach` — a library's re-exported module is reached by its name in every build of a
 /// program: the build that places the library writes its header again, and the next one places
 /// it from that.  The answers are by hand: `wide` doubles.
