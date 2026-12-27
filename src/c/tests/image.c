@@ -67,9 +67,34 @@ static void a_scratch_stores_number_is_used_again(void) {
     loft_store_drop(cx, beside);
 }
 
+/* An empty store's image is one free block of the sender's size.  The receiver takes that size with it:
+ * a free block that ran past its end would hand out memory it has not. */
+static void an_empty_image_from_a_larger_store_is_taken_whole(void) {
+    uint16_t from = loft_store_scratch(cx, 4096), to = loft_store_scratch(cx, 1024);
+    loft_store_t *a = &cx->stores[from], *b = &cx->stores[to];
+    LOFT_SET_KNOWN(*b, 0xFFFF);
+    uint32_t held = loft_st_claim(cx, b, 3);
+    CHECK(held, "the receiver holds a record of its own");
+    size_t n = (size_t) a->size * 8;
+    uint8_t *bytes = (uint8_t *) malloc(n);
+    memcpy(bytes, a->buf, n);
+    loft_ref r = { to, LOFT_ST_PRIMARY, 8, 0 };
+    SAME(loft_image_adopt(cx, r, bytes, n, 0, -1, "image", "test"), 1);
+    b = &cx->stores[to];
+    SAME(b->size, 4096);
+    loft_usage u = loft_st_usage(cx, b);
+    CHECK(u.walk_complete, "the blocks tile the store");
+    SAME(u.claimed_words, 0);
+    SAME(loft_st_i32(cx, b, 1, 0), -(int32_t) (b->size - 1));
+    SAME(loft_st_claim(cx, b, 5), 1);
+    loft_store_drop(cx, from);
+    loft_store_drop(cx, to);
+}
+
 int main(void) {
     RUN(a_crafted_image_is_refused);
     RUN(an_image_cut_short_is_refused);
+    RUN(an_empty_image_from_a_larger_store_is_taken_whole);
     RUN(a_scratch_stores_number_is_used_again);
     DONE();
 }

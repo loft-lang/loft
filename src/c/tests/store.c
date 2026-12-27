@@ -867,6 +867,25 @@ static void layout(void) {
     }
 }
 
+/* A vector that grew into a new block, its old one still claimed: the number in the owner alone says
+ * which of the two is read, so undoing the growth is writing the old number back. */
+static void the_owners_number_alone_says_which_copy_is_read(void) {
+    loft_store_t *s = made(64, 1, 1);
+    uint32_t owner = claim(s, 2), old = claim(s, 4), grown = claim(s, 8);
+    static const int32_t was[] = { 2, 11, 22 }, is[] = { 3, 11, 22, 33 };
+    memcpy(s->buf + (size_t) old * 8 + 4, was, sizeof was);
+    memcpy(s->buf + (size_t) grown * 8 + 4, is, sizeof is);
+    for (int round = 0; round < 3; round++) {
+        uint32_t to = round & 1 ? old : grown;
+        const int32_t *want = round & 1 ? was : is;
+        memcpy(s->buf + (size_t) owner * 8 + 8, &to, 4);
+        uint32_t at = (uint32_t) loft_st_i32(cx, s, owner, 8);
+        for (int i = 0; i <= want[0]; i++) SAME(loft_st_i32(cx, s, at, 4 + 4 * i), want[i]);
+        CHECK(claimed(s, old) && claimed(s, grown), "neither copy is released");
+    }
+    gone(s);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "layout")) { layout(); return 0; }
     RUN(a_cleared_claims_set_does_not_inherit_its_width);
@@ -912,5 +931,6 @@ int main(int argc, char **argv) {
     RUN(a_content_swap_carries_the_parked_blocks);
     RUN(freed_sentinel_is_free);
     RUN(a_store_freed_twice_stops_the_run);
+    RUN(the_owners_number_alone_says_which_copy_is_read);
     DONE();
 }
