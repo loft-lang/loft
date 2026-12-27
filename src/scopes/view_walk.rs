@@ -486,6 +486,9 @@ fn kept_plain_captures(code: &Value, function: &Function, data: &Data) -> HashSe
         return HashSet::default();
     }
     let mut kept = crate::use_analysis::kept_captures(code, function, data);
+    if !crate::keys::joined_view_capture_off() {
+        super::joined_captures::joined_view_captures(code, function, data, &mut kept);
+    }
     crate::use_analysis::links_reach_their_places(function, &mut kept);
     kept.retain(|&v| {
         v < function.count()
