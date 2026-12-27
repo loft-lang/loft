@@ -338,6 +338,15 @@ impl Parser {
             // A struct-enum slot is the same rule with the discriminant in its own bytes.
             return self.read_through_enum_slot(code, tp);
         };
+        // A choice (an `if`, a `match`) between slots is read at the arm it takes, so each arm is
+        // a place read where it stands.  Named whole, a lambda's second pass made a buffer its
+        // first had not (loft#3229).
+        if !matches!(code.unspan(), Value::Return(_) | Value::Drop(_))
+            && Self::tail_terminal_is_branch(code)
+        {
+            self.read_arm_through_tag(code, tp);
+            return true;
+        }
         // `@FR-N-Guard` — a variable that views the slot (a `for` over a `vector<S?>`) and that a
         // guard proved present reads as `S`, as a variable holding the pointer does.  The read
         // still asks the tag: an assert's proof may be false under `--production`.

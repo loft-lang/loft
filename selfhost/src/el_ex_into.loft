@@ -45,6 +45,7 @@ use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
 use el_ex_return;
+use el_ex_tail_view;
 use el_ex_name;
 use el_ex_proof;
 use el_ex_tuple;
@@ -2948,6 +2949,14 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   s_kt = el::def(e, sd).known_type;
   if e.first_pass || some_kt == el_schema::NO_TYPE || s_kt == el_schema::NO_TYPE {
     return ex(x.code, rt);
+  }
+  // A choice (an `if`, a `match`) between slots is read at the arm it takes, so each arm is a
+  // place read where it stands (loft#3229).
+  if !(el_ir::unspan(x.code) is NdReturn) && el_ex_tail_view::tail_is_join(x.code) {
+    leaves = el_ex_return::tag_leaves(e, vars, x.code, x.tp, rt);
+    if leaves != null {
+      return ex(leaves!, rt);
+    }
   }
   pp = el_schema::field_position(e, some_kt, "payload");
   homed = el_schema::payload_has_home(e, sd);

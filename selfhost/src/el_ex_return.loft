@@ -1990,6 +1990,20 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
       b = tag_leaves(e, vars, f, slot, pt);
       return if a == null || b == null { null } else { el_ir::v_if(cond, a!, b!) };
     },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return null;
+      }
+      ri = tag_leaves(e, vars, items[-1]!, slot, pt);
+      if ri == null {
+        return null;
+      }
+      return ir::NdInsert { items: items[0..len(items) - 1] + [ri!] };
+    },
+    // (A leaf that leaves the function answers nothing here.)
+    NdReturn => {
+      return n;
+    },
     _ => {}
   }
   r = el_ex_into::read_through_tag(e, vars, ex(n, slot));
