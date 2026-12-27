@@ -1181,7 +1181,11 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     eprintln("loft: no such file: {prog_path}");
     return 2;
   }
-  src = raw_src ?? "";
+  run_source_from_std(std, prog_path, raw_src ?? "", "", cli_libs, cli_project, user_args, no_warn, deny_warn)
+}
+
+// Run `src` as the program of file `prog_path`: its `main`, or its function `start` when that names one.
+pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: text, cli_libs: vector<text>, cli_project: text, user_args: vector<text>, no_warn: boolean, deny_warn: boolean) -> integer {
   ann = lil_test_ann::parse_annotations(src);
   rep = program_report(prog_path);
   img = ir::empty_run_image();
@@ -1192,6 +1196,9 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
+  if start != "" {
+    for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
+  }
   src_dir = parent_dir(prog_path);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;

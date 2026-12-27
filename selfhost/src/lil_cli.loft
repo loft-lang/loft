@@ -256,6 +256,7 @@ pub fn print_help() {
   println("  api [library]               List libraries or show public API surface");
   println("  api-surface <file.loft> [--json]");
   println("  layout <accept|check> <file.loft>");
+  println("  layout upgrade <file.loft> <store>…");
   println("  targets [target]            Show per-target builtin availability");
   println("  new <name> [--native] [--chunk]");
   println("  cache <status|prune [--all]|warm>");

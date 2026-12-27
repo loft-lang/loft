@@ -144,7 +144,8 @@ cache and the lock are replaced whole; a manifest is read in the shapes the Rust
 finds a function by its name, in the index and in the standard library; an install writes the stubs of
 a library's API; the same tree packs to the same bytes; `api`, `api-surface`, `compat`, `yank` and
 `publish` do what the Rust's do; `loft layout accept` and `check` keep and compare a release's
-`layout.lock`, `loft package` records it, and a compile warns of what a store would lose; and a `use` nothing nearer answers installs the release it needs.
+`layout.lock`, `loft package` records it, and a compile warns of what a store would lose; `loft layout
+upgrade` carries a store file of an earlier release across, by the program's `upgrade` routines; and a `use` nothing nearer answers installs the release it needs.
 The code is `selfhost/src/lil_*.loft`, the tests are in `selfhost/tests/`, one file for each: they need
 no Rust, no network and no real key.
 
@@ -152,8 +153,7 @@ no Rust, no network and no real key.
 |---|---|---|
 | 1 | `loft self-update` is not ported: it says so and answers 1; it needs the build's day first (row 2) | run |
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day | run |
-| 3 | `loft layout upgrade <file> <store>…` is not ported: it says so and answers 1; a program that loads the store converts it | read |
-| 4 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -165,14 +165,13 @@ front](README.md#the-compiler-front)).  Done: a number that is none, a letter af
 unknown escape; and of the sandbox that a script must end (no unproved `while`, no recursion, no
 call that aborts), that its memory fits the profile's budget, that a profile may not allow the
 library its own script stands in, the path selectors `?`, `**/x.loft` and `*.loft`, the fix each
-refusal names, and `sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
+refusal names, that a text grown by formatting (`t += "{i}"`) grows as one appended to does, and
+`sandbox-check` with its report of the worst-case time and memory.  The cells are under `cells/rules/capabilities/`.
 The list of library functions without a gate is held by `selfhost/tests/load_test.loft`.
 A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
 in C (`#c`) is refused without `native_ffi`.
 
-| Order | What is left | State |
-|---|---|---|
-| 3 | Both compilers: a text grown by formatting (`t += "{i}"`) is not counted as growth, so a budget admits it; `t += ","` is refused | run on the Rust |
+Nothing is left here but the check below.
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
 
