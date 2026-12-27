@@ -2612,10 +2612,18 @@ pub fn record_store_leaves_frame(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Fu
 fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   sources: vector<integer> = [];
+  returns_fn = scope_fn::base(b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid) is TyFunction;
   for leaf in returned_leaves(b, s, f, sources, out) {
     match scope_fn::unspan(leaf) {
       NdFnRef { var: w } => if !scope_fn::has(out, w) {
         out += [w];
+      },
+      // A closure that captures nothing is its function's number: this return delivers no
+      // record, which is an answer and not a reason to ask the declared type's note.
+      NdInt { n: _ } => if returns_fn {
+        scope_scan::set_add(out, scope_fn::NONE);
+      } else {
+        scope_free_vars::collect_return_sources(b, s, leaf, sources);
       },
       _ => scope_free_vars::collect_return_sources(b, s, leaf, sources)
     }

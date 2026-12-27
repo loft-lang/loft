@@ -2281,7 +2281,8 @@ pub fn let_go_at_pass_end(s: scope_scan::Scopes, frees: vector<ir::Node>) -> vec
 
 // port: captures_the_frame_holds — the slots of closure record `r`, which ends with the block
 // `bl`, whose store the frame still holds at that end: the record lets go of those.  Every
-// capture the block does not bind; a closure bound in the block has a record local of its own;
+// capture the block does not bind; a closure built in the block has a record local of its own, one
+// a call answered has none and ends with the record that captured it;
 // any other capture bound there is the frame's where its local outlives the block and is not
 // bound again after the build.
 fn captures_the_frame_holds(s: scope_scan::Scopes, r: integer, bl: ir::Block, here: vector<integer>) -> vector<ir::Node> {
@@ -2309,7 +2310,7 @@ fn captures_the_frame_holds(s: scope_scan::Scopes, r: integer, bl: ir::Block, he
       continue;
     }
     x = k.fn_capture_locals[fi]!;
-    if bound_place(s, bb, x) < 0 || lives_in_block(s, here, x) {
+    if bound_place(s, bb, x) < 0 || (lives_in_block(s, here, x) && has_a_record(s, x)) {
       out += [k.fn_capture_offsets[fi]!];
     }
   }
@@ -2324,6 +2325,16 @@ fn bound_place(s: scope_scan::Scopes, bb: BlockBinds, x: integer) -> integer {
     }
   }
   -1
+}
+
+// Is a closure this frame builds bound to `x`?
+fn has_a_record(s: scope_scan::Scopes, x: integer) -> boolean {
+  for e in s.closure_keep.targets {
+    if scope_fn::has(e.items, x) || scope_fn::has(e.items, scope_scan::mapped(s, x)) {
+      return true;
+    }
+  }
+  false
 }
 
 fn lives_in_block(s: scope_scan::Scopes, here: vector<integer>, x: integer) -> boolean {
@@ -2379,6 +2390,7 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     return [];
   }
   kl = closure_keep_links(s, f);
+  in_scope = scope_scan::variables(s, 0);
   out: vector<ir::Node> = [];
   out += kl.pre;
   // `@FR-H-Drop` — each release with where its fn-ref was declared: the last declared goes first,
@@ -2437,6 +2449,14 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     release += [scope_fn::v_set(r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
     for t in built_for {
       release += [scope_fn::v_set(t, ir::NdNull)];
+    }
+    // A closure a call answered ended with this record, so its name holds nothing now: the
+    // frame's own release of it runs where the record was not built.
+    for fi in 0..len(s.closure_keep.fn_capture_records) {
+      x = scope_scan::mapped(s, s.closure_keep.fn_capture_locals[fi]!);
+      if s.closure_keep.fn_capture_records[fi]! == r && !lets_go(outer, s.closure_keep.fn_capture_offsets[fi]!) && (here[x] ?? 0) > 0 && scope_fn::has(in_scope, x) {
+        release += [scope_fn::v_set(x, ir::NdNull)];
+      }
     }
     at = if len(built_for) == 0 { len(s.var_order) } else { 0 };
     for t in built_for {
