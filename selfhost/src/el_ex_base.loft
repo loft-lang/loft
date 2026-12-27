@@ -2206,7 +2206,9 @@ pub fn mints_var(n: ir::Node, v: integer, db: integer) -> boolean {
     NdSpan { inner } => mints_var(inner, v, db),
     NdReturn { inner } => mints_var(inner, v, db),
     NdBlock { block } => {
-      if block[0].name == "synthetic_tuple_return" { return false; }
+      // (A template's record is `__fmt_N`'s, which the frame releases: the arm that answers it lends it,
+      // `@FR-F-Target-Pos`, where a literal's `__ref_p2_N` hands its record over.)
+      if block[0].name == "synthetic_tuple_return" || block[0].name == "Formatted object" { return false; }
       for o in block[0].operators { if mints_var(o, v, db) { return true; } }
       false
     },
