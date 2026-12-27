@@ -702,6 +702,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A function that may answer no list gives the caller a copy of a parameter's list.**  A function
+declared `-> vector<T>?` that answered its parameter, or a field of it, handed out the list itself:
+`x = f(t); x += [9];` changed `t` as well.  Where another way out of the function answered a call, the
+list was released twice and the caller's own was lost.  A `return match` with a parameter in one arm
+did the same for a plain `vector<T>`.  A record that an early `return` builds no longer ends a compiled
+program with a segmentation fault.
+
 **A list built in a loop out of calls' answers is still there after the function returns it.**
 `w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
