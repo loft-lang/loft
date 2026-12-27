@@ -638,16 +638,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       return ex(cw2!, ir::TyVoid);
     }
+    if !elem_slot && el_ex_object::unkept_closure(e, vars, fx.code) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     fw = el_ex_object::fn_number_write(e, vars, fargs[0]!, fargs[1]!, if e.first_pass && !(el_ir::unspan(fx.code) is NdVar) { ir::NdInt { n: 0 } } else { fx.code }, p.tp);
     if fw == null {
       if !e.first_pass && !elem_slot {
         is_branch_fn = e.p.nodes[rhs] is SIf || e.p.nodes[rhs] is SMatch || (e.p.nodes[rhs] is SBin && match e.p.nodes[rhs] { SBin { op: fbop } => fbop == "??", _ => false }) || el_ir::unspan(fx.code) is NdIf;
         if is_branch_fn {
           el::diag_error(e, -1, "a closure chosen by an `if`, `match` or `??` cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
-          return ex(ir::NdNull, ir::TyVoid);
-        }
-        if el_ir::unspan(fx.code) is NdCall || el_ir::unspan(fx.code) is NdCallRef {
-          el::diag_error(e, -1, "a closure answered by a call cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
           return ex(ir::NdNull, ir::TyVoid);
         }
       }

@@ -124,11 +124,13 @@ The reading found more of the same, cured with them:
   loaded all the same: `library_road` in `el_def_package.loft`, `loft_version.loft`.
 - A chain of 700 `else if` is legal and ended the elaborator on its call stack; the stages now get
   256 MB of it.
+- A closure answered by a call and stored in a struct field was accepted and crashed when it was called;
+  one held in a variable was refused by another message:
+  `tests/scripts/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
 
 Left: `lil_middle` copies a node's children at each level of such a chain
-([README § Where the port's time goes](README.md#where-the-ports-time-goes)); a write through
-`place!` (`r.n! += 1`) is refused, its meaning not ruled; and a closure answered by a call and
-stored in a struct field, which the Rust refuses, is accepted and ends in a crash.
+([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
+`place!` (`r.n! += 1`) is refused, its meaning not ruled.
 
 Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
 `selfhost/src/abstract_alias.loft`, with its test).
