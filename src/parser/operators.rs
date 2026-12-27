@@ -1241,7 +1241,7 @@ impl Parser {
 
     /// Is this operand's type still a TYPE VARIABLE — a template's `T` / `T?`, whose
     /// placeholder is an attribute-less struct rather than a real type (loft#1020)?
-    pub(super) fn is_type_var_operand(&self, tp: &Type) -> bool {
+    fn is_type_var_operand(&self, tp: &Type) -> bool {
         matches!(tp.base(), Type::Reference(d, _) if self.data.is_type_var_placeholder(*d))
     }
 
@@ -1316,6 +1316,16 @@ impl Parser {
     }
 
     pub(crate) fn null_test(&mut self, operand: Value, tp: &Type, negate: bool) -> Option<Value> {
+        if self.is_type_var_operand(tp) {
+            // `@FR-G-Mono` — a type variable has no null of its own: each instance asks this
+            // question again at its type (`rewrite_generic_type_defaults`).
+            let marker = if negate {
+                Self::TV_NULLTEST_NE
+            } else {
+                Self::TV_NULLTEST_EQ
+            };
+            return Some(v_block(vec![operand], tp.clone(), marker));
+        }
         // @FR-B-Ref-Uniform — a `&τ?` asks the null question its `τ?` asks: the link is the
         // route, never the shape, and every arm below reads the shape.  Unpeeled, a `&S?`
         // missed the struct arm and fell to a compare of a truthiness bit against the boolean

@@ -759,10 +759,6 @@ impl Parser {
         if tp.base().is_unknown() {
             return Value::Boolean(false); // the first pass has not read the declaration yet
         }
-        if self.is_type_var_operand(tp) {
-            // `@FR-G-Mono` — each instance asks its own type, as it does for `x == null`.
-            return v_block(vec![value], tp.clone(), Self::TV_NULLTEST_EQ);
-        }
         if let Some(test) = self.null_test(value.clone(), tp, false) {
             return test;
         }
