@@ -661,6 +661,38 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// `owned_record_subject`: does the subject `n` answer a record this frame makes on every path — a
+// call's on every tail, or a branch with a literal of its own as an arm?  Without the literal, the
+// holder viewed two stores and each was released again beside it (loft#3177, `@FR-O-Complete`).
+fn owned_subject(e: el::El, n: ir::Node) -> boolean {
+  every_tail_is_an_owned_call(e, n) || branch_mints_on_every_arm(e, n)
+}
+
+fn branch_mints_on_every_arm(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => arm_mints(e, t) && arm_mints(e, f),
+    NdBlock { block } => block[0].name != "ncc" && len(block[0].operators) > 0 && branch_mints_on_every_arm(e, block[0].operators[-1]!),
+    _ => false
+  }
+}
+
+// Does the arm `n` of a branch hand on a store this frame mints — a literal, an owned call, or a
+// branch of them — or none at all (`null`)?  Anything else answers no: a local or a place is not
+// minted.
+fn arm_mints(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => arm_mints(e, t) && arm_mints(e, f),
+    NdBlock { block } => {
+      bn = block[0].name;
+      bn == "Object" || bn == "EnumUnitLit" || (bn != "ncc" && len(block[0].operators) > 0 && arm_mints(e, block[0].operators[-1]!))
+    },
+    NdNull => true,
+    NdEnum { ord: _, tp: _ } => true,
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || every_tail_is_an_owned_call(e, n),
+    _ => every_tail_is_an_owned_call(e, n)
+  }
+}
+
 // `Parser::default_is_owned`: is a `??` default a store this frame mints — a record or enum
 // literal (its own buffer), a call default given its owner (`join-arm-owner`), an owned call, a
 // nested `??` whose join has no borrowed arm, or `null`?  A local, a parameter or a projection is
@@ -683,9 +715,9 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
         }
         return len(ds) > 0;
       }
-      every_tail_is_an_owned_call(e, n)
+      owned_subject(e, n)
     },
-    _ => every_tail_is_an_owned_call(e, n)
+    _ => owned_subject(e, n)
   }
 }
 
@@ -695,7 +727,7 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // other subject, a projection included, stays the view it is (`@FR-B-View`) and is never freed
 // here (the finished value-block-borrow-cleanup plan, cluster IV).
 fn holder_free(e: el::El, vars: el_vars::Vars, held: integer, subject: ir::Node) {
-  if every_tail_is_an_owned_call(e, subject) {
+  if owned_subject(e, subject) {
     vars.vars[held].skip_free = false;
     el_vars::register_work_ref(vars, held);
   } else {
@@ -732,7 +764,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   }
   // A record a loft function answers is a fresh one the holder owns: the result views the
   // holder (`owned_record_subject`).
-  owned = every_tail_is_an_owned_call(e, x.code);
+  owned = owned_subject(e, x.code);
   // A call default answers a record in its own buffer; beside a held subject that arm owns it
   // (`join-arm-owner`: the buffer bound to the call, then answered) — the join is a borrow of
   // the subject, so a default left without an owner would leak its store on the absent path
@@ -913,7 +945,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
     return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
-  owned = every_tail_is_an_owned_call(e, x.code);
+  owned = owned_subject(e, x.code);
   held = el_vars::create_unique(vars, "_ncc", if owned { el_types::without_deps(lhs) } else { lhs });
   holder_free(e, vars, held, x.code);
   rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };

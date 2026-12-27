@@ -66,6 +66,18 @@ new `b` each pass then ran the `operator drop` of the last one only.  Each now r
 its own pass.  Two such locals are now released last declared first, as all others are: a `??`
 over a member of each released them in the opposite order (#3141).
 
+**The `operator drop` of a list's elements also runs where nothing names the list.**  A list that a
+call answers ran the hooks of its elements only when it was bound plainly, `v = make(1)`.  It now also
+does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and where the list is read on
+the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
+the list has returned.  A program that released such elements itself releases them twice now (#3134).
+
+**A record that a function lends cannot be copied where it has an `operator drop`.**  With
+`fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
+for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
+fields, `Box { r: Res { id: one(s).id } }`, or read it in place.  `y = if c { one(s) } else { make(3) }`
+stays allowed: `y` is then the record in `s`, whose hook now runs once (#3185).
+
 **A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
 function's last line left one text behind for each call, and so did a `??` answered by a block or
 an arm, and a call answered straight from a function of an imported module.  Every answer was
@@ -758,6 +770,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
+past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
+the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
+it and an exit code of 1.
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
@@ -850,6 +867,13 @@ were not: they wrote into the record they came from, or read one that was alread
 **A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
 with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
 an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
+
+**A `!` over a choice of a stored record and a call releases what the call made.**  In
+`y = (if c { s.v[0] } else { maybe(3) })!`, where the record has an `operator drop`, the hook of the
+record `maybe` made never ran and the record stayed behind; `?? return` did the same (#3192).
+
+**A block that reads a list of droppable records answers what it read.**  As the last value of a
+function, `{ v = make(1); len(v) }` answered 0 where the elements have an `operator drop` (#3134).
 
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.

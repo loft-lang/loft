@@ -96,12 +96,58 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-fn leaves(b: ir::Bundle, src: ir::Node) -> vector<LeafOf> {
+// The variable whose record a call that LENDS answers a place of: `place(s)` with
+// `fn place(s: S) -> const &R?` is a member of what `s` holds, as `s.r` is (`@FR-B-RefType-Return`,
+// `@FR-H-Copy-Refuse`, loft#3185).  -1 where the call makes its answer, and where the argument it
+// lends from is no place.
+pub fn lent_root(b: ir::Bundle, f: ir::Function, n: ir::Node) -> integer {
+  if env_variable("LOFT_NO_LENT_ANSWER_COPY") != null {
+    return -1;
+  }
+  from: vector<ir::Node> = [];
+  match n {
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref { from = args; },
+    NdCallRef { var, args } => match cgen_types::base(f.variables[var]!.type_def[0] ?? ir::TyVoid) {
+      TyFunction { consts } => if ((consts >> 32) & 1) != 0 { from = args; },
+      _ => {}
+    },
+    _ => {}
+  }
+  for a in from {
+    root = place_root(b, a);
+    if root >= 0 && holds_records(f.variables[root]!.type_def[0] ?? ir::TyVoid) {
+      return root;
+    }
+  }
+  -1
+}
+
+// Is `t` a record or a collection, through a link and a `?`?
+pub fn holds_records(t: ir::TypeT) -> boolean {
+  match t {
+    TyRefVar { inner } => return holds_records(inner),
+    TyOptional { inner } => return holds_records(inner),
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true,
+    TySorted => true,
+    TyHash => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    _ => false
+  }
+}
+
+fn leaves(b: ir::Bundle, f: ir::Function, src: ir::Node) -> vector<LeafOf> {
   raw: vector<ir::Node> = [];
   source_leaves(src, raw);
   out: vector<LeafOf> = [];
   for l in raw {
     root = projection_root(b, l);
+    if root < 0 {
+      root = lent_root(b, f, l);
+    }
     if root >= 0 {
       out += [LeafOf { kind: 1, v: root }];
       continue;
@@ -144,7 +190,7 @@ pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<bo
     match n {
       NdSet { var: w, inner } => {
         set_w += [w];
-        set_v += [leaves(b, inner)];
+        set_v += [leaves(b, def.variables, inner)];
       },
       _ => {},
     }

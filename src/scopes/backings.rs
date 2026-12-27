@@ -6,6 +6,7 @@
 //! call buffer) a vector or tuple member is bound to, and the work-ref a construction delivers to
 //! its target.
 
+use super::arm_lift::is_discharge_hoist;
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
@@ -154,7 +155,9 @@ pub(super) fn producer_owned_vectors(
                 Value::Null => {}
                 _ if literal_backing_of(rhs, function, data).is_some() => {}
                 _ if value_call_owner(rhs).is_some_and(|b| bufs.contains(&b)) => {}
-                _ => match call_buffer_of(rhs, function) {
+                _ => match call_buffer_of(rhs, function)
+                    .or_else(|| checked_buffer_of(rhs, function))
+                {
                     Some(b) if bufs.contains(&b) => own_calls += 1,
                     _ => ok = false,
                 },
@@ -180,7 +183,7 @@ pub(super) fn producer_owned_vectors(
         .filter(|(v, b)| {
             call_buffers
                 .iter()
-                .any(|(w, other)| w != v && other.contains(b))
+                .any(|(w, other)| w != v && other.contains(b) && !is_discharge_hoist(function, *w))
         })
         .map(|(v, _)| v)
         .collect();
@@ -275,9 +278,23 @@ pub(super) fn value_call_owner(rhs: &Value) -> Option<u16> {
 /// The producer a bind's right-hand side fills: the buffer it hands its callee, or the owner of
 /// what a function value answered.
 pub(super) fn producer_of(rhs: &Value, function: &Function) -> Option<u16> {
-    call_buffer_of(rhs, function).or_else(|| {
-        value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
-    })
+    call_buffer_of(rhs, function)
+        .or_else(|| {
+            value_call_owner(rhs).filter(|&w| matches!(function.tp(w).base(), Type::Vector(_, _)))
+        })
+        .or_else(|| checked_buffer_of(rhs, function))
+}
+
+/// The buffer behind a call's answer under a `!` or a `?? return` (`{#ncr _ncr_N = f(…, __ref_M);
+/// <check>; _ncr_N }`): the bound local names the whole answer, as where the call stands bare
+/// (`@FR-H-Drop`).  `None` where the subject is a choice, whose arms fill a buffer each.
+fn checked_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    match rhs.unspan() {
+        Value::Block(bl) if bl.name == "ncr" && !crate::keys::no_checked_producer() => {
+            delivered_buffer_of(rhs, function)
+        }
+        _ => None,
+    }
 }
 
 /// Does the frame ROTATE `c` through its call buffers (`OpPutRef(__ref_N, c)`, the swap that

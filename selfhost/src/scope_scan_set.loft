@@ -145,7 +145,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
         && (some_arm_views(b, value) || env_variable("LOFT_RESERVED_LIFT_EVERY_ARM") != null));
   writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
-      || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
+      || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f))
+      // The holder of a `??` whose store the bound local takes (`@FR-H-Move`) is the one owner of
+      // what each arm makes: bound as one value, a call through a function value keeps an owner
+      // of its own beside it (loft#3177).
+      || scope_fn::is_join_moved(f, v))
     && scope_args::is_value_branch(value)
     && !(t is TyRefVar)
     // A never-freed holder with no owner witness has nothing that releases for it, so a call arm
@@ -153,6 +157,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     // it (`@FR-O-Complete`).  A witnessed local's witness releases what it mints (`@FR-O-Witness`).
     // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
     && (!scope_fn::is_skip_free(f, v) || scope_fn::owner_witness(f, v) >= 0 || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
+    // The holder of a `!` or a `?? return` that views a place on one arm is the same: what stands
+    // around its block borrows it, and nothing releases for it.
+    && (!scope_args::is_discharge_hoist(f, v) || len(own::tp_depend(f, v)) == 0 || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
   // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind
@@ -2756,6 +2763,26 @@ fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
   out
 }
 
+// The variables the binds of holder `jt` in `n` hand on, added to `out`.
+fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
+  match n {
+    NdSet { var: t, inner: made } => if t == jt {
+      arms: vector<ir::Node> = [];
+      scope_witness::value_tails(made, arms);
+      for a in arms {
+        match a {
+          NdVar { n: h } => if h != jt { out += [h]; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    arm_holders(c, jt, out);
+  }
+}
+
 fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f: e } => {
@@ -2768,13 +2795,16 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "ncc" && len(bl.operators) > 0 {
-        jt = match scope_fn::unspan(bl.operators[0]!) {
-          NdSet { var: t } => t,
-          _ => -1
-        };
+        jt = binds::coalesce_holder(bl.operators);
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
           out += [jt];
-          for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
+          // The buffers of a literal the subject's own arms build move with it, as a default's
+          // do (loft#3177).
+          holders = scope_inline_returns::ncc_fallback_holders(bl.operators);
+          for op in bl.operators {
+            arm_holders(op, jt, holders);
+          }
+          for h in holders {
             if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
               out += [h];
             }
