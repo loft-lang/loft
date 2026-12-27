@@ -27,9 +27,10 @@ use el_ex_base;
 // write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
-  kind: text, // "param" | "var"
+  kind: text, // "param" | "var" | "view"
   view_of: text,
   scalar: boolean,
+  non_scalar_elem: boolean = false,
 }
 
 struct SynDiagState {
@@ -55,6 +56,14 @@ fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
   if tp_idx == null { return false; }
   match p.nodes[tp_idx!]! {
     STy { name } => name == "integer" || name == "long" || name == "u8" || name == "i8" || name == "u16" || name == "i16" || name == "u32" || name == "i32" || name == "text" || name == "float" || name == "single" || name == "boolean" || name == "character",
+    _ => false
+  }
+}
+
+fn is_non_scalar_collection_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
+  if tp_idx == null { return false; }
+  match p.nodes[tp_idx!]! {
+    STy { name, args } => (name == "vector" || is_keyed_collection_name(name)) && len(args) > 0 && !is_scalar_syn_type(p, args[0]),
     _ => false
   }
 }
@@ -320,6 +329,12 @@ fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind, in_closure: bool
         return;
       }
     }
+  }
+  if cb.kind == "view" {
+    if in_closure {
+      el::diag_error(e, at, "Cannot modify '{cb.name}' from a closure: the value it captures is read-only where '{cb.name}' is bound — change a local copy instead, or drop the `const` that makes it read-only");
+    }
+    return;
   }
   if in_closure {
     el::diag_error(e, at, "Cannot modify '{cb.name}' from a closure: the value it captures is read-only where '{cb.name}' is bound — change a local copy instead, or drop the `const` that makes it read-only");
@@ -1043,12 +1058,22 @@ fn walk_fn_syn_diags(
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
+      for_src = match cx.p.nodes[source]! {
+        SIterWrap { e: iwe } => iwe ?? source,
+        _ => source
+      };
+      src_root = lhs_root_syn_name(cx.p, for_src);
+      src_ci = if src_root != "" { find_const_bind(st.consts, src_root) } else { -1 };
+      view_src = if src_ci >= 0 && st.consts[src_ci]!.non_scalar_elem && len(fbinds) == 1 { st.consts[src_ci]!.name } else { "" };
       for bn in fbinds {
         if bn != "_" {
           if st.loop_vars.contains(bn) {
             el::diag_error(cx, fat, "loop variable '{bn}' shadows the enclosing loop's '{bn}' — rename the inner loop variable (e.g. inner_{bn}); loft does not support nested same-name loops");
           } else if is_live_in_current_fn(st, bn) && !st.amp_vars.contains(bn) {
             el::diag_error(cx, fat, "loop variable '{bn}' shadows a local named '{bn}' — rename the loop variable (e.g. loop_{bn}) or drop the outer `{bn}` if it was a dead placeholder; a loop variable cannot reuse the name of a local still in scope");
+          }
+          if view_src != "" && find_const_bind(st.consts, bn) < 0 {
+            st.consts += [ConstBind { name: bn, kind: "view", view_of: view_src, scalar: false, non_scalar_elem: false }];
           }
         }
         st.loop_vars += [bn];
@@ -1166,7 +1191,7 @@ fn walk_fn_syn_diags(
       // (A typed `const` local refuses every write, which for a scalar is both axes at once,
       // `@FR-Const-ScalarCollapse`.)
       if fixed && existing_ci < 0 {
-        st.consts += [ConstBind { name: lname, kind: "var", view_of: "", scalar: is_scalar_syn_type(cx.p, tp) }];
+        st.consts += [ConstBind { name: lname, kind: "var", view_of: "", scalar: is_scalar_syn_type(cx.p, tp), non_scalar_elem: is_non_scalar_collection_syn_type(cx.p, tp) }];
       }
     }
     SDestructure { places, e: drhs } => {
@@ -1909,7 +1934,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
                 st.index_ok_vars += [pnm];
               }
               if fixed {
-                st.consts += [ConstBind { name: pnm, kind: "param", view_of: "", scalar: is_scalar_syn_type(e.p, tp) }];
+                st.consts += [ConstBind { name: pnm, kind: "param", view_of: "", scalar: is_scalar_syn_type(e.p, tp), non_scalar_elem: is_non_scalar_collection_syn_type(e.p, tp) }];
               }
               if amp {
                 st.amp_vars += [pnm];
