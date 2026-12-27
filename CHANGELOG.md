@@ -107,6 +107,12 @@ while `c` was still in use, but `v = []` was accepted, and a write through `c` w
 refused too.  Move the `v = []` after the last use of `c`, or bind without the `&` (`c = v[0]!`) to
 work on a copy.
 
+**A `&` link ends where its record is given one of several values.**  After `w = &m.items`, a new
+value `m = other()` was refused while `w` was still in use, but `m = find(1) ?? other()` and
+`m = if c { one() } else { other() }` were accepted.  `w` was then a copy: a write through it
+(`w += [9]`) never reached `m`.  They are refused too now.  Move the new value after the last use of
+`w`, or bind without the `&` (`w = m.items`) to work on a copy.
+
 **An object that refers to a record of a loop may not be kept past the loop.**  A graphics
 material refers to the shader it was made from.  In
 

@@ -2495,6 +2495,34 @@ fn is_dbref_type(t: ir::TypeT) -> boolean {
   }
 }
 
+// Does the value `n` give the local it is bound to a store, on some path?  Each arm of a `??` or a
+// branch value is a path (`m = mq(8) ?? mb(1)`, `@FR-B-Disturb`).
+fn hands_over_a_store(f: ir::Function, b: ir::Bundle, n: ir::Node) -> boolean {
+  rhs = scope_fn::unspan(n);
+  match rhs {
+    NdVar { n: src } => record_typed(f, src),
+    NdCall { def_nr } => {
+      d = b.data.definitions[def_nr];
+      d != null && (d!.name.starts_with("n_") || binds::loft_defined(b, def_nr))
+    },
+    NdBlock => tail_hands_over(f, b, rhs),
+    NdInsert => tail_hands_over(f, b, rhs),
+    NdIf { cond: _, t, f: e } => hands_over_a_store(f, b, t) || hands_over_a_store(f, b, e),
+    NdTuple => true,
+    _ => false
+  }
+}
+
+// A block hands over what its tail does: an arm's call, or the local it was built in.
+fn tail_hands_over(f: ir::Function, b: ir::Bundle, n: ir::Node) -> boolean {
+  last = scope_fn::unspan(opt_vr_shape::tail(n));
+  match last {
+    NdBlock => false,
+    NdInsert => false,
+    _ => hands_over_a_store(f, b, last)
+  }
+}
+
 // The stores `n` establishes inline: an `OpDatabase`, the @C86
 // whole-value bind of a record local, a bind from a call, a tuple, and a whole-container fill —
 // a keyed local rebound from a call is `OpReplaceKeyed(__lift, h)`, so that op is the
@@ -2520,19 +2548,7 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
       }
     },
     NdSet { var, inner } => {
-      rhs = scope_fn::unspan(inner);
-      establishes = match rhs {
-        NdVar { n: src } => record_typed(w.f, src),
-        NdCall { def_nr } => {
-          d = b.data.definitions[def_nr];
-          d != null && (d!.name.starts_with("n_") || binds::loft_defined(b, def_nr))
-        },
-        NdBlock => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
-        NdInsert => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
-        NdTuple => true,
-        _ => false
-      };
-      if establishes {
+      if hands_over_a_store(w.f, b, inner) {
         note_established(w, var);
       }
     },

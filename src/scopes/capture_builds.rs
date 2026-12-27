@@ -509,10 +509,15 @@ pub(crate) fn capture_build_backings(
             match crate::use_analysis::view_root_slots(data, rhs).as_deref() {
                 Some([root]) if bind_views_root(function, *v, rhs, *root) => {
                     let holder = store_holder(&latest, *root);
-                    latest.insert(*v, holder);
+                    // A root that is itself a view releases nothing: the store the build adopts is
+                    // released by the local at the end of what it views (`m = many(7)[0]!; w =
+                    // m.i.xs` reads the call's buffer, `@FR-H-FreeTwice`).
+                    let releases = backing_chain(function, holder).last().copied();
+                    latest.insert(*v, releases.unwrap_or(holder));
                     root_now = Some(
                         root_of
-                            .get(&holder)
+                            .get(root)
+                            .or_else(|| root_of.get(&holder))
                             .copied()
                             .unwrap_or((holder, *generation.get(&holder).unwrap_or(&0))),
                     );

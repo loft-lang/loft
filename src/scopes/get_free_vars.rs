@@ -898,14 +898,17 @@ impl Scopes<'_> {
                             None => waits.push(r),
                         }
                     }
-                    guarded.push(if waits.is_empty() {
+                    // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases
+                    // that store itself where no record took it.
+                    let guard = self.lift_viewer_guard(v, data);
+                    guarded.push(guard(if waits.is_empty() {
                         match hook {
                             Some(hook) => Value::Insert(vec![hook, call("OpFreeRef", v, data)]),
                             None => call("OpFreeRef", v, data),
                         }
                     } else {
                         free_unless_record_built(v, &waits, None, hook, data)
-                    });
+                    }));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
                     ls.push(Value::Call(

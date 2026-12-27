@@ -949,11 +949,13 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         }
       }
       hook = owner_hook(s, b, f, v, exited, guarded_hooks);
+      // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases that store itself
+      // where no record took it.
       if len(waits) == 0 {
         release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
-        guarded += [if hook != null { ir::NdInsert { items: [hook!, release] } } else { release }];
+        guarded += [scope_drops::lift_viewer_guard(s, v, if hook != null { ir::NdInsert { items: [hook!, release] } } else { release })];
       } else {
-        guarded += [scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook)];
+        guarded += [scope_drops::lift_viewer_guard(s, v, scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook))];
       }
     }
   }
