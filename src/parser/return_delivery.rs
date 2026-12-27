@@ -156,6 +156,21 @@ impl Parser {
                     }
                     return;
                 }
+                // A local bound to a member of a record no variable names (`w = made(i)!.s.h`)
+                // views the work-ref that holds the record, which may be the call's buffer: the
+                // frame releases it (`hold_member_of_temp`).
+                if let Value::Var(x) = leaf
+                    && !self.vars.is_argument(*x)
+                    && let Some(held) = (self.vars.tp(*x).depend().into_iter())
+                        .find(|d| self.vars.is_inline_ref(*d))
+                {
+                    let tmp = self.materialize_collection_value(leaf, t);
+                    if tmp != u16::MAX {
+                        roots.push(held);
+                        copies.push(tmp);
+                    }
+                    return;
+                }
                 let get_field = self.data.def_nr("OpGetField");
                 if !matches!(leaf, Value::Call(d, _) if *d == get_field) {
                     return;
