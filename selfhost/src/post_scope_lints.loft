@@ -641,6 +641,80 @@ fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, i
   }
 }
 
+// The element type of a collection expression `recv` when statically resolvable, or null.
+fn expr_collection_elem_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, recv0: integer) -> ir::TypeT? {
+  idx = checked_value(p, recv0);
+  if idx < 0 || idx >= len(p.nodes) {
+    return null;
+  }
+  match p.nodes[idx]! {
+    SParen { e } => if e != null { expr_collection_elem_type(b, p, def, e!) } else { null },
+    SName { name } => match el_types::base(find_var_type(def.variables, name)) {
+      TyVector { inner } => inner,
+      _ => null
+    },
+    SMember { e: mrecv, name: fname, call: mcall } => if !mcall && mrecv != null {
+      rname = syn_root_var(p, mrecv!);
+      if rname != "" {
+        rtp = el_types::base(find_var_type(def.variables, rname));
+        if rtp is TyReference { n } {
+          if n >= 0 && n < len(b.data.definitions) {
+            for attr in b.data.definitions[n]!.attributes {
+              if attr.name == fname && len(attr.typedef) > 0 {
+                match el_types::base(attr.typedef[0]!) {
+                  TyVector { inner: fi } => { return fi; },
+                  _ => { return null; }
+                }
+              }
+            }
+          }
+        }
+      }
+      for sd in b.data.definitions {
+        if sd.def_type == el::DT_STRUCT {
+          for attr in sd.attributes {
+            if attr.name == fname && len(attr.typedef) > 0 {
+              match el_types::base(attr.typedef[0]!) {
+                TyVector { inner: sfi } => { return sfi; },
+                _ => {}
+              }
+            }
+          }
+        }
+      }
+      null
+    } else { null },
+    SCall { f } => if f != null {
+      match p.nodes[f!]! {
+        SName { name: cname, member: cmem } => if cmem == "" {
+          for cd in b.data.definitions {
+            if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
+              match el_types::base(cd.returned[0] ?? ir::TyVoid) {
+                TyVector { inner: rfi } => { return rfi; },
+                _ => { return null; }
+              }
+            }
+          }
+          null
+        } else { null },
+        _ => null
+      }
+    } else { null },
+    SIndex { e: irecv, range: irng } => if !irng && irecv != null {
+      up = expr_collection_elem_type(b, p, def, irecv!);
+      if up == null {
+        null
+      } else {
+        match el_types::base(up!) {
+          TyVector { inner: nfi } => nfi,
+          _ => null
+        }
+      }
+    } else { null },
+    _ => null
+  }
+}
+
 #long "inherited"
 fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
   idx = checked_value(p, idx0);
@@ -703,6 +777,10 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
     SIndex { e: recv, range: is_rng } => {
       if !is_rng {
         if recv == null { return false; }
+        etp = expr_collection_elem_type(b, p, def, recv!);
+        if etp != null {
+          return type_refuses_copy(b, etp!);
+        }
         // An element releases what its collection does (loft#3008), whether a name, a member, a call or a
         // literal answers that collection.
         return slice_copies(b, p, def, recv!);
