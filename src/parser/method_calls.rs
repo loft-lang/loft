@@ -114,7 +114,9 @@ impl Parser {
         // `map`, `filter` and `reduce` take every source their rule's loop walks
         // (`combinator_source_elem`, loft#2658); the other callbacks here still take a vector.
         let src = types.first()?.peel_link().base();
-        let elem = if let Type::Vector(boxed, _) = src {
+        let elem = if let Some(item) = self.collected_item(receiver) {
+            item
+        } else if let Type::Vector(boxed, _) = src {
             (**boxed).clone()
         } else if matches!(name, "map" | "filter" | "reduce") {
             // A text is refused by the call (`refuse_combinator_source`); its lambda is still

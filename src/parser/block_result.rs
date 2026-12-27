@@ -105,7 +105,12 @@ impl Parser {
             // A lifetime-bearing tuple is boxed as a declared one is (`boxed_tuple_return`,
             // loft#1349): handed up bare, its text member is a `__ret_text_N` the callee cannot
             // free and the caller only copies from.
-            adopted = self.boxed_tuple_return(t.unrewritten().without_deps());
+            // `@FR-L-Null-Which` — an element of a `vector<S?>` handed on is answered as `S?`, the
+            // pointer a written `-> S?` names: the tagged form is a slot's.  Answered as the slot,
+            // the return copied the payload where the tag belongs.
+            let tail = t.unrewritten().without_deps();
+            let tail = self.tagged_pointer_type(&tail).map_or(tail, |(_, p)| p);
+            adopted = self.boxed_tuple_return(tail);
             self.data.definitions[self.context as usize].returned = adopted.clone();
             // Remembered past the body, where `infer_ret_defs` is cleared: the late
             // buffer reservation between the passes admits a lambda only if its return

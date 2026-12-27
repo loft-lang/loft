@@ -9187,6 +9187,19 @@ use #count instead"
         Some(stage_tp)
     }
 
+    /// What the next stage of a chain is handed, when `src` is the vector the last `map` or
+    /// `filter` collected ([`Self::collected_cursor`]): the item its cursor yields.  A
+    /// `vector<S?>` stores that item tagged (`@FR-L-Null-Tag`), a form the cursor never made.
+    pub(crate) fn collected_item(&self, src: &Value) -> Option<Type> {
+        let (made, _, tp) = self.collected_chain.as_ref()?;
+        match tp.base() {
+            Type::Iterator(item, ..) if made == src.unspan() && !item.is_unknown() => {
+                Some((**item).clone())
+            }
+            _ => None,
+        }
+    }
+
     /// The cursor of the stage `src` is, when `src` is the vector the last `map` or `filter`
     /// over a vector collected and nothing has named it since: the walk over it takes the
     /// cursor, and the vector is never built.
