@@ -1553,6 +1553,12 @@ impl Parser {
                 // base's null→sentinel coercion, not a second store: the OUTER target holds
                 // null, so @FR-N-Store's bare-null ask at the entry must not see the peeled
                 // base (`File { ref: null }` on an `i32?` field read as a narrow refusal).
+                // A tuple has no sentinel op: `f(t, null)` at a generic's `d: T?` passes the
+                // absent tuple.
+                if let Some(absent) = self.absent_tuple(inner) {
+                    *code = absent;
+                    return true;
+                }
                 self.convert_admitting(code, is_type, inner);
                 return true;
             }

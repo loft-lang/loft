@@ -2027,6 +2027,8 @@ pub struct Parser {
     pub(crate) discovering: u32,
     /// A short lambda was stepped over by that read: the value it sits in binds nothing.
     pub(crate) discovery_skipped_lambda: bool,
+    /// The type instances `check_named_instance` refused, each reported once.
+    pub(crate) refused_shapes: std::collections::HashSet<u32>,
     /// The variables a `struct` / `enum` header wrote where the language refuses one: its
     /// fields may name them, and the header's refusal already covers that.
     pub(crate) refused_header_vars: Vec<String>,
@@ -3125,6 +3127,7 @@ impl Parser {
             forward_generic_returns: Vec::new(),
             discovering: 0,
             discovery_skipped_lambda: false,
+            refused_shapes: std::collections::HashSet::new(),
             refused_header_vars: Vec::new(),
             context_type_template: u32::MAX,
             type_var_holders: std::collections::HashMap::new(),

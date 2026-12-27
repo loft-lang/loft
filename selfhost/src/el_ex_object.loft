@@ -742,6 +742,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     ei = -1;
   }
   if ei >= 0 && el::def(e, ei).instance_of == template {
+    el_dispatch::check_named_instance(e, ei, e.at);
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   probe_vars = el_vars::Vars { ..vars };
@@ -839,6 +840,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   e.ca_at = e.ca_at[..ca_len];
   e.carriers = e.carriers[..car_len];
   if ei >= 0 && el::def(e, ei).instance_of == template {
+    el_dispatch::check_named_instance(e, ei, e.at);
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   if from_base >= 0 && !(el_types::is_open_instance(e, from_base) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC)) {
@@ -873,6 +875,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     return -1;
   }
   inst = el_types::instance_def(e, template, args);
+  el_dispatch::check_named_instance(e, inst, e.at);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
 }
 
