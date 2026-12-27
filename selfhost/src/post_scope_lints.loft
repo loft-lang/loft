@@ -157,8 +157,15 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
         }
         return false;
       }
-      SParen { e } | SPostfix { e } => {
+      SParen { e } => {
         if e != null {
+          cur = e!;
+          continue;
+        }
+        return false;
+      }
+      SPostfix { op, e } => {
+        if op != "?" && e != null {
           cur = e!;
           continue;
         }

@@ -829,10 +829,19 @@ impl Scopes<'_> {
         // not for a fn-ref re-bind, so without this op the displaced stores were held to
         // frame exit on one backend only (`@FR-O-NoDiverge`).  The op is a no-op on the first
         // pass (the slot holds the sentinel) and the interpreter's own pre-Set free then finds
-        // the slot already reset.
+        // the slot already reset.  A copy of a value struct that a `??` reads behind its block, a
+        // pattern's payload, is re-bound the same way: `value_struct_copy` writes its null as a value.
+        // The temp that pass names after the copy's source tells it from a temp nulled behind a
+        // release of its own (`_hash_scratch_N`).
+        let emptied_copy = is_null_rebind(value, data)
+            && matches!(function.tp(v), Type::Reference(d, _) if data.is_value_struct(*d))
+            && {
+                let source = format!("__vs_src_{ov}");
+                (0..function.count()).any(|t| function.label(t) == source)
+            };
         if transition_free.is_none()
             && was_in_scope
-            && function.label(v).starts_with("__ncc_")
+            && (function.label(v).starts_with("__ncc_") || emptied_copy)
             // @FR-O-Override, consulted first: a hoist the parser marked never-free (a
             // projection subject) releases nothing here.
             && matches!(

@@ -4,6 +4,8 @@
 // The variables a type borrows from, renamed when a frame variable moves: one home for the passes
 // that merge, copy or renumber a variable.  It reads no pass and no layout, so a program that asks about a
 // type compiles this alone.
+//
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 
