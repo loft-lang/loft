@@ -2455,3 +2455,70 @@ fn a_run_that_fails_after_a_breakpoint_says_what_ended_it() {
         "exit ends a run, it does not fail it: {text}"
     );
 }
+
+/// `@FR-L-Null`, `@FR-F-Render`: a name whose value is null reads as null at the prompt, of every
+/// type, as an expression over it does, and not as the bytes its type keeps for it (loft#3221).
+#[test]
+fn a_null_binding_reads_as_null_whatever_its_type() {
+    let mut s = session();
+    assert!(matches!(s.eval("enum Col { Red, Blue }"), Eval::Ran));
+    for (name, ty, shown) in [
+        ("i", "integer?", "null"),
+        ("f", "float?", "null"),
+        ("g", "single?", "null"),
+        ("b", "boolean?", "null"),
+        ("c", "character?", ""), // a null character renders as nothing
+        ("e", "Col?", "null"),
+    ] {
+        let bind = format!("{name}: {ty} = null");
+        assert!(matches!(s.eval(&bind), Eval::Ran), "{bind}");
+        assert_eq!(s.value_of(name).as_deref(), Some("null"), "{bind}");
+        assert_eq!(s.env_display(name).as_deref(), Some(shown), "{bind}");
+        assert_eq!(
+            s.value_of(&format!("{name} == null")).as_deref(),
+            Some("true"),
+            "{bind}"
+        );
+    }
+    for (bind, name, shown) in [
+        ("k = 5", "k", "5"),
+        ("o: boolean? = false", "o", "false"),
+        ("p: boolean? = true", "p", "true"),
+        ("h: float? = 2.5", "h", "2.5"),
+    ] {
+        assert!(matches!(s.eval(bind), Eval::Ran), "{bind}");
+        assert_eq!(s.env_display(name).as_deref(), Some(shown), "{bind}");
+    }
+}
+
+/// A name that takes `null` later holds no older value, and one first bound to a read that finds
+/// nothing keeps the type of that read, so every later replay of the session has a type for it
+/// (loft#3221).
+#[test]
+fn a_binding_that_becomes_null_keeps_its_type_and_not_its_old_value() {
+    let mut s = session();
+    for line in [
+        "a = [1]",
+        "x = a[4]",
+        "t = \"hi\"",
+        "z = 0.0 / 0.0",
+        "y = null",
+    ] {
+        assert!(matches!(s.eval(line), Eval::Ran), "{line}");
+    }
+    assert_eq!(s.value_of("x ?? 3").as_deref(), Some("3"));
+    assert!(
+        matches!(s.show_vars(), Ok(true)),
+        "every name can be listed"
+    );
+    assert!(matches!(s.eval("x = 7"), Eval::Ran));
+    assert_eq!(s.value_of("x").as_deref(), Some("7"));
+    assert!(matches!(s.eval("x = null"), Eval::Ran));
+    assert_eq!(s.value_of("x").as_deref(), Some("null"), "not the 7 before");
+    assert_eq!(s.value_of("x ?? 2").as_deref(), Some("2"));
+    assert!(matches!(s.eval("y"), Eval::Ran), "a name that is only null");
+    assert!(
+        matches!(s.show_vars(), Ok(true)),
+        "every name can be listed"
+    );
+}
