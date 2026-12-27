@@ -16,6 +16,7 @@
 // call of a function and every other shape are refused by name.
 
 use ir;
+use el_ir;
 use cgen::(Cx, request_twin, source_name);
 use cgen;
 use binds;
@@ -200,9 +201,12 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
 // never writes (`fnref_only_texts`): the one numbering every C name of a variable takes
 // (`Cx::c_rank`, `var_name`).
 pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
+  if el_ir::renumbers_vars() {
+    return ranks_by_code(x.b, x.b.data.definitions[d]!);
+  }
   out: vector<integer> = [];
   next = 0;
-  for s in fnref_only_texts(x.b, x.b.data.definitions[d]!) {
+  for s in unwritten_vars(x.b, x.b.data.definitions[d]!) {
     if s {
       out += [-1];
     } else {
@@ -211,6 +215,76 @@ pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
     }
   }
   out
+}
+
+// The variables C never writes: `fnref_only_texts`, and the empty entry a local moved past the
+// arguments leaves behind (`Function::is_moved_from`).
+fn unwritten_vars(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+  [for f in fnref_only_texts(b, d) {
+    v = d.variables.variables[f#index]!;
+    f || (v.made && own::label_of(v).starts_with("__moved_"))
+  }]
+}
+
+// `c_ranks` under `LOFT_RENUMBER_VARS`: the arguments, then each local where the body first uses
+// it, then those only a release or an init names, then the ones it never names.  The last two by
+// what C writes of them, their name and type: a number decides only between two that print alike.
+fn ranks_by_code(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
+  vs = d.variables.variables;
+  count = len(vs);
+  o = el_ir::VarOrder { seen: [for v in vs { v.argument }], vars: [for v in vs if v.argument { v#index }] };
+  code = d.code[0] ?? ir::NdNull;
+  frees: vector<integer> = [];
+  for f in b.data.definitions {
+    if f.name == "OpFreeRef" || f.name == "OpFreeRefIfDistinct" || f.name == "OpFreeRefTag" || f.name == "OpStoreTag" || f.name == "OpDistinctStore" {
+      frees += [f#index];
+    }
+  }
+  el_ir::vars_by_use(o, code, frees);
+  el_ir::vars_by_use(o, code, []);
+  order: vector<integer> = [for v in o.vars if v < count { v }];
+  used = el_ir::places_of(order, count);
+  rest: vector<text> = [];
+  for v in vs {
+    if used[v#index]! < 0 {
+      rest += ["{trimmed_name(v.name)}\x01{lower::type_key(b, v.type_def[0] ?? ir::TyVoid) ?? ""}\x01{v#index:05}"];
+    }
+  }
+  rest.sort();
+  for key in rest {
+    order += [(key[key.size() - 5..key.size()] as integer?) ?? 0];
+  }
+  skip = unwritten_vars(b, d);
+  out: vector<integer> = [for _ in vs { -1 }];
+  next = 0;
+  for v in order {
+    if !skip[v]! {
+      out[v] = next;
+      next += 1;
+    }
+  }
+  out
+}
+
+// `name` without the digits and underscores it ends in.
+fn trimmed_name(name: text) -> text {
+  end = name.size();
+  #decreases end
+  while end > 0 && (name.byte_at(end - 1) == 95 || (name.byte_at(end - 1) >= 48 && name.byte_at(end - 1) <= 57)) {
+    end -= 1;
+  }
+  name[0..end]
+}
+
+// The variables of a function in the order C declares them (`Cx::c_order`): by number, or by rank
+// under `LOFT_RENUMBER_VARS`, those without one last.
+fn c_order(ranks: vector<integer>) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return [for r in ranks { r#index }];
+  }
+  keys: vector<integer> = [for r in ranks { (if r < 0 { 65535 } else { r }) * 65536 + r#index }];
+  keys.sort();
+  [for k in keys { k % 65536 }]
 }
 
 // The texts either set leaves undeclared.
@@ -4507,7 +4581,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: either_texts(unused_texts(d), fnref_only_texts(x.b, d)),
+    undeclared: either_texts(unused_texts(d), unwritten_vars(x.b, d)),
     ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
@@ -4786,18 +4860,19 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     return Written { text: "", refused: w.why };
   }
   out = "";
-  for v in d.variables.variables {
+  for vn in c_order(w.ranks) {
+    v = d.variables.variables[vn]!;
     // An apart vector and its companions are no records (`@FR-R-Apart`).
-    if (!v.argument || v#index == w.tr.phantom || v#index == w.vr.phantom) && !w.undeclared[v#index]! && !cgen_apart::holds(w, v#index) {
-      shape = shapes[v#index]!;
-      if w.store_links[v#index]! {
-        out += "    loft_ref {w.raw[v#index]!} = {{ 0xFFFF, 0, 0, 0 }};\n";
-      } else if w.links[v#index]! {
-        out += "    {held(shape)} *{w.raw[v#index]!} = 0;\n";
-      } else if shape == "text" && w.borrowed[v#index]! {
-        out += "    loft_str {var_name(v.name, v#index, w.ranks[v#index]!)} = {{ 0, 0 }};\n";
+    if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) {
+      shape = shapes[vn]!;
+      if w.store_links[vn]! {
+        out += "    loft_ref {w.raw[vn]!} = {{ 0xFFFF, 0, 0, 0 }};\n";
+      } else if w.links[vn]! {
+        out += "    {held(shape)} *{w.raw[vn]!} = 0;\n";
+      } else if shape == "text" && w.borrowed[vn]! {
+        out += "    loft_str {var_name(v.name, vn, w.ranks[vn]!)} = {{ 0, 0 }};\n";
       } else {
-        out += "    {held(shape)} {var_name(v.name, v#index, w.ranks[v#index]!)} = {initial(shape)};\n";
+        out += "    {held(shape)} {var_name(v.name, vn, w.ranks[vn]!)} = {initial(shape)};\n";
       }
     }
   }
@@ -4857,6 +4932,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
       }
     }
   }
+  out = cgen_text::rank_tokens(w.ranks, out);
   out = cgen_text::park_work_texts(w, d, cgen_names::c_name(x.b, x.dups, w.index), out);
   // `@FR-R-Tabulate`: a classifier of a byte reads its answer from the table the compiler
   // evaluated when its one parameter is in the table's range, and runs its body otherwise.

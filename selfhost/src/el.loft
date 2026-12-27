@@ -106,6 +106,14 @@ pub struct StepOver {
   pub site: integer
 }
 
+// A function's work refs and the order the second pass claimed them in (`Function::work_refs`,
+// `Function::work_claims`), kept past its body for the work-buffer promotions
+// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.
+pub struct WorkClaims {
+  pub refs: vector<integer>,
+  pub claims: vector<integer>
+}
+
 // `@FR-F-Ends` (`Parser::LoopWalk`) — a `for` over a collection, waiting for its body (`body`,
 // a syntax node) and then for every body of the program (`el_loop_walk::decide`): the function
 // `d`, where the loop's keyword stands, the walked place (`v`, `f`, `depth` as
@@ -827,6 +835,7 @@ pub struct El {
   pub closure_rec: integer,
   pub closure_var: integer,
   pub step_over: vector<StepOver>,
+  pub work_claims: vector<WorkClaims>,
   // `ref_linked_tuple_locals` (`@FR-T-Ref-Rep`): each tuple local (definition, name) the first
   // pass saw handed to a `&(…)` parameter that links the `__tuple<…>` record — the second pass
   // builds it as that record.
@@ -1135,6 +1144,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     closure_rec: -1,
     closure_var: -1,
     step_over: [],
+    work_claims: [],
     ref_tuple_links: [],
     pending_tuple_args: [],
     compound_params: [],

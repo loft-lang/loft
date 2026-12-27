@@ -12,6 +12,7 @@
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
 use ir;
+use el_ir;
 use scope_call_writes;
 use scope_displaced_closure;
 use scope_pass_handover;
@@ -307,7 +308,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
           ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
           installed = ph.code;
           why = ph.why;
-          for c in confined {
+          for c in scope_confinement::in_use_order(confined, ph.code, len(ph.function.variables)) {
             ph.code = scope_confinement::relocate_null_init(ph.code, c.vdb, c.block);
           }
         }

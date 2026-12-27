@@ -22,6 +22,7 @@ use c_signature;
 use el_rows;
 use el_walk;
 use ir;
+use el_buffers;
 use el_vp_census;
 use lex::*;
 use syntax::*;
@@ -1996,6 +1997,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
+  if !e.first_pass {
+    el_buffers::keep_claims(e, e.context, vars);
+  }
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.
     el_ex_closure::box_nested_capture_attrs(e, vars, e.context);

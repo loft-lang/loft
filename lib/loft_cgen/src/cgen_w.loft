@@ -9,6 +9,7 @@
 // in `cgen.loft`.
 
 use ir;
+use el_ir;
 use cgen::(Cx, type_ident);
 use cgen_names;
 use loop_shape;
@@ -733,7 +734,19 @@ pub fn c_string(s: text) -> text {
 // (`_walk_len_<v>`) is renumbered with its rank (@PLN249 Q14).
 fn var_name(name: text, v: integer, r: integer) -> text {
   own = name;
-  if r >= 0 && r != v && own.ends_with("_{v}") {
+  if r >= 0 && name.starts_with("_") && el_ir::renumbers_vars() {
+    // A name the compiler made ends in how many of its kind the pass had made, which the pass's
+    // history decides; the rank tells such variables apart.
+    end = name.size();
+    #decreases end
+    while end > 0 && name.byte_at(end - 1) >= 48 && name.byte_at(end - 1) <= 57 {
+      end -= 1;
+    }
+    if end < name.size() && end > 0 && name.byte_at(end - 1) == 95 {
+      end -= 1;
+    }
+    own = name[0..end];
+  } else if r >= 0 && r != v && own.ends_with("_{v}") {
     own = "{own[0..len(own) - len("_{v}")]}_{r}";
   }
   clean = "";

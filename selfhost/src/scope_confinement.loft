@@ -9,6 +9,7 @@
 // the scope and lifetime tracker (`@I60`).
 
 use ir;
+use el_ir;
 use scope_fn;
 
 // `Set(vdb, Null)`.
@@ -551,4 +552,19 @@ pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get
     out += [Confined { vdb: vdb, local: local, block: bk }];
   }
   out
+}
+
+// `confined` in the order their inits are moved.  Each init is put at the front of its block, so the
+// last one moved stands first: under `LOFT_RENUMBER_VARS` the one the body uses last is moved first,
+// and they stand as the body first uses each, where the numbers follow what was parsed.
+pub fn in_use_order(confined: vector<Confined>, code: ir::Node, count: integer) -> vector<Confined> {
+  if !el_ir::renumbers_vars() {
+    return confined;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  el_ir::vars_by_use(o, code, []);
+  used = el_ir::places_of(o.vars, count);
+  keys: vector<integer> = [for c in confined { ((if (used[c.vdb] ?? -1) < 0 { 65535 } else { used[c.vdb]! }) * 65536 + c.vdb) * 65536 + c#index }];
+  keys.sort();
+  [for i in rev(0..len(keys)) { confined[keys[i]! % 65536]! }]
 }

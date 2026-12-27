@@ -157,7 +157,7 @@ fn argument_slot(f: ir::Function, tv: integer) -> integer {
 // the inline marks and every reference a variable or a type keeps to either number (@PLN104).
 // It moves a late-promoted text return buffer into the slot its attribute index names, the
 // `a == v` the returned type's dep needs (loft#568).
-fn swap_variables(f: ir::Function, a: integer, b: integer) -> ir::Function {
+pub fn swap_variables(f: ir::Function, a: integer, b: integer) -> ir::Function {
   // Built entry by entry from the source table, each one's types renumbered before it is
   // written into its copy.
   vs: vector<ir::Variable> = [];
@@ -212,6 +212,27 @@ pub fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
 
 fn moved(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
   [for d in dep { if d == from { to } else { d } }]
+}
+
+// `renumber` over a body, the results of the blocks its own value comes out of left as they are
+// (`Value::tail_results`): a text-returning body holds attribute numbers there.
+pub fn renumber_body(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber_body(inner, from, to) },
+    NdReturn { inner } => ir::NdReturn { inner: renumber_body(inner, from, to) },
+    NdIf { cond, t, f } => ir::NdIf { cond: renumber(cond, from, to), t: renumber_body(t, from, to), f: renumber_body(f, from, to) },
+    NdInsert { items } => ir::NdInsert { items: renumber_tail(items, from, to) },
+    NdBlock { block } => {
+      b = block[0];
+      b.operators = renumber_tail(b.operators, from, to);
+      ir::NdBlock { block: [b] }
+    },
+    _ => renumber(n, from, to)
+  }
+}
+
+fn renumber_tail(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::Node> {
+  [for x in l { if x#index == len(l) - 1 { renumber_body(x, from, to) } else { renumber(x, from, to) } }]
 }
 
 // `Value::renumber_frame_var`: every frame variable `from` in `n` becomes `to`, its blocks'

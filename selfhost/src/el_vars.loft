@@ -284,6 +284,9 @@ pub struct Vars {
   pub work_ref: integer = 0,
   pub work_ref_p2: integer = 0,
   pub work_refs: vector<integer>,
+  // `Function::work_claims`: the work refs in the order this pass claimed each, the source order of
+  // their sites, which the numbers the first pass gave can disagree with (`LOFT_RENUMBER_VARS`).
+  pub work_claims: vector<integer>,
   // The work refs the first pass made parameters, each with the site that minted it: `work_ref`
   // steps over one at any other site (`argument_of_another_site`).
   pub step_over: vector<RefSite>,
@@ -1282,9 +1285,118 @@ pub fn mark_adopted(v: Vars, nr: integer) {
   }
 }
 
+fn note_claim(v: Vars, nr: integer) {
+  if !v.work_claims.contains(nr) {
+    v.work_claims += [nr];
+  }
+}
+
+// `Function::reclaim_after`: work ref `nr`'s claim moves to just after `after`'s, to the front for
+// -1: a buffer a later step adds takes the place its site has among the claims the parse made.
+pub fn reclaim_after(v: Vars, nr: integer, after: integer) {
+  kept: vector<integer> = if after < 0 { [nr] } else { [] };
+  for w in v.work_claims {
+    if w != nr {
+      kept += [w];
+      if w == after {
+        kept += [nr];
+      }
+    }
+  }
+  if !kept.contains(nr) {
+    kept = [nr] + kept;
+  }
+  v.work_claims = kept;
+}
+
+// `Function::work_claim`: where this pass claimed work ref `nr` among the others, -1 for one it
+// never claimed.
+pub fn work_claim(v: Vars, nr: integer) -> integer {
+  for w in v.work_claims {
+    if w == nr {
+      return w#index;
+    }
+  }
+  -1
+}
+
+// `in_claim_order`: `refs` by the claim of each, those without one last and by number.
+pub fn in_claim_order(v: Vars, refs: vector<integer>) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return refs;
+  }
+  keys: vector<integer> = [];
+  for r in refs {
+    c = work_claim(v, r);
+    keys += [(if c < 0 { 65535 } else { c }) * 65536 + r];
+  }
+  keys.sort();
+  [for k in keys { k % 65536 }]
+}
+
+// `order_head_work_inits` (`@FR-H-Drop`): under `LOFT_RENUMBER_VARS`, the null inits of the work
+// refs that open a body in the order this pass claimed each, where a number can follow which callees
+// the first pass had read.  A buffer's place in the release sweep is its init's.  Each init is put
+// at the front, so they stand in reverse claim order; a ref never claimed stands by where the body
+// first uses it.
+pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
+  if !el_ir::renumbers_vars() {
+    return ops;
+  }
+  heads: vector<integer> = [];
+  for op in ops {
+    r = match op { NdSet { var, inner: _ } => var, _ => -1 };
+    if r < 0 || !v.work_refs.contains(r) {
+      break;
+    }
+    heads += [r];
+  }
+  if len(heads) < 2 {
+    return ops;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  for op in ops {
+    el_ir::vars_by_use(o, op, []);
+  }
+  used = el_ir::places_of(o.vars, len(v.vars));
+  keys: vector<integer> = [];
+  for r in heads {
+    c = work_claim(v, r);
+    place = if c >= 0 { c * 65536 } else { 65535 * 65536 + (if used[r]! < 0 { 65535 } else { used[r]! }) };
+    keys += [place * 65536 + r];
+  }
+  keys.sort();
+  out: vector<ir::Node> = [];
+  for i in rev(0..len(keys)) {
+    for r in heads {
+      if r == keys[i]! % 65536 {
+        out += [ops[r#index]!];
+      }
+    }
+  }
+  out + ops[len(heads)..]
+}
+
+// `Function::promoted_at_this_site`: under `LOFT_RENUMBER_VARS`, the argument the first pass
+// promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
+// -1.  Its name finds it only where both passes minted as many refs before the site.
+fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {
+  if !el_ir::renumbers_vars() || v.site < 0 {
+    return -1;
+  }
+  found = -1;
+  for s in v.step_over {
+    if s.nr >= 0 && s.site == v.site && (found < 0 || s.nr < found) && v.vars[s.nr].argument && starts_with(v.vars[s.nr].name, "__ref_") && !v.work_claims.contains(s.nr) && el_types::without_deps(tp(v, s.nr)) == el_types::without_deps(t) {
+      found = s.nr;
+    }
+  }
+  found
+}
+
 // `Function::register_work_ref`: a work reference the body's head sets to null.
 pub fn register_work_ref(v: Vars, nr: integer) {
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
 }
 
 // `Function::unregister_work_ref`: a work ref substituted out by the return buffer gets no null
@@ -1843,6 +1955,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.work_ref = 0;
   v.work_ref_p2 = 0;
   v.work_refs = [];
+  v.work_claims = [];
   v.ref_sites = [];
   v.site = -1;
   v.active_loops = [];
@@ -2262,6 +2375,7 @@ pub fn work_format(v: Vars, t: ir::TypeT) -> integer {
   v.work_fmt += 1;
   nr = add_variable(v, "__fmt_{v.work_fmt}", t, NameKind::Made);
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 
@@ -2269,6 +2383,7 @@ pub fn work_vec_db(v: Vars, t: ir::TypeT) -> integer {
   v.work_vdb += 1;
   nr = add_variable(v, "__vdb_{v.work_vdb}", t, NameKind::Made);
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 
@@ -2302,12 +2417,17 @@ pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {
 // among the work references the body's head sets to null.
 // A name that now denotes another site's return buffer is stepped over, not reused (loft#848).
 pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
-  v.work_ref += 1;
-  #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
-  while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
+  nr = promoted_at_this_site(v, t);
+  if nr >= 0 {
+    set_type(v, nr, t);
+  } else {
     v.work_ref += 1;
+    #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
+    while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
+      v.work_ref += 1;
+    }
+    nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   }
-  nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   // (A `__ref_N` name is a site within one pass only: the mint claims the flags, and a
   // `skip_free` a substitution left on the name the other pass used is no longer true —
   // a freshly minted buffer has a use, loft#1082.  `inline_ref` and `caller_hidden_buf` the
@@ -2317,6 +2437,7 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   v.vars[nr].caller_hidden_buf = false;
   v.inline_refs = [for x in v.inline_refs if x != nr { x }];
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   v.ref_sites += [RefSite { nr: nr, site: v.site }];
   nr
 }
@@ -2432,6 +2553,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     }
   }
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 

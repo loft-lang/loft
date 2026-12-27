@@ -11,6 +11,7 @@
 // and the transitive rounds promote a caller's buffer onward when it is only handed down.
 // Every walk's fallback is a decline; a shape the port cannot judge yet is refused by name.
 use ir;
+use el_tret;
 use per_file;
 use el;
 use el_ir;
@@ -293,15 +294,14 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
 
 // Phase A for one definition: the number of locals promoted.
 fn promote_in(e: el::El, d: integer) -> integer {
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   // (`promote_work_buffers_in` parks `Value::Null` in `definitions[d].code` while walking `d`,
   // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
   e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
-  #ends "one pass over vars.vars: promote_one turns a local into an argument in place and adds no variable"
-  for x in vars.vars {
-    v = x#index;
+  // (The promoted locals become parameters in the order they are taken.)
+  for v in promotion_order(code, len(vars.vars)) {
     db = candidate(vars, v);
     if db < 0 {
       continue;
@@ -321,6 +321,13 @@ fn promote_in(e: el::El, d: integer) -> integer {
         before_arg = true;
       }
     }
+    if before_arg && el_ir::renumbers_vars() {
+      moved = past_arguments(vars, code, v);
+      vars = moved.vars;
+      code = promote_one(e, d, vars, moved.code, moved.v, db);
+      promoted += 1;
+      continue;
+    }
     if before_arg {
       last = len(vars.vars) - 1;
       if last == v || vars.vars[last].argument || len(el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid)) > 0 {
@@ -336,7 +343,71 @@ fn promote_in(e: el::El, d: integer) -> integer {
   }
   e.b.data.definitions[d].code = [code];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
+  keep_claims(e, d, vars);
   promoted
+}
+
+// The variable table of `d` with the work refs its body claimed (`el::WorkClaims`).
+fn with_claims(e: el::El, d: integer) -> el_vars::Vars {
+  vars = el_vars::load(el::def(e, d).variables);
+  if el_ir::renumbers_vars() && d < len(e.work_claims) {
+    vars.work_refs = [for r in e.work_claims[d]!.refs { r }];
+    vars.work_claims = [for r in e.work_claims[d]!.claims { r }];
+  }
+  vars
+}
+
+pub fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
+  if !el_ir::renumbers_vars() {
+    return;
+  }
+  #decreases d + 1 - len(e.work_claims)
+  while len(e.work_claims) <= d {
+    e.work_claims += [el::WorkClaims { refs: [], claims: [] }];
+  }
+  e.work_claims[d].refs = [for r in vars.work_refs { r }];
+  e.work_claims[d].claims = [for r in vars.work_claims { r }];
+}
+
+// The order `promote_in` takes a function's `count` variables in: by number, or under
+// `LOFT_RENUMBER_VARS` as the body first names them, those it never names last.
+fn promotion_order(code: ir::Node, count: integer) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return [for v in 0..count { v }];
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  el_ir::vars_in_order(o, code);
+  order: vector<integer> = [for v in o.vars if v < count { v }];
+  named = el_ir::places_of(order, count);
+  order += [for v in 0..count if named[v]! < 0 { v }];
+  order
+}
+
+// Is some argument numbered after `v`?
+fn args_after(vars: el_vars::Vars, v: integer) -> boolean {
+  for a in vars.vars {
+    if a.argument && a#index > v {
+      return true;
+    }
+  }
+  false
+}
+
+struct Moved {
+  vars: el_vars::Vars,
+  code: ir::Node,
+  v: integer
+}
+
+// `past_arguments` (`@FR-F-Order`): local `v`, which becomes an argument next, takes a new number at
+// the end of the table, above every argument's, and leaves an entry nothing names behind.  Which of
+// a function's locals the first pass numbered before an argument follows what it had read by then.
+fn past_arguments(vars: el_vars::Vars, code: ir::Node, v: integer) -> Moved {
+  nv = el_vars::new_var(vars, "__moved_{len(vars.vars)}", ir::TyBoolean, el_vars::NameKind::Made);
+  out = el_vars::load(el_tret::swap_variables(el_vars::stored(vars), v, nv));
+  out.work_refs = [for r in vars.work_refs { if r == v { nv } else { r } }];
+  out.work_claims = [for r in vars.work_claims { if r == v { nv } else { r } }];
+  Moved { vars: out, code: el_tret::renumber_body(code, v, nv), v: nv }
 }
 
 // `work_buffer_candidate`: a plain local `v: vector<scalar>` viewing one `__vdb_N`.
@@ -862,9 +933,10 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
     if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
     }
-    vars = el_vars::load(e.b.data.definitions[cd].variables);
+    vars = with_claims(e, cd);
     before = len(vars.vars);
     code = patch_node(e, cd, vars, body, promoted, pool);
+    claim_added(vars, code, [for x in vars.vars if x#index >= before || fresh.contains(cd * 65536 + x#index) { x#index }]);
     match el_ir::unspan(code) {
       NdBlock { block } => {
         bl = block[0];
@@ -878,12 +950,40 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
             fresh += [cd * 65536 + x#index];
           }
         }
+        bl.operators = el_vars::order_head_inits(vars, bl.operators);
         code = el_ir::respan(code, ir::NdBlock { block: [bl] });
       },
       _ => {}
     }
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
+    keep_claims(e, cd, vars);
+  }
+}
+
+// `patch_callers_in` under `LOFT_RENUMBER_VARS`: the buffers the patches `added`, in this round and
+// the earlier ones, are claimed in the order the body first uses each.  A pooled buffer an earlier
+// round minted for a later site would keep that round's place, and which round reaches a site
+// follows which callees were declared.
+fn claim_added(vars: el_vars::Vars, code: ir::Node, added: vector<integer>) {
+  if !el_ir::renumbers_vars() {
+    return;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  el_ir::vars_by_use(o, code, []);
+  last = -1;
+  for u in o.vars {
+    if !vars.work_refs.contains(u) {
+      continue;
+    }
+    if !added.contains(u) {
+      if last < 0 || el_vars::work_claim(vars, u) > el_vars::work_claim(vars, last) {
+        last = u;
+      }
+    } else {
+      el_vars::reclaim_after(vars, u, last);
+      last = u;
+    }
   }
 }
 
@@ -1020,21 +1120,19 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_
 // The transitive clause for one definition: each buffer Phase B minted here that is only
 // handed to work-buffer parameters of callees off a cycle with it becomes a hidden parameter.
 fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_groups::CallGraph) -> integer {
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   promoted = 0;
-  for x in vars.vars {
-    r = x#index;
-    if !fresh.contains(d * 65536 + r) || x.argument {
-      continue;
-    }
+  for r0 in el_vars::in_claim_order(vars, [for x in vars.vars if !x.argument && fresh.contains(d * 65536 + x#index) { x#index }]) {
+    r = r0;
+    x = vars.vars[r]!;
     t = x.type_def[0] ?? ir::TyVoid;
     if t is TyOptional || !(t is TyVector) {
       continue;
     }
     numbered_before = false;
     for a in vars.vars {
-      if a.argument && a#index > r {
+      if a.argument && a#index > r && !el_ir::renumbers_vars() {
         numbered_before = true;
       }
     }
@@ -1044,6 +1142,13 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
     handed = handed_down(e, d, code, r, calls);
     if handed <= 0 || handed != el_ir::mentions(code, r) {
       continue;
+    }
+    if el_ir::renumbers_vars() && args_after(vars, r) {
+      moved = past_arguments(vars, code, r);
+      vars = moved.vars;
+      code = moved.code;
+      r = moved.v;
+      x = vars.vars[r]!;
     }
     a = el::attribute(x.name, el_types::without_deps(t));
     a.hidden = true;
@@ -1071,6 +1176,7 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
   }
   e.b.data.definitions[d].code = [code];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
+  keep_claims(e, d, vars);
   promoted
 }
 
@@ -1239,19 +1345,27 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_gro
   if len(refs) == 0 || !again {
     return 0;
   }
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = with_claims(e, d);
   code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
   n = 0;
-  for r in refs {
+  for r in el_vars::in_claim_order(vars, refs) {
     elem = admit_result_ref(e, d, vars, code, r, calls);
     if elem != null {
-      code = promote_result_ref(e, d, vars, code, r, elem!);
+      at = r;
+      if el_ir::renumbers_vars() && args_after(vars, r) {
+        moved = past_arguments(vars, code, r);
+        vars = moved.vars;
+        code = moved.code;
+        at = moved.v;
+      }
+      code = promote_result_ref(e, d, vars, code, at, elem!);
       n += 1;
     }
   }
   if n > 0 {
     e.b.data.definitions[d].code = [code];
     e.b.data.definitions[d].variables = el_vars::stored(vars);
+    keep_claims(e, d, vars);
   }
   n
 }
@@ -1267,7 +1381,7 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
     return null;
   }
   for x in vars.vars {
-    if x.argument && x#index > r {
+    if x.argument && x#index > r && !el_ir::renumbers_vars() {
       return null;
     }
   }

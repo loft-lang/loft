@@ -3412,6 +3412,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
         }
         bl.operators = ops;
       }
+      bl.operators = el_vars::order_head_inits(vars, bl.operators);
       // (H7: each loop buffer's partner nulled right after the buffer, the two adjacent.)
       for rp in vars.rot_partners {
         rbuf = rp / 65536;
