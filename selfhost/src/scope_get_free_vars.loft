@@ -797,6 +797,14 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
   scope_fn::base(scope_fn::tp(f, v)) is TyText && !scope_fn::is_skip_free(f, v)
 }
 
+// loft#3198 — is `v` a temp a captured local is read from?  Its buffer is never minted ahead
+// (`reuse_record_buffers`), so what decides its release is whether the closure took the store.
+fn feeds_a_capture(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_compiler_generated(f, v) && env_variable("LOFT_NO_JOINED_VIEW_CAPTURE") == null
+    && (scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v) >= 0
+      || scope_capture_builds::join_capture_witness(b, f, s.capture_build_backing, v) >= 0)
+}
+
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
 #long "inherited"
 fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>, let_go: vector<ir::Node>, exited: vector<integer>) {
@@ -1037,7 +1045,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     // loft#1317 — the buffer an inline record literal minted, handed to the caller by its
     // adopter; loft#1439 — or adopted by a record that leaves the frame.
     ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: lw }] }];
-  } else if scope_scan::list_has_key(s.witness_buffer, v) {
+  } else if scope_scan::list_has_key(s.witness_buffer, v) && !feeds_a_capture(s, b, f, v) {
     // `v` is an inner-scoped witness whose store is an outer buffer.
     buffers = scope_scan::list_of(s.witness_buffer, v);
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));

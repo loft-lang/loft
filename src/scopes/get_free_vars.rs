@@ -1175,7 +1175,28 @@ impl Scopes<'_> {
                             data.def_nr("OpFreeRefIfDistinct"),
                             vec![Value::Var(v), Value::Var(witness)],
                         ));
-                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned() {
+                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned()
+                        // loft#3198 — not a temp a captured local is read from: its buffer is
+                        // never minted ahead (`reuse_record_buffers`), so what decides is
+                        // whether the closure took the store, which the legs below ask.
+                        && (!function.is_compiler_generated(v)
+                            || crate::keys::joined_view_capture_off()
+                            || super::capture_builds::lift_viewed_capture(
+                                data,
+                                function,
+                                &self.capture_build_backing,
+                                &self.lift_viewers,
+                                v,
+                            )
+                            .is_none()
+                                && join_capture_witness(
+                                    data,
+                                    function,
+                                    &self.capture_build_backing,
+                                    v,
+                                )
+                                .is_none())
+                    {
                         // `v` is an inner-scoped witness whose store is the outer
                         // `__ref_N` buffer (adoption).  Skip the per-iteration free when
                         // they still alias so the buffer stays reserved across iterations;
@@ -1243,6 +1264,11 @@ impl Scopes<'_> {
                         self.d_nr,
                         &self.capture_build_backing,
                         v,
+                        |c| {
+                            self.var_scope
+                                .get(&c)
+                                .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                        },
                     )
                         && !slots.is_empty()
                     {

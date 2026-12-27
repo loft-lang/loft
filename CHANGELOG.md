@@ -710,6 +710,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure can keep what `??`, `if` or `match` took out of a list.**  With `c = w[i] ?? spare`, a
+closure over `c` ended the program with "a store was freed twice", or left memory behind, when it was
+built in a block that gives an answer (`r = { c = w[i] ?? spare; f = fn() { c.x }; f() }`), returned,
+or kept beside a field, a hash entry or a tuple's member read that way.  2026.12.0 ran most of these
+right.  The closure now has a copy of its own, and the list keeps its element (#3198).
+
 **A closure and the frame share a part of a value that has no name, where the part is bound once.**
 In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released

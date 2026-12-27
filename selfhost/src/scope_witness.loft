@@ -453,7 +453,7 @@ fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projectio
       if iu is NdCall {
         tails += [inner];
       } else if block_views && (iu is NdBlock || iu is NdInsert || iu is NdIf) {
-        value_tails(inner, tails);
+        scope_fn::value_tails(inner, tails);
       }
       for tl in tails {
         tu = scope_fn::unspan(tl);
@@ -502,28 +502,6 @@ fn view_local(b: ir::Bundle, f: ir::Function, v: integer, x: integer) -> boolean
   viewing && !held_by_compiler_temp(b, ir::NdVar { n: x }, f)
 }
 
-// The expressions a value can deliver: through a block's (or
-// insert's) last operator and both arms of a branch.
-fn value_tails(n: ir::Node, out: vector<ir::Node>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      if k > 0 {
-        value_tails(block[0].operators[k - 1]!, out);
-      }
-    },
-    NdInsert { items } => if len(items) > 0 {
-      value_tails(items[len(items) - 1]!, out);
-    },
-    NdIf { t, f: e } => {
-      value_tails(t, out);
-      value_tails(e, out);
-    },
-    _ => { out += [u]; }
-  }
-}
-
 // The variables a chain of projections can be rooted at.  A link whose operand is a block or a
 // branch (`sa!.f` reads `f` off the null check's block) is rooted at each local that operand can
 // deliver; a chain over any other operand names none.  The child record an out-of-line field
@@ -537,7 +515,7 @@ fn projection_roots(b: ir::Bundle, n: ir::Node, projections: vector<integer>, th
     },
     _ => if through_blocks && (u is NdBlock || u is NdInsert || u is NdIf) {
       tails: vector<ir::Node> = [];
-      value_tails(u, tails);
+      scope_fn::value_tails(u, tails);
       for t in tails {
         projection_roots(b, t, projections, through_blocks, out);
       }

@@ -729,6 +729,28 @@ pub fn op(b: ir::Bundle, nm: text, args: vector<ir::Node>) -> ir::Node {
   ir::NdCall { def_nr: def_nr(b, nm), args: args }
 }
 
+// The expressions a value can deliver: through a block's (or
+// insert's) last operator and both arms of a branch.
+pub fn value_tails(n: ir::Node, out: vector<ir::Node>) {
+  u = unspan(n);
+  match u {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k > 0 {
+        value_tails(block[0].operators[k - 1]!, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      value_tails(items[len(items) - 1]!, out);
+    },
+    NdIf { t, f: e } => {
+      value_tails(t, out);
+      value_tails(e, out);
+    },
+    _ => { out += [u]; }
+  }
+}
+
 // The direct child nodes of `n`, in order (`Value::for_each_child`).
 pub fn children(n: ir::Node) -> vector<ir::Node> {
   match n {

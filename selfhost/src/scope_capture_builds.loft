@@ -991,7 +991,13 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
   if !rebound {
     c = join_capture_witness(b, f, builds, v);
-    if c < 0 || !adoption_build_is_conditional(f, builds, c) {
+    if c < 0 {
+      return slots;
+    }
+    // The local of a block that has ended names nothing any more (loft#3198).
+    at = scope_scan::get(s.var_scope, c);
+    ended = at >= 0 && at != s.scope && !scope_fn::has(s.stack, at);
+    if !ended && !adoption_build_is_conditional(f, builds, c) {
       return slots;
     }
   }
@@ -1707,7 +1713,10 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
     if scope_arm_binds::is_value_branch(rhs) {
       scope_scan::set_add(out.branch_bound, v);
     }
-    arms = join_arm_stores(b, rhs, f);
+    // A copy of a place read out of a choice (`c = b.t?.v`) is no arm of it.
+    if !(scope_scan::get(w.materialised, v) >= 0 && scope_fn::unspan(rhs) is NdCall) {
+      arms = join_arm_stores(b, rhs, f);
+    }
   }
   if len(arms) == 0 {
     list_remove(w.join_arms, v);
