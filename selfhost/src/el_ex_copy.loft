@@ -1246,12 +1246,14 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
 
 // A literal `mid_deliver` delivered into `buf`: its block ends copying itself in and answering
 // `buf` (`materialize_vector_arms_into`).
-pub fn delivered_into(n: ir::Node, buf: integer) -> boolean {
+// (An ARM may be the call that fills `buf`, handed it as its last argument.)
+pub fn delivered_into(n: ir::Node, buf: integer, arm: boolean = false) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: bv } => bv == buf,
-    NdIf { t, f } => delivered_into(t, buf) && delivered_into(f, buf),
-    NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf),
-    NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf),
+    NdIf { t, f } => delivered_into(t, buf, arm: true) && delivered_into(f, buf, arm: true),
+    NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf, arm: arm),
+    NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf, arm: arm),
+    NdCall { def_nr: _, args } => arm && len(args) > 0 && el_ir::unspan(args[-1]!) == ir::NdVar { n: buf },
     _ => false
   }
 }

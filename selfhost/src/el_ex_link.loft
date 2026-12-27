@@ -42,10 +42,10 @@ use el_ex_substitute;
 use types;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
-// `__ref_N` the body names nowhere but inside a `one_buffer_chain` — is the caller's too, so a
-// literal tail builds into it.  -1 for any other function.  A record with a `__nullable<…>`
-// field is left out (`record_is_fully_written_by_a_literal`): its literal relies on a zeroed
-// record.
+// `__ref_N` the body names nowhere but inside a `one_buffer_chain`, or as the buffer its tail
+// call is handed — is the caller's too, so a literal builds into it.  -1 for any other function.
+// A record with a `__nullable<…>` field is left out (`record_is_fully_written_by_a_literal`):
+// its literal relies on a zeroed record.
 pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
   if env_variable("LOFT_NO_LITERAL_EXIT_BUFFER") != null {
     return -1;
@@ -54,24 +54,39 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   if def.def_type != el::DT_FUNCTION || len(ops) == 0 || def.name.contains("__lambda") {
     return -1;
   }
-  for a in def.attributes {
-    if a.hidden && el_types::base(a.typedef[0]) is TyReference {
-      if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
-        return -1;
-      }
-      w = el_vars::var(vars, a.name);
-      if w < 0 || !vars.vars[w].argument {
-        return -1;
-      }
-      for op in ops {
-        if el_ir::names_outside_chain(op, w) {
-          return -1;
-        }
-      }
-      return w;
+  ba = binds::hidden_return_buffer_attr(def) ?? -1;
+  if ba < 0 {
+    return -1;
+  }
+  a = def.attributes[ba]!;
+  td = heap_def(a.typedef[0] ?? ir::TyVoid);
+  if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || td < 0 || td != heap_def(def.returned[0] ?? ir::TyVoid) || !fully_written_by_literal(e, td) {
+    return -1;
+  }
+  w = el_vars::var(vars, a.name);
+  if w < 0 || !vars.vars[w].argument {
+    return -1;
+  }
+  for op in ops {
+    if el_ir::names_outside_chain(op, w) && !(op#index == len(ops) - 1 && tail_hands_on(op, w)) {
+      return -1;
     }
   }
-  -1
+  w
+}
+
+// `Parser::tail_hands_on`: is `n` a call handed `v` as its buffer, behind any argument lifts,
+// every other argument leaving `v` alone?
+fn tail_hands_on(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdInsert { items } => len(items) > 0 && len([for l in items[..-1] if el_ir::names_outside_chain(l, v) { 1 }]) == 0 && tail_hands_on(items[-1]!, v),
+    NdCall { def_nr: _, args } => {
+      handed = [for g in args if el_ir::unspan(g) == ir::NdVar { n: v } { 1 }];
+      naming = [for g in args if el_ir::names_outside_chain(g, v) { 1 }];
+      len(handed) > 0 && len(naming) == len(handed)
+    },
+    _ => false
+  }
 }
 
 // `record_is_fully_written_by_a_literal`: a literal writes every byte of a `td` record — none

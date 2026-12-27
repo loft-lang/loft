@@ -2471,6 +2471,10 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     // (Arms of literals and nulls alone name the buffer on the second pass only: owed — except a
     // `τ?` result whose arms are all `null`, which delivers nothing into the buffer.)
     if !(result is TyOptional && syntax_all_null_arms(e, tail_syntax(e, vars.body))) && !e.owed_buffer.contains(d) { e.owed_buffer += [d]; }
+  } else if len([for ap in arm_params(tail, []) if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) { ap }]) > 0 {
+    // (A parameter arm beside a call's is copied in as well: the settled result borrows the
+    // buffer alone.)
+    e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
   } else if !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
   }
@@ -2722,6 +2726,19 @@ pub fn hidden_ref_args(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<in
   r
 }
 
+// `hidden_ref_args` of every arm of the branch `n`, in arm order, a call answering a view of its
+// arguments left out: the work refs the arms' calls build their answers in.
+pub fn arm_call_refs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
+  u = el_ir::unspan(n);
+  match u {
+    NdIf { cond: _, t, f } => arm_call_refs(e, vars, t) + arm_call_refs(e, vars, f),
+    NdBlock { block } => if len(block[0].operators) > 0 { arm_call_refs(e, vars, block[0].operators[-1]!) } else { [] },
+    NdInsert { items } => if len(items) > 0 { arm_call_refs(e, vars, items[-1]!) } else { [] },
+    NdCall { def_nr } => if returns_argument_view(el::def(e, def_nr)) { [] } else { hidden_ref_args(e, vars, u) },
+    _ => []
+  }
+}
+
 // The arms of an `if` chain, in order.
 pub fn branch_arms(n: ir::Node, out: vector<ir::Node>) -> vector<ir::Node> {
   match n {
@@ -2951,7 +2968,8 @@ fn call_tail_handed(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer,
   own_ref = match tail { NdCall { args } => el_ex_base::hidden_ref_arg(vars, args), _ => -1 };
   views = match tail { NdCall { def_nr } => own::returns_borrowed_view(el::def(e, def_nr)), _ => true };
   if e.first_pass {
-    if own_ref >= 0 && !views && !vars.vars[own_ref]!.argument && !el_expressions::buffer_bound(e) && !el::unresolved_bind(e, own_ref) {
+    if own_ref >= 0 && !views && !vars.vars[own_ref]!.argument && !el_expressions::buffer_bound(e) {
+      // (`rename_onto` takes `Bind` where the callee's body is unread: the result names the buffer.)
       rename_onto(e, vars, rb, own_ref);
     } else if !e.owed_buffer.contains(e.context) {
       e.owed_buffer += [e.context];

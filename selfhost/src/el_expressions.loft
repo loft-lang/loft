@@ -1690,16 +1690,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // (`RetPromotion::Bind` with `substitute`: where no arm took the buffer — an earlier exit
       // had it, or the arm calls a function the first pass had not read — the first arm's call
       // builds into it; the other arms' calls keep their own work refs, `SkipJoinArm`.)
-      if !e.first_pass && body_tail(code) is NdIf {
+      if !e.first_pass {
         ubuf = el_ex_return::return_buffer(e, vars);
-        urf = if ubuf >= 0 && !el_ir::reads_var(body_tail(code), ubuf) { arm_for_buffer(e, vars, vars.tail_tp[0] ?? ir::TyVoid, ubuf) } else { -1 };
+        urf = first_arm_into_buffer(e, vars, code, ubuf);
         if urf >= 0 {
           code = el_ex_base::rename_var(code, urf, ubuf);
           if built != null {
             built = el_ex_base::rename_var(built!, urf, ubuf);
           }
-          el_vars::unregister_work_ref(vars, urf);
-          el_trace::retpromo(e, vars, urf, "Bind");
         }
       }
       kind = el_ex_copy::tail_kind(e, vars, code);
@@ -1917,10 +1915,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           }
         }
         code = ir::NdBlock { block: [bl] };
-        if mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+        frf = if bound == null { first_arm_into_buffer(e, vars, code, buf) } else { -1 };
+        if frf >= 0 {
+          code = el_ex_base::rename_var(code, frf, buf);
+        }
+        xbuf = el_ex_deliver_exit::exit_buffer(e, vars, code, rb);
+        if xbuf >= 0 && (mat_tail || attr_nr(el::def(e, e.context), "__retbuf") < 0) {
           code = el_ex_deliver_exit::literal_exits_into_buffer(e, vars, code, rb, result);
           if el_types::base(result) is TyReference {
-            code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
+            code = el_ex_deliver_exit::stage_exits(e, vars, code, xbuf);
           }
         }
       },
@@ -2079,12 +2082,30 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
   }
 }
 
-// The first work ref the joined tail type `tp` names, where it is handed the return buffer `buf`:
+// `RetPromotion::Bind` with `substitute`: the work ref of the first arm's call in a body `code`
+// whose tail branch leaves the return buffer `buf` alone — that call builds into the buffer, the
+// later arms' keep their own work refs (`SkipJoinArm`).  -1 for any other body.  The work ref is
+// retired here; the caller renames it.
+fn first_arm_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integer) -> integer {
+  tail = body_tail(code);
+  shape = user_block_tail(tail);
+  if buf < 0 || !(shape is NdIf || el_ex_return::branch_value(shape)) || el_ir::reads_var(tail, buf) {
+    return -1;
+  }
+  w = arm_for_buffer(e, vars, el_ex_deliver::arm_call_refs(e, vars, tail), buf);
+  if w >= 0 {
+    el_vars::unregister_work_ref(vars, w);
+    el_trace::retpromo(e, vars, w, "Bind");
+  }
+  w
+}
+
+// The first of the arms' work refs `refs`, where it is handed the return buffer `buf`:
 // the result borrowed the buffer when this pass began (`bound_already`), or the call is of a
 // function the first pass had not read yet (`Parser::unread_call_buffers`); -1 for none.
-fn arm_for_buffer(e: el::El, vars: el_vars::Vars, tp: ir::TypeT, buf: integer) -> integer {
+fn arm_for_buffer(e: el::El, vars: el_vars::Vars, refs: vector<integer>, buf: integer) -> integer {
   first = -1;
-  for v in el_types::deps(tp) {
+  for v in refs {
     if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && work_ref(vars, v) && (first < 0 || v < first) {
       first = v;
     }

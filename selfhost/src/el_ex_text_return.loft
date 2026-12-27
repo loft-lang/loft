@@ -21,6 +21,7 @@ use el_ex_into;
 use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
+use el_walk;
 
 // `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
 // the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
@@ -281,8 +282,9 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
     return fact! != own::ABSENT;
   }
   code = def.code[0] ?? ir::NdNull;
+  // (A function whose body this walk has not read yet has one: it takes the buffer it is handed.)
   if code is NdNull {
-    return !e.bodied_ahead.contains(d);
+    return !e.bodied_ahead.contains(d) && !el_walk::body_unread(e, d);
   }
   t = match code { NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
   match t {
