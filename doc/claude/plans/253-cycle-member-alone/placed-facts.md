@@ -70,4 +70,14 @@ library.  The two switches of step 4 change none of them.
 - `@swept`: step 3f.
 - A literal vector of records: Rust answers it from a constant (`OpConstRef`), loft in loft builds
   it, so the function's return class and the type keys of its file differ (`(R-Const)`).
-- `@fact par_write`: a refusal through a generic's instance is worded by its instance.
+- `@fact par_write`: a refusal through a generic's instance is worded by its instance, and one
+  through a hook is written in loft in loft alone.
+- `@returns` of an enum's dispatcher: a borrow of parameter 0 in Rust, of no parameter in loft in
+  loft.
+- `@buffer`, `@never_mints` and `@returns` of a function that answers a nullable field or joins two:
+  Rust writes the answer as a view, loft in loft into a buffer.
+- `@bodied` and every line after it, one place apart: a function one half makes and the other does
+  not (the `__par_` and `__vb_` workers of a `par` loop, a lambda in a generic, a second lambda of
+  one capture).
+- `@vector` and `@keyed`: a type of another file is named by another number.
+- `@calls`: the order of the callees where one is called in an argument.
