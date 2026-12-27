@@ -977,7 +977,8 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
     hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
     if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
-    lib_flags = [a for d in libs for a in ("--lib", d)] if is_script else []
+    # A test file's own `@ARGS` give way to a published package of the module's name; the flags do not.
+    lib_flags = [a for d in libs for a in ("--lib", d)]
     tail_args = list(user_args) if is_script else []
     flags = [*lib_flags, *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
