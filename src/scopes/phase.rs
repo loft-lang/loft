@@ -1027,15 +1027,20 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
     whole
 }
 
-/// `@FR-H-Drop`, loft#3053 — the variables bound to a row of a `par` loop that owns its rows (the
-/// row count is all they view) and whose type runs a hook at its end.  A worker's answer that is
-/// the caller's own record views that record too, and the caller releases it.
+/// `@FR-H-Drop`, loft#3053 — the rows whose hook the scope pass runs at their round's end.
 /// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
 fn hooked_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
-    let mut out = Vec::new();
     if crate::env_once!(std::env::var_os("LOFT_NO_PAR_ROW_HOOK").is_some()) {
-        return out;
+        return Vec::new();
     }
+    droppable_par_rows(code, function, data)
+}
+
+/// `@FR-H-Drop` — the variables bound to a row of a `par` loop that owns its rows (the row count is
+/// all they view) and whose type runs a hook at its end.  A worker's answer that is the caller's own
+/// record views that record too, and the caller releases it.
+pub(crate) fn droppable_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    let mut out = Vec::new();
     let row = data.def_nr("n_parallel_buf_get_ref");
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()

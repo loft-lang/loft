@@ -229,7 +229,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.
       copied = scope_capture_copy::own_copy_per_build(b, named, vars, ops);
       // …and of a value from outside its pass, where nobody can tell the copy (loft#3010).
-      apart = scope_loop_captures::own_copy_per_build(b, copied, vars, ops.cw_done, ops.cw_mask);
+      apart = scope_loop_captures::own_copy_per_build(b, copied, vars, vw, d_nr, ops.cw_done, ops.cw_mask);
       // `@FR-L-CapOwn` — a captured vector copied out of its container has a backing.
       backed = scope_capture_views::own_backing_per_copy(b, vw, d_nr, apart, vars, ops);
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.

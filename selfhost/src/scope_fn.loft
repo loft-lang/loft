@@ -1171,3 +1171,42 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
     _ => false
   }
 }
+
+// Does `n` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+// collection its result record holds?
+pub fn reads_par_row(n: ir::Node, row: integer) -> boolean {
+  match unspan(n) {
+    NdCall { def_nr, args } => def_nr == row || (len(args) > 0 && reads_par_row(args[0]!, row)),
+    _ => false
+  }
+}
+
+// `@FR-H-Drop` — is `v`, bound to `value`, a row of a `par` loop that owns its rows (the row count is
+// all it views)?  A worker's answer that is the caller's own record views that record too, and the
+// caller releases it.
+pub fn owns_par_row(f: ir::Function, v: integer, value: ir::Node, row: integer) -> boolean {
+  ds = deps(f, v);
+  reads_par_row(value, row) && len(ds) == 1 && fn_label(f, ds[0]!).starts_with("_par_len_")
+}
+
+// Does an inline generator handle passed to `fn_nr` need a holder of its own (`@FR-G-Hold`)?
+pub fn inline_handle_needs_holder(b: ir::Bundle, fn_nr: integer) -> boolean {
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
+    return false;
+  }
+  d = b.data.definitions[fn_nr]!;
+  if d.name == "OpCoroutineNext" || d.name == "OpCoroutineExhausted" {
+    return true;
+  }
+  binds::loft_defined(b, fn_nr) && !(base(d.returned[0] ?? ir::TyVoid) is TyIterator)
+}
+
+// `trim_start_matches('_')`.
+pub fn strip_underscores(t: text) -> text {
+  i = 0;
+  #decreases len(t) - i
+  while i < len(t) && t[i] == '_' {
+    i += 1;
+  }
+  t[i..]
+}

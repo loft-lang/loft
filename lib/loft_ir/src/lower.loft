@@ -3894,54 +3894,6 @@ fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
   }
 }
 
-// `is_release_statement` — does `n` release something: a free, a drop cascade,
-// the guarded release `if <holds> <release> else null`, or a release with its reset
-// (`{ OpFreeRef(w); w = OpNullRefSentinel() }`, an owner witness's)?  The one reading the C and
-// rustc writers and the store records share of which statement of a block is no value.  Every
-// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
-// contract is stated over this notion.
-pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
-  at = unspan(n);
-  // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
-  // call.
-  #ends "each round steps into the if's then-branch; the IR is a finite tree, and any other node breaks"
-  while true {
-    match at {
-      NdIf { cond: _, t, f } => {
-        if !(unspan(f) is NdNull) {
-          return false;
-        }
-        at = unspan(t);
-      },
-      _ => { break; }
-    }
-  }
-  match at {
-    NdCall { def_nr, args: _ } => {
-      if def_nr < 0 || def_nr >= len(b.data.definitions) {
-        return false;
-      }
-      name = b.data.definitions[def_nr]!.name;
-      name.starts_with("OpFree")
-        || name == "OpDropFnRef"
-        || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
-        || name == "n_set_store_lock"
-    },
-    NdInsert { items } => {
-      any = false;
-      for i in items {
-        if is_free(b, i) {
-          any = true;
-        } else if !(unspan(i) is NdSet) && !(unspan(i) is NdLine) {
-          return false;
-        }
-      }
-      any
-    },
-    _ => false
-  }
-}
-
 // The position of the last operator of `ops` that is not a line, or -1.
 fn last_non_line(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
@@ -3966,7 +3918,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
   }
   match unspan(ops[ret]!) {
     NdReturn { inner } => {
-      if !(unspan(inner) is NdNull) && !is_free(b, inner) {
+      if !(unspan(inner) is NdNull) && !own::is_release_statement(b, inner) {
         return null;
       }
     }
@@ -3974,7 +3926,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
   }
   at = ret - 1;
   #decreases at
-  while at >= 0 && (unspan(ops[at]!) is NdLine || is_free(b, ops[at]!)) {
+  while at >= 0 && (unspan(ops[at]!) is NdLine || own::is_release_statement(b, ops[at]!)) {
     at -= 1;
   }
   if at < 0 || stack_of(kind_of(l, b, ops[at]!)) != stack_of(l.result) {
@@ -4009,7 +3961,7 @@ fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
   at = len(blk.operators) - 1;
   while at >= 0 {
     o = unspan(blk.operators[at]!);
-    if !(o is NdLine) && !(o is NdSet) && !is_free(b, o) {
+    if !(o is NdLine) && !(o is NdSet) && !own::is_release_statement(b, o) {
       break;
     }
     at -= 1;

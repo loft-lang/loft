@@ -2420,8 +2420,13 @@ def main():
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         RUN_TOOLS.update(LOFT_LIL_CGEN=cgen, LOFT_LIL_STD_STORE=std)
+        # A program that runs the loft-written compiler itself is handed the one built beside the
+        # given stages (`--build-tool runner` writes both): without it, it builds all three.
+        beside = os.path.join(os.path.dirname(os.path.abspath(pre_stages)), "run_front") if given else ""
         if not given:
             RUN_TOOLS["LOFT_LIL_RUNNER"] = pre_runner or build_runner(o.loft, None, env)
+        elif os.access(beside, os.X_OK):
+            RUN_TOOLS["LOFT_LIL_RUNNER"] = beside
         bound_memory()
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
         _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)

@@ -1977,7 +1977,9 @@ impl Scopes<'_> {
         // result and the temps it borrows stayed behind); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
-            scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+            scope_free_op_var(o, data).is_none()
+                && super::drops::scope_hook_var(o, data).is_none()
+                && !super::insert_free::is_emptying(o, data)
         }) else {
             return HashSet::default();
         };
@@ -2069,7 +2071,9 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
                 && super::drops::scope_hook_var(op, data).is_some_and(|v| hoisted.contains(&v)))
     });
     let tail = ops.iter_mut().rev().find(|o| {
-        scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+        scope_free_op_var(o, data).is_none()
+            && super::drops::scope_hook_var(o, data).is_none()
+            && !super::insert_free::is_emptying(o, data)
     });
     if let Some(Value::Block(bl)) = tail {
         drop_tail_frees(&mut bl.operators, hoisted, data);

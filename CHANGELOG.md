@@ -28,6 +28,18 @@ dependency was passed over without a word; in your own package it is now an erro
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
 also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
 
+**A closure kept from a loop cannot read a list that the loop still changes.**  In
+`for e in v { if e.n == k { v.remove(0); f = fn() { e.n + len(v) }; } }` the closure keeps `e`, which
+belongs to one pass, and `v`, which later passes change.  It gave the right answer and left a record
+behind.  It is now refused.  Copy the list inside the loop, `own = v`, and use `own` in the closure.
+
+**A closure cannot keep a part of a value that has no name, where releasing that value runs an
+`operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
+that was already released, or its `drop` was lost; a few such programs were right and are refused
+with the rest.  Keep the whole value in a variable and read the part from it in the closure:
+`b = find(1) ?? Box { items: [] }`, then `b.items`.  Without an `operator drop` the closure keeps the
+part, or a copy of it, and `v = find(1)!.items` works in a loop too.
+
 **A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
 value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
 and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
@@ -797,6 +809,18 @@ the field the enum's type if it must hold either.
 `if i == 0 { f = fn() { len(v) }; } else { g = fn() { len(v) * 2 }; }` in a loop, both closures
 released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
 closures that both change one number are refused, as they are outside a loop.
+
+**A closure made in a loop keeps what it reads.**  `for x in v { if x.n == k { return fn() { x.n }; } }`
+handed out a closure that read a list already released, and gave a wrong number without a word.  So
+did a closure over a part of a value without a name (`v = made(i).items`), and one over an element
+of that part or a link into it.
+
+**A list that a closure may keep runs each `drop` when no closure kept it.**  With
+`v = rows(i); if c { f = fn() { v[0]!.n }; }` in a loop, the elements of the passes that made no
+closure were released without their `operator drop`, or at the function's end.
+
+**A list a call answers runs each `drop` in a function called from a loop.**  `x = pair(i)` in such a
+function was built in a buffer the caller uses again, and the elements' `operator drop` never ran.
 
 **A closure that keeps a loop's variable keeps the list it came from.**  After
 `for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.

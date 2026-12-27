@@ -735,6 +735,14 @@ pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
   found
 }
 
+// Is call buffer `k`'s value one a local of another scope names, so that the elements were released
+// where that scope ended (`scope_get_free_vars::unbuilt_capture_release`)?  The buffer's own hook
+// reads the local (`drop_hook`), which is written only while its scope runs.
+pub fn delivered_elsewhere(f: ir::Function, k: integer, exited: vector<integer>) -> boolean {
+  x = delivered_binding(f, k);
+  x >= 0 && !scope_fn::has(exited, x)
+}
+
 // `@FR-H-Drop`, the reassignment clause for a VECTOR
 // local: the literal backings a rebind of `v` displaces, each released through its hook, freed
 // and set to the sentinel.  Empty where the statement is no such rebind.

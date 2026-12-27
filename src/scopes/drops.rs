@@ -8,6 +8,7 @@
 
 use super::backings::{literal_backing_of, outer_collection_backing, producer_of};
 use super::capture_adoption::owning_record_locals;
+use super::capture_builds::{adoption_build_is_conditional, unless_slot_holds};
 use super::{Scopes, call};
 use crate::data::{Data, Type, Value, v_if, v_set};
 use crate::fxhash::FxHashSet as HashSet;
@@ -539,6 +540,41 @@ impl Scopes<'_> {
         }
         outer_collection_backing(function, v, exited, latest)
             .into_iter()
+            .collect()
+    }
+
+    /// `@FR-H-Drop`, `@FR-L-CapOwn` (loft#3055) — vector local `v`, which a closure built on a
+    /// path captures, at its own scope's end: the elements each of its outer backings holds are
+    /// released and the backing emptied, unless a record holds its store.  Left to the function's end
+    /// the release would read `v` after its scope, on a run that never wrote it as well, and a
+    /// loop would lose the elements of every pass but the last.
+    pub(super) fn unbuilt_capture_release(
+        &self,
+        function: &Function,
+        data: &Data,
+        v: u16,
+        exited: &std::collections::HashSet<u16>,
+    ) -> Vec<Value> {
+        if !matches!(function.tp(v).base(), Type::Vector(_, _))
+            || !adoption_build_is_conditional(&self.capture_build_backing, v)
+        {
+            return Vec::new();
+        }
+        let slots: Vec<(u16, i32)> =
+            owning_record_locals(data, function, self.d_nr, &self.capture_build_backing, v)
+                .into_iter()
+                .filter_map(|r| Some((r, self.capture_release_slot(function, data, r, v)?)))
+                .collect();
+        if slots.is_empty() {
+            return Vec::new();
+        }
+        self.collection_backings_at_end(function, v, exited)
+            .into_iter()
+            .filter_map(|b| {
+                let hook = self.scope_end_drop(function, b, data)?;
+                let release = Value::Insert(vec![hook, emptied_backing(function, v, b, data)]);
+                Some(unless_slot_holds(b, &slots, release, data))
+            })
             .collect()
     }
 
@@ -1259,6 +1295,17 @@ pub(super) fn delivered_binding(function: &Function, buffer: u16) -> Option<u16>
         found = Some(x);
     }
     found
+}
+
+/// Is call buffer `b`'s value one a local of another scope names, so that the elements were
+/// released where that scope ended ([`Scopes::unbuilt_capture_release`])?  The buffer's own hook
+/// reads the local ([`drop_hook`]), which is written only while its scope runs.
+pub(super) fn delivered_elsewhere(
+    function: &Function,
+    b: u16,
+    exited: &std::collections::HashSet<u16>,
+) -> bool {
+    delivered_binding(function, b).is_some_and(|x| !exited.contains(&x))
 }
 
 /// Does rebuilding record local `v` release what the record it displaces held — the snapshot

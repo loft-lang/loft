@@ -930,7 +930,7 @@ fn place_in_list(ops: vector<ir::Node>, set_dbref: integer, w: integer, c: integ
 pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> integer {
   c = -1;
   for x in 0..scope_fn::count(f) {
-    if c < 0 && x != v && scope_fn::is_captured(f, x) && scope_fn::has(builds.reassigned_after_build, x) && !scope_fn::has(builds.rebuilt_in_loop, x)
+    if c < 0 && x != v && scope_fn::is_captured(f, x) && rebound_join_capture(builds, x)
       && scope_fn::has(scope_scan::list_of(builds.join_arms_at_build, x), v) && capture_is_adopted(b, f, builds, x) {
       c = x;
     }
@@ -962,11 +962,11 @@ pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
   slot
 }
 
-// Is `c` a join-bound capture assigned again behind its build, outside a loop's rebuild?  The
+// Is `c` a join-bound capture assigned again behind its build, or captured inside a loop?  The
 // frame releases each arm of the join itself, by asking the records' slots, so a record released
 // ahead of those releases lets go of the capture first (loft#3118).
 pub fn rebound_join_capture(builds: CaptureBuilds, c: integer) -> boolean {
-  scope_fn::has(builds.reassigned_after_build, c) && !scope_fn::has(builds.rebuilt_in_loop, c)
+  (scope_fn::has(builds.reassigned_after_build, c) || scope_fn::has(builds.rebuilt_in_loop, c))
     && len(scope_scan::list_of(builds.join_arms_at_build, c)) > 0
 }
 
@@ -975,12 +975,12 @@ pub fn rebound_join_capture(builds: CaptureBuilds, c: integer) -> boolean {
 // The captured local cannot answer where it is assigned again behind its build, nor where the
 // build may not run (loft#3118).  A record that stays in the frame only borrows a capture bound
 // again behind it, so there the frame's plain release stands.  Empty where
-// `reassigned_join_capture_slot` answers, and for a build in a loop.
+// `reassigned_join_capture_slot` answers.
 pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> vector<integer> {
   slots: vector<integer> = [];
   c = -1;
   for x in 0..scope_fn::count(f) {
-    if c < 0 && x != v && scope_fn::is_captured(f, x) && scope_fn::has(builds.reassigned_after_build, x) && !scope_fn::has(builds.rebuilt_in_loop, x)
+    if c < 0 && x != v && scope_fn::is_captured(f, x) && rebound_join_capture(builds, x)
       && scope_fn::has(scope_scan::list_of(builds.join_arms_at_build, x), v) && capture_is_adopted(b, f, builds, x) {
       c = x;
     }
@@ -1022,6 +1022,13 @@ pub fn free_unless_slot_holds(s: scope_scan::Scopes, v: integer, slots: vector<i
   if hook != null {
     release = ir::NdInsert { items: [hook!, release] };
   }
+  unless_slot_holds(s, v, slots, release)
+}
+
+// `release`, on the runs where none of the closure records in `slots` (`record local * 65536 + slot
+// position`) was built holding `v`'s store (`@FR-L-CapOwn`).
+pub fn unless_slot_holds(s: scope_scan::Scopes, v: integer, slots: vector<integer>, release0: ir::Node) -> ir::Node {
+  release = release0;
   i = len(slots) - 1;
   while i >= 0 {
     w = slots[i]! / 65536;
@@ -1627,6 +1634,9 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   cb = scope_backings::delivered_buffer_of(rhs, f);
   if cb < 0 {
     cb = scope_backings::materialised_buffer_of(rhs, f);
+  }
+  if cb < 0 {
+    cb = scope_backings::delivered_literal_of(rhs, f, scope_fn::def_nr(b, "OpGetField"));
   }
   root_now = -1;
   if viewed {

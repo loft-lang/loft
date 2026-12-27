@@ -563,3 +563,21 @@ pub fn leases_whole(b: ir::Bundle, d: integer) -> boolean {
   r = copy_reach(b, ir::TyReference { n: d, dep: [] });
   r.leases && !r.refused
 }
+
+// The function a copy site calls on the new structure: the type's copy cascade when its members
+// lease, else its own `OpCopy`, else none.
+pub fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return opt_names::NONE;
+  }
+  def = b.data.definitions[type_def]!;
+  spelling = def.name;
+  if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent < len(b.data.definitions) {
+    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpCopyAll");
+  if nr != opt_names::NONE {
+    return nr;
+  }
+  copy_hook_nr(b, type_def)
+}

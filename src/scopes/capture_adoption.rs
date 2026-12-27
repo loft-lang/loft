@@ -3284,8 +3284,24 @@ pub(super) fn owner_slot_takes(
             != usize::MAX
         && (function.owner_witness(c).is_some()
             || builds.branch_bound.contains(&c)
+            || holds_a_copy_in_a_loop(function, builds, c)
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
+}
+
+/// loft#3125 — is `c`, captured by a build in a loop, bound from a place it copies (`x = v[0]!`)?
+/// The copy is held by a `__lift_N` that `c`'s deps name, so `c` reads as a view of it, and the
+/// temp is the holder that gives the store to the record and takes it back at a rebuild.
+fn holds_a_copy_in_a_loop(function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
+    builds.rebuilt_in_loop.contains(&c)
+        && matches!(function.tp(c).base(), Type::Reference(..))
+        && function.tp(c).depend().iter().any(|&t| {
+            // @FR-O-Proxy asks free — an owner's store is handed over, and its free with it.
+            t < function.count()
+                && function.label(t).starts_with("__lift_")
+                && !function.is_skip_free(t)
+                && function.tp(t).depend().is_empty()
+        })
 }
 
 /// loft#2131 — the frame-owned compiler temps among the stores join-bound capture `c` may be
@@ -3362,6 +3378,15 @@ pub(super) fn viewed_temp_holders(
         .collect()
 }
 
+/// Does the build of `record` in this frame write nothing for local `o`, whose slot it has
+/// (`loop_captures`, loft#3125)?
+fn build_leaves_out(function: &Function, builds: &CaptureBuilds, record: u32, o: u16) -> bool {
+    builds.adopted.iter().any(|(&w, held)| {
+        matches!(function.tp(w).base(), Type::Reference(r, _) if *r == record)
+            && held.iter().all(|&(c, _)| c != o)
+    })
+}
+
 /// Does the closure record own the store behind capture `a` of `record`, as seen
 /// from the defining frame `function`?  See [`mark_borrowed_captures`].
 pub(super) fn record_adopts_capture(
@@ -3429,6 +3454,9 @@ pub(super) fn record_adopts_capture(
             && values
                 .iter()
                 .all(|&o| data.attr(record, function.name(o)) != usize::MAX)
+            && !values
+                .iter()
+                .any(|&o| build_leaves_out(function, builds, record, o))
         {
             return false;
         }
@@ -3490,8 +3518,9 @@ pub(super) fn record_adopts_capture(
     // owner falls through to `frame_owns_capture_store`, which asks the free question.  Not
     // `proxy_says_owned`: a captured local the loop rebinds from a literal is `skip_free` (its
     // stores are released by identity) and owned, and its record must still adopt it.
+    // A copy its `__lift_N` holds arrives through the owner slot instead (`owner_slot_takes`).
     if crate::keys::captured_view_borrows()
-        && builds.rebound_in_loop.contains(&v)
+        && (builds.rebound_in_loop.contains(&v) || holds_a_copy_in_a_loop(function, builds, v))
         && matches!(function.tp(v).base(), Type::Reference(..))
         && !function.tp(v).depend().is_empty()
     {

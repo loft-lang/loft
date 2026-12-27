@@ -6,6 +6,7 @@
 // package lands whole or not at all.  Every registry here is a directory read through `file://`; its
 // documents are signed by the key whose seed is 32 times 0x42.
 //
+// @ARGS: --lib lib/loft_syntax/src
 // CHANNEL: the assertions, and the files the cache holds afterwards.
 use lil_registry_cache;
 use lil_integrity;

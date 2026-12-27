@@ -1074,7 +1074,7 @@ pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean
 
 // What the projections of `value` are read out of: the first node below them that is none.  Null
 // when `value` itself is no projection.
-fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
+pub fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
   cur = unspan_node(value);
   projected = false;
   discharged = false;

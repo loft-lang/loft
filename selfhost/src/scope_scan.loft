@@ -2184,6 +2184,17 @@ pub fn freed_var(o: Ops, n: ir::Node) -> integer {
         if gv >= 0 && freed_var(o, t) == gv {
           return gv;
         }
+      } else if scope_fn::unspan(t) is NdNull {
+        // The frame's release of a store a closure record may hold, the drop hook ahead of it
+        // included.  Read as a value block's value, the block lost the value, and a temp the value
+        // reads was released in the block and where the value ends (loft#3055).
+        release = match scope_fn::unspan(f) {
+          NdInsert { items } => if len(items) == 2 && hooks_a_local(o, items[0]!) { scope_fn::unspan(items[1]!) } else { ir::NdNull },
+          other: _ => other
+        };
+        if release is NdCall {
+          return freed_var(o, release);
+        }
       }
     },
     NdCall { def_nr, args } => {
@@ -2197,6 +2208,46 @@ pub fn freed_var(o: Ops, n: ir::Node) -> integer {
     _ => {}
   }
   -1
+}
+
+// Is `n` a drop hook on a local, `if OpConvBoolFromRef(v) hook(v) else null`?
+fn hooks_a_local(o: Ops, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      asked = match scope_fn::unspan(cond) { NdCall { def_nr, args } => if def_nr == o.conv_bool_from_ref { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } } else { -1 }, _ => -1 };
+      hooked = match scope_fn::unspan(t) { NdCall { def_nr, args } => if is_free_op(o, def_nr) { -1 } else { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } }, _ => -1 };
+      asked >= 0 && asked == hooked && scope_fn::unspan(f) is NdNull
+    },
+    _ => false
+  }
+}
+
+// `@FR-H-Drop` — the release of a vector local whose backing lives further out: its hook and the
+// clear that leaves the backing empty, the pair under the test whether a closure record holds the
+// store included (`scope_get_free_vars::unbuilt_capture_release`).  Each yields nothing, so none is
+// the value of the block it ends.
+#recursive "the arm of the guard"
+pub fn is_emptying(o: Ops, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => def_nr == o.clear_vector,
+    NdIf { cond: _, t, f } => {
+      if !(scope_fn::unspan(f) is NdNull) {
+        return false;
+      }
+      match scope_fn::unspan(t) {
+        NdInsert { items } => {
+          for i in items {
+            if !is_emptying(o, i) && !hooks_a_local(o, i) {
+              return false;
+            }
+          }
+          len(items) > 0
+        },
+        _ => is_emptying(o, t)
+      }
+    },
+    _ => false
+  }
 }
 
 // `op_sets().frees`
@@ -2235,7 +2286,7 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
   i = k - 1;
   while i >= 0 {
     o = ops[i]!;
-    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
+    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 && !is_emptying(s.ops, o) {
       visit_roots(s, b, o, from_v, from_r, roots);
       return roots;
     }
@@ -2313,7 +2364,7 @@ fn drop_tail_frees(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>, hoisted: vec
   i = k - 1;
   while i >= 0 {
     o = out[i]!;
-    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
+    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 && !is_emptying(s.ops, o) {
       match o {
         NdBlock { block } => {
           bl = block[0];

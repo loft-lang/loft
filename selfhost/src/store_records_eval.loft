@@ -9,11 +9,9 @@
 use ir;
 use own;
 use binds;
-use lower;
 use opt_names;
 use opt_lease;
 use opt_vr_leaves;
-use scope_lease_calls;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -95,7 +93,7 @@ fn find_var_idx(f: ir::Function, nm: text) -> integer {
 }
 
 pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
-  lower::is_free(r.b, op)
+  own::is_release_statement(r.b, op)
 }
 
 // The statement a value answers through its blocks: a block's last statement that is not a void
@@ -733,7 +731,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
           || opt_names::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
-      own_lease = scope_lease_calls::copy_cascade_nr(r.b, def) >= 0
+      own_lease = opt_lease::copy_cascade_nr(r.b, def) >= 0
         || opt_lease::copy_hook_nr(r.b, def) >= 0;
       u_val = binds::unspan_node(val);
       match u_val {

@@ -2496,25 +2496,13 @@ fn is_fresh_gen(b: ir::Bundle, v: ir::Node) -> boolean {
 }
 
 fn inline_generator_return(b: ir::Bundle, val: ir::Node, outer_call: integer) -> ir::TypeT? {
-  if !inline_handle_needs_holder(b, outer_call) || len(env_variable("LOFT_NO_INLINE_GEN_LIFT")) > 0 || !is_fresh_gen(b, val) {
+  if !scope_fn::inline_handle_needs_holder(b, outer_call) || len(env_variable("LOFT_NO_INLINE_GEN_LIFT")) > 0 || !is_fresh_gen(b, val) {
     return null;
   }
   match scope_fn::unspan(val) {
     NdCall { def_nr: g } => def_returned(b, g),
     _ => null
   }
-}
-
-// Does an inline generator handle passed to `fn_nr` need a holder of its own (`@FR-G-Hold`)?
-fn inline_handle_needs_holder(b: ir::Bundle, fn_nr: integer) -> boolean {
-  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
-    return false;
-  }
-  d = b.data.definitions[fn_nr]!;
-  if d.name == "OpCoroutineNext" || d.name == "OpCoroutineExhausted" {
-    return true;
-  }
-  binds::loft_defined(b, fn_nr) && !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator)
 }
 
 // `args::writes_vector`, read wider: a rebind of `x`, any call through a fn-ref, or any call
