@@ -888,3 +888,31 @@ fn rpc_steps_into_compiled_routines_as_into_interpreted_ones() {
     assert_eq!(stops, want, "{out}");
     assert!(out.contains("a 40 41"), "the answers: {out}");
 }
+
+/// loft#3199 — a run that fails says what failed before `terminated`, after a stop and before one.
+///
+/// @falsified-at: 441279c2a — `terminated` alone
+#[test]
+fn rpc_says_what_ended_a_failed_run() {
+    let path = tmp_program(
+        "fails",
+        "fn main() {\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{n}\")\n}\n",
+    );
+    let file = json_path(&path);
+    for line in [2, 4] {
+        let out = drive(&[
+            format!("{{\"id\":1,\"req\":\"launch\",\"file\":\"{file}\"}}"),
+            format!(
+                "{{\"id\":2,\"req\":\"setBreakpoints\",\"file\":\"{file}\",\"breakpoints\":[{{\"line\":{line}}}]}}"
+            ),
+            "{\"id\":3,\"req\":\"run\"}".to_string(),
+            "{\"id\":4,\"req\":\"continue\"}".to_string(),
+        ]);
+        assert_eq!(out.matches("too few").count(), 1, "line {line}: {out}");
+        assert!(
+            out.contains("\"category\":\"stderr\""),
+            "line {line}: {out}"
+        );
+    }
+    let _ = fa::remove_file(&path);
+}

@@ -1166,6 +1166,31 @@ fn repl_file_debugger_end_to_end() {
     let _ = fa::remove_file(&path);
 }
 
+/// loft#3199 — a program that fails after a stop says what failed; it was told as "run finished".
+///
+/// @falsified-at: 441279c2a — `▶ resumed — run finished`, and no message
+#[test]
+fn a_program_that_fails_under_the_debugger_says_so() {
+    for (tag, line, said) in [
+        ("assert", "assert(n > 5, \"too few\");", "too few"),
+        ("panic", "panic(\"stop here\");", "stop here"),
+    ] {
+        let path = fa::with_extension(tmp_session(&format!("debug_fail_{tag}")), "loft");
+        fa::write(&path, format!("fn main() {{\n  n = 4;\n  {line}\n}}\n")).expect("write");
+        let input = std::io::Cursor::new(b":continue\n:quit\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        loft::repl::run_file_debug("default", &[], path.to_str().unwrap(), 2, input, &mut out)
+            .expect("debug run");
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.contains("runtime error in the paused run:") && text.contains(said),
+            "{tag}: {text}"
+        );
+        assert!(!text.contains("run finished"), "{tag}: {text}");
+        let _ = fa::remove_file(&path);
+    }
+}
+
 /// @PLN16 M3 (watchpoints) — set a watch on a struct field, resume, and the run pauses
 /// the moment a later write changes it (reporting old → new).  Proves the per-op poll
 /// in the resume loop catches an in-place heap mutation and stops one op past the write.

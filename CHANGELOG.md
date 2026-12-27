@@ -733,6 +733,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`loft debug` says what made a program fail.**  An `assert`, a `panic` or an index past the end after
+a stop was told as "run finished", and over `--rpc` as a bare `terminated`.  The message and its
+place are shown now (loft#3199).
+
 **A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
 the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
 a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,

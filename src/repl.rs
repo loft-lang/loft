@@ -734,16 +734,7 @@ fn process_line<W: Write>(
             Ok(res) => res,
             Err(payload) => {
                 session.abort_debug();
-                // Surface the panic payload and make clear that the paused debug
-                // session has ended while the outer REPL session stays open.
-                writeln!(
-                    chrome,
-                    "runtime error in the paused run: {}\n  \
-                     the debug session ended (the REPL session is preserved) — \
-                     step/continue no longer apply; re-run `loft debug <file>:<line>` \
-                     to start a new one",
-                    panic_message(&payload)
-                )?;
+                say_run_failed(&panic_message(&payload), chrome)?;
                 return Ok(false);
             }
         };
@@ -1146,9 +1137,30 @@ fn step_and_report<W: Write>(
     if paused {
         print_pause(session, chrome)?;
     } else {
-        writeln!(chrome, "▶ resumed — run finished")?;
+        let faults = session.take_run_faults();
+        if faults.is_empty() {
+            writeln!(chrome, "▶ resumed — run finished")?;
+        }
+        for f in faults {
+            say_run_failed(
+                &format!("{} at {}:{}:{}", f.message, f.file, f.line, f.col),
+                chrome,
+            )?;
+        }
     }
     Ok(())
+}
+
+/// Tell that the paused run failed with `why`: its debug session has ended, the REPL session
+/// around it stays open.
+fn say_run_failed<W: Write>(why: &str, chrome: &mut W) -> std::io::Result<()> {
+    writeln!(
+        chrome,
+        "runtime error in the paused run: {why}\n  \
+         the debug session ended (the REPL session is preserved) — \
+         step/continue no longer apply; re-run `loft debug <file>:<line>` \
+         to start a new one"
+    )
 }
 
 /// Print the tracepoint emissions from the most recent resume, one
@@ -1737,6 +1749,8 @@ pub struct ReplSession {
     /// Tracepoint emissions from the most recent resume, drained by the driver
     /// (printed at the prompt, an `output` event over the wire protocol).
     trace_output: Vec<String>,
+    /// What ended the last run or resume before the program's own end, drained by the driver.
+    run_faults: Vec<DiagEntry>,
     /// Breakpoint offsets whose condition could not be evaluated and has already
     /// been reported once, avoiding repeated noise on a hot line.
     cond_unevaluable: std::collections::HashSet<u32>,
@@ -1895,6 +1909,7 @@ impl ReplSession {
             bp_meta: std::collections::HashMap::new(),
             cond_unevaluable: std::collections::HashSet::new(),
             trace_output: Vec::new(),
+            run_faults: Vec::new(),
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
@@ -2026,6 +2041,7 @@ impl ReplSession {
             bp_meta: std::collections::HashMap::new(),
             cond_unevaluable: std::collections::HashSet::new(),
             trace_output: Vec::new(),
+            run_faults: Vec::new(),
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
@@ -2719,7 +2735,13 @@ impl ReplSession {
     /// Run `input` as an observing statement (the RPC `run` request), returning
     /// whether it suspended at a breakpoint (vs ran to completion).
     pub fn eval_observe(&mut self, input: &str) -> bool {
-        let _ = self.eval(input);
+        self.run_faults = match self.eval(input) {
+            Eval::Error(mut diags) => {
+                diags.retain(|d| d.level >= Level::Error);
+                diags
+            }
+            _ => Vec::new(),
+        };
         self.is_debugging()
     }
 
@@ -3061,6 +3083,9 @@ impl ReplSession {
         state.set_reverse(armed);
         let still = state.debug_step(mode, &self.parser.data);
         if !still {
+            // The fault goes with the state it is kept in: a run that failed is not one that finished.
+            let fault = state.database.runtime_error.take();
+            self.run_faults = fault.iter().map(|e| e.to_diag_entry()).collect();
             self.drop_paused();
         }
         still
@@ -3159,6 +3184,13 @@ impl ReplSession {
     #[must_use]
     pub fn take_trace_output(&mut self) -> Vec<String> {
         std::mem::take(&mut self.trace_output)
+    }
+
+    /// Drain what ended the most recent run or resume before the program's own end: a failed
+    /// `assert`, a `panic`, a fault; empty when it finished.
+    #[must_use]
+    pub fn take_run_faults(&mut self) -> Vec<DiagEntry> {
+        std::mem::take(&mut self.run_faults)
     }
 
     /// Continue to the next breakpoint or the end of the run (the `:continue`
