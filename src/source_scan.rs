@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @F48 — the loft CLI: what of a typed statement or a script holds no code.
+
 //! What of a source text holds no code — a string, a backtick text, a character, a comment — and
 //! whether the text ends inside something.  Asked before there are tokens: by the prompt, by the
 //! parser for one typed statement, and by a script cut into its statements.
