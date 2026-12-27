@@ -2306,6 +2306,7 @@ elapsed_ms  = elapsed_us / 1000
 }</code></pre>
 <h2 id="parsing-json-to-struct">Parsing — JSON to struct</h2>
 <p>Call <code>Type.parse(text)</code> to create a struct from JSON text. A text argument is wrapped through <code>json_parse</code> internally, so the one-step form is the whole story for a document you expect to be well-formed.</p>
+<p>A JSON number goes into a whole-number field when it is a whole number that the type can hold: <code>2</code>, <code>2.0</code> and <code>2e0</code> are all 2, and <code>2.5</code> does not fit. A result of binary arithmetic such as <code>28.999999999999996</code> counts as the 29 it stands for.</p>
 <p>A field the JSON does not mention — and a field written <code>null</code> — gets the DECLARED type's absent value. For a plain field that is its zero, because a plain field cannot hold null; write the field <code>integer?</code> / <code>float?</code> if you need to tell "absent" from "zero" apart:</p>
 <pre><code>struct Reading { id: integer, drift: float? }
 r = Reading.parse(`{{}}`)     // r.id == 0, r.drift == null

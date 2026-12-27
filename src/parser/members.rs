@@ -2222,7 +2222,8 @@ impl Parser {
         let pos_val = Value::Int(if f_nr == usize::MAX {
             i32::from(d_pos)
         } else {
-            i32::from(pos + d_pos)
+            // A template's record is not laid out (`u16::MAX`); its code never runs.
+            i32::from(pos.wrapping_add(d_pos))
         });
         let has_check = emit_check
             && f_nr != usize::MAX

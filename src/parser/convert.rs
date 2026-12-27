@@ -2506,12 +2506,14 @@ impl Parser {
     }
 
     /// The type a text read as a list of `elem` names to the runtime: the list's own `list`, or,
-    /// where `elem` is a number whose declared range its storage does not say, the record that
-    /// wraps such a list, whose field carries the range (`@FR-L-Narrow-Spare`,
-    /// `Stores::text_shape`).
+    /// where its storage does not say what `elem` declares, the record that wraps such a list,
+    /// whose field does (`Stores::text_shape`): the range of a number (`@FR-L-Narrow-Spare`), and
+    /// elements that may be null (`@FR-N-Dense`).
     pub(super) fn text_list_type(&mut self, elem: &Type, list: u16) -> u16 {
         let tp = Type::Vector(Box::new(elem.without_deps()), crate::data::Deps::none());
-        if crate::typedef::declared_range(&tp, &self.database, list).is_none() {
+        if crate::typedef::declared_range(&tp, &self.database, list).is_none()
+            && crate::typedef::nullable_elements(&tp) == 0
+        {
             return list;
         }
         let wrapper = self.data.vector_def(&mut self.lexer, elem);

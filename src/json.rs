@@ -70,6 +70,25 @@ impl Parsed {
         }
     }
 
+    /// The whole number a leaf gives a field of a whole-number type (`@FR-N-Json`): a
+    /// [`Number`](Self::Number) counts as the whole number it is within 0.000001 of, since
+    /// a writer that computes in floats spells 29 as `28.999999999999996`.  `None` for a
+    /// fraction, for one outside `integer`, whose least code is null, and for a leaf
+    /// that is no number.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    pub fn as_whole(&self) -> Option<i64> {
+        match self {
+            Parsed::Int(n) => (*n != i64::MIN).then_some(*n),
+            Parsed::Number(x) => {
+                let whole = x.round();
+                ((x - whole).abs() <= 0.000_001 && whole.abs() < -(i64::MIN as f64))
+                    .then_some(whole as i64)
+            }
+            _ => None,
+        }
+    }
+
     /// The float value of a numeric leaf: [`Number`](Self::Number) as-is, or an
     /// [`Int`](Self::Int) widened to `f64`.  `None` for a non-numeric value.
     #[must_use]
@@ -917,7 +936,12 @@ fn write_json(out: &mut String, value: &Parsed, exact: bool) {
             let _ = write!(out, "{n}");
         }
         Parsed::Number(n) if exact && n.is_finite() => {
-            let _ = write!(out, "{n:?}");
+            // Without an exponent, as loft writes a float and as the C reader's twin does.
+            let from = out.len();
+            let _ = write!(out, "{n}");
+            if !out[from..].contains('.') {
+                out.push_str(".0");
+            }
         }
         Parsed::Number(_) if exact => out.push_str("null"),
         Parsed::Number(n) => {

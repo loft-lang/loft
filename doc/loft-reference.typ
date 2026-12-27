@@ -5235,6 +5235,8 @@ struct MaybeUser {
 
 Call 'Type.parse(text)' to create a struct from JSON text. A text argument is wrapped through 'json\_parse' internally, so the one-step form is the whole story for a document you expect to be well-formed.
 
+A JSON number goes into a whole-number field when it is a whole number that the type can hold: '2', '2.0' and '2e0' are all 2, and '2.5' does not fit. A result of binary arithmetic such as '28.999999999999996' counts as the 29 it stands for.
+
 A field the JSON does not mention — and a field written 'null' — gets the DECLARED type's absent value. For a plain field that is its zero, because a plain field cannot hold null; write the field 'integer?' / 'float?' if you need to tell "absent" from "zero" apart:
 
 ```

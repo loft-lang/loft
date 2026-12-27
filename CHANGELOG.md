@@ -70,6 +70,24 @@ lost it by chance.  It is refused now, and so are a `return` in an arm and a `br
 loop around the block, which ended the arm alone on the interpreter and did not compile.  Change a copy
 made in the arm, or make the change before or after the block.
 
+**A fraction in a JSON text does not fit a whole-number field.**  With `n: integer`, the text `{"n": 2.7}`
+gave 2 and said nothing, and `99999999999999999999` gave 9223372036854775807.  The field takes its default
+now, `#errors` names it, and `text as T?` answers null.  A number within 0.000001 of a whole number still is
+that number, so `28.999999999999996` reads as 29, and `2.0` and `2e0` as 2.  The same holds for a
+`character` given by its number and for `T.parse` of a `JsonValue`; `as_long()` cuts a fraction off as before.
+Declare the field `float` where fractions are right (#3227).
+
+**An element that a text gives no fitting value is no longer null.**  Read as a `vector<integer>`, the
+text `[1, null, "x"]` gave `[1,null,null]`, though the elements of that type are never null.  It gives
+`[1,0,0]` now, as a field declared `integer` does: a value that does not fit leaves the default and is
+named in `#errors` with its place, `[2]`, and a written `null` leaves the default.  This holds for every
+type of element; for an enum it is the first variant, and a name the enum does not have is named in
+`#errors` too, where it was passed over.  To find such elements by `v[i] == null`, as before, write
+`vector<integer?>` (#3238).
+
+**A `character` field keeps its declared default when a text is read.**  With `c: character = 'z'`, a
+text that leaves `c` out gave null; it gives `z` now, as a field of every other type did (#3244).
+
 **A package's sandbox policy judges its programs wherever they lie.**  `[sandbox]` in a `loft.toml` held
 for a program beside that file only: one in `src/`, where a package keeps its own, ran unjudged, though
 `loft test` did judge it.  A run, a build, `loft check`, `loft sandbox-check` and `loft debug` now take the

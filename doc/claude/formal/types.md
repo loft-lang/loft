@@ -150,6 +150,10 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                declared, may absence be marked in flight — and both stay.
   (N-Idem)     τ?? ≡ τ?                 optional is idempotent — no double-null
   (N-Dense)    vector<τ> stores τ       elements are non-null unless written vector<τ?>
+               so an element a TEXT gives is read as a field of type τ is: one that does not
+               fit takes τ's default and is a misfit (@C148), a written `null` takes the default;
+               at vector<τ?> both are null.  The `?` is the level's own: vector<vector<τ?>> has
+               no null list.
 
   introduction (a non-null value flows into an optional slot)
   (N-Intro)    τ ⤳ τ?                   the ONLY null-direction conversion in ⤳
@@ -201,6 +205,11 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                the text holds fits its place: one that does not, at any depth, makes the whole
                answer null, and `json_errors()` names it.  A field the text leaves out is no
                misfit where its type has a default.  `e as τ ?? d` is this form.
+  (N-Json)     a JSON number x read as a whole-number type τ, or as the code of a `character`:
+               with n the whole number nearest to x, it is n where |x − n| ≤ 0.000001 and
+               n ∈ range(τ), and a misfit otherwise.  The nearness is for a writer that computes
+               in floats (`28.999999999999996` is 29).  `as_long()` is no read into a type: it
+               cuts the fraction off.
 
   elimination (discharge — REQUIRED; there is NO implicit  τ? ⤳ τ: a value leaves `τ?` by
   `??`, `?`, `!` or `match`, and a variable reads as `τ` where a guard proved it, (N-Guard))

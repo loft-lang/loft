@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Display/debug formatting: `show`, `show_value`, `dump` functions.
 
-use crate::database::{Field, NumberRange, Parts, ShowDb, Stores};
+use crate::database::{Field, Parts, ReadSlot, ShowDb, Stores};
 use crate::keys::{self, DbRef};
 use crate::store::Store;
 use crate::vector;
@@ -959,15 +959,16 @@ impl Stores {
     }
 
     /// What a text cast to type `tp` reads: a value of `tp`, or for the wrapper of a list
-    /// (`Data::vector_wrapper_name`) the list, whose numbers are held to the range the wrapper's
-    /// field declares (`Parser::text_list_type`).
-    fn text_shape(&self, tp: u16) -> (u16, Option<NumberRange>) {
+    /// (`Data::vector_wrapper_name`) the list, whose elements are what the wrapper's field
+    /// declares (`Parser::text_list_type`).
+    fn text_shape(&self, tp: u16) -> (u16, ReadSlot) {
         let row = &self.types[tp as usize];
         match &row.parts {
             Parts::Struct(fields) if row.name.starts_with("main_vector<") && fields.len() == 1 => {
-                (fields[0].content, fields[0].range)
+                (fields[0].content, ReadSlot::of(&fields[0]).whole())
             }
-            _ => (tp, None),
+            _ if self.content(tp) != u16::MAX => (tp, ReadSlot::default().whole()),
+            _ => (tp, ReadSlot::default()),
         }
     }
 
@@ -1120,13 +1121,13 @@ impl Stores {
         if checked && text.trim_ascii() == "null" {
             return DbRef::NULL;
         }
-        let (tp, range) = self.text_shape(tp);
-        self.read_range = range;
+        let (tp, slot) = self.text_shape(tp);
+        self.read_slot = slot;
         self.parse_checked = checked;
         let mut into = self.text_target(tp);
         let read = self.read_text(text, tp, &into);
         self.parse_checked = false;
-        self.read_range = None;
+        self.read_slot = ReadSlot::default();
         let mut errs = match read {
             Ok(()) => Vec::new(),
             Err(TextErr::Misfit(failed)) => failed.iter().map(|e| say(self, tp, e)).collect(),

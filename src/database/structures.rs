@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Structure allocation, initialization, field get/set, parsing operations.
 
-use crate::database::{Field, NumberRange, Parts, Stores};
+use crate::database::{Field, NumberRange, Parts, ReadSlot, Stores};
 
 /// `LOFT_TRACE_VADD=1` — trace `vector_add` stride resolution (read once;
 /// `vector_add` is runtime-hot, a per-call `env::var` lookup is not).
@@ -215,6 +215,16 @@ impl InsertKind {
             Parts::Radix(_, _) => Self::Radix,
             _ => Self::Other,
         }
+    }
+}
+
+/// Note that a member named field `f_nr`: a bit of `found` for the first 64 fields, an entry of
+/// `more` for a later one.
+fn note_found(found: &mut u64, more: &mut Vec<u16>, f_nr: u16) {
+    if f_nr < 64 {
+        *found |= 1 << f_nr;
+    } else {
+        more.push(f_nr);
     }
 }
 
@@ -3324,9 +3334,11 @@ impl Stores {
         // `walk_parsed_into` for why, and for which slot.
         let slot = self.field_ref(to, rec_tp, field);
         self.set_default_value(tp, &slot);
+        let list = self.read_slot;
         let mut idx = 0usize;
         while let Some(value_at) = next {
             let res = self.record_new(to, rec_tp, field);
+            self.read_slot = list.element();
             let seen = failed.len();
             // `@FR-F-Read-Ref` — an element's position is its segment of the path.
             if let Some(r) = self.read_refs.as_mut() {
@@ -3335,9 +3347,9 @@ impl Stores {
             self.read_into(rd, failed, value_at, content, content, u16::MAX, &res, at)?;
             self.read_refs.as_mut().map(|r| r.path.pop());
             // An element that did not fit keeps its slot, so the elements after it keep
-            // their positions: a leaf holds null — what the `JsonValue` walk writes for
-            // it — and a record keeps the fields that fit beside the defaults of those
-            // that did not (its own `read_struct` wrote them).
+            // their positions: a leaf holds what a field of its type would
+            // ([`Self::write_absent_element`]), and a record keeps the fields that fit
+            // beside the defaults of those that did not (its own `read_struct` wrote them).
             // The element ITSELF failed to fit when an error arrives with an empty path
             // (not yet prefixed with `[index]`); an error deeper down left the element written.
             let misfit = failed[seen..].iter().any(|e| e.path.is_empty());
@@ -3345,12 +3357,14 @@ impl Stores {
                 e.path.insert(0, format!("[{idx}]"));
             }
             if misfit {
+                self.read_slot = list.element();
                 self.write_absent_element(content, &res);
             }
             self.record_finish(to, &res, rec_tp, field);
             next = rd.next_item(start)?;
             idx += 1;
         }
+        self.read_slot = list;
         Ok(())
     }
 
@@ -3416,11 +3430,7 @@ impl Stores {
                     key_at,
                 )?
             {
-                if f_nr < 64 {
-                    found |= 1 << f_nr;
-                } else {
-                    found_more.push(f_nr as u16);
-                }
+                note_found(&mut found, &mut found_more, f_nr as u16);
                 self.read_refs.as_mut().map(|r| r.path.pop());
                 more = rd.next_member(start)?;
                 continue;
@@ -3446,9 +3456,10 @@ impl Stores {
                     *to
                 };
                 let seen = failed.len();
-                self.read_range = self.record_fields(tp)[f_nr as usize].range;
+                let around = self.read_slot;
+                self.read_slot = ReadSlot::of(&self.record_fields(tp)[f_nr as usize]);
                 let r = self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at);
-                self.read_range = None;
+                self.read_slot = around;
                 r?;
                 // The member's value ITSELF did not fit when an error's path is empty
                 // before its name goes in front: the field is then ABSENT, so the pass
@@ -3458,12 +3469,9 @@ impl Stores {
                 for e in &mut failed[seen..] {
                     e.path.insert(0, name.clone());
                 }
-                if misfit {
-                    // absent: the default pass writes it
-                } else if f_nr < 64 {
-                    found |= 1 << f_nr;
-                } else {
-                    found_more.push(f_nr);
+                // A misfit stays absent: the default pass writes it.
+                if !misfit {
+                    note_found(&mut found, &mut found_more, f_nr);
                 }
             } else {
                 rd.parse_value(value_at)?;
@@ -3751,8 +3759,10 @@ impl Stores {
                     let slot = self.field_ref(to, rec_tp, field);
                     self.set_default_value(tp, &slot);
                 }
+                let list = self.read_slot;
                 for (idx, item) in items.iter().enumerate() {
                     let res = self.record_new(to, rec_tp, field);
+                    self.read_slot = list.element();
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(idx.to_string())
                     }
@@ -3761,6 +3771,7 @@ impl Stores {
                     self.read_refs.as_mut().map(|r| r.path.pop());
                     if let Err(e) = walked {
                         failed.push(e);
+                        self.read_slot = list.element();
                         self.write_absent_element(c, &res);
                     }
                     for e in &mut failed[seen..] {
@@ -3768,6 +3779,7 @@ impl Stores {
                     }
                     self.record_finish(to, &res, rec_tp, field);
                 }
+                self.read_slot = list;
                 Ok(())
             }
             Parts::Struct(object) | Parts::EnumValue(_, object) => {
@@ -3825,35 +3837,21 @@ impl Stores {
                 // segment.  The schema already fixes the enum type, so the prefix
                 // is informational — the lenient dialect does not validate it.
                 let name = name.rsplit('.').next().unwrap_or(name);
-                let mut enum_tp = u16::MAX;
-                let val = if name == "null" {
-                    0
-                } else {
-                    // No-match degrades to the null sentinel (0), NOT variant 1:
-                    // an unknown tag (e.g. a variant removed by a schema edit)
-                    // must read back as null, never silently as a wrong variant.
-                    // Preserve-as-much-as-possible across data-structure changes.
-                    let mut v = 0;
-                    for (f_nr, f) in fields.iter().enumerate() {
-                        if f.1 == name {
-                            v = f_nr as i32 + 1;
-                            enum_tp = f.0;
-                            break;
-                        }
-                    }
-                    // In a DECLARED field the unknown tag is a value that did not fit: the
-                    // field takes what an absent value takes there — its default, or no value
-                    // at all, which a checked parse answers null for — and the read lists it
-                    // under `#errors` (@C148).  An element keeps the null code.
-                    if v == 0 && field != u16::MAX && rec_tp != u16::MAX {
+                if name == "null" && payload.is_none() {
+                    let null = crate::json::Parsed::Null;
+                    return self.walk_parsed_into(&null, tp, rec_tp, field, to, failed, at);
+                }
+                // A name the enum does not have (a variant an edit removed, say) is a value that
+                // does not fit, wherever it stands: the slot takes what an absent value takes
+                // there, never a variant the text did not name, and the read lists it under
+                // `#errors` (@C148).
+                let Some(f_nr) = fields.iter().position(|f| f.1 == name) else {
+                    if field != u16::MAX && rec_tp != u16::MAX {
                         self.write_absent_at(tp, rec_tp, field, to);
-                        return Err(mismatch());
                     }
-                    if v == 0 && self.parse_checked {
-                        return Err(mismatch());
-                    }
-                    v
+                    return Err(mismatch());
                 };
+                let (val, enum_tp) = (f_nr as i32 + 1, fields[f_nr].0);
                 self.store_mut(to).set_byte(to.rec, to.pos, 0, val);
                 // @PLN25 single-payload: a synth `__nullable<S>` `Some` variant holds the
                 // object in its inline `payload` dense-`S` field — recurse the body into
@@ -3911,7 +3909,7 @@ impl Stores {
             | Parts::ShortRaw(_, _)
             | Parts::Int(_, _)
             | Parts::IntRaw(_, _) => {
-                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
+                let Some(n) = parsed.as_whole().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.write_narrow_value(tp, n, to);
@@ -4049,7 +4047,8 @@ impl Stores {
                         r.path.push(name.clone())
                     }
                     let seen = failed.len();
-                    self.read_range = f.range;
+                    let around = self.read_slot;
+                    self.read_slot = ReadSlot::of(f);
                     // A collection is written from the record's own place ([`Self::write_absent_at`]).
                     let dest = if self.content(f.content) == u16::MAX {
                         DbRef {
@@ -4063,7 +4062,7 @@ impl Stores {
                     let nr = f_nr as u16;
                     let res =
                         self.walk_parsed_into(value, f.content, tp, nr, &dest, failed, *key_at);
-                    self.read_range = None;
+                    self.read_slot = around;
                     self.read_refs.as_mut().map(|r| r.path.pop());
                     if let Err(e) = res {
                         // absent: the default pass writes it
@@ -4148,7 +4147,7 @@ impl Stores {
         };
         match tp {
             0 => {
-                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
+                let Some(n) = parsed.as_whole().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_int(to.rec, to.pos, n);
@@ -4166,17 +4165,21 @@ impl Stores {
                         _ => return Err(mismatch()),
                     }
                 } else {
-                    let Some(n) = parsed.as_i64() else {
+                    let Some(n) = parsed.as_whole() else {
                         return Err(mismatch());
                     };
                     u32::try_from(n).map_err(|_| mismatch())?
                 };
+                // Code 0 is the null of a `character`, and not every number is a code.
+                if cp == 0 || char::from_u32(cp).is_none() {
+                    return Err(mismatch());
+                }
                 #[allow(clippy::cast_possible_wrap)]
                 self.store_mut(to).set_i32_raw(to.rec, to.pos, cp as i32);
                 Ok(())
             }
             1 => {
-                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
+                let Some(n) = parsed.as_whole().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_long(to.rec, to.pos, n);
@@ -4296,12 +4299,12 @@ impl Stores {
         };
         let mut failed = Vec::new();
         // The declaration was checked where it stands.
-        let range = self.read_range.take();
+        let around = std::mem::take(&mut self.read_slot);
         let written = self
             .walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut failed, 0)
             .is_ok()
             && failed.is_empty();
-        self.read_range = range;
+        self.read_slot = around;
         written
     }
 
@@ -4320,7 +4323,8 @@ impl Stores {
     ///
     /// `tp` is the slot's content type; `rec_tp` and `field` name the declaration to
     /// consult.  A target that is not a declared field — a top-level cast target, a
-    /// collection element — carries `field == u16::MAX` and takes the nullable answer.
+    /// collection element — carries `field == u16::MAX`, and [`Self::read_slot`] says whether
+    /// it may be null.
     ///
     /// ⚠ Both JSON walkers must ask HERE rather than answer for themselves.  Four things
     /// have to agree for an absent field to read back correctly — the declared default, the
@@ -4368,11 +4372,13 @@ impl Stores {
         }
     }
 
-    /// The absent value of a list's element of type `tp`: its null, or for a number of a declared
-    /// range that has none the default of that range (`@FR-E-Uncomp-NN`), which only the list's
-    /// field knows ([`NumberRange::absent`]).
+    /// The absent value of a list's element of type `tp`, as a field of its type has it: null
+    /// where the list says its elements may be (`@FR-N-Dense`), else the default, within the
+    /// declared range of the numbers (`@FR-E-Uncomp-NN`).  Only the list's field knows either
+    /// ([`Self::read_slot`]).
     fn write_absent_element(&mut self, tp: u16, slot: &DbRef) {
-        self.write_element_without_value(tp, true, self.read_range, slot);
+        let ReadSlot { range, nulls } = self.read_slot;
+        self.write_element_without_value(tp, nulls & 1 != 0, range, slot);
     }
 
     /// `@FR-L-Upgrade-Null` — the default of a list's element of type `tp`, which may not be
@@ -4422,12 +4428,12 @@ impl Stores {
     /// the wrong value, or to absence, for present input.
     /// Has the type of the slot a document's number `n` is read into that number: the encoding of
     /// `tp` codes it, and it lies in the declared range of the field being read
-    /// (`Self::read_range`)?  `@FR-L-Narrow-Spare`: a code left spare in the width is no number
+    /// (`Self::read_slot`)?  `@FR-L-Narrow-Spare`: a code left spare in the width is no number
     /// of the type.  The wide null fits every type.
     #[must_use]
     pub(crate) fn number_fits(&self, tp: u16, n: i64) -> bool {
         self.narrow_fits(tp, n) != Some(false)
-            && (n == i64::MIN || self.read_range.is_none_or(|r| r.holds(n)))
+            && (n == i64::MIN || self.read_slot.range.is_none_or(|r| r.holds(n)))
     }
 
     /// Whether `n` fits the narrow encoding of `tp`, `None` when `tp` is not narrow.  A value
