@@ -1766,7 +1766,7 @@ impl Parser {
             return (Value::Call(op, args), Value::Call(op, again));
         }
         // An answer that lives in a store of this frame is viewed, one of its own is owned.
-        let mut homes: Vec<u16> = tp.depend().iter().copied().collect();
+        let mut homes: Vec<u16> = tp.depend();
         if crate::data::is_dbref(tp.base()) {
             self.answer_homes(&given, &mut homes);
         }

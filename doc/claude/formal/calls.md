@@ -96,8 +96,9 @@ site.)
                `τ₁ … τₙ`, it answers `ρ` and a direct call may omit every one after them.  It then
                means `fn(p₁: τ₁, …, pₙ: τₙ) -> ρ { f(p₁, …, pₙ) }`: (F-Default) fills the rest at
                each call.  A written type is a parameter's, a field's, a variable's, a function's
-               answer or an element's; two arms or two elements that name no type give each other
-               none.  A lambda and a variable have only the type they were given.
+               answer or an element's, or the one a variable has by an earlier assignment; two arms
+               or two elements that name no type give each other none.  A lambda and a variable
+               have only the type they were given.
   (F-Default-Field)  a field's `= e` default fills the field at EACH construction that omits
                it, after every field that construction writes and in declaration order, with
                `$` bound to the record as it stands — so a default (`= e` or `init(e)`) reads,
