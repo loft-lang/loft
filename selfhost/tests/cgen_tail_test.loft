@@ -3,8 +3,9 @@
 
 // @PLN91 strand 12 — `cgen_tail.loft` answers what `src/c/tail.rs` answers (`@FR-R-CTail`): that
 // module's own unit tests, cell for cell.
+// @ARGS: --lib lib/loft_cgen/src
 
-// The module alone, found by the harness's `--lib lib/loft_cgen/src`: it imports nothing, and
+// The module alone, found by `--lib lib/loft_cgen/src`: it imports nothing, and
 // `use loft_cgen;` would compile the whole generator for it.
 use cgen_tail;
 

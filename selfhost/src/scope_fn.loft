@@ -1188,3 +1188,25 @@ pub fn owns_par_row(f: ir::Function, v: integer, value: ir::Node, row: integer) 
   ds = deps(f, v);
   reads_par_row(value, row) && len(ds) == 1 && fn_label(f, ds[0]!).starts_with("_par_len_")
 }
+
+// Does an inline generator handle passed to `fn_nr` need a holder of its own (`@FR-G-Hold`)?
+pub fn inline_handle_needs_holder(b: ir::Bundle, fn_nr: integer) -> boolean {
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
+    return false;
+  }
+  d = b.data.definitions[fn_nr]!;
+  if d.name == "OpCoroutineNext" || d.name == "OpCoroutineExhausted" {
+    return true;
+  }
+  binds::loft_defined(b, fn_nr) && !(base(d.returned[0] ?? ir::TyVoid) is TyIterator)
+}
+
+// `trim_start_matches('_')`.
+pub fn strip_underscores(t: text) -> text {
+  i = 0;
+  #decreases len(t) - i
+  while i < len(t) && t[i] == '_' {
+    i += 1;
+  }
+  t[i..]
+}

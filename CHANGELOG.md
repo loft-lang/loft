@@ -28,6 +28,11 @@ dependency was passed over without a word; in your own package it is now an erro
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
 also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
 
+**A closure kept from a loop cannot read a list that the loop still changes.**  In
+`for e in v { if e.n == k { v.remove(0); f = fn() { e.n + len(v) }; } }` the closure keeps `e`, which
+belongs to one pass, and `v`, which later passes change.  It gave the right answer and left a record
+behind.  It is now refused.  Copy the list inside the loop, `own = v`, and use `own` in the closure.
+
 **A closure cannot keep a part of a value that has no name, where releasing that value runs an
 `operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
 that was already released, or its `drop` was lost; a few such programs were right and are refused
