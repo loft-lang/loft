@@ -1578,9 +1578,9 @@ static uint32_t loft_st_claim_at(loft_cx *cx, loft_store_t *s, uint32_t pos, uin
     if (pos == LOFT_ST_PRIMARY) s->released_root = 0;
     uint32_t base = LOFT_ST_PRIMARY;
     for (;;) {
-        int32_t h = loft_st_i32(cx, s, base, 0);
+        int32_t h = base < s->size ? loft_st_i32(cx, s, base, 0) : 0;
         uint32_t bsz = (uint32_t) (h < 0 ? -h : h);
-        if (base >= s->size || bsz == 0) { fputs("loft: claim_at past the store's end\n", stderr); abort(); }
+        if (bsz == 0) { fputs("loft: claim_at past the store's end\n", stderr); abort(); }
         if (pos < base + bsz) break;
         base += bsz;
     }
