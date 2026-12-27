@@ -1403,8 +1403,19 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
 // call cannot know which function the value holds, so it mints what the widest candidate wants
 // (`Data::fnref_text_buffers`), and the call trims the frame to what the target declares.  Only
 // the caller can supply them: a `&text` points into the caller's frame (loft#1116).
+//
+// The count grows where a wider function stands below this body, so only the first buffer draws
+// from the numbering the two passes share; the others are the second pass's own.
 pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, ret: ir::TypeT) -> vector<integer> {
-  [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
+  out: vector<integer> = [];
+  for i in 0..fnref_text_buffers(e, params, ret) {
+    if i == 0 {
+      out += [el_vars::work_text(vars)];
+    } else if !e.first_pass {
+      out += [el_vars::work_text_p2(vars)];
+    }
+  }
+  out
 }
 
 // For a text result: the most hidden text buffers any text function of `params` visible
