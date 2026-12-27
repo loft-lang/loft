@@ -513,7 +513,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // not outlive its source, and the source's source is a source too (`@FR-O-Borrow`).
   depend: vector<integer> = [];
   pending = scope_fn::deps(f, v);
-  seen: vector<integer> = [];
+  // `v` itself is bound here, not reserved: two locals can each borrow from the other (`tl = f(c);
+  // c = tl!`), and a `v` reserved in its own bind had its next one read as the first (loft#3247).
+  seen: vector<integer> = [v];
   #ends "each variable is expanded once: seen holds it, and only variables below count(f) push their deps"
   while len(pending) > 0 {
     d = pending[len(pending) - 1]!;

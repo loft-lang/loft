@@ -2343,9 +2343,10 @@ pub fn tag_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, slot: ir::TypeT, 
       }
       return ir::NdInsert { items: items[0..len(items) - 1] + [ri!] };
     },
-    // (A leaf that leaves the function answers nothing here.)
-    NdReturn => {
-      return n;
+    // (A leaf that leaves the function answers nothing here.  A node of its own, as every other
+    // arm makes: answering `n` itself makes the result a view of the caller's tree.)
+    NdReturn { inner } => {
+      return ir::NdReturn { inner: inner };
     },
     _ => {}
   }

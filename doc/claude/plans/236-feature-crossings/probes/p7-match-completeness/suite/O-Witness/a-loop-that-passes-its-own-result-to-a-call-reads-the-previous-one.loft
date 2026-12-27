@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A name rebound in a loop to `if … { a view } else { f(…, name) }` holds what the previous round
+// made, whatever else the name may borrow from after the loop: the call never builds into the
+// store its argument reads (@FR-O-Witness, @FR-O-Borrow, loft#3247).
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+
+enum Node { Lit { v: integer }, Two { a: Node, b: Node }, Nil }
+struct Arm { guard: Node?, code: Node }
+
+fn two(a: Node, b: Node) -> Node { Two { a: a, b: b } }
+
+fn may(n: Node, k: integer) -> Node? {
+  if k == 0 {
+    return n;
+  }
+  if k == 1 {
+    return null;
+  }
+  Two { a: n, b: Nil }
+}
+
+fn show(n: Node) -> text {
+  match n { Lit { v } => "{v}", Two { a, b } => "({show(a)} {show(b)})", Nil => "." }
+}
+
+// The arm numbered `open` has no guard.
+fn arms(open: integer) -> vector<Arm> {
+  [for i in 0..3 { Arm { guard: if i == open { null } else { Lit { v: 10 + i } }, code: Lit { v: i } } }]
+}
+
+fn listed(out: vector<Arm>) -> text {
+  t = "";
+  for a in out { t += show(a.code); }
+  t
+}
+
+fn by_if(out: vector<Arm>, k: integer) -> text {
+  chain: Node = Nil;
+  for i in rev(0..len(out)) {
+    ca = out[i]!;
+    chain = if ca.guard == null { ca.code } else { two(ca.code, chain) };
+  }
+  tl = may(chain, k);
+  if tl != null {
+    chain = tl!;
+  }
+  show(chain)
+}
+
+fn by_match(out: vector<Arm>, k: integer) -> text {
+  chain: Node = Nil;
+  for ca in out {
+    chain = match ca.guard { null => ca.code, _ => two(ca.code, chain) };
+  }
+  tl = may(chain, k);
+  if tl != null {
+    chain = tl!;
+  }
+  show(chain)
+}
+
+fn from_a_view(out: vector<Arm>, k: integer) -> text {
+  chain = out[1]!.code;
+  for i in 0..3 {
+    ca = out[i]!;
+    chain = if ca.guard == null { ca.code } else { two(ca.code, chain) };
+  }
+  tl = may(chain, k);
+  if tl != null {
+    chain = tl!;
+  }
+  show(chain)
+}
+
+fn both_in_the_loop(out: vector<Arm>, k: integer) -> text {
+  chain: Node = Nil;
+  for ca in out {
+    chain = if ca.guard == null { ca.code } else { two(ca.code, chain) };
+    tl = may(chain, k);
+    if tl != null {
+      chain = tl!;
+    }
+  }
+  show(chain)
+}
+
+#test
+fn test_each_round_reads_what_the_one_before_made() {
+  a = "{by_if(arms(9), 0)} {by_if(arms(9), 1)} {by_if(arms(9), 2)}";
+  assert(a == "(0 (1 (2 .))) (0 (1 (2 .))) ((0 (1 (2 .))) .)", "an if: {a}");
+  b = "{by_match(arms(9), 0)} {by_match(arms(9), 1)} {by_match(arms(9), 2)}";
+  assert(b == "(2 (1 (0 .))) (2 (1 (0 .))) ((2 (1 (0 .))) .)", "a match: {b}");
+  c = "{from_a_view(arms(9), 0)} {from_a_view(arms(9), 1)}";
+  assert(c == "(2 (1 (0 1))) (2 (1 (0 1)))", "a view first: {c}");
+  d = "{both_in_the_loop(arms(9), 0)} {both_in_the_loop(arms(9), 1)} {both_in_the_loop(arms(9), 2)}";
+  assert(d == "(2 (1 (0 .))) (2 (1 (0 .))) ((2 ((1 ((0 .) .)) .)) .)", "both in the loop: {d}");
+}
+
+#test
+fn test_a_round_that_takes_the_borrowed_arm() {
+  a = "{by_if(arms(0), 0)} {by_if(arms(1), 0)} {by_if(arms(2), 0)}";
+  assert(a == "0 (0 1) (0 (1 2))", "an if: {a}");
+  b = "{by_match(arms(0), 0)} {by_match(arms(1), 0)} {by_match(arms(2), 0)}";
+  assert(b == "(2 (1 0)) (2 1) 2", "a match: {b}");
+  c = "{both_in_the_loop(arms(1), 0)} {both_in_the_loop(arms(1), 2)}";
+  assert(c == "(2 1) ((2 (1 .)) .)", "both in the loop: {c}");
+}
+
+#test
+fn test_the_list_the_arms_live_in_is_whole_afterwards() {
+  out = arms(1);
+  a = "{by_if(out, 2)} {by_match(out, 0)} {from_a_view(out, 2)} {both_in_the_loop(out, 2)} {listed(out)}";
+  assert(a == "((0 1) .) (2 1) ((2 1) .) ((2 (1 .)) .) 012", "{a}");
+}
