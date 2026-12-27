@@ -762,6 +762,10 @@ release refuses it and says so, rather than reading it wrong.
 `vector<R?>`, and `h.r ?? k.r` over `R?` fields, answered a record with every field at zero where
 both sides were null (#3232).
 
+**A loop that feeds a record back to the call that made it reads the previous round.**  With
+`c = if stop { x.t } else { wrap(c) }`, where `c` could later borrow from another place too, the
+call built its answer over its own argument, and the result was wrong without a message (#3247).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).

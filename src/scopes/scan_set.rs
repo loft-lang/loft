@@ -1191,7 +1191,10 @@ impl Scopes<'_> {
         // scope's exit while `v` still reads through the chain (`ops = block[0].operators` for
         // a `match` capture `block` of a call's result: `ops` → `_mv_block` → `_match_subj`).
         let mut pending: Vec<u16> = function.tp(v).depend().clone();
-        let mut seen: Vec<u16> = Vec::new();
+        // `v` itself is bound here, not reserved: two locals can each borrow from the other
+        // (`tl = f(c); c = tl!`), and a `v` reserved in its own bind had its next one read as the
+        // first (loft#3247).
+        let mut seen: Vec<u16> = vec![v];
         while let Some(d) = pending.pop() {
             if seen.contains(&d) {
                 continue;
