@@ -399,13 +399,33 @@ fn arg_with(x: Cx, w: W, operand: ir::Node, later_writes: boolean, ind: integer)
   shape = shape_of_kind(value.kind);
   if value.kind == K_TUP || value.kind == K_PTR {
     held_tuple = temp(w, value.tup);
-    line(w, ind, "{held_tuple} = {value.code};");
+    if (bare_operand is NdVar) && tuple_has_text(value.tup) {
+      // The variable keeps its texts; the temporary owns copies, which it frees.
+      copy_tuple_members(w, held_tuple, value.code, value.tup, ind);
+    } else {
+      line(w, ind, "{held_tuple} = {value.code};");
+    }
     return E { code: held_tuple, kind: value.kind, tup: value.tup };
   }
   code = if shape == "bool" { as_bool(w, value) } else { value.code };
   t = temp(w, shape);
   line(w, ind, "{t} = {code};");
   E { code: t, kind: kind_of(shape) }
+}
+
+// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+fn copy_tuple_members(w: W, to: text, from: text, shape: text, ind: integer) {
+  for m in tuple_members(shape) {
+    at = "{to}.f{m#index}";
+    read = "{from}.f{m#index}";
+    if m == "text" {
+      line(w, ind, "loft_text_set(cx, &{at}, loft_view(cx, &{read}));");
+    } else if is_tuple(m) {
+      copy_tuple_members(w, at, read, m, ind);
+    } else {
+      line(w, ind, "{at} = {read};");
+    }
+  }
 }
 
 // `plain_form`: the plain C form of an integer operator `opt_range` may prove fault-free.

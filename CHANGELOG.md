@@ -758,6 +758,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A tuple with a text keeps it when a later argument runs statements.**  Natively, in
+`read(x, { w = "{n}"; (n, w) })` the text of `x` was released during the call, and `x` had lost it
+afterwards.
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
