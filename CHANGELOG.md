@@ -710,6 +710,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure and the frame share a part of a value that has no name, where the part is bound once.**
+In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
+a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
+a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
+
 **A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
 lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
 without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
