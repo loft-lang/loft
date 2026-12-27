@@ -73,6 +73,8 @@ selfhost_files! {
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_new_tests_pass => "new_test.loft",
     the_selfhost_op_names_tests_pass => "op_names_test.loft",
+    the_selfhost_out_libraries_tests_pass => "out_libraries_test.loft",
+    the_selfhost_production_tests_pass => "production_test.loft",
     the_selfhost_package_tests_pass => "package_test.loft",
     the_selfhost_publish_tests_pass => "publish_test.loft",
     the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
@@ -124,7 +126,13 @@ fn selfhost_file_passes(file: &str) {
         &["selfhost/src", "lib/process/src"]
     } else if file == "develop_test.loft" {
         &["selfhost/src"]
-    } else if file == "superseded_lib_test.loft" {
+    } else if [
+        "superseded_lib_test.loft",
+        "out_libraries_test.loft",
+        "production_test.loft",
+    ]
+    .contains(&file)
+    {
         &["lib/process/src"]
     } else if file.starts_with("cgen_") {
         &["lib/loft_cgen/src"]

@@ -4,6 +4,7 @@ ends = ["fn:counts_up", "fn:counts_down", "fn:walks", "fn:flag_loop", "fn:never_
 small = ["fn:adds_one", "fn:small_total", "fn:keeps_all"]
 open = ["fn:keeps_some"]
 short = ["fn:joins"]
+formatted = ["fn:joins_formatted", "fn:shows_each"]
 named = ["fn:joins_capped"]
 
 [profile.ends]
@@ -30,4 +31,9 @@ data_budget = 8_000
 allow_libs = ["code"]
 max_input_n = 10
 max_string_len = 100
+data_budget = 8_000
+
+[profile.formatted]
+allow_libs = ["code"]
+max_input_n = 10
 data_budget = 8_000

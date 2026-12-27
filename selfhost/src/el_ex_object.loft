@@ -1161,6 +1161,26 @@ pub fn fn_member_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   fn_number_write(e, vars, r, pos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, ft)
 }
 
+// `@FR-L-Escape`: a call's answer, and a local that ever held a closure, may carry a closure record, and a
+// struct field has no way to take one over; true when that was said of `val`, about to be written there.
+// The first pass gives no answer: a local's closure may only be known after it.
+pub fn unkept_closure(e: el::El, vars: el_vars::Vars, val: ir::Node) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  what = match el_ir::unspan(val) {
+    NdVar { n: v } => if fn_local_captures(vars, v, 0) { "held in a variable" } else { "" },
+    NdCall { def_nr: _, args: _ } => "answered by a call",
+    NdCallRef { var: _, args: _ } => "answered by a call",
+    _ => ""
+  };
+  if what == "" {
+    return false;
+  }
+  el::diag_error(e, -1, "a closure {what} cannot be stored in a struct field: {FN_FIELD_CURE}");
+  true
+}
+
 // `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
 // `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
 // value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`

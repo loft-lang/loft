@@ -23,6 +23,14 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
+`data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
+text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
+
+**A compiled program holds a store it loads over the network to `LOFT_MAX_DOWNLOAD` too.**  The
+interpreter always did: past 512 MiB, or what the setting says, the load is refused.  A setting that
+does not read as a size is now said, and the standard limit stays.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
@@ -618,6 +626,13 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
 
 **A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
 `if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every

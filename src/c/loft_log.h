@@ -786,6 +786,25 @@ static void loft_log_end(loft_cx *cx) {
     loft_log_shut(cx);
 }
 
+/* The logger as a program starts with it, for the next program of this process: its settings are read
+ * again, and what this context counted and opened is released.  No other thread logs. */
+static void loft_log_forget(loft_cx *cx) {
+    loft_log_conf *cf = loft_log_settings(cx);
+    loft_log_end(cx);
+    cx->log_gen = 0;
+    free(loft_lg.file);
+    free(loft_lg.base);
+    while (cf) {
+        loft_log_conf *earlier = cf->earlier;
+        for (size_t i = 0; i < cf->nlevels; i++) free(cf->levels[i].key);
+        free(cf->levels);
+        free(cf->path);
+        free(cf);
+        cf = earlier;
+    }
+    memset(&loft_lg, 0, sizeof loft_lg);
+}
+
 /* `limited`: 0 for a report that carries a limit of its own, which is written past the rate limit
  * and counted nowhere. */
 static void loft_log_put(loft_cx *cx, int sev, loft_str message, loft_str file, loft_word line, int limited) {

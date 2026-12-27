@@ -53,6 +53,10 @@ static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;
 static uint32_t loft_crt_cur_pc = 0;
 #define LOFT_STRICT_ON (loft_crt_strict_on > 0)
+/* A program's faults go to its log in a production run (`@C66`), though a test's jump is armed for
+ * the ones that stop it; a test's never do. */
+static int loft_crt_program;
+#define LOFT_LOGS_FAULTS(cx) (loft_crt_program || !(cx)->in_test)
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
 #define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
 static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
@@ -1672,31 +1676,44 @@ void loft_crt_log(int64_t sev, const char *m, int64_t mlen, const char *f, int64
     else loft_log_fatal(cx, ms, fs, line);
 }
 
+/* The most a download may hold (`LOFT_MAX_DOWNLOAD`), 0 for no limit. */
+int64_t loft_crt_max_download(void) {
+    uint64_t n = loft_max_body(&loft_main_cx);
+    return n > (uint64_t) INT64_MAX ? 0 : (int64_t) n;
+}
+
+/* Nothing for `ms` milliseconds. */
+void loft_crt_nap(int64_t ms) { loft_sock_nap(&loft_main_cx, ms); }
+
+/* Is a program run, rather than a test?  Its production log then takes the faults it goes on past. */
+void loft_crt_program_run(int64_t on) {
+    loft_crt_program = on != 0;
+    loft_fault_logger = on ? loft_log_production_fault : 0;
+    loft_locked_logger = on ? loft_log_locked_write : 0;
+    LOFT_PUB_SET(loft_had_fatal, 0);
+}
+
+/* Did a production run log a fault it went on past?  It then ends with 1, as a compiled one does. */
+int64_t loft_crt_had_fatal(void) {
+    int v;
+    LOFT_PUB_GET(loft_had_fatal, v);
+    return v != 0;
+}
+
+/* The interpreter's own fault, one call too many: its record in a production run's log. */
+void loft_crt_log_overflow(const char *m, int64_t mlen, const char *f, int64_t flen, int64_t line) {
+    loft_cx *cx = &loft_main_cx;
+    if (loft_crt_program)
+        loft_log_production_fault(cx, LOFT_SEV_FATAL, "stack_overflow", "", loft_crt_str(cx, m, mlen), loft_crt_str(cx, f, flen), line);
+}
+
 /* `__log_on(severity, file)` (`@FR-R-QuietLog`): would `loft_crt_log` write such a record now? */
 int64_t loft_crt_log_on(int64_t sev, const char *f, int64_t flen) {
     loft_cx *cx = &loft_main_cx;
     return loft_log_on(cx, sev, loft_crt_str(cx, f, flen));
 }
 
-/* The logger as a program starts with it, for the next program of this process: its settings are
- * read again, and what this context counted and opened is released.  No other thread logs. */
-void loft_crt_log_reset(void) {
-    loft_cx *cx = &loft_main_cx;
-    loft_log_conf *cf = loft_log_settings(cx);
-    loft_log_end(cx);
-    cx->log_gen = 0;
-    free(loft_lg.file);
-    free(loft_lg.base);
-    while (cf) {
-        loft_log_conf *earlier = cf->earlier;
-        for (size_t i = 0; i < cf->nlevels; i++) free(cf->levels[i].key);
-        free(cf->levels);
-        free(cf->path);
-        free(cf);
-        cf = earlier;
-    }
-    memset(&loft_lg, 0, sizeof loft_lg);
-}
+void loft_crt_log_reset(void) { loft_log_forget(&loft_main_cx); }
 
 /* ── The `#c_twin` routines of crt.loft's typed byte reads and writes: each loads or stores
  * its width at `at` in the `n` bytes of `b`, little-endian as the host is; outside the bytes a

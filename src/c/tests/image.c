@@ -51,8 +51,25 @@ static void an_image_cut_short_is_refused(void) {
     CHECK(!loft_image_refusal(cx, (const uint8_t *) words, 32, why, sizeof why, 0));
 }
 
+/* A number taken for scratch work comes back: a load's compaction uses one each time. */
+static void a_scratch_stores_number_is_used_again(void) {
+    uint16_t first = loft_store_scratch(cx, 100);
+    SAME(cx->stores[first].size, 100);
+    for (int i = 0; i < 200; i++) {
+        loft_store_drop(cx, first);
+        SAME(loft_store_scratch(cx, 8), first);
+    }
+    uint16_t beside = loft_store_scratch(cx, 8);
+    CHECK(beside != first, "one in use is not handed out");
+    loft_store_drop(cx, first);
+    SAME(loft_store_scratch(cx, 8), first);
+    loft_store_drop(cx, first);
+    loft_store_drop(cx, beside);
+}
+
 int main(void) {
     RUN(a_crafted_image_is_refused);
     RUN(an_image_cut_short_is_refused);
+    RUN(a_scratch_stores_number_is_used_again);
     DONE();
 }

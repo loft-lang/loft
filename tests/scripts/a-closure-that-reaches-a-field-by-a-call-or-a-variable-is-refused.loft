@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-Escape: a struct field takes a closure over from a lambda written in place only.  Whether the
+// answer of a call, or a local, holds one is not known where it is stored, so both are refused, in a
+// literal and in an assignment, at any depth: loft in loft accepted the call's answer, wrote the
+// function alone and crashed when it was called.
+
+struct Host { r: fn(integer) -> integer, n: integer }
+struct Outer { h: Host }
+struct Given { r: fn(integer) -> integer = asker(4), n: integer }
+
+fn plain(a: integer) -> integer { a }
+fn asker(n: integer) -> fn(integer) -> integer {
+  k = [n];
+  fn(a: integer) -> integer { a + k[0]! }
+}
+
+// @EXPECT_ERROR: a closure answered by a call cannot be stored in a struct field
+fn test_a_literal() { h = Host { r: asker(3), n: 1 }; assert(h.r(1) == 4, "literal"); }
+
+// @EXPECT_ERROR: a closure answered by a call cannot be stored in a struct field
+fn test_an_assignment() { h = Host { r: plain, n: 1 }; h.r = asker(3); assert(h.r(1) == 4, "assigned"); }
+
+// @EXPECT_ERROR: a closure answered by a call cannot be stored in a struct field
+fn test_a_nested_field() { o = Outer { h: Host { r: plain, n: 1 } }; o.h.r = asker(3); assert(o.h.r(1) == 4, "nested"); }
+
+// @EXPECT_ERROR: a closure answered by a call cannot be stored in a struct field
+fn test_a_default() { g = Given { n: 1 }; assert(g.r(1) == 5, "default"); }
+
+// @EXPECT_ERROR: a closure held in a variable cannot be stored in a struct field
+fn test_a_local() { h = Host { r: plain, n: 1 }; f = asker(3); h.r = f; assert(h.r(1) == 4, "local"); }

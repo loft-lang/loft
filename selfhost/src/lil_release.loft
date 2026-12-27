@@ -407,8 +407,14 @@ pub fn no_release(pkg: const Package, range: text, rules: const Rules) -> text {
   yanked: vector<text> = [];
   deprecated: vector<text> = [];
   why = "";
+  // A release in range that is neither: only the loft it needs kept it out, so a newer loft is the cure,
+  // whatever else in the range is held.
+  too_new = -1;
   for r in pkg.releases {
     if satisfies(r.version, range) {
+      if !r.yanked && r.deprecated == "" && (!r.prerelease || rules.prereleases) && !floor_admits(r.floor, rules.running) {
+        if too_new < 0 || compare(r.version, pkg.releases[too_new]!.version) > 0 { too_new = r#index; }
+      }
       if r.yanked { yanked += [r.version]; }
       if r.deprecated != "" {
         deprecated += [r.version];
@@ -416,7 +422,9 @@ pub fn no_release(pkg: const Package, range: text, rules: const Rules) -> text {
       }
     }
   }
-  because = if len(yanked) > 0 {
+  because = if too_new >= 0 {
+    " — {pkg.releases[too_new]!.version} needs loft {pkg.releases[too_new]!.floor}; this is loft {rules.running}; update loft, or widen the constraint"
+  } else if len(yanked) > 0 {
     " — every version that matches is yanked ({yanked.join(", ")}); raise the constraint, or ask for one by exact version to take it anyway"
   } else if len(deprecated) > 0 {
     " — every version that matches is deprecated ({deprecated.join(", ")}): {why}; raise the constraint"
