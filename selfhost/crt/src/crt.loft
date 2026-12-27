@@ -3000,6 +3000,39 @@ pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
   c_foreground(all, all.size(), ms)
 }
 
+fn c_measured_run(words: text, wlen: integer) -> integer;
+#c "loft_crt_measured_run" "int64_t(const char*, int64_t)"
+
+fn c_measured_peak() -> integer;
+#c "loft_crt_measured_peak" "int64_t(void)"
+
+fn c_measured_cpu() -> integer;
+#c "loft_crt_measured_cpu" "int64_t(void)"
+
+fn c_own_peak() -> integer;
+#c "loft_crt_own_peak" "int64_t(void)"
+
+fn c_own_cpu() -> integer;
+#c "loft_crt_own_cpu" "int64_t(void)"
+
+pub const NOT_STARTED = -1;
+
+// Run a program with this one's streams and keep what the end of it told: `measured_peak_kib` and
+// `measured_cpu_ms`, with those of the processes it waited for.  Its exit code, 1 where a signal
+// ended it, `NOT_STARTED` where there is no such program (or on Windows).
+pub fn measured_run(words: vector<text>) -> integer {
+  all = "";
+  for w in words { all += "{w}\0"; }
+  c_measured_run(all, all.size())
+}
+
+pub fn measured_peak_kib() -> integer { c_measured_peak() }
+pub fn measured_cpu_ms() -> integer { c_measured_cpu() }
+
+// What this process has cost so far: 0 where the system does not say.
+pub fn own_peak_kib() -> integer { c_own_peak() }
+pub fn own_cpu_ms() -> integer { c_own_cpu() }
+
 fn c_error_is_terminal() -> integer;
 #c "loft_crt_error_is_terminal" "int64_t(void)"
 

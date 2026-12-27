@@ -9,6 +9,7 @@
 
 use ir;
 use lil_test_run;
+use lil_build_times;
 use lil_c_driver;
 use lil_manifest;
 use lil_develop;
@@ -176,7 +177,7 @@ pub fn run_project_build(std: ir::Bundle, runtime_dir: text, args: vector<text>,
     if rc_e != 0 {
       return rc_e;
     }
-    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs);
+    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs, lil_build_times::start());
     if !built.ok {
       eprint(built.stderr);
       return built.exit_code;

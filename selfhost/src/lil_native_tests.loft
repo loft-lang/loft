@@ -9,6 +9,7 @@
 use ir;
 use cgen;
 use crt;
+use lil_build_times;
 use lil_c_driver;
 use lil_per_file;
 use lil_test_ann;
@@ -36,7 +37,7 @@ fn prepared(std: ir::Bundle, path: text, cli_libs: vector<text>, cli_project: te
   }
   held = lil_per_file::hold_state(path);
   dirs = lil_test_run::library_dirs(path, cli_libs, cli_project, ann);
-  Apart { build: lil_per_file::prepare(std, path, dirs, loft_root), held: held }
+  Apart { build: lil_per_file::prepare(std, path, dirs, loft_root, lil_build_times::start()), held: held }
 }
 
 fn let_go(a: Apart, path: text) {
@@ -260,7 +261,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     c_path = "{tmp_base}/t_{idx}.c";
     _ = file(c_path).write(unit_c);
-    built = lil_c_driver::compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs);
+    built = lil_c_driver::compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs, lil_build_times::start());
     _ = delete(c_path);
     if !built.ok {
       if built.stderr != "" {

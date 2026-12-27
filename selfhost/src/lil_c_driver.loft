@@ -24,6 +24,7 @@ use lil_fault;
 use lil_tls;
 use sidecars;
 use header_refusals;
+use lil_build_times;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -33,6 +34,24 @@ pub const TIER_DEBUG = 3;
 fn split_unit_mark() -> text {
   open = "/";
   "{open}*@LOFT_UNIT "
+}
+
+pub fn self_exe_path() -> text {
+  ov = env_variable("LOFT_SELF_EXE") ?? "";
+  if ov != "" && exists(ov) {
+    return ov;
+  }
+  pdir = program_directory();
+  if pdir != "" && exists("{pdir}/loft") {
+    return "{pdir}/loft";
+  }
+  if pdir != "" && exists("{pdir}/loft.exe") {
+    return "{pdir}/loft.exe";
+  }
+  if exists("/proc/self/exe") {
+    return "/proc/self/exe";
+  }
+  "loft"
 }
 
 pub fn make_cmd(prog: text, extra: vector<text>) -> process::Command {
@@ -329,7 +348,12 @@ pub struct BuiltBinary {
 }
 
 // Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.
-pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer) -> BuiltBinary {
+// What the front end of `placed`'s program spent on each file, for the build's table of costs.
+pub fn front_costs(times: lil_build_times::Report, placed: per_file::PlacedState) {
+  times.front = [for c in placed.file_costs { lil_build_times::FrontCost { file: c.file, ms: c.us / 1000 } }];
+}
+
+pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, times: lil_build_times::Report) -> BuiltBinary {
   cc = cc_program();
   if cc == "" {
     return BuiltBinary { ok: false, exe_path: "", stderr: "loft: no C compiler found (set LOFT_CC or CC)", exit_code: 1 };
@@ -377,7 +401,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     if !no_cache {
       _ = mkdir_all(ucache_dir);
     }
+    lil_build_times::since_mark(times, "program front end", "this process");
     parts = c_src.split_text(mark);
+    // Each unit's row in the table of costs, by the file it holds, and the rows of the units to
+    // compile with where each one's cost is told.
+    unit_rows: vector<lil_build_times::Row> = [];
+    todo_row: vector<integer> = [];
+    todo_size: vector<integer> = [];
     objs: vector<text> = [];
     todo_cmd: vector<process::Command> = [];
     todo_uo: vector<text> = [];
@@ -397,6 +427,11 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       body = part[end_head + 3..part.size()];
       def_flag = if first_unit { "-DLOFT_SPLIT_OWN" } else { "-DLOFT_SPLIT_USE" };
       first_unit = false;
+      holds = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
+      unit_row = lil_build_times::empty_row(holds, prog_path);
+      unit_row.unit_bytes = body.size();
+      unit_row.front_ms = lil_build_times::front_ms(times, holds);
+      unit_rows += [unit_row];
       ukey = fnv_hex([cc, runtime_dir, split_flags.join(" "), def_flag, body]);
       uo = "{split_dir}/u_{idx}.o";
       objs += [uo];
@@ -405,8 +440,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         continue;
       }
       if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
-        uf = if role_head.starts_with("file ") { role_head[5..role_head.size()] } else { role_head };
-        eprintln("per-file: compile {uf}");
+        eprintln("per-file: compile {holds}");
       }
       uc = "{split_dir}/u_{idx}.c";
       _ = file(uc).write(body);
@@ -415,7 +449,9 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       } else {
         split_flags + [def_flag, "-I{runtime_dir}", "-c", uc, "-o", uo]
       };
-      todo_cmd += [make_cmd(cc, uargs)];
+      todo_cmd += [lil_build_times::command(times, self_exe_path(), "{uo}.peak", cc, uargs)];
+      todo_row += [len(unit_rows) - 1];
+      todo_size += [body.size()];
       todo_uo += [uo];
       todo_cached += [cached_o];
     }
@@ -423,7 +459,15 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     // time share them: a unit another build is compiling is put off, and taken from the cache once
     // that build has kept it.
     width = units_jobs();
-    to_start: vector<integer> = [for i in 0..len(todo_cmd) { i }];
+    // The largest first, so no large one is left to run alone at the end.
+    to_start: vector<integer> = [];
+    for i in 0..len(todo_cmd) {
+      before = len([for j in to_start if todo_size[j]! >= todo_size[i]! { 1 }]);
+      to_start = to_start[0..before] + [i] + to_start[before..];
+    }
+    compiles_begun = lil_build_times::clock();
+    begun_at: vector<integer> = [for _ in 0..len(todo_cmd) { 0 }];
+    procs: vector<lil_build_times::Proc> = [];
     act_claim: vector<integer> = [];
     act_i: vector<integer> = [];
     act_p: vector<process::Process> = [];
@@ -450,6 +494,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           }
         }
         to_start.remove(at);
+        begun_at[k] = lil_build_times::clock();
         pr = todo_cmd[k]!.start();
         act_i += [k];
         act_p += [pr];
@@ -471,6 +516,11 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
         if act_p[ai]!.wait(wms) {
           k = act_i[ai]!;
           cd = act_p[ai]!.code;
+          wall = lil_build_times::clock() - begun_at[k]!;
+          used = lil_build_times::usage("{todo_uo[k]!}.peak");
+          unit_rows[todo_row[k]!]!.cc_ms = wall;
+          unit_rows[todo_row[k]!]!.cc_kib = used.peak_kib;
+          procs += [lil_build_times::Proc { what: unit_rows[todo_row[k]!]!.file.basename(), wall_ms: wall, used: used }];
           if cd == 0 && !no_cache {
             _ = lil_kept_file::keep(todo_uo[k]!, todo_cached[k]!, tmp_tag);
           }
@@ -483,6 +533,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           if cd != 0 {
             // Re-run the failing unit once synchronously to capture its exact compiler diagnostic on stderr.
             run_res = todo_cmd[k]!.run(timeout: timeout_ms);
+            _ = lil_build_times::usage("{todo_uo[k]!}.peak");
             failed = true;
             break;
           }
@@ -495,6 +546,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       pr.stop();
       crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
+    lil_build_times::phase(times, "C compiles", width, compiles_begun, procs, len(objs) - len(procs), "");
+    lil_build_times::record(if times.dir != "" { times.dir } else if no_cache { "" } else { ucache_dir }, unit_rows);
     if !failed {
       for sh in shims {
         so = "{split_dir}/shim_{sh#index}.o";
@@ -518,8 +571,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       } else {
         flags + objs + link_libs + ["-o", tmp_exe]
       };
-      run_res = make_cmd(cc, largs).run(timeout: timeout_ms);
+      link_begun = lil_build_times::clock();
+      link_peak = "{tmp_exe}.peak";
+      run_res = lil_build_times::command(times, self_exe_path(), link_peak, cc, largs).run(timeout: timeout_ms);
+      link_cost = lil_build_times::Proc { what: "link", wall_ms: lil_build_times::clock() - link_begun, used: lil_build_times::usage(link_peak) };
+      lil_build_times::phase(times, "link", 1, link_begun, [link_cost], 0, "");
     }
+    lil_build_times::finish(times, width);
     for o in objs {
       _ = delete(o);
     }

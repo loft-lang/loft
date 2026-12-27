@@ -487,6 +487,7 @@ fn copy_placed_state(dst: &per_file::PlacedState, src: per_file::PlacedState) {
   if src.per_file {
     dst = per_file::clone_placed(src);
   }
+  dst.file_costs = [for c in src.file_costs { c }];
 }
 
 pub fn compile_bundle_with_diags(

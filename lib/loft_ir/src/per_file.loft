@@ -207,6 +207,43 @@ pub struct PlacedState {
   // A placed function has the second from its own header.
   pub marks: vector<text>,
   pub declared: vector<integer>,
+  // How long the front end was at work on each file, in microseconds, where a build's times are asked
+  // for (`work_on`); no header and no sidecar holds it.
+  pub file_costs: vector<FileCost>,
+  cost_file: text,
+  cost_since: integer
+}
+
+pub struct FileCost {
+  pub file: text,
+  pub us: integer
+}
+
+// The front end turns to `file` ("" for none), and the time since the last turn is the one before it.
+// Answers that one, which a file read in the middle of it hands back at its end.
+pub fn work_on(st: PlacedState, file: text) -> text {
+  asked = env_variable("LOFT_BUILD_TIMES") ?? "";
+  if asked == "" || asked == "0" {
+    return "";
+  }
+  t = ticks() as integer;
+  was = st.cost_file;
+  if was != "" {
+    known = false;
+    for c in st.file_costs {
+      if c.file == was {
+        c.us += t - st.cost_since;
+        known = true;
+        break;
+      }
+    }
+    if !known {
+      st.file_costs += [FileCost { file: was, us: t - st.cost_since }];
+    }
+  }
+  st.cost_file = file;
+  st.cost_since = t;
+  was
 }
 
 // How many parameters function `d` had before its body was read, null where that is not known.
@@ -263,6 +300,9 @@ pub fn empty_placed_state() -> PlacedState {
     passed_on: [],
     marks: [],
     declared: [],
+    file_costs: [],
+    cost_file: "",
+    cost_since: 0
   }
 }
 

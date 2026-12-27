@@ -238,6 +238,7 @@ fn opens_file(e: el::El, items: vector<integer>, k: integer) -> boolean {
 
 pub fn elab_file(e: el::El, file: integer) {
   start_def = len(e.b.data.definitions);
+  worked_on = per_file::work_on(e.placed, e.file);
   e.lambda_roots = [];
   e.lambda_next = [];
   if e.first_pass && e.header_sweep <= 1 && (env_variable("LOFT_WIDTH") ?? "") == "32" && e.file != "" && !e.width32_files.contains(e.file) {
@@ -332,6 +333,7 @@ pub fn elab_file(e: el::El, file: integer) {
   if !e.first_pass {
     el_keys::run_key_checks(e);
   }
+  _ = per_file::work_on(e.placed, worked_on);
 }
 
 // `Parser::walk_ahead` into another file: item `item` of file `source`, read from the file as
@@ -361,6 +363,7 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
       e.lines = [for l in e.walk_files[w]!.lines { l }];
       e.source = source;
       cur_src = source;
+      _ = per_file::work_on(e.placed, e.file);
     }
     e.line = 0;
     e.decl_line = keep_decl_line;
@@ -373,6 +376,7 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
     }
     el_walk::take_back_uses(e);
   }
+  _ = per_file::work_on(e.placed, keep_file);
   e.p = keep_p;
   e.file = keep_file;
   e.lines = keep_lines;

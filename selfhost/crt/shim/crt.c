@@ -5144,6 +5144,103 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
 #endif
 }
 
+#if defined(LOFT_POSIX)
+#include <sys/resource.h>
+#include <sys/wait.h>
+
+static int64_t loft_crt_peak_kib(const struct rusage *ru) {
+#if defined(__APPLE__)
+    return (int64_t) ru->ru_maxrss / 1024;
+#else
+    return (int64_t) ru->ru_maxrss;
+#endif
+}
+
+static int64_t loft_crt_cpu_ms(const struct rusage *ru) {
+    return ((int64_t) ru->ru_utime.tv_sec + ru->ru_stime.tv_sec) * 1000
+        + ((int64_t) ru->ru_utime.tv_usec + ru->ru_stime.tv_usec) / 1000;
+}
+#endif
+
+static int64_t loft_crt_run_peak, loft_crt_run_cpu;
+
+/* Run the program `words` names, each word ended by a NUL, with this one's streams, and keep what the
+ * end of it told: its peak resident size and its processor time, with those of the processes it
+ * waited for.  `fork` and no `vfork`: a child that shares this one's memory counts it as its own.
+ * Its exit code, 1 where a signal ended it, or -1 when it cannot be started. */
+int64_t loft_crt_measured_run(const char *words, int64_t len) {
+    loft_crt_run_peak = loft_crt_run_cpu = 0;
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    int n = 0;
+    for (int64_t i = 0; i < len; i++) n += words[i] == 0;
+    if (!n || words[len - 1]) return -1;
+    char **argv = (char **) calloc((size_t) n + 1, sizeof *argv);
+    if (!argv) return -1;
+    const char *w = words;
+    for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
+    fflush(0);
+    int report[2];
+    if (pipe(report) != 0) {
+        free(argv);
+        return -1;
+    }
+    fcntl(report[1], F_SETFD, FD_CLOEXEC);
+    pid_t parent = getpid(), pid = fork();
+    if (pid == 0) {
+        signal(SIGPIPE, SIG_DFL);
+#if defined(__linux__)
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(0);
+#endif
+        close(report[0]);
+        execvp(argv[0], argv);
+        ssize_t told = write(report[1], "x", 1);
+        (void) told;
+        _exit(127);
+    }
+    (void) parent;
+    free(argv);
+    close(report[1]);
+    char not_there;
+    int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
+    close(report[0]);
+    if (pid < 0) return -1;
+    int status = 0;
+    struct rusage ru;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    /* (The one child this process has.) */
+    if (failed || getrusage(RUSAGE_CHILDREN, &ru) != 0) return -1;
+    loft_crt_run_peak = loft_crt_peak_kib(&ru);
+    loft_crt_run_cpu = loft_crt_cpu_ms(&ru);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+#else
+    (void) words;
+    (void) len;
+    return -1;
+#endif
+}
+
+int64_t loft_crt_measured_peak(void) { return loft_crt_run_peak; }
+int64_t loft_crt_measured_cpu(void) { return loft_crt_run_cpu; }
+
+/* What this process has cost so far: 0 where the system does not say. */
+int64_t loft_crt_own_peak(void) {
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return loft_crt_peak_kib(&ru);
+#endif
+    return 0;
+}
+
+int64_t loft_crt_own_cpu(void) {
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return loft_crt_cpu_ms(&ru);
+#endif
+    return 0;
+}
+
 /* Is what this program writes to its error stream shown by a terminal? */
 int64_t loft_crt_error_is_terminal(void) {
 #if defined(_WIN32)

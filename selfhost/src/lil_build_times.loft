@@ -1,0 +1,303 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68, @PLN249 — what one native build cost: the report of `LOFT_BUILD_TIMES=1`, by phase, and
+// `times.tsv`, one row per file, beside the headers of a per-file build or in the unit cache of
+// another split build (`scripts/unit_times.py` lists the slow ones).
+//
+// A process's peak memory is its own because a loft that holds next to nothing starts it
+// (`loft --measure <report> <program> [args]`): Linux counts in a child's peak what the process
+// that started it held.  Without the switch no process is started that way, nothing is printed, and
+// a row holds the wall clock of its C compile alone.
+
+use crt;
+use process;
+use lil_shim;
+
+pub const MEASURE = "--measure";
+
+const TABLE = "times.tsv";
+const HEAD = "file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram";
+
+// What the end of a process told: null where nothing measured it.
+pub struct Usage {
+  pub peak_kib: integer?,
+  pub cpu_ms: integer?
+}
+
+// One process a phase ran: what it built, and what it cost.
+pub struct Proc {
+  pub what: text,
+  pub wall_ms: integer,
+  pub used: Usage
+}
+
+struct Phase {
+  name: text,
+  width: integer,
+  wall_ms: integer,
+  procs: vector<Proc>,
+  // Work the phase found done already: a unit's object in the cache, a library's header.
+  reused: integer,
+  note: text
+}
+
+// One file's costs; what a build did not measure is null, and its row keeps what it held.
+pub struct Row {
+  pub file: text,
+  pub front_ms: integer?,
+  pub front_kib: integer?,
+  pub cc_ms: integer?,
+  pub cc_kib: integer?,
+  pub unit_bytes: integer?,
+  pub program: text
+}
+
+// How long the front end was at work on a file, under the name it read the file by.
+pub struct FrontCost {
+  pub file: text,
+  pub ms: integer
+}
+
+pub struct Report {
+  pub asked: boolean,
+  begun: integer,
+  // Where the last phase ended: the program's front end is the time from there to the compiles.
+  mark: integer,
+  phases: vector<Phase>,
+  // The headers' directory of a per-file build, which holds the table; "" for another build.
+  pub dir: text,
+  pub front: vector<FrontCost>
+}
+
+pub fn asked() -> boolean {
+  v = env_variable("LOFT_BUILD_TIMES") ?? "";
+  v != "" && v != "0"
+}
+
+pub fn start() -> Report {
+  t = clock();
+  Report { asked: asked(), begun: t, mark: t, phases: [], dir: "", front: [] }
+}
+
+// Milliseconds since the program started.
+pub fn clock() -> integer { ticks() / 1000 }
+
+// `loft --measure <report> <program> [args]`: run the program with this one's streams, write its peak
+// memory to the report and its processor time beside it, and answer its exit code.
+pub fn measure(args: vector<text>) -> integer {
+  if len(args) < 2 {
+    eprintln("loft: {MEASURE} is internal; usage: {MEASURE} <report> <program> [args]");
+    return 2;
+  }
+  code = crt::measured_run(args[1..]);
+  if code == crt::NOT_STARTED {
+    eprintln("loft: {args[1]!}: cannot be started");
+    return 127;
+  }
+  if crt::measured_peak_kib() > 0 {
+    _ = file(args[0]!).write("{crt::measured_peak_kib()}");
+    _ = file("{args[0]!}.cpu").write("{crt::measured_cpu_ms()}");
+  }
+  code
+}
+
+// `prog` with `extra`, started so that `usage` can say from `report` what it cost, where the build's
+// times are asked for; else as it is.
+pub fn command(rep: Report, loft_exe: text, report: text, prog: text, extra: vector<text>) -> process::Command {
+  if rep.asked && !crt::windows() {
+    lil_shim::command(loft_exe, [MEASURE, report, prog] + extra)
+  } else {
+    lil_shim::command(prog, extra)
+  }
+}
+
+// What the process `command` started for `report` cost; the report goes.
+pub fn usage(report: text) -> Usage {
+  Usage { peak_kib: told_number(report), cpu_ms: told_number("{report}.cpu") }
+}
+
+fn told_number(path: text) -> integer? {
+  said = file(path).content();
+  if said == null {
+    return null;
+  }
+  _ = delete(path);
+  said!.trim() as integer?
+}
+
+// A phase ended now, after it began at `begin`.  One met twice, a level of the library front ends,
+// adds to the first.
+pub fn phase(rep: Report, name: text, width: integer, begin: integer, procs: vector<Proc>, reused: integer, note: text) {
+  if !rep.asked {
+    return;
+  }
+  t = clock();
+  rep.mark = t;
+  for i in 0..len(rep.phases) {
+    if rep.phases[i]!.name == name {
+      rep.phases[i]!.wall_ms += t - begin;
+      if width > rep.phases[i]!.width {
+        rep.phases[i]!.width = width;
+      }
+      rep.phases[i]!.procs += procs;
+      rep.phases[i]!.reused += reused;
+      return;
+    }
+  }
+  rep.phases += [Phase { name: name, width: width, wall_ms: t - begin, procs: procs, reused: reused, note: note }];
+}
+
+// The time since the last phase ended, as a phase of this process.
+pub fn since_mark(rep: Report, name: text, note: text) {
+  phase(rep, name, 1, rep.mark, [], 0, note);
+}
+
+// The library front ends ended: `reused` files kept their headers; a `first` build ran none, since
+// its one front end reads every file.
+pub fn reused_libraries(rep: Report, reused: integer, first: boolean) {
+  phase(rep, "library front ends", 0, clock(), [], reused, if first { "none: a first build reads every file in the program's front end" } else { "" });
+}
+
+fn secs(ms: integer) -> text { "{ms / 1000}.{ms % 1000 / 10:02} s" }
+
+fn mib(kib: integer) -> text { "{(kib + 1023) / 1024} MiB" }
+
+fn phase_line(p: Phase) -> text {
+  line = "  {p.name:<20} wall {secs(p.wall_ms):>9}";
+  if len(p.procs) > 0 {
+    sum = 0;
+    cpu = 0;
+    timed = false;
+    slowest = 0;
+    largest = -1;
+    for q in p.procs {
+      sum += q.wall_ms;
+      if q.used.cpu_ms != null {
+        cpu += q.used.cpu_ms ?? 0;
+        timed = true;
+      }
+      if q.wall_ms >= p.procs[slowest]!.wall_ms {
+        slowest = q#index;
+      }
+      if q.used.peak_kib != null && (largest < 0 || (q.used.peak_kib ?? 0) >= (p.procs[largest]!.used.peak_kib ?? 0)) {
+        largest = q#index;
+      }
+    }
+    // In tenths: what running side by side gained, the sum over the phase's wall.
+    gain = sum * 10 / (if p.wall_ms > 1 { p.wall_ms } else { 1 });
+    most = if p.width < len(p.procs) { p.width } else { len(p.procs) };
+    line += "  {len(p.procs)} process{if len(p.procs) == 1 { "" } else { "es" }} at most {most} at once, their sum {secs(sum)} ({gain / 10}.{gain % 10}x)";
+    if timed {
+      line += ", cpu {secs(cpu)}";
+    }
+    if largest >= 0 {
+      line += ", peak {mib(p.procs[largest]!.used.peak_kib ?? 0)} ({p.procs[largest]!.what})";
+    }
+    line += ", slowest {p.procs[slowest]!.what} {secs(p.procs[slowest]!.wall_ms)}";
+  }
+  if p.reused > 0 {
+    line += ", {p.reused} reused";
+  }
+  if p.note != "" {
+    line += ", {p.note}";
+  }
+  line
+}
+
+// The build ended: its report, on the error stream, once.
+pub fn finish(rep: Report, width: integer) {
+  if !rep.asked || len(rep.phases) == 0 {
+    return;
+  }
+  eprintln("build times ({width} processes at a time, LOFT_C_UNITS_JOBS):");
+  for p in rep.phases {
+    eprintln(phase_line(p));
+  }
+  own = "";
+  if crt::own_peak_kib() > 0 {
+    own = "  this process: cpu {secs(crt::own_cpu_ms())}, peak {mib(crt::own_peak_kib())}";
+  }
+  total = "total";
+  eprintln("  {total:<20} wall {secs(clock() - rep.begun):>9}{own}");
+  rep.phases = [];
+}
+
+// The front end's time on the file a unit names `label`: the file read under that name, or under a
+// path that ends in it.
+pub fn front_ms(rep: Report, label: text) -> integer? {
+  found: integer? = null;
+  for f in rep.front {
+    if f.file == label || f.file.ends_with("/{label}") {
+      found = (found ?? 0) + f.ms;
+    }
+  }
+  found
+}
+
+pub fn empty_row(name: text, program: text) -> Row {
+  Row { file: name, front_ms: null, front_kib: null, cc_ms: null, cc_kib: null, unit_bytes: null, program: program }
+}
+
+fn cell(v: integer?) -> text {
+  if v == null { "" } else { "{v!}" }
+}
+
+fn read_table(path: text) -> vector<Row> {
+  rows: vector<Row> = [];
+  for line in (file(path).content() ?? "").split('\n') {
+    f = line.split('\t');
+    if line#index == 0 || len(f) != 7 {
+      continue;
+    }
+    rows += [Row {
+      file: f[0]!,
+      front_ms: f[1]! as integer?,
+      front_kib: f[2]! as integer?,
+      cc_ms: f[3]! as integer?,
+      cc_kib: f[4]! as integer?,
+      unit_bytes: f[5]! as integer?,
+      program: f[6]!
+    }];
+  }
+  rows
+}
+
+// Merge `measured` into the table in `dir`, sorted by file: a column this build did not measure
+// keeps what its row held.  A table that cannot be written costs a measurement, never a build.
+pub fn record(dir: text, measured: vector<Row>) {
+  if dir == "" || len(measured) == 0 {
+    return;
+  }
+  _ = mkdir_all(dir);
+  rows = read_table("{dir}/{TABLE}");
+  for m in measured {
+    at = len([for r in rows if r.file < m.file { 1 }]);
+    if at < len(rows) && rows[at]!.file == m.file {
+      old = rows[at]!;
+      rows[at] = Row {
+        file: m.file,
+        front_ms: m.front_ms ?? old.front_ms,
+        front_kib: m.front_kib ?? old.front_kib,
+        cc_ms: m.cc_ms ?? old.cc_ms,
+        cc_kib: m.cc_kib ?? old.cc_kib,
+        unit_bytes: m.unit_bytes ?? old.unit_bytes,
+        program: if m.program != "" { m.program } else { old.program }
+      };
+    } else {
+      rows = rows[0..at] + [m] + rows[at..];
+    }
+  }
+  out = "{HEAD}\n";
+  for r in rows {
+    out += "{r.file}\t{cell(r.front_ms)}\t{cell(r.front_kib)}\t{cell(r.cc_ms)}\t{cell(r.cc_kib)}\t{cell(r.unit_bytes)}\t{r.program}\n";
+  }
+  tmp = "{dir}/{TABLE}.{crt::scratch_tag()}";
+  if file(tmp).write(out).ok() {
+    _ = delete("{dir}/{TABLE}");
+    if !move(tmp, "{dir}/{TABLE}").ok() {
+      _ = delete(tmp);
+    }
+  }
+}

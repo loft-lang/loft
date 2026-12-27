@@ -25,6 +25,7 @@ use lower;
 use run;
 use lil_test;
 use lil_test_run;
+use lil_build_times;
 use lil_c_driver;
 use lil_fmt;
 use lil_fix;
@@ -350,6 +351,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   here = directory();
   if here != "" && here != (env_variable("PWD") ?? "") {
     crt::set_env("PWD", here);
+  }
+  if len(raw_args) > 0 && raw_args[0]! == lil_build_times::MEASURE {
+    return lil_build_times::measure(raw_args[1..]);
   }
   was_legacy = false;
   leg_rc = try_legacy_modes(raw_args, was_legacy);
@@ -1237,8 +1241,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     && !lil_test_run::is_sandboxed(file_name, project_dir);
   used_per_file = false;
   prog_cwd = false;
+  times = lil_build_times::start();
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp, times);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1250,6 +1255,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
     b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat);
+    lil_c_driver::front_costs(times, placed_nat);
     if b_nat == null {
       return rc_nat;
     }
@@ -1280,7 +1286,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   } else {
     lil_c_driver::TIER_CHECK
   };
-  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs);
+  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs, times);
   if !built.ok {
     if built.stderr != "" {
       eprint(built.stderr);
