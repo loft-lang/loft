@@ -23,6 +23,19 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A number in a JSON text that the field's `limit` excludes does not fit.**  With
+`p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
+itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
+big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
+numbers are right.
+
+**A package's sandbox policy judges its programs wherever they lie.**  `[sandbox]` in a `loft.toml` held
+for a program beside that file only: one in `src/`, where a package keeps its own, ran unjudged, though
+`loft test` did judge it.  A run, a build, `loft check`, `loft sandbox-check` and `loft debug` now take the
+policy of the nearest `loft.toml` at or above the program.  A program that breaks it stops with what it
+reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
+test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -55,6 +68,26 @@ enum has no variant for and the text `null` count as well: neither was reported.
 `?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
 After a null, `json_errors()` says what did not fit.
 
+**An enum field that is left out takes the enum's first variant.**  `Player { name: "x" }`, `p?`,
+`Player.parse(text)` and `text as Player` with no `rank: Rank` were refused; the field is now the
+first variant of `Rank`, as a number that is left out is 0.  A field declared `rank: Rank = High`
+takes `High`, and `rank: Rank?` stays null.  Where the first variant holds the enum itself, as in
+`enum Tree { Node { left: Tree }, Leaf }`, the default is the first one that ends: `Leaf`.  A store
+written before the field existed loads the same way.
+
+**`text as Player?` no longer answers null when an enum field is left out.**  It gives the record,
+with the first variant in that field.  A `null` or an unknown name written there still answers null.
+To see that nothing was given, declare the field `rank: Rank?` and test it for null.
+
+**A nested record or a variant's field that a text leaves out holds no null enum.**  `{}` parsed
+into a record with a `Player` in it gave that player a null `rank`, and `{"Node": {"left": "Leaf"}}`
+gave a `Node` a null `right`, though neither type allows null.
+
+**A text that leaves a field out takes its declared default in two more places.**  With
+`struct W { rank: Rank? = High, small: u8? = 3 }`, a parsed `W` had null in `rank` when `enum Rank`
+stood below the struct, and in `small` always.  Both now hold what the literal `W {}` gives them, also
+in a store written before the field existed (#3196).
+
 **A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
 the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
 `Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
@@ -65,6 +98,18 @@ enum in a nullable field, `len(b.v ?? [])` kept `b` until the function ended.  A
 new `b` each pass then ran the `operator drop` of the last one only.  Each now runs at the end of
 its own pass.  Two such locals are now released last declared first, as all others are: a `??`
 over a member of each released them in the opposite order (#3141).
+
+**The `operator drop` of a list's elements also runs where nothing names the list.**  A list that a
+call answers ran the hooks of its elements only when it was bound plainly, `v = make(1)`.  It now also
+does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and where the list is read on
+the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
+the list has returned.  A program that released such elements itself releases them twice now (#3134).
+
+**A record that a function lends cannot be copied where it has an `operator drop`.**  With
+`fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
+for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
+fields, `Box { r: Res { id: one(s).id } }`, or read it in place.  `y = if c { one(s) } else { make(3) }`
+stays allowed: `y` is then the record in `s`, whose hook now runs once (#3185).
 
 **A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
 function's last line left one text behind for each call, and so did a `??` answered by a block or
@@ -779,6 +824,33 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
+past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
+the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
+it and an exit code of 1.
+
+**A store that holds a null list can be read back.**  Where a field declared `vector<T>?`, or a hash,
+a sorted list or an index with a `?`, held null, `store_load` refused the file it had written itself.
+The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
+as an empty one; it is null there too.
+
+**A generic that reads a tuple answered by another generic gets its members.**  With
+`fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`
+or `pair(x, y).1` read wrong members or crashed at a text, a record or a vector.  The same holds
+where one member has a known type (`(integer, T)`).
+
+**A generic writes a whole tuple through a link.**  `fn put<T>(w: &(T, T), x: T) { w = (x, x); }` wrote
+the members at the wrong places.
+
+**A generic that answers a part of its own record gives the caller a value of its own.**  In
+`b = D { c: x, d: y }; b.d` the part was read after `b` was released, where `T` was a record, a vector
+or a keyed collection; the same part by a name, an arm, a loop, a member of a tuple, or through another
+generic that hands it back.  It is a copy now, as in the same function written at one type.
+
+**A tuple with a text keeps it when a later argument runs statements.**  Natively, in
+`read(x, { w = "{n}"; (n, w) })` the text of `x` was released during the call, and `x` had lost it
+afterwards.
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
@@ -814,6 +886,24 @@ program with a segmentation fault.
 `w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
+
+**An argument that is not valid text no longer stops loft with a panic.**  `loft` given such a
+file or directory name, or run on a program that lies in such a directory, names it and ends with
+code 2.  A program is given its arguments, its environment and its directories with the
+replacement character for what is not text, the same interpreted and compiled: an argument was
+empty before, a variable null, and `env_variables()` and `directory()` stopped the program (#3154).
+
+**A narrow number that was given no value is 0.**  A field of type `i16`, `i8` or a `limit` that
+starts below zero, left out of a JSON text or given `null` there, or added by the program to an
+older store, read as the lowest number of its range (-32768 for an `i16`).  It now holds what a
+literal that leaves the field out gives: 0, or the number of the range nearest to 0 (#3159).
+
+**An `upgrade` routine is asked when a stored field loses its `?`.**  A store of an older release
+that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
+routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
+routine whose `old` struct declares the field with its `?` now gives it a value
+(`item.i = old.i ?? -1`), and one that reads the field and never writes it gets a warning,
+`upgrade-null-dropped`.  A store read without such a routine loads as before (#3148).
 
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
@@ -871,6 +961,13 @@ were not: they wrote into the record they came from, or read one that was alread
 **A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
 with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
 an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
+
+**A `!` over a choice of a stored record and a call releases what the call made.**  In
+`y = (if c { s.v[0] } else { maybe(3) })!`, where the record has an `operator drop`, the hook of the
+record `maybe` made never ran and the record stayed behind; `?? return` did the same (#3192).
+
+**A block that reads a list of droppable records answers what it read.**  As the last value of a
+function, `{ v = make(1); len(v) }` answered 0 where the elements have an `operator drop` (#3134).
 
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.

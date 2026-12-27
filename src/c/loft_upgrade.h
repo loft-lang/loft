@@ -865,6 +865,7 @@ static int loft_ld_read_sidecar(loft_cx *cx, loft_ld *d, const char *text, const
 #define LOFT_FF_DEFAULT 1
 #define LOFT_FF_GROUP 2
 #define LOFT_FF_LAYOUT 3
+#define LOFT_FF_PRESENT 4 /* a stored null takes the default, the routine is asked (@FR-L-Upgrade-Null) */
 
 /* `FieldFrom`. */
 typedef struct { uint8_t from; uint16_t field, source; uint32_t pair; } loft_ff;
@@ -909,6 +910,10 @@ typedef struct {
     /* `whole_copies`: an unchanged record or collection may be copied as it is; off, only a
      * leaf is, and everything else is carried through the description. */
     int whole_copies;
+    /* `UpgradeMap::asks_null`: a field lost its `?` and its record's routine reads it. */
+    int asks_null;
+    /* `Deriver::present`: the next pair is of a value known not to be null. */
+    int present;
     /* The first refusal, `path: reason`; the converter runs no map that has one. */
     loft_ub refusal;
 } loft_upmap;
@@ -1237,6 +1242,17 @@ static int loft_um_old_index(loft_cx *cx, const loft_ln *on, const loft_lf *f) {
     return -1;
 }
 
+/* `Deriver::routine_reads_null`: the routine of new record type `nw` declares the stored `field`
+ * with a `?` in its `old` struct. */
+static int loft_um_reads_null(loft_cx *cx, const loft_upmap *m, uint16_t nw, const char *field) {
+    uint16_t o;
+    if (!loft_um_routine(cx, m, nw, &o) || !loft_um_has_node(cx, m->nd, o) || m->nd->n[o].kind != LOFT_LN_RECORD) return 0;
+    const loft_ln *n = &m->nd->n[o];
+    for (uint16_t k = 0; k < n->nf; k++)
+        if (loft_um_is_data(cx, &n->f[k]) && n->f[k].nullable && strcmp(n->f[k].name, field) == 0) return 1;
+    return 0;
+}
+
 /* `Deriver::is_vector`: new type `tp` holds its elements in the order they came. */
 static int loft_um_is_vector(loft_cx *cx, const loft_upmap *m, uint16_t tp) {
     return loft_um_has_node(cx, m->nd, tp) && (m->nd->n[tp].kind == LOFT_LN_VECTOR || m->nd->n[tp].kind == LOFT_LN_ARRAY);
@@ -1277,12 +1293,15 @@ static int loft_um_record(loft_cx *cx, loft_upmap *m, const char *name, uint16_t
         }
         int whole = 1;
         for (uint16_t g = 0; g < f->ngroup; g++) whole &= f->group[g] == 0xFFFF;
+        int asked = on->f[i].nullable && !f->nullable && loft_um_reads_null(cx, m, new_id, f->name);
+        m->asks_null |= asked;
+        m->present = asked;
         loft_ub fp = { 0, 0, 0 };
         loft_ub_printf(cx, &fp, "%s.%s", path, f->name);
         int64_t pair = loft_um_pair_as(cx, m, on->f[i].content, f->content, loft_ub_str(cx, &fp), whole);
         loft_ub_free(cx, &fp);
         if (pair < 0) { ok = 0; continue; }
-        plan[np].from = LOFT_FF_OLD;
+        plan[np].from = asked ? LOFT_FF_PRESENT : LOFT_FF_OLD;
         plan[np].field = (uint16_t) i;
         plan[np++].pair = (uint32_t) pair;
     }
@@ -1440,7 +1459,7 @@ static uint16_t loft_um_holder(loft_cx *cx, const loft_ld *d, uint16_t id, loft_
 
 /* `Deriver::how`: how a value of old node `on` becomes one of new node `nn`, written into pair
  * `at`; 0 when refused. */
-static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, uint16_t nw, const char *path) {
+static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, uint16_t nw, const char *path, int present) {
     const loft_ln *on = &m->od->n[old], *nn = &m->nd->n[nw];
     const char *old_name = on->name, *new_name = nn->name;
     if ((on->kind == LOFT_LN_RECORD && nn->kind == LOFT_LN_RECORD) || (on->kind == LOFT_LN_EVALUE && nn->kind == LOFT_LN_EVALUE)) {
@@ -1539,7 +1558,7 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         loft_ub why = { 0, 0, 0 };
         if (nlo > olo || nhi < ohi)
             loft_ub_printf(cx, &why, "narrows from `%s` to `%s`: a stored value may not fit", old_name, new_name);
-        else if (onull && !nnull)
+        else if (onull && !nnull && !present)
             loft_ub_printf(cx, &why, "`%s` cannot hold null, and the stored `%s` can", new_name, old_name);
         if (why.n) {
             loft_um_refuse(cx, m, path, loft_ub_str(cx, &why));
@@ -1587,6 +1606,8 @@ static int loft_um_readable(loft_cx *cx, const loft_ln *n) {
 /* `Deriver::pair_as`: pair `old` with `nw` at `path`; its index, or -1 when refused.  `whole` off
  * never copies the value whole (a group's source member is filed record by record). */
 static int64_t loft_um_pair_as(loft_cx *cx, loft_upmap *m, uint16_t old, uint16_t nw, const char *path, int whole) {
+    int present = m->present;
+    m->present = 0;
     if (whole)
         for (uint32_t i = 0; i < m->nm; i++)
             if (m->memo[i].old == old && m->memo[i].nw == nw) return m->memo[i].at;
@@ -1611,7 +1632,10 @@ static int64_t loft_um_pair_as(loft_cx *cx, loft_upmap *m, uint16_t old, uint16_
     (void) nn;
     /* The slot is reserved first, so a recursive type pairs with itself. */
     uint32_t at = loft_um_push(cx, m, old, nw, LOFT_HOW_SAME);
-    return loft_um_how(cx, m, at, old, nw, path) ? (int64_t) at : -1;
+    int ok = loft_um_how(cx, m, at, old, nw, path, present);
+    /* Another field of these types holds its nulls: it is judged for itself. */
+    if (present) loft_um_unmemo(cx, m, old, nw);
+    return ok ? (int64_t) at : -1;
 }
 
 /* `UpgradeMap::derive_with` from `old` (rooted at `old_root`) to `nw` (at `new_root`). */
@@ -2074,6 +2098,40 @@ static int loft_uc_owe_routine(loft_cx *cx, loft_urun *r, uint32_t proj, loft_re
 
 static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref from, loft_ref to, loft_ucont into);
 
+/* `Stores::is_null` over the old image: does the slot at `at`, of old node `n`, hold null? */
+static int loft_uc_null(loft_cx *cx, const loft_ln *n, loft_ref at) {
+    loft_store_t *s = &cx->stores[at.store_nr];
+    const uint8_t *src = loft_at(cx, s, at.rec, at.pos);
+    int64_t v;
+    uint16_t h;
+    uint32_t u;
+    float g;
+    double d;
+    switch (n->kind) {
+    case LOFT_LN_BASE:
+        switch (n->base) {
+        case LOFT_LB_INTEGER:
+        case LOFT_LB_LONG: memcpy(&v, src, 8); return v == INT64_MIN;
+        case LOFT_LB_SINGLE: memcpy(&g, src, 4); return g != g;
+        case LOFT_LB_FLOAT: memcpy(&d, src, 8); return d != d;
+        case LOFT_LB_BOOLEAN: return src[0] > 1;
+        case LOFT_LB_TEXT: return loft_str_is_null(cx, loft_get_text(cx, at, 0));
+        case LOFT_LB_CHARACTER: memcpy(&u, src, 4); return u == 0;
+        default: return 0;
+        }
+    case LOFT_LN_BYTE: return n->nullable && src[0] == 255;
+    case LOFT_LN_SHORT: memcpy(&h, src, 2); return n->nullable && h == 0;
+    case LOFT_LN_SHORTRAW: memcpy(&h, src, 2); return n->nullable && h == 0xFFFF;
+    case LOFT_LN_INT: memcpy(&u, src, 4); return n->nullable && u == 0x80000000u;
+    case LOFT_LN_INTRAW: memcpy(&u, src, 4); return n->nullable && u == UINT32_MAX;
+    case LOFT_LN_CHOICES: return src[0] == 0;
+    case LOFT_LN_VECTOR:
+    case LOFT_LN_ARRAY:
+    case LOFT_LN_ITER: memcpy(&u, src, 4); return u == UINT32_MAX;
+    default: return 0;
+    }
+}
+
 /* `convert`: the value at `from` (old layout) through pair `pair` into `to` (new layout), or put
  * off (`r->later`) where it lies deep and is a collection or a child: no key is either, so the
  * record that holds it is filed the same without it. */
@@ -2182,7 +2240,15 @@ static int loft_uc_convert_at(loft_cx *cx, loft_urun *r, uint32_t pair, loft_ref
             const loft_lf *nf = &nn->f[i];
             loft_ref field_to = to;
             field_to.pos += nf->pos;
-            switch (ff->from) {
+            uint8_t how = ff->from;
+            if (how == LOFT_FF_PRESENT) {
+                /* A stored value is carried; a stored null takes the default. */
+                const loft_lf *of = &on->f[ff->field];
+                loft_ref at = from;
+                at.pos += of->pos;
+                how = loft_uc_null(cx, &r->od->n[of->content], at) ? LOFT_FF_DEFAULT : LOFT_FF_OLD;
+            }
+            switch (how) {
             case LOFT_FF_OLD: {
                 loft_ref field_from = from;
                 field_from.pos += on->f[ff->field].pos;
@@ -2469,6 +2535,58 @@ static void loft_up_table_free(loft_up_table *t) {
     t->T = 0;
 }
 
+/* `routines_for`: the registered routines that run on a store of release `written`, as ids of the
+ * program's own description `nd`.  A store older than this program goes through them; one this
+ * release or a later one wrote is converted by name alone.  Both arrays are the caller's. */
+static uint32_t loft_up_routines(loft_cx *cx, const loft_upgrade *up, const loft_ld *nd, const char *written, uint16_t **rt_new,
+                                 uint16_t **rt_old) {
+    uint32_t nrt = 0;
+    if (!cx->ur_n || !loft_up_newer(cx, up->version, written)) return 0;
+    *rt_new = (uint16_t *) malloc(cx->ur_n * sizeof **rt_new);
+    *rt_old = (uint16_t *) malloc(cx->ur_n * sizeof **rt_old);
+    if (!*rt_new || !*rt_old) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (size_t i = 0; i < cx->ur_n; i++) {
+        uint16_t a = LOFT_LD_NONE, b = LOFT_LD_NONE;
+        for (uint16_t k = 0; k < nd->count; k++) {
+            if (nd->n[k].kind == LOFT_LN_NAME) continue;
+            if (nd->n[k].prog == cx->ur_tp[i]) a = k;
+            if (nd->n[k].prog == cx->ur_old[i]) b = k;
+        }
+        if (a == LOFT_LD_NONE || b == LOFT_LD_NONE) continue;
+        (*rt_new)[nrt] = a;
+        (*rt_old)[nrt++] = b;
+    }
+    return nrt;
+}
+
+/* `Stores::asks_null`: must the store whose `.dschema` text is `sidecar`, of this program's own
+ * layout, still be converted, because a routine is asked about a field that lost its `?`? */
+static int loft_up_asks_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar) {
+    if (!cx->ur_n) return 0;
+    loft_ld od, nd;
+    loft_ld_head h;
+    memset(&od, 0, sizeof od);
+    memset(&nd, 0, sizeof nd);
+    loft_ub why = { 0, 0, 0 };
+    uint16_t new_root = LOFT_LD_NONE, *rt_new = 0, *rt_old = 0;
+    int asks = 0;
+    if (loft_ld_read_sidecar(cx, &od, sidecar, "the store", &h, &why) && loft_up_own(cx, sc->up, sc->tp, &nd, &new_root, &why)) {
+        uint32_t nrt = loft_up_routines(cx, sc->up, &nd, h.version, &rt_new, &rt_old);
+        if (nrt) {
+            loft_upmap m;
+            loft_um_derive(cx, &m, &od, h.root, &nd, new_root, rt_new, rt_old, nrt, 1);
+            asks = m.asks_null;
+            loft_um_free(cx, &m);
+        }
+    }
+    free(rt_new);
+    free(rt_old);
+    loft_ub_free(cx, &why);
+    loft_ld_free(cx, &od);
+    loft_ld_free(cx, &nd);
+    return asks;
+}
+
 /* `load_upgraded_from`: the image `bytes` (`n` long, taken over), whose `.dschema` text is
  * `sidecar` and records another layout, converted into the store `r` names.  1 when it took;
  * 0 with `why` set, `r`'s store left as it was and nothing owed. */
@@ -2490,24 +2608,7 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
     uint16_t old_nr = 0xFFFF, dst_nr = 0xFFFF, new_root = LOFT_LD_NONE;
     if (!loft_ld_read_sidecar(cx, &od, sidecar, what, &h, why)) goto done;
     if (!loft_up_own(cx, up, sc->tp, &nd, &new_root, why)) goto done;
-    /* A store older than this program goes through the routines; one this release or a later
-     * one wrote is converted by name alone. */
-    if (loft_up_newer(cx, up->version, h.version) && cx->ur_n) {
-        rt_new = (uint16_t *) malloc(cx->ur_n * sizeof *rt_new);
-        rt_old = (uint16_t *) malloc(cx->ur_n * sizeof *rt_old);
-        if (!rt_new || !rt_old) { fputs("loft: out of memory\n", stderr); abort(); }
-        for (size_t i = 0; i < cx->ur_n; i++) {
-            uint16_t a = LOFT_LD_NONE, b = LOFT_LD_NONE;
-            for (uint16_t k = 0; k < nd.count; k++) {
-                if (nd.n[k].kind == LOFT_LN_NAME) continue;
-                if (nd.n[k].prog == cx->ur_tp[i]) a = k;
-                if (nd.n[k].prog == cx->ur_old[i]) b = k;
-            }
-            if (a == LOFT_LD_NONE || b == LOFT_LD_NONE) continue;
-            rt_new[nrt] = a;
-            rt_old[nrt++] = b;
-        }
-    }
+    nrt = loft_up_routines(cx, up, &nd, h.version, &rt_new, &rt_old);
     {
         char reason[160];
         if (loft_image_refusal(cx, bytes, n, reason, sizeof reason, 0)) {

@@ -101,6 +101,12 @@ absent from the data envelope, its raw writes unattributed. That is right for a 
 library the host vetted, and wrong for the sandboxed module's own code — so the
 policy has to cover the whole unit, not just its entry point.
 
+The policy is that of the package the program lies in: the nearest `loft.toml` at or above the
+program's directory (`sandbox::policy_file`), which its dependencies come from too.  Every way to run,
+build, test, check or debug a program judges by it, from whichever directory the command is given.  A
+package of its own inside another one, without a `[sandbox]`, has no policy.  `loft sandbox-check` names
+the `loft.toml` it read when nothing is designated.
+
 Two selector forms, both host-controlled (a script can never designate itself):
 
 ```toml

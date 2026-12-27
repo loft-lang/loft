@@ -17,6 +17,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -1116,13 +1117,16 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
 pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
   match t {
     TyBoolean => ir::NdBoolean { b: false },
-    // An integer's default is its RANGE's: zero, or `min` when the range lies wholly above
-    // zero (`@FR-E-Uncomp-NN`).
-    TyInteger { spec } => ir::NdInt { n: if spec.min > 0 { spec.min } else { 0 } },
+    // An integer's default is its RANGE's: zero, or the bound nearest zero of a range that
+    // excludes it (`@FR-E-Uncomp-NN`).
+    TyInteger { spec } => ir::NdInt { n: if spec.min > 0 { spec.min } else if spec.max < 0 { spec.max } else { 0 } },
     TySingle => ir::NdSingle { f: 0.0f },
     TyFloat => ir::NdFloat { f: 0.0 },
     TyCharacter => ir::NdInt { n: 0 },
     TyText { dep: _ } => ir::NdText { s: "" }, // `@FR-D-Text`
+    // A plain enum's default is a variant (`@FR-D-Enum`); a struct enum's is a record of its
+    // variant, which only a construction site can build: the null tag stands for it.
+    TyEnum { n, is_ref } => ir::NdEnum { ord: if is_ref { 0 } else { el_default::default_variant(e, n) + 1 }, tp: el::def(e, n).known_type },
     // A nullable number or plain enum is absent: its type's own null (`@FR-D-Opt`).
     TyOptional { inner } => {
       // (An absent plain enum is ordinal 0 of its store type.)
@@ -2305,7 +2309,17 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         continue;
       }
       rd_pl = el_ir::unspan(px.code);
-      msrc = ex(ir::NdTupleGet { var: tmp, idx: i }, et);
+      mread: ir::Node = ir::NdTupleGet { var: tmp, idx: i };
+      match el_ir::unspan(x.code) {
+        NdTuple { items: mits } => {
+          mi = mits[i] ?? ir::NdNull;
+          if is_scalar(et) && (el_convert::const_int(e, mi) != null || match el_ir::unspan(mi) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
+            mread = mi;
+          }
+        },
+        _ => {}
+      }
+      msrc = ex(mread, et);
       if srec_pl {
         steps += [el_ex_place::record_place_write(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
         continue;
@@ -2360,8 +2374,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       dsrc: ir::Node = ir::NdTupleGet { var: tmp, idx: i };
       match el_ir::unspan(x.code) {
         NdTuple { items: dits } => {
-          if is_scalar(et) && match el_ir::unspan(dits[i] ?? ir::NdNull) { NdInt { n: _ } => true, NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false } {
-            dsrc = dits[i]!;
+          di = dits[i] ?? ir::NdNull;
+          if is_scalar(et) && (el_convert::const_int(e, di) != null || match el_ir::unspan(di) { NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false }) {
+            dsrc = di;
           }
         },
         _ => {}

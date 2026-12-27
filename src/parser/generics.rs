@@ -552,6 +552,12 @@ impl Parser {
             if !elems.iter().any(crate::data::has_lifetime_concern) {
                 return returned;
             }
+            // An instance still at a type variable (`mix<integer, T>`, called inside a generic)
+            // answers as its template does: whether the shape is boxed turns on what `T` becomes,
+            // and the real instance is asked again (`Parser::unbox_record_answers`).
+            if elems.iter().any(|e| self.data.mentions_type_var(e)) {
+                return returned;
+            }
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
             // A member still a forward stub mints no record yet (`Data::tuple_def`): keep the

@@ -136,6 +136,16 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     },
     _ => {}
   }
+  // `@FR-G-Mono` — an open tuple's members have no offsets yet: a literal, a tuple local and a call
+  // answering one are written where the instance knows its record (`lower_tv_blocks`).
+  if el_types::is_open_instance(e, td) && match el_ir::unspan(n) {
+    NdTuple { items: _ } => true,
+    NdVar { n: otv } => el_types::base(el_vars::tp(vars, otv)) is TyTuple,
+    NdCall { def_nr: otd } => otd >= 0 && otd < len(e.b.data.definitions) && el_types::base(el::def(e, otd).returned[0] ?? ir::TyVoid) is TyTuple,
+    _ => false
+  } {
+    return el_ir::v_block([ir::NdVar { n: w }, n], owned, "tvtuplebox");
+  }
   def = el::def(e, td);
   members: vector<ir::Node> = [];
   // (The type each member is read at, where it can differ from the record's: a member that
@@ -214,7 +224,10 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     NdCall { def_nr: scd, args: sca } => {
       if !e.first_pass && scd >= 0 && scd < len(e.b.data.definitions) {
         match el_types::base(el::def(e, scd).returned[0] ?? ir::TyVoid) {
-          TyTuple { elems } => {
+          TyTuple { elems: cel } => {
+            // (A nested generic call is still aimed at its template here, whose answer is written
+            // in type variables: the record's own members say what it is in this instance.)
+            elems = if el_types::any_names_type_var(e, cel) { [for ra in el::def(e, td).attributes { el_types::without_deps(ra.typedef[0] ?? ir::TyVoid) }] } else { cel };
             tup_tp = ir::TyTuple { elems: elems };
             tmp = el_vars::work_ref(vars, tup_tp);
             el_vars::set_var_type(vars, tmp, tup_tp);

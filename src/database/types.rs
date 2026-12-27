@@ -290,6 +290,18 @@ impl Stores {
         }
     }
 
+    /// Record that the declared type of field `name`, or of the elements of its vector, has only
+    /// the numbers of `range` ([`Field::range`]).
+    pub fn set_field_range(&mut self, structure: u16, name: &str, range: super::NumberRange) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.range = Some(range);
+        }
+    }
+
     /**
     Add a new field to a structure
     # Panics
@@ -431,6 +443,7 @@ impl Stores {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
                 other_indexes: others,
             });
             self.mark_group_views(structure, &matched, num);
@@ -3804,6 +3817,9 @@ pub struct Type {
     pub(super) linked: bool,
     pub(super) size: u16,
     pub(super) align: u8,
+    /// `@FR-D-Enum` — for an enum, the tag of the variant it defaults to
+    /// (`Data::stored_default_variant`); 0 for one that has no default, and for any other type.
+    pub default_tag: u8,
     /// Linked-field groups on this type's `Parts::Struct` /
     /// `Parts::EnumValue` field list — a tuple's elements.  Empty for plain
     /// user structs.
@@ -3907,6 +3923,7 @@ impl Type {
             linked,
             size,
             align,
+            default_tag: 0,
             field_groups,
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -3984,6 +4001,7 @@ impl Type {
             linked: false,
             size,
             align: size as u8,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -4006,6 +4024,7 @@ impl Type {
             linked: false,
             size: 4,
             align: 4,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -4457,6 +4476,7 @@ mod layout_tests {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
                 other_indexes: Vec::new(),
             });
         }

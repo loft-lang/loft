@@ -1205,6 +1205,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // (A nullable plain scalar carries no lifetime either: `(integer?, integer)` is a value.)
   // (…and nor does a fn member: `has_lifetime_concern`, the rule the declaration boxes by.)
   plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_ex_tuple::has_lifetime_concern(t) { t }]) == 0, _ => false };
+  // (A template's call of another generic answers the tuple of its own type variable as it stands:
+  // each instance unboxes the record its callee answers, `unbox_record_answers`.)
+  if match el_types::base(ret) { TyTuple { elems } => el_types::any_names_type_var(e, elems), _ => false } {
+    return ex(ir::NdCall { def_nr: d, args: list }, ret);
+  }
   // `boxed_tuple_return`: a tuple holding a heap member is answered in a `__tuple<…>` record
   // the caller hands in (a fresh `__ref_N`) — carried where a destructure takes it apart.
   if vars.boxed_tuple_at >= 0 && vars.boxed_tuple_at == vars.call_at && !plain_tuple && !retbuf {

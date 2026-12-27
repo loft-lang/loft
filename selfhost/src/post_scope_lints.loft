@@ -7,6 +7,7 @@
 // `#superseded` steer diagnostics over the settled program definitions.
 // Part of the scope and lifetime tracker (`@I60`); the spent and lease rules' home is `formal/heap.md`.
 
+use opt_lease;
 use ir;
 use syntax;
 use el;
@@ -498,6 +499,18 @@ fn classify_syn_copy_source(
     }
     return none;
   }
+  lends = lending_callee(b, p, idx);
+  if lends >= 0 {
+    rname = lent_from(p, def, idx);
+    if rname == "" {
+      return none;
+    }
+    owner = resolve_view_owner(view_owners, rname);
+    if owner != "" && is_param_var(def, owner) {
+      return SourceClass { kind: "caller", who: owner, tp_name: "" };
+    }
+    return SourceClass { kind: "container", who: owner, tp_name: "" };
+  }
   match nd {
     SMember { e: recv, call: mcall } => {
       if !mcall {
@@ -581,6 +594,38 @@ fn classify_syn_copy_source(
   none
 }
 
+// The definition a call at `idx` reaches where that call LENDS (`-> const &R`), else -1: what it
+// answers is a member of what an argument holds (`@FR-B-RefType-Return`, `@FR-H-Copy-Refuse`, loft#3185).
+// `LOFT_NO_LENT_ANSWER_COPY=1` reads it as a value the call made.
+fn lending_callee(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> integer {
+  if env_variable("LOFT_NO_LENT_ANSWER_COPY") != null {
+    return -1;
+  }
+  d = find_callee_def(p, b, idx);
+  if d >= 0 && b.data.definitions[d]!.returned_ref { d } else { -1 }
+}
+
+// The variable a lending call at `idx` lends from: the first receiver or argument that is a place
+// of a record or a collection, or "" where there is none.
+fn lent_from(p: syntax::Syntax, def: ir::Definition, idx: integer) -> text {
+  from: vector<integer> = match p.nodes[idx]! {
+    SCall { args } => [for a in args { a }],
+    SMember { e } => if e == null { [] } else { [e!] },
+    _ => []
+  };
+  for a in from {
+    at = match p.nodes[a]! { SArg { e } => e ?? -1, _ => a };
+    if at < 0 {
+      continue;
+    }
+    root = syn_root_var(p, at);
+    if root != "" && opt_lease::holds_records(find_var_type(def.variables, root)) {
+      return root;
+    }
+  }
+  ""
+}
+
 fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
   cur = idx;
   #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
@@ -646,6 +691,10 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0
   idx = checked_value(p, idx0);
   if idx < 0 || idx >= len(p.nodes) {
     return false;
+  }
+  lends = lending_callee(b, p, idx);
+  if lends >= 0 {
+    return type_refuses_copy(b, b.data.definitions[lends]!.returned[0] ?? ir::TyVoid);
   }
   nd = p.nodes[idx]!;
   match nd {
@@ -973,7 +1022,8 @@ fn add_loop_refills(p: syntax::Syntax, body: integer?, loop_defined: &vector<tex
 // The value variable `lname` is bound to (`x = …`), read on its own (binding.md D-bind-16).
 // `@FR-H-Copy-Refuse`: a MEMBER chosen by an arm of a join and bound to a variable is not a
 // copy.  An `if` or `match` arm that names one makes the variable a view of its container
-// (B-View, `x = s.h`), so placing the variable later is judged as placing the member.  An
+// (B-View, `x = s.h`), so placing the variable later is judged as placing the member; a call that
+// lends (`x = one(s)`) names the place it lends from the same way (`@FR-B-RefType-Return`).  An
 // operand of `??` (`lifted`) is read into a temp of its own, which the variable borrows, so it
 // leaves no view behind.  A member of a call's result has no container to view and stays a
 // copy; every other value is judged as the bound value itself.
@@ -997,7 +1047,7 @@ fn check_bind_slot(
   if expr_idx < 0 || expr_idx >= len(p.nodes) {
     return;
   }
-  root = bound_member_root(p, expr_idx);
+  root = if lending_callee(b, p, expr_idx) >= 0 { lent_from(p, def, expr_idx) } else { bound_member_root(p, expr_idx) };
   if root != "" {
     if !lifted {
       upsert_view_owner(view_owners, lname, resolve_view_owner(view_owners, root));
@@ -2298,6 +2348,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   superseded_fold_diagnostics(e, b);
   superseded_call_diagnostics(e, b);
+  post_scope_dead_stores::warn_upgrade_nulls(e, b);
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }

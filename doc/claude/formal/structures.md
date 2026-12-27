@@ -178,7 +178,9 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Gate)    a reader compares an image's sidecar with its own identity before it reads one
               byte under it:
                 - equal hash and dump, or equal after reading its older tokens as its own
-                  (S-Format) — the bytes are read as written;
+                  (S-Format) — the bytes are read as written, unless a routine is asked about
+                  a field that lost its `?` (layout.md L-Upgrade-Null), which a loader of the
+                  whole image converts;
                 - a release below the reader's floor — refused (layout.md L-Release);
                 - a different identity — converted by a loader that reads the whole image
                   (the upgrade, layout.md) and refused by a paged one; never read raw;
@@ -195,7 +197,8 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Sound)   ONE walk says whether the numbers INSIDE a store hold, followed from a value
               under its type, each checked before it is followed:
                 - a record number names a block of the chain that is claimed and STARTS there
-                  (0 names none; a text's number above 2^31 − 1 is null);
+                  (0 names none; a text's number above 2^31 − 1 is null, as is a collection's
+                  2^32 − 1);
                 - a vector's, a sorted's or an array's length times its element size, a text's
                   length, a child record's and a table's size lie inside the block that holds
                   them;

@@ -548,9 +548,11 @@ impl Stores {
                     }
                 }
             }
+            // Every collection's slot holds 0 for an empty one and `DbRef::ABSENT_REC` for a null
+            // one, and neither names a record.
             Parts::Vector(v) | Parts::Sorted(v, _) => {
                 let cur = store.read::<u32>(rec.rec, rec.pos);
-                if cur == 0 {
+                if cur == 0 || cur == DbRef::ABSENT_REC {
                     return;
                 }
                 let Some(words) = block(store, cur) else {
@@ -623,7 +625,7 @@ impl Stores {
                 // (`hash::sound`): every entry it names then lies inside a record, and an
                 // insert after the load writes only where the layout says.
                 let cur = store.read::<u32>(rec.rec, rec.pos);
-                if cur == 0 {
+                if cur == 0 || cur == DbRef::ABSENT_REC {
                     return;
                 }
                 let Some(room) = block(store, cur) else {
@@ -670,7 +672,7 @@ impl Stores {
             // An ARRAY / ORDERED holds a record of element REFERENCES.
             Parts::Array(v) | Parts::Ordered(v, _) => {
                 let cur = store.read::<u32>(rec.rec, rec.pos);
-                if cur == 0 {
+                if cur == 0 || cur == DbRef::ABSENT_REC {
                     return;
                 }
                 let Some(words) = block(store, cur) else {
@@ -718,7 +720,7 @@ impl Stores {
             // holds an element, walked as one.
             Parts::Radix(v, _) | Parts::Trie(v, _) => {
                 let cur = store.read::<u32>(rec.rec, rec.pos);
-                if cur == 0 {
+                if cur == 0 || cur == DbRef::ABSENT_REC {
                     return;
                 }
                 let Some(words) = block(store, cur) else {
@@ -821,7 +823,7 @@ impl Stores {
             // tree cannot say which of them it shares.
             Parts::Index(v, _) => {
                 let cur = store.read::<u32>(rec.rec, rec.pos);
-                if cur == 0 {
+                if cur == 0 || cur == DbRef::ABSENT_REC {
                     return;
                 }
                 let Some(words) = block(store, cur) else {

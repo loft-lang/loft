@@ -1228,7 +1228,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     && per_file::write_dir() == ""
     && per_file::check_dir() == ""
     && (env_variable("LOFT_CHECK_WORLD") ?? "") == ""
-    && !lil_test_run::is_sandboxed(file_name, project_dir);
+    && !lil_test_run::is_sandboxed(file_name);
   used_per_file = false;
   prog_cwd = false;
   if auto_per_file {

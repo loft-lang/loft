@@ -1059,6 +1059,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if ca != null {
           l = l[..-1] + [ca!];
           res_base = el_types::with_deps(el_types::base(result), el_types::deps(t));
+          res_base = match el_types::base(t) {
+            TyFunction { consts: own_fc } => match res_base {
+              TyFunction { args: rfa, result: rfr, dep: rfd } => ir::TyFunction { args: rfa, result: rfr, dep: rfd, consts: own_fc },
+              _ => res_base
+            },
+            _ => res_base
+          };
           t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
         } else {
           ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
@@ -1649,7 +1656,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           vptxt = vpc!;
         }
         vp_elem_kt = el::def(e, vpd).known_type;
-        vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
+        vp_vec_kt = el_schema::text_list_type(e, vpt, el_types::elem_name(e, vpt), el_schema::vector_type(e, vp_elem_kt), el::pos_at(e, el::past_call(e, vpa)));
         vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }, ir::NdInt { n: 0 }]);
       }
       vpn = el_types::elem_name(e, vpt);

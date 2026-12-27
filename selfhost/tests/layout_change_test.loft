@@ -54,6 +54,22 @@ fn test_numbers_widen_and_never_narrow() {
   assert(plain(one, two) == "W.a: widened from single to float", plain(one, two));
 }
 
+// @FR-L-Upgrade-Null — a field that loses its `?` is the routine's when the routine reads it, on a layout
+// that is otherwise the same too; another field of the same types is judged for itself.
+fn test_a_null_that_a_routine_reads() {
+  may = "i32?\tsize=4\tint4(start=-2147483648,null=true)\n";
+  old = "{may}W\tsize=16\tstruct{{a@0:integer, b@8:i32?, c@12:i32?}}\n";
+  new = "{may}Old\tsize=16\tstruct{{a@0:integer, b@8:i32?}}\nW\tsize=16\tstruct{{a@0:integer, b@8:i32, c@12:i32}}\n";
+  was = "W.a\tnullable\nW.b\tnullable\nW.c\tnullable\n";
+  r = [lil_layout_change::Routine { item: "W", old: "Old" }];
+  refused = "refused W.c: `i32` cannot hold null, and the stored `i32?` can";
+  asked = "holds no null: a stored one takes its default, and its `upgrade` routine is asked";
+  t = said(old, was, new, "Old.a\tnullable\nOld.b\tnullable\n", r);
+  assert(t == "W.a {asked}|W.b {asked}|{refused}", t);
+  t = said(old, was, new, "Old.a\tnullable\nOld.b\tnullable\n", []);
+  assert(t == "refused W.b: `i32` cannot hold null, and the stored `i32?` can", t);
+}
+
 fn test_a_key_and_its_direction() {
   r = "R\tsize=12\tstruct{{n@0:integer, t@8:text}}\n";
   by_n = "{r}W\tsize=4\tstruct{{all@0:sorted<R[n]>}}\nsorted<R[n]>\tsize=4\tsorted<R>(keys=[(0, true)],elem_size=12)\n";
@@ -90,6 +106,16 @@ fn test_collections_of_the_same_records() {
   two = "{r}W\tsize=8\tstruct{{a@0:hash<R[n]>, b@4:hash<R[n]>}}\n";
   t = said(one, "", two, "W.a\tgroup=1\nW.b\tgroup=0\n", []);
   assert(t == "W.b added: built from the records W.a holds", t);
+}
+
+// A vector owns the records of its group, so a new collection is built from it, not from the first
+// keyed one.
+fn test_a_vector_gives_a_group_its_records() {
+  r = "R\tsize=16\tstruct{{n@0:integer, m@8:integer}}\nhash<R[n]>\tsize=4\thash<R>(keys=[0],elem_size=16,placement=5)\narray<R>\tsize=4\tarray<R>\n";
+  one = "{r}W\tsize=8\tstruct{{a@0:hash<R[n]>, v@4:array<R>}}\n";
+  two = "{r}W\tsize=12\tstruct{{a@0:hash<R[n]>, v@4:array<R>, b@8:hash<R[n]>}}\n";
+  t = said(one, "W.a\tgroup=1\nW.v\tgroup=0\n", two, "W.a\tgroup=1,2\nW.v\tgroup=0,2\nW.b\tgroup=0,1\n", []);
+  assert(t == "W.b added: built from the records W.v holds", t);
 }
 
 fn test_a_type_that_holds_itself() {

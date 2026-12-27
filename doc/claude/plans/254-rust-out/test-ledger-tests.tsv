@@ -2104,8 +2104,8 @@ one_of_several_args.rs	the_interpreter_copies_without_a_witness	output	—	—	0
 own_format_alignment.rs	db_baseline_unquoted_keys_bare_enum	leaves	—	—	0	—	open
 own_format_alignment.rs	db_text_escapes	leaves	—	—	0	—	open
 own_format_alignment.rs	db_float_whole_number	leaves	—	—	0	—	open
-own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-NoEnumF	—	7	loft-suite/rules/types/D-Opt/an-enum-fields-default-is-a-choice-the-declaration-makes.loft	open
-own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-NoEnumF	—	7	loft-suite/rules/types/D-Opt/an-enum-fields-default-is-a-choice-the-declaration-makes.loft	open
+own_format_alignment.rs	db_struct_type_tag	leaves	@FR-D-Enum	—	7	loft-suite/rules/types/D-Opt/an-optional-enum-that-is-given-nothing-is-null.loft	open
+own_format_alignment.rs	db_unknown_enum_degrades_to_null	leaves	@FR-D-Enum	—	7	loft-suite/rules/types/D-Opt/an-optional-enum-that-is-given-nothing-is-null.loft	open
 own_format_alignment.rs	db_qualified_enum	leaves	—	—	0	—	open
 own_format_alignment.rs	show_loft_round_trips_struct	leaves	—	—	0	—	open
 own_format_alignment.rs	lang_struct_type_tag	language	—	—	0	—	open

@@ -214,34 +214,36 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg
 }
 
-// Climb up to 4 parent directories for an active `[sandbox]`.
-pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
-  if project_override != "" {
-    toml = "{project_override}/loft.toml";
-    if exists(toml) && !is_dir(toml) {
-      cfg = parse_sandbox_config(file(toml).content() ?? "");
-      if cfg.active {
-        return cfg;
-      }
-    }
-  }
+// `sandbox::policy_file`: the `loft.toml` whose policy judges the program `f`, named by its whole
+// path — the nearest one at or above its directory, the package its dependencies come from too.
+// That one alone: where it holds no policy there is none.  "" for a program without a package.
+pub fn policy_file(f: text) -> text {
   d = sb_parent_dir(f);
-  steps = 0;
-  while d != "" && steps < 4 {
+  #ends "each round takes one name off the path"
+  while d != "" {
     cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
-    if exists(cand) && !is_dir(cand) {
-      cfg = parse_sandbox_config(file(cand).content() ?? "");
-      if cfg.active {
-        return cfg;
-      }
+    if exists(cand) {
+      return cand;
     }
-    if d == "/" {
-      break;
-    }
-    d = sb_parent_dir(d);
-    steps += 1;
+    d = if d == "/" { "" } else { sb_parent_dir(d) };
   }
-  empty_sandbox_config()
+  ""
+}
+
+// `sandbox::policy_of`: the policy that judges the program `f`.
+pub fn policy_of(f: text) -> SandboxConfig {
+  toml = policy_file(f);
+  if toml == "" { empty_sandbox_config() } else { parse_sandbox_config(file(toml).content() ?? "") }
+}
+
+// `sandbox::nothing_designated`: what `loft sandbox-check` says of a program in which no code is
+// designated.
+pub fn nothing_designated(f: text) -> text {
+  toml = policy_file(f);
+  looked = if toml == "" { "no loft.toml stands beside the program or above it" }
+    else if policy_of(f).active { "nothing in the program matches the [sandbox] policy of {toml}" }
+    else { "{toml} has no [sandbox] policy" };
+  "Admitted: no sandboxed code is designated ({looked})."
 }
 
 pub fn cap_prefix_match(allow: text, grp: text) -> boolean {

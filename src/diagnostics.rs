@@ -319,12 +319,18 @@ impl DiagEntry {
         // `[code]` after the level names the frozen-identity diagnostic
         // (rustc's `error[E0308]` shape); absent when the site has no code.
         let tag = self.code.map_or(String::new(), |c| format!("[{c}]"));
+        format!("{:?}{tag}: {}", self.level, self.message_at())
+    }
+
+    /// The message and where it was raised, without the level: `message at file:line:col`.
+    #[must_use]
+    pub fn message_at(&self) -> String {
         if self.file.is_empty() {
-            format!("{:?}{tag}: {}", self.level, self.message)
+            self.message.clone()
         } else {
             format!(
-                "{:?}{tag}: {} at {}:{}:{}",
-                self.level, self.message, self.file, self.line, self.col
+                "{} at {}:{}:{}",
+                self.message, self.file, self.line, self.col
             )
         }
     }

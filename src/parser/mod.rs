@@ -3285,6 +3285,10 @@ impl Parser {
     /// lowered in the monomorph's frame through `emit_tuple_set_ops`, the concrete append's
     /// own member-by-member write.
     pub(crate) const TV_TUPLE_ELEM: &'static str = "tvtupleelem";
+    /// A tuple literal boxed into the record of a tuple of a type VARIABLE: `[w, literal]`, its
+    /// result that record.  The members have no offsets yet, so each monomorph boxes the literal
+    /// into the record it closes to (`Parser::rewrite_tail_tuple_with_work_ref`).
+    pub(crate) const TV_TUPLE_BOX: &'static str = "tvtuplebox";
     /// An element READ of a `vector<T>` whose `T` is bound to a TUPLE: the template read a
     /// reference to the stored element, and every consumer of the value — a callback, a
     /// return, a local — expects the stack tuple the concrete twin unboxes it into.  The

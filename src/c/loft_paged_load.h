@@ -254,7 +254,7 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
             if (sub != 0 && ft->kind == LOFT_T_TEXT && r->legacy_nul &&
                 loft_str_is_null(cx, loft_pg_text_at(cx, r, sub))) {
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, 0);
-            } else if (sub != 0) {
+            } else if (sub != 0 && sub != 0xFFFFFFFFu) {
                 nrec = loft_pg_copy_flat(cx, r, store_nr, sub, ft->kind == LOFT_T_TEXT ? 1 : T[ft->elem].size, ft->kind == LOFT_T_TEXT);
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, nrec);
             }
@@ -275,7 +275,7 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
             else if (*b != 255 && e >= (int) ft->n) *b = 0;
         } else if (ft->kind == LOFT_T_VECTOR) {
             sub = loft_u32(cx, &cx->stores[store_nr], dst_rec, at);
-            if (sub != 0) {
+            if (sub != 0 && sub != 0xFFFFFFFFu) {
                 nrec = loft_pg_copy_vector(cx, r, T, store_nr, sub, ft->elem);
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, nrec);
             }

@@ -215,6 +215,14 @@ impl SandboxConfig {
     /// Designating the FILE covers every helper in it and keeps them analysed.
     #[must_use]
     pub fn designation_for(&self, fn_name: &str, file: &str) -> Option<&str> {
+        if self.designations.is_empty() {
+            return None;
+        }
+        // The debugger names a file as it was typed: `mod.loft` from inside `src/` is
+        // `src/mod.loft` to a selector.
+        let whole = (!crate::file_access::is_absolute(file))
+            .then(|| crate::file_access::plain_canonical_str(file));
+        let file = whole.as_deref().unwrap_or(file);
         let selector = format!("fn:{fn_name}");
         self.designations
             .iter()
@@ -277,6 +285,46 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
         Some(b'?') => !text.is_empty() && text[0] != b'/' && glob_matches(&pat[1..], &text[1..]),
         Some(&c) => text.first() == Some(&c) && glob_matches(&pat[1..], &text[1..]),
     }
+}
+
+/// The `loft.toml` whose `[sandbox]` policy judges `program`: the nearest one at or above the
+/// program's own directory, which is the package its dependencies come from too
+/// ([`crate::resolution_scope::project_root`]).  That one alone: where it holds no policy there
+/// is none, whatever a `loft.toml` further up says.  `None` for a program without a package.
+#[must_use]
+pub fn policy_file(program: &str) -> Option<std::path::PathBuf> {
+    if program.is_empty() {
+        return None;
+    }
+    crate::resolution_scope::project_root(program).map(|root| root.join("loft.toml"))
+}
+
+/// The policy that judges `program`, read from its [`policy_file`]; one that designates nothing
+/// where there is no such file or no `[sandbox]` in it.  Every way to run, build, test or check
+/// a program asks this.
+#[must_use]
+pub fn policy_of(program: &str) -> SandboxConfig {
+    policy_file(program)
+        .and_then(|toml| crate::file_access::read_to_string(toml).ok())
+        .map(|content| parse_sandbox_config(&content))
+        .unwrap_or_default()
+}
+
+/// What `loft sandbox-check` says of a `program` in which no code is designated: where it looked
+/// for the policy.
+#[must_use]
+pub fn nothing_designated(program: &str) -> String {
+    let looked = match policy_file(program) {
+        None => "no loft.toml stands beside the program or above it".to_string(),
+        Some(toml) if policy_of(program).is_active() => {
+            format!(
+                "nothing in the program matches the [sandbox] policy of {}",
+                toml.display()
+            )
+        }
+        Some(toml) => format!("{} has no [sandbox] policy", toml.display()),
+    };
+    format!("Admitted: no sandboxed code is designated ({looked}).")
 }
 
 /// Parse the `[sandbox]` + `[profile.*]` sections of a `loft.toml` body into a

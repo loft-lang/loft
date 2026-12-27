@@ -1241,6 +1241,12 @@ with no `= expr` leaves the record with **no default**: `x?` on it and `S{}` omi
 BOTH compile errors.  A *bare* enum still discharges to its first variant (`x?` on `E?`); a
 genuinely `Optional` enum field (`Color?`) defaults `null`.
 
+*(3) was replaced on 2026-12-27 (owner: "all enum types have defaults, and we also use those for
+files", "only the type without ? gets the default").  The soundness it was after is kept by
+writing the default variant's tag instead of zero; the refusal it added was a burden on every
+literal, parse and load of an older file.  A bare enum field now takes the enum's default, and a
+record has none only through a bare reference or an enum with no variant that ends.*
+
 **Why now (pre-1).** This is a contract-1 soundness fix: after =1, compatibility freezes it
 forever.  Blast radius was tiny — three in-repo defaults where the old zero-fill was relied
 on (`File.format = NotExists`, `Lexer.scanned = Unknown`, `Definition.structure =

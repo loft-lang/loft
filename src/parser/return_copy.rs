@@ -1058,6 +1058,38 @@ impl Parser {
         }
     }
 
+    /// Is `tail` a branch copied arm by arm: one that can yield null, or one that can LEAVE the
+    /// function from inside an arm (a `return` of its own)?  Copied whole, the second had its
+    /// source bound to a local first, so that the buffer was minted only on the path that copies
+    /// (loft#2384), and no one answer fits that local: an arm ending in a literal or in a call
+    /// hands it a buffer the frame frees, an arm ending in a view hands it the caller's record.
+    /// Freed, it freed a call's buffer twice; not freed, its guarded copy of a view was nobody's.
+    /// Per arm, each leaf is copied where it stands, by the lowering its own kind already has, and
+    /// the buffer is minted after the arm's statements.  `LOFT_NO_RET_ARM_COPY=1` copies such a
+    /// branch whole.
+    fn copied_by_arm(&self, tail: &Value) -> bool {
+        // A field read deferred to each instance (`TV_FIELD`) is one read: its operands name the
+        // template and the receiver, and none of them is what the tail yields.
+        if matches!(tail.unspan(), Value::Block(bl) if bl.name == crate::data::TV_FIELD) {
+            return false;
+        }
+        let leaving_branch = matches!(
+            tail.unspan(),
+            Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
+        ) && !matches!(tail.unspan(), Value::Block(bl) if bl.name == "Object")
+            && {
+                let mut leaves = false;
+                tail.walk(&mut |n| {
+                    if matches!(n, Value::Return(_)) {
+                        leaves = true;
+                    }
+                });
+                leaves
+            }
+            && !crate::env_once!(std::env::var_os("LOFT_NO_RET_ARM_COPY").is_some());
+        leaving_branch || self.arms_yield_null(tail) || self.branch_has_nullable_leaf(tail)
+    }
+
     pub(super) fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
         let td = self.return_copy_type(td);
         if let Value::Return(inner) = tail {
@@ -1078,30 +1110,7 @@ impl Parser {
         // with `p: Pt?`): the whole copy filled `w` where `p` held nothing, so a `-> Pt?`
         // answered a record for an absent field once it took the buffer (loft#1934); per
         // arm, that leaf takes the present-only copy below.
-        // So is a branch that can LEAVE the function from inside an arm (a `return` of its
-        // own): copied whole, its source had to be bound to a local first so that the buffer
-        // was minted only on the path that copies (loft#2384), and no one answer fits that
-        // local — an arm ending in a literal or in a call hands it a buffer the frame frees,
-        // an arm ending in a view hands it the caller's record.  Freed, it freed a call's
-        // buffer twice; not freed, its guarded copy of a view was nobody's.  Per arm, each
-        // leaf is copied where it stands, by the lowering its own kind already has, and the
-        // buffer is minted after the arm's statements.  `LOFT_NO_RET_ARM_COPY=1` copies such
-        // a branch whole.
-        let leaving_branch = matches!(
-            tail.unspan(),
-            Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
-        ) && !matches!(tail.unspan(), Value::Block(bl) if bl.name == "Object")
-            && {
-                let mut leaves = false;
-                tail.walk(&mut |n| {
-                    if matches!(n, Value::Return(_)) {
-                        leaves = true;
-                    }
-                });
-                leaves
-            }
-            && !crate::env_once!(std::env::var_os("LOFT_NO_RET_ARM_COPY").is_some());
-        if leaving_branch || self.arms_yield_null(tail) || self.branch_has_nullable_leaf(tail) {
+        if self.copied_by_arm(tail) {
             self.state_route("materialize_return_into=arms");
             match tail {
                 Value::Span(b) => self.materialize_return_into(td, &mut b.1, w),

@@ -303,6 +303,7 @@ impl Parser {
             self.synth_drop_cascades();
             crate::timeout::checkpoint_phase("parse/layout-baseline");
             self.check_layout_baseline();
+            self.check_upgrade_nulls();
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
@@ -1061,6 +1062,7 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
@@ -2752,6 +2754,59 @@ impl Parser {
                 ),
                 "stores the earlier releases wrote must still open",
             );
+        }
+    }
+
+    /// `upgrade-null-dropped` — an `upgrade` routine that declares a stored field with its `?` in
+    /// `old` and never writes the field of that name in `item`, which has no `?`: a stored null
+    /// becomes the default there, and nothing says so (`@FR-L-Upgrade-Null`).  Quiet where the
+    /// routine uses `item` whole, as a call it makes may write any field.
+    fn check_upgrade_nulls(&mut self) {
+        for r in Self::upgrade_routine_defs(&self.data) {
+            let Some(written) =
+                crate::use_analysis::parameter_fields_written(&self.data, r.routine, 2)
+            else {
+                continue;
+            };
+            let kt = self.data.def(r.item).known_type();
+            let item = self.data.def(r.routine).attributes()[2].name.clone();
+            let old = self.data.def(r.routine).attributes()[1].name.clone();
+            for a in self.data.def(r.item).attributes() {
+                let stored_null = self
+                    .data
+                    .def(r.old)
+                    .attributes()
+                    .iter()
+                    .any(|o| o.name == a.name && o.nullable);
+                if !stored_null || a.nullable {
+                    continue;
+                }
+                let at = self.database.position(kt, &a.name);
+                if at == u16::MAX || written.contains(&i32::from(at)) {
+                    continue;
+                }
+                let pos = *self.data.def(r.routine).position();
+                let field = &a.name;
+                self.diagnostics.add_at_coded(
+                    Level::Warning,
+                    Some("upgrade-null-dropped"),
+                    &format!(
+                        "`{field}` lost its `?`, and this routine does not give it a value: a stored \
+                         null becomes the default of its type"
+                    ),
+                    pos.file.as_str(),
+                    pos.line,
+                    pos.pos,
+                );
+                self.diagnostics.fix_last(crate::diagnostics::Fix {
+                    kind: crate::diagnostics::FixKind::Conditional,
+                    title: format!("write `{item}.{field} = {old}.{field} ?? <value>`"),
+                    condition: Some("an old record without a value needs one".to_string()),
+                    edit: None,
+                    concept: "null coalescing",
+                    concept_ref: "@F2",
+                });
+            }
         }
     }
 

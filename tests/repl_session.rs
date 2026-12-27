@@ -2089,6 +2089,14 @@ fn a_nullable_local_evaluates_at_a_paused_frame() {
     assert!(!s.debug_continue());
 }
 
+/// The generator of `random` is the process's, and the tests of one binary share it: a draw of another
+/// test between two draws moves the stream, so the tests that draw take turns.
+fn random_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// @C72 — a resumed session restores its VALUES and not the random generator's position.
 ///
 /// The generator is the `random` library's process state, so a resume in THIS process meets
@@ -2100,6 +2108,7 @@ fn a_nullable_local_evaluates_at_a_paused_frame() {
 /// verbatim: the recorded entry is its value, not its right-hand side.
 #[test]
 fn a_resumed_session_does_not_continue_the_random_stream() {
+    let _turn = random_turn();
     let path = tmp_session("c72");
     let _ = fa::remove_file(&path);
     let draw = "rand(0, 1000000000)";
@@ -2170,6 +2179,7 @@ fn a_resumed_session_does_not_continue_the_random_stream() {
 /// `println("{rand(0, 9)}")` — the statement path, which wired — worked one input earlier.
 #[test]
 fn a_binding_can_call_a_library_native() {
+    let _turn = random_turn();
     let mut s = session();
     assert!(matches!(s.eval("use random::*;"), Eval::Ran));
     let r = s.eval("x = rand(3, 3)");
@@ -2186,6 +2196,7 @@ fn a_binding_can_call_a_library_native() {
 /// — also for a different selector, `use random::(rand);` after `use random::*;`.
 #[test]
 fn a_library_used_twice_in_a_session_loads_once() {
+    let _turn = random_turn();
     let mut s = session();
     assert!(matches!(s.eval("use random::*;"), Eval::Ran));
     let again = s.eval("use random::*;");
@@ -2406,4 +2417,41 @@ fn a_session_compiles_a_library_user_again_after_rolling_it_back() {
         assert!(d.is_empty(), "compile {round}: {d:?}");
     }
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// A program that fails after a breakpoint is not one that finished: the prompt names the fault and its
+/// place, and one that calls `exit` did finish (loft#3199).
+#[test]
+fn a_run_that_fails_after_a_breakpoint_says_what_ended_it() {
+    let debugged = |tag: &str, tail: &str| {
+        let path = fa::with_extension(tmp_session(tag), "loft");
+        let code = format!("fn main() {{\n  n = 4;\n  {tail}\n}}\n");
+        fa::write(&path, code).expect("write temp program");
+        let input = std::io::Cursor::new(b":continue\n:quit\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        loft::repl::run_file_debug("default", &[], path.to_str().unwrap(), 2, input, &mut out)
+            .expect("debug run");
+        let _ = fa::remove_file(&path);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    for (tag, tail, said) in [
+        (
+            "fails_assert",
+            "assert(n > 5, \"too few\");",
+            "assertion failed: too few at ",
+        ),
+        ("fails_panic", "panic(\"boom {n}\");", "panic: boom 4 at "),
+    ] {
+        let text = debugged(tag, tail);
+        assert!(
+            text.contains(&format!("runtime error in the paused run: {said}"))
+                && !text.contains("run finished"),
+            "{tag}: {text}"
+        );
+    }
+    let text = debugged("leaves", "exit(3);");
+    assert!(
+        text.contains("run finished") && !text.contains("runtime error"),
+        "exit ends a run, it does not fail it: {text}"
+    );
 }
