@@ -1346,6 +1346,22 @@ pub fn const_view_returns(e: el::El, ops: vector<ir::Node>) -> integer {
   r
 }
 
+// Did a `return` in `ops` fill the buffer `buf` already — a view copied in, or a branch each arm
+// of which was delivered?  That exit named the buffer, so no later value takes its place
+// (`RetPromotion::Bind`).
+pub fn exit_filled(ops: vector<ir::Node>, buf: integer) -> boolean {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => { if delivered_into(inner, buf, arm: true) { return true; } },
+      _ => {}
+    }
+    if exit_filled(el_ir::children(op), buf) {
+      return true;
+    }
+  }
+  false
+}
+
 // The `return`s in `ops` that already answer the buffer `buf` (a `return` the statement itself
 // delivered: clear, append, `return buf`).
 pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {

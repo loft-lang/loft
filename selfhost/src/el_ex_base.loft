@@ -983,8 +983,17 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
     NdSet { var, inner } => ir::NdSet { var: var, inner: mid_deliver(e, vars, inner, buf, row) },
     NdInsert { items } => ir::NdInsert { items: [for x in items { mid_deliver(e, vars, x, buf, row) }] },
     NdBlock { block } => {
+      // (A `return` that became a copy and a `return` stands in the block as those two statements.)
       b = block[0];
-      b.operators = [for x in b.operators { mid_deliver(e, vars, x, buf, row) }];
+      delivered: vector<ir::Node> = [];
+      for x in b.operators {
+        done = mid_deliver(e, vars, x, buf, row);
+        match el_ir::unspan(done) {
+          NdInsert { items: parts } => { if el_ir::unspan(x) is NdReturn { delivered += parts; } else { delivered += [done]; } },
+          _ => { delivered += [done]; }
+        }
+      }
+      b.operators = delivered;
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {

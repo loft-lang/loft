@@ -326,7 +326,6 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         }
         borrow_attrs(e, [cba]);
         if e.first_pass {
-          borrow_attrs(e, [for cp in el_ex_deliver::arm_params(v.code, []) if vars.vars[cp]!.argument && !hidden_param(e, vars, cp) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, cp)) }]);
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
         // (A dense result's arms are typed by the buffer that took each call's work ref.)
@@ -822,6 +821,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           }
         },
         _ => {}
+      }
+    }
+    // (So is a keyed member of a parameter — `return k.hs` — which borrows the parameter it is
+    // read out of.)
+    if keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) && !(el_ir::unspan(v.code) is NdVar) && views_a_parameter(e, vars, v.code) {
+      kma = attr_nr(el::def(e, e.context), el_vars::name_of(vars, place_root(e, el_ir::unspan(v.code))));
+      if kma >= 0 {
+        borrow_attrs(e, [kma]);
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
     }
     // (A void function returning a void call — `x ?? return note(0)` — runs the call and leaves:
@@ -1443,7 +1451,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // `RetPromotion::Bind` of a branch: the buffer kept its own name (a callee not read yet), so the
   // first call among the arms is handed the buffer in place of its own work ref.
-  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 {
+  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
     arm_ref = first_arm_ref(vars, x);
     if arm_ref >= 0 && arm_ref != buf && !vars.vars[arm_ref]!.argument && starts_with(el_vars::label(vars, arm_ref), "__ref_") {
       el_trace::retpromo(e, vars, arm_ref, "Bind");
@@ -1482,7 +1490,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
-  refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))}");
+  refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))} [PROBE uns={e.ret_site_unsettled} rb={rb} buf={buf} ref={first_arm_ref(vars, x)} label={el_vars::label(vars, first_arm_ref(vars, x))} branch={branch_value(x)} code={x}]");
   ex(ir::NdNull, ir::TyNever)
 }
 
@@ -1554,6 +1562,17 @@ fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
     NdVar { n: v } => if !vars.vars[v]!.argument && !starts_with(el_vars::label(vars, v), "__") { v } else { -1 },
     _ => -1
   }
+}
+
+// Does an arm of `n` answer a parameter the source names?  The branch then borrows it, and its
+// calls keep their own work refs (`MergeAttr`).
+fn answers_a_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  for ap in el_ex_deliver::arm_params(n, []) {
+    if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does a call hand over a work ref of this body's own, not the function's return buffer?
