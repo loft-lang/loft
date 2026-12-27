@@ -936,7 +936,8 @@ static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
 #define loft_locked_write() loft_locked_write_on(cx, LOFT_RO_LOCK)
 
 /* The call stack ran past `LOFT_MAX_CALL_DEPTH` (`RuntimeError::stack_overflow`): the program
- * stops as a failed assertion stops it, at `line` of `file`. */
+ * stops as a failed assertion stops it, at `line` of `file`.  A production run logs it and stops
+ * all the same: the call was never made, so its caller has no answer to go on with. */
 #ifdef LOFT_MAX_CALL_DEPTH
 static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
     char msg[96];
@@ -944,6 +945,9 @@ static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
                      (int) LOFT_MAX_CALL_DEPTH);
     /* Inside a lazy driver it ends the driver, not the program, as an assertion does. */
     if (cx->lazy_jmp) loft_lazy_contain(cx, "stack_overflow", "", loft_lit(cx, msg, (size_t) n));
+    if (!cx->in_test && loft_fault_logger)
+        (void) loft_fault_logger(cx, 3, "stack_overflow", "", loft_lit(cx, msg, (size_t) n),
+                                 loft_lit(cx, file, strlen(file)), line);
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);

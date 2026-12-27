@@ -1257,9 +1257,8 @@ impl State {
         // the one a call that ends its statement is followed by (loft#1753).
         // Plan-07 phase 4f.12 — stack overflow becomes a typed
         // RuntimeError instead of an opaque Rust panic.  Detect at
-        // call entry, raise StackOverflow.  Production logs +
-        // continues per @C66 (host frame loop decides whether to
-        // restart); dev mode halts + renders.
+        // call entry, raise StackOverflow.  It halts in every mode, and
+        // production logs it too (`raise_at`).
         //
         // loft#1058 — the guard counts the FRAMES ON THE STACK, which is what
         // `--native`'s `cr_call_push` tests and what `stack_trace()` reports on both
@@ -7822,6 +7821,11 @@ impl State {
         let dev_soft_halt = dev_soft_halt_enabled();
         if production || dev_soft_halt {
             self.database.log_fault(&kind, position.as_ref());
+        }
+        // A call past the cap was never made, so its caller has no answer to go on with: it
+        // stops the run in every mode (@PLN177), as the compiled program does.
+        let goes_on = !matches!(kind, crate::runtime_error::RuntimeErrorKind::StackOverflow);
+        if goes_on && (production || dev_soft_halt) {
             // In dev-soft-halt mode, ALWAYS render the fault to
             // stderr so the developer sees each one as it
             // happens — they ran `--dev-soft-halt` specifically

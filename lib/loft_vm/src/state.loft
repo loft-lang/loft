@@ -320,7 +320,8 @@ pub fn stop(self: State, why: text) {
   }
 }
 
-// `RuntimeError::stack_overflow`: the call of `d_nr` is one more than may be open.
+// `RuntimeError::stack_overflow`: the call of `d_nr` is one more than may be open.  The call was
+// never made, so its caller has no answer to go on with: it stops the run in every mode (@PLN177).
 fn overflow(self: State, d_nr: integer) {
   if !self.stopped {
     self.overflowed = d_nr;

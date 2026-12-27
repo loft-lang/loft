@@ -690,6 +690,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A recursion that goes too deep stops a production run as well.**  With `production = true` an
+interpreted program logged the overflow and went on with a made-up answer: `deep(n + 1) + 1` gave
+19998, and a text ended the program with a crash.  It now stops with the same error as in
+development, and a compiled program writes the `[stack_overflow]` line to the log too (#3146).
+
 **An append reads its list before a function value in it runs.**  With `f = count`,
 `c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
 calls now see the list as it was, as they do when `count` is called by its name (#3123).

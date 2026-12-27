@@ -788,6 +788,82 @@ fn production_mode_logs_and_continues_on_both_backends() {
     }
 }
 
+/// `@FR-F-Rec`, @C80 (loft#3146) — a call past the depth cap stops a production run too, and is
+/// logged, on both backends.  The call was never made, so its caller has no answer to go on with.
+///
+/// @falsified-at: 7a55ad76c6 — on `--interpret` the integer program printed `AFTER 19998` and the
+///   text one panicked in `allocation.rs`; on `--native` no `[stack_overflow]` record was written.
+/// CHANNEL: standard output, the log and the exit code.  Axes: what the function answers (an
+///   integer, a text, a record through a function value) and the call in a `par` worker.
+#[test]
+fn a_call_past_the_depth_cap_stops_a_production_run_on_both_backends() {
+    if !have_rustc() {
+        println!("a_call_past_the_depth_cap_stops_a_production_run: skipped (no rustc)");
+        return;
+    }
+    let conf = "[log]\nfile = log.txt\nlevel = info\nproduction = true\n";
+    for (what, prog) in [
+        (
+            "integer",
+            "fn deep(n: integer) -> integer { deep(n + 1) + 1 }\n\
+             fn main() { println(\"BEFORE\"); println(\"AFTER {deep(0)}\"); }\n",
+        ),
+        (
+            "text",
+            "fn deep(n: integer) -> text { \"x\" + deep(n + 1) }\n\
+             fn main() { println(\"BEFORE\"); println(\"AFTER {len(deep(0))}\"); }\n",
+        ),
+        (
+            "record",
+            "fn deep(n: integer) -> R { g = deep; r = g(n + 1); r.n += 1; r }\n\
+             struct R { t: text, n: integer }\n\
+             fn main() { println(\"BEFORE\"); r = deep(0); println(\"AFTER {r.n}\"); }\n",
+        ),
+        (
+            "worker",
+            "fn deep(n: integer) -> integer { deep(n + 1) + 1 }\n\
+             fn main() {\n  println(\"BEFORE\");\n  t = 0;\n  v = [1, 2, 3];\n  \
+             for x in v par(r = deep(x), 2) { t += r; }\n  println(\"AFTER {t}\");\n}\n",
+        ),
+    ] {
+        for (tag, backend) in [("oi", "--interpret"), ("on", "--native")] {
+            let dir =
+                std::env::temp_dir().join(format!("loft_deep_{}_{what}_{tag}", std::process::id()));
+            let _ = fa::remove_dir_all(&dir);
+            fa::create_dir_all(&dir).expect("mkdir");
+            fa::write(dir.join("p.loft"), prog).expect("write prog");
+            fa::write(dir.join("log.conf"), conf).expect("write conf");
+            let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+                .args([backend, dir.join("p.loft").to_str().unwrap()])
+                .env("LOFT_TIMEOUT", "180")
+                .current_dir(&dir)
+                .output()
+                .expect("spawn loft");
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            let log = fa::read_to_string(dir.join("log.txt")).unwrap_or_default();
+            assert!(
+                stdout.contains("BEFORE") && !stdout.contains("AFTER"),
+                "[{backend}/{what}] the run stops at the call; stdout: {stdout:?}\nstderr: {stderr}"
+            );
+            assert!(
+                stderr.contains("error: call stack overflow — exceeded 10000 stack frames"),
+                "[{backend}/{what}] the run says why it stopped; stderr: {stderr}"
+            );
+            assert_eq!(out.status.code(), Some(1), "[{backend}/{what}] {stderr}");
+            assert!(
+                log.lines().any(|l| l.contains(" FATAL ")
+                    && l.contains("p.loft:1 ")
+                    && l.ends_with(
+                        "[stack_overflow] call stack overflow — exceeded 10000 stack frames"
+                    )),
+                "[{backend}/{what}] the overflow is logged at the function it ran in; log: {log:?}"
+            );
+            let _ = fa::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// @C66, @C80, `@FR-H-FreeTwice` — an INTERNAL error never stops a production run either: a
 /// store freed twice (a defect in the compiler) halts a development run and a test, and in
 /// production is logged (`[store_freed_twice]`), refused, and the program goes on — on both
