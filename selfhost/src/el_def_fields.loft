@@ -875,6 +875,22 @@ pub fn reads_field(e: el::El, n: integer) -> boolean {
   false
 }
 
+// `default_replayable_in_place`: a tuple's member (`b: integer = a.0`) names its parameter in a form a
+// call site cannot replay, so a default reading one is a function of its own (`@FR-F-Default`).
+pub fn reads_tuple_member(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    STupleGet { index: _ } => { return true; },
+    SMember { name: fname, call } => { if !call && fname != "" && is_numeric(fname[0..1]) { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if reads_tuple_member(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },

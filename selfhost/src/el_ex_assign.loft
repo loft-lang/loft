@@ -2553,7 +2553,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           } else {
             _ = el_vars::create_unique(vars, "_ncc", count_type(e));
             vars.compound_place = ir::NdNull;
-            dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
+            // (A field of a record reached through a call is bound once, as the plain write below
+            // binds it.)
+            dsub = match e.p.nodes[din!] {
+              SMember { e: dme, call: dmc } => if !e.first_pass && !dmc && dme != null && (el_ex_bind::runs_a_call(e, dme!) || el_ex_bind::unwraps(e, dme!)) { dme! } else { -1 },
+              _ => -1
+            };
+            dw = if dsub >= 0 { el_ex_bind::place_through_discharge(e, vars, op, din!, dsub, rhs!) } else { el_ex_place::place_assignment(e, vars, op, din!, rhs!) };
             if op == "=" || e.first_pass {
               return dw;
             }

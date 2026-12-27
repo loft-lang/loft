@@ -352,6 +352,11 @@ pub fn discharge_seeded(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::N
   if len(items) == 0 {
     return code;
   }
+  // (A write through a place bound once stands behind that bind.)
+  match items[-1]! {
+    NdInsert { items: inner } => if len(inner) > 0 { items = items[..-1] + inner; },
+    _ => {}
+  }
   last = el_ir::unspan(items[-1]!);
   match last {
     NdBlock { block } => if block[0].name == "Vector" {
@@ -1276,7 +1281,13 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "", made: el_vars::made(vars, pl) }];
   through = len(e.p.nodes) - 1;
   e.p.nodes += [SMember { at: at, e: through, name: field, args: [], call: false }];
+  // (`place! op= …` marked the target present: the member read through the bound place is it.)
+  outer_present = vars.present_place;
+  if outer_present == target {
+    vars.present_place = len(e.p.nodes) - 1;
+  }
   w = el_ex_place::place_assignment(e, vars, op, len(e.p.nodes) - 1, rhs);
+  vars.present_place = outer_present;
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }

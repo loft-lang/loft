@@ -573,6 +573,12 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
           continue;
         }
+        // (A function value the lambda writes is written in its own record: a lambda keeps its
+        // own copy of one, `plain_capture_write`.)
+        if cv >= 0 && ct is TyFunction && writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) {
+          caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+          continue;
+        }
         shared_coll_cap = el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
         if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && !shared_coll_cap {
           if cv < 0 {
@@ -1552,7 +1558,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   }
   // (On pass 1 only a capture registered untyped, `Unknown(0)`, or a shared
   // collection capture rebound whole; any other written capture was boxed.)
-  if e.first_pass && len([for c in e.captures if c.name == name && (c.tp == ir::TyUnknown { n: 0 } || (op == "=" && (el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp))))) { 1 }]) == 0 {
+  if e.first_pass && len([for c in e.captures if c.name == name && (c.tp == ir::TyUnknown { n: 0 } || c.tp is TyFunction || (op == "=" && (el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp))))) { 1 }]) == 0 {
     return null;
   }
   if e.first_pass {
@@ -1667,6 +1673,24 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       }
       return ex(ir::NdInsert { items: vfill + clears_v + [el::cl(e, whole_op, [place, ir::NdVar { n: vtmp }, rt_n])] }, ir::TyVoid);
     }
+  }
+  // A function value's slot takes the function's number (`fn_ref_slot_set`); one that captures has
+  // no place there, as in a list.
+  if ft is TyFunction && op == "=" {
+    fx = el_ex_assign::expression(e, vars, rhs);
+    if el_ex_object::fn_ref_source_captures(e, vars, fx.code) {
+      el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    fc = el_convert::convert(e, vars, fx.code, fx.tp, ft, false);
+    if fc == null {
+      refuse_known(e, fx.tp, "a value of another type written to a captured local: {type_kind(fx.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+    el_vars::in_use(vars, e.closure_var, true);
+    fset = el::cl(e, "OpSetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }, ir::NdFnRefDnr { n: ftmp }]);
+    return ex(el_ir::v_block([el_ir::v_set(ftmp, fc!), fset], ir::TyVoid, "fn_ref_slot_set"), ir::TyVoid);
   }
   if !el_convert::plain_scalar(el_types::base(ft)) {
     return null;
@@ -2113,6 +2137,7 @@ pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
     ta = el::attribute(a.name, pt);
     ta.hidden = a.hidden;
     ta.name_made = a.name_made;
+    ta.value = a.value;
     e.b.data.definitions[t].attributes += [ta];
     v = el_vars::add_variable(tvars, a.name, pt, el_vars::kind_of(a.name_made));
     el_vars::become_argument(tvars, v);

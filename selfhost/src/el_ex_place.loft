@@ -2045,7 +2045,8 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
     kitems = match kw { NdInsert { items } => items, _ => [kw] };
     return ex(ir::NdInsert { items: setup + kitems }, ir::TyVoid);
   }
-  if len(setup) == 0 && struct_ref(e, pb) >= 0 {
+  // (A nullable slot's record, read by its tag — an `if` — is copied into where it lies.)
+  if len(setup) == 0 && struct_ref(e, pb) >= 0 && !(place is NdIf) {
     return record_place_write(e, vars, place, pb, c);
   }
   kt = el::def(e, pb_def).known_type;
