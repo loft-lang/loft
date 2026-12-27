@@ -44,6 +44,10 @@ first is now written and the second refused.  An integer returned beside a text 
 declared read as a number near zero, and a member of a named tuple read where a `boolean` is declared
 was false for 0, 256 and 2.5; both are converted, as a value of its own is (#3153, #3161, #3162).
 
+**A character written into a `text` variable is refused.**  `x: text = c`, with `c` a `character`,
+stored `null` when interpreted, or stopped the program, and did not compile.  Write `"{c}"` or
+`c as text`; `x += c` appends the character, as before (#3172).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

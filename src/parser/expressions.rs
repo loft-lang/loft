@@ -2246,12 +2246,6 @@ impl Parser {
 
     pub(crate) fn change_var(&mut self, code: &Value, tp: &Type) -> bool {
         if let Value::Var(v_nr) = code {
-            let mut is_text = matches!(self.vars.tp(*v_nr), Type::Text(_));
-            if let Type::RefVar(i) = self.vars.tp(*v_nr)
-                && matches!(**i, Type::Text(_))
-            {
-                is_text = true;
-            }
             // #328: `x = x.next` would give x a SELF-dep ("x borrows from
             // x") — a degenerate borrow that flips the var into the
             // dependent-view codegen class (InitCreateStack) and corrupts
@@ -2290,9 +2284,7 @@ impl Parser {
                     && !self.vars.is_declared(*v_nr);
                 self.vars.note_pass1_bind(*v_nr, untyped);
             }
-            if !is_text || *tp != Type::Character {
-                self.change_var_type(*v_nr, tp);
-            }
+            self.change_var_type(*v_nr, tp);
             true
         } else {
             false

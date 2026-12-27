@@ -3167,7 +3167,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return el_ex_tuple::assign_text_link_null(e, vars, v);
     }
     if !el_types::is_unknown(x.tp) && !(el_types::peel_link(el_types::base(x.tp)) is TyText) {
-      refuse_known(e, x.tp, "a text link given a value of this type: {type_kind(x.tp)}");
+      if !el_convert::refuse_link_apart(e, vars, v, x.tp, rhs!) {
+        refuse_known(e, x.tp, "a text link given a value of this type: {type_kind(x.tp)}");
+      }
       return ex(ir::NdNull, ir::TyVoid);
     }
     if el_ex_vector::store_text_link(vars, v) {
