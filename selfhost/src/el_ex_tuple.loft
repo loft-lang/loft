@@ -984,21 +984,12 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   e.last_forward_call = "";
 }
 
-// `unboxed_member_types`
-pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
-  if td >= 0 && el_types::is_open_instance(e, td) {
-    return ex(el_ir::v_block([dbref], ir::TyTuple { elems: elems }, "tvtupleread"), ir::TyTuple { elems: elems });
-  }
-  if e.first_pass {
-    if force_p1 {
-      _ = unbox_cursor(e, vars, td, dbref);
-    }
-    return ex(dbref, ir::TyTuple { elems: elems });
-  }
-  if el_ir::unspan(dbref) is NdNull {
-    return ex(dbref, ir::TyTuple { elems: elems });
-  }
-  tmp = unbox_cursor(e, vars, td, dbref);
+// The members of the `__tuple<…>` record `td` that the local `tmp` holds, each read where it lies, and
+// the types they are read at: a member living in a store is a read of `tmp`.
+pub struct StoredMembers { pub items: vector<ir::Node>, pub types: vector<ir::TypeT> }
+
+// `read_stored_tuple_var`.  Null for a member no read is known for.
+pub fn stored_tuple_members(e: el::El, vars: el_vars::Vars, tmp: integer, td: integer, elems: vector<ir::TypeT>) -> StoredMembers? {
   items: vector<ir::Node> = [];
   mtps: vector<ir::TypeT> = [];
   for m in elems {
@@ -1029,6 +1020,30 @@ pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: in
     items += [gv];
     mtps += [if heap_def(el_types::base(m)) >= 0 || el_types::is_collection(el_types::base(m)) { el_types::with_deps(m, [tmp]) } else { m }];
   }
+  StoredMembers { items: items, types: mtps }
+}
+
+// `unboxed_member_types`
+pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
+  if td >= 0 && el_types::is_open_instance(e, td) {
+    return ex(el_ir::v_block([dbref], ir::TyTuple { elems: elems }, "tvtupleread"), ir::TyTuple { elems: elems });
+  }
+  if e.first_pass {
+    if force_p1 {
+      _ = unbox_cursor(e, vars, td, dbref);
+    }
+    return ex(dbref, ir::TyTuple { elems: elems });
+  }
+  if el_ir::unspan(dbref) is NdNull {
+    return ex(dbref, ir::TyTuple { elems: elems });
+  }
+  tmp = unbox_cursor(e, vars, td, dbref);
+  held = stored_tuple_members(e, vars, tmp, td, elems);
+  if held == null {
+    return null;
+  }
+  items = held!.items;
+  mtps = held!.types;
   bt = if keep_elem_deps { ir::TyTuple { elems: elems } } else { ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] } };
   ex(el_ir::v_block([el_ir::v_set(tmp, dbref), ir::NdTuple { items: items }], bt, "tuple_unbox"), ir::TyTuple { elems: mtps })
 }
