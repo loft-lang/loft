@@ -27,6 +27,10 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
 
+**A compiled program holds a store it loads over the network to `LOFT_MAX_DOWNLOAD` too.**  The
+interpreter always did: past 512 MiB, or what the setting says, the load is refused.  A setting that
+does not read as a size is now said, and the standard limit stays.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

@@ -668,6 +668,10 @@ fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr:
 #c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+fn c_max_download() -> integer;
+#c "loft_crt_max_download" "int64_t()"
+fn c_nap(ms: integer);
+#c "loft_crt_nap" "void(int64_t)"
 fn c_program_run(on: integer);
 #c "loft_crt_program_run" "void(int64_t)"
 fn c_had_fatal() -> integer;
@@ -1316,6 +1320,16 @@ pub fn slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, v
 // `log_info` … `log_fatal` (`sev` 0 … 3) through the C runtime's logger.
 pub fn log(sev: integer, m: text, f: text, line: integer) {
   c_log(sev, m, m.size(), f, f.size(), line);
+}
+
+// The most a download may hold in bytes (`LOFT_MAX_DOWNLOAD`), 0 for no limit.
+pub fn max_download() -> integer {
+  c_max_download()
+}
+
+// Nothing for `ms` milliseconds.
+pub fn nap(ms: integer) {
+  c_nap(ms);
 }
 
 // Is a program run, rather than a test?  A production run then logs a fault and goes on (@C66).

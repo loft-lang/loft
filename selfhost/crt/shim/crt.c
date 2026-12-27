@@ -1676,6 +1676,15 @@ void loft_crt_log(int64_t sev, const char *m, int64_t mlen, const char *f, int64
     else loft_log_fatal(cx, ms, fs, line);
 }
 
+/* The most a download may hold (`LOFT_MAX_DOWNLOAD`), 0 for no limit. */
+int64_t loft_crt_max_download(void) {
+    uint64_t n = loft_max_body(&loft_main_cx);
+    return n > (uint64_t) INT64_MAX ? 0 : (int64_t) n;
+}
+
+/* Nothing for `ms` milliseconds. */
+void loft_crt_nap(int64_t ms) { loft_sock_nap(&loft_main_cx, ms); }
+
 /* Is a program run, rather than a test?  Its production log then takes the faults it goes on past. */
 void loft_crt_program_run(int64_t on) {
     loft_crt_program = on != 0;
