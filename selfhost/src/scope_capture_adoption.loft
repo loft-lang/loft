@@ -1220,9 +1220,6 @@ pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, t
       ir::NdInsert { items: omitting_ops(items, r, f, tp, release) }
     },
     _ => {
-      if arm_value_delivers_record(op, r, f, release.code) {
-        return op;
-      }
       out = scope_arm_release::arm_ops(release, op, f);
       if len(out) == 0 {
         return op;
@@ -1241,7 +1238,7 @@ fn omitting_ops(ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::Type
   k = len(ops);
   last = ops[k - 1]!;
   out: vector<ir::Node> = [for o in ops[0..k - 1] { o }];
-  if arm_value_delivers_record(last, r, f, release.code) {
+  if arm_value_delivers_record(last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
     out += [free_record_in_omitting_arms(last, r, f, tp, release)];
   } else {
     out += scope_arm_release::arm_ops(release, last, f);

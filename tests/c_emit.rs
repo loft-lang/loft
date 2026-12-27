@@ -10725,7 +10725,11 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
            a = fn(q: integer) -> integer { q + k };\n\
            b = fn(q: integer) -> integer { q * k };\n\
            y = if c { a } else { b };\n\
-           for i in 0..3 { g = fn(q: integer) -> integer { y(q) * 10 + i }; if i == 1 { found = g; } }\n\
+           n = y(1);\n\
+           for i in 0..3 {\n\
+             g = fn(q: integer) -> integer { if c { a(q) * 10 + n + i } else { b(q) } };\n\
+             if i == 1 { found = g; }\n\
+           }\n\
            found\n\
          }\n\
          fn main() { f = chosen(4, true); println(\"{f(3)}\"); }\n",

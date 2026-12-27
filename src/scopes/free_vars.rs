@@ -6,9 +6,9 @@
 //! out, around the value leaving with it.
 
 use super::capture_adoption::{
-    ArmLetsGo, arm_released_records, arm_value_delivers_record, capture_store_adopters,
-    free_record_in_omitting_arms, link_written_closure_records, record_store_leaves_frame,
-    stage_arm_calls,
+    ArmCapture, ArmLetsGo, arm_released_records, arm_value_delivers_record, capture_store_adopters,
+    chosen_closure, free_record_in_omitting_arms, link_written_closure_records,
+    record_store_leaves_frame, stage_arm_calls, unless_it_leaves,
 };
 use super::handoff::promoted_ret_buffer;
 use super::insert_free::{
@@ -157,6 +157,8 @@ impl Scopes<'_> {
                     capture_store_adopters(data, function, &self.capture_build_backing);
                 let set_dbref = data.def_nr("OpSetDbRef");
                 let null_ref = data.def_nr("OpNullRefSentinel");
+                let distinct = data.def_nr("OpDistinctStore");
+                let fn_closure = data.def_nr("OpFnRefClosure");
                 let body = data.def(self.d_nr).code();
                 // A record handed out through a `&fn(…)` LINK never appears in the tail, so the
                 // tail cannot witness that it was delivered.  `arm_value_delivers_record` reads
@@ -242,36 +244,56 @@ impl Scopes<'_> {
                     };
                     let captors = self.captors_let_go(data, function, Some(v), u16::MAX, &by_arm);
                     let release = |arm: &Value| {
-                        if holders
+                        let chosen = chosen_closure(arm, function, body);
+                        let taking: Vec<u16> = holders
                             .iter()
-                            .any(|&h| arm_value_delivers_record(arm, h, function, body))
-                        {
+                            .chain([&v])
+                            .copied()
+                            .filter(|&h| arm_value_delivers_record(arm, h, function, body))
+                            .collect();
+                        if !taking.is_empty() && chosen.is_none() {
                             return Vec::new();
                         }
-                        let mut ops = captors.clone();
-                        ops.extend(
-                            slots
+                        let mut ops = Vec::new();
+                        for &off in &slots {
+                            let answer = own_slots
                                 .iter()
-                                .filter(|&&off| {
-                                    let answer =
-                                        own_slots.iter().find(|&&(_, at)| at == off).and_then(
-                                            |&(a, _)| lets_go.releases(a, arm, function, body),
-                                        );
-                                    !answer.unwrap_or(!shared)
-                                })
-                                .map(|&off| {
-                                    Value::Call(
-                                        set_dbref,
-                                        vec![
-                                            Value::Var(v),
-                                            Value::Int(off),
-                                            Value::Call(null_ref, Vec::new()),
-                                        ],
-                                    )
-                                }),
-                        );
+                                .find(|&&(_, at)| at == off)
+                                .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
+                            let empty_slot = Value::Call(
+                                set_dbref,
+                                vec![
+                                    Value::Var(v),
+                                    Value::Int(off),
+                                    Value::Call(null_ref, Vec::new()),
+                                ],
+                            );
+                            match (answer, chosen) {
+                                (Some(ArmCapture::Releases), _) => {}
+                                (None, _) if !shared => {}
+                                // Each record that may take the capture along: the one the run
+                                // hands out, by store.
+                                (Some(ArmCapture::Unless(records)), Some(c)) => {
+                                    ops.extend(records.into_iter().map(|r| {
+                                        let held = Value::Call(fn_closure, vec![Value::Var(c)]);
+                                        v_if(
+                                            Value::Call(distinct, vec![Value::Var(r), held]),
+                                            Value::Null,
+                                            empty_slot.clone(),
+                                        )
+                                    }));
+                                }
+                                _ => ops.push(empty_slot),
+                            }
+                        }
                         ops.push(call("OpFreeRef", v, data));
-                        ops
+                        // Released here or handed out, it is no captor's any more.
+                        let mut all = captors.clone();
+                        all.extend(match chosen {
+                            Some(c) => unless_it_leaves(c, &taking, ops, data),
+                            None => ops,
+                        });
+                        all
                     };
                     free_record_in_omitting_arms(&mut copy, v, function, body, tp, &release);
                     self.arm_released_records.insert(v);

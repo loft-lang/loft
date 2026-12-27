@@ -1502,19 +1502,33 @@ impl Scopes<'_> {
                 // itself, so a release through the fn-ref as well freed it twice (attic 1444,
                 // `if pick { return a; } return b;`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`
                 // releases both.
+                // The type names the last closure the text gave it, and the frame may have given it
+                // an earlier one (`s2 = fn…; if c { s2 = s1; }`).
+                let earlier = super::capture_adoption::records_behind(
+                    function,
+                    data.def(self.d_nr).code(),
+                    v,
+                );
                 let local_records: Vec<u16> = carried
                     .iter()
                     .copied()
+                    .chain(earlier)
                     .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
                 // An arm that answers another name which may hold the record leaves it alone
                 // (`r = pick(f); r`): then this name's release, which stands down for that one, is
-                // the record's.
+                // the record's.  Where the text or the arm says which closure leaves
+                // (`answer_settles_records`), the arm released the others.
                 let left_alone = keep_holder
                     && ret_var != u16::MAX
                     && ret_var != v
                     && self.closure_keep.holders.contains(&ret_var)
                     && !crate::keys::hand_back_name_off()
+                    && !super::capture_adoption::answer_settles_records(
+                        function,
+                        data.def(self.d_nr).code(),
+                        ret_var,
+                    )
                     && local_records.iter().any(|&r| {
                         super::capture_adoption::arm_value_delivers_record(
                             &Value::Var(ret_var),
