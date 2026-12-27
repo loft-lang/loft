@@ -926,6 +926,11 @@ call built its answer over its own argument, and the result was wrong without a 
 brackets with one more default after it, and a default after a value that is always there
 (`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
 
+**`x = f(a) ?? f(2)!` over a hash, a sorted list or an index no longer releases the default
+twice.**  The `!` on the default kept the collection as well as the name it was given to, and the
+program stopped or read released data.  A default that hands back its own argument,
+`f(a) ?? same(d)`, leaves `d` its collection (#3252).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).

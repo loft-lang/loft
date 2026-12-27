@@ -3824,6 +3824,20 @@ pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
     view_roots(data, arg, false)
 }
 
+/// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its
+/// block hands it on instead of owning it (`Parser::hand_over_discharged`, loft#3252): as an
+/// arm it is `f()`.  `None` for a block that answers a variable or a store it keeps.
+#[must_use]
+pub fn discharged_value(bl: &crate::data::Block) -> Option<&Value> {
+    let (Some(Value::Set(w, val)), Some(Value::Var(tail))) = (
+        bl.operators.first().map(Value::unspan),
+        bl.operators.last().map(Value::unspan),
+    ) else {
+        return None;
+    };
+    (bl.name == "ncr" && w == tail && !bl.result.depend().contains(w)).then_some(val.as_ref())
+}
+
 /// [`view_root_slots`] for a CALL ARGUMENT, read after the call: a join arm's owning call
 /// (`{#join-arm-owner __ref_N = f(…, __ref_N); __ref_N }`, an `if` arm in argument position) has
 /// put its value in that frame buffer's store by then, so the buffer names it.  Read as a mint it

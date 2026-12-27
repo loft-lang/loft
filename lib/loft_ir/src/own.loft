@@ -1251,6 +1251,35 @@ pub fn view_root_slots(b: ir::Bundle, arg: ir::Node, out: vector<integer>) -> bo
   view_roots(b, arg, out, false)
 }
 
+// The value `n` gives variable `v`, where it is `v`'s assignment.
+fn set_value(n: ir::Node, v: integer) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => set_value(inner, v),
+    NdSet { var, inner } => if v >= 0 && var == v { inner } else { null },
+    _ => null
+  }
+}
+
+// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its block hands
+// it on instead of owning it (`hand_over_discharged`, loft#3252): as an arm it is `f()`.  Null for
+// a block that answers a variable or a store it keeps.
+pub fn discharged_value(n: ir::Node) -> ir::Node? {
+  match n {
+    NdSpan { pos: _, inner } => discharged_value(inner),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if block[0].name != "ncr" || len(ops) == 0 {
+        return null;
+      }
+      tail = var_of(ops[len(ops) - 1]!) ?? -1;
+      held: vector<integer> = [];
+      depend(block[0].result[0] ?? ir::TyVoid, held);
+      set_value(ops[0]!, if has(held, tail) { -1 } else { tail })
+    },
+    _ => null
+  }
+}
+
 // `view_root_slots` for a CALL ARGUMENT, read after the
 // call: a join arm's owning call has put its value in its frame buffer by then, and an
 // argument's block or insert has run, so its last operator names its value.

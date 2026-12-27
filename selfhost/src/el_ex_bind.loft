@@ -505,6 +505,13 @@ pub fn join_arms(e: el::El, n: ir::Node, out: vector<ir::Node>) {
         }
         return;
       }
+      // `f()!` handed on (`hand_over_discharged`) is `f()`: its temp owns nothing, so naming it
+      // protected the store of the argument `f` answered (loft#3252).
+      dv = own::discharged_value(n);
+      if dv != null {
+        out += [dv!];
+        return;
+      }
       join_arms(e, bl.operators[-1]!, out);
     },
     _ => { out += [n]; }
