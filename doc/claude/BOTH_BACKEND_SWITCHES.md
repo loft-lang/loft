@@ -513,7 +513,7 @@ the element's own storage and stays bound, so an instance's `vector<T?>` is its 
 `vector<__nullable<S>>`.  **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the wrapper for a value
 too, so the call's answer is a wrapper record the caller never releases, and a `T?` template
 or a `Box<T>` built from it is refused.  Guards `loft-suite/rules/interfaces/G-Mono/2729-…`.
-A short lambda that answers such an element answers the `S?` its author wrote (loft#3229,
+A short lambda that answers such an element answers the `S?` of its source (`@FR-N-Shape`,
 `Data::slot_value_type`); **`LOFT_NO_LAMBDA_ANSWERS_VALUE=1`** makes it answer the wrapper, and
 `map(n, |e| { e })` over a `vector<S?>` gives empty items or other data.
 A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
