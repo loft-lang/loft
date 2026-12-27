@@ -6,7 +6,7 @@
 // `documentation.rs`; what a guide is written in is described in `doc/claude/DOC.md`.
 
 const TAGLINE = "Loft, a programming language for small browser games";
-const SITE = "https://loft-lang.org/loft/";
+pub const SITE = "https://loft-lang.org/loft/";
 
 pub fn lines_of(t: text) -> vector<text> {
   out = [for l in t.split('\n') { if l.ends_with("\r") { l[..size(l) - 1] } else { l } }];
@@ -73,7 +73,7 @@ pub fn without_citations(lines: const vector<text>) -> vector<text> {
 
 fn is_directive(t: text) -> boolean { t.starts_with("// @NAME: ") || t.starts_with("// @TITLE: ") }
 
-fn is_heading_of_file(t: text) -> boolean {
+pub fn is_heading_of_file(t: text) -> boolean {
   t == "" || t.starts_with("// Copyright") || t.starts_with("// SPDX") || t.starts_with("// GENERATED") || is_directive(t)
 }
 
@@ -257,13 +257,20 @@ fn number_end(c: const vector<character>, at: integer) -> integer {
   if end < len(c) && (c[end]! == 'l' || c[end]! == 'f') { end + 1 } else { end }
 }
 
-fn marked(class: text, c: const vector<character>, at: integer, end: integer) -> text {
+// Where the pages say more of a name.
+pub struct Link { pub name: text, pub url: text }
+
+pub struct Links { pub all: hash<Link[name]> }
+
+fn marked(class: text, c: const vector<character>, at: integer, end: integer, links: const Links) -> text {
   t = "";
   for i in at..end { t += "{c[i]!}"; }
-  if class == "" { escaped(t) } else { "<span class=\"{class}\">{escaped(t)}</span>" }
+  if class == "" { return escaped(t); }
+  to = links.all[t]?.url ?? "";
+  if to == "" { "<span class=\"{class}\">{escaped(t)}</span>" } else { "<span class=\"{class}\"><a href=\"{to}\">{escaped(t)}</a></span>" }
 }
 
-fn code_line(line: text) -> text {
+fn code_line(line: text, links: const Links) -> text {
   c = [for x in line { x }];
   out = "";
   at = 0;
@@ -293,7 +300,7 @@ fn code_line(line: text) -> text {
       for i in end..len(c) { if c[i]! != ' ' { called = c[i]! == '('; break; } }
       class = class_of(word, called);
     }
-    out += marked(class, c, at, end);
+    out += marked(class, c, at, end, links);
     at = end;
   }
   out
@@ -301,13 +308,16 @@ fn code_line(line: text) -> text {
 
 // Loft source with a `<span>` around what is a word of the language, a type, a number, a text and so on;
 // the classes are in `doc/claude/DOC.md`.
-pub fn code(lines: const vector<text>) -> text { [for l in lines { code_line(l) }].join("\n") }
+pub fn code(lines: const vector<text>, links: const Links) -> text { [for l in lines { code_line(l, links) }].join("\n") }
 
 // ---- A guide -------------------------------------------------------------------------------------
 
-// The body of a guide: a loft program whose comments are the text and whose lines are the examples.
-pub fn guide(source: text) -> text {
-  out = "";
+// A run of a guide's lines: what it says, without its `// `, or the program as it stands.
+pub struct Part { pub prose: boolean, pub lines: vector<text> }
+
+// A guide is a loft program whose comments are the text and whose lines are the examples.
+pub fn parts_of(source: text) -> vector<Part> {
+  out: vector<Part> = [];
   said: vector<text> = [];
   shown: vector<text> = [];
   heading = true;
@@ -322,17 +332,25 @@ pub fn guide(source: text) -> text {
     in_example = comment && is_example_tag(behind_marker(t));
     if in_example { continue; }
     if comment || t == "" {
-      if len(shown) > 0 { out += "<pre><code>{code(shown)}</code></pre>\n"; }
+      if len(shown) > 0 { out += [Part { prose: false, lines: shown }]; }
       shown = [];
     }
     if !comment {
-      if len(said) > 0 { out += prose(said); }
+      if len(said) > 0 { out += [Part { prose: true, lines: said }]; }
       said = [];
       if t != "" { shown += [line]; }
     } else {
       rest = t[2..];
       said += [if rest.starts_with(" ") { rest[1..] } else { rest }];
     }
+  }
+  out
+}
+
+pub fn guide(source: text, links: const Links) -> text {
+  out = "";
+  for p in parts_of(source) {
+    out += if p.prose { prose(p.lines) } else { "<pre><code>{code(p.lines, links)}</code></pre>\n" };
   }
   out
 }
@@ -353,10 +371,11 @@ fn head_of(title: text, name: text, about: text) -> text {
   out
 }
 
-// A whole page: `name` is its file without `.html`, `about` the one sentence a search result shows.
-pub fn page(title: text, nav: text, body: text, name: text, about: text) -> text {
+// A whole page: `name` is its file without `.html`, `about` the one sentence a search result shows, `over`
+// its heading where that is not the title.
+pub fn page(title: text, nav: text, body: text, name: text, about: text, over: text = "") -> text {
   head = head_of(title, name, about);
-  h1 = title;
+  h1 = if over == "" { title } else { over };
   out = "";
   out += "<!DOCTYPE html>\n";
   out += "<html lang=\"en\">\n";
