@@ -459,14 +459,14 @@ All 1,474 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 286 | 214 | 106 | — |
-| Not ported: the tool must still do it | — | 214 | 102 | — |
+| The port has a counterpart | 400 | 100 | 35 | — |
+| Not ported: the tool must still do it | 33 | 181 | 86 | — |
 | The C runtime | 237 | 13 | 10 | — |
 | A loft program can see it | 222 | 2 | 1 | 3 |
-| The Rust alone | — | — | — | 285 |
-| **1,474** | **745** | **443** | **219** | **288** |
+| The Rust alone | — | — | — | 287 |
+| **1,474** | **892** | **296** | **132** | **290** |
 
-- **Of 1,474 tests 443 have nothing beside them yet.**  222 were covered when the ledger was
+- **Of 1,474 tests 296 have nothing beside them yet.**  222 were covered when the ledger was
   read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real

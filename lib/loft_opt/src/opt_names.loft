@@ -760,15 +760,16 @@ pub fn program_dir(main_file: text) -> text {
 
 // `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
 fn beneath(file: text, dir: text) -> text? {
-  d = dir;
-  #decreases d.size()
-  while d.ends_with("/") {
-    d = d[0..d.size() - 1];
+  // (No text of its own: one would leave a copy of the answer behind, loft#3144.)
+  n = dir.size();
+  #decreases n
+  while n > 0 && dir.byte_at(n - 1) == '/' as integer {
+    n -= 1;
   }
-  if d == "" || !file.starts_with("{d}/") {
+  if n == 0 || file.size() <= n || file.byte_at(n) != '/' as integer || file[0..n] != dir[0..n] {
     return null;
   }
-  file[d.size() + 1..file.size()]
+  file[n + 1..file.size()]
 }
 
 // The absolute path `path` with its `.` and `..` steps taken (`source_name::resolved`, which also

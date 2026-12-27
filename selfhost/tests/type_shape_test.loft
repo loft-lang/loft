@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I64 — how a value is stored is one answer for a type `T` and for `T?` (`@FR-N-Shape`), whichever
+// module asks: the question is written down in several of them, and one that answers otherwise frees or
+// copies a value by the wrong width.
+//
+// CHANNEL: the answers, side by side.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src --lib lib/loft_syntax/src
+use ir;
+use own;
+use walk_view;
+use opt_writes;
+use ir_tail_frame;
+use scope_fn;
+use scope_place_result;
+use scope_inline_returns;
+use store_records_state;
+
+struct Shape {
+  name: text,
+  tp: ir::TypeT,
+  scalar: boolean,
+  handle: boolean,
+  record: integer,
+}
+
+fn shape(name: text, tp: ir::TypeT, scalar: boolean, handle: boolean, record: integer = -1) -> Shape {
+  Shape { name: name, tp: tp, scalar: scalar, handle: handle, record: record }
+}
+
+fn whole() -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } }
+}
+
+// One of each, borrowing from variable 3 where it can.
+fn shapes() -> vector<Shape> {
+  [
+    shape("integer", whole(), true, false),
+    shape("float", ir::TyFloat, true, false),
+    shape("single", ir::TySingle, true, false),
+    shape("boolean", ir::TyBoolean, true, false),
+    shape("character", ir::TyCharacter, true, false),
+    shape("a value enum", ir::TyEnum { n: 7, is_ref: false, dep: [] }, true, false),
+    shape("text", ir::TyText { dep: [3] }, false, false),
+    shape("a record", ir::TyReference { n: 7, dep: [3] }, false, true, 7),
+    shape("a record enum", ir::TyEnum { n: 8, is_ref: true, dep: [3] }, false, true, 8),
+    shape("vector", ir::TyVector { inner: whole(), dep: [3] }, false, true),
+    shape("hash", ir::TyHash { n: 7, names: [], dep: [3] }, false, true),
+    shape("sorted", ir::TySorted { n: 7, keys: [], dep: [3] }, false, true),
+    shape("index", ir::TyIndex { n: 7, keys: [], dep: [3] }, false, true),
+    shape("tuple", ir::TyTuple { elems: [whole(), ir::TyText { dep: [3] }] }, false, false)
+  ]
+}
+
+#test
+fn test_every_question_is_answered_alike_for_a_nullable_type() {
+  for s in shapes() {
+    for t in [s.tp, scope_inline_returns::optional(s.tp)] {
+      scalar = [opt_writes::is_scalar(t), ir_tail_frame::is_scalar(t), store_records_state::is_scalar_tp(t)];
+      assert(scalar == [s.scalar, s.scalar, s.scalar], "is {s.name} a scalar: {scalar} of {t}");
+      heap = [own::has_heap_dep(t), walk_view::has_heap_dep(t)];
+      assert(heap == [s.handle, s.handle], "is {s.name} in a store: {heap} of {t}");
+      record = [own::heap_def_nr(t) ?? -1, walk_view::heap_def_nr(t), scope_place_result::heap_def_nr(t)];
+      assert(record == [s.record, s.record, s.record], "the record of {s.name}: {record} of {t}");
+      borrows = scope_fn::depend(t);
+      assert(borrows == (if s.scalar { [] } else { [3] }), "what {s.name} borrows: {borrows} of {t}");
+      assert(scope_fn::has_no_deps(t) == s.scalar, "whether {s.name} borrows, of {t}");
+    }
+  }
+}
+
+// The exception: "is this a store handle" is of the type as it stands, and callers read a no for `T?`.
+#test
+fn test_a_handle_is_asked_of_the_type_as_it_stands() {
+  for s in shapes() {
+    o = scope_inline_returns::optional(s.tp);
+    bare = [own::is_dbref(s.tp), ir_tail_frame::is_dbref(s.tp), scope_fn::is_dbref(s.tp)];
+    assert(bare == [s.handle, s.handle, s.handle], "is {s.name} a handle: {bare}");
+    nullable = [own::is_dbref(o), ir_tail_frame::is_dbref(o), scope_fn::is_dbref(o)];
+    assert(nullable == [false, false, false], "and `{s.name}?`: {nullable}");
+  }
+}
+
+#test
+fn test_nullable_twice_is_nullable_once() {
+  for s in shapes() {
+    once = scope_inline_returns::optional(s.tp);
+    assert(once is ir::TyOptional, "{s.name}");
+    assert("{scope_inline_returns::optional(once)}" == "{once}", "{s.name} twice");
+    assert("{scope_inline_returns::peeled(once)}" == "{s.tp}", "{s.name} peeled");
+  }
+  for none in [ir::TyNever, ir::TyNull] {
+    assert("{scope_inline_returns::optional(none)}" == "{none}", "no value to make nullable: {none}");
+  }
+}

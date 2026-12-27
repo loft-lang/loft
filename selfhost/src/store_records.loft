@@ -17,6 +17,7 @@ use store_records_pairs;
 use store_records_story;
 use store_records_shapes;
 use store_records_unbuilt;
+use text_ends;
 use store_records_ends::*;
 use store_records_eval::*;
 
@@ -2209,6 +2210,7 @@ fn rule_of_kind(kind: text) -> text {
   if kind == "use-after-end" { return "@FR-H-Read"; }
   if kind == "out-of-scope" { return "@FR-B-Scope"; }
   if kind == "unwritten-free" { return "@FR-H-Free"; }
+  if kind == "text-after-free" { return "@FR-H-Free"; }
   if kind == "copied-lease" { return "@FR-H-Lease"; }
   if kind == "reset-read" { return "@FR-O-Detach"; }
   "@FR-O-Borrow"
@@ -2362,6 +2364,17 @@ fn collect_lifetime_rows(
       kind: "unwritten-free",
       rule: "@FR-H-Free",
       reason: "`{vnm}` is released where a path from the function's entry never wrote it: the free reads the frame's leftover bytes"
+    });
+  }
+  for te in text_ends::findings(b, 0) {
+    def = b.data.definitions[te.d_nr]!;
+    rows = insert_row_sorted_dedup(rows, LifetimeRow {
+      file: def.variables.file,
+      function: def.name,
+      line: te.line,
+      kind: "text-after-free",
+      rule: "@FR-H-Free",
+      reason: "`{def.variables.variables[te.var_nr]!.name}` is answered after it was released on the way to the `return`: the caller reads freed bytes"
     });
   }
   rows
@@ -2541,7 +2554,12 @@ pub fn observe(b: ir::Bundle, from: integer) {
         vnm = def.variables.variables[uf.var_nr]!.name;
         eprintln("RED {def.name}: store-unwritten-free {vnm} (v{uf.var_nr}) released where a path never wrote it (line {uf.line}) (@FR-H-Free)");
       }
-      eprintln("SCOPE-CHECK: {len(sfs) + len(ufs)} RED finding(s)");
+      tes = text_ends::findings(b, lo);
+      for te in tes {
+        def = b.data.definitions[te.d_nr]!;
+        eprintln("RED {def.name}: text-after-free {def.variables.variables[te.var_nr]!.name} (v{te.var_nr}) answered after its release (line {te.line}) (@FR-H-Free)");
+      }
+      eprintln("SCOPE-CHECK: {len(sfs) + len(ufs) + len(tes)} RED finding(s)");
     }
   }
 

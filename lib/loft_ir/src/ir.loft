@@ -972,9 +972,17 @@ pub fn reader_name_of_key(key: text) -> text {
 // host, and a Windows one names `D:\a\loft\default\01_code.loft` (loft#1860).
 pub fn is_stdlib_source(file: text) -> boolean {
   parts = file.replace("\\", "/").split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
+  // A `..` leaves the directory before it: `default/../x.loft` lies beside the library.
+  up = 0;
+  for i in rev(0..len(parts) - 1) {
+    if parts[i]! == ".." {
+      up += 1;
+    } else if parts[i]! != "" && parts[i]! != "." {
+      if up > 0 {
+        up -= 1;
+      } else if parts[i]! == "default" {
+        return true;
+      }
     }
   }
   false

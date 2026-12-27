@@ -5,7 +5,7 @@
 // moves, and whether a value of it reaches a store.  A borrow missed here frees a record still read.
 //
 // CHANNEL: the types answered.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_syntax/src
 use ir;
 use ir_pass_tree;
 use scope_fn;

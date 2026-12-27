@@ -229,7 +229,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
+// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
 // slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {

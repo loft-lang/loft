@@ -152,6 +152,17 @@ fn test_a_raw_signature_drops_the_older_prefixed_one() {
 }
 
 #test
+fn test_a_signature_no_longer_served_leaves_the_one_here() {
+  d = room("kept");
+  serve(d, NEW, NEW_RAW, NEW_PREFIXED);
+  has(load(d, false, false), "2026-02-01");
+  serve(d, NEW, "", "");
+  has(load(d, false, false), "2026-02-01T00:00:00Z / 2026-02-01T00:00:00Z");
+  assert(read_bytes("{d}/cache/index.json.sig")! == unhex(NEW_RAW), "the signature here stays");
+  clear(d);
+}
+
+#test
 fn test_a_registry_that_does_not_answer() {
   d = room("gone");
   has(load(d, false, false), "fetching file://{d}/registry/index.json: file:// read error");
@@ -174,6 +185,7 @@ fn test_a_date_in_seconds() {
 
 #test
 fn test_how_old_is_too_old() {
+  assert(lil_registry_cache::older_than("{temp_dir() ?? "."}/loft-no-such-copy", 1 << 40), "what is not here is too old");
   day = 86400;
   for signed in [true, false] {
     fresh = lil_registry_cache::age_verdict("advisory feed", 7 * day, signed, false);

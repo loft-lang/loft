@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I61 — what holds of every placement of a function's locals (`scope::assign_slots`), whatever the
+// allocator does: SPEC.md § invariants (doc/claude/plans/finished/04-slot-assignment-redesign/).  A
+// broken one has no message of its own: one local reads or releases the bytes of another.
+use ir;
+use frame;
+use scope;
+
+const NO_SLOT = 65535;
+
+// The first rule the placement of `f` breaks, with the locals it breaks it for; "" when all hold.
+// `iv` is what the placement was made with, `shared` the loop variables that share their index's slot.
+pub fn fault(f: ir::Function, iv: scope::Intervals, shared: vector<scope::Alias>) -> text {
+  start = scope::local_start(f);
+  placed: vector<integer> = [];
+  for v in f.variables {
+    size = frame::width(v.type_def[0] ?? ir::TyVoid, false);
+    if v.argument || size == 0 { continue; }
+    if iv.first_def[v#index]! == scope::NO_DEF { continue; }
+    if v.stack_pos == NO_SLOT { return "`{v.name}` is defined and has no slot"; }
+    if v.stack_pos < start { return "`{v.name}` lies at {v.stack_pos}, in the arguments, which end at {start}"; }
+    if v.stack_pos + size > NO_SLOT { return "`{v.name}` ends at {v.stack_pos + size}, past what a slot can name"; }
+    if v.stack_pos % scope::align(v.type_def[0]!) != 0 { return "`{v.name}` lies at {v.stack_pos}, which its type does not align to"; }
+    placed += [v#index];
+  }
+  for a in placed {
+    for b in placed {
+      if b <= a || share_a_slot(shared, a, b) { continue; }
+      why = between(f, iv, a, b);
+      if why != "" { return "`{f.variables[a]!.name}` and `{f.variables[b]!.name}` {why}"; }
+    }
+  }
+  ""
+}
+
+fn share_a_slot(shared: vector<scope::Alias>, a: integer, b: integer) -> boolean {
+  for s in shared {
+    if (s.lv == a && s.ix == b) || (s.lv == b && s.ix == a) { return true; }
+  }
+  false
+}
+
+// What is wrong between two locals; "" when their bytes are apart or one may follow the other in them.
+fn between(f: ir::Function, iv: scope::Intervals, a: integer, b: integer) -> text {
+  va = f.variables[a]!;
+  vb = f.variables[b]!;
+  ta = va.type_def[0]!;
+  tb = vb.type_def[0]!;
+  size_a = frame::width(ta, false);
+  size_b = frame::width(tb, false);
+  if va.stack_pos >= vb.stack_pos + size_b || vb.stack_pos >= va.stack_pos + size_a {
+    return "";
+  }
+  if iv.first_def[a]! <= iv.last_use[b]! && iv.first_def[b]! <= iv.last_use[a]! {
+    return "live at once in the same bytes";
+  }
+  // A release reads the slot as what it was: text, a store handle, or nothing to release.
+  owned = scope::ref_slot(ta);
+  if owned != scope::ref_slot(tb) {
+    return "follow each other in the same bytes, and only one is released";
+  }
+  if owned && (va.stack_pos != vb.stack_pos || size_a != size_b) {
+    return "follow each other in part of the same bytes";
+  }
+  for s in iv.loop_start {
+    // (Only a loop that locals are declared in: another has nothing to meet in its next pass.)
+    if !declares(f, iv.loop_scope[s#index]!) { continue; }
+    e = iv.loop_end[s#index]!;
+    if straddles(iv, a, s, e) || straddles(iv, b, s, e) || inside(iv, a, s, e) != inside(iv, b, s, e) {
+      return "share a slot across the edge of a loop, whose next pass meets the other's value";
+    }
+  }
+  ""
+}
+
+fn inside(iv: scope::Intervals, v: integer, s: integer, e: integer) -> boolean {
+  iv.first_def[v]! >= s && iv.last_use[v]! < e
+}
+
+fn straddles(iv: scope::Intervals, v: integer, s: integer, e: integer) -> boolean {
+  !inside(iv, v, s, e) && iv.last_use[v]! >= s && iv.first_def[v]! < e
+}
+
+fn declares(f: ir::Function, loop_scope: integer) -> boolean {
+  for v in f.variables {
+    if v.scope == loop_scope { return true; }
+  }
+  false
+}

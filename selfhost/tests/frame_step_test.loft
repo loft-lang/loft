@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64 — how far a value moves the interpreter's stack: by whole eights, counted alike by the code
+// generator (`frame`) and by the interpreter (`natives`).  Two that differ lay one value over another.
+//
+// CHANNEL: the widths answered.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src
+use ir;
+use frame;
+use natives;
+
+// Every value takes a whole number of eights on the stack, and the interpreter steps over it by as much
+// as the generator counted.
+#test
+fn test_a_value_steps_the_stack_by_whole_eights() {
+  want = [0, 8, 8, 8, 16, 16, 24, 24];
+  for size in [0, 1, 4, 8, 12, 16, 20, 24] {
+    got = frame::stepped(size);
+    assert(got == want[size#index]!, "{size} bytes step {got}");
+  }
+  for size in 0..200 {
+    assert(natives::step(size) == frame::stepped(size), "{size}: the interpreter steps {natives::step(size)}, the generator {frame::stepped(size)}");
+  }
+}
+
+// The operators on a function value declare it as a text argument and add 8 for what it is longer
+// (`bgen`'s `g.position + 8 - 16`).
+#test
+fn test_a_function_value_is_eight_longer_than_a_text_argument() {
+  text_argument = frame::width(ir::TyText { dep: [] }, true);
+  function = ir::TyFunction { args: [], result: ir::TyVoid, dep: [], consts: [] };
+  for argument in [true, false] {
+    assert(frame::stepped(frame::width(function, argument)) - frame::stepped(text_argument) == 8, "a text {text_argument}, a function value {frame::width(function, argument)}");
+  }
+}
+
+#test
+fn test_a_tuple_member_starts_at_a_whole_eight() {
+  members = [ir::TyBoolean, ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } }];
+  assert([for m in members { frame::member_step(m, true) }] == [8, 8], "a boolean and an integer");
+  assert(frame::width(ir::TyTuple { elems: members }, false) == 16, "side by side");
+}

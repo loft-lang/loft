@@ -351,7 +351,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     if len(shims) > 0 && lil_shim::host() == "Linux" { libs += ["-rdynamic"]; }
     if len(shims) > 0 && lil_shim::host() == "Windows" { libs += ["-Wl,--export-all-symbols"]; }
   }
-  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
+  tools = lil_shim::toolchain(cc, runtime_dir);
+  key_parts: vector<text> = [tools, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
   for l in libs {
     if !l.starts_with("-") {
       key_parts += ["{file(l).size} {mtime(l)}"];
@@ -405,7 +406,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       body = part[end_head + 3..part.size()];
       def_flag = if first_unit { "-DLOFT_SPLIT_OWN" } else { "-DLOFT_SPLIT_USE" };
       first_unit = false;
-      ukey = fnv_hex([cc, runtime_dir, split_flags.join(" "), def_flag, body]);
+      ukey = fnv_hex([tools, split_flags.join(" "), def_flag, body]);
       uo = "{split_dir}/u_{idx}.o";
       objs += [uo];
       cached_o = "{ucache_dir}/unit-{ukey}.o";

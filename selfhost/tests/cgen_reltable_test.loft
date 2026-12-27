@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I73 — a run of releases in a function written in parts is one call over a table
+// (`cgen_reltable`): which run becomes one, what each entry says, and what stays written out.  A wrong
+// entry releases another local's store.
+// @ARGS: --lib lib/loft_cgen/src --lib lib/loft_ir/src
+use cgen_reltable;
+
+fn has(where: text, what: text) { assert(where.contains(what), "`{what}` is missing from:\n{where}"); }
+
+fn frame(fr: text) -> text { "struct {fr}__frame {{\n    loft_cx *cx;\n}};\n" }
+
+fn free(v: text) -> text { "        loft_free_var(loft_fr->cx, &loft_fr->{v});\n" }
+
+#test
+fn test_a_long_run_of_releases_becomes_one_call_over_tables() {
+  parts = frame("n_f__fr") + "static LOFT_NOINLINE int n_f__fr__part0(void *loft_frv) {{\n";
+  for i in 0..6 { parts += free("v{i}___ref_1"); }
+  parts += "        loft_free_var_distinct(loft_fr->cx, &loft_fr->v7___ref_2, loft_fr->v1___ret_1);\n";
+  parts += "        loft_wpark_put(loft_fr->cx, &n_f__fr__loft_wp_n_f_3, &loft_fr->v8___work_1);\n";
+  parts += "        loft_text_free(loft_fr->cx, &loft_fr->t9);\n        return 1;\n";
+  short = free("v0___ref_1") + "        return 0;\n";
+  out = cgen_reltable::tables("n_f__fr", parts + short + "}}\n");
+  has(out, "}};\nstatic const loft_rel loft_rels_n_f__fr[] = {{");
+  has(out, "{{ 0, offsetof(struct n_f__fr__frame, v5___ref_1), 0, 0 }},");
+  has(out, "{{ 1, offsetof(struct n_f__fr__frame, v7___ref_2), offsetof(struct n_f__fr__frame, v1___ret_1), 0 }},");
+  has(out, "{{ 2, offsetof(struct n_f__fr__frame, v8___work_1), 0, &n_f__fr__loft_wp_n_f_3 }},");
+  has(out, "{{ 3, offsetof(struct n_f__fr__frame, t9), 0, 0 }},");
+  has(out, "        loft_release_run(loft_fr->cx, loft_fr, loft_rels_n_f__fr, loft_relrun_n_f__fr + 0, 9);\n        return 1;");
+  has(out, short);
+}
+
+#test
+fn test_seven_releases_stay_written_out() {
+  parts = frame("n_h__fr") + [for i in 0..7 { free("v{i}") }].join("") + "    return 0;\n";
+  assert(cgen_reltable::tables("n_h__fr", parts) == parts, "seven");
+  has(cgen_reltable::tables("n_h__fr", parts.replace("    return 0;\n", free("v7") + "    return 0;\n")), "loft_relrun_n_h__fr + 0, 8);");
+}
+
+#test
+fn test_a_run_that_ends_another_reuses_its_tail() {
+  parts = frame("n_g__fr");
+  for from in [0, 2] { parts += [for i in from..10 { free("v{i}") }].join("") + "    return 0;\n"; }
+  out = cgen_reltable::tables("n_g__fr", parts);
+  has(out, "loft_relrun_n_g__fr + 0, 10);");
+  has(out, "loft_relrun_n_g__fr + 2, 8);");
+  assert(size(out) - size(out.replace("offsetof(", "")) == 10 * size("offsetof("), "each release stands in the table once: {out}");
+}

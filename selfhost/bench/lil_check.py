@@ -626,18 +626,22 @@ def _harness_images(env):
 
 def _harness_kernels(env):
     """`LOFT_SELFHOST_KERNELS` for the port's own tests: `<kernel>.c`, the C the Rust compiler
-    writes for each program of `selfhost/kernels/`, as `tests/selfhost.rs` makes it.   Its other
-    kinds (the images, the slots, the C tables) are not made here: a test that reads one of those
-    needs it added to `one`."""
+    writes for each program of `selfhost/kernels/`, and `<kernel>.store`, its image, as
+    `tests/selfhost.rs` makes them.  Its other kinds (the slots, the C tables) are not made here: a
+    test that reads one of those needs it added to `one`."""
     kernels = sorted(glob.glob(os.path.join(ROOT, "selfhost", "kernels", "*.loft")))
 
     def one(tmp, kernel):
         stem = os.path.splitext(os.path.basename(kernel))[0]
-        r = subprocess.run([HARNESS_LOFT, "--emit-c", os.path.join(tmp, f"{stem}.c"), kernel],
-                           cwd=ROOT, env={**env, "LOFT_NO_CACHE": "1", "LOFT_NO_COMPLETE_WRITE": "1"},
-                           capture_output=True, text=True)
-        return "" if r.returncode == 0 else (
-            f"loft wrote no C for the kernel {stem} the port's tests read: {r.stderr.strip()}")
+        for flag, kind, more in (("--emit-c", "c", {"LOFT_NO_COMPLETE_WRITE": "1"}),
+                                 ("--emit-image", "store", {})):
+            r = subprocess.run([HARNESS_LOFT, flag, os.path.join(tmp, f"{stem}.{kind}"), kernel],
+                               cwd=ROOT, env={**env, "LOFT_NO_CACHE": "1", **more},
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                return (f"loft wrote no {stem}.{kind} of the kernel {stem} the port's tests read: "
+                        f"{r.stderr.strip()}")
+        return ""
 
     def make(tmp):
         with cf.ThreadPoolExecutor(4) as pool:
@@ -645,7 +649,7 @@ def _harness_kernels(env):
 
     with _HARNESS_LOCK:
         if "kernels" not in _HARNESS_MEMO:
-            made_from = b""
+            made_from = b"c, store\0"
             for source in kernels + sorted(glob.glob(os.path.join(ROOT, "default", "*.loft"))):
                 with open(source, "rb") as fh:
                     made_from += source.encode("utf-8") + b"\0" + fh.read() + b"\0"
