@@ -1,0 +1,219 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `two(count())` for `fn two(a: integer, b: integer = a * 2)` — a default that reads another
+// parameter reads the ARGUMENT the call supplied, which is evaluated once (`@FR-F-Default`).  The
+// argument is held in a variable where it stands, and the defaults read that variable.  Part of the
+// parser (`@I58`).
+use el_ex_base::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_null;
+use el_ex_literal;
+use el_ex_if;
+use scope_fn;
+use scope_pure;
+use binds;
+
+// What the omitted parameters of one call read: `seen` names each argument again (itself, or the
+// variable that holds it) and `held` the arguments that are in a variable already.
+pub struct Read { pub seen: vector<ir::Node>, pub held: vector<integer> }
+
+pub fn reads(given: vector<ir::Node>) -> Read {
+  Read { seen: [for g in given { g }], held: [] }
+}
+
+// Each of `given` that `default` names is held where it stands.  A constant answers the same read
+// again, and so does a variable, unless a later argument can write the value it holds
+// (`Parser::hold_read_arguments`).
+pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, given: vector<ir::Node>, types: vector<ir::TypeT>, r: Read) {
+  if e.first_pass {
+    return;
+  }
+  for k in 0..len(given) {
+    t = types[k] ?? ir::TyUnknown { n: 0 };
+    if r.held.contains(k) || t is TyUnknown || t is TyNever || el::def(e, callee).attributes[k]!.typedef[0] is TyRefVar || !binds::reads_var(default, k) {
+      continue;
+    }
+    if is_var(given[k]!) {
+      later = [for k2 in k + 1..len(given) if !is_var(given[k2]!) && !same_again(e, given[k2]!) { k2 }];
+      if scope_fn::is_dbref(el_types::base(t)) || len(later) == 0 {
+        continue;
+      }
+    } else if same_again(e, given[k]!) || el_ex_literal::is_empty_literal(given[k]!) {
+      continue;
+    }
+    h = held_argument(e, vars, given[k]!, t);
+    given[k] = h[0]!;
+    r.seen[k] = h[1]!;
+    r.held += [k];
+  }
+}
+
+fn is_var(n: ir::Node) -> boolean {
+  el_ir::unspan(n) is NdVar
+}
+
+// `Parser::held_argument`: `given`, evaluated into a variable where it stands, and the read of that
+// variable.  What owns a store or a text ends with the function, as its answer may view the argument.
+fn held_argument(e: el::El, vars: el_vars::Vars, given: ir::Node, tp: ir::TypeT) -> vector<ir::Node> {
+  if same_again(e, given) {
+    return [given, given];
+  }
+  t = el_types::base(tp);
+  match el_ir::unspan(given) {
+    NdTuple { items } => {
+      tps: vector<ir::TypeT> = match t { TyTuple { elems } => elems, _ => [] };
+      if len(tps) == len(items) {
+        first: vector<ir::Node> = [];
+        again: vector<ir::Node> = [];
+        for it in items {
+          h = held_argument(e, vars, it, tps[it#index]!);
+          first += [h[0]!];
+          again += [h[1]!];
+        }
+        return [ir::NdTuple { items: first }, ir::NdTuple { items: again }];
+      }
+    },
+    NdBlock { block } => {
+      // A call's tuple is read out of the record it answers, which a work ref holds already.
+      if block[0].name == "tuple_unbox" && len(block[0].operators) > 0 {
+        return [given, block[0].operators[-1]!];
+      }
+    },
+    NdCall { def_nr, args } => {
+      // A member of a call's answer (`mk().list`): the record is held, and read again.
+      record = if len(args) > 0 && match el::def(e, def_nr).name { "OpGetField" => true, "OpGetVector" => true, _ => false } { made_record(e, args[0]!) } else { ir::TyVoid };
+      if !(record is TyVoid) {
+        first: vector<ir::Node> = [];
+        again: vector<ir::Node> = [];
+        for a in args {
+          h = held_argument(e, vars, a, if a#index == 0 { record } else { ir::TyInteger { spec: i32_spec() } });
+          first += [h[0]!];
+          again += [h[1]!];
+        }
+        return [ir::NdCall { def_nr: def_nr, args: first }, ir::NdCall { def_nr: def_nr, args: again }];
+      }
+    },
+    _ => {}
+  }
+  if t is TyText {
+    w = el_vars::work_text_p2(vars);
+    hold_text = el_ir::v_block([el_ir::v_set(w, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, given]), ir::NdVar { n: w }], ir::TyText { dep: [w] }, "held argument");
+    return [hold_text, ir::NdVar { n: w }];
+  }
+  // An answer that lives in a store of this frame is viewed, one of its own is owned.
+  homes = [for d in el_types::deps(tp) { d }];
+  stored = scope_fn::is_dbref(t);
+  if stored {
+    answer_homes(e, vars, given, homes);
+  }
+  // A closure a call makes is owned as a record it makes is.
+  made = t is TyFunction && match el_ir::unspan(given) { NdCall { def_nr } => el_ex_null::loft_defined(el::def(e, def_nr)), _ => false };
+  w = -1;
+  value = given;
+  held_tp = tp;
+  if made || stored && len(homes) == 0 {
+    w = el_vars::work_ref_p2(vars, el_types::without_deps(tp));
+    el_vars::mark_inline(vars, w, "held_argument");
+    held_tp = el_types::with_deps(tp, [w]);
+  } else {
+    held_tp = el_types::with_deps(tp, homes);
+    // (A call in one arm of a join another arm of which is viewed is given a home.)
+    if len(homes) > 0 && el_types::is_heap_record(el_types::base(held_tp)) {
+      value = el_ex_if::own_join_arm(e, vars, given, held_tp);
+    }
+    w = el_vars::create_unique(vars, "held_arg", held_tp);
+    el_vars::set_defined(vars, w);
+  }
+  [el_ir::v_block([el_ir::v_set(w, value), ir::NdVar { n: w }], held_tp, "inline ref"), ir::NdVar { n: w }]
+}
+
+// The record a call of the program answers as its caller's own; void for anything else.
+fn made_record(e: el::El, n: ir::Node) -> ir::TypeT {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: made } => {
+      if !el_ex_null::loft_defined(el::def(e, made)) || el::def(e, made).returned_ref {
+        return ir::TyVoid;
+      }
+      rt = el::def(e, made).returned[0] ?? ir::TyVoid;
+      for a in el_types::deps(rt) {
+        if a >= len(el::def(e, made).attributes) || !el::def(e, made).attributes[a]!.hidden {
+          return ir::TyVoid;
+        }
+      }
+      el_types::without_deps(rt)
+    },
+    _ => ir::TyVoid
+  }
+}
+
+// `Parser::answer_homes`: the variables of this frame that hold what `n` answers — the record a
+// `??` tests, the buffer a call fills with a collection, the store a literal is built in — added to
+// `homes`.  A call that answers a record of its own names none.
+fn answer_homes(e: el::El, vars: el_vars::Vars, n: ir::Node, homes: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => add_home(homes, v),
+    NdIf { t, f } => {
+      answer_homes(e, vars, t, homes);
+      answer_homes(e, vars, f, homes);
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        answer_homes(e, vars, items[-1]!, homes);
+      }
+    },
+    NdBlock { block } => {
+      for d in el_types::deps(block[0].result[0] ?? ir::TyVoid) {
+        add_home(homes, d);
+      }
+      if len(block[0].operators) > 0 {
+        answer_homes(e, vars, block[0].operators[-1]!, homes);
+      }
+    },
+    NdCall { def_nr, args } => {
+      projects = match el::def(e, def_nr).name { "OpGetField" => true, "OpGetVector" => true, "OpVectorRef" => true, "OpGetRecord" => true, "OpRefFromChildRec" => true, _ => false };
+      if projects {
+        if len(args) > 0 {
+          answer_homes(e, vars, args[0]!, homes);
+        }
+      } else if el_types::is_collection(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid)) {
+        for a in args {
+          match el_ir::unspan(a) {
+            NdVar { n: v } => {
+              if vars.work_refs.contains(v) {
+                add_home(homes, v);
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn add_home(homes: vector<integer>, v: integer) {
+  if !homes.contains(v) {
+    homes += [v];
+  }
+}
+
+// Is `n` made of constants and the operators that only read (`Parser::same_when_read_again`)?
+fn same_again(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdInt => true,
+    NdFloat => true,
+    NdSingle => true,
+    NdBoolean => true,
+    NdEnum => true,
+    NdText => true,
+    NdLong => true,
+    NdCall { def_nr, args } => scope_pure::reads_only(el::def(e, def_nr).name) && len([for a in args if !same_again(e, a) { 1 }]) == 0,
+    _ => false
+  }
+}

@@ -9,6 +9,7 @@
 // site and `??` are `el_ex_binary`, and a format string's holes, specs and appends are
 // `el_ex_format`.
 use el_rows;
+use el_held_args;
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -166,6 +167,56 @@ fn same_named_pair(e: el::El, a: ir::TypeT, b: ir::TypeT) -> vector<integer> {
     }
   }
   []
+}
+
+// `add_defaults` for parameter `nr` of `callee`, one a call of `n` parameters leaves out, `given` its
+// arguments so far (`@FR-F-Default`): the declared default, or null where the parameter is nullable
+// and declares none.  Null where the default is not carried.  An argument the default reads is held
+// in a variable (`el_held_args`), which `r` names for it.
+pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: integer, n: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, r: el_held_args::Read) -> Ex? {
+  dv = el::def(e, callee).attributes[nr]!.value[0] ?? ir::NdNull;
+  pt = el::def(e, callee).attributes[nr]!.typedef[0] ?? ir::TyUnknown { n: 0 };
+  // A `&text` parameter with no default (a dispatcher's forwarded work buffer) takes a
+  // fresh "default ref" of the caller's, as a hidden one does.
+  if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
+    if el_ir::is_null(dv) {
+      return ex(el_ex_text_return::default_text_ref(e, vars), pt);
+    }
+    wv_d = el_vars::caller_text_buf(vars);
+    return ex(el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref"), pt);
+  }
+  el_held_args::hold(e, vars, callee, dv, given, types, r);
+  for r_nr in len(r.seen)..len(given) {
+    r.seen += [given[r_nr]!];
+  }
+  // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
+  // that leaves the parameter out, handed a buffer of the caller's as any call is.
+  hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
+  if hoisted >= 0 && !(pt is TyRefVar) {
+    hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
+    hgiven: vector<ir::Node> = [];
+    htypes: vector<ir::TypeT> = [];
+    hok = true;
+    for ha_node in hda2 {
+      hi = match el_ir::unspan(ha_node) { NdVar { n: hvn } => hvn, _ => -1 };
+      if hi < 0 || hi >= len(given) {
+        hok = false;
+      } else {
+        hgiven += [r.seen[hi]!];
+        htypes += [types[hi]!];
+      }
+    }
+    if !hok {
+      el::refuse(e, "a call with defaulted or hidden parameters: {el::def(e, callee).name}");
+      return null;
+    }
+    return call_args(e, vars, hoisted, hgiven, htypes);
+  }
+  if pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, given) {
+    el::refuse(e, "a call with defaulted or hidden parameters: {el::def(e, callee).name}");
+    return null;
+  }
+  ex(subst_default_params(dv, r.seen), pt)
 }
 
 // A parameter default the call site can take as it is: it names none of the callee's `n`
@@ -595,6 +646,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if n > len(given) && !retbuf && !def.attributes[len(given)]!.hidden {
     g2 = given;
     t2 = types;
+    read = el_held_args::reads(given);
     for a in def.attributes {
       if a#index >= len(given) {
         dv = a.value[0] ?? ir::NdNull;
@@ -604,56 +656,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         if a.hidden {
           break;
         }
-        // A `&text` parameter with no default (a dispatcher's forwarded work buffer) takes a
-        // fresh "default ref" of the caller's, as a hidden one does.
-        if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
-          if el_ir::is_null(dv) {
-            g2 += [el_ex_text_return::default_text_ref(e, vars)];
-          } else {
-            wv_d = el_vars::caller_text_buf(vars);
-            g2 += [el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref")];
-          }
-          t2 += [pt];
-          continue;
-        }
-        // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
-        // that leaves the parameter out, handed a buffer of the caller's as any call is.
-        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
-        if hoisted >= 0 && !(pt is TyRefVar) {
-          hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
-          hgiven: vector<ir::Node> = [];
-          htypes: vector<ir::TypeT> = [];
-          hok = true;
-          for ha_node in hda2 {
-            hi = match el_ir::unspan(ha_node) { NdVar { n: hvn } => hvn, _ => -1 };
-            if hi < 0 || hi >= len(g2) {
-              hok = false;
-            } else {
-              hgiven += [g2[hi]!];
-              htypes += [t2[hi]!];
-            }
-          }
-          if !hok {
-            el::refuse(e, "a call with defaulted or hidden parameters: {def.name}");
-            return null;
-          }
-          hc = call_args(e, vars, hoisted, hgiven, htypes);
-          if hc == null {
-            return null;
-          }
-          g2 += [hc!.code];
-          t2 += [hc!.tp];
-          continue;
-        }
-        if !a.hidden && el_ir::is_null(dv) && !(pt is TyOptional) && !(pt == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
+        if el_ir::is_null(dv) && !(pt is TyOptional) && !(pt == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
           return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "missing argument for parameter '{a.name}' of `{el_dispatch::original_name(def.name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
         }
-        if a.hidden || pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, g2) {
-          el::refuse(e, "a call with defaulted or hidden parameters: {def.name}");
+        omitted = omitted_argument(e, vars, d, a#index, n, g2, t2, read);
+        if omitted == null {
           return null;
         }
-        g2 += [subst_default_params(dv, g2)];
-        t2 += [pt];
+        g2 += [omitted!.code];
+        t2 += [omitted!.tp];
       }
     }
     // One re-entry with every default filled in, as the text buffers above.

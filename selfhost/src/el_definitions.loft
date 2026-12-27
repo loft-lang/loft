@@ -43,6 +43,7 @@ use el_dispatch;
 use el_op_def;
 use el_schema;
 use el_cell;
+use el_held_defaults;
 use el_trace;
 use el_ex_deliver;
 use el_ex_tuple;
@@ -1796,6 +1797,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.cut_bodies += [body!];
     }
     code = if too_deep_at >= 0 { ir::NdNull } else { el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds) };
+    el_held_defaults::check(e, vars, code);
     if !e.first_pass && !e.default && !made && body != null && too_deep_at < 0 {
       abstract_alias::check_function(e, vars, e.context, body!);
     }

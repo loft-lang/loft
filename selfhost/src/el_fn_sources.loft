@@ -56,20 +56,27 @@ fn add_tail(e: el::El, given: el_vars::FnSources, value: ir::Node) {
       add_tail(e, given, block[0]!.operators[len(block[0]!.operators) - 1]!);
     } else {
       given.unnamed = true;
+      given.opaque = true;
     },
     NdInsert { items } => if len(items) > 0 {
       add_tail(e, given, items[len(items) - 1]!);
     } else {
       given.unnamed = true;
+      given.opaque = true;
     },
     NdNull => {},
     NdInt { n: d } => note_def(e, given, d),
     NdFnRef { def_nr: d } => note_def(e, given, d),
-    _ => { given.unnamed = true; }
+    _ => { given.unnamed = true; given.opaque = true; }
   }
 }
 
 fn note_def(e: el::El, given: el_vars::FnSources, d: integer) {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    given.opaque = true;
+  } else if !given.made.contains(d) {
+    given.made += [d];
+  }
   if d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record >= 0 && el::def(e, d).closure_record != el::NONE {
     given.unnamed = true;
   } else {
@@ -255,14 +262,23 @@ fn copy_lambda(vars: el_vars::Vars, v: integer, to: integer) {
 
 // Notes that `v` is assigned a closure with no name of its own.
 fn note_unnamed(vars: el_vars::Vars, v: integer) {
+  lambda = -1;
+  for cb in vars.closure_bound {
+    if cb == v {
+      lambda = vars.closure_bound_d[cb#index] ?? -1;
+    }
+  }
+  made: vector<integer> = if lambda >= 0 { [lambda] } else { [] };
   for g in vars.fn_sources {
     if g.v == v {
       vars.fn_sources[g#index].binds += 1;
       vars.fn_sources[g#index].unnamed = true;
+      vars.fn_sources[g#index].made += made;
+      vars.fn_sources[g#index].opaque = vars.fn_sources[g#index].opaque || lambda < 0;
       return;
     }
   }
-  vars.fn_sources += [el_vars::FnSources { v: v, binds: 1, unnamed: true }];
+  vars.fn_sources += [el_vars::FnSources { v: v, binds: 1, unnamed: true, made: made, opaque: lambda < 0 }];
 }
 
 // `Parser::name_displaced_closure` (`@FR-L-CapOne`): `fwd = made(1); if c { fwd = oth; }`: from here on

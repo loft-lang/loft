@@ -191,7 +191,10 @@ pub struct FnSources {
   pub named: vector<integer> = [],
   pub binds: integer = 0,
   pub plain: boolean = false,
-  pub unnamed: boolean = false
+  pub unnamed: boolean = false,
+  // The functions named or built, and whether the text does not say one: a call's answer, an element.
+  pub made: vector<integer> = [],
+  pub opaque: boolean = false
 }
 
 // A plain write of local `nr`: how often the local was read by then, and the token after it.
