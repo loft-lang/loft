@@ -948,6 +948,7 @@ fn free_arm_texts(arms: &[Value], function: &Function, data: &Data) -> Vec<Value
         .map(|arm| {
             let mut arm = arm.clone();
             nested(&mut arm, function, data);
+            end_par_rows(&mut arm, 0, &mut Vec::new(), data);
             let mut work: Vec<u16> = Vec::new();
             arm.walk(&mut |v| {
                 let w = match v {
@@ -973,4 +974,57 @@ fn free_arm_texts(arms: &[Value], function: &Function, data: &Data) -> Vec<Value
             Value::Insert(ops)
         })
         .collect()
+}
+
+/// `@FR-O-Complete`, loft#3211 — the results of each `par` loop in a `parallel` arm, dropped on
+/// every way out of that loop.  Outside an arm the sweeps do it (`Scopes::par_rows`); they do not
+/// walk an arm, whose locals end with its worker.  A loop around this one, in the same arm, reads
+/// the topmost results.
+///
+/// `loops` counts the loops of the arm around `v`; `open` holds, for each `par` loop `v` stands
+/// in, that count where its results were made, and the call that drops them.  A `return` ends the
+/// worker with all it holds.  A nested `parallel` block's arms are rewritten on their own.
+/// `LOFT_NO_PAR_ARM_DROP=1` leaves the results standing.
+fn end_par_rows(v: &mut Value, loops: usize, open: &mut Vec<(usize, u32)>, data: &Data) {
+    if crate::env_once!(std::env::var_os("LOFT_NO_PAR_ARM_DROP").is_some()) {
+        return;
+    }
+    let drops = |ended: &[(usize, u32)]| -> Vec<Value> {
+        ended
+            .iter()
+            .rev()
+            .map(|(_, drop)| Value::Call(*drop, Vec::new()))
+            .collect()
+    };
+    match v {
+        Value::Block(_) | Value::Loop(_) => {
+            let loops = loops + usize::from(matches!(v, Value::Loop(_)));
+            let (Value::Block(bl) | Value::Loop(bl)) = v else {
+                return;
+            };
+            let before = open.len();
+            for op in &mut bl.operators {
+                end_par_rows(op, loops, open, data);
+            }
+            bl.operators.extend(drops(&open.split_off(before)));
+        }
+        Value::Set(_, inner) => {
+            end_par_rows(inner, loops, open, data);
+            if let Value::Call(d, _) = inner.unspan()
+                && let Some(kind) = data.def(*d).name.strip_prefix("n_parallel_queue")
+            {
+                open.push((loops, data.def_nr(&format!("n_parallel_buf_drop{kind}"))));
+            }
+        }
+        Value::Break(n) | Value::Continue(n) => {
+            let ended = open.partition_point(|(at, _)| at + (*n as usize) < loops);
+            let mut ops = drops(&open[ended..]);
+            if !ops.is_empty() {
+                ops.push(v.clone());
+                *v = Value::Insert(ops);
+            }
+        }
+        Value::Parallel(_) => {}
+        _ => v.for_each_child_mut(&mut |c| end_par_rows(c, loops, open, data)),
+    }
 }

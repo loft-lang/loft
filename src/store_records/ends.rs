@@ -1426,6 +1426,93 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-O-Complete`, loft#3211 — the arms of a `parallel` block, each on a worker of its own.
+    /// What an arm mints ends with its worker, so only its `par` loops are followed: a way out of
+    /// a loop, or the arm's end, that leaves a loop's results standing hands them to the reader of
+    /// the loop around it.
+    pub(super) fn par_arms(&mut self, arms: &[Value]) {
+        for arm in arms {
+            let mut standing = 0;
+            let end = self.par_arm(arm, &mut standing, &mut Vec::new());
+            if end && standing > 0 {
+                self.par_left("the end of its arm");
+            }
+        }
+    }
+
+    fn par_left(&mut self, how: &str) {
+        let detail = format!("a path reaches {how} with the results of a `par` loop standing");
+        self.par_left_found.insert(super::Finding {
+            kind: "leak",
+            site: u32::MAX,
+            detail: detail.clone(),
+        });
+        self.find("leak", u32::MAX, detail);
+    }
+
+    /// One node of an arm: `standing` counts the results made and not dropped, `loops` what it was
+    /// where each loop around the node began.  Answers whether the path goes on after it.
+    fn par_arm(&mut self, v: &Value, standing: &mut usize, loops: &mut Vec<usize>) -> bool {
+        match v {
+            Value::Span(b) => self.par_arm(&b.1, standing, loops),
+            Value::Parallel(arms) => {
+                self.par_arms(arms);
+                true
+            }
+            Value::Call(d, args) => {
+                if !args.iter().all(|a| self.par_arm(a, standing, loops)) {
+                    return false;
+                }
+                let name = self.data.def(*d).name();
+                if name.starts_with("n_parallel_queue") {
+                    *standing += 1;
+                } else if name.starts_with("n_parallel_buf_drop") {
+                    *standing = standing.saturating_sub(1);
+                }
+                true
+            }
+            Value::If(c, t, e) => {
+                if !self.par_arm(c, standing, loops) {
+                    return false;
+                }
+                let mut other = *standing;
+                let then = self.par_arm(t, standing, loops);
+                let els = self.par_arm(e, &mut other, loops);
+                if els && (!then || other > *standing) {
+                    *standing = other;
+                }
+                then || els
+            }
+            Value::Loop(bl) => {
+                let entry = *standing;
+                loops.push(entry);
+                let round = bl
+                    .operators
+                    .iter()
+                    .all(|op| self.par_arm(op, standing, loops));
+                loops.pop();
+                if round && *standing > entry {
+                    self.par_left("the next round of a loop");
+                }
+                *standing = entry;
+                true
+            }
+            Value::Break(n) | Value::Continue(n) => {
+                let entry = loops.len().checked_sub(1 + *n as usize).map(|i| loops[i]);
+                if entry.is_some_and(|entry| *standing > entry) {
+                    self.par_left("a way out of a loop");
+                }
+                false
+            }
+            Value::Return(_) => false,
+            _ => {
+                let mut on = true;
+                v.for_each_child(&mut |c| on = on && self.par_arm(c, standing, loops));
+                on
+            }
+        }
+    }
+
     /// Every store that may still be live at an exit is a leak; the graphs judge the same exit
     /// (`shapes_exit`).
     pub(super) fn exit(&mut self, st: &mut State, how: &str) {
@@ -1436,13 +1523,7 @@ impl Run<'_> {
         }
         // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
         if !st.par_open.is_empty() {
-            let detail = format!("a path reaches {how} with the results of a `par` loop standing");
-            self.par_left_found.insert(super::Finding {
-                kind: "leak",
-                site: u32::MAX,
-                detail: detail.clone(),
-            });
-            self.find("leak", u32::MAX, detail);
+            self.par_left(how);
         }
         // A store a HIDDEN buffer parameter holds (`OpDatabase(__retbuf)`, `Origin::MintInto`)
         // goes back to the caller through that buffer, which the caller releases: no leak of

@@ -230,7 +230,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     inner = match stmt { NdSpan { inner: x } => x, _ => stmt };
     match inner {
       NdParallel { arms } => {
-        par = ir::NdParallel { arms: free_arm_texts(s, arms, f) };
+        par = ir::NdParallel { arms: free_arm_texts(s, b, arms, f) };
         with_frees += [respan(stmt, par)];
         continue;
       },
@@ -667,10 +667,11 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
 // Each `parallel` arm frees, on its worker, the texts it
 // wrote (loft#1357): every text it sets is its own, as an arm may not write an enclosing one
 // (`@FR-C-Arms`).
-fn free_arm_texts(s: scope_scan::Scopes, arms: vector<ir::Node>, f: ir::Function) -> vector<ir::Node> {
+fn free_arm_texts(s: scope_scan::Scopes, b: ir::Bundle, arms: vector<ir::Node>, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for a in arms {
-    arm = nested_arm_texts(s, a, f);
+    open: vector<ParOpen> = [];
+    arm = end_par_rows(b, nested_arm_texts(s, b, a, f), 0, open);
     work: vector<integer> = [];
     arm_work(arm, f, work);
     if len(work) == 0 {
@@ -686,9 +687,76 @@ fn free_arm_texts(s: scope_scan::Scopes, arms: vector<ir::Node>, f: ir::Function
   out
 }
 
-fn nested_arm_texts(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
+// A `par` loop an arm's node stands in: the loops of the arm around the place its results were
+// made, and the call that drops them.
+struct ParOpen { at: integer, drop: integer }
+
+// `@FR-O-Complete`, loft#3211 — the results of each `par` loop in a `parallel` arm, dropped on
+// every way out of that loop.  Outside an arm the sweeps do it (`Scopes.par_rows`); they do not
+// walk an arm, whose locals end with its worker.  A loop around this one, in the same arm, reads
+// the topmost results.  `loops` counts the loops of the arm around `n`.  A `return` ends the
+// worker with all it holds.  A nested `parallel` block's arms are rewritten on their own.
+// `LOFT_NO_PAR_ARM_DROP=1` leaves the results standing.
+fn end_par_rows(b: ir::Bundle, n: ir::Node, loops: integer, open: vector<ParOpen>) -> ir::Node {
+  if env_variable("LOFT_NO_PAR_ARM_DROP") != null {
+    return n;
+  }
   match n {
-    NdParallel { arms } => ir::NdParallel { arms: free_arm_texts(s, arms, f) },
+    NdParallel => { return n; },
+    NdBreak { n: out } => { return leave_par_rows(n, out, loops, open); },
+    NdContinue { n: out } => { return leave_par_rows(n, out, loops, open); },
+    _ => {}
+  }
+  before = len(open);
+  inside = if n is NdLoop { loops + 1 } else { loops };
+  kids: vector<ir::Node> = [];
+  for c in scope_fn::children(n) {
+    kids += [end_par_rows(b, c, inside, open)];
+  }
+  match n {
+    NdSet => match scope_fn::unspan(kids[0]!) {
+      NdCall { def_nr } => {
+        callee = b.data.definitions[def_nr]!.name;
+        if callee.starts_with("n_parallel_queue") {
+          kind = callee["n_parallel_queue".len()..];
+          open += [ParOpen { at: loops, drop: scope_fn::def_nr(b, "n_parallel_buf_drop{kind}") }];
+        }
+      },
+      _ => {}
+    },
+    NdBlock => { end_par_open(kids, open, before); },
+    NdLoop => { end_par_open(kids, open, before); },
+    _ => {}
+  }
+  if len(kids) == 0 { n } else { scope_join_rewrite::rebuild(n, kids) }
+}
+
+fn end_par_open(kids: vector<ir::Node>, open: vector<ParOpen>, before: integer) {
+  while len(open) > before {
+    last = len(open) - 1;
+    kids += [ir::NdCall { def_nr: open[last]!.drop, args: [] }];
+    open.remove(last);
+  }
+}
+
+// A break or a continue that leaves `out` loops: the results of the `par` loops it leaves go first.
+fn leave_par_rows(n: ir::Node, out: integer, loops: integer, open: vector<ParOpen>) -> ir::Node {
+  ops: vector<ir::Node> = [];
+  at = len(open) - 1;
+  while at >= 0 && open[at]!.at + out >= loops {
+    ops += [ir::NdCall { def_nr: open[at]!.drop, args: [] }];
+    at -= 1;
+  }
+  if len(ops) == 0 {
+    return n;
+  }
+  ops += [n];
+  ir::NdInsert { items: ops }
+}
+
+fn nested_arm_texts(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function) -> ir::Node {
+  match n {
+    NdParallel { arms } => ir::NdParallel { arms: free_arm_texts(s, b, arms, f) },
     _ => {
       if contains_parallel(n) {
         scope_scan::refuse(s, "convert::free_arm_texts: a parallel block nested in an arm");

@@ -799,6 +799,10 @@ impl Run<'_> {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
             }
+            Value::Parallel(arms) => {
+                self.par_arms(arms);
+                Some((st, Val::null()))
+            }
             // A literal, a statement's line, a plain fn: the value register is null for a
             // null, unknown otherwise (`shapes.rs`).
             _ => {
