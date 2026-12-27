@@ -40,6 +40,19 @@ fn test_a_loop_marker_stays_with_its_loop() {
   assert(out.contains("fn main() {{\n#ends \"f() says so\"\nwhile"), "inside main: {out}");
 }
 
+// loft#3117 — a constant ends at its `;`, past the `}` of its value, however it is spelled: ended at the
+// `}`, the `;` left over made a program without `main` a script.
+// @falsified-at: 5aec9c96 — three items for `const P = ` and `pub const P = `, and a script
+#test
+fn test_a_constant_ends_at_its_semicolon() {
+  for head in ["P = ", "P: S = ", "const P = ", "pub const P = "] {
+    src = "{head}S {{ x: 1 }};\nfn a() {{}}\n";
+    items = script::split_top_level(src);
+    assert(items.len() == 2 && items[0].item == "{head}S {{ x: 1 }};", "{head}: {items.len()} items, the first {items[0].item}");
+    assert(!script::is_script(src), "{head}: definitions alone are no script");
+  }
+}
+
 #test
 fn test_void_match_arms_do_not_consume_next_unary_minus() {
   src = [

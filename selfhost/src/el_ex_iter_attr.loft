@@ -50,6 +50,21 @@ pub fn push_last_cursor(vars: el_vars::Vars, lv: integer, filtered: boolean, c: 
   }
 }
 
+// Is `lv` the variable of a loop over an `index<T[…]>`, whose cursor is an internal record number?
+pub fn walks_an_index(vars: el_vars::Vars, lv: integer) -> boolean {
+  for k in vars.key_loops {
+    if k.lv == lv && (k.on & 63) == 1 {
+      return true;
+    }
+  }
+  for c in vars.loop_colls {
+    if c.lv == lv && c.index {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type or `operator next`
 // struct that is no active loop's element — or -1.
 pub fn named_cursor(e: el::El, vars: el_vars::Vars, name: text) -> integer {
@@ -507,6 +522,8 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
   gone = if len(names) == 1 { "the node `{link}` names" } else { "{len(names)} nodes from the one `{link}` names on" };
   path = join(names, ".");
   el::diag_error(e, at, "`{link} = {link}.{path}` through a link to a list removes {gone}, and differs from the step `{link} = &{link}.{path}` by one `&` only: to remove, write `{word}`; to step on, write `{link} = &{link}.{path}`");
+  diagnostics::fix_last(e.diags, "remove with `{word}`", "the node `{link}` names is meant to go", "references `&T` · @F21");
+  diagnostics::fix_last(e.diags, "step with `{link} = &{link}.{path}`", "the code walks the list", "references `&T` · @F21");
   true
 }
 

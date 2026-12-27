@@ -207,6 +207,10 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       slot = true;
     }
   }
+  // (A paste re-points one text buffer: a value built across two names one that is not there.)
+  if x.tp is TyText && len([for wv in 0..len(vars.vars) if el_ir::reads_var(x.code, wv) { wv }]) > 1 {
+    slot = true;
+  }
   if !plain || slot {
     el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
@@ -243,6 +247,7 @@ fn advise_const_reevaluated(e: el::El, at: integer, name: text, val: ir::Node) {
   callee = const_initialiser_cost(e, val);
   if callee != "" {
     el::diag_advice(e, "const-reevaluated", at, "constant '{name}' is re-evaluated at EVERY reference — a file-scope constant is an inlined expression, not a once-computed value, so `{callee}` runs again for each use");
+    diagnostics::fix_last(e.diags, "compute it once in a function that caches: `fn {name.to_lowercase()}() -> … {{ … }}`", "the initialiser is expensive or has an effect you want to happen once", "const · @F18");
   }
 }
 
@@ -344,6 +349,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     return;
   }
   // `= Type`: read with the alias as the definition it is on, and its result on pass 1.
+  e.limit_refused = false;
   if tp != null {
     was = e.context;
     e.context = d;
@@ -352,6 +358,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
       el::set_returned(e, d, t!);
     }
+    e.b.data.definitions[d].returned_fact = el_definitions::alias_fact(e, tp!);
   }
   eff_sz = if size != null { size } else if tp != null { match e.p.nodes[tp!] { STy { inline_size } => inline_size, _ => null } } else { null };
   if eff_sz != null && e.first_pass {
@@ -364,7 +371,9 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
       },
       _ => {}
     }
-    check_declared_size(e, d, width, sat);
+    if !e.limit_refused {
+      check_declared_size(e, d, width, sat);
+    }
     if width == 1 || width == 2 || width == 4 || width == 8 {
       e.b.data.definitions[d].forced_size = width;
     }
@@ -792,7 +801,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
     e.b.data.definitions[d].def_type = el::DT_INTERFACE;
     e.b.data.definitions[d].position = ipos;
   } else if e.first_pass {
-    el::refuse(e, "an interface over an existing name");
+    el::error_past(e, nt + 1, "Cannot redefine interface '{name}'");
   }
   // `Parser::parse_interface`'s superbounds (`@FR-G-Iface`): each pass keeps the names that are
   // interfaces now, skipping a cycle; the second pass reports the rest — a name nothing declares,
@@ -827,6 +836,9 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       SIType { at: mat, name: aname, bounds: abounds } => {
         // An associated type, `<Interface>.<Name>`: a type variable the interface owns, given the
         // stubs its bounds declare as a bounded `<T: I>` is (@PLN125 arc A).
+        if !e.first_pass && !el_diag::is_camel_style(aname) {
+          el::diag_past(e, diagnostics::DG_ERROR, "", mat + 2, "Associated type '{aname}' must be CamelCase");
+        }
         if e.first_pass && d >= 0 {
           an = "{el::def(e, d).name}.{aname}";
           if el::def_nr(e, an) < 0 {

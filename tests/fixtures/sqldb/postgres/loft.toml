@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "postgres"
 version = "0.0.1"
 

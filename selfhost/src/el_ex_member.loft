@@ -52,6 +52,7 @@ use binds;
 use el_ex_closure;
 use el_ex_null;
 use el_def_package;
+use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
@@ -437,11 +438,15 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
     } else if other {
       el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if !e.first_pass && el_types::type_var(e, ir::TyReference { n: d, dep: [] }) >= 0 {
+      el::diag_error(e, -1, "generic type {def.name.split('#')[0]!}: field access requires a concrete type");
     } else if !e.first_pass {
       cands: vector<text> = [for fa in def.attributes if !fa.name.starts_with("_") && !fa.name.starts_with("#") { fa.name }];
       sug = diagnostics::suggest_similar_capped(name, cands);
       if sug != "" {
         el::diag_error_coded(e, "unknown-field", -1, "Unknown field {def.name}.{name} — did you mean '{sug}'?");
+        uf_at = el::start_pos_at(e, e.at);
+        diagnostics::fix_last_at(e.diags, "rename to `{sug}`", "", "struct fields · @F12", uf_at.line, uf_at.pos, size(name), sug);
       } else {
         el::diag_error(e, -1, "Unknown field {def.name}.{name}");
       }
@@ -507,10 +512,11 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
   }
+  held = hold_member_of_temp(e, vars, ex(code, t), x.tp);
   if e.first_pass {
-    return ex(code, t);
+    return held;
   }
-  chain_hold(e, vars, ex(code, t), more)
+  chain_hold(e, vars, held, more)
 }
 
 // `parse_field`'s struct-enum arm (`find_poly_enum_field`): `e.f` on a value held at its enum
@@ -709,6 +715,7 @@ fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer,
     "and it is not a place, so the tag cannot be read without evaluating it twice — on any other variant this reads THAT variant's bytes at `{field}`'s offset, and a write lands there leaving the tag alone. Bind it to a local first"
   };
   el::diag_warn(e, "variant-field-unchecked", -1, "only `{have}` of `{display}`'s {total} variants declare `{field}`, and this access does not check which variant `{subject}` holds — {effect}. Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `match`");
+  diagnostics::fix_last(e.diags, "bind `{field}` inside `if {subject} is {first} {{ {field} }}`", "if `{subject}` can only ever be `{first}` here, the read is already right — say so with the pattern and the compiler checks it for you", "pattern matching · @F29");
 }
 
 // `tag(place) == d₁ || tag(place) == d₂ …` over the variants' ordinals.
@@ -733,6 +740,150 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
     SMember { e: re, call, args } => re != null && !call && len(args) == 0,
     _ => false
   }
+}
+
+// `@FR-B-View`, `@FR-H-FreeTwice`: a member read straight out of a record no variable names
+// (`mk(1)!.s`, `(if c { mk(1)! } else { B { … } }).s`) is read out of a work ref that holds the
+// record, and borrows it (`Parser::hold_member_of_temp`): the record's own temporaries end in the
+// scopes that made them.  A call's answer is lifted by the scope pass, a `??` has a temporary of
+// the statement's, a record member of a literal is copied out (`chain_hold`), and one of a record
+// that owns a droppable is a lease (`@FR-H-Lease`).
+fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::TypeT) -> Ex {
+  member = el_types::base(x.tp);
+  record_member = member is TyReference;
+  if len(el_types::deps(x.tp)) > 0 || !scope_fn::is_dbref(member) || env_variable("LOFT_NO_TEMP_MEMBER_HOLD") != null {
+    return x;
+  }
+  rec = match el_types::base(holder) { TyReference { n, dep } => if len(dep) == 0 { n } else { -1 }, _ => -1 };
+  if rec < 0 || el_types::owns_droppable(e, rec, []) {
+    return x;
+  }
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !match el_ir::unspan(args[0]!) {
+        NdIf => true,
+        NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") },
+        _ => false
+      } {
+        return x;
+      }
+      hold_projected(vars, x, def_nr, args, rec)
+    },
+    _ => x
+  }
+}
+
+// `@FR-B-Copy`, `@FR-H-FreeTwice` — a collection member read out of a call's answer
+// (`x = mk(2).v`), bound to a local that another `=` binds too or a closure captures
+// (`Parser::name_rebound_record`).  Bound once, the local views the lifted answer; otherwise it
+// has no one lift to view.  So it is lowered as the spelling that names the record, `t = mk(2);
+// x = t.v`: the call is bound to a work-ref ahead of the statement (`e.held_record`) and the
+// member is copied out of it.  Pass 1 counts the binds (`count_bind`).
+pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex) -> Ex {
+  site = "{e.context}:{local}";
+  known = -1;
+  for b in e.bind_sites {
+    if b == site {
+      known = b#index;
+      break;
+    }
+  }
+  bound = if known < 0 { 0 } else { e.bind_counts[known]! };
+  if bound < 2 && !vars.captured.contains(local) || !el_types::is_collection(el_types::base(x.tp)) || env_variable("LOFT_NO_REBOUND_MEMBER_COPY") != null {
+    return x;
+  }
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 || el::def(e, def_nr).name != "OpGetField" {
+        return x;
+      }
+      w = -1;
+      record = ir::NdNull;
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: fd } => {
+          rec = match el::def(e, fd).returned[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
+          if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd)) {
+            w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
+            record = args[0]!;
+          }
+        },
+        // A member of a discharge or a choice is held already (`hold_member_of_temp`).
+        NdBlock { block } => {
+          if block[0]!.name == "inline ref" && len(block[0]!.operators) == 2 {
+            match block[0]!.operators[0]! {
+              NdSet { var: sv, inner } => {
+                if block[0]!.operators[1]! == (ir::NdVar { n: sv }) {
+                  w = sv;
+                  record = inner;
+                }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+      if w < 0 {
+        return x;
+      }
+      e.held_record = [el_ir::v_set(w, record)];
+      read = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: w }] + args[1..] };
+      code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
+      ex(code, el_types::with_deps(x.tp, [w]))
+    },
+    _ => x
+  }
+}
+
+// Is `v` a local of the program that pass 1 renamed onto the return buffer
+// (`Parser::is_renamed_return_buffer`)?  It is a parameter by slot on pass 2, and every bind of it
+// is still a copy (`@FR-B-Copy`): pass 1 renamed it because it is.
+// `LOFT_NO_BUFFER_MEMBER_COPY=1` answers no.
+pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if env_variable("LOFT_NO_BUFFER_MEMBER_COPY") != null {
+    return false;
+  }
+  for a in el::def(e, e.context).attributes {
+    if a.hidden && !a.work_buffer && el_types::is_collection(el_types::base(a.typedef[0])) {
+      return el_vars::var(vars, a.name) == v;
+    }
+  }
+  false
+}
+
+// One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
+// `v: vector<V> = []` binds as a call's member does.
+pub fn count_bind(e: el::El, local: integer) {
+  site = "{e.context}:{local}";
+  for b in e.bind_sites {
+    if b == site {
+      e.bind_counts[b#index] = e.bind_counts[b#index]! + 1;
+      return;
+    }
+  }
+  e.bind_sites += [site];
+  e.bind_counts += [1];
+}
+
+// The statement `r` with the bind `name_rebound_record` held for it in front.
+pub fn with_held_record(e: el::El, r: Ex) -> Ex {
+  if len(e.held_record) == 0 {
+    return r;
+  }
+  held = e.held_record[0]!;
+  e.held_record = [];
+  ex(ir::NdInsert { items: [held, r.code] }, r.tp)
+}
+
+// Read the member `x` projects out of a work ref that holds the projected record
+// (`Parser::hold_projected`).
+fn hold_projected(vars: el_vars::Vars, x: Ex, def_nr: integer, args: vector<ir::Node>, rec: integer) -> Ex {
+  w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
+  el_vars::mark_inline(vars, w, "hold_projected");
+  record = el_ir::v_block([el_ir::v_set(w, args[0]!), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref");
+  read = ir::NdCall { def_nr: def_nr, args: [record] + args[1..] };
+  code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
+  ex(code, el_types::with_deps(x.tp, [w]))
 }
 
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
@@ -1341,7 +1492,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         qual_lib = n;
         name = member;
         source = el::get_source(e, n);
-      } else if !e.first_pass && el::def_nr(e, n) < 0 && el_def_package::unknown_library(e, n, at) {
+      } else if !e.first_pass && el::def_nr(e, n) < 0 {
+        el_def_package::unknown_library(e, n, at);
         // (`@FR-F-Reach`: the qualifier is a `use` this file forgot, or names no library — the
         // call is reported, `Never`, as Rust's `parse_var` reports it.)
         return ex(ir::NdNull, ir::TyNever);
@@ -1619,7 +1771,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return sort_call(e, list, types);
   }
   if special == "par_fold" {
-    return par_fold_call(e, list, types, ir::TyInteger { spec: wide_spec() });
+    return par_fold_call(e, vars, list, types, ir::TyInteger { spec: wide_spec() });
   }
   // `@FR-I-Reduce` (@C212): a fold over the chain a `map` or `filter` just collected walks the
   // chain's cursor, as a `for` over it does — no vector stands between the stages and the fold.
@@ -2106,6 +2258,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if why != "" {
     t = el::def(e, d).name;
     el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`{t}.parse(…)` answers a `{t}` that every field of the text fills, and it cannot: {why}; or parse with `text as {t}?`, which answers null when the text leaves such a field out");
+    diagnostics::fix_last(e.diags, "parse with the checked cast `text as {t}?`", "a text that leaves the field out is an expected input — the result is then nullable", "checked cast · @F5");
   }
   kt = el::def(e, d).known_type;
   is_json = match arg.tp {
@@ -2424,7 +2577,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
-  if d >= 0 && !(mset >= 0 || mhas_dflt) && !mslot_ok && starts_with(el::def(e, d).name, "n_") {
+  // (A free function of this program is no method: the type's own, which a used library declares, is
+  // reached through its member below.)
+  if d >= 0 && !(mset >= 0 || mhas_dflt) && starts_with(el::def(e, d).name, "n_") && (!mslot_ok || slot_routine(e, routed_receiver(x.tp, types), name) >= 0) {
     d = -1;
   }
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
@@ -2497,7 +2652,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         el::diag_error(e, at, "generic type {tv_short}: field access requires a concrete type");
       } else if !(el_types::base(x.tp) is TyNever) {
         tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
-        el::diag_error(e, at, "Unknown field {tname}.{name}");
+        lcure = el_auto_use::unloaded_method(e, tname, name);
+        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}" });
       }
       return ex(ir::NdNull, ir::TyNever);
     }

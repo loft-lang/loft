@@ -125,6 +125,11 @@ impl Parser {
         if !deps.is_empty() {
             return Err("a view of another store");
         }
+        // `@FR-H-Drop`: the elements' hooks run where this function's local ends.  A buffer of
+        // the caller's lives on, and nothing releases what it holds.
+        if self.data.type_owns_droppable_anywhere(elem) {
+            return Err("its elements run a hook");
+        }
         if !crate::keys::renumber_vars_enabled() && self.vars.arguments().iter().any(|&a| a > r) {
             return Err("numbered before an argument");
         }

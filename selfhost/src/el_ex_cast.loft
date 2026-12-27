@@ -126,7 +126,7 @@ fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
 // `@FR-D-NoEnumF`: `text as T` asserts the parse produces a T, and a field it can leave without
 // a value (a bare enum with no default) makes that unprovable, so the asserting cast is refused
 // and the checked `as T?` named.  A `?? d` after the cast is that form, and passes.
-fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean) {
+fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean, cast_at: integer) {
   if e.first_pass || coalesced {
     return;
   }
@@ -134,6 +134,7 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean) {
   if why != "" {
     t = display_type_name(e, rt);
     el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`as {t}` asserts the text fills every field, and it cannot: {why}; or cast with `as {t}?`, which answers null when the text leaves such a field out");
+    checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
   }
 }
 
@@ -291,7 +292,9 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           if first_v == "" && len(el::def(e, ten).attributes) > 0 {
             first_v = el::def(e, ten).attributes[0]!.name;
           }
-          el::diag_warn(e, "", cast_at, "`as {ten_nm}` answers `{first_v}`, the first variant, when the text names no variant of `{ten_nm}`");
+          el::warn_past(e, "enum-parse-default", cast_at + 2, "`as {ten_nm}` answers `{first_v}`, the first variant, when the text names no variant of `{ten_nm}`");
+          diagnostics::fix_last(e.diags, "give the parse a fallback: `?? <variant>`", "another variant than `{first_v}` is the right answer for a text that names none", "null coalescing · @F2");
+          checked_cast_fix(e, type_past(e, cast_at), "the result is then null on a miss, and every use of it must handle that");
           th = el_vars::create_unique(vars, "_ncc", tto);
           thv = ir::NdVar { n: th };
           tparse = el::cl(e, "OpCastEnumFromText", [x.code, ir::NdInt { n: el::def(e, ten).known_type }]);
@@ -318,6 +321,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           unf_v = el_diag::parse_unfillable_err(e, to);
           if unf_v != "" {
             el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_v}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
+            checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
           }
         }
         narrow = match el_types::base(cvi) { TyInteger { spec: cvs } => el_types::narrow_width(cvs) > 0 || el_types::int4(cvs) || el_types::uint4(cvs), _ => false };
@@ -335,7 +339,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
-        unfilled_cast(e, cvt, coalesced);
+        unfilled_cast(e, cvt, coalesced, cast_at);
         return ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: ckt }]), cvt);
       }
     },
@@ -350,10 +354,11 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       unf_p = el_diag::parse_unfillable_err(e, to);
       if unf_p != "" {
         el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_p}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
+        checked_cast_fix(e, type_past(e, cast_at), "a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge");
       }
     }
     prt = if el::def(e, ptd).def_type == el::DT_ENUM { ir::TyEnum { n: ptd, is_ref: true, dep: [] } } else { ir::TyReference { n: ptd, dep: [] } };
-    unfilled_cast(e, prt, coalesced);
+    unfilled_cast(e, prt, coalesced, cast_at);
     return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }]) }, prt);
   }
   match to {
@@ -464,7 +469,49 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if coalesced && !e.first_pass && el_convert::plain_scalar(xb) && checked_narrowing(xb, to) && !el_convert::value_fits(e, vars, x.code, to) {
     return dn4_cast(e, vars, ex(x.code, xb), to);
   }
+  if !e.first_pass && !coalesced && !(to is TyOptional) && el_types::base(to) is TyInteger {
+    constant_in_range(e, x, tps_name, type_end(e, tn!) + 1);
+  }
   cast_expr_to(e, vars, x, to, cast_at: cast_at)
+}
+
+// The token after the type of the cast whose `as` is token `cast_at`.
+fn type_past(e: el::El, cast_at: integer) -> integer {
+  i = cast_at + 2;
+  if !(e.p.src[i] is lex::Lt) {
+    return i;
+  }
+  depth = 0;
+  #decreases len(e.p.src) - i
+  while i < len(e.p.src) {
+    depth += match e.p.src[i] { Lt => 1, Gt => -1, Shr => -2, _ => 0 };
+    i += 1;
+    if depth <= 0 {
+      break;
+    }
+  }
+  i
+}
+
+// The fix that writes the `?` of a checked cast after its type, which ends before token `past`.
+fn checked_cast_fix(e: el::El, past: integer, condition: text) {
+  after = el::pos_at(e, past - 1);
+  diagnostics::fix_last_at(e.diags, "make the cast checked", condition, "checked cast · @F5", after.line, after.pos, 0, "?");
+}
+
+// A bare cast asserts that the value fits: a constant that no integer holds is told at once, where
+// a value only known as the program runs answers null.
+fn constant_in_range(e: el::El, x: Ex, to: text, past: integer) {
+  if !(el_types::base(x.tp) is TyFloat || el_types::base(x.tp) is TySingle) {
+    return;
+  }
+  f = const_float(e, x.code) ?? return;
+  if f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
+    return;
+  }
+  el::diag_past(e, diagnostics::DG_ERROR, "cast-constant-out-of-range", past, "the constant {f} is out of range for `{to}` — a bare cast asserts the value fits");
+  diagnostics::fix_last(e.diags, "give the cast a fallback: `?? <default>`", "`<default>` is the right value when {f} does not fit `{to}`", "null coalescing · @F2");
+  checked_cast_fix(e, past, "the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take the fix above instead");
 }
 
 // `@C131`, `Parser::cast`'s struct-enum arm: a value of a struct enum cast to one of its own
@@ -499,13 +546,17 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     }
     if sn != "" && vn != "" && el_ir::unspan(x.code) is NdVar {
       if !e.first_pass {
-        el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when `{sn}` holds another variant");
+        el::warn_past(e, "variant-cast-default", cast_at + 2, "`as {vn}` answers a `{vn}` with every field at its default when {sn} holds another variant");
+        diagnostics::fix_last(e.diags, "check the variant first: `if {sn} is {vn} {{ … }}`", "the other variants need a path of their own rather than a default `{vn}`", "is variant check · @F30");
+        checked_cast_fix(e, type_past(e, cast_at), "the result is then null on a miss, and every use of it must handle that");
       }
       return ex_some(spelled_variant_cast(e, vars, sn, vn, tn, smade));
     }
     if vn != "" && match el_ir::unspan(x.code) { NdCall { def_nr: sxd } => el::def(e, sxd).name == "OpGetField" || el::def(e, sxd).name == "OpGetVector", _ => false } {
       if !e.first_pass {
-        el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when the value holds another variant");
+        el::warn_past(e, "variant-cast-default", cast_at + 2, "`as {vn}` answers a `{vn}` with every field at its default when the value holds another variant");
+        diagnostics::fix_last(e.diags, "check the variant first: `if the value is {vn} {{ … }}`", "the other variants need a path of their own rather than a default `{vn}`", "is variant check · @F30");
+        checked_cast_fix(e, type_past(e, cast_at), "the result is then null on a miss, and every use of it must handle that");
       }
       return ex_some(defaulted_variant_cast(e, vars, ae, tn));
     }
@@ -931,7 +982,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               inm = el_dispatch::source_type_name(e, item);
               el::diag_error(e, cast_at, "a `{enm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           if cd < 0 {
             return ex(ir::NdNull, to0);
@@ -1038,7 +1089,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           inm = el_dispatch::source_type_name(e, item);
           el::diag_error(e, cast_at, "a range of `{inm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
-        return ex(ir::NdNull, ir::TyNever);
+        return ex(ir::NdNull, to0);
       }
       if rcd < 0 {
         return ex(ir::NdNull, to0);
@@ -1090,7 +1141,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               inm = el_dispatch::source_type_name(e, inner);
               el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           can_rem = cursor_can_remove(e, vars, sx.code);
           cargs = [sx.code, lo_x.code, hi_x.code, ir::NdBoolean { b: sinc }, ir::NdBoolean { b: open_hi }, ir::NdBoolean { b: rev_pending }];
@@ -1128,7 +1179,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
               fnm = el_dispatch::source_type_name(e, sx.tp);
               el::diag_error(e, cast_at, "a `{fnm}` walks `character`, so its cursor is `iterator<character>`");
             }
-            return ex(ir::NdNull, ir::TyNever);
+            return ex(ir::NdNull, to0);
           }
           sub_args: vector<ir::Node> = match el_ir::unspan(sx_full.code) {
             NdCall { def_nr: tsd, args: tsa } => if el::def(e, tsd).name == "OpGetTextSub" && len(tsa) == 3 { tsa } else { [] },
@@ -1204,7 +1255,7 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
           inm = el_dispatch::source_type_name(e, kitem);
           el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
         }
-        return ex(ir::NdNull, ir::TyNever);
+        return ex(ir::NdNull, to0);
       }
       if kcd < 0 {
         return ex(ir::NdNull, to0);
@@ -1292,7 +1343,7 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
       inm = el_dispatch::source_type_name(e, citem);
       el::diag_error(e, cast_at, "a `{fnm}` walks `{inm}`, so its cursor is `iterator<{inm}>`");
     }
-    return ex(ir::NdNull, ir::TyNever);
+    return ex(ir::NdNull, to0);
   }
   can_vrem = (helper == "__cursor_vector" || helper == "__cursor_vector_rev") && cursor_can_remove(e, vars, x.code);
   // `@FR-R-CursorPlain` — the twin that notes nothing is instantiated beside it, for the pass

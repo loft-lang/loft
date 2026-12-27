@@ -1500,12 +1500,8 @@ impl Stores {
     /// nothing to release, and a store with no root (record 1 still free) has nothing to
     /// walk, so none of them is walked.
     ///
-    /// A one-field vector WRAPPER holds its vector handle in either half of its one payload
-    /// word: byte 8, where its type puts the field, or byte 12, where the interpreter's
-    /// buffer references write it (`clear_vector` names the same split).  Both backends
-    /// zero-fill a root at every mint, so the half nobody wrote reads 0 and the vector is in
-    /// the other; a word with BOTH halves set is no mint's and is skipped, which keeps its
-    /// handles open rather than follow a guess.  Any other root is walked by its type.
+    /// Every root is walked by its type, a vector WRAPPER too: its handle lies where the layout
+    /// puts its one field ([`Self::wrapper_field_pos`]), and nobody writes the bytes behind it.
     ///
     /// The walk reaches what the root OWNS; a record nothing reaches from the root (a
     /// coroutine's extra snapshot records) keeps its lease, which leaves its handle open
@@ -1526,23 +1522,12 @@ impl Stores {
         if tp >= self.types.len() {
             return;
         }
-        let tp = tp as u16;
-        let mut root = DbRef {
+        let root = DbRef {
             store_nr,
             rec: 1,
             pos: 8,
         };
-        let mut walk_tp = tp;
-        if self.is_vector_wrapper(tp) {
-            root.pos = match (store.get_u32_raw(1, 8), store.get_u32_raw(1, 12)) {
-                (0, 0) => return,
-                (_, 0) => 8,
-                (0, _) => 12,
-                _ => return,
-            };
-            walk_tp = self.field_type(tp, 0);
-        }
-        self.release_files_in(&root, walk_tp);
+        self.release_files_in(&root, tp as u16);
     }
 
     /// The descent of [`Self::release_file_leases`]: a `File` releases its own lease, any
@@ -4244,7 +4229,10 @@ impl Stores {
             };
             for child in self.for_each_owned_child(&held, f.content).children {
                 for &(view, view_tp) in &views {
-                    if self.absent_nullable_record(self.content(view_tp), &child.child) {
+                    // The null record of a `vector<S?>` has no key, and a place in a vector.
+                    if self.absent_nullable_record(self.content(view_tp), &child.child)
+                        && !matches!(self.types[view_tp as usize].parts, Parts::Array(_))
+                    {
                         continue;
                     }
                     let o = self.field_ref(to, tp, view);
@@ -5238,6 +5226,14 @@ impl Stores {
         self.resolve_path(raw)
     }
 
+    /// [`Stores::image_path`] for an image that is read (`@FR-Path-Case`).
+    fn image_path_read(&self, raw: &str) -> Option<String> {
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            return Some(raw.to_string());
+        }
+        self.resolve_path_read(raw)
+    }
+
     /// Load a persisted store image at `path` into `slot`, HEAP-backed.  There is
     /// no mmap, so it works on **every** backend (#522).  The slot's empty store is
     /// replaced by a heap store copied from the file, keeping the slot bookkeeping.
@@ -5246,7 +5242,7 @@ impl Stores {
     /// chain that does not tile it) — never a misread.
     pub fn load_path(&mut self, slot: u16, path: &std::path::Path) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = path.to_str().and_then(|p| self.image_path(p)) else {
+        let Some(resolved) = path.to_str().and_then(|p| self.image_path_read(p)) else {
             return false;
         };
         let path = std::path::Path::new(&resolved);
@@ -7158,7 +7154,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_range(&mut self, local: &DbRef, path: &str, lo: i64, hi: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -7863,7 +7859,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_key_text(&mut self, local: &DbRef, path: &str, key: &str) -> bool {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return false;
         };
         let path = resolved.as_str();
@@ -7930,7 +7926,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_prefix(&mut self, local: &DbRef, path: &str, pre: &str, limit: i64) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -8018,7 +8014,7 @@ impl Stores {
         limit: i64,
     ) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -8109,7 +8105,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_keys(&mut self, local: &DbRef, path: &str, keys_vals: &[i64]) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();
@@ -8136,7 +8132,7 @@ impl Stores {
     #[cfg(paged_store)]
     pub fn load_keys_text(&mut self, local: &DbRef, path: &str, keys_vals: &[&str]) -> i64 {
         // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = self.image_path(path) else {
+        let Some(resolved) = self.image_path_read(path) else {
             return 0;
         };
         let path = resolved.as_str();

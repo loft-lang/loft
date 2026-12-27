@@ -54,3 +54,4 @@ registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zer
 registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2085	the port refuses a short lambda whose position types nothing for it (el_ex_closure: "a short lambda (`|…|`) with no `fn(…)` its position expects"), so no read of an untyped lambda parameter reaches a report
 registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer
+registered	@FR-I-LoopWord	A write to a File's `#offset` is refused by the port's syntax walk, as a write to a loop word is.	selfhost/src/el_diag.loft

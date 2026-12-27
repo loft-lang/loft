@@ -112,7 +112,9 @@ tools are built from it on GitHub; `integration-ready` follows once they work: t
   **Green: a PR can be cut from the commit.**  Red does not take the branch back: the fix goes into
   the next pass, or onto `daily-pr`.
 - **The round only reports** (`.github/workflows/ready-round.yml`): the full loft-in-loft run, and
-  the programs moros, crawler and routing with the libraries they use.  It names what a PR would be
+  the programs moros, crawler and routing with the libraries they use.  It also lists each program
+  that was right on the last release and answers otherwise now (`scripts/release_compare.py`): whoever
+  merges reads that list, and hands on a finding as one program with both answers.  It names what a PR would be
   red on; it makes way for a PR's own run and then does not run.
 - **`scripts/ready_overview.py` says of a commit** what it fixes, what that brought up, how its round
   went, and in its last line whether a PR can be cut from it.

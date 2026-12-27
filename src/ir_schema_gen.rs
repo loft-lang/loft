@@ -730,6 +730,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);
     db.field(t77, "join_owners", vec_join_owners);
+    let vec_place_literals = db.vector(t0);
+    db.field(t77, "place_literals", vec_place_literals);
     db.field(t77, "owner_witness", 0);
     db.field(t77, "rebind_orig", 0);
     db.field(t77, "scope", 0);
@@ -834,6 +836,12 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t84, "source_labels", vec_source_labels);
     let vec_walk_replaced = db.vector(t0);
     db.field(t84, "walk_replaced", vec_walk_replaced);
+    let vec_answers_elsewhere = db.vector(t0);
+    db.field(t84, "answers_elsewhere", vec_answers_elsewhere);
+    let vec_params_elsewhere = db.vector(t0);
+    db.field(t84, "params_elsewhere", vec_params_elsewhere);
+    let vec_facts_elsewhere = db.vector(t14);
+    db.field(t84, "facts_elsewhere", vec_facts_elsewhere);
     let t136 = db.vector(t80);
     let _ = t136; // may be unused
     let t137 = db.vector(t81);
@@ -1087,6 +1095,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t123, "dests", 0);
     let vec_row = db.vector(t0);
     db.field(t123, "row", vec_row);
+    db.field(t123, "pack", 0);
+    db.field(t123, "pack_size", 0);
     db.field(t124, "format", 0);
     let vec_code = db.vector(t125);
     db.field(t124, "code", vec_code);

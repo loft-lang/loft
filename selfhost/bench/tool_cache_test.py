@@ -219,7 +219,7 @@ class Case(unittest.TestCase):
         r = os.path.join(self.tmp, name)
         for f in ("selfhost/bench/scratch.py", "selfhost/bench/tool_state.py", "selfhost/bench/offered_loft.py",
                   "selfhost/bench/tool_tests.py", "scripts/lil_tools_fetch.py",
-                  "scripts/lil_tools_publish.py", *(f"tools/{t}/loft.toml" for t in TOOLS)):
+                  "scripts/lil_tools_publish.py", *(f"tools/{t}/{f}" for t in TOOLS for f in ("loft.toml", "scripts.toml"))):
             write(os.path.join(r, f), read(os.path.join(ROOT, f)))
         for f, text in (("default/a.loft", "// std\n"), ("src/x.rs", "// rust\n"), ("src/c/rt.h", "// c\n"),
                         ("loft-ffi/src/lib.rs", ""), ("Cargo.toml", ""), ("Cargo.lock", ""),
@@ -1479,9 +1479,11 @@ def names_a_tool(path, text, tools):
 
 
 class List(Case):
-    def fifth(self, toml='entry = "../../selfhost/bench/fifth.loft"\n'):
+    def fifth(self, entry="../../selfhost/bench/fifth.loft", ours='tier = "semantics"\n'):
+        write(os.path.join(self.a, "tools", "fifth", "scripts.toml"), ours)
         write(os.path.join(self.a, "tools", "fifth", "loft.toml"),
-              '[package]\nname = "fifth"\nversion = "0.1.0"\nloft = ">=2026.12"\n\n[program]\n' + toml)
+              '[package]\nname = "fifth"\nversion = "0.1.0"\nloft = ">=2026.12"\n\n[library]\n'
+              f'entry = "{entry}"\n')
         write(os.path.join(self.a, "selfhost", "bench", "fifth.loft"), "use shared;\n// fifth\n")
         self.commit(self.a)
 
@@ -1507,11 +1509,12 @@ class List(Case):
             self.assertEqual(sorted(json.loads(said)), sorted(want))
 
     def test_a_wrong_key_or_tier_is_named(self):
-        for toml, said in (('entry = "x.loft"\nteir = "ship"\n', "no key teir"),
-                           ('entry = "../../selfhost/bench/fifth.loft"\ntier = "fast"\n', "tier is 'fast'"),
-                           ('entry = "../../selfhost/bench/sixth.loft"\n', "names no file")):
+        for about, said in (({"ours": 'teir = "ship"\n'}, "no key teir"),
+                            ({"ours": 'tier = "fast"\n'}, "tier is 'fast'"),
+                            ({"ours": ""}, "tier is None"),
+                            ({"entry": "../../selfhost/bench/sixth.loft"}, "names no file")):
             with self.subTest(said):
-                self.fifth(toml)
+                self.fifth(**about)
                 p = self.start()
                 self.assertIn(said, p.communicate(timeout=60)[1])
                 self.assertNotEqual(p.returncode, 0)

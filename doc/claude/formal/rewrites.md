@@ -1245,13 +1245,16 @@ now.  Cell r1, pin `a_mint_left_on_its_templates_is_still_a_growth`.
 
 **The counter clause.**  In `for i in 0..len(v)` — the range's end read from `v`'s length in
 the statement before the loop, its counter seeded at the start, the body assigning no counter —
-with `v` held for the loop, so its length is fixed there, every counter value lies in
+with `v` held for the loop and its length fixed there, every counter value lies in
 `[0, len(v))`, and an element read or field read of `v` at a counter takes no index test:
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
 index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
 covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
-guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
+guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  Held is not
+fixed: a header taken again after a statement of the loop that hands `v` out ((R-Refresh)) says
+the length changed, for a callee may remove as well as grow, and every access keeps its test
+(`FnWriter::length_fixed`, which the split clause asks too).  A read or
 write of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length — except in the stretch the split clause
 below proves.  zttext `locate` with the field clause
@@ -4474,7 +4477,8 @@ whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/
                  view — a write, an append, a removal, a whole copy into a local that
                  borrows nothing, a field, an argument, a return, a tuple, a capture;
                  a buffer handed to two calls; a result local bound twice or
-                 nullable; a function answering a text, whose text buffer is numbered
+                 nullable; a τ that owns a droppable, whose hooks run where `x`'s
+                 scope ends (H-Drop), which no release of the caller's buffer does; a function answering a text, whose text buffer is numbered
                  after the ref; and every function the rule's own list declines.
 ```
 
@@ -8508,7 +8512,9 @@ of S could tell: by reading dst — which it does only through its length, serve
 the growth — or by never reaching the append, which no statement of S can.  The rewritten
 append is (R-AppendTwin)'s shape, so on native f builds its result after dst's elements, and
 neither k's buffer nor the copy exists; the interpreter makes the same calls in the same order
-with one local fewer.  cbor's `encode_map` encodes each key into k, records its offset and
+with one local fewer.  k's type stops naming the call's buffer, so where the elements run a drop
+hook no release asks k (guard `loft-suite/rules/rewrites/R-BoundAppend/3098-a-bound-call-whose-elements-have-a-drop-hook-is-appended.loft`).
+cbor's `encode_map` encodes each key into k, records its offset and
 length, and appends it: `encode` 7.04 → 5.78 ms native (−17.9 %, the hand-written form exactly),
 hash unchanged.  `LOFT_NO_BOUND_APPEND=1` keeps the bind and the copy;
 `LOFT_TRACE_BOUND_APPEND=1` names each append moved.  Site: `src/bound_append.rs`, in the scope

@@ -531,9 +531,26 @@ pub fn call_arg_place(b: ir::Bundle, arg: ir::Node) -> Place {
 pub const REMOVED = 0;
 pub const GROWN = 1;
 pub const RELEASED = 2;
+
+// Added to a place's parameter number for a null written into a slot that may be null
+// (`p.q = null`), in the map `params_map` answers on request (`nulls`).  It ends a pattern's
+// capture of the slot (`@FR-P-Cap-View`); a view that is no capture reads the slot
+// (`@FR-L-Null-Which`).
+pub const NULLED = 16384;
+
+// The parameter a place's slot names, without `NULLED`; a closure's capture as it is.
+pub fn slot_of(slot: integer) -> integer {
+  if slot >= NULLED && slot < opt_vr_fnvalue::CAPTURE { slot - NULLED } else { slot }
+}
 pub const OVERWRITTEN = 3;
-// A raw producer's cause only: a clear, recorded as `REMOVED` with `DPlace::cleared` set.
+// A raw producer's causes only.  A clear, recorded as `REMOVED` with `DPlace::cleared` set; and a
+// keyed collection's, recorded as `GROWN`: what the views into it meet is the entries that follow.
+// `REBUILT` is added to either where the body builds a collection FIELD again
+// (`DPlace::replaced`).
 pub const CLEARED = 4;
+const CLEARED_KEYED = 5;
+const REBUILT = 2;
+const REBUILT_KEYED = CLEARED_KEYED + REBUILT;
 
 // `ContainerAt::merge`: past this many element reads a deepest growth is unbounded.
 const DEEPEST_BOUND = 16;
@@ -570,6 +587,10 @@ pub struct DPlace {
   // `ParamDisturbance::cleared` — the place is cleared or given a new value: every element is
   // released, so the refusal's cure is not the index (`@FR-B-Disturb`).
   pub cleared: boolean,
+  // `ParamDisturbance::replaced` — the place is a collection FIELD the body builds again
+  // (`p.items = [..]`), which a capture of the field does not follow (`@FR-P-Cap-View`);
+  // `p.items.clear()` empties it in place.
+  pub replaced: boolean,
   pub via: integer,
 }
 
@@ -579,6 +600,19 @@ struct Found {
   all: vector<DPlace>,
   head: vector<integer>,
   next: vector<integer>,
+}
+
+// The raw causes in the order a body's places are recorded.
+const RECORDED: vector<integer> = [GROWN, REMOVED, CLEARED, CLEARED + REBUILT, CLEARED_KEYED, REBUILT_KEYED, OVERWRITTEN, RELEASED];
+
+fn recorded_cause(raw: integer) -> integer {
+  if raw == CLEARED || raw == CLEARED + REBUILT {
+    REMOVED
+  } else if raw == CLEARED_KEYED || raw == REBUILT_KEYED {
+    GROWN
+  } else {
+    raw
+  }
 }
 
 // The entry of `(slot, f)` of function `d`, -1 for none.
@@ -599,12 +633,12 @@ fn found_at(out: Found, d: integer, slot: integer, f: integer) -> integer {
 // other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
 // moves its own container's elements and nothing a further element read reaches, so the
 // shallowest and deepest depths bound the views it ends (@C189).
-fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, via: integer = -1) -> boolean {
+fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, replaced: boolean, via: integer = -1) -> boolean {
   at = found_at(out, d, slot, f);
   if at < 0 {
     out.next += [out.head[d]!];
     out.head[d] = len(out.all);
-    out.all += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, via: via }];
+    out.all += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, replaced: replaced, via: via }];
     return true;
   }
   e = out.all[at]!;
@@ -618,11 +652,12 @@ fn record(out: Found, d: integer, slot: integer, f: integer, depth: integer, dee
   nspan = if span > e.span { span } else { e.span };
   ngrows = e.grows || grows;
   ncleared = e.cleared || cleared;
-  if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared {
+  nreplaced = e.replaced || replaced;
+  if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared && nreplaced == e.replaced {
     return false;
   }
   nvia = if via >= 0 { via } else { e.via };
-  out.all[at] = DPlace { d: d, slot: slot, f: f, depth: ndepth, deepest: ndeep, cause: ncause, opaque: nopaque, span: nspan, grows: ngrows, cleared: ncleared, via: nvia };
+  out.all[at] = DPlace { d: d, slot: slot, f: f, depth: ndepth, deepest: ndeep, cause: ncause, opaque: nopaque, span: nspan, grows: ngrows, cleared: ncleared, replaced: nreplaced, via: nvia };
   true
 }
 
@@ -701,7 +736,10 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
       nm = def_name(b, def_nr);
       // A clear of a field: a reshape of its elements, every one of them released.
       if nm == "OpClearVector" && len(args) > 0 {
-        add(out, named_place(b, args[0]!), CLEARED);
+        add(out, named_place(b, args[0]!), clear_cause(args[0]!, false));
+      }
+      if nm == "OpClearKeyed" && clears_collection(b, args) {
+        add(out, named_place(b, args[0]!), clear_cause(args[0]!, true));
       }
       // Growth.
       // (`grown_containers`: `OpFillKeyed(parent, src, ktp, tp, fld)` names its container as
@@ -802,6 +840,69 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
   }
 }
 
+// The new values a function writes into a place of a parameter where the code holds no copy: a
+// record literal written field by field, and a text of an enum's payload.
+fn values_in_place(b: ir::Bundle, vars: ir::Function, code: ir::Node, out: vector<integer>) {
+  for x in vars.variables {
+    for i in 0..len(x.place_literals) / 3 {
+      field = x.place_literals[i * 3]!;
+      row = x.place_literals[i * 3 + 2]!;
+      add_span(out, Place { v: x#index, f: if field < 0 { ANY } else { field }, depth: x.place_literals[i * 3 + 1]! }, OVERWRITTEN, if row < len(b.types) { b.types[row]!.size } else { 0 });
+    }
+  }
+  variant_texts(b, vars, code, out);
+}
+
+fn variant_texts(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if len(args) == 3 && def_name(b, def_nr) == "OpSetTextReplace" && holds_a_variant(b, vars, args[0]!) {
+      p = named_place(b, args[0]!);
+      add_span(out, Place { v: p.v, f: text_field(p.f, p.depth, args[1]!), depth: p.depth }, OVERWRITTEN, 4);
+    },
+    _ => {}
+  }
+  for k in el_kids(u) {
+    variant_texts(b, vars, k, out);
+  }
+}
+
+// Does `holder` name a struct-enum's record?
+fn holds_a_variant(b: ir::Bundle, vars: ir::Function, holder: ir::Node) -> boolean {
+  match loop_shape::unspan(holder) {
+    NdVar { n } => match opt_vr_layout::peel_link(vars.variables[n]!.type_def[0] ?? ir::TyVoid) { TyEnum { is_ref } => is_ref, _ => false },
+    NdCall { def_nr, args } => {
+      row = if len(args) > 2 && def_name(b, def_nr) == "OpGetField" { int_of(args[2]!) ?? -1 } else { -1 };
+      if row < 0 || row >= len(b.types) || b.types[row]!.name.starts_with("__nullable<") {
+        return false;
+      }
+      match b.types[row]!.parts[0]! {
+        PtEnum { values } => len([for x in values if x.nr != 65535 { 1 }]) > 0,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// The field a text at `off` in a record at `field` is, `depth` element reads on: past one, the
+// place is the collection's.
+pub fn text_field(field: integer, depth: integer, off: ir::Node) -> integer {
+  at = int_of(off) ?? -1;
+  if depth == 0 && at >= 0 { add_offset(field, at) } else { field }
+}
+
+// The raw cause of a clear of `slot`: a collection field built again, or a collection emptied.
+fn clear_cause(slot: ir::Node, keyed: boolean) -> integer {
+  (if keyed { CLEARED_KEYED } else { CLEARED }) + (if (loop_shape::unspan(slot) is NdCall) { REBUILT } else { 0 })
+}
+
+// Does this `OpClearKeyed` empty a keyed collection, not a slot that may be null?
+fn clears_collection(b: ir::Bundle, args: vector<ir::Node>) -> boolean {
+  kt = if len(args) > 1 { int_of(args[1]!) ?? -1 } else { -1 };
+  kt >= 0 && kt < len(b.types) && !b.types[kt]!.name.starts_with("__nullable<")
+}
+
 fn el_kids(n: ir::Node) -> vector<ir::Node> {
   opt_vr_shape::raw_kids(n)
 }
@@ -882,8 +983,9 @@ fn reached_from(b: ir::Bundle, from: integer) -> vector<boolean> {
 
 // `disturbed_params_map`: per loft function, the parameter places it disturbs, closed over the
 // call graph.  `from`: a pass that asks only about the calls made by the functions from there on
-// leaves out the functions no such call reaches.
-pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
+// leaves out the functions no such call reaches.  `nulls`: with the slots a null is written into
+// beside it (`nulled_params_map`), each under its parameter's number plus `NULLED`.
+pub fn params_map(b: ir::Bundle, from: integer = 0, nulls: boolean = false) -> vector<DPlace> {
   nd = len(b.data.definitions);
   part = from > 0 && env_variable("LOFT_TRACE_DISTURB") == null && env_variable("LOFT_TRACE_FN_PARAM_TARGETS") == null;
   live = if part { reached_from(b, from) } else { [for _ in 0..nd { true }] };
@@ -902,15 +1004,30 @@ pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
     if len(def.attributes) > 0 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
       raw: vector<integer> = [];
       producers(b, def.variables, def.code[0]!, raw);
+      if env_variable("LOFT_NO_CAPTURE_KEEP") == null {
+        values_in_place(b, def.variables, def.code[0]!, raw);
+      }
       released_slots(b, def.code[0]!, false, raw);
       // `disturbed_param_places` records the growths, then the removals, then the overwrites:
       // a place two events reach keeps the first one's cause unless the other is a removal.
-      for cause in [GROWN, REMOVED, CLEARED, OVERWRITTEN, RELEASED] {
+      for cause in RECORDED {
         for r in raw {
           if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, if cause == CLEARED { REMOVED } else { cause }, false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED) {
               work += [d, r, raw[r#index + 1]!];
+            }
+          }
+        }
+      }
+      if nulls {
+        nulled: vector<integer> = [];
+        nulled_slots(b, def.code[0]!, false, nulled);
+        for n in nulled {
+          if n#index % 4 == 0 && visible(def, n) {
+            dp = nulled[n#index + 2]!;
+            if record(out, d, n + NULLED, nulled[n#index + 1]!, dp, dp, OVERWRITTEN, false, nulled[n#index + 3]!, false, false, false) {
+              work += [d, n + NULLED, nulled[n#index + 1]!];
             }
           }
         }
@@ -956,13 +1073,14 @@ pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
     x = first[callee]!;
     #ends "an edge is followed by a later one"
     while x >= 0 {
-      if fwd[x * 6 + 1]! == slot {
+      if fwd[x * 6 + 1]! == slot_of(slot) {
         caller = fwd[x * 6 + 2]!;
         base = Place { v: fwd[x * 6 + 3]!, f: fwd[x * 6 + 4]!, depth: fwd[x * 6 + 5]! };
         p = compose(base, inner, e.depth);
         deep = base.depth + e.deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, e.cause, e.opaque, e.span, e.grows, e.cleared, via: callee) {
-          work += [caller, p.v, p.f];
+        up = p.v + (slot - slot_of(slot));
+        if record(out, caller, up, p.f, p.depth, if deep > 255 { 255 } else { deep }, e.cause, e.opaque, e.span, e.grows, e.cleared, e.replaced, via: callee) {
+          work += [caller, up, p.f];
         }
       }
       x = after[x]!;
@@ -971,7 +1089,7 @@ pub fn params_map(b: ir::Bundle, from: integer = 0) -> vector<DPlace> {
   if env_variable("LOFT_TRACE_DISTURB") != null {
     for e in out.all {
       def = b.data.definitions[e.d]!;
-      pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[e.slot]!.name };
+      pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[slot_of(e.slot)]!.name };
       field = if e.f == ANY { "whole" } else { "+{e.f}" };
       via_txt = if e.via >= 0 { ", via {b.data.definitions[e.via]!.name}" } else { "" };
       eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth}){via_txt}");
@@ -1082,6 +1200,39 @@ fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<
   }
 }
 
+// The slots that may be null `n` writes a null into, inline payload or not:
+// `[parameter, field, depth, bytes, …]`.  A slot a value write clears first is overwritten.
+fn nulled_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<integer>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) == "OpClearKeyed" && len(args) == 2 && !value_write {
+        kt = int_of(args[1]!) ?? -1;
+        if kt >= 0 && kt < len(b.types) && b.types[kt].name.starts_with("__nullable<") {
+          p = named_place(b, args[0]!);
+          if p.v >= 0 {
+            raw += [p.v, p.f, p.depth, b.types[kt].size];
+          }
+        }
+      }
+    },
+    _ => {},
+  }
+  ops: vector<ir::Node> = match u {
+    NdBlock { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => {
+      for k in el_kids(u) {
+        nulled_slots(b, k, false, raw);
+      }
+      return;
+    },
+  };
+  for op in ops {
+    nulled_slots(b, op, opens_value_write(b, ops, op#index), raw);
+  }
+}
+
 fn has_fn_var(f: ir::Function) -> boolean {
   for x in f.variables {
     if opt_vr_fnvalue::is_fn_type(x.type_def[0] ?? ir::TyVoid) {
@@ -1114,13 +1265,13 @@ fn capture_places(b: ir::Bundle, d: integer, out: Found, work: vector<integer>, 
   }
   raw: vector<integer> = [];
   producers(b, cv.vars, cv.code, raw);
-  for cause in [GROWN, REMOVED, CLEARED, OVERWRITTEN, RELEASED] {
+  for cause in RECORDED {
     for r in raw {
       if r#index % 5 == 0 && raw[r#index + 3]! == cause {
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, if cause == CLEARED { REMOVED } else { cause }, false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, recorded_cause(cause), false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED || cause == CLEARED + REBUILT, cause == CLEARED + REBUILT || cause == REBUILT_KEYED) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -1206,7 +1357,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false, false) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false, false, false) {
               work += [d, pc.v, pc.f];
             }
           }

@@ -44,6 +44,15 @@ pub enum Tok {
   End
 }
 
+// An error of the scan, in the words it is reported in; `code` is its frozen code or empty.
+pub struct LexErr {
+  pub level: integer,
+  pub code: text,
+  pub message: text,
+  pub line: integer,
+  pub col: integer
+}
+
 // Parallel vectors, one entry per token; `End` last.
 pub struct Toks {
   pub src: vector<Tok>,
@@ -51,7 +60,8 @@ pub struct Toks {
   pub col: vector<integer>,
   // the scan cursor after each token: the position the Rust parser reads while it is peeked
   pub eline: vector<integer>,
-  pub ecol: vector<integer>
+  pub ecol: vector<integer>,
+  pub errs: vector<LexErr> = []
 }
 
 // The punctuation or keyword token of record kind `k` (below 76).
@@ -292,6 +302,21 @@ pub fn lex(source: text) -> Toks {
     if k == 88 {
       break;
     }
+  }
+  // The errors of the scan (kind 89) follow the `End`; past them the buffer has room to spare.
+  #decreases len(b) - at
+  while at < len(b) && b[at] == 89 {
+    n = uint(b, at + 10, 4);
+    said = text_from_byte_range(b, at + 14, at + 14 + n);
+    cut = said.find("\n") ?? 0;
+    r.errs += [LexErr {
+      level: uint(b, at + 9, 1),
+      code: said[0..cut],
+      message: said[cut + 1..],
+      line: uint(b, at + 1, 4),
+      col: uint(b, at + 5, 4)
+    }];
+    at += 14 + n;
   }
   r
 }

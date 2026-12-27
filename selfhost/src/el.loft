@@ -13,6 +13,9 @@ use per_file;
 use lex::*;
 use syntax::*;
 use diagnostics;
+use el_triggers;
+use el_ask_registry;
+use lex_syntax_diag;
 use el_walk_rec;
 use own;
 use program_layouts;
@@ -72,13 +75,21 @@ pub struct SelfTarget {
   pub bound: boolean
 }
 
+// `sandbox_unbounded_loops`: a `while` the compiler could not prove to end; `place` is file:line:col.
+pub struct UnprovedWhile {
+  pub def_nr: integer,
+  pub place: text
+}
+
 pub struct CaptureRead {
   pub code: ir::Node,
   pub name: text
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
-// attribute wears the element's `Reference` spelling), with the vector's type.
+// attribute wears the element's `Reference` spelling), with the vector's type.  A keyed collection
+// is spelled so too and kept here: its records' hooks are the author's to run (`@FR-H-Drop-Not`),
+// so the cascade passes over it.
 pub struct SharedVec {
   pub rec: integer,
   pub name: text,
@@ -126,9 +137,24 @@ pub struct StaleInstance {
   pub bounds: vector<ir::TypeT>
 }
 
+// The library names that placing `source` bound: the files its header's `@use`s loaded, each
+// under a short name, and the other names (`@alias`) it gave a library.  `uses` holds every
+// file its `@use`s name, loaded by it or not: what it reaches (`@FR-F-Reach`).
+pub struct PlacedBinds {
+  pub source: integer,
+  pub uses: vector<text>,
+  pub loads: vector<PlacedLoad>,
+  pub names: vector<UseSource>
+}
+
+pub struct PlacedLoad {
+  pub name: text,
+  pub path: text
+}
+
 // A `use` short name or alias and the source it names (`Data::use_names`).
-// `SourceLabel` and `SourceFile` keep their own element types so `labels` and `source_files`
-// do not join `use_names` in one record set (`@FR-Col-Group`).
+// `SourceFile` keeps its own element type so `source_files`
+// does not join `use_names` in one record set (`@FR-Col-Group`).
 pub struct UseSource {
   pub name: text,
   pub source: integer
@@ -233,6 +259,43 @@ pub struct GuardCheck {
   pub at: integer
 }
 
+// An assignment whose right side is being elaborated (`@FR-E-Asgn-Compound`): the place it
+// writes as its root variable and steps (`root` -1 while that is not known), whether it is
+// `op=` or that written out, and whether its right side was seen to change the place.
+pub struct OpenAssign {
+  pub context: integer,
+  pub root: integer,
+  pub steps: vector<integer>,
+  pub compound: boolean,
+  pub written: boolean
+}
+
+// A call handed what holds an assignment's place: the parameter, and the steps from it.
+pub struct HandedPlace {
+  pub callee: integer,
+  pub param: integer,
+  pub rest: vector<integer>
+}
+
+// `@FR-E-Asgn-Compound`: a compound assignment to be judged once every body is final
+// (`check_compound_writes`).
+pub struct CompoundCheck {
+  pub def_nr: integer,
+  pub root: integer,
+  pub op: text,
+  pub at: integer,
+  pub handed: vector<HandedPlace>
+}
+
+// `@FR-B-Disturb` — a write into what a call answers by `&`: the record written, the byte in it,
+// where, and the function the write is in.  Whether the record was looked up by its key is asked once every body is final.
+pub struct KeyWriteCheck {
+  pub host: ir::Node,
+  pub offset: integer,
+  pub at: integer,
+  pub def_nr: integer
+}
+
 pub struct FnLinkEdge {
   pub def_nr: integer,
   pub link: integer,
@@ -244,11 +307,6 @@ pub struct SubruleEdge {
   pub callee: integer,
   pub at: integer,
   pub consuming: boolean
-}
-
-pub struct SourceLabel {
-  pub name: text,
-  pub source: integer
 }
 
 pub struct SourceFile {
@@ -571,6 +629,9 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
+  // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
+  // that binds the variable to a second type, or a short lambda that waits for the field's type.
+  pub lit_why: text,
   // The function the second pass is reading hands one of its parameters back from a tail (a
   // bare name in a tail or an arm): Rust's first pass gave its result that borrow, so a call of
   // it inside its own body gives no store away (`call_gives_away_its_store`).
@@ -648,8 +709,15 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub open_assigns: vector<OpenAssign> = [],
+  pub compound_checks: vector<CompoundCheck> = [],
+  pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
+  // Each `while` no proof ends, with the function it stands in: a sandbox refuses them.
+  pub unproved_whiles: vector<UnprovedWhile> = [],
+  // Bodies refused as nested too deep and emptied, so that no later walk descends them.
+  pub cut_bodies: vector<integer> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
   pub in_field_attr: integer = -1,
@@ -768,7 +836,6 @@ pub struct El {
   // imports, the imports waiting for their importer's use region to end, and the sources being
   // elaborated now (a library's own `use` of one of them is a cycle).
   pub use_names: hash<UseSource[name]>,
-  pub labels: vector<SourceLabel>,
   pub source_files: vector<SourceFile>,
   pub package_files: vector<text>,
   pub private: hash<PrivateImport[key]>,
@@ -793,6 +860,8 @@ pub struct El {
   pub key_checks: vector<KeyCheck>,
   // The forward references' stubs a declaration adopted this pass (`Data::adopted_stubs`).
   pub adopted: vector<integer>,
+  // A `limit(…)` of the alias being read was refused: its `size(…)` is not judged as well.
+  pub limit_refused: boolean = false,
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
   // reported on their own — the construction's second pass does.
   pub speculative: vector<integer>,
@@ -815,8 +884,16 @@ pub struct El {
   // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
+  // The loops' own names for what they walk that a closure captured in pass 1
+  // ("<context>:<name>"): pass 2 names those sources again (`el_ex_loop::name_loop_source`).
+  pub captured_sources: vector<text> = [],
+  // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
+  pub bind_sites: vector<text> = [],
+  pub bind_counts: vector<integer> = [],
+  // `Parser::held_record`: the bind of a call's record to a work-ref that the assignment being
+  // lowered reads a member of (at most one); it goes in front of that assignment.
+  pub held_record: vector<ir::Node> = [],
   pub par_deferred: vector<DeferredPar>,
-  pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
@@ -836,6 +913,10 @@ pub struct El {
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
   pub flag_lib_dirs: vector<text> = [],
+  // who answers a `use` nothing nearer does: nobody, unless a command line sets it
+  pub registry: el_ask_registry::Registry,
+  // the libraries this run loads without a `use` (`el_auto_use`)
+  pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
   // none placed from its header, since admission judges bodies (`@FR-Cap-Deny`).
   pub sandboxed: boolean = false,
@@ -887,10 +968,24 @@ pub struct El {
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],
+  // What each library placed from its header bound, for the next pass, which starts with no
+  // library name (`reset_uses`).
+  pub placed_binds: vector<PlacedBinds> = [],
   pub late_call_edges: vector<text> = [],
+  pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
   pub ship: boolean = false
+}
+
+// The type numbers in the bodies a header brought (definitions `from..to`), as places in the
+// header's keys: `el_headers::settle_rows` gives them this program's numbers.
+pub struct PlacedRows {
+  pub from: integer,
+  pub to: integer,
+  pub label: text,
+  pub keys: vector<text>,
+  pub types: vector<ir::DbType>
 }
 
 pub struct DeferredPar {
@@ -948,6 +1043,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   if !default && file != "" {
     diagnostics::set_lint_scope_for(dg, file);
   }
+  _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
   El {
     b: ir::Bundle { data: ir::Data { definitions: [], source: 0 }, types: [], cwd: false },
     p: p,
@@ -969,10 +1065,12 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     refused_in: [],
     unbacked: [],
     owed_buffer: [],
+    registry: el_ask_registry::nobody(),
     p1_untyped_tail: [],
     view_renamed: [],
     param_copy_binds: [],
     lit_unbound: -1,
+    lit_why: "",
     lambda_roots: [],
     declared_lambdas: [],
     lambda_next: [],
@@ -1028,7 +1126,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     compound_params: [],
     nullable_text_bufs: [],
     use_names: [UseSource { name: "std", source: STD_SOURCE }],
-    labels: [],
     source_files: [],
     package_files: [],
     private: [],
@@ -1198,6 +1295,13 @@ pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
 }
 
+// Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
+// that is on the line the node ends on, else after the node.
+pub fn after_node(el: El, n: integer) -> integer {
+  past = past_node(el, n);
+  if (el.p.line[past] ?? 0) == (el.p.eline[past - 1] ?? 0) { past } else { past - 1 }
+}
+
 pub fn start_pos_at(el: El, i: integer) -> ir::Position {
   if len(el.p.src) == 0 || i < 0 {
     ln = if el.decl_line > el.line { el.decl_line } else { el.line };
@@ -1287,6 +1391,18 @@ pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
 pub fn diag_past(el: El, lvl: integer, code: text, peek: integer, msg: text) {
   pos = pos_at(el, peek);
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
+}
+
+pub fn warn_past(el: El, code: text, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_WARNING, code, peek, msg);
+}
+
+pub fn advise_past(el: El, code: text, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_ADVICE, code, peek, msg);
+}
+
+pub fn error_past(el: El, peek: integer, msg: text) {
+  diag_past(el, diagnostics::DG_ERROR, "", peek, msg);
 }
 
 pub fn diag_warn(el: El, code: text, at: integer, msg: text) {
@@ -1528,7 +1644,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.width32_files = [for x in base.width32_files { x }];
   e.bodies2 = [for x in base.bodies2 { x }];
   e.preloaded_uses = [for u in base.preloaded_uses { PreloadedUse { name: u.name, source: u.source } }];
-  e.labels = [for l in base.labels { SourceLabel { name: l.name, source: l.source } }];
+  e.b.data.source_labels = [for l in base.b.data.source_labels { ir::UseName { name: l.name, source: l.source } }];
   e.source_files = [for sf in base.source_files if sf.source != MAIN_SOURCE { SourceFile { name: sf.name, source: sf.source } }];
   e.package_files = [for pf in base.package_files { pf }];
   for pr in base.private {
@@ -1600,13 +1716,13 @@ pub fn use_add(el: El, short: text) {
   n = len(el.use_names) + 1;
   el.use_names += [UseSource { name: short, source: n }];
   known = false;
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == n {
       known = true;
     }
   }
   if !known {
-    el.labels += [SourceLabel { name: short, source: n }];
+    el.b.data.source_labels += [ir::UseName { name: short, source: n }];
   }
   el.source = n;
 }
@@ -1625,7 +1741,7 @@ pub fn source_label(el: El, source: integer) -> text {
   if source == MAIN_SOURCE {
     return "main";
   }
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == source {
       return l.name;
     }
@@ -1640,13 +1756,13 @@ pub fn key_source(el: El, source: integer, key: text) {
   if source == STD_SOURCE || source == MAIN_SOURCE || key == "" {
     return;
   }
-  for l in el.labels {
+  for l in el.b.data.source_labels {
     if l.source == source {
       l.name = key;
       return;
     }
   }
-  el.labels += [SourceLabel { name: key, source: source }];
+  el.b.data.source_labels += [ir::UseName { name: key, source: source }];
 }
 
 // `Data::note_source_file`: the file a source is read from, the first time it imports.
@@ -2551,7 +2667,9 @@ pub fn site_file(el: El, file: text) -> text {
 
 // `source_name::name` of the absolute `file`, against the standard library's directory and the
 // program's (`program_dir` of its `entry`).
-fn name_site(file: text, std_dir: text, entry: text) -> text {
+fn name_site(site: text, std_dir: text, entry: text) -> text {
+  // One name by whatever path the file was reached (`source_name::resolved`).
+  file = absolute(site);
   sr = beneath(file, std_dir);
   if sr != "" {
     return "default/{sr}";

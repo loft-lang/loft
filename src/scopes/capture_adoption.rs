@@ -36,11 +36,19 @@ use crate::variables::Function;
 /// The record is reached through the enclosing frame's `___clos_N` variable
 /// rather than by walking the IR: `emit_lambda_code` always mints one, and it
 /// lives in exactly the frame whose variables decide the verdict.
-pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database::Stores) {
+///
+/// Only the functions of `fresh` are read and patched: one decoded from the program cache holds
+/// this pass's verdicts and releases already, and a release a later pass decided away would be
+/// placed again.
+pub(super) fn mark_borrowed_captures(
+    data: &mut Data,
+    database: &crate::database::Stores,
+    fresh: &[u32],
+) {
     let mut borrowed: Vec<(u32, usize)> = Vec::new();
     // @C180 — the borrowed captures whose walk runs where the record took the store over.
     let mut owned_by_takeover: Vec<(u32, usize)> = Vec::new();
-    for d_nr in 0..data.definitions() {
+    for &d_nr in fresh {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
@@ -72,7 +80,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                     let borrows = c != u16::MAX
                         && builds.reassigned_after_build.contains(&c)
                         && builds.join_bound_builds.contains(&(local, c))
-                        && !join_arm_holders(function, &builds, c).is_empty()
+                        && frame_releases_a_join_arm(function, &builds, c)
                         && stays;
                     // …and a capture the LOOP reassigns from a call whose buffer the frame keeps
                     // releasing (`v = build_v(|i| v[0] + i)` swaps two `__ref_N` buffers): the
@@ -136,7 +144,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             // is the sole owner on its own run.  Demoting either leaves the run that builds it
             // with no release at all — the frame gave its free away to a record that this run
             // never made.
-            if group_is_pairwise_exclusive(data.def(d_nr).code(), &group)
+            if group_is_pairwise_exclusive(data, function, d_nr, &group)
                 || group_every_record_leaves(data, function, d_nr, &group)
                 || group_leaver_is_per_run(data, function, d_nr, &group)
             {
@@ -166,7 +174,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         strip_borrowed_displaced_releases(data, database, &borrowed);
     }
     prune_empty_cascades(data);
-    cascade_before_record_frees(data, database);
+    cascade_before_record_frees(data, database, fresh);
 }
 
 /// `@FR-L-CapOwn` — the slots of a fn field's union record that a build in a lambda fills from
@@ -217,7 +225,7 @@ pub(super) fn cascades_on_release(data: &Data, tp: &Type) -> bool {
 /// at its scope end, per arm of a branch that hands out another (loft#1476), before a
 /// rebuild — and each was written while the store runtime cascaded on any free.  A free whose
 /// statement is already preceded by the record's cascade is left as it is.
-fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stores) {
+fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stores, fresh: &[u32]) {
     let ops = ReleaseOps {
         free_ref: data.def_nr("OpFreeRef"),
         live: data.def_nr("OpStoreLive"),
@@ -231,7 +239,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
     if ops.free_ref == u32::MAX || ops.live == u32::MAX || !data.any_closure_drop() {
         return;
     }
-    for d in 0..data.definitions() {
+    for &d in fresh {
         if data.def(d).def_type != DefType::Function
             || !ReleaseOps::holds_a_record(data, &data.def(d).variables)
         {
@@ -1204,7 +1212,7 @@ pub(super) fn arm_released_records(
     // that leaves inside another closure is stood down where that closure stays.
     for group in adopters.values() {
         if group.len() > 1
-            && !group_is_pairwise_exclusive(code, group)
+            && !group_is_pairwise_exclusive(data, function, d_nr, group)
             && !group_every_record_leaves(data, function, d_nr, group)
             && !group_leaver_is_per_run(data, function, d_nr, group)
         {
@@ -1291,7 +1299,7 @@ pub(super) struct ArmLetsGo {
     /// arm may hand out that hold or reach that store, and whether `r` releases it where none of them leaves.
     shared: Vec<(usize, u16, Vec<u16>, bool)>,
     /// The captures the frame releases itself on the runs no record is there to
-    /// (`free_unless_record_built`).  `r`'s release in the arm leaves none there, so the arm
+    /// (`free_unless_record_built`, and `free_unless_slot_holds` for each arm of a choice).  `r`'s release in the arm leaves none there, so the arm
     /// lets go of the capture and the frame's release is the one.
     frame: Vec<usize>,
 }
@@ -1318,7 +1326,8 @@ impl ArmLetsGo {
                 ));
                 if c != u16::MAX
                     && !matches!(function.tp(c).base(), Type::Function(..))
-                    && super::capture_builds::adoption_build_is_conditional(builds, c)
+                    && (super::capture_builds::adoption_build_is_conditional(builds, c)
+                        || super::capture_builds::rebound_join_capture(builds, c))
                 {
                     out.frame.push(a);
                     continue;
@@ -1339,7 +1348,7 @@ impl ArmLetsGo {
                 } else if group_leaver_is_per_run(data, function, d_nr, group) {
                     // The frame releases the store itself, once every record let go of it.
                     false
-                } else if group_is_pairwise_exclusive(data.def(d_nr).code(), group) {
+                } else if group_is_pairwise_exclusive(data, function, d_nr, group) {
                     true
                 } else if group_every_record_leaves(data, function, d_nr, group) {
                     group[0].0 == r
@@ -1413,22 +1422,58 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// two sequential `if`s are not, and must not be — `if p { k1 } if q { k2 }` over one store can
 /// run both, and calling that exclusive would hand one store to two cascades.
 ///
+/// Inside a LOOP the arms exclude each other on one pass only: `f` built on the first pass and `g`
+/// on the second both hold `v` behind the loop.  So a loop that builds both says nothing, unless it
+/// makes the captured value `of` itself: the records of two passes then hold two stores.
+///
 /// The fallback is `false`, which is the conservative direction: an exclusive pair reported as
 /// coexisting keeps today's single-owner behaviour, while a coexisting pair reported as exclusive
 /// would double-free.
-pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
-    builds_exclusive(body, &|n: &Value, first: bool| {
-        subtree_builds_record(n, if first { a } else { b })
-    })
+pub(super) fn builds_are_mutually_exclusive(
+    data: &Data,
+    body: &Value,
+    a: u16,
+    b: u16,
+    of: &[u16],
+) -> bool {
+    builds_exclusive(
+        body,
+        &|n: &Value, first: bool| subtree_builds_record(n, if first { a } else { b }),
+        &|n: &Value| n.any_node(&mut |m| of.iter().any(|&v| gives_value(data, m, v))),
+    )
+}
+
+/// Does `n` itself give local `v` a value: an assignment of anything but null, or the store a
+/// literal is built in?
+fn gives_value(data: &Data, n: &Value, v: u16) -> bool {
+    match n.unspan() {
+        Value::Set(x, rhs) => {
+            *x == v
+                && !matches!(rhs.unspan(), Value::Null)
+                && !matches!(rhs.unspan(), Value::Call(d, _)
+                    if data.def(*d).name() == "OpNullRefSentinel")
+        }
+        Value::Call(d, args) => {
+            data.def(*d).name() == "OpDatabase"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == v)
+        }
+        _ => false,
+    }
 }
 
 /// [`builds_are_mutually_exclusive`] for two LAMBDAS, by definition number: can lambdas `a`
 /// and `b` never both be built on one run?  What `(L-CapOne)` asks of two records, asked
 /// before the records have locals — on pass 1, by the @C74 refusal of two closures over one
 /// written scalar, whose reason (no single owner of the cell) holds only for closures that
-/// coexist (P17-G4).
-pub(crate) fn lambdas_are_mutually_exclusive(body: &Value, a: u32, b: u32) -> bool {
-    builds_exclusive(body, &|n: &Value, first: bool| {
+/// coexist (P17-G4).  `of` is the captured scalar.
+pub(crate) fn lambdas_are_mutually_exclusive(
+    data: &Data,
+    body: &Value,
+    a: u32,
+    b: u32,
+    of: u16,
+) -> bool {
+    let builds = |n: &Value, first: bool| {
         let d = if first { a } else { b };
         let mut hit = false;
         n.walk(&mut |m| {
@@ -1439,23 +1484,34 @@ pub(crate) fn lambdas_are_mutually_exclusive(body: &Value, a: u32, b: u32) -> bo
             }
         });
         hit
-    })
+    };
+    builds_exclusive(body, &builds, &|n: &Value| made_within(data, body, n, of))
 }
 
 /// The walk both ask through: `builds(n, true)` is whether `n` builds the first, `(n, false)`
-/// the second.
-fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool {
+/// the second, and `makes(n)` whether `n` makes the value they capture.
+fn builds_exclusive(
+    n: &Value,
+    builds: &dyn Fn(&Value, bool) -> bool,
+    makes: &dyn Fn(&Value) -> bool,
+) -> bool {
+    let n = n.unspan();
     let mut found = false;
-    body.walk(&mut |n| {
-        if found {
-            return;
+    match n {
+        // Two passes run two arms.
+        Value::Loop(_)
+            if crate::keys::loop_builds_coexist()
+                && builds(n, true)
+                && builds(n, false)
+                && !makes(n) =>
+        {
+            return false;
         }
-        if let Value::If(_, t, f) = n.unspan() {
+        Value::If(_, t, f) => {
             let (ta, tb) = (builds(t, true), builds(t, false));
             let (fa, fb) = (builds(f, true), builds(f, false));
             if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
-                found = true;
-                return;
+                return true;
             }
             // An arm that TERMINATES is exclusive with everything after the branch, not just
             // with its sibling.  `if p { return fn() { … e.a }; } return fn() { … e.a };` builds
@@ -1474,13 +1530,25 @@ fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool
                 }
                 let (ia, ib) = (builds(arm, true), builds(arm, false));
                 if ia != ib {
-                    found = true;
-                    return;
+                    return true;
                 }
             }
         }
-    });
+        _ => {}
+    }
+    n.for_each_child(&mut |c| found = found || builds_exclusive(c, builds, makes));
     found
+}
+
+/// Is local `v` given its values in loop `n` only: a variable of the pass?
+fn made_within(data: &Data, body: &Value, n: &Value, v: u16) -> bool {
+    let count = |n: &Value| {
+        let mut sets = 0;
+        n.walk(&mut |m| sets += usize::from(gives_value(data, m, v)));
+        sets
+    };
+    let inside = count(n);
+    inside > 0 && inside == count(body)
 }
 
 /// Does EVERY record adopting this store leave the frame — as a fn-ref value of its own?
@@ -1515,12 +1583,34 @@ fn group_every_record_leaves(
 /// `@FR-L-CapOne` — the condition under which every member of the group OWNS: on any given run at most one of
 /// them is built, so each one's cascade is that run's only release.  Pairwise and not merely
 /// "every build is conditional", because conditional is not exclusive — see
-/// [`builds_are_mutually_exclusive`].
-fn group_is_pairwise_exclusive(body: &Value, group: &[(u16, u32, usize)]) -> bool {
+/// [`builds_are_mutually_exclusive`].  The records hold one store, so what one captured says
+/// which value that is.
+fn group_is_pairwise_exclusive(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    group: &[(u16, u32, usize)],
+) -> bool {
+    let of: Vec<u16> = group
+        .iter()
+        .flat_map(|&(_, record, a)| {
+            let c = function.var(crate::variables::VarName::written(
+                &super::capture_builds::capture_name(data, function, record, a),
+            ));
+            let mut names = if c < function.count() {
+                function.tp(c).depend()
+            } else {
+                Vec::new()
+            };
+            names.push(c);
+            names
+        })
+        .collect();
+    let body = data.def(d_nr).code();
     group.iter().enumerate().all(|(i, (la, _, _))| {
         group[i + 1..]
             .iter()
-            .all(|(lb, _, _)| builds_are_mutually_exclusive(body, *la, *lb))
+            .all(|(lb, _, _)| builds_are_mutually_exclusive(data, body, *la, *lb, &of))
     })
 }
 
@@ -1694,7 +1784,7 @@ pub(super) fn group_leaver_is_per_run(
     group: &[(u16, u32, usize)],
 ) -> bool {
     // Records that cannot coexist each own on their own run already (`@FR-L-CapOne`).
-    if group.len() < 2 || group_is_pairwise_exclusive(data.def(d_nr).code(), group) {
+    if group.len() < 2 || group_is_pairwise_exclusive(data, function, d_nr, group) {
         return false;
     }
     let locals: Vec<u16> = group.iter().map(|(r, _, _)| *r).collect();
@@ -1854,13 +1944,15 @@ pub(super) fn per_run_capture_owners(
     let name = function.name(v).to_string();
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
-        let holds = |&(_, record, a): &(u16, u32, usize)| {
+        let holds = |&(local, record, a): &(u16, u32, usize)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || builds
-                    .backing
-                    .get(&function.var(crate::variables::VarName::written(&attr)))
-                    == Some(&v)
+                || super::capture_builds::may_take_backing(
+                    builds,
+                    local,
+                    function.var(crate::variables::VarName::written(&attr)),
+                    v,
+                )
         };
         if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
             return group.iter().copied().filter(holds).collect();
@@ -1872,13 +1964,15 @@ pub(super) fn per_run_capture_owners(
     let union: Vec<(u16, u32, usize)> = adopters
         .values()
         .flat_map(|g| g.iter().copied())
-        .filter(|&(_, record, a)| {
+        .filter(|&(local, record, a)| {
             let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
-                || builds
-                    .backing
-                    .get(&function.var(crate::variables::VarName::written(&attr)))
-                    == Some(&v)
+                || super::capture_builds::may_take_backing(
+                    builds,
+                    local,
+                    function.var(crate::variables::VarName::written(&attr)),
+                    v,
+                )
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
@@ -2015,7 +2109,10 @@ fn slot_takes_store_of(
     });
     match taken {
         Some(copy) => copy == v,
-        None => function.name(v) == attr || builds.backing.get(&named) == Some(&v),
+        None => {
+            function.name(v) == attr
+                || super::capture_builds::may_take_backing(builds, local, named, v)
+        }
     }
 }
 
@@ -2066,7 +2163,7 @@ pub(super) fn owning_record_locals(
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
         // construction: a record the marking left owning while this side declined to name it
         // would have the frame free the store out from under that run's cascade.
-        let owners: Vec<usize> = if group_is_pairwise_exclusive(data.def(d_nr).code(), group)
+        let owners: Vec<usize> = if group_is_pairwise_exclusive(data, function, d_nr, group)
             || group_leaver_is_per_run(data, function, d_nr, group)
             || (crate::keys::arm_capture_release()
                 && group_every_record_leaves(data, function, d_nr, group))
@@ -2131,7 +2228,7 @@ pub(super) fn shared_slot_keeps_frame_release(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     adopters.values().any(|group| {
         group.len() > 1
-            && !group_is_pairwise_exclusive(data.def(d_nr).code(), group)
+            && !group_is_pairwise_exclusive(data, function, d_nr, group)
             && !group_every_record_leaves(data, function, d_nr, group)
             && !group_leaver_is_per_run(data, function, d_nr, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
@@ -3187,8 +3284,24 @@ pub(super) fn owner_slot_takes(
             != usize::MAX
         && (function.owner_witness(c).is_some()
             || builds.branch_bound.contains(&c)
+            || holds_a_copy_in_a_loop(function, builds, c)
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
+}
+
+/// loft#3125 — is `c`, captured by a build in a loop, bound from a place it copies (`x = v[0]!`)?
+/// The copy is held by a `__lift_N` that `c`'s deps name, so `c` reads as a view of it, and the
+/// temp is the holder that gives the store to the record and takes it back at a rebuild.
+fn holds_a_copy_in_a_loop(function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
+    builds.rebuilt_in_loop.contains(&c)
+        && matches!(function.tp(c).base(), Type::Reference(..))
+        && function.tp(c).depend().iter().any(|&t| {
+            // @FR-O-Proxy asks free — an owner's store is handed over, and its free with it.
+            t < function.count()
+                && function.label(t).starts_with("__lift_")
+                && !function.is_skip_free(t)
+                && function.tp(t).depend().is_empty()
+        })
 }
 
 /// loft#2131 — the frame-owned compiler temps among the stores join-bound capture `c` may be
@@ -3211,6 +3324,67 @@ pub(super) fn join_arm_holders(function: &Function, builds: &CaptureBuilds, c: u
                 })
                 .collect()
         })
+}
+
+/// Does the frame release one of the stores join-bound capture `c` may be at the build — a temp
+/// [`join_arm_holders`] names, or a name of the collection's own type: the BUFFER a call delivered
+/// it in (`v = listed(n) ?? plain(0)`), the `_vec_N` a literal default is released by?  Neither is
+/// a holder: it hands nothing to an owner slot, but its release stands (loft#3118).
+fn frame_releases_a_join_arm(function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
+    !join_arm_holders(function, builds, c).is_empty()
+        || builds.join_arms_at_build.get(&c).is_some_and(|arms| {
+            arms.iter().any(|&h| {
+                h < function.count()
+                    && h != c
+                    && ["__ref_", "_vec_"]
+                        .iter()
+                        .any(|p| function.label(h).starts_with(p))
+                    && !function.is_argument(h)
+                    && matches!(function.tp(h).base(), Type::Vector(..))
+                    && frame_owns_capture_store(function, h)
+            })
+        })
+}
+
+/// `@FR-L-CapOwn` — the compiler temps capture `c` only VIEWS after a second bind through `!` or
+/// `??`: the `__lift_N` that holds the copy of a place (`k = b.o!`, `lifts`), the buffer of a call
+/// the place is read out of (`k = mk().o!`) and a `??` subject (`k = mk() ?? d`), which `c`'s deps
+/// name.  The frame releases each at its end, under a record that leaves.
+///
+/// Not a temp whose value owns a droppable: its hook runs where the temp is released, and the
+/// owner slot has only the capture's type to run hooks of.
+pub(super) fn viewed_temp_holders(
+    data: &Data,
+    function: &Function,
+    c: u16,
+    lifts: &[u16],
+) -> Vec<u16> {
+    let label = |t: u16, of: &[&str]| of.iter().any(|p| function.label(t).starts_with(p));
+    let frees = |t: u16| {
+        !function.is_argument(t)
+            && !function.is_skip_free(t)
+            && function.tp(t).base().heap_def_nr().is_some()
+            // @FR-O-Proxy asks free — an owner's store is handed over, and its free with it.
+            && function.tp(t).depend().is_empty()
+    };
+    let lifted = lifts.iter().copied().filter(|&t| label(t, &["__lift_"]));
+    let read =
+        function.tp(c).depend().into_iter().filter(|&t| {
+            t != c && t < function.count() && label(t, &["__ref_", "__ncc_"]) && frees(t)
+        });
+    lifted
+        .chain(read)
+        .filter(|&t| !data.type_owns_droppable_anywhere(function.tp(t)))
+        .collect()
+}
+
+/// Does the build of `record` in this frame write nothing for local `o`, whose slot it has
+/// (`loop_captures`, loft#3125)?
+fn build_leaves_out(function: &Function, builds: &CaptureBuilds, record: u32, o: u16) -> bool {
+    builds.adopted.iter().any(|(&w, held)| {
+        matches!(function.tp(w).base(), Type::Reference(r, _) if *r == record)
+            && held.iter().all(|&(c, _)| c != o)
+    })
 }
 
 /// Does the closure record own the store behind capture `a` of `record`, as seen
@@ -3280,6 +3454,9 @@ pub(super) fn record_adopts_capture(
             && values
                 .iter()
                 .all(|&o| data.attr(record, function.name(o)) != usize::MAX)
+            && !values
+                .iter()
+                .any(|&o| build_leaves_out(function, builds, record, o))
         {
             return false;
         }
@@ -3301,7 +3478,7 @@ pub(super) fn record_adopts_capture(
                 caps.iter().all(|(c, _)| *c != v)
                     && caps
                         .iter()
-                        .any(|(c, _)| function.label(*c).starts_with("_build_src_"))
+                        .any(|(c, _)| super::capture_builds::is_build_snapshot(function, *c))
             })
     });
     if redirected_to_snapshot {
@@ -3341,8 +3518,9 @@ pub(super) fn record_adopts_capture(
     // owner falls through to `frame_owns_capture_store`, which asks the free question.  Not
     // `proxy_says_owned`: a captured local the loop rebinds from a literal is `skip_free` (its
     // stores are released by identity) and owned, and its record must still adopt it.
+    // A copy its `__lift_N` holds arrives through the owner slot instead (`owner_slot_takes`).
     if crate::keys::captured_view_borrows()
-        && builds.rebound_in_loop.contains(&v)
+        && (builds.rebound_in_loop.contains(&v) || holds_a_copy_in_a_loop(function, builds, v))
         && matches!(function.tp(v).base(), Type::Reference(..))
         && !function.tp(v).depend().is_empty()
     {

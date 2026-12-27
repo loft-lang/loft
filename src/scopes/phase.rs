@@ -303,6 +303,7 @@ pub(super) fn run_scan_phase(
         arm_lift_temps: HashSet::default(),
         handed_off: HashMap::default(),
         par_rows: HashMap::default(),
+        par_unreached: HashMap::default(),
         per_path_pairs: HashSet::default(),
         handle_views: HashSet::default(),
         owned_handle_members: HashSet::default(),
@@ -335,6 +336,11 @@ pub(super) fn run_scan_phase(
             // scan's stack, which is empty here.
             scopes.var_scope.insert(buffer, 1);
             scopes.materialise_buffers.insert(v, buffer);
+            super::capture_builds::note_materialised_backing(
+                &mut scopes.capture_build_backing,
+                v,
+                buffer,
+            );
         }
     }
     // The holders of the step vectors a borrowing binding takes, for the same reason.
@@ -559,6 +565,9 @@ pub(super) fn run_scan_phase(
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
         .collect();
+    for v in hooked_par_rows(orig_code, &function, data) {
+        function.mark_par_row(v);
+    }
     let mut stopped: Vec<u16> = scopes
         .per_path_pairs
         .iter()
@@ -804,19 +813,7 @@ pub(super) fn run_scan_phase(
         &reassigned_locals(&scopes),
     );
     lazy_buffer_mints(&mut code, &mut function, data);
-    super::capture_builds::insert_lift_let_go(
-        &mut code,
-        &mut function,
-        data,
-        &scopes.capture_build_backing,
-        &scopes.lift_let_go,
-    );
-    super::capture_builds::mint_rebound_buffers(
-        &mut code,
-        &mut function,
-        data,
-        &scopes.materialise_buffers,
-    );
+    super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
@@ -1027,6 +1024,33 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
         }
     });
     whole
+}
+
+/// `@FR-H-Drop`, loft#3053 — the rows whose hook the scope pass runs at their round's end.
+/// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
+fn hooked_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_PAR_ROW_HOOK").is_some()) {
+        return Vec::new();
+    }
+    droppable_par_rows(code, function, data)
+}
+
+/// `@FR-H-Drop` — the variables bound to a row of a `par` loop that owns its rows (the row count is
+/// all they view) and whose type runs a hook at its end.  A worker's answer that is the caller's own
+/// record views that record too, and the caller releases it.
+pub(crate) fn droppable_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    let mut out = Vec::new();
+    let row = data.def_nr("n_parallel_buf_get_ref");
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n.unspan()
+            && reads_par_row(rhs, row)
+            && matches!(function.tp(*v).depend()[..], [len] if function.label(len).starts_with("_par_len_"))
+            && data.release_cascade_nr(function.tp(*v)) != u32::MAX
+        {
+            out.push(*v);
+        }
+    });
+    out
 }
 
 /// Does `rhs` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the

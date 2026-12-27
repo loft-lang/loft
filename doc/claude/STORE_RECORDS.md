@@ -307,6 +307,10 @@ A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple
 the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
 `B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
 member, and the records report its read after the member's release (`use-after-end`).
+The copy of a tuple a destructure or a tuple pattern reads (`(a, c) = t`) names, in each member
+that borrows from `t`, the store `t`'s member names, so a read of `a` after `t.0` was replaced is
+reported too (`LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed; cell
+`B-Copy/3090-…` with `LOFT_NO_TUPLE_NAME_PLACE=1`).
 The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
 and writes it back only where the member was absent; that put fills, so it ends no view and the
 accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
@@ -346,7 +350,7 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end, except where the backing is the store a closure record's slot holds, whose cascade runs them (`LOFT_RECORDS_NO_SLOT_OWES_HOOK=1`); the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -462,8 +466,9 @@ reads the witness as naming nothing).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where it
 still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
-(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  A call that may answer a view of its
-argument claims no member (`may_return_a_borrow`; `LOFT_NO_VIEW_MEMBER_UNCLAIMED=1` claims it).
+(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  What a call answers in a tuple INSIDE a
+tuple, and what it may only hand back in any tuple, belongs to the work ref that holds it, never
+to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
@@ -582,10 +587,9 @@ binds (`(a, b) = (mk(1), mk(2))`) is copied into the local's own store (`keyed_m
 `LOFT_NO_KEYED_MEMBER_COPY=1` binds the tuple's handle, which both release.  A discharged keyed
 answer of a call through a function value (`f(1)!`) is lifted as the call read inline is
 (`inline_struct_return`); `LOFT_NO_KEYED_VALUE_DISCHARGE_LIFT=1` leaves its store to no name.  A
-captured view that is copied (`@FR-H-Materialise`) names the frame's buffer, and the closure's
-record releases it: the buffer is let go at the build (`note_materialised_capture`), and a
-later bind mints it again (`lazy_fills`, `@FR-L-CapRebind`);
-`LOFT_NO_MATERIALISED_CAPTURE_LET_GO=1` lets both release it.  Where
+captured view that is copied (`@FR-H-Materialise`) depends on the frame's buffer, and the closure's
+record releases it (`note_materialised_backing`; `LOFT_NO_CAPTURED_COPY_BACKING=1` lets both
+release it).  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
 it never-free, and the C output leaks it.  A record of another type
@@ -695,7 +699,10 @@ before the walk and filled there, a keyed collection's made there), else at walk
 local of the walk's block.  The records read the switch (`walk switch`, guarded by the walk's
 `__walk_rep_N` flag) as the walk moving onto its copy on every path past the guard, since the
 guard skips it only where an earlier pass made it; the copy's fill inside the switch replaces
-no collection a walk is on.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+no collection a walk is on.  The round's item still names the store the replace releases: a body that
+gives a new value to a local that may hold the walked collection splits the item
+(`Parser::disturbance_in`), which then takes its copy; without the split the records report its next
+read as `store-use-after-end`.  `LOFT_NO_WALK_REPLACE_COPY=1` skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
 `n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
 (inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
 An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
@@ -711,7 +718,12 @@ callee's copy between two arguments does so at the call (`Run::carries`, from th
 `carried`), and `OpEvacuate` drops the home's store from it.  The heap graphs follow no stored
 reference, so they veto no such finding (`points_found`).  A holder that leaves the frame — a parameter, the return buffer, the variable handed
 back — still pointing at a store the frame released is a use after end (`leaving_points`);
-`LOFT_NO_REF_HOME=1` re-creates it.
+`LOFT_NO_REF_HOME=1` re-creates it.  A compiler temporary the frame frees, plainly or against the
+variable that may have taken its store, stays the owner of a record a reference is written from:
+`LOFT_NO_STAGED_REFERENCE=1` writes a reference to such a copy, and it reads as leaving.  A callee
+makes its answer anew in the buffer it is handed, so what that record referred to before is gone
+and what the call linked into it stays when the answer is bound to the buffer's own variable
+(`h = f(s, h)`, `Run::refilled`).
 
 A closure record HOLDS what it captures: each capture slot, keyed by the record's store and
 offset, keeps the captured value, and the captured stores are handed on only when a value
@@ -749,6 +761,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
 - `LOFT_NO_CAPTOR_LEAVER` — the frame releases a capture that a returned closure holds through another.
 - `LOFT_NO_LOOP_CAPTURE_COPY` — a closure kept from a loop and the frame both release a value from outside the pass.  `LOFT_NO_CAPTURED_LOCAL_COPY` — a captured local's record releases the vector its element came from.  `LOFT_NO_CAPTURED_BIND_COPY` — a captured local's record releases the argument a call answered a place of.  `LOFT_NO_BUILT_RECORD_LEAVES` — an exit releases the closure it returns.
+- `LOFT_NO_CAPTURED_COPY_BACKING` — a captured copy of a container's vector lies in a buffer the record and the frame both free.
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.
 - `LOFT_NO_SNAPSHOT_KEEPS_REFILL` — a snapshot rebuild releases a capture the record takes again.
@@ -756,6 +769,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_CONFINED_RECORD_STAND_DOWN` — a pass-scoped fn-ref frees the confined record the frame frees.
 - `LOFT_NO_CALL_BUFFER_REBIND_DETACH` — a call rebind refills the buffer a record captured (a wrong value).
 - `LOFT_NO_ROTATED_CAPTURE_LEFT_TO_BUFFERS` — a rebuild frees a rotated capture a buffer still holds.
+- `LOFT_NO_VIEWED_LIFT_HANDOFF` — a temp frees the record a leaving closure captured through a second bind.
 - `LOFT_NO_PLAIN_REBIND_KEEP` — a record displaced by a plain lambda is released by nobody.
 - `LOFT_NO_RECORD_RELEASE_DETACH` — a record's release leaves a local naming its capture's store.
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
@@ -850,6 +864,12 @@ and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that
 (`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
 `tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
+
+A `@caught-by: LOFT_NO_<CURE> — <what fails>` line beside the `@catches` is allowed only where the
+switch changes an answer and no store: every store is made and freed as before, so the records have
+nothing to report (a loop that halts at the end of the store table).  The script then holds the run
+instead: with the cure off it must fail, and the records must stay silent; either one untrue is red.
+A lost hook, a leak or a read of a freed store never carries the line: the records learn those.
 
 A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of
 `own_sweep.py --wrong` empty) means a second rewrite now prevents the same defect.  The

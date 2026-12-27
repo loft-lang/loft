@@ -48,8 +48,8 @@ every field defaulted, nullable `U?` → `null`, bare enum → its **first-decla
 Three things to know before reaching for it:
 
 - **`?` binds TIGHTEST, `??` binds LOOSEST** — opposite ends.  On a *binary* result that flips
-  the parens: `a / b ?? 0` discharges the division, but `a / b?` is `a / (b?)` and evaluates to
-  **null**.  Write `(a / b)?`.  So `?` is a clear win on a **primary** (`row.label?`, `v[i]?`,
+  the parens: `a / b ?? 0` discharges the division, but `a / b?` is `a / (b?)`, a
+  divisor of 0, and is **refused**.  Write `(a / b)?`.  So `?` is a clear win on a **primary** (`row.label?`, `v[i]?`,
   `x?` — no parens) and a wash on arithmetic.
 - **On an enum it is positional.**  `c?` is the first-*declared* variant, so reordering the
   enum silently changes it.  Use `?? Colour.Red` when the variant matters.

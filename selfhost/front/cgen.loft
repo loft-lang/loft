@@ -19,6 +19,18 @@ use loft_cgen;
 use load;
 use per_file;
 use cgen;
+use cgen_bodies;
+use cgen_tls;
+
+fn needs_tls(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    n = d.name;
+    if n == "n_store_load_url" || n == "n_store_load_url_trusted" || n == "n_store_bind_lazy" || d.native == "loft_kernel_http_fetch" || d.native == "loft_pg_load_keys" {
+      return true;
+    }
+  }
+  false
+}
 
 fn add_expect_fail(expected: &vector<cgen::ExpectedFail>, spec: text) {
   colon = spec.find(":") ?? -1;
@@ -65,11 +77,29 @@ fn main(raw_args: vector<text>) {
     }
     return;
   }
+  if len(args) > 3 && args[3] == "--bodies" {
+    bunit = cgen_bodies::emit_bodies(b!);
+    if bunit.refused != "" {
+      eprintln("cgen: not carried: {bunit.refused}");
+      exit(3);
+    }
+    if !file(args[1]!).write(bunit.code).ok() {
+      eprintln("cannot write {args[1]!}");
+      exit(2);
+    }
+    return;
+  }
   missing = "";
   runtime = cgen::runtime(args[2]!, missing);
   if runtime == null {
     eprintln("cgen: the runtime header {missing} cannot be read");
     exit(2);
+  }
+  if b.tls_lines == "" && needs_tls(b) {
+    ready_tls = cgen_tls::existing_unit_lines(args[2]!);
+    if ready_tls != "" {
+      b.tls_lines = ready_tls;
+    }
   }
   st = per_file::load_placed(per_file::sidecar_path(args[0]!));
   unit = if len(args) > 3 && args[3] == "--tests" {

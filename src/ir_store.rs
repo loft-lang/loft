@@ -443,6 +443,17 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         for d in f.join_owners(i as u16) {
             owners.push(stores).set_field_int(stores, 0, i64::from(*d));
         }
+        let literals = r.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+        for p in f.place_literals.get(&(i as u16)).into_iter().flatten() {
+            let field = if p.field == crate::use_analysis::ANY_FIELD {
+                -1
+            } else {
+                i64::from(p.field)
+            };
+            for n in [field, i64::from(p.depth), i64::from(p.row)] {
+                literals.push(stores).set_field_int(stores, 0, n);
+            }
+        }
     }
     // names: name -> var_nr.  Store order is irrelevant — the reader collects
     // into a HashMap and the JSON oracle re-sorts on emit.
@@ -657,6 +668,18 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
         wrs.push(stores).set_field_int(stores, 0, i64::from(d));
         wrs.push(stores).set_field_int(stores, 0, i64::from(p));
     }
+    let answers = r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE);
+    let end = data.returns_elsewhere.keys().max().map_or(0, |d| d + 1);
+    for d in 0..end {
+        let packed = crate::headers::pack_answer(data, d);
+        answers.push(stores).set_field_int(stores, 0, packed);
+    }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for packed in crate::headers::pack_params(data) {
+        params.push(stores).set_field_int(stores, 0, packed);
+    }
+    let facts = crate::headers::pack_facts(data);
+    name_list(stores, &r, ds::DATA_FACTS_ELSEWHERE, &facts);
 }
 
 // ─── Database type schema materializer (D2a) ─────────────────────────────────
@@ -1607,6 +1630,8 @@ fn materialize_run_tables(
         e.set_field_int(stores, ds::RUNWORKER_RET, w.ret);
         e.set_field_int(stores, ds::RUNWORKER_TEXTS, w.texts);
         e.set_field_int(stores, ds::RUNWORKER_DESTS, w.dests);
+        e.set_field_int(stores, ds::RUNWORKER_PACK, w.pack);
+        e.set_field_int(stores, ds::RUNWORKER_PACK_SIZE, w.pack_size);
         let lv = DbRef {
             pos: e.db_ref().pos + ds::RUNWORKER_ROW,
             ..e.db_ref()
@@ -1933,6 +1958,7 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let pack = crate::variants::par_packed_type(data, program, w);
             RunWorkerShape {
                 def: i64::from(w),
                 input: crate::par_facts::worker_input_code(def),
@@ -1943,6 +1969,8 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                 texts: i64::try_from(texts).unwrap_or(0),
                 dests: i64::try_from(dests).unwrap_or(0),
                 row,
+                pack: pack.map_or(-1, i64::from),
+                pack_size: pack.map_or(0, |tp| i64::from(program.enum_parent_size(tp))),
             }
         })
         .collect()
@@ -1957,6 +1985,10 @@ pub struct RunWorkerShape {
     pub dests: i64,
     /// A tuple row's plan, four numbers per element (`parallel::tuple_row_plan`).
     pub row: Vec<i64>,
+    /// The type its rows are packed as in one store (`variants::par_packed_type`), -1 for none,
+    /// and the bytes of one.
+    pub pack: i64,
+    pub pack_size: i64,
 }
 
 /// A persisted root type's sidecar, as the C backend's `sidecar_table` writes it.

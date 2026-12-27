@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — two surfaces compared (`lil_api_diff`): what a caller can see is a break and is named, and
+// what none can see is not.
+use lil_api_diff;
+
+fn open(kind: text, name: text, sig: text) -> lil_api_diff::Member {
+  lil_api_diff::Member { name: name, kind: kind, sealed: false, signature: sig }
+}
+
+fn sealed(name: text, sig: text) -> lil_api_diff::Member {
+  lil_api_diff::Member { name: name, kind: "struct", sealed: true, signature: sig }
+}
+
+fn one(kind: text, old: text, new: text) -> text {
+  lil_api_diff::breaks([open(kind, "it", old)], [open(kind, "it", new)]).join(" | ")
+}
+
+fn same(got: text, want: text) { assert(got == want, "got `{got}`, not `{want}`"); }
+
+const READS = "a whole-record read (JSON, printing, a reflection walk) now carries";
+
+#test
+fn test_a_field_more_is_what_a_whole_record_read_carries() {
+  same(one("struct", "{{ chunks: integer }}", "{{ chunks: integer, changes: integer }}"), "changed struct `it` — added field `changes`: {READS} it");
+  same(one("struct", "{{ a: integer }}", "{{ a: integer, b: integer, c: integer, d: text }}"), "changed struct `it` — added fields `b`, `c` and `d`: {READS} them");
+  same(one("struct", "{{ a: integer, old: text }}", "{{ a: text, new: integer }}"), "changed struct `it` — `a` changed type; removed `old`; added field `new`: {READS} it");
+  same(one("struct", "{{ a: integer }}", "{{ a: integer, pub n: integer }}"), "changed struct `it` — added field `n`: {READS} it");
+  // The keys inside a member's type are not members.
+  mark = sealed("Mark", "{{ at: integer, bx: integer, by: integer }}");
+  same(lil_api_diff::breaks([mark, open("struct", "W", "{{ a: integer }}")], [mark, open("struct", "W", "{{ a: integer, marks: hash<Mark[bx, by]>, cb: fn(integer, text) -> boolean }}")]).join(" | "), "changed struct `W` — added fields `marks` and `cb`: {READS} them");
+}
+
+#test
+fn test_what_no_caller_sees_is_a_drop_in() {
+  same(one("struct", "{{ a: integer }}", "{{ a: integer, go: fn }}"), "");
+  same(one("fn", "(a: integer) -> text", "(a: integer, b: text = default) -> text"), "");
+  same(one("fn", "(both: text, p: text) -> boolean", "(self: text, p: text) -> boolean"), "");
+  same(lil_api_diff::breaks([open("fn", "make", "() -> integer")], [open("fn", "extra", "(a: integer) -> integer"), open("fn", "make", "() -> integer")]).join(" | "), "");
+  same(one("enum", "{{ A, B }}", "{{ A, B }}"), "");
+}
+
+#test
+fn test_a_changed_call_is_named() {
+  same(one("fn", "() -> integer", "() -> text"), "changed fn `it` — return type `integer` became `text`");
+  same(one("fn", "(a: hash<x, y>, b: text) -> text", "(a: hash<x, y>) -> text"), "changed fn `it` — parameters dropped from 2 to 1");
+  same(one("fn", "(a: integer) -> text", "(z: integer = default, a: integer) -> text"), "changed fn `it` — parameter 1 `a: integer` became `z: integer = default`");
+  same(one("fn", "(a: integer) -> text", "(a: integer, b: text, c: text = default) -> text"), "changed fn `it` — added required parameter(s) `b: text`");
+  same(one("fn", "(a: text) -> boolean", "(b: text) -> boolean"), "changed fn `it` — parameter 1 `a: text` became `b: text`");
+  same(one("fn", "(a: text, both: text) -> boolean", "(a: text, self: text) -> boolean"), "changed fn `it` — parameter 2 `both: text` became `self: text`");
+  same(one("fn", "(both: text) -> boolean", "(self: integer) -> boolean"), "changed fn `it` — parameter 1 `both: text` became `self: integer`");
+  same(one("fn", "(f: fn(integer, text) -> text, b: text) -> text", "(f: fn(integer, text) -> text) -> text"), "changed fn `it` — parameters dropped from 2 to 1");
+  same(lil_api_diff::breaks([open("fn", "make", "() -> integer")], [open("fn", "produce", "() -> integer")]).join(" | "), "removed fn `make`");
+  // An enum's variants are not a member list: any change of them is one.
+  same(one("enum", "{{ A, B }}", "{{ A, B, C }}"), "changed enum `it` — shape changed");
+}
+
+#test
+fn test_a_field_that_loses_pub_breaks_and_one_that_gains_it_does_not() {
+  plain = "{{ x: integer, y: text }}";
+  some = "{{ pub x: integer, y: text }}";
+  all = "{{ pub x: integer, pub y: text }}";
+  same(one("struct", plain, some), "");
+  same(one("struct", some, all), "");
+  same(one("struct", all, some), "changed struct `it` — `y` is no longer `pub`");
+  same(one("struct", all, "{{ pub x: integer }}"), "changed struct `it` — removed `y`");
+  same(one("struct", "{{ republish: text }}", "{{ republish: text }}"), "");
+}
+
+#test
+fn test_a_sealed_type_is_its_shape() {
+  a = [open("fn", "make", "() -> Widget"), sealed("Widget", "{{ x: integer }}")];
+  same(lil_api_diff::breaks(a, [open("fn", "make", "() -> Gadget"), sealed("Gadget", "{{ x: integer }}")]).join(" | "), "");
+  same(lil_api_diff::breaks(a, [open("fn", "make", "() -> Widget"), sealed("Widget", "{{ x: text }}")]).join(" | "), "changed fn `make` — return type `{{ x: integer }}` became `{{ x: text }}`");
+  // Published with its shape it is the same type; with another it is not.
+  same(lil_api_diff::breaks(a, [open("fn", "make", "() -> Widget"), open("struct", "Widget", "{{ x: integer }}")]).join(" | "), "");
+  same(lil_api_diff::breaks(a, [open("fn", "make", "() -> Widget"), open("struct", "Widget", "{{ x: float }}")]).join(" | "), "changed fn `make` — return type `{{ x: integer }}` became `{{ x: float }}`");
+  // Through another, and one that holds itself ends.
+  deep = [open("fn", "f", "() -> A"), sealed("A", "{{ b: B }}"), sealed("B", "{{ n: integer }}")];
+  same(lil_api_diff::breaks(deep, [deep[0]!, deep[1]!, sealed("B", "{{ n: text }}")]).join(" | "), "changed fn `f` — return type `{{ b: {{ n: integer }} }}` became `{{ b: {{ n: text }} }}`");
+  own = [open("fn", "f", "() -> N"), sealed("N", "{{ next: N }}")];
+  same(lil_api_diff::breaks(own, own).join(" | "), "");
+}

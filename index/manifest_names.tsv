@@ -1,0 +1,79 @@
+# Every section and name of a loft.toml, one line each: the list both compilers judge a package's
+# own manifest by, and the one place a new name is added.  After an edit: `python3
+# scripts/manifest_names.py write`.  PACKAGES.md § The names of a manifest says what each column
+# decides.
+#   section  `*` stands for one name of the author's choice, `**` for any that follow
+#   since    a release, or the day version the name reached main; `first` = 0.8.5 or before
+#   floor    yes: the name changes how a package is built or run, so its `loft` floor must reach
+#            `since`; no: an older loft may pass over it
+#   read by  loft, sandbox (src/sandbox.rs), scripts, or nobody
+# section	name	kind or values	since	floor	read by
+package	name	text	first	no	loft
+package	version	version	first	no	loft
+package	loft	version range	first	no	loft
+package	description	text	2026.6.0	no	loft
+package	repository	text	2026.6.0	no	loft
+package	contract	text	2026.8.0	no	loft
+package	api_compatible_with	version	2026.8.0	no	loft
+package	data_compatible_with	version	2026.8.0	no	loft
+package	data_bridge	version	2026.11.0	no	loft
+package	width32	yes/no	2026.12.0	no	loft
+package	categories	list of texts	-	no	scripts
+package	license	text	-	no	nobody
+library	entry	path	first	yes	loft
+library	native	text	first	yes	loft
+library	compile	text	first	yes	loft
+library	placement	inproc, process, remote	2026.8.20260811	yes	loft
+dependencies	*	version range, or { path }	first	yes	loft
+c	libs	comma list	2026.8.20260802	yes	loft
+c	optional-libs	comma list	2026.8.20260803	yes	loft
+c	shim	comma list of paths	2026.8.20260803	yes	loft
+native	crate	text	first	yes	loft
+native	in_binary	yes/no	2026.6.0	yes	loft
+native	component	text	2026.10.20261028	yes	loft
+native	runtime-libs	comma list	2026.6.0	yes	loft
+native	build-deps	comma list	-	no	scripts
+native.functions	*	text	first	yes	loft
+native.wasm	*	text	first	yes	loft
+wasm.bridge	crate	text	first	yes	loft
+wasm.bridge	host_js	path	first	yes	loft
+wasm.bridge.routes	*	text	first	yes	loft
+triggers	enabled	yes/no	first	yes	loft
+triggers	builders	list of texts	2026.10.20261015	yes	loft
+android	keystore	path	2026.11.20261126	yes	loft
+android	key_alias	text	2026.11.20261126	yes	loft
+android	ks_pass	text	2026.11.20261126	yes	loft
+android	key_pass	text	2026.11.20261126	yes	loft
+build	default-targets	list of texts	2026.7.20260708	yes	loft
+build.target.*	shape	text	2026.7.20260708	yes	loft
+build.target.*	triple	text	2026.7.20260708	yes	loft
+build.target.*	features	list of texts	2026.7.20260708	yes	loft
+build.target.*.requires	rust-targets	list of texts	2026.7.20260708	yes	loft
+build.target.*.requires	tools	list of texts	2026.7.20260708	yes	loft
+[[build.asset]]	name	text	2026.7.20260708	yes	loft
+[[build.asset]]	run	text	2026.7.20260708	yes	loft
+[[build.asset]]	lifetime	text	2026.7.20260708	yes	loft
+[[build.asset]]	inputs	list of paths	2026.7.20260708	yes	loft
+[[build.asset]]	outputs	list of paths	2026.7.20260708	yes	loft
+[[build.asset]]	targets	list of texts	2026.7.20260708	yes	loft
+[[test]]	name	text	2026.7.20260708	yes	loft
+[[test]]	run	text	2026.7.20260708	yes	loft
+[[test]]	targets	list of texts	2026.7.20260708	yes	loft
+[[test]]	needs	list of texts	2026.7.20260708	yes	loft
+[[test]]	inputs	list of paths	2026.7.20260708	yes	loft
+[[font]]	family	text	2026.8.20260822	yes	loft
+[[font]]	native	path	2026.8.20260822	yes	loft
+[[font]]	url	text	2026.8.20260822	yes	loft
+[[font]]	stylesheet	text	2026.8.20260822	yes	loft
+[[embed]]	path	path	first	yes	loft
+[[embed]]	source	path	first	yes	loft
+sandbox	*	list of selectors	2026.6.20260622	yes	sandbox
+profile.*	allow_libs	list of texts	2026.6.20260622	yes	sandbox
+profile.*	allow	list of rights	2026.6.20260626	yes	sandbox
+profile.*	backend	`interpret`; changes nothing	-	no	nobody
+profile.*	native_ffi	yes/no	2026.6.20260622	yes	sandbox
+profile.*	max_input_n	number	2026.6.20260626	yes	sandbox
+profile.*	max_depth	number	2026.6.20260626	yes	sandbox
+profile.*	max_string_len	number	2026.6.20260626	yes	sandbox
+profile.*	data_budget	number	2026.6.20260626	yes	sandbox
+thirdparty.**	*	checked by scripts/thirdparty.py	-	no	scripts

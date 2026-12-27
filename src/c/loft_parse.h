@@ -323,12 +323,21 @@ static void loft_pw_absent_at(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec
     loft_pw_absent(cx, w, tp, rec_tp, field, slot);
 }
 
+/* `@FR-Col-Group`: a member the text named filled field `f`'s whole group, the owner with it. */
+static int loft_pw_group_found(const loft_ptype *t, uint16_t f, const uint8_t *found) {
+    const loft_pfield *me = &t->fields[f];
+    for (uint8_t m = 0; m < me->ngrp; m++)
+        for (uint16_t o = 0; o < t->n; o++)
+            if (found[o] && t->fields[o].pos == me->grp[m].pos && t->fields[o].ngrp) return 1;
+    return 0;
+}
+
 /* `write_absent_fields`: every field of `tp` at `base` no member named (`found`, one flag per
  * field, or none at all). */
 static void loft_pw_absent_fields(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref base, const uint8_t *found) {
     const loft_ptype *t = &w->P[tp];
     for (uint16_t f = 0; f < t->n; f++) {
-        if (t->fields[f].skip || (found && found[f])) continue;
+        if (t->fields[f].skip || (found && (found[f] || loft_pw_group_found(t, f, found)))) continue;
         loft_ref slot = base;
         slot.pos += t->fields[f].pos;
         loft_pw_absent(cx, w, t->fields[f].content, tp, f, slot);
@@ -517,6 +526,36 @@ static void loft_pw_narrow(loft_cx *cx, const loft_ptype *t, int64_t n, loft_ref
     }
 }
 
+/* One member or element of a tree walked one level deeper: `@FR-F-Render-Child` — past a segment
+ * the walk goes on over a fresh stack (`loft_deep_call`). */
+typedef struct {
+    loft_cx *cx;
+    loft_pw *w;
+    const loft_jv *v;
+    uint16_t tp, rec_tp, field;
+    loft_ref to;
+    size_t at;
+    loft_werrs *errs;
+    int ok;
+} loft_pw_nest;
+static void loft_pw_nest_run(void *a) {
+    loft_pw_nest *n = (loft_pw_nest *) a;
+    n->cx->deep_level++;
+    n->ok = loft_pw_walk(n->cx, n->w, n->v, n->tp, n->rec_tp, n->field, n->to, n->at, n->errs);
+    n->cx->deep_level--;
+}
+static int loft_pw_nested(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, uint16_t rec_tp, uint16_t field, loft_ref to,
+                          size_t at, loft_werrs *errs) {
+    if (!v->nkids) return loft_pw_walk(cx, w, v, tp, rec_tp, field, to, at, errs);
+    loft_pw_nest n = { cx, w, v, tp, rec_tp, field, to, at, errs, 0 };
+    if (!loft_deep_turn(cx)) loft_pw_nest_run(&n);
+    else if (!loft_deep_call(loft_pw_nest_run, &n)) {
+        fputs("loft: out of memory: no stack to read a document nested this deep\n", stderr);
+        abort();
+    }
+    return n.ok;
+}
+
 /* `walk_parsed_struct`: an object's members into the record of `tp` at `to`. */
 static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, loft_ref to, size_t at, loft_werrs *errs) {
     if (v->kind != LOFT_JV_OBJECT) return LOFT_PW_MISFIT(errs, at);
@@ -536,7 +575,7 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
                 target.pos = fld + fd->pos;
             }
             size_t seen = errs->n;
-            int ok = loft_pw_walk(cx, w, &v->kids[m], fd->content, tp, f, target, v->key_offs[m], errs);
+            int ok = loft_pw_nested(cx, w, &v->kids[m], fd->content, tp, f, target, v->key_offs[m], errs);
             found[f] = 1;
             if (!ok) {
                 for (size_t k = seen; k < errs->n; k++) loft_werr_front(cx, &errs->e[k], name->p, name->len);
@@ -574,7 +613,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         for (size_t i = 0; i < v->nkids; i++) {
             loft_ref res = loft_pw_new(cx, w, to, rec_tp, field);
             size_t seen = errs->n;
-            if (!loft_pw_walk(cx, w, &v->kids[i], t->elem, t->elem, 0xFFFF, res, at, errs)) {
+            if (!loft_pw_nested(cx, w, &v->kids[i], t->elem, t->elem, 0xFFFF, res, at, errs)) {
                 for (size_t k = seen; k < errs->n; k++) loft_werr_index(cx, &errs->e[k], i);
                 return 0;
             }
@@ -903,6 +942,7 @@ static int loft_rd_refs_list(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *er
         return r;
     }
     size_t start, next;
+    if (loft_jp_too_deep(cx, p, f)) return 0;
     int more = loft_jp_open_array(cx, p, &start, &next);
     size_t idx = 0;
     while (more) {
@@ -998,6 +1038,7 @@ static void loft_pr_nest_run(void *a) {
 static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t content, uint16_t rec_tp,
                          uint16_t field, loft_ref to, size_t at, loft_jfault *f) {
     size_t start, next;
+    if (loft_jp_too_deep(cx, p, f)) return 0;
     int more = loft_jp_open_array(cx, p, &start, &next);
     loft_p_u32(cx, loft_p_field_ref(cx, w, to, rec_tp, field), 0);
     (void) tp;
@@ -1116,6 +1157,7 @@ static loft_ref loft_pr_child(loft_cx *cx, loft_pw *w, uint16_t elem, loft_ref s
 
 static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t rec_tp, uint16_t field,
                           loft_ref to, loft_jfault *f) {
+    if (loft_jp_too_deep(cx, p, f)) return 0;
     /* The first eight frames in this call's own frame; a deeper nesting moves them to the heap. */
     loft_pr_frame room[8];
     size_t cap = 8, depth = 1;
@@ -1237,6 +1279,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                     /* `{"Tag":{…}}`: the tag picks the variant, whose payload is a record. */
                     size_t wstart, wkey, wat;
                     loft_text tag = { 0, 0, 0 };
+                    if (loft_jp_too_deep(cx, p, f)) { loft_text_free(cx, &name); ok = 0; break; }
                     int wmore = loft_jp_open_object(cx, p, &wstart);
                     if (!wmore || !loft_jp_member(cx, p, &tag, &wkey, &wat, f)) { loft_text_free(cx, &tag); loft_text_free(cx, &name); ok = 0; break; }
                     uint8_t val = 0;
@@ -1281,6 +1324,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                     wrap = 1;
                     wrap_start = wstart;
                 }
+                if (loft_jp_too_deep(cx, p, f)) { loft_text_free(cx, &name); ok = 0; break; }
                 fr->name = name;
                 fr->seen = seen;
                 fr->hit = hit;
@@ -1335,6 +1379,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
         && open == LOFT_OPEN_OBJECT) {
         size_t wstart, wkey, wat;
         loft_text tag = { 0, 0, 0 };
+        if (loft_jp_too_deep(cx, p, f)) return 0;
         if (!loft_jp_open_object(cx, p, &wstart)) {
             /* `{}` names no variant: a misfit, as the walk answers, in a well-formed document. */
             loft_werrs_push(cx, errs, at);
@@ -1565,6 +1610,7 @@ static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str
     loft_jfault f;
     loft_jp p;
     size_t value_at = loft_jp_open(cx, &p, b, text.len, 1);
+    p.typed = 1;
     /* `@FR-F-Read-Ref` — a type that can hold a reference reads pointers, `$refs` and the
      * `$value` wrapper a value that is no object takes. */
     int refs = P[tp].refs;

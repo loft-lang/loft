@@ -52,7 +52,11 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
   }
   vd = variant_literal_def(e, it);
   if vd >= 0 {
-    return vd;
+    // (`@FR-T-Chk-Var`: a bare variant is read in the enum the element is checked at, where
+    // another enum declares one of that name too.)
+    en = el_types::enum_context(e, el_types::base(item_want));
+    own = match e.p.nodes[it] { SStructLit { member } => if en >= 0 && member == "" { el::variant_of(e, en, el::def(e, vd).name) } else { -1 }, _ => -1 };
+    return if own >= 0 { own } else { vd };
   }
   lc = el_ex_object::literal_context(e, item_want);
   el_ex_place::unqualify_literal(e, it);
@@ -1421,7 +1425,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       cx = x.code;
     }
     if !e.first_pass && el_ir::is_null(cx) {
-      el::refuse(e, "a vector item of another type than the first: {display_type_name(e, in_t)} then {display_type_name(e, x.tp)}");
+      if keyed_kind(in_t) {
+        el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
+      } else {
+        el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");
+      }
       return refused_build();
     }
     conv += [ex(cx, in_t)];
@@ -2812,6 +2820,11 @@ pub fn calls_function_value(n: ir::Node) -> boolean {
     }
   }
   false
+}
+
+// Is `a` the place `place` itself, or a prefix of it?
+pub fn place_or_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
+  el_ex_place::same_place_node(e, a, place) || place_prefix(e, a, place)
 }
 
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?

@@ -78,7 +78,7 @@ lane	routine	I	S	W	kB_op	L	verdict
 19_stdlib_par	par_map_float	13	0	13	0.0	0	clean
 19_stdlib_par	par_records	11	0	11	0.0	0	clean
 19_stdlib_par	par_reduce	3	0	3	0.0	0	clean
-19_stdlib_par	par_text	66	0	66	0.0	0	clean
+19_stdlib_par	par_text	65	0	65	0.0	0	clean
 19_stdlib_par	par_small	0	0	0	0.0	0	clean
 20_interpreter	interp_fib	2	0	2	0.0	0	clean
 20_interpreter	interp_mix	0	0	0	0.0	0	clean

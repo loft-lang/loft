@@ -114,32 +114,7 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
         }
         false
     });
-    // A record confined to its loop pass dies with the pass and BORROWS what it captured: the
-    // frame's own release stands (`closure_keep::pass_confined_records`), so it is no name here.
-    // loft#2459 — except over a local assigned OUTSIDE the loop, whose backings live for the
-    // whole frame: a rebind in the pass re-mints or resets one of them while the pass's record
-    // still reads it, so the record's store is detached first and released by identity later.
-    // loft#2961 — a record in a struct that stays in the frame ends with the struct and borrows as
-    // well: its slot lies in the struct's store, which may be gone where the let-go point asks.
-    let mut confined_types = super::closure_keep::pass_confined_records(data, vars, code);
-    if crate::keys::frame_host_borrows() {
-        confined_types.extend(super::capture_adoption::handed_host_records(
-            data, vars, code,
-        ));
-    }
-    let frame_locals = assigned_outside_loops(code);
-    let mut confined: Vec<Slot> = Vec::new();
-    for (c, ss) in &mut slots {
-        let keep = crate::keys::caprebind_mint() && frame_locals.contains(c);
-        ss.retain(|s| {
-            let is_confined = matches!(vars.tp(s.record).base(),
-                crate::data::Type::Reference(rec, _) if confined_types.contains(rec));
-            if is_confined && keep && !confined.contains(s) {
-                confined.push(*s);
-            }
-            !is_confined || keep
-        });
-    }
+    let confined = keep_owning_slots(&mut slots, code, vars, data);
     // A capture the frame ROTATES through its call buffers is the buffers' to release: its record
     // borrows it (`capture_adoption`), so no let-go point here may free or detach its store.
     if crate::keys::rotated_capture_left_to_buffers() {
@@ -156,6 +131,48 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
         confined,
         unbacked,
     })
+}
+
+/// Leaves in `slots` the records a let-go point must ask, and answers the confined ones among them.
+fn keep_owning_slots(
+    slots: &mut HashMap<u16, Vec<Slot>>,
+    code: &Value,
+    vars: &Function,
+    data: &Data,
+) -> Vec<Slot> {
+    // A record confined to its loop pass dies with the pass and BORROWS what it captured: the
+    // frame's own release stands (`closure_keep::pass_confined_records`), so it is no name here.
+    // loft#2459 — except over a local assigned OUTSIDE the loop, whose backings live for the
+    // whole frame: a rebind in the pass re-mints or resets one of them while the pass's record
+    // still reads it, so the record's store is detached first and released by identity later.
+    // loft#2961 — a record in a struct that stays in the frame ends with the struct and borrows as
+    // well: its slot lies in the struct's store, which may be gone where the let-go point asks.
+    let mut confined_types = super::closure_keep::pass_confined_records(data, vars, code);
+    if crate::keys::frame_host_borrows() {
+        confined_types.extend(super::capture_adoption::handed_host_records(
+            data, vars, code,
+        ));
+    }
+    // loft#3079 — and one that ends with the call it is an argument of is gone before any rebind.
+    let ended = super::closure_keep::records_ended_by_call(data, vars, code);
+    let frame_locals = assigned_outside_loops(code);
+    let mut confined: Vec<Slot> = Vec::new();
+    for (c, ss) in slots {
+        let keep = crate::keys::caprebind_mint() && frame_locals.contains(c);
+        ss.retain(|s| {
+            let of = |types: &HashSet<u32>| {
+                matches!(vars.tp(s.record).base(),
+                    crate::data::Type::Reference(rec, _) if types.contains(rec))
+            };
+            let is_confined = of(&confined_types);
+            let keep = keep && !of(&ended);
+            if is_confined && keep && !confined.contains(s) {
+                confined.push(*s);
+            }
+            !is_confined || keep
+        });
+    }
+    confined
 }
 
 /// The backing `c = rhs` binds `c` to, and whether a backing minted the value: a literal buffer
@@ -205,27 +222,8 @@ pub(super) fn built_backing(rhs: &Value, database: u32, get_field: u32) -> Optio
             }
             _ => None,
         },
-        Value::Insert(ops) => minted_buffer(ops),
         _ => None,
     }
-}
-
-/// The buffer a copied view is filled into, `{ if <b is null> { b = null }; <fill b>; b }`
-/// (`capture_builds::mint_rebound_buffers`), or `None` for any other list.
-fn minted_buffer(ops: &[Value]) -> Option<u16> {
-    let [guard, _, last] = ops else { return None };
-    let Value::Var(b) = last.unspan() else {
-        return None;
-    };
-    let Value::If(_, mint, _) = guard.unspan() else {
-        return None;
-    };
-    let Value::Insert(mint) = mint.unspan() else {
-        return None;
-    };
-    matches!(mint.as_slice(), [one] if matches!(one.unspan(), Value::Set(x, v)
-        if x == b && matches!(v.unspan(), Value::Null)))
-    .then_some(*b)
 }
 
 /// The locals some `Set` assigns outside every loop — the function-scope bindings.
@@ -259,10 +257,6 @@ fn remint_of(op: &Value, database: u32, is_null: u32) -> Option<u16> {
                 Some(Value::Var(b)) => Some(*b),
                 _ => None,
             },
-            _ => None,
-        },
-        Value::Set(_, rhs) => match rhs.unspan() {
-            Value::Insert(ops) => minted_buffer(ops),
             _ => None,
         },
         Value::Insert(ops) => ops.first().and_then(|f| remint_of(f, database, u32::MAX)),
@@ -603,7 +597,7 @@ fn written_by_build(build: &Value, facts: &Rebound, data: &Data, out: &mut Vec<(
 /// another name still holds it — the captured local itself, one of its backings, or another
 /// record's slot for it.  Placed before the build statement, where the record local still
 /// names the previous run's record.
-fn release_on_rebuild(code: &mut Value, facts: &Rebound, data: &Data) {
+fn release_on_rebuild(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
     insert_in_loops(code, false, &mut |op| {
         let written = slots_written_by(op, facts, data);
         // Of two records that share a store and are both rebuilt here, the last one asked
@@ -611,7 +605,7 @@ fn release_on_rebuild(code: &mut Value, facts: &Rebound, data: &Data) {
         (0..written.len())
             .map(|k| {
                 let (s, c) = written[k];
-                release_unless_named(s, c, facts, data, &written[..k])
+                release_unless_named(s, c, facts, vars, data, &written[..k])
             })
             .collect()
     });
@@ -623,6 +617,7 @@ fn release_unless_named(
     s: Slot,
     c: u16,
     facts: &Rebound,
+    vars: &Function,
     data: &Data,
     asked: &[(Slot, u16)],
 ) -> Value {
@@ -643,6 +638,22 @@ fn release_unless_named(
     );
     // Distinct from every frame name, folded as `&&` lowers.
     let mut test = Value::Call(free, vec![old.clone()]);
+    // `@FR-H-Drop` — a value with hooks runs them first, and the slot lets go of it: the build
+    // then copies the record it displaces to run ITS hooks (`Scopes::displaced_drop`), and that
+    // copy must find the slot empty.
+    let hooks = data.release_cascade_nr(vars.tp(c));
+    if hooks != u32::MAX {
+        let clear = vec![
+            Value::Var(s.record),
+            Value::Int(s.off),
+            Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+        ];
+        test = Value::Insert(vec![
+            Value::Call(hooks, vec![old.clone()]),
+            test,
+            Value::Call(data.def_nr("OpSetDbRef"), clear),
+        ]);
+    }
     for other in others.into_iter().rev() {
         test = v_if(
             Value::Call(distinct, vec![old.clone(), other]),
@@ -688,7 +699,7 @@ fn release_unless_named(
 /// the cascade a second time, over an owner slot the first run already released
 /// (`@FR-L-CapOwn`'s one release, `@FR-H-FreeTwice`).  A free with no cascade before it gets the
 /// releases in front of it.
-fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
+fn release_confined_at_end(code: &mut Value, facts: &Rebound, vars: &Function, data: &Data) {
     if facts.confined.is_empty() {
         return;
     }
@@ -707,7 +718,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, data, &[]));
+                    out.push(release_unless_named(*s, *c, facts, vars, data, &[]));
                 }
             }
         }
@@ -911,6 +922,47 @@ fn wrap_outside_loops(code: &mut Value, wrap: &mut dyn FnMut(&Value) -> Option<V
     code.for_each_child_mut(&mut |ch| wrap_outside_loops(ch, wrap));
 }
 
+/// loft#3079 — the store a keyed rebind mints where a closure record still shares the local's
+/// (`Parser::keyed_rebind_mint`) asks each record built over the local in turn.  One that ended
+/// with the call it was an argument of shares nothing: its question goes, and with no other left
+/// the mint does, so the rebind clears and refills the local's store in place.
+fn rebind_in_place_after_call(
+    code: &mut Value,
+    ended: &HashSet<u32>,
+    vars: &Function,
+    data: &Data,
+) {
+    let (init, is_null) = (data.def_nr("OpInitRefSentinel"), data.def_nr("OpRefIsNull"));
+    let ended_record = |w: u16| matches!(vars.tp(w).base(), crate::data::Type::Reference(rec, _) if ended.contains(rec));
+    let is_ended = |test: &Value| {
+        matches!(test.unspan(), Value::If(c, _, _)
+            if matches!(c.unspan(), Value::Call(d, a) if *d == is_null
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if ended_record(*w))))
+    };
+    if let Value::If(test, mint, _) = code.unspan_mut()
+        && matches!(mint.unspan(), Value::Insert(ops)
+            if matches!(ops.first().map(Value::unspan), Some(Value::Call(d, _)) if *d == init))
+    {
+        unless_ended(test, &is_ended);
+        if matches!(test.unspan(), Value::Boolean(false)) {
+            *code = Value::Null;
+        }
+        return;
+    }
+    code.for_each_child_mut(&mut |ch| rebind_in_place_after_call(ch, ended, vars, data));
+}
+
+/// `if <record w shares> true else <the other records>`, without the records `is_ended` names.
+fn unless_ended(test: &mut Value, is_ended: &dyn Fn(&Value) -> bool) {
+    let Value::If(this, _, rest) = test.unspan_mut() else {
+        return;
+    };
+    unless_ended(rest, is_ended);
+    if is_ended(this) {
+        *test = std::mem::replace(&mut **rest, Value::Null);
+    }
+}
+
 /// loft#2357's three let-go points, over every function whose closures capture a local the
 /// loop re-assigns.  Runs after the scope pass, which placed every other release.
 pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
@@ -922,14 +974,24 @@ pub(super) fn release_rebound_captures(data: &mut Data, fresh: &[u32]) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
+        let ended = super::closure_keep::records_ended_by_call(
+            data,
+            data.def(d_nr).variables(),
+            data.def(d_nr).code(),
+        );
+        if !ended.is_empty() {
+            let mut code = data.def(d_nr).code.clone();
+            rebind_in_place_after_call(&mut code, &ended, data.def(d_nr).variables(), data);
+            data.definitions[d_nr as usize].code = code;
+        }
         let Some(facts) = rebound_facts(data.def(d_nr).code(), data.def(d_nr).variables(), data)
         else {
             continue;
         };
         let mut code = data.def(d_nr).code.clone();
         detach_held_backing(&mut code, &facts, data);
-        release_on_rebuild(&mut code, &facts, data);
-        release_confined_at_end(&mut code, &facts, data);
+        release_on_rebuild(&mut code, &facts, data.def(d_nr).variables(), data);
+        release_confined_at_end(&mut code, &facts, data.def(d_nr).variables(), data);
         let leaving = leaving_records(&code, data.def(d_nr).variables(), data);
         if !leaving.is_empty() {
             keep_leaving_captures(&mut code, &facts, &leaving, data);

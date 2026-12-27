@@ -587,7 +587,7 @@ impl Parser {
                     bindings: Vec::new(),
                     cond,
                 });
-                self.lexer.has_token(","); // optional trailing comma
+                self.match_arm_separator();
                 continue;
             }
             // A SLICE pattern over a plain struct: the subject would have routed to the cursor
@@ -623,7 +623,7 @@ impl Parser {
                 let mut arm_body = Value::Null;
                 self.parse_match_arm_body(&Type::Unknown(0), &mut arm_body);
                 self.end_pattern_arm();
-                self.lexer.has_token(",");
+                self.match_arm_separator();
                 continue;
             }
             // `@FR-P-Cap` at the arm root — `whole: Rect { w, h } => …` binds the matched subject
@@ -711,7 +711,7 @@ impl Parser {
                 }
                 has_wildcard = is_exhaustive;
                 arms.push(arm);
-                self.lexer.has_token(","); // optional trailing comma
+                self.match_arm_separator();
                 if !has_wildcard {
                     continue;
                 }
@@ -850,7 +850,7 @@ impl Parser {
                     has_wildcard = exhaustive;
                 }
                 arms.extend(struct_arms);
-                self.lexer.has_token(",");
+                self.match_arm_separator();
                 // @FR-M-Wild — a pattern with no literal field matches every struct, so an arm
                 // written after it can never be selected: say so, as the `_` arm does, and keep
                 // parsing the arms (a `break` left them to the closing brace, which reported
@@ -913,11 +913,18 @@ impl Parser {
                     Some(mut aliases) => self.pattern_binds_pending.append(&mut aliases),
                     None => self.skip_braced(),
                 }
+                // `match S.field { … }` over a struct's name reads the whole body as one
+                // pattern: no arrow follows it, and what does is no arm.
+                if self.lexer.peek_token(";") || self.lexer.peek_token("}") {
+                    break;
+                }
                 self.expect_match_arm_arrow();
                 let mut arm_code = Value::Null;
+                let block_arm = self.lexer.peek_token("{");
                 self.expression(&mut arm_code);
+                self.arm_body_was_block = block_arm;
                 self.end_pattern_arm();
-                // Consume the optional trailing comma, mirroring the wildcard /
+                // Consume the trailing comma, mirroring the wildcard /
                 // struct arm paths.  Without it, the next loop iteration sees the
                 // leading `,` instead of a variant name and breaks early, leaving
                 // the lexer mid-arm-list — which desyncs into "Expect token }".
@@ -926,7 +933,7 @@ impl Parser {
                 // reference whose dependency parses later — #375); a clean skip
                 // keeps pass 1 from aborting before the dependency registers, so
                 // pass 2 (with the enum resolved) parses the arms normally.
-                self.lexer.has_token(",");
+                self.match_arm_separator();
                 continue;
             }
 
@@ -1700,6 +1707,44 @@ impl Parser {
         }
     }
 
+    /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
+    /// closing `}` and after an arm whose body is a block (`=> { … }`), as in Rust.
+    pub(super) fn match_arm_separator(&mut self) {
+        if !self.wrong_arm_separator()
+            && !self.lexer.has_token(",")
+            && !self.lexer.peek_token("}")
+            && !self.arm_body_was_block
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are separated by a comma — write `,` after this arm"
+            );
+        }
+    }
+
+    /// A `;` where the comma after an arm belongs, reported and read past, so the arms after it
+    /// are parsed as arms.
+    fn wrong_arm_separator(&mut self) -> bool {
+        if !self.lexer.peek_token(";") {
+            return false;
+        }
+        if self.arm_body_was_block {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are not separated by `;` — remove it: an arm with a `{{ … }}` body needs no separator"
+            );
+        } else {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the arms of a `match` are separated by a comma — write `,` instead of `;`"
+            );
+        }
+        self.lexer.has_token(";")
+    }
+
     /// Parse one match arm's body in the type its SIBLING arms answer in.
     ///
     /// A match arm is an else arm: `@FR-N-Decl` checks the destination against the whole
@@ -1713,16 +1758,6 @@ impl Parser {
     /// carve-outs it already applies to `else`.  A BARE arm (`1 => x`) has no block tail,
     /// so the same conversion is asked here through the same `convert_admitting` /
     /// `validate_convert` pair, and the carve-outs are restated in the same order.
-    /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
-    /// closing `}` and after an arm whose body is a block (`=> { … }`), as in Rust.
-    pub(super) fn match_arm_separator(&mut self) {
-        if self.lexer.peek_token("}") || self.arm_body_was_block {
-            self.lexer.has_token(",");
-        } else {
-            self.lexer.token(",");
-        }
-    }
-
     pub(super) fn parse_match_arm_body(&mut self, expected: &Type, arm_code: &mut Value) -> Type {
         // A bare `null` arm, told from the SOURCE token; a block arm reports through
         // `block_tail_null_literal`, read in `parse_match_arm_body_inner`.
@@ -2671,10 +2706,8 @@ impl Parser {
     /// duplicates.  `Type::with_deps` writes through the wrapper, which is why the one home is a
     /// call to it rather than a sixth spelling.
     pub(super) fn element_view_of(elm_tp: &Type, src: u16) -> Type {
-        if !matches!(
-            elm_tp.base(),
-            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, _, _)
-        ) {
+        let base = elm_tp.base();
+        if !crate::data::is_dbref(base) && !matches!(base, Type::Enum(..)) {
             return elm_tp.clone();
         }
         elm_tp.with_deps(&crate::data::Deps::frame1(src))
@@ -2693,15 +2726,10 @@ impl Parser {
     /// return and the subject is reused afterwards).
     ///
     /// Scalars carry no DbRef and a `text` element is an owned copy (`OpGetText`), so
-    /// neither needs this — only `Reference` / `Vector` / struct-enum element types do.
+    /// neither needs this — a record, a struct enum and a collection of every kind do.
     /// `src` is the subject's source var (`Value::Var(v)` in `parse_vector_match`).
     pub(super) fn mark_slice_element_view(&mut self, bind_nr: u16, elm_tp: &Type, src: u16) {
-        if bind_nr == u16::MAX
-            || !matches!(
-                elm_tp.base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            )
-        {
+        if bind_nr == u16::MAX || !crate::data::is_dbref(elm_tp.base()) {
             return;
         }
         self.vars.set_skip_free(bind_nr);
@@ -2727,12 +2755,7 @@ impl Parser {
     /// own treatment; a subject with no source variable still skips the free, as the enum
     /// arm's does — what it names belongs to the subject.
     fn mark_field_capture_view(&mut self, v: u16, field_type: &Type, subject_val: &Value) {
-        if v == u16::MAX
-            || !matches!(
-                field_type.base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            )
-        {
+        if v == u16::MAX || !crate::data::is_dbref(field_type.base()) {
             return;
         }
         self.vars.set_skip_free(v);

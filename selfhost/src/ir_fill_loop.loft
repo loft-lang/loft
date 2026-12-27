@@ -353,6 +353,43 @@ fn def_known(b: ir::Bundle, n: integer) -> integer {
   if d == null || d!.known_type == 65535 { -1 } else { d!.known_type }
 }
 
+// The type row of a keyed collection of `t`'s kind and content (`keyed_type_id`), -1 for none.
+pub fn keyed_type_row(b: ir::Bundle, t: ir::TypeT) -> integer {
+  pt = match scope_fn::base(t) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(t) };
+  td = match pt {
+    TyHash { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  };
+  if td < 0 || td >= len(b.data.definitions) {
+    return -1;
+  }
+  content = b.data.definitions[td]!.known_type;
+  if content < 0 || content == 65535 {
+    return -1;
+  }
+  for tp in b.types {
+    if len(tp.parts) > 0 {
+      ok = match tp.parts[0]! {
+        PtHash { content: c } => (pt is TyHash) && c == content,
+        PtSorted { content: c } => (pt is TySorted) && c == content,
+        PtOrdered { content: c } => (pt is TySorted) && c == content,
+        PtIndex { content: c } => (pt is TyIndex) && c == content,
+        PtRadix { content: c } => (pt is TyRadix) && c == content,
+        PtTrie { content: c } => (pt is TyTrie) && c == content,
+        _ => false
+      };
+      if ok {
+        return tp#index;
+      }
+    }
+  }
+  -1
+}
+
 // The schema type of a vector ELEMENT whose loft type is
 // `content`, -1 for none.  (The `type_elm` arms carried are the scalars, a record, an enum, a
 // nested vector and a function value; any other element answers none, and the loop stays.)

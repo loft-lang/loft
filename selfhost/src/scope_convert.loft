@@ -247,19 +247,20 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
           with_frees += [scope_fn::v_set(tmp, cond)];
           with_frees += cond_frees;
           branch = ir::NdIf { cond: ir::NdVar { n: tmp }, t: t, f: e };
-          with_frees += [respan(stmt, branch)];
+          with_frees += [respan(stmt, stage_conditions(s, branch, f))];
           continue;
         }
       },
       _ => {}
     }
-    st = respan(stmt, inner);
+    st = stage_conditions(s, respan(stmt, inner), f);
     frees = ncc_text_frees(s, st, f);
     with_frees += ncc_text_preinits(st, f);
     with_frees += [st];
     with_frees += frees;
   }
   ls = with_frees;
+  expr = stage_conditions(s, expr, f);
   // A scalar tail that consumes an `__ncc_N` text hoists its value first: the number is copied
   // out and the text would be left to nobody (loft#1357).
   result = bl.result[0] ?? ir::TyVoid;
@@ -584,6 +585,33 @@ fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector
   arms: vector<boolean> = [];
   collect_consumed_ncc_text(n, f, false, vs, arms);
   [for v in vs { ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] } }]
+}
+
+// `@FR-H-FreeAll` — each condition inside `n` that consumes a `??` text (`else if (t ?? "") == k`)
+// becomes a block that answers its boolean once the text is released: an arm may leave, and an
+// `if` that answers a text or a list is no statement whose end releases it.  Stops at a block,
+// which did its own.
+fn stage_conditions(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> ir::Node {
+  match n {
+    NdSpan { inner } => respan(n, stage_conditions(s, inner, f)),
+    NdSet { var, inner } => ir::NdSet { var: var, inner: stage_conditions(s, inner, f) },
+    NdReturn { inner } => ir::NdReturn { inner: stage_conditions(s, inner, f) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { stage_conditions(s, x, f) }] },
+    NdIf { cond, t, f: e } => {
+      frees = ncc_text_frees(s, cond, f);
+      c = cond;
+      if len(frees) > 0 {
+        s.ret_temp_counter += 1;
+        tmp = scope_fn::add_temp_var(f, "__cond_{s.ret_temp_counter}", ir::TyBoolean);
+        scope_scan::set_scope_of(s, tmp, s.scope);
+        s.var_order += [tmp];
+        ops = ncc_text_preinits(cond, f) + [scope_fn::v_set(tmp, cond)] + frees + [ir::NdVar { n: tmp }];
+        c = ir::NdBlock { block: [ir::Block { name: "condition", operators: ops, result: [ir::TyBoolean], scope: s.scope, var_size: 0 }] };
+      }
+      ir::NdIf { cond: c, t: stage_conditions(s, t, f), f: stage_conditions(s, e, f) }
+    },
+    _ => n
+  }
 }
 
 // `__ncc_N = ""` before a statement for each `??` temp

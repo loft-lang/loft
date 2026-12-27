@@ -671,10 +671,17 @@ impl Parser {
         //
         // A placed callee the whole program's body sweep reads after this body has returned
         // nothing yet: its type is the declared one, without the borrows its header holds
-        // (@PLN253, `walks_later`).
+        // (@PLN253, `walks_later`).  One read before it on the sweep, or after it on the final
+        // walk, has the borrows the sweep gave it, which its final return may not
+        // (`Data::swept_borrows`).
         let returned = self.data.def(d_nr).returned();
         let returned = if self.walks_later(d_nr) {
             returned.without_deps()
+        } else if let Some(swept) = self.data.swept_borrows.get(&d_nr)
+            && self.data.bodied_elsewhere.contains(&d_nr)
+            && (self.first_pass || self.read_later(d_nr))
+        {
+            returned.with_deps(&crate::data::Deps::attrs(swept.clone()))
         } else {
             returned.clone()
         };
@@ -788,11 +795,12 @@ impl Parser {
         {
             // `@FR-O-Borrow-Final` — a returned fn-ref's callee-frame note says only that the
             // result owns a closure record the callee minted (`owns_closure`); its number is a
-            // callee frame variable.  The caller reads it in one form, the same on both passes.
+            // callee frame variable.  The caller reads it in one form, the same on both passes,
+            // in a list of its OWN: beside a local's in the arms of an `if` the two are joined.
             reopt(Type::Function(
                 args.clone(),
                 ret.clone(),
-                Deps::callee_frame_seen(),
+                Deps::frame(Deps::callee_frame_seen().to_vec()),
                 *consts,
             ))
         } else {

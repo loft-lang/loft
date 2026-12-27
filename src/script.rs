@@ -177,7 +177,7 @@ pub fn split_top_level(src: &str) -> Vec<&str> {
             src,
             from,
             !item_at_is_def(src, start),
-            is_top_level_const(core),
+            ends_at_semicolon(core),
         );
         if i <= start {
             break; // no-progress guard (should not happen)
@@ -586,6 +586,18 @@ fn loop_mark_end(src: &str, start: usize) -> Option<usize> {
     Some(skip_trivia(b, i))
 }
 
+/// Does the item at `core` end at its `;`, past any `}` of its value?  A constant does:
+/// `LIMITS = L { … };`, and the same behind `const` or `pub const`.
+fn ends_at_semicolon(core: &str) -> bool {
+    let after = |s: &'static str, core: &'_ str| -> Option<usize> {
+        let rest = core.strip_prefix(s)?;
+        let past = rest.trim_start();
+        (past.len() < rest.len()).then(|| core.len() - past.len())
+    };
+    let rest = &core[after("pub", core).unwrap_or(0)..];
+    after("const", rest).is_some() || is_top_level_const(rest)
+}
+
 /// `UPPER_IDENT = …` or `UPPER_IDENT: T = …` — loft's implicit uppercase-named
 /// top-level constant. A LOWER-case leading name is NOT a const (it is a script
 /// statement or a compile error), which is exactly the script-vs-not distinction.
@@ -955,6 +967,12 @@ mod tests {
     fn split_counts_top_level_items() {
         let items = split_top_level("fn a() {}\nfn b() {}\nstruct S { x: integer }\n");
         assert_eq!(items.len(), 3, "items: {items:?}");
+        // A constant ends at its `;`, past the `}` of its value, however it is spelled.
+        for head in ["P = ", "P: S = ", "const P = ", "pub const P = "] {
+            let src = format!("{head}S {{ x: 1 }};\nfn a() {{}}\n");
+            let items = split_top_level(&src);
+            assert_eq!(items.len(), 2, "items: {items:?}");
+        }
     }
 
     /// A format hole holding a string with an ESCAPED QUOTE is one literal, and the item

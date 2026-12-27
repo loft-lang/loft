@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapBox`: an integer local a closure changes lives in one cell.  A write after the closure
+// is built goes into that cell, so the closure reads it, and what the closure writes is read back;
+// a later write makes no second cell.
+//
+// CHANNEL: the assertions and the leak gate.
+fn after() -> text {
+  n = 1;
+  f = fn() -> integer { n += 1; n };
+  n = 10;
+  a = f();
+  b = n;
+  n = 20;
+  c = f();
+  "{a} {b} {c} {n}"
+}
+
+#test
+fn test_the_closure_and_its_maker_share_one_cell() {
+  assert(after() == "11 11 21 21", "got {after()}");
+}
+
+#test
+fn test_writing_again_in_a_loop() {
+  n = 0;
+  f = fn() -> integer { n += 1; n };
+  s = 0;
+  for i in 0..100 {
+    n = i * 2;
+    s += f();
+  }
+  // The sum of 2i + 1 for i in 0..100 is 100 * 100.
+  assert(s == 10000 && n == 199, "got {s} {n}");
+}

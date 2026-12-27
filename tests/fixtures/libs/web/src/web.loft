@@ -252,9 +252,8 @@ pub fn pack_u8(b: integer);
 pub fn pack_u16_le(v: integer);
 #native
 
-// Append a 4-byte little-endian unsigned value.  Loft `integer` is
-// i32 — bit-cast to u32 to preserve the LE byte pattern across the
-// sign boundary.
+// Append a 4-byte little-endian unsigned value: the low 32 bits
+// of `v`, so a negative value keeps its byte pattern.
 pub fn pack_u32_le(v: integer);
 #native
 
@@ -265,9 +264,7 @@ pub fn pack_take() -> text;
 
 // Read the byte at `idx` of the text payload.  Out-of-range (negative
 // or past the end) returns -1.  Use to decode binary frames received
-// via `try_recv` / `pump`.  Argument order is (idx, t) — the C-ABI
-// auto-marshal in src/extensions.rs supports (I32, Text) -> I32 but
-// not (Text, I32) -> I32.
+// via `try_recv` / `pump`.  Argument order is (idx, t).
 pub fn byte_at(idx: integer, t: text) -> integer;
 #native
 

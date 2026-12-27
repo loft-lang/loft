@@ -5906,8 +5906,9 @@ fn statements_after_a_return_do_not_make_the_body_fall_off() {
     );
 }
 
-// Replacing a vector while a `&` link into it is live is refused as a REPLACEMENT: the refill
-// is carried by appends, and the refusal named them ("cannot grow `v`").
+// `@FR-B-Ref-Reshape` — a new value for a vector ends every place inside the old one, so it is
+// refused as a REPLACEMENT while a `&` link into the vector is live, never as the appends that
+// fill the new store ("cannot grow `v`").
 #[test]
 fn replacing_a_container_under_a_live_link_says_replace() {
     code!(
@@ -5915,10 +5916,42 @@ fn replacing_a_container_under_a_live_link_says_replace() {
          fn test() {\n  v = [R { n: 1 }, R { n: 2 }];\n  c = &v[0];\n  v = [R { n: 5 }];\n  println(\"{c.n}\");\n}"
     )
     .error(
-        "cannot give `v` a new value while `c` references a place inside it — `c` names an \
-         element of the value `v` held before, so a write through `c` would no longer reach `v`. \
+        "cannot give `v` a new value while `c` references a place inside it — `c` names a \
+         place inside `v`, and replacing `v` leaves that place with nothing to point at. \
          Move it after the last use of `c`, or bind without `&` to work on a copy at \
          replacing_a_container_under_a_live_link_says_replace:5:1",
+    );
+}
+
+// `@FR-B-Ref-Reshape` — an EMPTY literal is a new value too: nothing is appended, and a write
+// through the link would be lost all the same.
+#[test]
+fn emptying_a_container_under_a_live_link_says_replace() {
+    code!(
+        "struct R { n: integer }\n\
+         fn test() {\n  v = [R { n: 1 }, R { n: 2 }];\n  c = &v[0];\n  v = [];\n  c.n = 9;\n  println(\"{len(v)}\");\n}"
+    )
+    .error(
+        "cannot give `v` a new value while `c` references a place inside it — `c` names a \
+         place inside `v`, and replacing `v` leaves that place with nothing to point at. \
+         Move it after the last use of `c`, or bind without `&` to work on a copy at \
+         emptying_a_container_under_a_live_link_says_replace:5:1",
+    );
+}
+
+// `@FR-B-Ref-Reshape` — a keyed collection's refill is seen as its inserts, and is named as the
+// replacement the line performs.
+#[test]
+fn replacing_a_hash_under_a_live_link_says_replace() {
+    code!(
+        "struct K { k: text, n: integer }\n\
+         fn test() {\n  h: hash<K[k]> = [K { k: \"a\", n: 1 }];\n  c = &h[\"a\"];\n  h = [K { k: \"b\", n: 5 }];\n  println(\"{c.n}\");\n}"
+    )
+    .error(
+        "cannot give `h` a new value while `c` references a place inside it — `c` names an \
+         element of the value `h` held before, so a write through `c` would no longer reach \
+         `h`. Move it after the last use of `c`, or bind without `&` to work on a copy at \
+         replacing_a_hash_under_a_live_link_says_replace:5:1",
     );
 }
 
@@ -6453,7 +6486,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:21");
     code!(
         "enum Arm { A { v: integer }, B { w: integer }, C }
 fn f(e: Arm) -> integer {
@@ -6465,7 +6498,7 @@ fn f(e: Arm) -> integer {
   r
 }"
     )
-    .error("Expect token , at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
+    .error("the arms of a `match` are separated by a comma — write `,` after this arm at an_expression_bodied_match_arm_still_needs_its_comma:5:53");
 }
 
 // loft#2312 — `(F-Block)` asks a `;` only of a construct that ends in a VALUE.  A `match`

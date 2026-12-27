@@ -1337,6 +1337,7 @@ fn bump(s: const Score) -> Score { Score { value: s.value + 100 } }
         n_dests,
         0,    // primitive_input_size: worker takes a struct ref (DbRef input)
         None, // tuple_input_types: not a tuple element
+        None, // packed: each row keeps its store
     );
     let allocations_after = state.database.allocations.len();
 
@@ -1551,6 +1552,7 @@ fn bump(s: const Score) -> Score { Score { value: s.value + 100 } }
         0,
         0,    // primitive_input_size: worker takes a struct ref (DbRef input)
         None, // tuple_input_types: not a tuple element
+        None, // packed: each row keeps its store
     );
     let allocations_after = state.database.allocations.len();
 

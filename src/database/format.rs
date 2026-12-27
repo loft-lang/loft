@@ -2345,26 +2345,25 @@ impl ShowDb<'_> {
     /// leaves out.  Used by `write_struct` so the JSON-pretty open-brace newline only
     /// fires when there's something inside.
     fn has_visible_field(fields: &[Field]) -> bool {
-        fields.iter().any(Self::is_shown_field)
+        (0..fields.len()).any(|i| Self::is_shown_field(fields, i))
     }
 
     /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
     /// `null` (JSON `null` under `:j`), so `{x:3,y:null}` and `{"x":3,"y":null}` say what the
     /// record holds.  The fields left out are the ones that are not values of the record at
     /// all: the `enum` discriminator (the variant name already says it), an internal
-    /// `#`-named field, and a secondary VIEW of records a sibling field owns (a leading
-    /// `u16::MAX` in `other_indexes`).  None of the three is about null.
-    fn is_shown_field(fld: &Field) -> bool {
-        fld.name != "enum"
-            && !fld.name.starts_with('#')
-            && fld.other_indexes.first() != Some(&u16::MAX)
+    /// `#`-named field, and every member of a linked group but its first
+    /// ([`Field::group_written`]).  None of the three is about null.
+    fn is_shown_field(fields: &[Field], i: usize) -> bool {
+        let fld = &fields[i];
+        fld.name != "enum" && !fld.name.starts_with('#') && Field::group_written(fields, i)
     }
 
     fn write_fields(&self, s: &mut String, fields: &[Field], indent: u16, complex: bool) {
         let mut first = true;
-        let last = fields.iter().rposition(Self::is_shown_field);
+        let last = (0..fields.len()).rfind(|i| Self::is_shown_field(fields, *i));
         for (f_nr, fld) in fields.iter().enumerate() {
-            if !Self::is_shown_field(fld) {
+            if !Self::is_shown_field(fields, f_nr) {
                 continue;
             }
             if first {

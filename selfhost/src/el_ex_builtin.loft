@@ -149,7 +149,7 @@ fn is_plain_int_tp(t: ir::TypeT) -> boolean {
   !(t is TyOptional) && (el_types::base(t) is TyInteger)
 }
 
-pub fn par_fold_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>, wint: ir::TypeT) -> Ex {
+pub fn par_fold_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>, wint: ir::TypeT) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_par_fold");
   }
@@ -176,6 +176,11 @@ pub fn par_fold_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if (types[2]! is TyOptional) || !(el_types::base(types[2]!) is TyFunction) {
+    hides = el_ex_call::hidden_function(e, vars, list[2]!, lambda: false);
+    if hides != "" {
+      el::diag_error(e, -1, "par_fold: third argument is not a function: {hides[2..]}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     el::diag_error(e, -1, "par_fold: third argument must be a function — pass its name, or a lambda with typed parameters `fn(acc: integer, x: integer) -> integer {{ … }}`");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

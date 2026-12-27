@@ -1594,6 +1594,7 @@ impl Parser {
         }
         self.wrap_arg_write_backs(code, &tp, pres, posts);
         self.warn_text_len_byte_index(d_nr, code);
+        self.warn_char_slice_byte_bound(d_nr, code);
         // @PLN102 arc C step 3 — the recommended-idiom STEER.  A resolved call FROM
         // OWNED source (the entry project) to a `#superseded "Y"` symbol warns the
         // author toward `Y`; the old form keeps working (a never-break signpost, not

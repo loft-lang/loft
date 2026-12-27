@@ -1260,7 +1260,19 @@ fn resolve_declared(
                 .filter(|v| v.deprecated.is_some())
                 .filter(|v| registry_index::satisfies(&v.semver, constraint_str))
                 .collect();
-            let because = if !blocked.is_empty() {
+            // A release in range that is neither: only its `loft` floor kept it out, so the cure
+            // is a newer loft, whatever else in the range is held.
+            let too_new =
+                registry_index::find_newest_release(pkg, constraint_str, opts.allow_prerelease)
+                    .filter(|v| !registry_index::floor_admits(v));
+            let because = if let Some(ver) = too_new {
+                format!(
+                    " — {} needs loft {}; this is loft {}; update loft, or widen the constraint",
+                    ver.semver,
+                    ver.loft,
+                    crate::manifest::LOFT_RUNNING_VERSION
+                )
+            } else if !blocked.is_empty() {
                 format!(
                     " — every version that matches is yanked ({}); \
                      raise the constraint, or ask for one by exact version to take it anyway",
@@ -2037,6 +2049,33 @@ mod tests {
             err.contains("every version that matches is deprecated (0.9.12)")
                 && err.contains("its native part is Rust only")
                 && err.contains("the newest is 0.12.1"),
+            "msg: {err}"
+        );
+    }
+
+    /// A range whose only live release needs a newer loft is refused naming that floor, also
+    /// where an older release of the range is deprecated: a newer loft is the cure.
+    #[test]
+    fn a_range_whose_release_needs_a_newer_loft_names_the_floor() {
+        let mut old = ver("0.1.10", &[]);
+        old.deprecated = Some("its native part is Rust only".to_string());
+        let mut newer = ver("0.1.14", &[]);
+        newer.loft = ">=9999.1.0".to_string();
+        let idx = index(vec![pkg("g", vec![old, newer, ver("0.0.9", &[])])]);
+        let mut graph = Vec::new();
+        let err = resolve_recursive(
+            &idx,
+            "g",
+            Some("^0.1.10"),
+            &opts(),
+            &BTreeMap::default(),
+            &mut graph,
+        )
+        .expect_err("no release in range loads here");
+        assert!(
+            err.contains("0.1.14 needs loft >=9999.1.0; this is loft ")
+                && !err.contains("deprecated")
+                && err.contains("the newest is 0.0.9"),
             "msg: {err}"
         );
     }

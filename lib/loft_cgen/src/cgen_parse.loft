@@ -268,6 +268,13 @@ fn narrow(kind: text, min: integer, nullable: boolean) -> text {
   ".kind = {kind}, .min = {min}, .nullable = {flag(nullable)}"
 }
 
+// Can the table describe type `tp`?  Its rows are registered where it can.
+pub fn type_parses(x: Cx, tp: integer) -> boolean {
+  w = W { why: "", alias_vec: ir::NdNull };
+  parse_type(x, w, tp);
+  w.why == ""
+}
+
 // Does this unit parse a type (`Cx::parse_types` not empty)?
 pub fn parses(x: Cx) -> boolean {
   for p in x.tables.parse {
@@ -326,6 +333,10 @@ pub fn parse_table(x: Cx) -> text {
       return "static const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_T; }}\n";
     }
     return "";
+  }
+  if x.split_units {
+    // A split build's table is the link's, read by every unit (`parse_number`).
+    return out + "const loft_ptype loft_ptypes[{last + 1}] = {{ {rows.join(", ")} }};\n";
   }
   out + "static const loft_ptype loft_ptypes[{last + 1}] = {{ {rows.join(", ")} }};\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_types; }}\n"
 }

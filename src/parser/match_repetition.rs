@@ -15,6 +15,9 @@ use crate::data::Deps;
 /// fields it names (`name`, attribute, type), and its fields' own tests.
 type AlternationBranch = (i32, u32, Vec<(String, usize, Type)>, Vec<Value>);
 
+/// The discriminant of a plain struct's alternative, which has no tag to ask.
+const NO_TAG: i32 = -1;
+
 impl Parser {
     /// @PLN35 Phase 6 (L3.4, P-Rep) — a repetition `[ head…, ( [name:] V )*[(Sep)] [tail…]
     /// [, ..rest] ]` / `…+`.  The body `V` is one variant of the struct-enum element type; the
@@ -1298,6 +1301,9 @@ impl Parser {
     /// varying-width MULTI-element alternative is `parse_multi_element_alternation`.  `elem`
     /// is the element value at this position; it is cloned for each tag test and field read.
     ///
+    /// `e_nr` may be a plain STRUCT (loft#3156): its alternatives have no tag, so each asks its
+    /// fields' tests alone, in the order written (`disc` is `NO_TAG`).
+    ///
     /// `parens` is false for a TUPLE element (`(Circle { r } | Square { r }, k)`, @PLN186 step
     /// 4): the alternatives stand bare between the element separators.  In both forms each name
     /// joins the arm's pending names, so the arm's end restores what it meant before.
@@ -1321,7 +1327,12 @@ impl Parser {
         // `usize::MAX` is a `name:` capture of the WHOLE element (`@FR-P-Cap`); `tests` are the
         // conditions the branch's own field patterns add to its tag (`@FR-P-Point`).
         let mut alts: Vec<AlternationBranch> = Vec::new();
-        let elem_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
+        let plain = self.data.def_type(e_nr) == DefType::Struct;
+        let elem_tp = if plain {
+            Type::Reference(e_nr, crate::data::Deps::none())
+        } else {
+            Type::Enum(e_nr, true, crate::data::Deps::none())
+        };
         loop {
             // `(G-Pat-Prec)` — `a:V | b:W` is `(a:V) | (b:W)`: a branch may capture the element
             // it matched.  Read as a variant name, `a` then `:` was a parse error.
@@ -1335,19 +1346,32 @@ impl Parser {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "expect a variant name in an alternation `( … | … )`"
+                        "expect a {} name in an alternation `( … | … )`",
+                        if plain { "struct" } else { "variant" }
                     );
                 }
+                self.lexer.recover_to(&[",", ")", "}", "=>", "]"]);
                 break;
             };
-            let mut vdef = self.data.variant_of(e_nr, &vname);
+            let mut vdef = if plain {
+                e_nr
+            } else {
+                self.data.variant_of(e_nr, &vname)
+            };
             if vdef == u32::MAX {
                 vdef = self.data.def_nr(&vname);
             }
-            let valid = vdef != u32::MAX
-                && self.data.def_type(vdef) == DefType::EnumValue
-                && self.data.def(vdef).parent() == e_nr;
-            if !valid && !self.first_pass {
+            let valid = if plain {
+                self.data.def(e_nr).name() == vname
+            } else {
+                vdef != u32::MAX
+                    && self.data.def_type(vdef) == DefType::EnumValue
+                    && self.data.def(vdef).parent() == e_nr
+            };
+            if !valid && plain {
+                self.refuse_struct_pattern(&vname, e_nr);
+                elem_conds.push(Value::Boolean(false));
+            } else if !valid && !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -1359,7 +1383,9 @@ impl Parser {
             // Only touch the definition table when the variant resolved — `def(u32::MAX)`
             // panics (Unknown definition).  An invalid branch still consumes its `{ … }`
             // so the loop makes progress, but contributes no disc / fields / alt entry.
-            let disc = if valid {
+            let disc = if plain {
+                NO_TAG
+            } else if valid {
                 self.variant_disc(e_nr, true, vdef, &vname)
             } else {
                 0
@@ -1372,12 +1398,14 @@ impl Parser {
             if self.lexer.has_token("{") {
                 while let Some(fname) = self.lexer.has_identifier() {
                     let attr = if valid {
+                        // A variant's first attribute is its tag.
+                        let first = usize::from(!plain);
                         let vd = self.data.def(vdef);
-                        vd.attributes[1..]
+                        vd.attributes[first..]
                             .iter()
                             .enumerate()
                             .find(|(_, a)| a.name == fname)
-                            .map(|(i, a)| (i + 1, a.typedef.clone()))
+                            .map(|(i, a)| (i + first, a.typedef.clone()))
                     } else {
                         None
                     };
@@ -1407,7 +1435,8 @@ impl Parser {
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "variant {} has no field '{}'",
+                                    "{} {} has no field '{}'",
+                                    if plain { "struct" } else { "variant" },
                                     vname,
                                     fname
                                 );
@@ -1448,12 +1477,18 @@ impl Parser {
         }
 
         // Disjunction: OR of each branch's test on the element.
-        let mut cond = self.alternation_branch_test(elem, &alts[0]);
-        for branch in &alts[1..] {
-            let t = self.alternation_branch_test(elem, branch);
-            cond = v_if(cond, Value::Boolean(true), t);
+        // A struct's alternative that asks nothing takes every value, so there is no test.
+        if !alts
+            .iter()
+            .any(|(disc, _, _, tests)| *disc == NO_TAG && tests.is_empty())
+        {
+            let mut cond = self.alternation_branch_test(elem, &alts[0]);
+            for branch in &alts[1..] {
+                let t = self.alternation_branch_test(elem, branch);
+                cond = v_if(cond, Value::Boolean(true), t);
+            }
+            elem_conds.push(cond);
         }
-        elem_conds.push(cond);
 
         // Capture unification (P-Alt-Same ⊔ / P-Alt-Diff N-Join).  Union the capture
         // names across all branches; a name in EVERY branch (compatible type) binds at
@@ -1506,7 +1541,11 @@ impl Parser {
                         self.pattern_field_value(*vdef, *attr_idx, elem.clone())
                     };
                     let test = self.alternation_branch_test(elem, branch);
-                    acc = v_if(test, read, acc);
+                    acc = if matches!(test, Value::Boolean(true)) {
+                        read
+                    } else {
+                        v_if(test, read, acc)
+                    };
                 }
             }
             bindings.push(v_set(v_nr, acc));
@@ -1532,6 +1571,14 @@ impl Parser {
 
     /// Does the element take this branch of an alternation: its tag, and its fields' tests?
     fn alternation_branch_test(&mut self, elem: &Value, branch: &AlternationBranch) -> Value {
+        if branch.0 == NO_TAG {
+            let mut tests = branch.3.iter();
+            let mut test = tests.next().cloned().unwrap_or(Value::Boolean(true));
+            for t in tests {
+                test = v_if(test, t.clone(), Value::Boolean(false));
+            }
+            return test;
+        }
         let tag = self.elem_tag_int(elem.clone());
         let mut test = self.cl("OpEqInt", &[tag, Value::Int(branch.0)]);
         for t in &branch.3 {

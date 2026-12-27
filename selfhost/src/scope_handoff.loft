@@ -154,6 +154,10 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
     return -1;
   }
   dst_deps = scope_fn::deps(f, dst);
+  // A `par` loop's row is its own backing: nothing else names its store in this frame.
+  if scope_fn::has(s.par_hooked, src) {
+    return src;
+  }
   for bk in scope_fn::deps(f, src) {
     nm = scope_fn::fn_label(f, bk);
     if (nm.starts_with("__vdb_") || nm.starts_with("__ref_")) && !scope_fn::has(dst_deps, bk) && bk != dst {

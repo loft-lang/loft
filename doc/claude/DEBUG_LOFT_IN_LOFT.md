@@ -112,9 +112,10 @@ the last link of each tool, its tests and the check that nothing asks for a newe
 from it.  To move to a newer one, change that line; nothing older is supported.  The tools' C is
 compiled on Ubuntu 26.10, so on a machine with its C compiler the offered objects serve an edit.
 
-Each tool's name, program and tier are stated in `tools/<name>/loft.toml`, table `[program]`,
-and read from there by the scripts and the workflow (`scratch.tools`).  Adding a tool is adding
-its directory, with a `README.md` and `tests/`: a build is offered only when those tests pass on
+Each tool's name and program (`[library] entry`) are stated in `tools/<name>/loft.toml`, its tier
+in `scripts.toml` beside it, which only our scripts read; the scripts and the workflow take them
+from there (`scratch.tools`).  Adding a tool is adding its directory, with both files, a
+`README.md` and `tests/`: a build is offered only when those tests pass on
 it.  `tier = "ship"` says GitHub offers the optimised build; a build here is the
 semantics one, ready sooner, unless `LOFT_CGEN_TOOL_BUILD` (`LOFT_<NAME>_TOOL_BUILD`; for the
 three stages `LOFT_LIL_STAGE_TOOL_BUILD`) names a tier.
@@ -221,6 +222,10 @@ for every program: a trace is ported with its switch, its format and its points.
 `no twin` row is a port owed, and the score over a set of programs is the measure that shrinks
 as the twins are written.  The conventions a ported trace follows are
 [plans/91-self-host/port-debug-output.md](plans/91-self-host/port-debug-output.md).
+
+**Owed: the other tests of the kernels.**  `cgen_tidy_test` and `cgen_tail_test` pass the port
+check; `selfhost/tests/lower_test.loft` does not: its interpreter half ends in `oracle-fail` (exit
+1) and its compiled half in a `fault timeout`.  Neither is diagnosed.
 
 ## Beside it
 

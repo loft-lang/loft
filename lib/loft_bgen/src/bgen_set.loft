@@ -95,7 +95,9 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     return;
   }
   if rb.arm == "R1" {
-    if stash {
+    captured_call = !rb.owned_ref && !rb.witnessed && !rb.buffer_kept && !rb.s1 && !rb.reads_v && !rb.new_record
+      && binds::captured_call_bind(g.b, g.defs, bgen::def_of(g, g.d).variables, v, value);
+    if stash || captured_call {
       bgen::init_slot(g, v, "OpInitRefSentinel");
     }
     bgen::join_bind(g, v, value, rb.rec, rb.base, false);

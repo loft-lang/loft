@@ -432,15 +432,8 @@ fn member_mint(m: &Value, function: &Function, data: &Data) -> Option<MemberMint
         return None;
     }
     if let Some(i) = def.hidden_return_buffer_attr() {
-        // `@FR-O-Borrow`: a callee that may answer a view of its argument (`fn unspan(n) ->
-        // Node` walking a cursor down `n`) proves no mint, whatever buffer it was handed: the
-        // member is then the argument's record, and claiming it freed the caller's store.
-        // `LOFT_NO_VIEW_MEMBER_UNCLAIMED=1` claims it as before (STORE_RECORDS.md § The checks).
-        if crate::use_analysis::may_return_a_borrow(data, *fn_nr)
-            && !crate::env_once!(std::env::var_os("LOFT_NO_VIEW_MEMBER_UNCLAIMED").is_some())
-        {
-            return None;
-        }
+        // `@FR-O-Borrow`: a callee that may answer a view of its argument never stands here as
+        // the member: `Parser::hold_unowned_members` bound what it answers to a local first.
         if let Some(Value::Var(vr)) = args.get(i).map(Value::unspan)
             && function.is_caller_hidden_buf(*vr)
         {

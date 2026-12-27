@@ -94,7 +94,7 @@ fn node_writes_var(e: el::El, n: ir::Node, target: integer, seen: &vector<intege
         if w >= 0 && w < len(args) && base_var(e, args[w]!) == target {
           return true;
         }
-        if binds::is_loft_defined(el::def(e, def_nr)) {
+        if binds::loft_defined(e.b, def_nr) {
           for a in args {
             if base_var(e, a) == target && callee_writes_param(e, def_nr, a#index, seen) {
               return true;
@@ -193,7 +193,7 @@ fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl
             note_violation(vars, encl, host, 2, out_v, out_k);
           }
         }
-        if binds::is_loft_defined(el::def(e, def_nr)) {
+        if binds::loft_defined(e.b, def_nr) {
           for a in args {
             host2 = base_var(e, a);
             seen: vector<integer> = [];

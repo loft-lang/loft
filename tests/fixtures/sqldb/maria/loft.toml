@@ -1,4 +1,4 @@
-[library]
+[package]
 name = "maria"
 version = "0.0.1"
 

@@ -1469,9 +1469,9 @@ pub fn op_index_group(s: state::State) {
   tp = s.code_u16();
   parent_tp = s.code_u16();
   fld = s.code_u16();
-  _ = s.get_stack_dbref();
+  view = s.get_stack_dbref();
   primary = s.get_stack_dbref();
-  s.index_group(primary, tp, parent_tp, fld);
+  s.index_group(primary, view, tp, parent_tp, fld);
 }
 
 pub fn op_link_record(s: state::State) {

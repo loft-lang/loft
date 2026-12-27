@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-I-After`: setting `f#after` puts the file's cursor there, and the next read or write starts
+// at that place: also when it is the place the file was already at, when a read took more from the
+// disk than it answered, and when the place lies inside what was already read.
+//
+// CHANNEL: the assertions.
+fn at(name: text) -> text { "{temp_dir() ?? "."}/loft-cell-cursor-{name}.bin" }
+
+#test
+fn test_writes_in_a_row_and_one_after_a_read() {
+  path = at("row");
+  delete(path);
+  {
+    f = file(path);
+    f += "ab";
+    f#after = 2;
+    f += "cd";
+    f#after = 4;
+    f += "ef";
+    f#after = 1;
+    got = f#read(2) as text;
+    assert(got == "bc", "read at 1: {got}");
+    f#after = 3;
+    f += "Z";
+    assert(f#after == 4, "the cursor after the write: {f#after}");
+  }
+  assert(file(path).content() == "abcZef", "{file(path).content()}");
+  delete(path);
+}
+
+#test
+fn test_places_inside_what_was_read() {
+  path = at("inside");
+  delete(path);
+  {
+    f = file(path);
+    // 100 bytes: place n holds the last digit of n / 2 when even, a dot when odd.
+    for n in 0..50 { f += "{n % 10}."; }
+  }
+  {
+    f = file(path);
+    a = f#read(2) as text;
+    f#after = 0;
+    b = f#read(2) as text;
+    f#after = 50;
+    c = f#read(2) as text;
+    f#after = 4;
+    d = f#read(2) as text;
+    assert("{a} {b} {c} {d}" == "0. 0. 5. 2.", "{a} {b} {c} {d}");
+    f#after = 10;
+    f += "XY";
+    e = f#read(2) as text;
+    assert(e == "6.", "the read after the write: {e}");
+  }
+  whole = file(path).content();
+  assert(size(whole) == 100 && whole[8..14] == "4.XY6.", "{whole[8..14]}");
+  delete(path);
+}

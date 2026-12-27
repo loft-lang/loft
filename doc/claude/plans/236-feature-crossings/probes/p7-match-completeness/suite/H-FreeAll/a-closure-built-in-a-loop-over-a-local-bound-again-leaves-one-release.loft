@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @FR-H-FreeAll — a loop that builds a closure over a local and binds the local again leaves
-// each store one release, also where the closure is built as a call's ARGUMENT: the store the
-// closure's record held goes when the next pass builds it again.
+// each store one release, also where the closure is built as a call's ARGUMENT the callee
+// hands back: the store the closure's record held goes when the next pass builds it again.
 // @FR-H-FreeTwice: a `return` out of such a loop releases each store once, in the first pass
 // (the record holds the store bound before the loop) as in a later one.
 // @FR-L-CapKeep: every closure reads what the local held where it was built.
@@ -97,4 +97,34 @@ fn test_a_copy_of_a_field_bound_again() {
   assert(view_until(b, 5) == "1 ", "left in the first pass");
   assert(view_until(b, 6) == "1 2 ", "left in the second");
   assert(view_until(b, 9) == "2 3 4 " && len(b.rows) == 5, "to the end: {len(b.rows)}");
+}
+
+fn handed(f: fn(integer) -> integer) -> fn(integer) -> integer { f }
+
+fn either(c: boolean, f: fn(integer) -> integer, g: fn(integer) -> integer) -> fn(integer) -> integer {
+  if c { f } else { g }
+}
+
+#test
+fn test_a_closure_the_callee_hands_back() {
+  rows = [Row { id: 1, t: "x" }];
+  seen = "";
+  for r in 5..8 {
+    g = handed(fn(n: integer) -> integer { rows[0]!.id + n });
+    seen += "{g(1)} {handed(fn(n: integer) -> integer { rows[0]!.id * n })(2)} ";
+    rows = [Row { id: r * 10, t: "y" }];
+  }
+  assert(seen == "2 2 51 100 61 120 ", "each its own rows: {seen}");
+}
+
+#test
+fn test_one_of_two_handed_back() {
+  rows = [Row { id: 1, t: "x" }];
+  seen = "";
+  for r in 5..8 {
+    g = either(r > 5, fn(n: integer) -> integer { rows[0]!.id + n }, fn(n: integer) -> integer { len(rows) * n });
+    seen += "{g(3)} ";
+    rows = [Row { id: r * 10, t: "y" }];
+  }
+  assert(seen == "3 53 63 ", "the one it chose: {seen}");
 }

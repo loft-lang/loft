@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""What `lil_check.py` leaves out and how it bounds a program; needs no tool and no loft.
+
+  python3 selfhost/bench/lil_check_test.py
+"""
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lil_check  # noqa: E402
+
+
+class SlowPrograms(unittest.TestCase):
+    """What `lil_check.py` leaves out of a run that names no program."""
+
+    def test_the_list_only_shrinks(self):
+        """No program may join: one that is slow is a defect of the front end to cure."""
+        self.assertLessEqual(set(lil_check.SLOW_PROGRAMS),
+                             {"selfhost/tests/lifetime_report_test.loft", "selfhost/tests/op_names_test.loft",
+                              "selfhost/tests/load_test.loft"})
+        for n, why in lil_check.SLOW_PROGRAMS.items():
+            self.assertTrue(os.path.isfile(os.path.join(lil_check.ROOT, n)), f"{n}: gone, take it off the list")
+            with open(os.path.join(lil_check.ROOT, "tests", "selfhost.rs"), encoding="utf-8") as fh:
+                self.assertIn(f'"{os.path.basename(n)}"', fh.read(), f"{n}: Rust does not run it either")
+            self.assertRegex(why, r"\d+ s\b", f"{n}: names no measured time")
+
+    def test_what_is_left_out_is_said(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kept = lil_check.leave_out_slow(["a.loft", *lil_check.SLOW_PROGRAMS])
+        self.assertEqual(kept, ["a.loft"])
+        for n in lil_check.SLOW_PROGRAMS:
+            self.assertIn(f"NOT CHECKED\t{n}\t", out.getvalue())
+
+    def test_the_parts_of_a_changed_run_are_the_whole_of_it(self):
+        names = [f"tests/scripts/{i}-a.loft" for i in range(200)] + list(lil_check.SLOW_PROGRAMS)
+        with contextlib.redirect_stdout(io.StringIO()):
+            whole = lil_check.changed_part(names, None)
+            parts = [lil_check.changed_part(names, (k, 4)) for k in range(4)]
+        self.assertEqual(len(whole), 200)
+        self.assertTrue(all(parts))
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
+
+    def test_the_sample_is_cut_as_the_workflow_cuts_it(self):
+        """`tools-build.yml` runs part K of the sample 1/40 as shard 1+40K of 160."""
+        names = [f"tests/scripts/{i}-a.loft" for i in range(4000)]
+        parts = [lil_check.in_shard(names, (1 + 40 * k, 160)) for k in range(4)]
+        self.assertTrue(all(parts))
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(lil_check.in_shard(names, (1, 40))))
+
+    def test_rusts_run_gets_the_tools_and_its_failure_is_not_kept(self):
+        """A program that runs `lil_loft.py` built the compiler inside Rust's run, until the limit."""
+        vc = lil_check.verdict_cache
+        with tempfile.TemporaryDirectory() as d:
+            prog, loft = os.path.join(d, "p.loft"), os.path.join(d, "loft")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("fn main() {}\n")
+            with open(loft, "w", encoding="utf-8") as fh:
+                fh.write('#!/bin/sh\necho "$LOFT_LIL_CGEN"; test -n "$LOFT_LIL_CGEN"\n')
+            os.chmod(loft, 0o700)
+            with mock.patch.dict(lil_check.RUN_TOOLS, clear=True), mock.patch.dict(vc._FAILED_RUNS, clear=True), \
+                    mock.patch.object(vc, "closures", lambda *_: {"oracle": "o"}), \
+                    mock.patch.object(vc, "_oracle_path", lambda *_: os.path.join(d, "kept.zp")):
+                run = lambda: vc.tests_oracle(d, loft, prog, (), True, d, dict(os.environ), 20)
+                self.assertEqual(run()[0], 1)
+                self.assertFalse(os.path.exists(os.path.join(d, "kept.zp")))
+                vc._FAILED_RUNS.clear()
+                lil_check.RUN_TOOLS["LOFT_LIL_CGEN"] = "the-writer"
+                self.assertEqual(run()[:2], (0, "the-writer\n"))
+                self.assertTrue(os.path.exists(os.path.join(d, "kept.zp")))
+        kept = {"a": {"v": "differ silent-pass (oracle exit -9)"}, "b": {"fr": "oracle-fail exit 1"},
+                "c": {"v": "agree"}, "d": {"fr": "fault exit 1"}, "e": {"co": "pass"}}
+        with mock.patch.object(vc, "_read_vfile", lambda *_: kept), \
+                mock.patch.object(vc, "_stage_verdict_file", lambda *_: ""):
+            self.assertEqual(sorted(vc._stage_records("", {}, "")), ["c", "d", "e"])
+
+    @unittest.skipUnless(sys.platform == "linux", "the bound is Linux's")
+    def test_a_process_past_its_memory_fails_by_itself(self):
+        """In a process of its own, since the bound stays on whoever sets it."""
+        code = ("import subprocess, sys, lil_check; lil_check.bound_memory(); "
+                "sys.exit(subprocess.run([sys.executable, '-c', 'bytearray(1 << 30)'], "
+                "stderr=subprocess.DEVNULL).returncode)")
+        for gib, rc in (("0.5", 1), ("4", 0), ("0", 0)):
+            env = {**os.environ, "LOFT_CHECK_MEMORY": gib}
+            p = subprocess.run([sys.executable, "-c", code], env=env, cwd=os.path.dirname(lil_check.__file__))
+            self.assertEqual(p.returncode, rc, f"{gib} GiB")
+
+    def test_a_test_of_the_compiler_is_in_no_warm_up_batch(self):
+        """One of them kept a batch, and the check of every program behind it, for 17 minutes."""
+        at = lambda n: lil_check._reads_the_compiler(os.path.join(lil_check.ROOT, n))
+        self.assertTrue(at("selfhost/tests/types_test.loft"))
+        self.assertTrue(at("lib/loft_ir/tests/loft_ir_test.loft"))
+        self.assertFalse(at("lib/process/tests/lines.loft"))
+        self.assertFalse(at("../loft-suite/rules/heap/H-Drop/a.loft"))
+
+
+class CutOff(unittest.TestCase):
+    """A run that takes too long says how far it came."""
+
+    def test_past_the_budget_nothing_starts_and_a_running_command_ends(self):
+        budget = lil_check.Budget()
+        with mock.patch.object(lil_check, "BUDGET", budget):
+            budget.start(0)
+            self.assertFalse(budget.over())
+            self.assertEqual(budget.bound(300), 300)
+            budget.start(1)
+            begun = time.monotonic()
+            self.assertEqual(lil_check._proc_untimed(["sleep", "20"], dict(os.environ), 300), (-9, "", "timeout"))
+            self.assertEqual(lil_check._proc_untimed(["sleep", "20"], dict(os.environ), 300), (-9, "", "timeout"))
+            self.assertLess(time.monotonic() - begun, 10)
+            self.assertEqual(lil_check.check(__file__, "", "", "", "", "", {}, 300), ("not reached", "not reached"))
+
+    def test_the_line_names_what_has_run_for_a_minute(self):
+        said = lil_check.Progress("programs checked", 9)
+        said.done = 4
+        now = time.monotonic()
+        with mock.patch.dict(lil_check.RUNNING, {"long.loft": now - 125, "short.loft": now - 3}, clear=True):
+            self.assertEqual(said.line(), "0 min: 4 of 9 programs checked; at long.loft for 125 s")
+
+    def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
+        steps = lil_check.step_timings
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(steps, "_ON", True), \
+                mock.patch.object(steps, "_ROWS", []):
+            path = os.path.join(d, "t", "steps.tsv")
+            steps.stream(path)
+            steps.record(["cc", "-O1"], 2.0, 0, start=steps._T0 + 9)
+            steps.record(["lil_vm"], 1.0, 0, start=steps._T0 + 5)
+            with open(path, encoding="utf-8") as fh:
+                live = fh.read().splitlines()
+            steps.write(path)
+            with open(path, encoding="utf-8") as fh:
+                done = fh.read().splitlines()
+        self.assertEqual([ln.split("\t")[2] for ln in live], ["step", "cc -O1", "lil_vm"])
+        self.assertEqual([ln.split("\t")[2] for ln in done], ["step", "lil_vm", "cc -O1"])
+
+
+if __name__ == "__main__":
+    unittest.main()

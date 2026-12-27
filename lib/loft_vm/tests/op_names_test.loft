@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I67 — a standard library whose operators are not the ones this interpreter carries is refused, the
+// first operator that differs named.
+
+use op_names;
+use op_table;
+
+#test
+fn test_the_same_operators_pass() {
+  assert(op_names::unlike(["OpA", "OpB"], ["OpA", "OpB"]) == "", "slot for slot");
+  assert(op_names::unlike([], []) == "" && op_names::unlike([], ["OpA"]) == "", "none declared");
+  assert(op_names::unlike(["OpA", "", "OpC"], ["OpA", "OpB", "OpC", "OpD"]) == "", "one left out of the image");
+  assert(op_names::unlike(op_table::names(), op_table::names()) == "", "the table itself");
+}
+
+#test
+fn test_a_library_of_another_tree_is_named() {
+  e = op_names::unlike(["OpA", "OpNew", "OpB"], ["OpA", "OpB"]);
+  assert(e.contains("operator slot 1 declares `OpNew` where this loft carries `OpB`"), e);
+  e = op_names::unlike(["OpA", "OpB", "OpC"], ["OpA", "OpB"]);
+  assert(e.contains("operator slot 2 declares `OpC`, and this loft has no body for it"), e);
+  e = op_names::unlike(["OpA"], ["OpA", "OpB"]);
+  assert(e.contains("this loft carries `OpB` at operator slot 1, and the library declares nothing there"), e);
+}

@@ -103,6 +103,14 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     self.c_call_native(idx);
     return;
   }
+  if h == natives::N_SET_BRIDGE_DEST {
+    // Where the text the next `#c` call answers goes.  It stays readable above the stack, and that call
+    // follows with nothing between, so there is `loft_crt_c_call` takes it from.
+    if self.can_pop(16) {
+      self.stack_pos -= 16;
+    }
+    return;
+  }
   if h == natives::N_REFLECT_TYPE {
     self.reflect_type_native();
     return;
@@ -135,6 +143,9 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
   if natives::is_state_native(h) {
     self.keyed_entry(h == natives::N_KEYED_ENTRY_TEXT);
     return;
+  }
+  if natives::ends_program(h, self.stk, self.stack_pos) {
+    crt::fault_chain(self.call_chain());
   }
   sp = natives::light(h, self.stk, self.stack_pos, self.lio, self.tbuf);
   if crt::test_faulted() {
@@ -311,6 +322,73 @@ pub fn call_line(self: state::State, call_pos: integer) -> integer {
     }
   }
   if lo == 0 { 0 } else { self.lines[2 * lo - 1] ?? 0 }
+}
+
+// `RuntimeError::render_call_chain`: the functions the program is in, the innermost first and five at
+// most; "" for one alone, whose place says it already.
+pub fn call_chain(self: state::State) -> text {
+  n = self.depth;
+  if n <= 1 {
+    return "";
+  }
+  out = "";
+  for k in 0..min(n, 5) {
+    name = self.names[self.frame_at(n - 1 - k).d_nr] ?? "";
+    out += if k == 0 { "  in fn {name}() ← called from\n" } else { "        fn {name}()\n" };
+  }
+  if n > 5 { "{out}        … ({n - 5} more frames)\n" } else { out }
+}
+
+// The file and the line the program is at.
+pub struct Place {
+  pub path: text,
+  pub line: integer,
+}
+
+pub fn place(self: state::State) -> Place {
+  if self.depth == 0 {
+    return Place { path: "", line: 0 };
+  }
+  d = self.frame_at(self.depth - 1).d_nr;
+  Place { path: self.files[self.def_files[d] ?? 0] ?? "", line: self.call_line(self.code_pos) }
+}
+
+// `store_trace::site`: the function, file and line of the bytecode position `pc`.
+fn place_of(self: state::State, pc: integer) -> text {
+  if pc <= 0 {
+    return "at a place the run did not tell";
+  }
+  d = -1;
+  best = -1;
+  for st in self.starts {
+    // A definition without a body shares its start with the next one that has a body, and has no
+    // name here.
+    if st > 0 && st <= pc && st > best && len(self.names[st#index] ?? "") > 0 {
+      best = st;
+      d = st#index;
+    }
+  }
+  if d < 0 {
+    return "pc={pc}";
+  }
+  file = self.files[self.def_files[d] ?? 0] ?? "";
+  "`{self.names[d] ?? "?"}` {file.split('/')[-1] ?? file} line {self.call_line(pc)} (pc={pc})"
+}
+
+// The uses of a freed store since the last telling (`keys::strict_store_violation`).  The
+// runtime does not say whether an access read or wrote, nor which variable's end freed the store.
+pub fn tell_strict(self: state::State) {
+  if !self.watch {
+    return;
+  }
+  parts: vector<integer> = [for _ in 0..crt::STRICT_PARTS { 0 }];
+  #ends "the runtime keeps a bounded list and each step takes one off it"
+  while crt::strict_take(parts) {
+    eprintln("[strict-store] USE AFTER FREE (access) store #{parts[0] ?? 0} type={self.types[parts[3] ?? -1]?.name ?? "?"} rec={parts[1] ?? 0} pos={parts[2] ?? 0}");
+    eprintln("  created {self.place_of(parts[4] ?? 0)}");
+    eprintln("  freed   {self.place_of(parts[5] ?? 0)}");
+    eprintln("  access  {self.place_of(parts[6] ?? 0)}");
+  }
 }
 
 // The byte position of field `name` in the record type `tp`, -1 for none; and whether that
@@ -713,7 +791,8 @@ pub fn stack_trace(self: state::State) {
 }
 
 // A program's own `#c` binding (`RunImage.cnatives`): its arguments popped at their slot
-// widths, the C function called through `crt::c_call`, the answer pushed at its slot's width.
+// widths, the C function called through `crt::c_call`, the answer pushed at its slot's width — a text
+// written to the destination `N_SET_BRIDGE_DEST` left.
 pub fn c_call_native(self: state::State, idx: integer) {
   desc = self.cnatives[idx] ?? "";
   parts = desc.split(';');
@@ -730,11 +809,11 @@ pub fn c_call_native(self: state::State, idx: integer) {
   if !self.can_pop(8 * n) {
     return;
   }
-  bits = if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
+  bits = if answer == "t" { 66 } else if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
   if (self.lio[0] ?? -1) < 0 {
-    self.stop("not carried: the C function {sym} (not found in the process)");
+    self.stop("`#c` symbol '{sym}' not found — it is not in this process and no loaded library exports it. If it comes from an `[c] optional-libs` library, that library is not installed: ask `c_library_available(\"<soname>\")` before calling. Otherwise declare the library it comes from, or check the spelling");
     return;
   }
   self.stack_pos -= 8 * n;
@@ -860,7 +939,8 @@ pub fn parallel_begin(self: state::State) {
 }
 
 pub fn parallel_arm(self: state::State) {
-  self.arm_offsets += [self.code_u16()];
+  offset = self.code_u16();
+  self.arm_offsets += [offset];
 }
 
 pub fn parallel_join(self: state::State) {

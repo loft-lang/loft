@@ -407,7 +407,11 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // (Where the literal REPLACES the field, `=`, its items are staged ahead of the clear instead:
   // built inside the append they would read the emptied field.  @FR-E-Asgn)
   writes_fld = !e.first_pass && !replaces && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && el_ex_bind::runs_a_call(e, it_wf) && !(e.p.nodes[it_wf] is SStructLit) { 1 }]) > 0;
-  if (by_other && push0 == "" && !keyed_kind(el_types::base(p.tp))) || writes_fld {
+  // (…except an item that hands the field, or the record holding it, to a function VALUE: the
+  // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
+  // has it.)
+  gives_value = !e.first_pass && replaces && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_gv in items if gives_place_to_a_value(e, vars, it_gv, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
+  if (by_other && push0 == "" && !keyed_kind(el_types::base(p.tp))) || writes_fld || gives_value {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
     arow = el_ex_vector::append_row(e, inner);
     if arow < 0 {
@@ -1847,6 +1851,37 @@ pub fn calls_value(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
     }
   }
   false
+}
+
+// Does a call through a function value under `n` take the place `place`, or a prefix of it, whose
+// root is the local `name`?  Any argument but a plain member chain that names the root counts.
+fn gives_place_to_a_value(e: el::El, vars: el_vars::Vars, n: integer, name: text, place: ir::Node) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f, args } => if is_value_callee(e, vars, f) {
+      for a in args {
+        given = match e.p.nodes[a] { SArg { e: value } => value, _ => a };
+        if el_ex_into::syntax_names(e, given, name) && (!member_chain(e, given) || el_ex_literal::place_or_prefix(e, el_ex_assign::expression(e, vars, given).code, place)) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if gives_place_to_a_value(e, vars, c, name, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `n` a local, or a member read of one: `a`, `a.b.c`?
+fn member_chain(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SName => true,
+    SMember { e: recv, call } => !call && recv != null && member_chain(e, recv!),
+    _ => false
+  }
 }
 
 // `chain_gives_to_a_call`: is there under `n` a call given something, a method call or a call

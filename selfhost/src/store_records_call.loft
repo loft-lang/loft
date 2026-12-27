@@ -14,9 +14,7 @@ use held;
 use opt_names;
 use opt_lease;
 use opt_vr_layout;
-use scope_args;
 use scope_fn;
-use scope_capture_adoption;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -276,7 +274,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   // its host) releases a record the host no longer holds: no drop of the host's store.
   dvars = r.b.data.definitions[r.d_nr]!.variables.variables;
   displaced = false;
-  if v >= 0 && v < len(dvars) && scope_capture_adoption::strip_underscores(dvars[v]!.name).starts_with("oldrec") && !env_on("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP") {
+  if v >= 0 && v < len(dvars) && scope_fn::strip_underscores(dvars[v]!.name).starts_with("oldrec") && !env_on("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP") {
     cd = match binds::base(dvars[v]!.type_def[0] ?? ir::TyVoid) {
       TyReference { n, dep: _ } => n,
       _ => -1,
@@ -328,6 +326,20 @@ fn element_shares_a_lease(r: Run, x: integer) -> boolean {
   tp = f.variables[x]!.type_def[0] ?? ir::TyVoid;
   cr = opt_lease::copy_reach(r.b, tp);
   cr.refused && !cr.leases && store_records_unbuilt::release_cascade_nr(r.b, tp) != opt_names::NONE
+}
+
+// One value an append may take, and whether a branch chooses it.
+struct AppendedArm {
+  value: ir::Node,
+  chosen: boolean,
+}
+
+fn appended_arms(value: ir::Node, chosen: boolean = false) -> vector<AppendedArm> {
+  match binds::unspan_node(value) {
+    NdIf { t, f } => appended_arms(t, chosen: true) + appended_arms(f, chosen: true),
+    NdNull => [],
+    _ => [AppendedArm { value: value, chosen: chosen }]
+  }
 }
 
 // The record variable `w` a member copy's source projects out of: `OpGetField(w, …)`, or out of a
@@ -461,9 +473,14 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
       dropped = nm == "OpFreeRef" && free_not_emitted(r, xv!);
       text_of_member = d == r.ops.text_free && xv! >= MEMBER_BASE;
       if !dropped && !text_of_member {
-        held: vector<integer> = if nm == "OpFreeRef" { held_in_answer(st, xv!) } else { [] };
-        end_var(r, st, xv!, nm, true);
-        end_held(r, st, xv!, held);
+        if iset_has(r.escape_moved, xv!) && nm == "OpFreeRef" {
+          ev = read_var(st, xv!);
+          hand_on_var(st, xv!, ev);
+        } else {
+          held: vector<integer> = if nm == "OpFreeRef" { held_in_answer(st, xv!) } else { [] };
+          end_var(r, st, xv!, nm, true);
+          end_held(r, st, xv!, held);
+        }
       }
     }
     return st;
@@ -473,6 +490,11 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
       return st;
     }
     xv = first_var(args, 0);
+    if xv != null && iset_has(r.escape_moved, xv!) {
+      ev = read_var(st, xv!);
+      hand_on_var(st, xv!, ev);
+      return st;
+    }
     if xv != null {
       x = xv!;
       w = first_var(args, 1);
@@ -562,11 +584,20 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
   st
 }
 
+pub fn keyed_remint(r: Run, x: integer) -> boolean {
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  x >= 0 && x < len(vars) && !env_on("LOFT_RECORDS_NO_KEYED_REMINT_ENDS") && binds::is_keyed(vars[x]!.type_def[0] ?? ir::TyVoid)
+}
+
+pub fn keyed_remint_container(r: Run, x: integer, rv: integer) -> boolean {
+  keyed_remint(r, x) && iset_has(r.field_views, pair_u16(x, rv))
+}
+
 // A re-mint of `x`'s store ends the records placed in it (`@FR-H-RefHome`) and every name left
 // naming `x`'s record (`@FR-O-Detach`); a `&` link on either side is the same place under two
 // names (`@FR-B-Ref-Alias`) and stays.  A bound join (`___ret_join_N`) is the value a return
 // copies, not a witness, so it ends too (loft#2673).
-fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
+fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>, whole: boolean) {
   placed_rs: vector<integer> = [];
   for pl in st.placed {
     if pair_b(pl) == x {
@@ -581,6 +612,7 @@ fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
     xbs = binds::base(vars[x]!.type_def[0] ?? ir::TyVoid);
     x_rec = (xbs is TyReference) || (match xbs { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false });
   }
+  keyed = whole && keyed_remint(r, x);
   for sk in stores_of(kept) {
     p_sk = pt_store(sk);
     held_by_x = true;
@@ -595,12 +627,13 @@ fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
         gone = iset_add(gone, rv);
       }
     }
-    if aliases_end && held_by_x && x_rec && !x_link && sinfo_has(info_of(st, sk), ST_LIVE) {
+    if aliases_end && held_by_x && (x_rec || keyed) && !x_link && !iset_has(r.escape_moved, x) && sinfo_has(info_of(st, sk), ST_LIVE) {
       for ve in st.vars {
         rv = ve.v;
         r_link = rv >= 0 && rv < len(vars) && (binds::base(vars[rv]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
         rnm = run_label(r, rv);
         if rv != x && pts_has(ve.pts, p_sk) && !r_link
+            && (x_rec || (keyed && keyed_remint_container(r, x, rv)))
             && (!rnm.starts_with("__") || rnm.starts_with("___ret_join_")) {
           gone = iset_add(gone, rv);
         }
@@ -608,6 +641,13 @@ fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
     }
     if len(gone) == 0 {
       continue;
+    }
+    if keyed {
+      for rv in gone {
+        if keyed_remint_container(r, x, rv) {
+          r.keyed_ended += [rv];
+        }
+      }
     }
     old = skey(skey_site(sk), true);
     part = SInfo {
@@ -881,6 +921,11 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     if xv != null {
       x = xv!;
       cur = state_pts(st, x);
+      for p in cur {
+        if p.kind == PT_PARAM && keyed_remint_container(r, x, p.param) {
+          add_finding(r, "wrong-end", UMAX, "the re-mint of {var_name(r, x)} clears the caller's store `{var_name(r, p.param)}`");
+        }
+      }
       kept: vector<Pt> = [];
       for p in cur {
         if p.kind == PT_PARAM || p.kind == PT_SLOT {
@@ -892,7 +937,8 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           }
         }
       }
-      remint_ends_placed(r, st, x, kept);
+      r.keyed_ended = [];
+      remint_ends_placed(r, st, x, kept, true);
       for sk in stores_of(kept) {
         st.dropped = iset_rem(st.dropped, sk);
         st.dropped_must = iset_rem(st.dropped_must, sk);
@@ -1184,7 +1230,7 @@ fn check_unlifted_inline_generator_arg(r: Run, arg: ir::Node, arg_nid: integer) 
             ids = child_nids(r.sub_size, uid, len(cargs));
             check_unlifted_inline_generator_arg(r, cargs[0]!, ids[0]!);
           }
-        } else if binds::is_loft_defined(gdef) && (binds::base(gdef.returned[0] ?? ir::TyVoid) is TyIterator) {
+        } else if binds::loft_defined(r.b, g_nr) && (binds::base(gdef.returned[0] ?? ir::TyVoid) is TyIterator) {
           site = add_site(r, arg_nid, OR_CALL, g_nr);
           add_finding(r, "leak", site, "an inline generator handle argument has no holder to release its frame");
         }
@@ -1509,7 +1555,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
           if wv != null && !is_slot_cell(r.b, r.d_nr, wv!) {
             w = wv!;
             if !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") && replaces_keyed_in_place(r.b, d, a#index, 0) {
-              remint_ends_placed(r, s, w, state_pts(s, w));
+              remint_ends_placed(r, s, w, state_pts(s, w), false);
             }
             sibling_views_of_written(r, s, d, a#index, args, w);
             wb = write_back_of(r.b, r.ops.own_ops, d, a#index);
@@ -2001,6 +2047,19 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
+  // A callee makes its answer anew in the buffer it is handed: what the record there referred to
+  // before is gone.
+  refill_b = -1;
+  if helper_links() && d >= 0 && d < len(r.b.data.definitions) {
+    ba = binds::hidden_return_buffer_attr(r.b.data.definitions[d]!) ?? -1;
+    if ba >= 0 && ba < len(args) {
+      refill_b = match binds::unspan_node(args[ba]!) { NdVar { n: bv } => bv, _ => -1 };
+    }
+  }
+  if refill_b >= 0 {
+    s.points = vpts_rem(s.points, refill_b);
+    s.linked = vpts_rem(s.linked, refill_b);
+  }
   // A callee's link of one argument's own record into another (`fn made(w: Win) -> Mesh {
   // w.mesh(9) }` links `w` into the buffer it answers): the holder argument names the store the
   // linked argument holds (`Run.links`, `@FR-H-RefHome`, loft#2859).
@@ -2022,6 +2081,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
     }
   }
+  r.refilled = [];
+  if refill_b >= 0 {
+    r.refilled = [Refill { buffer: refill_b, points: vpts_get(s.points, refill_b) ?? [], linked: vpts_get(s.linked, refill_b) ?? [] }];
+  }
   // `@FR-G-Call` — a handle written into a holder: the holder reads what its frame reads.
   if nm == "OpSetDbRef" && len(args) > 2 {
     reader = holder_root(r, args[0]!);
@@ -2037,12 +2100,34 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       s.owed = iset_rem(s.owed, sk);
     }
   }
+  // So does a literal's, whose bare free after the append releases no element.  A local that a
+  // branch inside the value chooses is no move: it still releases the elements it named, which the
+  // destination now holds too (`k += r ?? []`, loft#3097).
+  if nm == "OpAppendVector" && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+    into_v = holder_root(r, args[0]!);
+    for arm in appended_arms(args[1]!) {
+      av = tail_var(arm.value);
+      if av == null {
+        continue;
+      }
+      moves = !(binds::unspan_node(arm.value) is NdVar);
+      shares = !moves && arm.chosen && into_v != null && element_shares_a_lease(r, av!);
+      for sk in stores_of(state_pts(s, av!)) {
+        if moves {
+          s.dropped = iset_add(s.dropped, sk);
+          s.owed = iset_rem(s.owed, sk);
+        } else if shares {
+          s.lease_copied = lease_put(s.lease_copied, sk, into_v!);
+        }
+      }
+    }
+  }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.
   if nm == "OpReplaceKeyed" && !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") {
     dv = first_var(args, 1);
     sv = first_var(args, 0);
     if dv != null && (sv == null || sv! != dv!) {
-      remint_ends_placed(r, s, dv!, state_pts(s, dv!));
+      remint_ends_placed(r, s, dv!, state_pts(s, dv!), false);
     }
   }
   // `OpEvacuate` moves the record `h` names into `h`'s own store (`@FR-H-RefHome`).
@@ -2079,7 +2164,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
-  if scope_args::inline_handle_needs_holder(r.b, d) {
+  if scope_fn::inline_handle_needs_holder(r.b, d) {
     for a in args {
       check_unlifted_inline_generator_arg(r, a, arg_nids[a#index]!);
     }

@@ -805,16 +805,6 @@ pub fn no_variant_field_warning() -> bool {
 /// **Default ON**; `LOFT_NO_LOST_TEMP_WRITE` opts out. One cached env read. See
 /// `use_analysis::warn_lost_temp_writes`.
 #[must_use]
-/// loft#1397: a `match` / `is` payload binding whose subject's PLACE is overwritten with a
-/// DIFFERENT variant while the binding is still read.  `(B-Disturb)` makes the VALUE right —
-/// an overwrite is not a disturbance — so what this reports is the read loft#980's
-/// `variant-field-unchecked` exists to prevent, at the one spelling exempt from it.
-/// `use_analysis::warn_variant_overwritten`.
-pub fn variant_overwritten_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_VARIANT_OVERWRITTEN"))
-}
-
 pub fn lost_temp_writes_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOST_TEMP_WRITE"))
@@ -1747,6 +1737,15 @@ pub fn late_owner_rescan_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_LATE_OWNER_RESCAN"))
 }
 
+/// `@FR-H-FreeTwice` — a bind the scan writes out per arm is scanned again with the late owners
+/// found in the written-out form alone.  **DEFAULT ON**, the scope pass, so every backend.
+/// `LOFT_NO_LATE_OWNER_REFRESH=1` carries those the value form gave: a view of another
+/// local's element is freed at every exit beside that local.
+pub fn late_owner_refresh() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LATE_OWNER_REFRESH"))
+}
+
 /// `@FR-H-FreeTwice` — a local bound from a branch whose arm reads a projection out of a
 /// lifted call result (`d = if c { mk().x } else { fresh() }`) names, on that path, the store
 /// the lift releases; its own free and a rebind's displaced free decline there
@@ -1917,7 +1916,8 @@ pub fn no_moved_buffer() -> bool {
 /// a branch of fresh values is bound in the arms, each naming the producer it filled, and what a
 /// call through a function value answers has an owner of its own.  `LOFT_NO_BINDS_IN_ARMS=1` binds
 /// the branch as one value, and the hooks run once per producer or never (loft#2982); a function
-/// value's droppables run none, and an operand's store stays to the end (loft#2984).
+/// value's droppables run none, and an operand's store stays to the end (loft#2984).  An append of
+/// a branch, `k += r ?? []`, is one append there, and `r` keeps the hooks `k` took (loft#3097).
 pub fn binds_in_arms() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_BINDS_IN_ARMS"))
@@ -2281,7 +2281,7 @@ pub fn renumber_vars_enabled() -> bool {
 
 /// `LOFT_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is the
 /// one its body had as parsed (`use_analysis::pin_return_classes`), whichever function the
-/// pass has reached (@PLN253 B12).
+/// pass has reached; after it, the one the pass left (`unpin_return_classes`) (@PLN253 B12).
 pub fn pin_return_class_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_PIN_RETURN_CLASS"))
@@ -2472,8 +2472,8 @@ pub fn operand_link_write_enabled() -> bool {
 }
 
 /// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text `+=` whose right side
-/// writes the variable reads the variable after it, keeping the right side's write and losing
-/// the old value (`s += { s = "X"; "y" }` answers `Xy`).
+/// writes the variable through a function value reads the variable after it, keeping that write
+/// and losing the old value (`s += f(s)` with `f` a held `fn(&text)`).
 pub fn compound_old_value_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_COMPOUND_OLD_VALUE"))
@@ -3162,6 +3162,15 @@ pub fn callee_disturb_enabled() -> bool {
 pub fn ref_home_disabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_REF_HOME"))
+}
+
+/// `@FR-H-RefSet` — `LOFT_NO_STAGED_REFERENCE=1` stages a `reference<T>` field of a literal as any
+/// record field is, a copy of the record the value names (`Parser::stage_reference`): the holder
+/// then names a record that ends with the frame.
+#[must_use]
+pub fn staged_reference_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_STAGED_REFERENCE"))
 }
 
 /// @PLN155 phase 2b — which readers DECLINE on `Own::Unknown` instead of keeping the answer
@@ -4069,6 +4078,15 @@ pub fn captured_vector_one_backing() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
 }
 
+/// `LOFT_NO_CAPTURED_COPY_BACKING=1` — a captured vector copied out of a container the body then
+/// changes is copied into a buffer the local does not name, not into a backing of its own
+/// (`capture_views`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_copy_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_COPY_BACKING"))
+}
+
 /// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
 /// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
 #[must_use]
@@ -4113,6 +4131,42 @@ pub fn kept_capture_witness() -> bool {
 pub fn captured_bind_copy_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_BIND_COPY"))
+}
+
+/// `LOFT_NO_UNWRAPPED_MEMBER_COPY=1` — a record read through `!`, `?` or `??` and put into a tuple
+/// (`t.0 = v[0]!`) is taken for a value the expression built and not copied: the tuple and the
+/// source both release it (`Parser::an_arm_answers`, `@FR-T-Cons`).
+#[must_use]
+pub fn unwrapped_member_aliased() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNWRAPPED_MEMBER_COPY"))
+}
+
+/// `LOFT_NO_TUPLE_NAME_PLACE=1` — a name destructured from a tuple, or bound by a tuple pattern,
+/// does not count as a view of the tuple it came from: a write of the tuple's member releases the
+/// record under it (`scopes::view_walk`, `@FR-B-Copy`).
+#[must_use]
+pub fn tuple_name_unread() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_TUPLE_NAME_PLACE"))
+}
+
+/// `LOFT_NO_PLACE_REBIND_ENDS=1` — a view into a record local survives the local's rebind to a
+/// place (`x = mk(); k = x.sub[0]!; x = o.sub[0]; k.n`), and reads the record the rebind released
+/// (`scopes::view_walk::released_by_place`, `@FR-B-Disturb`).
+#[must_use]
+pub fn place_rebind_ends_nothing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_PLACE_REBIND_ENDS"))
+}
+
+/// `LOFT_NO_INNER_STORE_COPY=1` — a plain bind of a variable declared outside a block stays a
+/// view of a store that ends with the block, and reads whatever lies there next
+/// (`scopes::view_walk::end_inner_stores`, `@FR-B-Copy`).
+#[must_use]
+pub fn inner_store_view_kept() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_INNER_STORE_COPY"))
 }
 
 /// `LOFT_NO_CAPTOR_LEAVER=1` — a capture two closures of one fn-ref share keeps the last one built
@@ -4216,6 +4270,31 @@ pub fn frame_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
 }
 
+/// `LOFT_NO_CALL_ENDS_ARGUMENT=1` — a closure written as an argument in a loop that gives one of
+/// its captures a new value adopts what it captured, though the call was the last to use it
+/// (`scopes::closure_keep::records_ended_by_call`, loft#3079): a store is left behind per pass.
+#[must_use]
+pub fn call_ends_argument() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_CALL_ENDS_ARGUMENT").is_some())
+}
+
+/// `LOFT_NO_BACKING_PER_RECORD=1` — which of a captured local's buffers a closure record takes over
+/// is read per local, not per record (`scopes::capture_builds::backs_an_adopted_capture`,
+/// loft#3079): a buffer only borrowed is released by nobody, and one a closure from before a loop
+/// holds is released by the frame as well.
+#[must_use]
+pub fn backing_per_record() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BACKING_PER_RECORD").is_some())
+}
+
+/// `LOFT_NO_DELIVERED_RECORD_BY_VALUE=1` — a function that returns a closure keeps the last closure
+/// record it built as if that one left, whichever its `return` names (`scopes::get_free_vars`):
+/// one passed to a call after the returned one was built is released by nobody.
+#[must_use]
+pub fn delivered_record_by_value() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_DELIVERED_RECORD_BY_VALUE").is_some())
+}
+
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
 /// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).
@@ -4287,6 +4366,15 @@ pub fn chosen_closure_capture() -> bool {
 pub fn viewed_value_capture() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
+}
+
+/// `LOFT_NO_LOOP_BUILDS_COEXIST=1` — two closures built in opposite arms inside a loop count as
+/// never built on one run (`@FR-L-CapOne`), though two passes run two arms: both own the value
+/// and it is freed twice, and a written scalar both share is not refused.
+#[must_use]
+pub fn loop_builds_coexist() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILDS_COEXIST"))
 }
 
 /// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
@@ -4670,6 +4758,16 @@ pub fn arm_tail_stores() -> bool {
 pub fn lift_view_capture() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
+}
+
+/// `LOFT_NO_VIEWED_LIFT_HANDOFF=1` — a captured local bound a second time to a place read through
+/// `!` or `??` (`k = b.o!`) leaves the store with the compiler temp that holds it, where the
+/// closure record has an owner slot for it: the temp frees it at the frame's end, under a
+/// closure that leaves (`scopes::capture_adoption::viewed_temp_holders`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn viewed_lift_handoff() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_LIFT_HANDOFF"))
 }
 
 /// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` — a literal's work-ref whose store a captured local adopted

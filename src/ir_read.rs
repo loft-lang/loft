@@ -36,7 +36,7 @@ use crate::data_store::{
 use crate::database::{Field as SchemaField, Parts, Stores, Type as SchemaType};
 use crate::keys::{Content, DbRef, Key, Str};
 use crate::lexer::Position;
-use crate::variables::{Function, RestoredVar};
+use crate::variables::{Function, PlaceLiteral, RestoredVar};
 use std::num::NonZeroU8;
 
 /// Rebuild a native [`Value`] from one store `Node` record.
@@ -323,6 +323,19 @@ fn read_dep_list(stores: &Stores, slot: Record, off: u32) -> Vec<u16> {
         .collect()
 }
 
+/// Read `Variable.place_literals`: a whole parameter's offset is -1.
+fn read_place_literals(stores: &Stores, slot: Record) -> Vec<PlaceLiteral> {
+    let v = slot.field_recvec(ds::VAR_PLACE_LITERALS, ds::INT_STRIDE);
+    let at = |i: u32| v.get(i, stores).field_int(stores, 0);
+    (0..v.len(stores) / 3)
+        .map(|k| PlaceLiteral {
+            field: u32::try_from(at(k * 3)).unwrap_or(crate::use_analysis::ANY_FIELD),
+            depth: at(k * 3 + 1) as u8,
+            row: at(k * 3 + 2) as u16,
+        })
+        .collect()
+}
+
 /// Read a `vector<SortKey>` as a `Vec<(String, bool)>`.
 fn read_sort_keys(stores: &Stores, v: ds::RecVector) -> Vec<(String, bool)> {
     (0..v.len(stores))
@@ -509,6 +522,22 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
     );
     for &[d, p] in wrs.as_chunks::<2>().0 {
         data.walk_replaced.entry(d).or_default().push(p as u16);
+    }
+    let answers = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_ANSWERS_ELSEWHERE, ds::INT_STRIDE),
+    );
+    for (d, &packed) in answers.iter().enumerate() {
+        crate::headers::unpack_answer(&mut data, d as u32, packed);
+    }
+    let params = r.field_recvec(ds::DATA_PARAMS_ELSEWHERE, ds::INT_STRIDE);
+    for i in 0..params.len(stores) {
+        crate::headers::unpack_param(&mut data, params.get(i, stores).field_int(stores, 0));
+    }
+    let facts = r.field_recvec(ds::DATA_FACTS_ELSEWHERE, ds::NAMEREF_STRIDE);
+    for d in 0..facts.len(stores) {
+        let lines = facts.get(d, stores).field_str(stores, ds::NAMEREF_NAME);
+        crate::headers::unpack_facts(&mut data, d, lines);
     }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
@@ -978,6 +1007,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut flagged: Vec<(usize, u16)> = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
+    let mut literals: Vec<Vec<PlaceLiteral>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
         for (k, (field, _)) in SIDE_FLAGS.iter().enumerate() {
@@ -987,6 +1017,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
+        literals.push(read_place_literals(stores, vr));
         vars.push(read_restored_var(stores, vr));
     }
     let names_vec = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
@@ -1011,6 +1042,11 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     for (v, list) in join_owners.into_iter().enumerate() {
         if !list.is_empty() {
             f.add_join_owners(v as u16, &list);
+        }
+    }
+    for (v, list) in literals.into_iter().enumerate() {
+        if !list.is_empty() {
+            f.place_literals.insert(v as u16, list);
         }
     }
     f

@@ -268,11 +268,11 @@ impl Cx<'_> {
     fn fields_fn(&self, out: &mut String, tp: u16, fields: &[Field], chains: bool) {
         let shown: Vec<&Field> = fields
             .iter()
-            .filter(|f| {
-                f.name != "enum"
-                    && !f.name.starts_with('#')
-                    && f.other_indexes().first() != Some(&u16::MAX)
+            .enumerate()
+            .filter(|(i, f)| {
+                f.name != "enum" && !f.name.starts_with('#') && Field::group_written(fields, *i)
             })
+            .map(|(_, f)| f)
             .collect();
         let _ = writeln!(
             out,

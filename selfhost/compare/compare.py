@@ -206,7 +206,7 @@ def ownership_sections(file):
             continue
         if not inside:
             continue
-        if ln.startswith("!!") or ln.startswith("  \u26a0") or ln.startswith("  delivery: "):
+        if ln.startswith("!!") or ln.startswith("  \u26a0") or ln.startswith("  delivery: ") or "\t@FR-" in ln:
             overlays.append(ln)
         else:
             verdicts.append(ln)

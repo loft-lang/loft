@@ -14,20 +14,28 @@ pub struct RecipeEntry {
   pub recipe: text,
 }
 
+// The prototype a unit that looks a type up by its name declares: the link unit's table has every
+// type of the program.
+pub const TYPE_NAMED = "loft_ref loft_type_named(loft_cx *cx, loft_str name);";
+
 // Parsed contents of the `LOFT_C_LINK_SEED` file handed to the link unit's build (@PLN249 B9).
 pub struct LinkSeed {
   pub active: boolean,
   pub types: vector<text>,
+  // The types the units parse a text or a JSON value into (`loft_ptp_<ident>`), in `types` too.
+  pub parses: vector<text>,
   pub fns: vector<text>,
   pub sidecars: vector<text>,
   pub calls: vector<text>,
   pub drops: boolean,
+  // A unit looks a type up by its name (`TYPE_NAMED`).
+  pub named: boolean,
   pub net: boolean,
   pub recipes: hash<RecipeEntry[ident]>,
 }
 
 pub fn empty_seed() -> LinkSeed {
-  LinkSeed { active: false, types: [], fns: [], sidecars: [], calls: [], drops: false, net: false, recipes: [] }
+  LinkSeed { active: false, types: [], parses: [], fns: [], sidecars: [], calls: [], drops: false, named: false, net: false, recipes: [] }
 }
 
 // Read and parse `LOFT_C_LINK_SEED` when set.
@@ -59,6 +67,14 @@ pub fn read_seed() -> LinkSeed {
       if id != "" && !s.types.contains(id) {
         s.types += [id];
       }
+    } else if t.starts_with("extern const uint32_t loft_ptp_") && t.ends_with(";") {
+      id = t[31..t.size() - 1].trim();
+      if id != "" && !s.types.contains(id) {
+        s.types += [id];
+      }
+      if id != "" && !s.parses.contains(id) {
+        s.parses += [id];
+      }
     } else if t.starts_with("extern const int64_t loft_fnid_") && t.ends_with(";") {
       fn_nm = t[31..t.size() - 1].trim();
       if fn_nm != "" && !s.fns.contains(fn_nm) {
@@ -69,6 +85,8 @@ pub fn read_seed() -> LinkSeed {
       if sc != "" && !s.sidecars.contains(sc) {
         s.sidecars += [sc];
       }
+    } else if t == TYPE_NAMED {
+      s.named = true;
     } else if t.find("loft_call_") != null {
       pos = t.find("loft_call_")!;
       after = t[pos + 10..t.size()];
@@ -334,6 +352,9 @@ pub fn seeded_kept(seed: LinkSeed) -> vector<text> {
   }
   if seed.drops {
     out += ["loft_drop_closure"];
+  }
+  if seed.named {
+    out += ["loft_type_named"];
   }
   out
 }

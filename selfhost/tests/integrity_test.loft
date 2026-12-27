@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the package tool trusts by (`lil_integrity`, @I77): the digests against published values, a
+// signature against RFC 8032's and against the ways it can be wrong, and the rule for a registry
+// document's two signatures.  The signatures of a chosen document are by the key whose seed is 32
+// times 0x42.
+//
+// CHANNEL: the assertions.
+use lil_integrity;
+
+const DOCUMENT = "{{\"schema_version\": 1}}";
+const KEY = "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12";
+const RAW = "51caaa2ed9f1e4c6a822474f3c5b582026f572a0be10c6c8742b3e417ba23196436c65c0d78a2b0c62e57ec6b8370e67ea74c2d49fc04d7708da71fb517fb10b";
+const PREFIXED = "593dfe474f52e16e0f47045a2f1153677dc49f35447ac775c9cbd5522aa00c54c6395ef20c04f24d7529752a41db7b519a6f98424a1ff3abed8922fe92e5d20d";
+
+fn nibble(c: integer) -> integer { if c >= 97 { c - 87 } else { c - 48 } }
+
+fn unhex(t: text) -> vector<u8> {
+  out: vector<u8> = [];
+  for i in 0..size(t) / 2 { out += [((nibble(t.byte_at(2 * i)) * 16 + nibble(t.byte_at(2 * i + 1))) & 255) as u8]; }
+  out
+}
+
+fn bytes(t: text) -> vector<u8> {
+  out: vector<u8> = [];
+  for i in 0..size(t) { out += [(t.byte_at(i) & 255) as u8]; }
+  out
+}
+
+fn key(t: text) -> vector<integer> { [for b in unhex(t) { b as integer }] }
+
+fn zeros(n: integer) -> text {
+  out = "";
+  for _ in 0..n { out += "00"; }
+  out
+}
+
+fn of(n: integer) -> vector<u8> { [for _ in 0..n { 97 as u8 }] }
+
+fn word(v: lil_integrity::Verdict) -> text { "{v}" }
+
+fn changed(v: vector<u8>, at: integer) -> vector<u8> {
+  out: vector<u8> = [];
+  for b in v { out += [if b#index == at { ((b as integer ^ 1) & 255) as u8 } else { b }]; }
+  out
+}
+
+#test
+fn test_the_digests() {
+  assert(lil_integrity::sha256_hex(bytes("hello world")) == "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9", "sha256 of a word");
+  // Each length around the end of a block, where the padding takes one more.
+  sums256 = "";
+  sums512 = "";
+  for n in [0, 55, 56, 63, 64, 65, 111, 112, 119, 120, 127, 128, 1000] {
+    sums256 += lil_integrity::sha256_hex(of(n));
+    sums512 += lil_integrity::sha512_hex(of(n));
+  }
+  assert(lil_integrity::sha256_hex(bytes(sums256)) == "dc78817221e607111eb811644f940beafe405bddcbf39d61aa5dbbdf5cb5df3e", "sha256 by length");
+  assert(lil_integrity::sha512_hex(bytes(sums512)) == "e6c8b8cf0a464df7566b1baf31fdef258ca4536afb40470c2ad2e37d4a2a11a729072bd23740cd88a00e9760e65340898e9b150f11fd2f3384ad06dbcdf7c065", "sha512 by length");
+}
+
+#test
+fn test_a_promised_digest() {
+  data = bytes("hello world");
+  promised = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
+  assert(lil_integrity::sha256_problem(data, promised) == "", "the same bytes");
+  assert(lil_integrity::sha256_problem(data, promised.to_uppercase()) == "", "written in capitals");
+  told = lil_integrity::sha256_problem(changed(data, 3), promised);
+  assert(told.contains("sha256 mismatch") && told.contains(lil_integrity::sha256_hex(changed(data, 3))), "one bit: {told}");
+}
+
+#test
+fn test_the_signatures_of_rfc_8032() {
+  assert(lil_integrity::signed_by(key("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"), [], unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")), "test 1, nothing signed");
+  assert(lil_integrity::signed_by(key("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"), unhex("af82"), unhex("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")), "test 3, two bytes");
+  assert(!lil_integrity::signed_by(key("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"), unhex("af82"), unhex("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")), "another's key");
+}
+
+#test
+fn test_a_wrong_signature() {
+  doc = bytes(DOCUMENT);
+  assert(lil_integrity::signed_by(key(KEY), doc, unhex(RAW)), "as it was made");
+  assert(!lil_integrity::signed_by(key(KEY), changed(doc, 0), unhex(RAW)), "another document");
+  assert(!lil_integrity::signed_by(key(KEY), doc, changed(unhex(RAW), 0)), "its first half changed");
+  assert(!lil_integrity::signed_by(key(KEY), doc, changed(unhex(RAW), 40)), "its second half changed");
+  assert(!lil_integrity::signed_by(key(KEY), doc, unhex("51caaa2ed9f1e4c6a822474f3c5b582026f572a0be10c6c8742b3e417ba2319630405b1df2ed3d64388276699731ed7bea74c2d49fc04d7708da71fb517fb11b")), "its second half a whole order larger");
+  // The origin as a key and as a signature's point: every document would be signed.
+  origin = "01" + zeros(31);
+  assert(!lil_integrity::signed_by(key(origin), doc, unhex(origin + zeros(32))), "a key of small order");
+}
+
+#test
+fn test_the_verdict_on_a_document() {
+  doc = bytes(DOCUMENT);
+  keys = [key(KEY)];
+  raw = unhex(RAW);
+  prefixed = unhex(PREFIXED);
+  none: vector<u8> = [];
+  index = lil_integrity::FOR_INDEX;
+  assert(word(lil_integrity::document_verdict(keys, index, doc, raw, prefixed, true)) == "Signed", "both");
+  assert(word(lil_integrity::document_verdict(keys, index, doc, raw, prefixed, false)) == "Signed", "the prefixed one decides");
+  assert(word(lil_integrity::document_verdict(keys, lil_integrity::FOR_ADVISORIES, doc, raw, prefixed, true)) == "NotSigned", "signed as another document");
+  assert(word(lil_integrity::document_verdict(keys, index, doc, raw, changed(prefixed, 0), true)) == "NotSigned", "a right raw one beside a wrong one");
+  assert(word(lil_integrity::document_verdict(keys, index, doc, raw, none, true)) == "Signed", "the raw one alone, for now");
+  assert(word(lil_integrity::document_verdict(keys, index, doc, raw, none, false)) == "Malformed", "the raw one alone, later");
+  assert(word(lil_integrity::document_verdict(keys, index, doc, none, none, true)) == "Malformed", "no signature");
+  assert(word(lil_integrity::verdict([], doc, raw)) == "NoKeys", "nobody to trust");
+  assert(word(lil_integrity::verdict(lil_integrity::trusted_keys(), doc, raw)) == "NotSigned", "a signer the tool does not know");
+  assert(len(lil_integrity::trusted_keys()) == 4, "the trust roots");
+}

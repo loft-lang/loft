@@ -1,5 +1,6 @@
 uncarried	0
 port	selfhost/src/el_headers.loft
 port	selfhost/src/header_write.loft
+port	selfhost/src/type_rows.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc	selfhost/src/header_write.loft
 registered	tests/ir_schema_roundtrip.rs	Rust integration test verifying IR roundtrip; kept out of .loft comments to preserve rs_names.pin

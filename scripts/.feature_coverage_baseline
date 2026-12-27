@@ -17,8 +17,8 @@ lib/loft_cgen/src/cgen_tables.loft
 lib/loft_cgen/src/cgen_text.loft
 lib/loft_cgen/src/cgen_texts.loft
 lib/loft_cgen/src/cgen_vr.loft
-lib/loft_cgen/src/cgen_win.loft
 lib/loft_cgen/src/cgen_w.loft
+lib/loft_cgen/src/cgen_win.loft
 lib/loft_cgen/src/loft_cgen.loft
 lib/loft_ir/src/el_ir.loft
 lib/loft_ir/src/frame.loft
@@ -50,6 +50,7 @@ lib/loft_vm/src/fill_run.loft
 lib/loft_vm/src/native_names.loft
 lib/loft_vm/src/native_table.loft
 lib/loft_vm/src/state_ops.loft
+selfhost/src/el.loft
 selfhost/src/el_cell.loft
 selfhost/src/el_compare.loft
 selfhost/src/el_diag.loft
@@ -57,18 +58,16 @@ selfhost/src/el_drop.loft
 selfhost/src/el_ex_append.loft
 selfhost/src/el_ex_assign.loft
 selfhost/src/el_ex_base.loft
-selfhost/src/el_ex_bind.loft
 selfhost/src/el_ex_builtin.loft
 selfhost/src/el_ex_copy.loft
 selfhost/src/el_ex_deliver.loft
 selfhost/src/el_ex_link.loft
 selfhost/src/el_ex_match.loft
 selfhost/src/el_ex_pattern.loft
-selfhost/src/el_expressions.loft
 selfhost/src/el_ex_proof.loft
 selfhost/src/el_ex_tuple.loft
 selfhost/src/el_ex_walk.loft
-selfhost/src/el.loft
+selfhost/src/el_expressions.loft
 selfhost/src/el_refhome.loft
 selfhost/src/el_retpromo.loft
 selfhost/src/el_tret.loft
@@ -81,8 +80,8 @@ selfhost/src/frontend.loft
 selfhost/src/ir_capture_ownership.loft
 selfhost/src/ir_elem_pairs.loft
 selfhost/src/ir_hoist.loft
-selfhost/src/ir_passes.loft
 selfhost/src/ir_pass_tree.loft
+selfhost/src/ir_passes.loft
 selfhost/src/ir_vr_plan.loft
 selfhost/src/ir_vr_rewrite.loft
 selfhost/src/ir_vr_shape.loft

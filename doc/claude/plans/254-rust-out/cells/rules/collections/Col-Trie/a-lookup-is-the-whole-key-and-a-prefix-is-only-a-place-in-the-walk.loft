@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Col-Trie`: an exact lookup answers the WHOLE key.  A proper prefix of a held key, a proper
+// extension of one and an absent key that sorts between two held ones are each absent, while a
+// prefix slice still finds the keys that carry the prefix.
+//
+// CHANNEL: the assertions and the leak gate.
+struct W { w: text, v: integer }
+
+fn build() -> trie<W[w]> {
+  [W { w: "zz", v: 4 }, W { w: "abf", v: 3 }, W { w: "abc", v: 1 }, W { w: "abd", v: 2 }]
+}
+
+#test
+fn test_the_held_keys_answer_themselves() {
+  t = build();
+  assert(t["abc"]?.v == 1 && t["abd"]?.v == 2 && t["abf"]?.v == 3 && t["zz"]?.v == 4, "a held key");
+}
+
+#test
+fn test_a_prefix_an_extension_and_a_key_between_are_absent() {
+  t = build();
+  assert(t["ab"] == null, "a proper prefix of three keys");
+  assert(t["a"] == null, "a shorter prefix");
+  assert(t["abcd"] == null, "a proper extension");
+  assert(t["abe"] == null, "between abd and abf");
+  assert(t[""] == null, "the empty key");
+}
+
+#test
+fn test_the_prefix_slice_finds_what_carries_it() {
+  t = build();
+  s = "";
+  for e in t["ab"..] { s += "{e.w},"; }
+  assert(s == "abc,abd,abf,", "under ab: {s}");
+}

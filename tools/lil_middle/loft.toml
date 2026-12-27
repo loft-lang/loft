@@ -8,6 +8,5 @@ name = "lil_middle"
 version = "0.1.0"
 loft = ">=2026.12"
 
-[program]
+[library]
 entry = "../../selfhost/bench/lil_middle.loft"
-tier = "semantics"

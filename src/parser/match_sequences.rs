@@ -393,7 +393,7 @@ impl Parser {
                 arms.push(alt);
             }
             if has_wildcard {
-                self.lexer.has_token(",");
+                self.match_arm_separator();
                 // @FR-M-Wild — the enum and scalar paths' twin: a total `_` or bare binding
                 // takes every vector, so an arm after it can never be selected.  Breaking
                 // straight to the closing brace reported "Expect token }", which named no
@@ -2070,9 +2070,8 @@ impl Parser {
                 arms.push(alt);
             }
 
+            self.match_arm_separator();
             if has_wildcard {
-                self.lexer.has_token(",");
-                self.lexer.has_token(";");
                 // @FR-M-Wild — as in the slice, enum and scalar matches: an arm after a total
                 // `_` can never be selected, and is refused saying so (not "Expect token }").
                 if !self.lexer.peek_token("}") {
@@ -2087,14 +2086,6 @@ impl Parser {
                     continue;
                 }
                 break;
-            }
-            if self.lexer.peek_token("}") {
-                self.lexer.has_token(",");
-                self.lexer.has_token(";");
-            } else {
-                // optional arm separator
-                self.lexer.has_token(",");
-                self.lexer.has_token(";");
             }
             // Backstop for the invariant declared at `arm_start`: a whole arm parsed
             // without consuming a token means no later iteration can consume one

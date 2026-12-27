@@ -45,6 +45,7 @@ TEXT = {
     "fixtures-unreleased": "scripts/sync-fixtures.sh --check-unreleased",
     "label-guard": "node tools/label_guard_selftest.mjs",
     "contract-trailer": "python3 scripts/contract_labels.py --self-test",
+    "manifest-names": "python3 scripts/manifest_names.py check",
 }
 
 # Compile, need a loft or the index, or report what is red by design: run by name only.
@@ -74,6 +75,8 @@ BY_NAME = {
     "fixtures-pinned": "scripts/sync-fixtures.sh --check",
     "registry-coverage": "scripts/check_registry_coverage.sh",
     "contract-goldens": "BASE_REF={base} make check-contract-goldens",
+    # What no loft program sees of `src/c`, asked in C (@PLN254 R17): needs a C compiler alone.
+    "c-runtime": "python3 src/c/tests/run.py",
     "loft-format": "target/release/loft fmt --check selfhost lib",
 }
 

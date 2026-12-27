@@ -281,6 +281,10 @@ pub struct Variable {
   // @PLN91 — the other stores a `??` temp or an arm-bound vector may deliver
   // (`Function::join_owners`, loft#1721 / loft#1726): read by the scope pass's capture analysis
   pub join_owners: vector<integer>,
+  // `@FR-P-Cap-View` — the places reached through this parameter that a record literal is written
+  // into field by field (`Function::place_literals`), three numbers each: the byte offset (-1 for
+  // the whole parameter), the element reads on the way, the type row of what it holds
+  pub place_literals: vector<integer>,
   // @FR-O-Witness — the owner witness `__own_<name>` of a mixed-ownership local (u16::MAX = none);
   // read by both emitters, so it must survive the snapshot exactly as `skip_free` does
   pub owner_witness: integer,
@@ -419,6 +423,14 @@ pub struct Data {
   // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
   // parameter (`Data::walk_replaced`), read by the store checker
   pub walk_replaced: vector<integer>,
+  // By definition number: what a function placed from its header answers its caller, packed
+  // (`own::pack_answer`); 0 for any other.  Empty where the program places no function.
+  pub answers_elsewhere: vector<integer>,
+  // What placed functions do to their parameters (`param_walk::pack_param`), sorted.
+  pub params_elsewhere: vector<integer>,
+  // By definition number: every `@fact` a function placed from its header carries, one
+  // `<name> <answer>` line each (`own::placed_fact`); "" for any other.
+  pub facts_elsewhere: vector<NameRef>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------
@@ -705,6 +717,8 @@ pub struct RunGen {
 // row how each element moves from the row to the argument (`parallel::tuple_row_plan`): per
 // element its offset in the row, its stored width, its argument width and its kind (0 copied,
 // 1 a text inflated to a `Str`, 2 a function number widened to a fn-ref with no closure).
+// `pack` is the type a queue's rows are packed as in one store (`lower::par_packed_type`), -1
+// where each keeps the store its worker made, and `pack_size` the bytes of one.
 pub struct RunWorker {
   pub def: integer,
   pub input: integer,
@@ -712,6 +726,8 @@ pub struct RunWorker {
   pub texts: integer,
   pub dests: integer,
   pub row: vector<integer>,
+  pub pack: integer,
+  pub pack_size: integer,
 }
 
 // A persisted root type's sidecar (`schema_sidecar::LayoutIdentity`, as the C backend's

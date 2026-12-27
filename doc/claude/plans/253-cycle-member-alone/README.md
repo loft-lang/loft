@@ -4,10 +4,9 @@
 
 Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind
 `LOFT_PLACE_OVER_PARSED`), P3a and most of P3a′.  With `LOFT_RENUMBER_VARS` and
-`LOFT_PIN_RETURN_CLASS` on in both builds, 71 of the 79 files in the last census give their cut
-alone (§ The census); both switches are off by default.  Open: the 8 other files, the two
-defaults, P1, P3b, P3c, P4, P5 and P6.  The census is older than the tree: the large `use`
-cycle of `selfhost/src` has since grown to 135 files, so step 1 below measures again.
+`LOFT_PIN_RETURN_CLASS` on in both builds, each of the 135 files of the elaborator's cycle gives
+its cut alone (census on `7b173d8a74`; § The census is the older one of 79); both switches are
+off by default.  Open: the two defaults, P1, P3b, P3c, P4, P5 and P6, each by its steps below.
 
 This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
 because it changes what a build concludes, not only how it is scheduled.
@@ -34,23 +33,34 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 
 | step | item | proven by | Rust | loft in loft |
 |---|---|---|---|---|
-| 1a | recount and census on the present tree | done for the elaborator's cycle, 135 files on `7c012dcf8f`: 131 equal their cuts; 3 differ in a wrapper's name in a comment (step 2), `el_ex_assign` in one record buffer (3b) | built | step 9 |
+| 1a | recount and census on the present tree | the elaborator's cycle, 135 files on `7b173d8a74`: every one equals its cut | built | step 9 |
 | 1b | the same for `lil_middle`, `lil_vm` and `cgen` | a table of every file | open | step 9 |
-| 2 | B4, a type's number in a `@type` comment | the files of that row equal their cuts | open | open |
-| 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut; a two-file guard | open | open |
-| 3b | `el_ex_assign` (`el_ex_deliver` on the older tree): a work ref numbered before an argument | equals its cut; the census has no row that differs; a two-file guard | open | open |
+| 2 | B4, a type's number in a `@type` comment: the wrapper is named by its element's identity | the census of `7b173d8a74`; guard `a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first` | built | the same name written (`cgen_link`); its census is step 9 |
+| 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut in the census of `7c012dcf8f`; guard `a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration` | built | open |
+| 3b | `el_ex_assign`: a placed callee read later taken as one without a body on pass 2; and a work ref numbered before an argument | equals its cut; the census has no row that differs; guard `a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later`; a guard for the number is owed | built, its census open | open |
+| 3c | what the elaborator's cycle does not hold: generated pairs of files that use each other (`probes/cycle_member/cycle_pairs.py`, shapes `records`, `values` and `mixed`) | no seed differs over 500 of each shape, on the build that closes the plan | built: the causes cured are 3d–3f; equal so far: `records` 1–40, 101–200 and 400–458, `values` 1–40 and 101–391, `mixed` 1–250 but for 20, 46 and 228, which are `loft#3041`'s and equal with its cure | open |
+| 3d | a body moved into its store twin (`f@hs`): the callee it only reads asked as placed, and its calls in the header's `@calls`, without which `in_call_cycles` missed the cycle too | guard `a_lone_member_sees_through_a_body_moved_into_its_store_twin` | built | the first half open; loft in loft splits no body |
+| 3e | a frame-result twin called across files (`Cx::body_seen`) | guard `no_unit_calls_a_frame_result_twin_of_another_files_function` | built | open |
+| 3f | the borrows the body sweep gave a return, where the final walk drops them: the header line `@swept` | guard `a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return`; no line where the two agree | built | open |
 | 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | open | 5b |
 | 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
-| 5a | the header lines loft in loft lacks (`@value @holders @mentions @returns @declared @params @never_mints @buffer @closure_params @shared @vector @keyed`) and the facts `rebind_safe`, `buffer_complete`, `return_class` | `.hdr.keys` equal to Rust's on the cycle probe | built | open |
+| 5a | the header lines loft in loft lacks, written and read: most `@fact`s, `@value @holders @mentions @declared @closure_params @shared @vector @keyed`, `@components` | the checks and the state of each line: [placed-facts.md](placed-facts.md) | building | `@returns`, `@never_mints`, `@buffer`, `@params` and nine facts: built; the rest open |
 | 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs | built, switches off | open |
 | 5c | the lone job's walk order, from `@mentions` | lone units equal to Rust's on the cycle probe | built | open |
 | 5d | a file with a parse error answers alone as in a whole build | the same diagnostics at the same place and the same exit code (`a_library_that_does_not_parse_answers_alone_as_in_a_whole_build`); a panic seen once (`types.rs`, index 65535, `el_ex_assign_link.loft` with `if … is NdBlock {`, on `a15298cbee`) found and cured, which that edit alone does not give again | the exit code: built; the panic: open | open |
+| 5e | loft in loft: a header whose file names a vector of a library's nullable (`vector<r::Row?>`) is placed: its reader makes the tuples, vector wrappers and nullable records a header names, as Rust's does (`el_headers::make_stubs`) | [the programs](probes/lil/library-edits.md) § 5e answer right; then `loft#3041`'s cells for a stored `reference<T>` over a `T?` payload, which are untested in loft in loft | n/a | built; the cells open |
+| 5f | loft in loft: the link unit holds the number and the row of each type a stored unit names, one that only a library's body makes included (`link_types::adopt`) | [the program](probes/lil/library-edits.md) § 5f answers right after each edit | n/a | built |
+| 5g | a callee's return class read off a body that `(R-TailSelf)` made a loop, where its header holds the class before that rewrite (`mixed` seed 12): settled at the end of the scope pass (`Data::settled_classes`), under `LOFT_PIN_RETURN_CLASS` | guard `a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped`; `mixed` seeds 20 and 46 are `loft#3041`'s and equal with its cure | built | open, with 5b |
+| 5h | loft in loft: a body that travels in a header (a generic, a written `&text` parameter) is stored as the parse left it, its type and definition numbers as places in the header's keys (`type_rows`, `headers::map_value`) | [`library_bodies.py`](probes/lil/library_bodies.py) on the executable of `selfhost/front/loft.loft`; [the programs](probes/lil/library-edits.md) § 5h | built | built; the whole `lil_check` open |
+| 5i | loft in loft: a constant of a library that holds an enum value (`pub const PICK = r::Blue;`) is refused as "a constant of this kind: TyEnum" | a program that reads it prints `Blue` in a whole build and in a per-file one, before and after an edit of the library; a suite cell | n/a | open |
+| 5j | a library's unit is the same text in every program but for two things, neither of which is read wrong: a generator's frame carries its function's number in names only that unit uses (`loft_gen<d>`), and `type_of` reads rows the unit holds beside the numbers it asks them by | `a_librarys_unit_holds_no_number_of_the_program_it_was_built_for` without `unnumbered`, and with a body for `type_of`, red before the cure | open | open |
+| 5k | loft in loft: a build from source calls a library function's copy variant (`n_first_cp2`), where Rust's per-file build, from source or from the header, calls the function itself | the consumer's unit of `placed_answers.py`'s second program is the same text from source and from the header, and equal to Rust's | built | open |
 | 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
 | 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
 | 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
 | 8a | `LOFT_PLACE_OVER_PARSED` on by default and removed | the driver's lone jobs run without it | open | open |
 | 8b | P3b's rest and P3c: every read of a callee's body | a header line, or a comparison that shows the read does not matter, per site | open | open |
-| 8c | each header entry this plan added (`@calls`, `rebind_safe`, `buffer_complete`, `return_class`) is needed | a guard red without it, and its size over `lil_elab`'s headers | open | open |
+| 8c | each header entry this plan added (`@calls`, `@swept`, `rebind_safe`, `buffer_complete`, `return_class`) is needed | a guard red without it, and its size over `lil_elab`'s headers | open | open |
 | 8d | P5: every member of every cycle in loft's tree, from any start and in shuffled order | units equal their cuts; front end, memory and C compile per file against the 2-minute bar | open | step 9 |
 | 9 | P6: the elaborator in loft in loft, whole and each file alone | its units equal Rust's; its whole build finishes, with its time (it did not in 50 minutes on 2026-12-24) | n/a | open |
 | 10 | the temporary traces `LOFT_TRACE_CLAIMS` and `LOFT_TRACE_WALK_MOVE` removed | no site reads them | open | n/a |
@@ -345,7 +355,7 @@ What the 57 units and the 2 refusals hold, by blocker:
   each file alone call the shared `n_pick`.  Only a build without headers makes
   `n_pick_cp1`.  So `argument_view@cp4`'s caller is in `el_ex_member` itself, and its
   decision differs alone; that is re-measured once B18's walk is joined.
-- **B4 — a type's number in its name.**  A comment line names `vector<Group>#10329` in the
+- **B4 — fixed (step 2): a type's number in its name.**  A comment line names `vector<Group>#10329` in the
   cut and `#12008` alone (`el_buffers`); 14 such names program-wide, and the `main__` type
   comments differ in 20 files.
 - **B5 — what the program has once lands in its first unit.**  `el_walk` alone holds the

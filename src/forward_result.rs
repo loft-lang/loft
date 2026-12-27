@@ -219,7 +219,7 @@ fn admit(
     };
     let h = *h;
     let callee = data.def(*f);
-    if !callee.is_loft_defined()
+    if !data.loft_defined(*f)
         || callee.hidden_return_buffer_attr() != Some(args.len() - 1)
         || callee.returns_borrowed_view()
         || !matches!(callee.returned().peel_link(), Type::Vector(_, _))

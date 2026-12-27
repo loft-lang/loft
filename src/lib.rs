@@ -522,6 +522,7 @@ pub mod log_config;
 pub mod logger;
 pub mod lower;
 pub mod manifest;
+pub mod manifest_names;
 pub mod native_adopt;
 pub mod native_artifact;
 pub mod native_gate;

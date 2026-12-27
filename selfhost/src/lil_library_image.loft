@@ -1,0 +1,35 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I73 — the image a loft keeps of the standard library it elaborated, by name.  An image answers for
+// the sources it was made from and for the program that made it: another of either is another name, so
+// an edited `default/` is never answered from the image of the one before it.
+
+use lil_registry_cache;
+
+// Every `*.loft` of `sources` by name and content, and the program by size and time.
+pub fn key(sources: text, program: text) -> text {
+  h1 = 5381;
+  h2 = 216613626;
+  names = [for n in list_dir(sources) ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
+  said = if exists(program) { "{file(program).size} {mtime(program)}" } else { "" };
+  parts = [lil_registry_cache::bytes_of(said)];
+  for n in names {
+    parts += [lil_registry_cache::bytes_of(n), read_bytes("{sources}/{n}") ?? []];
+  }
+  for p in parts {
+    for b in p {
+      h1 = ((h1 * 33) ^ b) & 1073741823;
+      h2 = ((h2 * 65599) + b) & 1073741823;
+    }
+    h1 = ((h1 * 33) ^ 255) & 1073741823;
+    h2 = ((h2 * 65599) + 255) & 1073741823;
+  }
+  "{h1:08x}{h2:08x}"
+}
+
+pub fn path(cache: text, sources: text, program: text, width32: boolean) -> text {
+  "{cache}/loft-lil-std-{key(sources, program)}{if width32 { "-w32" } else { "" }}.store"
+}

@@ -1273,6 +1273,21 @@ refusal names it.
 
 Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), as written.
 
+* **D-bind-73** *(opened 2026-12-26, CLOSED 2026-12-26; loft#3106)* — `(B-Disturb)`, re-keying: a
+  key written through the lookup itself (`h[1]!.n = 9`) was accepted, and the record stayed filed
+  under its old key.  Only a record bound to a name first was asked.  The compound form asked it
+  of its hidden temp, by the byte offset alone: `h[1]!.n += 9` wrote a copy, and so did
+  `h[1]!.ii.n += 9`, whose field is no key and only sits at the key's offset.  The question is now
+  asked of the place as it is written (`Parser::refuse_looked_up_key_write`), and
+  `note_key_field_write` compares the record's type as well.  A tuple key is held against its
+  whole field, so a write of one member counts.  Guards:
+  `loft-suite/rules/binding/B-Disturb/3106-*`.
+* **D-bind-74** *(opened 2026-12-26, CLOSED 2026-12-26; loft#3108)* — the same where the lookup
+  stands in a function that answers its record by `&`: `at(h).n = 9`.  What the answer depends on
+  does not settle it (`kid(h)`, a record inside the element, depends on `h` alike), so the callee's
+  returned values are read once every body is final (`Parser::check_key_writes`), through its
+  locals, its parameters and the functions it answers for.  Guards:
+  `loft-suite/rules/binding/B-Disturb/3108-*`.
 * **D-bind-72** *(opened 2026-12-23, CLOSED 2026-12-23)* — `(B-View)`: a struct-enum bound from
   a call that borrows its argument was copied.  `u = id(n)`, `id` answering `{Attr(n)}` (O-Move)
   and `u` only read, took a copy when the result was a struct-enum, a parameter not declared

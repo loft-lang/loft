@@ -1,11 +1,13 @@
 uncarried	0
 port	selfhost/src/el_ex_name.loft
 port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_subpattern.loft
 registered	@FR-H-Stride	the port reads a linked element through its id and a narrow one at its declared width in the elaborator's base file (`linked_record`, `elem_read`)	selfhost/src/el_ex_base.loft
 registered	@FR-G-Mono	the port marks a type variable's slice element read with its stride marker in the elaborator's base file (`type_var_elem_stride`, `slice_elem`)	selfhost/src/el_ex_base.loft
 registered	@PLN165	the port marks a type variable's slice element read with its stride marker in the elaborator's base file (`type_var_elem_stride`)	selfhost/src/el_ex_base.loft
-registered	@FR-P-Cap-Fresh	the port materialises a rest or a run into a fresh vector in the elaborator's pattern file (`slice_vector`)	selfhost/src/el_ex_pattern.loft
 registered	@FR-H-Alloc	the port refuses a projected repetition field of a heap type (`slice_vector`: "a projected repetition field of this type"), so it makes no field view
 registered	loft#2544	the port reads an `is` capture list in the syntax library (`is_cap_next`)	lib/loft_syntax/src/syntax.loft
 registered	loft#1870	A `reference<E>` field to a struct enum is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft
 registered	loft#1579	The recursive `reference<E>` shape the cycle refusal asks for is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft
+registered	@FR-P-Range	The look-ahead past a literal of a slice element; the port parses the whole pattern first and meets a range as a node of its own (`PRange`).	selfhost/src/el_ex_pattern.loft

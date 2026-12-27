@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The name of the standard library's image (`lil_library_image`, @I73): the same sources and program
+// give the same name, an edit, an added or a renamed file, another program and the other width each
+// give another.
+//
+// CHANNEL: the assertions — the names.
+use lil_library_image;
+
+fn library(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-image-{name}-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/default");
+  _ = file("{d}/default/01_code.loft").write("fn a() {{}}\n");
+  _ = file("{d}/default/02_images.loft").write("fn b() {{}}\n");
+  _ = file("{d}/loft").write("program\n");
+  d
+}
+
+fn named(d: text) -> text { lil_library_image::path("/c", "{d}/default", "{d}/loft", false) }
+
+#test
+fn test_the_same_is_the_same() {
+  d = library("same");
+  first = named(d);
+  _ = file("{d}/default/notes.txt").write("not a source\n");
+  assert(named(d) == first && first.starts_with("/c/loft-lil-std-") && first.ends_with(".store"), first);
+}
+
+#test
+fn test_each_difference_is_another_name() {
+  d = library("other");
+  seen = [named(d), lil_library_image::path("/c", "{d}/default", "{d}/loft", true)];
+  // (The same size, so only the content tells.)
+  _ = file("{d}/default/02_images.loft").write("fn c() {{}}\n");
+  seen += [named(d)];
+  _ = file("{d}/default/03_more.loft").write("fn d() {{}}\n");
+  seen += [named(d)];
+  _ = delete("{d}/default/03_more.loft");
+  _ = file("{d}/default/04_more.loft").write("fn d() {{}}\n");
+  seen += [named(d)];
+  _ = file("{d}/loft").write("another program\n");
+  seen += [named(d)];
+  // (What moves from one file to the next.)
+  _ = file("{d}/default/01_code.loft").write("fn a() {{}}\nfn");
+  _ = file("{d}/default/02_images.loft").write(" c() {{}}\n");
+  seen += [named(d)];
+  for a in 0..len(seen) { for b in 0..a { assert(seen[a]! != seen[b]!, "{a} and {b}: {seen[a]!}"); } }
+}

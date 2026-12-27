@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 — writes the loft runner's operator table from the standard library's `#loft`
-// templates: `create <default dir> <state.loft> <fill.loft> [--missing | --slots | --reads |
+// templates, and beside it `op_table.loft`, their names: `create <default dir> <state.loft> <fill.loft> [--missing | --slots | --reads |
 // --refused]` — `state.loft` says which `State` methods are ported.
 // Prints how many operators are carried; `--missing` lists the `#rust` templates without a
 // `#loft` one, `--slots` the operators in slot order, `--reads` each one's operand and stack
@@ -46,6 +46,11 @@ fn main() {
   out = file(args[2]);
   if !out.write(create::generate(e, state_src)).ok() {
     eprintln("cannot write {args[2]}");
+    exit(2);
+  }
+  names = "{args[2]![0..(args[2]!.rfind("/") ?? -1) + 1]}op_table.loft";
+  if !file(names).write(create::generate_names(e)).ok() {
+    eprintln("cannot write {names}");
     exit(2);
   }
   gone = create::missing(e, state_src);

@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Render`: in a value written as JSON (`:j`) a quote and a backslash are escaped, a control
+// character is escaped, and a space (the first character above them) and any other character pass
+// through as they are, wherever they stand in the text.
+//
+// CHANNEL: the assertions.
+struct T { t: text }
+
+fn json(t: text) -> text {
+  v = T { t: t };
+  "{v:j}"
+}
+
+#test
+fn test_what_is_escaped() {
+  assert(json("x\"é\"y") == "{{\"t\":\"x\\\"é\\\"y\"}}", "quotes among other characters: {json("x\"é\"y")}");
+  assert(json("a\\b") == "{{\"t\":\"a\\\\b\"}}", "a backslash: {json("a\\b")}");
+  assert(json("a\nb\tc") == "{{\"t\":\"a\\nb\\tc\"}}", "line and tab: {json("a\nb\tc")}");
+}
+
+#test
+fn test_what_passes_through() {
+  assert(json(" ") == "{{\"t\":\" \"}}", "a space alone: {json(" ")}");
+  assert(json("né 漢") == "{{\"t\":\"né 漢\"}}", "beyond ASCII: {json("né 漢")}");
+}

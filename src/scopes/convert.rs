@@ -585,7 +585,7 @@ impl Scopes<'_> {
                 ls.splice(tail..tail, at_end);
             }
         }
-        let expr = if ls.is_empty() || bl.result == Type::Void {
+        let mut expr = if ls.is_empty() || bl.result == Type::Void {
             Value::Null
         } else {
             ls.pop().unwrap()
@@ -639,8 +639,9 @@ impl Scopes<'_> {
                         with_frees.extend(ncc_text_preinits(cond, function));
                         with_frees.push(v_set(tmp, (**cond).clone()));
                         with_frees.extend(cond_frees);
-                        let branch =
+                        let mut branch =
                             Value::If(Box::new(Value::Var(tmp)), then.clone(), els.clone());
+                        self.stage_conditions(&mut branch, function, data);
                         with_frees.push(match pos {
                             Some(p) => Value::Span(Box::new((p, branch))),
                             None => branch,
@@ -648,10 +649,11 @@ impl Scopes<'_> {
                         continue;
                     }
                 }
-                let stmt = match pos {
+                let mut stmt = match pos {
                     Some(p) => Value::Span(Box::new((p, inner))),
                     None => inner,
                 };
+                self.stage_conditions(&mut stmt, function, data);
                 let frees = ncc_text_frees(&stmt, function, data);
                 with_frees.extend(ncc_text_preinits(&stmt, function));
                 with_frees.push(stmt);
@@ -664,7 +666,7 @@ impl Scopes<'_> {
         // consumes the temp (`len(s.name ?? "")`, `t.0 + len(t.1 ?? "")`) copies out the
         // number and leaves the String to nobody: one orphan per call (loft#1357).  Hoist the
         // value first, then free what it consumed, and let the tail be the hoisted scalar.
-        let mut expr = expr;
+        self.stage_conditions(&mut expr, function, data);
         if !matches!(expr, Value::Null)
             && matches!(
                 bl.result,
@@ -807,6 +809,50 @@ fn ncc_text_frees(node: &Value, function: &Function, data: &Data) -> Vec<Value> 
     out.into_iter()
         .map(|(v, _)| call("OpFreeText", v, data))
         .collect()
+}
+
+impl Scopes<'_> {
+    /// `@FR-H-FreeAll` — each condition inside `node` that consumes a `??` text (`else if (t ??
+    /// "") == k`) becomes a block that answers its boolean once the text is released: an arm may
+    /// leave, and an `if` that answers a text or a list is no statement whose end releases it.
+    /// Stops at a block, which did its own.
+    fn stage_conditions(&mut self, node: &mut Value, function: &mut Function, data: &Data) {
+        match node {
+            Value::Span(b) => self.stage_conditions(&mut b.1, function, data),
+            Value::Set(_, inner) | Value::Return(inner) => {
+                self.stage_conditions(inner, function, data);
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.stage_conditions(op, function, data);
+                }
+            }
+            Value::If(cond, then, els) => {
+                let frees = ncc_text_frees(cond, function, data);
+                if !frees.is_empty() {
+                    self.ret_temp_counter += 1;
+                    let name = format!("__cond_{}", self.ret_temp_counter);
+                    let tmp = function.add_temp_var(&name, &Type::Boolean);
+                    self.var_scope.insert(tmp, self.scope);
+                    self.var_order.push(tmp);
+                    let mut operators = ncc_text_preinits(cond, function);
+                    operators.push(v_set(tmp, std::mem::replace(&mut **cond, Value::Null)));
+                    operators.extend(frees);
+                    operators.push(Value::Var(tmp));
+                    **cond = Value::Block(Box::new(Block {
+                        name: "condition",
+                        operators,
+                        result: Type::Boolean,
+                        scope: self.scope,
+                        var_size: 0,
+                    }));
+                }
+                self.stage_conditions(then, function, data);
+                self.stage_conditions(els, function, data);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The `__ncc_N = ""` initialisations a statement owes before it, for the `??` temps

@@ -4494,8 +4494,38 @@ impl FnWriter<'_> {
         self.rec_ptrs.push((r, pa, pl));
     }
 
-    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop (so its
-    /// length is fixed there) and the range's end read from that length, the counters are
+    /// `@FR-R-Base` — does the vector the header `held` describes keep its length throughout loop
+    /// `b`?  Every access the loop writes without an index test asks this: the counter clause's
+    /// reads and writes and the split.  A header derived on each access (`loft_vh_fresh`), and one
+    /// taken again after a statement of this loop (`apart::growth_args`: a callee may remove as
+    /// well as grow), says no length the loop can rely on.
+    fn length_fixed(&self, b: &Block, held: &str) -> bool {
+        if held.starts_with("loft_vh_fresh") {
+            return false;
+        }
+        if !self.grown_headers.contains(held) {
+            return true;
+        }
+        let Some(root) = self
+            .headers
+            .iter()
+            .flat_map(|f| f.iter())
+            .find(|(_, h, _)| h == held)
+            .map(|(p, _, _)| p.0)
+        else {
+            return false;
+        };
+        !b.operators.iter().any(|op| {
+            op.any_node(&mut |n| {
+                matches!(n, Value::Set(x, _) if *x == root)
+                    || crate::opt::apart::growth_args(n, self.cx.data)
+                        .is_some_and(|xs| xs.contains(&root))
+            })
+        })
+    }
+
+    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop with its
+    /// length fixed there (`length_fixed`) and the range's end read from that length, the counters are
     /// inside `v` — at least 0 (the range starts at 0) and below the end — when the body assigns
     /// none of them.  Recorded for the loop's duration; `counter_index` reads it.
     /// `LOFT_NO_COUNTER_IN_RANGE=1` records nothing.
@@ -4519,6 +4549,7 @@ impl FnWriter<'_> {
             .iter()
             .filter(|r| r.end == *end)
             .filter_map(|r| self.held_vector(&r.vec).map(|h| (h, r.local, r.via)))
+            .filter(|(h, _, _)| self.length_fixed(b, h))
             .collect();
         if held.is_empty() {
             return;
@@ -6151,8 +6182,9 @@ impl FnWriter<'_> {
     /// hold: an exclusive counted range seeded at 0 whose end variable only the iterator names
     /// and whose counters the body never assigns; a body of at most 1200 IR nodes (the bound
     /// `(R-Peel)` puts on its copies); and at least one OTHER vector read or written at a counter
-    /// through a header the loop holds with its base fixed (a vector the loop grows is re-derived
-    /// on each access, `loft_vh_fresh`, and its length is not fixed).  Answers the end variable,
+    /// through a header the loop holds with its base fixed (a vector the loop grows or hands to a
+    /// call is re-derived on each access, `loft_vh_fresh`, or after the statement,
+    /// `grown_headers`, and its length is not fixed).  Answers the end variable,
     /// the index the iterator steps, the headers and the counters an access may index them by.
     fn split_plan(&self, b: &Block) -> Option<(u16, u16, Vec<String>, Vec<u16>)> {
         if crate::env_once!(std::env::var("LOFT_NO_COUNTER_SPLIT").is_ok_and(|v| v != "0")) {
@@ -6209,7 +6241,7 @@ impl FnWriter<'_> {
                     return;
                 };
                 let ours = self.in_range.iter().any(|(c, hh)| c == ix && *hh == h);
-                if !ours && !h.starts_with("loft_vh_fresh") && !heads.contains(&h) {
+                if !ours && !heads.contains(&h) && self.length_fixed(b, &h) {
                     heads.push(h);
                 }
             });
