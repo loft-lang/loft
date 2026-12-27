@@ -302,6 +302,44 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
 
 // `collect_views_to_materialise`'s second answer: the views written back into their own place
 // after that place was written (`view-written-back`, `@FR-B-View`, `@FR-B-Disturb`).
+// `collect_views_to_materialise`'s condemned-view list for `advice[view-copied]` (`@FR-H-Materialise`).
+pub struct CopiedView {
+  pub view: integer,
+  pub container: integer,
+  pub cause: integer,
+  pub via: integer,
+  pub line: integer
+}
+
+pub fn copied_views_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, def_line: integer) -> vector<CopiedView> {
+  w = blank_vw(f);
+  reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);
+  w.line = def_line;
+  w.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
+  walk_root_id(w, cache, b, code, scope_link_reaim::empty_id_tree());
+  record_condemned_backs(w, scope_write_back::end_backs(w.wb));
+  wt = scope_call_writes::written_through_locals(b, code, cache.cw_done, cache.cw_mask);
+  if env_variable("LOFT_NO_CLOSURE_WRITE_THROUGH") == null {
+    scope_call_writes::closure_written_captures(b, code, cache.cw_done, cache.cw_mask, wt);
+  }
+  out: vector<CopiedView> = [];
+  for o in w.out {
+    v = o#index;
+    nm = scope_fn::fn_label(f, v);
+    if o < 0 || nm.starts_with("_plink") || nm.starts_with("__vplace") || nm.starts_with("__ref_") || !wt.contains(v) {
+      continue;
+    }
+    d = w.dists[w.out_c[v]!]!;
+    cause = if d.replaced { REASSIGNED } else if d.rebuilt { OVERWRITTEN } else { d.cause };
+    if cause == WRITTEN || cause == WRITTEN_THROUGH {
+      continue;
+    }
+    line = if d.line == 0 { def_line } else { d.line };
+    out += [CopiedView { view: v, container: d.container, cause: cause, via: d.via, line: line }];
+  }
+  out
+}
+
 pub fn written_backs_on(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<WriteBack> {
   w = blank_vw(f);
   reset_walk(w, cache, b, d_nr, code, f, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "", true);

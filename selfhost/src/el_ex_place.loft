@@ -124,6 +124,21 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
               break;
             }
             el_vars::make_independent(vars, w, dep);
+            if !e.first_pass && e.context >= 0 {
+              vname = el_vars::name_of(vars, w);
+              cname = el_vars::name_of(vars, dep);
+              if !vname.starts_with("_") && !cname.starts_with("_") {
+                fname = binds::original_name(el::def(e, e.context));
+                rpos = el::pos_at(e, e.at);
+                rkey = "{vname}\t{k}\t{cname}\t{fname}\t{rpos.line}";
+                if !e.rekey_notes.contains(rkey) {
+                  e.rekey_notes += [rkey];
+                  diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "view-copied", "in `{fname}`, `{vname}` was copied out of `{cname}` because `{k}` is one of `{cname}`'s keys — writing a key through an element would leave it reachable by no key at all. Writes through `{vname}` no longer reach `{cname}`; to change a key, re-insert with `{cname}[key] = value`.", rpos.file, rpos.line, 0);
+                  diagnostics::fix_last(e.diags, "finish with `{vname}` before line {rpos.line}", "writes through `{vname}` are meant to reach `{cname}`", "move · @F106");
+                  diagnostics::fix_last(e.diags, "bind `{vname}` again after line {rpos.line}", "`{vname}` should name the place as `{cname}` holds it after the change", "move · @F106");
+                }
+              }
+            }
             break;
           }
         }

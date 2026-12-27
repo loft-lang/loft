@@ -12,6 +12,7 @@
 use scope_capture_adoption;
 use lex::*;
 use ir;
+use binds;
 use syntax;
 use el;
 use el_types;
@@ -22,6 +23,7 @@ use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
 use el_ex_base;
+use el_registry_hint;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -50,6 +52,234 @@ struct SynDiagState {
   // is wider than the `&` (`Parser::refuse_amp_operand`).
   wide_amp: integer = -1,
   wide_compare: integer = -1,
+  loop_depth: integer = 0,
+  slot_names: vector<text> = [],
+  slot_structs: vector<integer> = [],
+  slot_depths: vector<integer> = [],
+  slot_nulled: vector<text> = [],
+}
+
+fn amp_rhs_links_place(p: syntax::Syntax, rhs: integer?, amp_vars: const vector<text>) -> boolean {
+  if rhs == null { return false; }
+  inner = match p.nodes[rhs!]! { SUnary { op, e } => if op == "&" && e != null { e! } else { -1 }, _ => -1 };
+  cur = inner;
+  #ends "each step peels one paren or postfix wrapper of the finite syntax tree"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SParen { e } => { cur = e ?? -1; }
+      SPostfix { e } => { cur = e ?? -1; }
+      _ => { break; }
+    }
+  }
+  if cur < 0 || cur >= len(p.nodes) { return false; }
+  match p.nodes[cur]! {
+    SMember { call } => !call,
+    SIndex => true,
+    STupleGet => true,
+    SName { name, member } => member == "" && amp_vars.contains(name),
+    _ => false
+  }
+}
+
+fn slot_index(st: SynDiagState, nm: text) -> integer {
+  for s in st.slot_names {
+    if s == nm { return s#index; }
+  }
+  -1
+}
+
+fn clear_slot_nulled(st: &SynDiagState, nm: text) -> vector<text> {
+  out: vector<text> = [];
+  kept: vector<text> = [];
+  pre = "{nm}\t";
+  for entry in st.slot_nulled {
+    if entry.starts_with(pre) {
+      out += [entry[size(pre)..]];
+    } else {
+      kept += [entry];
+    }
+  }
+  st.slot_nulled = kept;
+  out
+}
+
+fn set_slot_link(st: &SynDiagState, nm: text, sd: integer, depth: integer) {
+  si = slot_index(st, nm);
+  if si >= 0 {
+    st.slot_structs[si] = sd;
+    st.slot_depths[si] = depth;
+  } else {
+    st.slot_names += [nm];
+    st.slot_structs += [sd];
+    st.slot_depths += [depth];
+  }
+}
+
+fn var_struct_in_def(b: ir::Bundle, def: ir::Definition?, st: SynDiagState, nm: text) -> integer {
+  si = slot_index(st, nm);
+  if si >= 0 {
+    return st.slot_structs[si]!;
+  }
+  if def == null { return -1; }
+  for v in def!.variables.variables {
+    if v.name == nm && len(v.type_def) > 0 {
+      bt = el_types::base(el_types::peel_link(v.type_def[0]!));
+      match bt {
+        TyReference { n } => {
+          if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name.starts_with("__nullable<") {
+            for va in b.data.definitions {
+              if va.def_type == el::DT_ENUM_VALUE && va.parent == n && va.name == "Some" && len(va.attributes) > 0 {
+                match el_types::base(va.attributes[0]!.typedef[0] ?? ir::TyVoid) {
+                  TyReference { n: pn } => { return pn; }
+                  _ => {}
+                }
+              }
+            }
+          }
+          return n;
+        }
+        TyEnum { n, is_ref } => if is_ref {
+          if n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.name.starts_with("__nullable<") {
+            for va in b.data.definitions {
+              if va.def_type == el::DT_ENUM_VALUE && va.parent == n && va.name == "Some" && len(va.attributes) > 0 {
+                match el_types::base(va.attributes[0]!.typedef[0] ?? ir::TyVoid) {
+                  TyReference { n: pn } => { return pn; }
+                  _ => {}
+                }
+              }
+            }
+          }
+          return n;
+        },
+        _ => {}
+      }
+    }
+  }
+  -1
+}
+
+fn field_out_of_line_target(b: ir::Bundle, sd: integer, fname: text) -> integer {
+  if sd < 0 || sd >= len(b.data.definitions) { return -1; }
+  for a in b.data.definitions[sd]!.attributes {
+    if !a.constant && a.name == fname {
+      ft = a.typedef[0] ?? ir::TyVoid;
+      if ft is TyOptional {
+        od = binds::out_of_line_def(b, ft);
+        if od != null { return od!; }
+      }
+      return -1;
+    }
+  }
+  -1
+}
+
+fn record_amp_slot_bind(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, st: &SynDiagState, lhs_nm: text, inner_u: integer?) {
+  if lhs_nm == "" || inner_u == null { return; }
+  cur = inner_u!;
+  #ends "peels paren or postfix `!` down the finite syntax tree"
+  while cur >= 0 && cur < len(p.nodes) {
+    match p.nodes[cur]! {
+      SParen { e } => { cur = e ?? -1; }
+      SPostfix { op, e } => if op == "!" { cur = e ?? -1; } else { break; },
+      _ => { break; }
+    }
+  }
+  if cur < 0 || cur >= len(p.nodes) { return; }
+  match p.nodes[cur]! {
+    SMember { e: recv, name: fnm, call } => {
+      if call || recv == null { return; }
+      rcur = recv!;
+      #ends "peels paren or postfix `!` on receiver"
+      while rcur >= 0 && rcur < len(p.nodes) {
+        match p.nodes[rcur]! {
+          SParen { e } => { rcur = e ?? -1; }
+          SPostfix { op, e } => if op == "!" { rcur = e ?? -1; } else { break; },
+          _ => { break; }
+        }
+      }
+      if rcur < 0 || rcur >= len(p.nodes) { return; }
+      base_nm = match p.nodes[rcur]! { SName { name: bn, member: bm } => if bm == "" { bn } else { "" }, _ => "" };
+      if base_nm == "" { return; }
+      _ = clear_slot_nulled(st, lhs_nm);
+      if base_nm == lhs_nm {
+        return;
+      }
+      bsd = var_struct_in_def(b, def, st, base_nm);
+      tsd = field_out_of_line_target(b, bsd, fnm);
+      if tsd >= 0 {
+        set_slot_link(st, lhs_nm, tsd, st.loop_depth);
+      }
+    }
+    _ => {}
+  }
+}
+
+fn check_walk_or_write_syn(cx: el::El, b: ir::Bundle, st: &SynDiagState, target: integer, op: text, is_amp_rhs: boolean, rhs: integer?) {
+  if op != "=" || rhs == null { return; }
+  // `cur.g = null` records `g` as cleared on `cur`.
+  match cx.p.nodes[target]! {
+    SMember { e: recv, name: fnm, call } => {
+      if !call && recv != null && cx.p.nodes[rhs!]! is SNull {
+        rnm = match cx.p.nodes[recv!]! { SName { name: bn, member: bm } => if bm == "" { bn } else { "" }, _ => "" };
+        if rnm != "" && slot_index(st, rnm) >= 0 {
+          key = "{rnm}\t{fnm}";
+          if !st.slot_nulled.contains(key) {
+            st.slot_nulled += [key];
+          }
+        }
+      }
+      return;
+    }
+    _ => {}
+  }
+  lhs = match cx.p.nodes[target]! { SName { name: tn, member: tm } => if tm == "" { tn } else { "" }, _ => "" };
+  if lhs == "" { return; }
+  nulled = clear_slot_nulled(st, lhs);
+  if is_amp_rhs { return; }
+  si = slot_index(st, lhs);
+  if si < 0 || st.loop_depth <= st.slot_depths[si]! { return; }
+  sd = st.slot_structs[si]!;
+  rcur = rhs!;
+  #ends "peels paren or postfix `!` on rhs"
+  while rcur >= 0 && rcur < len(cx.p.nodes) {
+    match cx.p.nodes[rcur]! {
+      SParen { e } => { rcur = e ?? -1; }
+      SPostfix { op: pop, e } => if pop == "!" { rcur = e ?? -1; } else { break; },
+      _ => { break; }
+    }
+  }
+  if rcur < 0 || rcur >= len(cx.p.nodes) { return; }
+  written = match cx.p.nodes[rcur]! {
+    SMember { e: recv, name: fnm, call } => {
+      if call || recv == null { "" } else {
+        bcur = recv!;
+        #ends "peels paren or postfix `!` on rhs receiver"
+        while bcur >= 0 && bcur < len(cx.p.nodes) {
+          match cx.p.nodes[bcur]! {
+            SParen { e } => { bcur = e ?? -1; }
+            SPostfix { op: pop2, e } => if pop2 == "!" { bcur = e ?? -1; } else { break; },
+            _ => { break; }
+          }
+        }
+        rbase = if bcur >= 0 && bcur < len(cx.p.nodes) { match cx.p.nodes[bcur]! { SName { name: rbn, member: rbm } => if rbm == "" { rbn } else { "" }, _ => "" } } else { "" };
+        if rbase == lhs { fnm } else { "" }
+      }
+    }
+    _ => ""
+  };
+  if written == "" || field_out_of_line_target(b, sd, written) < 0 { return; }
+  dropped: vector<text> = [];
+  for a in b.data.definitions[sd]!.attributes {
+    if !a.constant && a.name != written && field_out_of_line_target(b, sd, a.name) >= 0 && !nulled.contains(a.name) {
+      dropped += [a.name];
+    }
+  }
+  if len(dropped) == 0 { return; }
+  gone = join([for f in dropped { "`{lhs}.{f}`" }], " and ");
+  clear = join([for f in dropped { "{lhs}.{f} = null;" }], " ");
+  el::warn_past(cx, "walk-or-write", el::past_node(cx, rhs!), "to step down, write `{lhs} = &{lhs}.{written}` — `{lhs} = {lhs}.{written}` writes the field `{lhs}` names and drops {gone} with the node; to drop it on purpose, write `{clear}` first");
+  diagnostics::fix_last(cx.diags, "step with `{lhs} = &{lhs}.{written}`", "the loop walks down the tree", "references `&T` · @F21");
+  diagnostics::fix_last(cx.diags, "write `{clear}` before it", "the node and {gone} are meant to go", "references `&T` · @F21");
 }
 
 fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -1097,7 +1327,9 @@ fn walk_fn_syn_diags(
         walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
       }
       if body != null {
+        st.loop_depth += 1;
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        st.loop_depth -= 1;
       }
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
@@ -1123,7 +1355,11 @@ fn walk_fn_syn_diags(
         add_live_var(st, bn);
       }
       if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
-      if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
+      if body != null {
+        st.loop_depth += 1;
+        walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        st.loop_depth -= 1;
+      }
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
@@ -1135,7 +1371,9 @@ fn walk_fn_syn_diags(
       collect_is_binders(cx.p, cond, false, st);
       walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
       if body != null {
+        st.loop_depth += 1;
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
+        st.loop_depth -= 1;
       }
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
@@ -1179,6 +1417,7 @@ fn walk_fn_syn_diags(
             if !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) { st.skip_scope_name = lname; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
+            record_amp_slot_bind(cx.p, b, def, st, lname, inner_u);
           }
           _ => {}
         }
@@ -1300,7 +1539,11 @@ fn walk_fn_syn_diags(
         match tnd {
           SName { name: tn2 } => {
             if st.plain_vars.contains(tn2) && !st.amp_vars.contains(tn2) {
-              el::diag_error(cx, at, "`{tn2}` was bound without `&`, so it holds a copy of its own; it cannot also link a place");
+              if (env_variable("LOFT_NO_BIND_SPELLING_REFUSE") ?? "") == "" && amp_rhs_links_place(cx.p, rhs, st.amp_vars) {
+                el::diag_past(cx, diagnostics::DG_ERROR, "link-of-a-copy", el::past_node(cx, rhs!), "`{tn2}` was bound without `&`, so it holds a copy of its own; it cannot also link a place. Spell its first bind `&` to link both places in turn, or use a second name for the link");
+                diagnostics::fix_last(cx.diags, "bind the link under a second name: `{tn2}_link = &…`", "`{tn2}` is meant to keep its own copy, and the place is wanted beside it", "references · @F21");
+                diagnostics::fix_last(cx.diags, "spell `{tn2}`'s first bind with `&`", "`{tn2}` is meant to name places in turn, writing through to each", "references · @F21");
+              }
             } else if !st.amp_vars.contains(tn2) {
               st.amp_vars += [tn2];
             }
@@ -1310,6 +1553,7 @@ fn walk_fn_syn_diags(
       } else if plain_lhs != "" && !st.amp_vars.contains(plain_lhs) && !st.plain_vars.contains(plain_lhs) {
         st.plain_vars += [plain_lhs];
       }
+      check_walk_or_write_syn(cx, b, st, target, op, is_amp_rhs, rhs);
       if plain_lhs == "" && !is_amp_lhs {
         walk_fn_syn_diags(cx, b, def, target, is_gen, false, st);
       }
@@ -1342,6 +1586,7 @@ fn walk_fn_syn_diags(
             if plain_lhs != "" && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
             if inner_u != null { walk_fn_syn_diags(cx, b, def, inner_u!, is_gen, false, st); }
             st.skip_scope_name = prev_skip;
+            record_amp_slot_bind(cx.p, b, def, st, plain_lhs, inner_u);
           }
           _ => {}
         }
@@ -1954,10 +2199,21 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         if body != null {
           fn_has_file_or_cursor_var(e.p, body!, st.index_ok_vars);
           def_opt: ir::Definition? = null;
+          fn_line = e.p.line[at] ?? -1;
           for d in b.data.definitions {
-            if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
+            if d.def_type == 1 && d.source == el::MAIN_SOURCE && (d.name == "n_{fnm}" || (d.position.line == fn_line && binds::original_name(d) == fnm)) {
               def_opt = d;
               break;
+            }
+          }
+          if def_opt != null {
+            for va in def_opt!.variables.variables {
+              if va.argument && len(va.type_def) > 0 {
+                asd = binds::slot_link_def(b, va.type_def[0]!);
+                if asd != null {
+                  set_slot_link(st, va.name, asd!, 0);
+                }
+              }
             }
           }
           is_gen = is_iterator_syn_type(e.p, ret);
@@ -2075,6 +2331,11 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
     el::refuse(e, "a call of an unknown function: {name}");
     return;
   }
+  reg_hint = el_registry_hint::fn_hint(e, name);
+  if reg_hint != "" {
+    el::diag_error(e, at, reg_hint);
+    return;
+  }
   cands: vector<text> = [];
   for d in e.b.data.definitions {
     private = e.source != el::STD_SOURCE && d.source == el::STD_SOURCE && !d.pub_visible;
@@ -2129,6 +2390,12 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
       if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
         msg = "`{name}` is not a type here — a type variable is a type only inside the definition whose header declares it; declare it on this one (`fn f<{name}>(x: {name})`) or name a type";
       }
+    }
+  }
+  if msg == "" {
+    as_bound0 = len([for bd in e.b.data.definitions if bd.bounds.contains(d) { 1 }]) > 0;
+    if !as_bound0 {
+      msg = el_registry_hint::type_hint(e, "Undefined type", name);
     }
   }
   if msg == "" {

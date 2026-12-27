@@ -974,7 +974,7 @@ pub fn dot_variant_object(e: el::El, vars: el_vars::Vars, sla: integer, lit_node
   f0 = if len(fields) > 0 { match e.p.nodes[fields[0]!] { SFieldInit { name: fn0 } => fn0, _ => "" } } else { "" };
   if vd < 0 || el::def(e, vd).def_type != el::DT_ENUM_VALUE || len(el::def(e, vd).attributes) == 0 || f0 == "" || attr_nr(el::def(e, vd), f0) < 0 {
     if !e.first_pass {
-      el::diag_error(e, sla, "Expect token ;");
+      el::error_past(e, sla, "Expect token ;");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -983,7 +983,7 @@ pub fn dot_variant_object(e: el::El, vars: el_vars::Vars, sla: integer, lit_node
     src = el::def(e, dnr).source;
     q = if src == e.source { "" } else { el_diag::qualifier_of(e, src) };
     lib_pre = if q != "" && !q.contains("::") { "{q}::" } else { "" };
-    el::diag_error(e, sla, "`{parent}.{member}` is the variant with every field at its default, and does not take fields — build it with `{lib_pre}{parent}::{member} {{ … }}` or `{lib_pre}{member} {{ … }}`");
+    el::error_past(e, sla, "`{parent}.{member}` is the variant with every field at its default, and does not take fields — build it with `{lib_pre}{parent}::{member} {{ … }}` or `{lib_pre}{member} {{ … }}`");
   }
   kept_hint = vars.enum_hint;
   vars.enum_hint = dnr;

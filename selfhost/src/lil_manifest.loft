@@ -30,7 +30,12 @@ pub struct Manifest {
   // `[triggers]`: whether its methods load it without a `use`, and the functions that do too.
   pub triggers: boolean,
   pub builders: vector<text>,
+  pub c_shim: vector<text> = [],
+  pub runtime_libs: vector<text> = [],
+  pub rust_native_refused: boolean = false,
 }
+
+pub const RUST_NATIVE_REFUSED = "a package's own native library (`[library] native`, `[native] crate`) is no longer loaded: loft builds a package's native part itself, from C. List the C sources under `[c] shim = \"c/<file>.c\"` and bind each function with a `#c` declaration in the package's loft source";
 
 // `line` up to a `#` that is not inside a string.
 fn before_comment(line: text) -> integer {
@@ -71,9 +76,26 @@ fn listed(v: text) -> vector<text> {
   [for part in v.split(',') if quoted_text(part) != "" { quoted_text(part) }]
 }
 
+fn csv_or_listed(raw_rhs: text) -> vector<text> {
+  v = raw_rhs.trim();
+  if v.starts_with("[") {
+    return listed(v);
+  }
+  out: vector<text> = [];
+  for part in scalar(v).split(',') {
+    item = part.trim();
+    if item != "" {
+      out += [item];
+    }
+  }
+  out
+}
+
 pub fn read(content: text) -> Manifest {
   out = Manifest { name: "", version: "", entry: "", repository: "", loft: "", api_floor: "", data_floor: "", data_bridge: "", width32: false, dependencies: [], triggers: false, builders: [] };
   table = "";
+  has_rust_native = false;
+  has_component = false;
   for raw in content.split('\n') {
     line = raw[0..before_comment(raw)].trim();
     if line.starts_with("[") {
@@ -85,7 +107,8 @@ pub fn read(content: text) -> Manifest {
       continue;
     }
     key = line[0..eq].trim();
-    v = scalar(line[eq + 1..size(line)].trim());
+    rhs_raw = line[eq + 1..size(line)].trim();
+    v = scalar(rhs_raw);
     if table == "[package]" && key == "name" {
       out.name = v;
     } else if table == "[package]" && key == "version" {
@@ -104,14 +127,29 @@ pub fn read(content: text) -> Manifest {
       out.width32 = v == "true";
     } else if (table == "[library]" || table == "[package]") && key == "entry" {
       out.entry = v;
+    } else if table == "[library]" && key == "native" {
+      has_rust_native = true;
+    } else if table == "[native]" && key == "crate" {
+      has_rust_native = true;
+    } else if table == "[native]" && key == "component" && v != "" {
+      has_component = true;
+    } else if table == "[native]" && (key == "runtime-libs" || key == "runtime_libs") {
+      out.runtime_libs += csv_or_listed(rhs_raw);
+    } else if table == "[native.functions]" || table == "[native.wasm]" {
+      has_rust_native = true;
+    } else if table == "[c]" && key == "shim" {
+      out.c_shim = csv_or_listed(rhs_raw);
+    } else if table == "[c]" && key == "libs" {
+      out.runtime_libs += csv_or_listed(rhs_raw);
     } else if table == "[triggers]" && key == "enabled" {
       out.triggers = v == "true";
     } else if table == "[triggers]" && key == "builders" {
-      out.builders = listed(line[eq + 1..size(line)]);
+      out.builders = listed(rhs_raw);
     } else if table == "[dependencies]" {
       out.dependencies += [Dependency { name: key, value: v }];
     }
   }
+  out.rust_native_refused = has_rust_native && !has_component;
   out
 }
 

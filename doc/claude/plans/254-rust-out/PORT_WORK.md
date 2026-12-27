@@ -325,9 +325,6 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 
 | Order | What is missing | Seen |
 |---|---|---|
-| 5 | Seven codes that no source file of the port holds: `view-copied`, `walk-or-write`, `avoidable-copy`, `link-of-a-copy`, `text-parse-may-fail`, `shadowed-by-method`, `lib-flag-override` | search |
-| 6 | An unknown function gets no hint that a published package exports one of that name (loft#789) | read |
-| 7 | `loft install` does not say that a package with a C shim needs a C compiler, or that one with a native library of its own cannot be used | read |
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
