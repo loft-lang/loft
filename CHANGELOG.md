@@ -796,6 +796,18 @@ the field the enum's type if it must hold either.
 released `v`, and the program stopped with a store freed twice.  One of them now does.  Two such
 closures that both change one number are refused, as they are outside a loop.
 
+**A closure made in a loop keeps what it reads.**  `for x in v { if x.n == k { return fn() { x.n }; } }`
+handed out a closure that read a list already released, and gave a wrong number without a word.  So
+did a closure over a part of a value without a name (`v = made(i).items`), and one over an element
+of that part or a link into it.
+
+**A list that a closure may keep runs each `drop` when no closure kept it.**  With
+`v = rows(i); if c { f = fn() { v[0]!.n }; }` in a loop, the elements of the passes that made no
+closure were released without their `operator drop`, or at the function's end.
+
+**A list a call answers runs each `drop` in a function called from a loop.**  `x = pair(i)` in such a
+function was built in a buffer the caller uses again, and the elements' `operator drop` never ran.
+
 **A closure that keeps a loop's variable keeps the list it came from.**  After
 `for x in v { f = fn() { x.n }; }`, ending `f` ran the `drop` of one element and skipped the others.
 All of them now run, once, also for a list with no name of its own (`for x in made()`).
