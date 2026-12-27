@@ -75,6 +75,24 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
+  match e.p.nodes[n] {
+    SStructLit { at: fat0, name: sn0, member: sm0, via: slv0, fields: fs0, base: sb0 } => {
+      if ends_with(slv0, ".") {
+        o0 = el_ex_object::dot_variant_object(e, vars, fat0, n, sn0, sm0, slv0, fs0, sb0);
+        if v >= 0 {
+          if vars.bind_declares && !el_types::is_unknown(o0.tp) && !(o0.tp is TyNever) {
+            _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o0.tp));
+          }
+          if e.first_pass {
+            return ex(ir::NdNull, ir::TyRewritten { inner: el_types::without_deps(o0.tp) });
+          }
+          return ex(el_ir::v_set(v, o0.code), ir::TyRewritten { inner: el_types::without_deps(o0.tp) });
+        }
+        return o0;
+      }
+    },
+    _ => {}
+  }
   name = "";
   qual = "";
   fields: vector<integer> = [];
@@ -1767,8 +1785,8 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           vd = -1;
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
-            SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vb == null && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
+            SStructLit { name: vn, member: vm, via: vv, fields: vf, base: vb } => {
+              if vb == null && !ends_with(vv, ".") && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
                 vd = el::qualified_def(e, vn, vm);
                 if (vd < 0 || el::def(e, vd).parent != sed) && el::def(e, sed).instance_of >= 0 {
                   ivd = el::variant_of(e, sed, if vm == "" { vn } else { vm });

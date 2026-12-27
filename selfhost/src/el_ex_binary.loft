@@ -108,6 +108,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
   a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  el_ex_vector::check_known_operand(e, vars, a, l);
   if a.tp is TyVoid && void_left_operator(op) {
     no_left_value(e, l, op);
     _ = el_ex_assign::expression(e, vars, r);
@@ -138,6 +139,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     }
   }
   b = el_ex_assign::expression(e, vars, r);
+  el_ex_vector::check_known_operand(e, vars, b, r);
   refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
   vars.wide_lit_ok = keep_bin_wlo;

@@ -2385,7 +2385,10 @@ pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
 // Rewrite an enum-qualified variant literal node into its plain spelling, in place.
 pub fn unqualify_literal(e: el::El, n: integer) {
   match e.p.nodes[n] {
-    SStructLit { at, name, member, fields, base } => {
+    SStructLit { at, name, member, via, fields, base } => {
+      if ends_with(via, ".") {
+        return;
+      }
       v = qualified_variant(e, name, member);
       // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
       // qualified, and `object_expr` reads it under its enum.)

@@ -1703,7 +1703,7 @@ fn site_followed_by_dot(e: el::El, vars: el_vars::Vars) -> boolean {
 }
 
 // `def_nr` / `any_source_nr` skipping another source's `<T>` placeholder (`@FR-G-Gen-Scope`).
-fn visible_def_nr(e: el::El, name: text) -> integer {
+pub fn visible_def_nr(e: el::El, name: text) -> integer {
   d = el::def_nr(e, name);
   if d >= 0 && el_types::is_type_var_placeholder(e, d) && el::def(e, d).source != e.source { -1 } else { d }
 }

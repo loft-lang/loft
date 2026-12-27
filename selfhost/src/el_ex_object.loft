@@ -963,6 +963,44 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   true
 }
 
+// loft#1733, loft#2097 — `Sh.Dot { r: 1 }` / `lib::Sh.Dot { r: 1 }`: when the qualifier names
+// a struct-enum whose variant `member` carries the opening field, report the two constructor
+// spellings and elaborate the literal against that enum's variant so nothing cascades.
+pub fn dot_variant_object(e: el::El, vars: el_vars::Vars, sla: integer, lit_node: integer, name: text, member: text, via: text, fields: vector<integer>, base: integer?) -> Ex {
+  dnr = -1;
+  if via == "." {
+    if el_vars::var(vars, name) < 0 && !el::use_exists(e, name) {
+      dnr = el_ex_name::visible_def_nr(e, name);
+    }
+  } else {
+    dnr = el_ex_name::via_enum(e, name, via[..-1], member);
+    if dnr < 0 {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
+  vd = if dnr >= 0 && (el::def(e, dnr).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: dnr, is_ref: true, dep: [] } { el::variant_of(e, dnr, member) } else { -1 };
+  f0 = if len(fields) > 0 { match e.p.nodes[fields[0]!] { SFieldInit { name: fn0 } => fn0, _ => "" } } else { "" };
+  if vd < 0 || el::def(e, vd).def_type != el::DT_ENUM_VALUE || len(el::def(e, vd).attributes) == 0 || f0 == "" || attr_nr(el::def(e, vd), f0) < 0 {
+    if !e.first_pass {
+      el::diag_error(e, sla, "Expect token ;");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  parent = el::def(e, dnr).name;
+  if !e.first_pass {
+    src = el::def(e, dnr).source;
+    q = if src == e.source { "" } else { el_diag::qualifier_of(e, src) };
+    lib_pre = if q != "" && !q.contains("::") { "{q}::" } else { "" };
+    el::diag_error(e, sla, "`{parent}.{member}` is the variant with every field at its default, and does not take fields — build it with `{lib_pre}{parent}::{member} {{ … }}` or `{lib_pre}{member} {{ … }}`");
+  }
+  kept_hint = vars.enum_hint;
+  vars.enum_hint = dnr;
+  lit_name = if via == "." { parent } else { name };
+  rx = object_expr(e, vars, lit_name, member, fields, base, lit_at: sla, lit_node: lit_node);
+  vars.enum_hint = kept_hint;
+  rx
+}
+
 pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1, lit_node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");

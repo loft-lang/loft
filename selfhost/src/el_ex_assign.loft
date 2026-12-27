@@ -1463,7 +1463,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
-    SStructLit { at: sla, name, member, via: slv, fields, base } => if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
+    SStructLit { at: sla, name, member, via: slv, fields, base } => if ends_with(slv, ".") {
+      el_ex_object::dot_variant_object(e, vars, sla, n, name, member, slv, fields, base)
+    } else if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else if el_ex_object::forward_literal(e, vars, name, member, sla) {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
