@@ -52,8 +52,8 @@ impl Parser {
         holder: &Type,
         member: &Type,
     ) -> Option<u16> {
-        if !member.depend().is_empty()
-            || !crate::data::is_dbref(member.base())
+        if !crate::data::is_dbref(member.base())
+            || !member.depend().is_empty()
             || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_MEMBER_HOLD").is_some())
         {
             return None;
@@ -4028,9 +4028,13 @@ impl Parser {
                         self.tuple_member_not_a_literal(code);
                     }
                 } else {
-                    let holder_tp = t.clone();
+                    // Only a record that borrows nothing can need holding.
+                    let holder = matches!(t.base(), Type::Reference(_, held) if held.is_empty())
+                        .then(|| t.clone());
                     t = self.field(code, t);
-                    if let Some(w) = self.hold_member_of_temp(code, &holder_tp, &t) {
+                    if let Some(holder) = holder
+                        && let Some(w) = self.hold_member_of_temp(code, &holder, &t)
+                    {
                         t = t.with_deps(&crate::data::Deps::frame1(w));
                     }
                 }

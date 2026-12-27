@@ -976,6 +976,10 @@ pub enum ViewCause {
 /// The cause decides the advice line; `line` and `via` exist only so the F9 refusal can point
 /// its caret at the statement responsible instead of at the whole function.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts of one event, any of which holds without the others"
+)]
 pub(super) struct Disturbance {
     pub(super) cause: ViewCause,
     /// Source line of the statement that disturbed the container.
@@ -1000,6 +1004,9 @@ pub(super) struct Disturbance {
     /// it cannot see into: the cause stays `Reshaped`, which decides what ends; this only picks
     /// the SENTENCE, since the callee itself removes nothing.
     pub(super) opaque: bool,
+    /// A new value written over the place of a pattern's capture: the capture keeps the value it
+    /// matched because that is what it means (`@FR-P-Cap-View`), so the author is not told.
+    pub(super) covers: bool,
     /// Non-zero when recorded by a LOOP's whole-body shake: the nesting level of that loop
     /// (1 = outermost).  The shake runs at the loop's head, before the body is walked, so it
     /// stands for a disturbance somewhere INSIDE the body and carries the loop's line.  The
