@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Writes the UNIT-VARIANT edge image (loft#3042): variants without fields that have a method,
+// as a field, in a vector and in a keyed record, beside a variant with fields.  Written ONCE
+// into `unit-variant-2026.12.0/` by the release 2026.12.0, which gave such a variant no tag —
+// its layout says size 0 and every such value is stored as null — and never written again.
+// `a_variant_without_fields_and_with_a_method_is_carried` in `tests/store_upgrade.rs` reads it.
+//
+// Env: LOFT_GOLDEN_DIR (the directory the image goes to).
+
+enum Mix { Dot, Sq { side: integer }, Gap }
+fn area(self: Dot) -> integer { 1 }
+fn area(self: Sq) -> integer { self.side * self.side }
+fn area(self: Gap) -> integer { 7 }
+struct R { k: integer, m: Mix }
+struct W { a: integer, one: Mix, two: Mix, v: vector<Mix>, h: hash<R[k]> }
+
+fn main() {
+  w = W { a: 5, one: Mix.Gap, two: Sq { side: 4 } };
+  w.v = [Mix.Gap, Sq { side: 3 }, Mix.Dot];
+  w.h += [R { k: 1, m: Mix.Gap }, R { k: 2, m: Sq { side: 6 } }];
+  dir = env_variable("LOFT_GOLDEN_DIR") ?? "";
+  println("saved {store_persist_copy(w, "{dir}/root.store")}");
+}

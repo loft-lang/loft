@@ -272,7 +272,7 @@ fn integer_name(spec: ir::IntegerSpec) -> text {
 // `Data::declared_identity`: the bare name of the standard library's and the program's own
 // definitions, `<library>::<name>` for a library's (a name is unique only within its source); a
 // name spelled from other types (`__tuple<…>`, an instance, a type variable's `T#4`) stays bare.
-fn declared(e: el::El, d: integer) -> text {
+pub fn declared(e: el::El, d: integer) -> text {
   df = el::def(e, d);
   if df.source == el::STD_SOURCE || df.source == el::MAIN_SOURCE || df.name.contains("<") || df.name.contains("#") {
     df.name
@@ -920,7 +920,11 @@ fn holds(members: vector<ir::NameNr>, en: integer, name: text) -> boolean {
 
 // The members a set named `name` carries.
 fn overload_routines(e: el::El, name: text) -> vector<integer> {
-  set = el::def_nr(e, name);
+  set_members(e, el::def_nr(e, name))
+}
+
+// `Data::set_members`: the members of overload set `set`; none when it is no set.
+pub fn set_members(e: el::El, set: integer) -> vector<integer> {
   if set < 0 || el::def(e, set).def_type != el::DT_DYNAMIC {
     return [];
   }
@@ -1690,6 +1694,16 @@ fn shown_def_name(e: el::El, d: integer) -> text {
   if el_types::is_type_var_placeholder(e, d) { type_var_spelling(el::def(e, d).name) } else { el::def(e, d).name }
 }
 
+// An interface's operator member as `concrete` would declare it.
+fn member_signature(e: el::El, member: integer, method: text, self_nr: integer, concrete: ir::TypeT) -> text {
+  shown = [for a in el::def(e, member).attributes if !a.hidden {
+    "{a.name}: {source_type_name(e, el_ex_substitute::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, concrete))}"
+  }];
+  answers = el::def(e, member).returned[0] ?? ir::TyVoid;
+  tail = if answers is TyVoid { "" } else { " -> {source_type_name(e, el_ex_substitute::substitute(answers, self_nr, concrete))}" };
+  "`operator {if method.starts_with("#") { method[1..] } else { method }}({shown.join(", ")}){tail}`"
+}
+
 // Why `concrete` does not satisfy interface `iface`: one line per member it lacks or gets wrong
 // (missing, arity, parameter or answer mismatch); empty when it satisfies it.
 #long "inherited"
@@ -1781,7 +1795,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
             continue;
           }
         }
-        out += ["missing {method}"];
+        out += [if c.operator_form { "missing {member_signature(e, c#index, method, self_nr, base_ct)}" } else { "missing {method}" }];
         continue;
       }
     } else {
@@ -1830,7 +1844,9 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       ph = el_types::peel_link(have_p);
       wi = identity(e, pw);
       hi = identity(e, ph);
-      if wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph) {
+      // (Beside another type: one side taking `&` where the other takes the value.)
+      amp = wi != "" && hi != "" && (el_types::base(w) is TyRefVar) != (el_types::base(have_p) is TyRefVar);
+      if amp || (wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph)) {
         param_bad = true;
         if param_why == "" {
           param_why = "'{shown_method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
@@ -2802,6 +2818,29 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   if one < 0 { -1 } else { one }
 }
 
+// File `source`, held in a template's body as a definition it declares: `likely` where that is one.
+// A header renumbers every definition a travelling body names, while a file's own number differs
+// per program.  -1 for no file (`Parser::file_member`).
+fn file_member(e: el::El, source: integer, likely: integer) -> ir::Node {
+  if source < 0 {
+    return ir::NdInt { n: -1 };
+  }
+  if likely >= 0 && el::def(e, likely).source == source {
+    return ir::NdInt { n: likely };
+  }
+  for d in e.b.data.definitions {
+    if d.source == source && d.pub_visible {
+      return ir::NdInt { n: d#index };
+    }
+  }
+  ir::NdInt { n: -1 }
+}
+
+// The file `file_member` held as definition `d`, or `none`.
+pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
+  if d >= 0 && d < len(e.b.data.definitions) { el::def(e, d).source } else { none }
+}
+
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
@@ -2831,8 +2870,8 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
     return el_ex_base::ex(ir::NdNull, ret0);
   }
   ops: vector<ir::Node> = [
-    ir::NdInt { n: source },
-    ir::NdInt { n: e.source },
+    file_member(e, source, selected),
+    file_member(e, e.source, e.context),
     ir::NdText { s: name }
   ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }];
   el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
@@ -2966,7 +3005,7 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
     }
     for a in el::def(e, set).attributes {
       m = match a.typedef[0] { TyRoutine { n } => n, _ => -1 };
-      if m >= 0 && variant_of(e, visible_params(e, m)[t#index] ?? ir::TyVoid, ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
+      if m >= 0 && variant_of(e, el_types::base(visible_params(e, m)[t#index] ?? ir::TyVoid), ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
         out += [t#index];
       }
     }
@@ -3139,8 +3178,6 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     fw = el::attribute("__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
     fw.value = h.value;
     fw.name_made = true;
-    fw.hidden = true;
-    fw.work_buffer = h.work_buffer;
     e.b.data.definitions[c].attributes += [fw];
   }
   leaf_attrs0 = el::def(e, leaves[0]!).attributes;

@@ -177,7 +177,47 @@ pub(super) fn scope_free_op_var(op: &Value, data: &Data) -> Option<u16> {
             };
             scope_free_op_var(then, data).filter(|v| v == w)
         }
+        // The frame's release of a store a closure record may hold, the drop hook ahead of it
+        // included (`capture_builds::free_unless_record_built`).  Read as a value block's value,
+        // the block lost the value, and a temp the value reads was released in the block and
+        // where the value ends (loft#3055).
+        Value::If(_, then, els) if matches!(then.unspan(), Value::Null) => {
+            let release = match els.unspan() {
+                Value::Insert(ops) => match &ops[..] {
+                    [hook, free] if super::drops::scope_hook_var(hook, data).is_some() => free,
+                    _ => return None,
+                },
+                _ => els,
+            };
+            matches!(release.unspan(), Value::Call(..))
+                .then(|| scope_free_op_var(release, data))
+                .flatten()
+        }
         _ => None,
+    }
+}
+
+/// `@FR-H-Drop` — the release of a vector local whose backing lives further out: its hook and the
+/// clear that leaves the backing empty, the pair under the test whether a closure record holds
+/// the store included ([`Scopes::unbuilt_capture_release`]).  Each yields nothing, so none is the
+/// value of the block it ends.
+pub(super) fn is_emptying(op: &Value, data: &Data) -> bool {
+    match op.unspan() {
+        Value::Call(d, _) => data.def(*d).name() == "OpClearVector",
+        Value::If(_, then, els) => {
+            matches!(els.unspan(), Value::Null)
+                && match then.unspan() {
+                    Value::Insert(ops) => {
+                        !ops.is_empty()
+                            && ops.iter().all(|o| {
+                                is_emptying(o, data)
+                                    || super::drops::scope_hook_var(o, data).is_some()
+                            })
+                    }
+                    _ => is_emptying(then, data),
+                }
+        }
+        _ => false,
     }
 }
 
@@ -190,7 +230,7 @@ pub(super) fn scope_free_op_var(op: &Value, data: &Data) -> Option<u16> {
 /// variable-only test made the RESET the block's value: `(p, 1) == (P { … }, 1)` answered
 /// the sentinel (loft#2055).
 pub(super) fn is_scope_exit_cleanup(op: &Value, data: &Data) -> bool {
-    if scope_free_op_var(op, data).is_some() {
+    if scope_free_op_var(op, data).is_some() || is_emptying(op, data) {
         return true;
     }
     match op.unspan() {

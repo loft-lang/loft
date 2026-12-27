@@ -667,6 +667,31 @@ impl Value {
         }
     }
 
+    /// The result type of each block this value comes out of as its tail: the block, then its
+    /// last operation, through both arms of an `if`.
+    pub fn tail_results(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        match self {
+            Value::Block(bl) => {
+                f(&mut bl.result);
+                if let Some(last) = bl.operators.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::If(_, t, e) => {
+                t.tail_results(f);
+                e.tail_results(f);
+            }
+            Value::Insert(xs) => {
+                if let Some(last) = xs.last_mut() {
+                    last.tail_results(f);
+                }
+            }
+            Value::Return(inner) => inner.tail_results(f),
+            Value::Span(b) => b.1.tail_results(f),
+            _ => {}
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -5310,7 +5335,7 @@ impl Definition {
     ///   helpers return values for assignment.
     ///
     /// `src/main.rs`'s shipped native entry-point generator asks the same question about the
-    /// `test_*` naming rule and says so in as many words: *"a generated entry point that runs a
+    /// tests of a program without `main` and says so in as many words: *"a generated entry point that runs a
     /// different SET than the interpreter is a backend divergence the suite reads as a wrong
     /// answer."*  This is that sentence applied to the two TEST harnesses.
     /// Declared in `default/` — the standard library.
@@ -6224,7 +6249,7 @@ impl Definition {
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
-            return Self::source_name_of_key(key);
+            return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
         let mut marks = false;
@@ -6242,17 +6267,17 @@ impl Definition {
 
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
-    fn source_name_of_key(key: &str) -> String {
+    fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
         // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
         let key = key.split('@').next().unwrap_or(key);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest.to_string();
+            return rest;
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest.to_string(),
-            None => key.get(2..).unwrap_or(key).to_string(),
+            Some(parts) => parts.rest,
+            None => key.get(2..).unwrap_or(key),
         }
     }
 
@@ -6300,6 +6325,12 @@ impl Definition {
 
     #[must_use]
     pub fn original_name(&self) -> String {
+        self.source_name().to_string()
+    }
+
+    /// [`Self::original_name`], read in place.
+    #[must_use]
+    pub fn source_name(&self) -> &str {
         // A GENERIC is keyed as a function is (`n_<name>`, `t_<LEN><type>_<name>`), and the
         // name its author wrote is decoded the same way.  Answered raw, `n_type_name` never
         // equalled `type_name`: a program's generic of a special form's name was not counted
@@ -6308,7 +6339,7 @@ impl Definition {
         if matches!(self.def_type, DefType::Function | DefType::Generic) {
             Self::source_name_of_key(&self.name)
         } else {
-            self.name.clone()
+            &self.name
         }
     }
 
@@ -6682,6 +6713,10 @@ pub struct Data {
     /// only these while the whole program's walk would not have read the callee yet
     /// (`headers::Header::declared`, `Parser::walks_later`).
     pub declared_attrs: HashMap<u32, u16>,
+    /// @PLN253 — the borrows of each function's return as the body sweep left them
+    /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
+    /// final return has others (`headers::Header::swept`).
+    pub swept_borrows: HashMap<u32, Vec<u16>>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -6720,6 +6755,9 @@ pub struct Data {
     /// every ask about a function from it (`use_analysis::pin_return_classes`).
     pub pinned_classes: HashMap<u32, (u8, u16)>,
     pub class_pinned: bool,
+    /// Each function's return class as the scope pass left its body, encoded alike: what every
+    /// ask after the pass answers (`use_analysis::unpin_return_classes`).
+    pub settled_classes: HashMap<u32, (u8, u16)>,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -6752,7 +6790,9 @@ pub struct Data {
     /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
     /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
     /// drop cascade reads this to walk the vector rather than release one element-typed
-    /// record at the vector's slot (loft#1606).  A placed file's come from its header
+    /// record at the vector's slot (loft#1606).  A keyed collection is spelled the same way and is
+    /// kept here too: its records' hooks are the author's to run (`@FR-H-Drop-Not`), so the cascade
+    /// passes over it.  A placed file's come from its header
     /// (`headers::Header::shared`): a closure record is a declaration, the fact is its body's.
     pub closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
@@ -7450,6 +7490,39 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
         .collect()
 }
 
+/// `@FR-L-CapHeap` — the type of what capture `at` of the closure record `rec` holds, as the
+/// program wrote it: a shared vector is spelled by its element in the record
+/// ([`Data::closure_shared_vectors`]).
+#[must_use]
+pub fn capture_type(data: &Data, rec: u32, at: usize) -> Type {
+    let a = &data.def(rec).attributes()[at];
+    data.closure_shared_vectors
+        .get(&(rec, a.name.clone()))
+        .unwrap_or(&a.typedef)
+        .peel_link()
+        .clone()
+}
+
+/// `@FR-L-CapHeap` — may two captures of the closure record `rec` name one store?  A lambda
+/// captures whatever names its frame has, and two of them may be one record (two parameters, a
+/// value and a link to it), as two arguments may ([`store_sharing_params`]).
+#[must_use]
+pub fn captures_may_share(data: &Data, rec: u32) -> bool {
+    let held: Vec<&Type> = data
+        .def(rec)
+        .attributes()
+        .iter()
+        .map(|a| a.typedef.peel_link())
+        .filter(|tp| holds_dbref(tp))
+        .collect();
+    held.iter().enumerate().any(|(i, a)| {
+        held[i + 1..].iter().any(|b| {
+            type_may_hold(data, a, std::slice::from_ref(*b))
+                || type_may_hold(data, b, std::slice::from_ref(*a))
+        })
+    })
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between
@@ -7873,6 +7946,20 @@ impl Data {
         if c_tp == u16::MAX { None } else { Some(c_tp) }
     }
 
+    /// Take `table`, a definition table read back from a cached image, in place of this one.
+    /// How this run compiles — the modes its caller set before the load — stays: an image
+    /// records what was parsed, not what for.
+    pub fn take_table(&mut self, table: Data) {
+        *self = Data {
+            limits: self.limits,
+            open_world: self.open_world,
+            inline_open_lambdas: self.inline_open_lambdas,
+            per_file: self.per_file,
+            observes_entries: self.observes_entries,
+            ..table
+        };
+    }
+
     #[must_use]
     #[expect(
         clippy::too_many_lines,
@@ -7896,6 +7983,7 @@ impl Data {
             walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
+            swept_borrows: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -7907,6 +7995,7 @@ impl Data {
             parse_facts: HashMap::new(),
             pinned_classes: HashMap::new(),
             class_pinned: false,
+            settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
@@ -10750,12 +10839,14 @@ impl Data {
     }
 
     /// The store instance of function `d` for `mask`, or `u32::MAX` when none was minted.  An
-    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`).
+    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`), and a
+    /// lambda's as the made name it is, which is what [`Self::rebuild_indices`] files it under.
     #[must_use]
     pub fn store_text_instance(&self, d: u32, mask: u64) -> u32 {
         let def = self.def(d);
+        let name = format!("{}@st{mask}", def.name);
         self.def_names
-            .get(&format!("{}@st{mask}", def.name), def.source)
+            .get(&made_key(&name, def.made), def.source)
             .unwrap_or(u32::MAX)
     }
 
@@ -15637,17 +15728,6 @@ impl Data {
         self.name_type(&self.vector_wrapper_name(elm), source)
     }
 
-    /// The name of the record that wraps a vector of `elm` in a store of its own,
-    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
-    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
-    /// is not unique: a program may declare a `File` beside the standard library's.  So each
-    /// type inside `elm` whose name was first bound to another TYPE adds `#<its def>` (a
-    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves
-    /// a program's `struct E` its plain one):
-    /// the first definition of a name (the standard library's, which is parsed first) keeps
-    /// the plain wrapper, and a later one of the same name gets its own instead of reusing a
-    /// wrapper whose element has another layout.  A name only one definition carries stays
-    /// plain, so every other wrapper is spelled as before.
     /// Is definition `d` a type a value can have — a struct, an enum or one of its variants,
     /// or a named type — and so a type a vector wrapper can be made for?
     fn is_type_def(&self, d: u32) -> bool {
@@ -15659,6 +15739,16 @@ impl Data {
         })
     }
 
+    /// The name of the record that wraps a vector of `elm` in a store of its own,
+    /// `main_vector<elm>` — the one spelling every site that mints, finds or compares such a
+    /// wrapper uses.  The wrapper is global (source 0) and found by name, while a type's name
+    /// is not unique: a program may declare a `File` beside the standard library's.  So the
+    /// first definition of a name (the standard library's, which is parsed first) keeps the
+    /// plain wrapper, and each type inside `elm` whose name was first bound to another TYPE adds
+    /// `#<its identity>` ([`Data::declared_identity`], a variant's enum before it): never a
+    /// definition's number, which follows what else the program holds (`@FR-F-Order`).  A
+    /// constant or a function of that name owns no wrapper: the library's constant `E` leaves a
+    /// program's `struct E` its plain one.
     #[must_use]
     pub fn vector_wrapper_name(&self, elm: &Type) -> String {
         let mut name = format!("main_vector<{}>", elm.name(self));
@@ -15690,7 +15780,12 @@ impl Data {
                 seen.push(*d);
                 let _ = {
                     use std::fmt::Write as _;
-                    write!(name, "#{d}")
+                    let def = &self.definitions[*d as usize];
+                    let owner = match self.definitions.get(def.parent as usize) {
+                        Some(e) if def.def_type == DefType::EnumValue => format!("{}::", e.name),
+                        _ => String::new(),
+                    };
+                    write!(name, "#{owner}{}", self.declared_identity(*d))
                 };
             }
             false
@@ -16373,6 +16468,18 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's
+    /// return borrows now is what a caller on the sweep read, and what one on the final walk
+    /// reads of a function walked after it.
+    pub fn note_swept_borrows(&mut self) {
+        for d in 0..self.definitions() {
+            if self.def(d).def_type() == DefType::Function && !self.bodied_elsewhere.contains(&d) {
+                let borrows = self.def(d).returned().depend();
+                self.swept_borrows.insert(d, borrows);
+            }
+        }
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

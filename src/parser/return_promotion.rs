@@ -329,7 +329,13 @@ impl Parser {
         let mut block_locals = Vec::new();
         for r in renames {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
-            if views_another || binds_from_coalesce(&self.data.def(ctx).code, r.local) {
+            if views_another
+                || binds_from_coalesce(&self.data.def(ctx).code, r.local)
+                || self.nullable_record_views_a_temp(
+                    std::slice::from_ref(&self.data.def(ctx).code),
+                    r.local,
+                )
+            {
                 let def = &mut self.data.definitions[ctx as usize];
                 if let Some(name) =
                     take_back_rename(&mut def.attributes, &mut def.attr_names, &mut self.vars, &r)
@@ -554,11 +560,17 @@ impl Parser {
         }
         let copy_bind = copied.is_some();
         let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
+        // `@FR-F-Ret` — once an earlier exit answered through the buffer (`dep` names it), the
+        // signature tells every caller that the answer is in it, so a named RECORD at the tail
+        // is copied in as a vector is; skipped, it left in a store nobody frees (loft#3072).
+        // `LOFT_NO_RECORD_TAIL_DELIVERY=1` skips it.
+        let published = self.return_buffer().is_some_and(|(a, _)| dep.contains(&a))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_RECORD_TAIL_DELIVERY").is_some());
         if reassigned
             && !(!is_work_ref
                 && ctx.is_plain_fn
                 && ctx.site == RetSite::BlockTail
-                && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _)))
+                && (published || matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))))
         {
             return RetPromotion::SkipReassigned;
         }
@@ -786,8 +798,11 @@ impl Parser {
         let mixed_mid_return = self
             .mixed_mid_return_locals
             .contains(&(self.context, n.to_string()));
+        // `@FR-O-Witness` — the same mix, met whole at the tail.
+        let views_a_temp = !is_work_ref && self.nullable_record_views_a_temp(body, v);
         let allow_rename = !(bound_already
             || mixed_mid_return
+            || views_a_temp
             || unresolved_bind
             || renamed_too_late
             || nullable_vector_local
@@ -830,6 +845,7 @@ impl Parser {
             let held: Vec<&str> = [
                 ("bound_already", bound_already),
                 ("mixed_mid_return", mixed_mid_return),
+                ("views_a_temp", views_a_temp),
                 ("unresolved_bind", unresolved_bind),
                 ("renamed_too_late", renamed_too_late),
                 ("nullable_vector_local", nullable_vector_local),
@@ -911,6 +927,8 @@ impl Parser {
             && let Some((buf_attr, buf_var)) = self.return_buffer()
             && buf_var != v
         {
+            let record_beside_a_vector =
+                wrong_shape_for_buffer && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _));
             return RetPromotion::Bind {
                 buf_attr,
                 buf_var,
@@ -922,7 +940,13 @@ impl Parser {
                 // one store as its input and its output, and a callee that answers its
                 // argument clears the buffer before copying it in, so it answers `[]`
                 // (loft#2690).  Copied instead, the call fills its own buffer first.
-                substitute: is_work_ref && !a1b_site && !Self::buffer_call_reads(body, v, buf_var),
+                // Nor a ref the return reads a FIELD of (`mk(i)!.w`), at the tail or in an arm of
+                // it: it holds the whole record, which a vector's buffer cannot.
+                substitute: is_work_ref
+                    && !a1b_site
+                    && !returns_own_field
+                    && !record_beside_a_vector
+                    && !Self::buffer_call_reads(body, v, buf_var),
             };
         }
         // loft#2233's twin in a lambda: with no buffer to bind to, `Grow` would make the
@@ -931,6 +955,54 @@ impl Parser {
             return RetPromotion::AwaitReservedBuffer;
         }
         RetPromotion::Grow
+    }
+
+    /// `@FR-O-Witness` with `@FR-O-Buffer` — is `v` a nullable record local that some bind in
+    /// `code` hands a call which may answer an argument, where that argument lives in a temporary
+    /// of the statement (`t = pick(t, mk(3).code)`)?  The temporary has no variable yet, so no
+    /// borrow list names it.  Such a local takes the answer's own record, a view of a store the
+    /// statement releases, which only a witnessed local copies out of; renamed onto the buffer it
+    /// went on reading the released store.  A local that is never absent is written in place by
+    /// the bind and needs nothing.  A callee whose body is not read yet may answer any argument.
+    /// `LOFT_NO_TEMP_VIEW_UNRENAME=1` answers no.
+    fn nullable_record_views_a_temp(&self, code: &[Value], v: u16) -> bool {
+        let (inner, nullable) = self.vars.tp(v).peel_optional();
+        if !nullable
+            || !matches!(inner.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+            || crate::env_once!(std::env::var_os("LOFT_NO_TEMP_VIEW_UNRENAME").is_some())
+        {
+            return false;
+        }
+        code.iter().any(|op| {
+            op.any_node(&mut |n| {
+                let Value::Set(t, val) = n else {
+                    return false;
+                };
+                let Value::Call(d, args) = val.unspan() else {
+                    return false;
+                };
+                if *t != v || self.data.def(*d).name().starts_with("Op") {
+                    return false;
+                }
+                let unread = self.body_unread(*d);
+                let answers = self.data.def(*d).returned.depend();
+                args.iter().enumerate().any(|(i, a)| {
+                    (unread || answers.contains(&(i as u16))) && self.lives_in_a_temp(a)
+                })
+            })
+        })
+    }
+
+    /// Is `arg` the answer of a call, or a field or element read out of one?
+    fn lives_in_a_temp(&self, arg: &Value) -> bool {
+        match arg.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().is_some_and(|a| self.lives_in_a_temp(a))
+            }
+            Value::Call(d, _) => !self.data.def(*d).name().starts_with("Op"),
+            Value::CallRef(_, _) => true,
+            _ => false,
+        }
     }
 
     /// Does a value `materialize_return_into` would copy out of `tail` read `var`?  It descends
@@ -1530,7 +1602,9 @@ impl Parser {
                                         let elm = (**elm).clone();
                                         self.materialize_vector_return_into(&elm, tail, buf_var);
                                     } else if let Type::Vector(elm, _) = inner.base()
-                                        && let Some(root) = self.vector_view_tail_root(tail)
+                                        && let Some(root) = self
+                                            .vector_view_tail_root(tail)
+                                            .or_else(|| Self::tail_call_filling(tail, *v))
                                     {
                                         // A tail that is an element of a local's vector
                                         // (`vv[0]` of a `vector<vector<T>>`) under a `?` result:
@@ -1539,10 +1613,20 @@ impl Parser {
                                         // Left raw, the answer was a view into the local's
                                         // store, which the frame frees before the caller reads
                                         // it (loft#2644).  `LOFT_NO_VIEW_TAIL_BIND=1` leaves it.
+                                        // A call that filled a buffer of this frame (`zip(tar(n))`,
+                                        // whose argument holds the other) is such a view too: its
+                                        // dense twin is copied whole above.
                                         let elm = (**elm).clone();
                                         let tp =
                                             Type::Vector(Box::new(elm.clone()), Deps::frame1(root));
                                         let tmp = self.create_unique("__vtail", &tp);
+                                        // The work-ref that holds a temporary's record
+                                        // (`boxed(i)!.w`) may name a call's buffer: the scope
+                                        // pass releases the two, once (`@FR-H-FreeTwice`), so
+                                        // the arm that copies releases nothing.
+                                        if self.held_record_root(tail).is_some() {
+                                            self.vars.set_skip_free(tmp);
+                                        }
                                         let orig = Self::take_tail_value(tail);
                                         let is_null = self.data.def_nr("OpVectorIsNull");
                                         *tail = Value::Insert(vec![
@@ -2253,7 +2337,14 @@ impl Parser {
                 // is NOT already backed by __ref_1 (dep does not contain ref1_var),
                 // inject OpAppendVector to copy the elements into __ref_1 and return
                 // __ref_1 instead.
-                if let Type::Vector(elm_tp, dep) = &t {
+                //
+                // A `vector<T>?` is delivered here where it is a view of a parameter — the
+                // parameter itself or a member of it (`return w`, `return t.xs`); every other
+                // nullable value has its own delivery at the end of the body
+                // (`deliver_mid_vector_returns`).
+                if let Type::Vector(elm_tp, dep) = t.base()
+                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames
                     // the signature-time `__retbuf` placeholder.  When a function
@@ -2368,21 +2459,13 @@ impl Parser {
                             }
                             return;
                         }
-                        let rec_tp = self.append_elem_tp(&elm);
                         // Clear first: delivery REPLACES the buffer content
                         // (a caller's loop reuses the same fn-scoped buffer;
                         // without the clear each iteration's elements pile
                         // on top of the previous ones).
-                        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
-                        let append = self.cl(
-                            "OpAppendVector",
-                            &[Value::Var(buf_var), v, Value::Int(rec_tp)],
-                        );
-                        *val = Value::Insert(vec![
-                            clear,
-                            append,
-                            Value::Return(Box::new(Value::Var(buf_var))),
-                        ]);
+                        let mut seq = self.copy_view_into(buf_var, v, &elm);
+                        seq.push(Value::Return(Box::new(Value::Var(buf_var))));
+                        *val = Value::Insert(seq);
                         // #437 — finalize the return-type dep to {__retbuf}, the step
                         // the implicit-tail path does (fwd_copy_409, ~825) and this
                         // explicit path omitted.  An arg / struct-field return

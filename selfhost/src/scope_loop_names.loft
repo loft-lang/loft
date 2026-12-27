@@ -18,7 +18,7 @@ use scope_backings;
 use scope_fn;
 use scope_capture_copy;
 use scope_move_elide;
-use scope_view_walk;
+use scope_view_places;
 use ir_pass_tree;
 
 // One mention of a local: the scopes around it that a bind can be local to, outermost first — the
@@ -306,7 +306,7 @@ fn views_of_value(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<int
     },
     _ => {}
   }
-  place = scope_view_walk::view_source_place_depth(b, value) ?? return [];
+  place = scope_view_places::view_source_place_depth(b, value) ?? return [];
   [place.v]
 }
 

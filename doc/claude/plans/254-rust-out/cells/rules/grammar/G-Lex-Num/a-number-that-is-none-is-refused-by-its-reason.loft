@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Lex-Num`: a number is the digits of its base, at most the largest integer, and a float
+// takes `f` or `d` after it.  Each other form is refused where it stands; none reads as another
+// number.
+//
+// CHANNEL: the refusals; each expectation is met by its own function only.
+
+fn numbers() -> integer {
+  x = 1.5e3 + 1.5d;
+  assert(x > 1.0f as float, "{x}");
+  9223372036854775807 - 0xff - 0b11 - 0o17
+}
+
+// @EXPECT_ERROR: Problem parsing number
+fn past_the_machine() {
+  x = 123456789012345678901;
+  assert(x > 0, "{x}");
+}
+
+// @EXPECT_ERROR: Integer literal out of range (exceeds i64::MAX)
+fn past_the_largest() {
+  x = 9223372036854775808;
+  assert(x > 0, "{x}");
+}
+
+// @EXPECT_ERROR: Integer literal out of range (exceeds i64::MAX)
+fn a_range_past_the_largest() {
+  for i in 9223372036854775808..1 {
+    assert(i > 0, "{i}");
+  }
+}
+
+// @EXPECT_ERROR: Problem parsing binary number
+fn a_two_among_bits() {
+  x = 0b12;
+  assert(x > 0, "{x}");
+}
+
+// @EXPECT_ERROR: Problem parsing octal number
+fn a_nine_among_octals() {
+  x = 0o9;
+  assert(x > 0, "{x}");
+}
+
+// @EXPECT_ERROR: `ea` is not a numeric suffix
+fn letters_after_a_float() {
+  x = 1.12ea;
+  assert(x > 0.0, "{x}");
+}

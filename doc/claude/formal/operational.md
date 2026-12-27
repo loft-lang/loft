@@ -458,7 +458,7 @@ parenthesisation — the one place they are not interchangeable by eye:
 a = 10;  b = 0;
 a / b ?? 0      // 0     — `??` is LOOSEST, so it discharges the division
 (a / b)?        // 0     — same, parenthesised
-a / b?          // null  — `?` is TIGHTEST: this is `a / (b?)`, and the DIVISION is undischarged
+a / b?          // refused — `?` is TIGHTEST: this is `a / (b?)`, a divisor of 0 (types.md `(N-Default-Div)`)
 ```
 
 ### Observability — a dropped write is reported where it is UNGUARDED
@@ -563,6 +563,18 @@ into the place, as `=` does there. Oracles:
 `loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft`,
 `loft-suite/rules/operational/E-Asgn-Compound/1819b-a-compound-result-the-place-cannot-hold-is-refused.loft`.
 
+**A right side whose body shows a write of the place is refused (@C215)**, with the way out in
+the message: take the value first (`x = f(o); o.n += x;`).  The written-out `place = place op e`
+is the same statement and is refused with it; `place = e op place` reads the place after `e` and
+is not.  Shown is an assignment or a list operation inside `e`; a call of the same file whose
+body writes the same field or the whole record, or hands it to a call that changes anything of
+it; and a call of another file that changes anything of what it is handed, whose body a file
+built alone does not read.  A write no body shows — through a function value, or through two
+names of one record — is not refused, and such a line answers by the steps above for a number
+and a text, while a list keeps both additions.  Oracles:
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`,
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-leaves-its-place-alone-is-added.loft`.
+
 ### Compound assignment through a discharge — the `?` is on the READ
 
 ```
@@ -615,20 +627,13 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 3.**
+**OPEN: 2.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
   divergence it catches is filed on its own.
 - **D-op-2** — interpreter/native divergences are test-caught, not definition-caught.  Not
   resolvable in a release, for D-op-1's reason.
-- **D-op-27** *(loft#3043)* — a list appended to by its own right side keeps both additions, against step 2 <!-- doc-lint: ok -->
-  of `(E-Asgn-Compound)`, which reads the old list first and so drops the inner one: `lines +=
-  [flush(word, lines)]` holds what `flush` appended and then its answer.  A right side that
-  rebinds or clears the list appends to what that left, and `v += { v = [9]; [4] }` answers
-  `[9]`.  Published programs append this way, and following the rule loses their items with
-  nothing said.  It closes when a line whose right side writes its own list is
-  refused.  A text append follows the rule.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

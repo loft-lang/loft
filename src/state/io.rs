@@ -61,7 +61,7 @@ impl State {
                 .get_str(store.get_u32_raw(file.rec, file.pos + 24))
                 .to_owned();
             // #255: re-home a relative path against the program anchor.
-            let path_string = self.database.resolve_path(&raw_path);
+            let path_string = self.database.resolve_path_read(&raw_path);
             let buf = self.database.store_mut(&r).addr_mut::<String>(r.rec, r.pos);
             // One home for the read and its warning, shared with native codegen's
             // `OpGetFileText` (loft#829).  A refused path reads as no text
@@ -211,7 +211,7 @@ impl State {
                         .to_owned()
                 };
                 // #255 / @PLN9: re-home against the program anchor.
-                let path = self.database.resolve_path(&path);
+                let path = self.database.resolve_path_read(&path);
                 path.map_or(0, |p| {
                     crate::file_access::metadata(crate::file_access::at(&p))
                         .map_or(0, |m| m.len() as i64)
@@ -500,7 +500,7 @@ impl State {
                 let resolved = {
                     let s = self.database.store(&file);
                     let raw = s.get_str(s.get_u32_raw(file.rec, file.pos + 24)).to_owned();
-                    self.database.resolve_path(&raw)
+                    self.database.resolve_path_read(&raw)
                 };
                 let shown = resolved.clone().unwrap_or_default();
                 let store = self.database.store_mut(&file);
@@ -631,7 +631,7 @@ impl State {
                 .get_str(store.get_u32_raw(file.rec, file.pos + 24))
                 .to_owned();
             // #255 / @PLN9: re-home against the program anchor.
-            let file_path = self.database.resolve_path(&file_path);
+            let file_path = self.database.resolve_path_read(&file_path);
             let size = file_path.map_or(i64::MIN, |p| {
                 crate::file_access::metadata(crate::file_access::at(&p))
                     .map_or(i64::MIN, |meta| meta.len() as i64)
@@ -704,7 +704,7 @@ impl State {
                     .to_owned()
             };
             // #255 / @PLN9: re-home against the program anchor.
-            let path = self.database.resolve_path(&path);
+            let path = self.database.resolve_path_read(&path);
             // Close any open handle: the handle may be in read or write mode with a stale
             // position, and after resize the position might be beyond the new end of file.
             let file_ref = self

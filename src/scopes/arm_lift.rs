@@ -368,8 +368,33 @@ impl Scopes<'_> {
         // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
         // copied, and the write landed in the copy.
         !function.is_place_temp(v)
-            && (Self::is_value_branch(value) || local_tail)
+            && (Self::is_value_branch(value)
+                || local_tail
+                || self.witnessed_copy(value, v, function, data))
             && self.arm_tails_need_binding(value, v, data, function)
+    }
+
+    /// `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose
+    /// stores a witness releases (one that another bind gives a value branch).  Such a local
+    /// never owns by itself, so the emitters store the read as the view it is: the copy is made
+    /// in a temp, as an arm's is.  Only a read the emitters copy into it: any other the temp would
+    /// name as a view, and release.  Not into a captured local the emitters copy into already:
+    /// its store goes with the closure.
+    pub(super) fn witnessed_copy(
+        &self,
+        value: &Value,
+        v: u16,
+        function: &Function,
+        data: &Data,
+    ) -> bool {
+        self.views_to_materialise.contains_key(&v)
+            && function.owner_witness(v).is_some()
+            && !function.copies_captured_projection(v)
+            && function.tp(v).base().heap_def_nr().is_some()
+            && matches!(value.unspan(), Value::Call(d, _)
+                if crate::use_analysis::is_projection_op(data, *d))
+            && crate::use_analysis::is_copyable_projection(data, value)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_COPY").is_some())
     }
 
     /// `@FR-O-Complete`, `@FR-H-Free` — the arm lifts of each rebind in loop `lp` of a binding
@@ -392,6 +417,133 @@ impl Scopes<'_> {
         for op in &lp.operators {
             self.walk_pre_lift(op, function, data);
         }
+    }
+
+    /// Homes the text local a value block hands out at the function's body scope, its init at
+    /// the root.
+    pub(super) fn home_text_tail(&mut self, orig: u16, function: &Function) {
+        let v = *self.var_mapping.get(&orig).unwrap_or(&orig);
+        if !self.var_scope.contains_key(&v)
+            && !function.is_argument(v)
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Text(_))
+            && !self.lift_texts.contains(&v)
+        {
+            self.var_scope.insert(v, 1);
+            self.var_order.push(v);
+            self.lift_texts.push(v);
+        }
+    }
+
+    /// `@FR-H-Free` — the text locals the value blocks of loop `lp` hand out, homed BEFORE the
+    /// body is scanned.  The scan places each exit's frees as it reaches it, so a home made at
+    /// its block was missing from every `return` ahead of that block, and the text of the last
+    /// pass was left behind.  Only where the body returns.  `LOFT_NO_LOOP_TEXT_HOME=1` homes
+    /// each at its block.
+    pub(super) fn pre_home_loop_text_tails(
+        &mut self,
+        lp: &crate::data::Block,
+        function: &Function,
+    ) {
+        if !lp.operators.iter().any(holds_return)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_TEXT_HOME").is_some())
+        {
+            return;
+        }
+        let mut bound = Vec::new();
+        for op in &lp.operators {
+            self.walk_text_homes(op, &mut bound, function);
+        }
+    }
+
+    /// (`bound`: what the walk met a bind of already, in the scan's order; a local bound ahead
+    /// of its block is that scope's own.)
+    fn walk_text_homes(&mut self, node: &Value, bound: &mut Vec<u16>, function: &Function) {
+        if let Value::Block(bl) = node.unspan()
+            && matches!(bl.result.base(), Type::Text(_))
+            && let Some(last) = bl.operators.last()
+        {
+            let mut tails = Vec::new();
+            super::scan::tail_vars_through_arms(last, &mut tails);
+            for t in tails {
+                if !bound.contains(&t) {
+                    self.home_text_tail(t, function);
+                }
+            }
+        }
+        node.for_each_child(&mut |child| self.walk_text_homes(child, bound, function));
+        if let Value::Set(v, _) = node.unspan()
+            && !bound.contains(v)
+        {
+            bound.push(*v);
+        }
+    }
+
+    /// `@FR-O-Borrow` — a `match` that hands out a view of its subject (`f(match g(x) { A { v } =>
+    /// v, … })`) keeps the subject for whoever reads the view: homed here, at the scope around
+    /// the block, it is released at that scope's end.  Left in the block, it was released before
+    /// the call, the literal or the append read the view.  A bind makes the same home itself
+    /// (`scan_set`'s reserved deps).  Answers what it homed, for the null in front of the block.
+    /// `LOFT_NO_MATCH_SUBJECT_HOME=1` leaves the subject in the block.
+    ///
+    /// (Only a subject bound from a call: whether that bind copies is decided as the block is
+    /// scanned, and any other subject is a view of what is bound outside.)
+    pub(super) fn home_match_subjects(
+        &mut self,
+        bl: &crate::data::Block,
+        function: &Function,
+        data: &Data,
+    ) -> Vec<u16> {
+        fn called(node: &Value, function: &Function, data: &Data, out: &mut Vec<u16>) {
+            if let Value::Set(v, rhs) = node.unspan()
+                && match rhs.unspan() {
+                    Value::Call(d, _) => !data.def(*d).name().starts_with("Op"),
+                    Value::CallRef(_, _) => true,
+                    _ => false,
+                }
+                && function.label(*v).starts_with("_match_subj")
+            {
+                out.push(*v);
+            }
+            node.for_each_child(&mut |child| called(child, function, data, out));
+        }
+        let mut homed = Vec::new();
+        if !is_heap(&bl.result)
+            || crate::env_once!(std::env::var_os("LOFT_NO_MATCH_SUBJECT_HOME").is_some())
+        {
+            return homed;
+        }
+        let mut subjects = Vec::new();
+        for op in &bl.operators {
+            called(op, function, data, &mut subjects);
+        }
+        if subjects.is_empty() {
+            return homed;
+        }
+        let mut pending: Vec<u16> = bl.result.depend().clone();
+        let mut seen: Vec<u16> = Vec::new();
+        while let Some(d) = pending.pop() {
+            let v = *self.var_mapping.get(&d).unwrap_or(&d);
+            if v >= function.count() || seen.contains(&v) {
+                continue;
+            }
+            seen.push(v);
+            if subjects.contains(&d)
+                && is_heap(function.tp(v))
+                && !self.var_scope.contains_key(&v)
+                && !function.is_skip_free(v)
+            {
+                self.var_scope.insert(v, self.scope);
+                self.var_order.push(v);
+                // (A path that skips the block still reaches the release.)
+                if self.cond_in_scope {
+                    self.entry_inits.push(v);
+                }
+                homed.push(v);
+            }
+            pending.extend(function.tp(v).depend());
+        }
+        homed
     }
 
     fn walk_pre_lift(&mut self, node: &Value, function: &mut Function, data: &Data) {
@@ -1431,4 +1583,21 @@ fn lift_arm_moves(s: &Scopes<'_>, bound: u16, function: &Function) -> bool {
             function.tp(bound).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         )
+}
+
+fn holds_return(node: &Value) -> bool {
+    if matches!(node.unspan(), Value::Return(_)) {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| found = found || holds_return(child));
+    found
+}
+
+/// A record, a payload enum or a plain vector: what a value block hands out as a view.  Null or not is no matter.
+fn is_heap(tp: &Type) -> bool {
+    matches!(
+        tp.base(),
+        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+    )
 }

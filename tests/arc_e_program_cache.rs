@@ -806,7 +806,10 @@ fn a_linked_narrow_local_reads_the_same_warm() {
 /// the minted definition and that per-variable fact must survive the warm load, or a warm run
 /// calls the stack instance with a slot reference and reads garbage.  Forwarding (`fwd` calls
 /// `app`) makes the instances close transitively, so two minted definitions ride the bundle,
-/// and a call through a function value (loft#1656) dispatches to one by the call's mask.
+/// and a call through a function value (loft#1656) dispatches to one by the call's mask.  A
+/// lambda's instance is a definition the compiler made, and is found under that name again: the
+/// index a warm load rebuilds held it under another key than the parse did, so the second run
+/// of an unchanged program stopped at the call.
 #[test]
 fn a_store_text_instance_reads_the_same_warm() {
     let pid = std::process::id();
@@ -814,7 +817,7 @@ fn a_store_text_instance_reads_the_same_warm() {
     let script = tmp.join(format!("loft_store_text_{pid}.loft"));
     fa::write(
         &script,
-        "struct O { a: text, b: text }\nfn app(t: &text, k: integer) { t += \"!{k}\"; }\nfn fwd(t: &text) { app(t, 7); t += \".\"; }\nfn main() {\n  o = O { a: \"alpha\", b: \"beta\" };\n  fwd(o.b);\n  v: vector<text> = [\"aa\", \"bb\"];\n  app(v[1], 2);\n  s = \"x\";\n  fwd(s);\n  g = app;\n  g(o.a, 9);\n  println(\"{o.a} {o.b} {v} {s}\");\n}\n",
+        "struct O { a: text, b: text }\nfn app(t: &text, k: integer) { t += \"!{k}\"; }\nfn fwd(t: &text) { app(t, 7); t += \".\"; }\nfn main() {\n  o = O { a: \"alpha\", b: \"beta\" };\n  fwd(o.b);\n  v: vector<text> = [\"aa\", \"bb\"];\n  app(v[1], 2);\n  s = \"x\";\n  fwd(s);\n  g = app;\n  g(o.a, 9);\n  l = fn(t: &text) { t += \"?\"; };\n  l(o.a);\n  println(\"{o.a} {o.b} {v} {s}\");\n}\n",
     )
     .expect("write script");
     let cache_dir = tmp.join(format!("loft_store_text_cache_{pid}"));
@@ -823,7 +826,7 @@ fn a_store_text_instance_reads_the_same_warm() {
     assert!(ok_cold, "cold run failed: {out_cold}");
     assert_eq!(
         out_cold.trim(),
-        "alpha!9 beta!7. [\"aa\",\"bb!2\"] x!7.",
+        "alpha!9? beta!7. [\"aa\",\"bb!2\"] x!7.",
         "cold output"
     );
     for nth in ["first", "second"] {
@@ -1364,13 +1367,14 @@ fn emit_image_refuses_without_leaving_a_file() {
 /// it a second time, one statement more in both writers, so the same program was a different
 /// source from run to run (the rewrite census reads it as an emitter that is not
 /// deterministic, and every native cache keyed on the source misses).
+///
+/// A closure record's release is the same (`@FR-L-CapOwn`): the cascade ahead of each release is
+/// placed once, and one a later pass decided away, where the text says no record was built,
+/// stays away.
 #[test]
 fn a_warm_load_emits_the_code_of_the_cold_run() {
-    let pid = std::process::id();
-    let tmp = std::env::temp_dir();
-    let script = tmp.join(format!("loft_arce_emit_{pid}.loft"));
-    fa::write(
-        &script,
+    warm_emits_as_cold(
+        "buffer",
         "fn dec(s: text) -> vector<integer>? {\n\
          \x20 if len(s) == 0 { return null; }\n\
          \x20 v: vector<integer> = [];\n\
@@ -1382,8 +1386,31 @@ fn a_warm_load_emits_the_code_of_the_cold_run() {
          \x20 r ?? []\n\
          }\n\
          fn main() { a = to_v(\"abc\"); b = to_v(\"\"); println(\"{len(a)} {a[2]?} {len(b)}\"); }\n",
-    )
-    .expect("write script");
+        "3 14 0",
+    );
+    warm_emits_as_cold(
+        "closure",
+        "fn vec(k: integer, i: integer) -> vector<integer> { [k, i] }\n\
+         fn made(k: integer) -> fn(integer) -> integer { fn(q: integer) -> integer { q + k } }\n\
+         fn pick(k: integer) -> fn(integer) -> integer {\n\
+         \x20 for i in 0..3 {\n\
+         \x20   x = vec(k, i);\n\
+         \x20   g = fn(q: integer) -> integer { q + x[0]! + x[1]! };\n\
+         \x20   if i == k { return g; }\n\
+         \x20 }\n\
+         \x20 made(0)\n\
+         }\n\
+         fn main() { println(\"{pick(2)(1)} {pick(5)(1)}\"); }\n",
+        "5 1",
+    );
+}
+
+/// Emit `source` without the cache, cold and warm: one C, and a warm run that prints `expected`.
+fn warm_emits_as_cold(name: &str, source: &str, expected: &str) {
+    let pid = format!("{name}_{}", std::process::id());
+    let tmp = std::env::temp_dir();
+    let script = tmp.join(format!("loft_arce_emit_{pid}.loft"));
+    fa::write(&script, source).expect("write script");
     let cache_dir = tmp.join(format!("loft_arce_emit_cache_{pid}"));
     let _ = fa::remove_dir_all(&cache_dir);
     let emit = |label: &str, cache: bool| -> String {
@@ -1435,7 +1462,7 @@ fn a_warm_load_emits_the_code_of_the_cold_run() {
     );
     let (ok, out) = run(&script, Some(&cache_dir));
     assert!(ok, "warm run failed: {out}");
-    assert_eq!(out.trim(), "3 14 0", "warm output");
+    assert_eq!(out.trim(), expected, "warm output");
     let _ = fa::remove_file(&script);
     let _ = fa::remove_dir_all(&cache_dir);
 }
@@ -1728,6 +1755,34 @@ fn emitted_c(flags: &[&str], script: &std::path::Path, cache: Option<&std::path:
         String::from_utf8_lossy(&ran.stderr)
     );
     fa::read_to_string(&c).expect("read the C")
+}
+
+/// `@FR-R-InlineLeaf` (loft#3045) — the image of the standard library another program left
+/// says what was parsed, never how this run compiles: the lambdas of a chain are inlined over
+/// it as they are over a parsed library.
+// @falsified-at: a89f155f60 — the chain's lambdas are called through a function in the C.
+#[test]
+fn a_program_over_a_cached_standard_library_writes_the_same_c() {
+    let tree = std::env::temp_dir().join(format!("loft_arce_modes_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tree);
+    fa::create_dir_all(&tree).expect("tree");
+    let other = tree.join("other.loft");
+    fa::write(&other, "fn main() { println(\"x\"); }\n").expect("script");
+    let script = tree.join("chain.loft");
+    fa::write(
+        &script,
+        "fn main() {\n  v = [1, 2, 3];\n  println(\"{v.filter(|n| { n > 1 }).map(|n| { n * 10 })}\");\n}\n",
+    )
+    .expect("script");
+    let cache = tree.join("cache");
+    let (ran, said) = run(&other, Some(&cache));
+    assert!(ran, "{said}");
+    assert!(
+        emitted_c(&["--native-emit"], &script, Some(&cache))
+            == emitted_c(&["--native-emit"], &script, None),
+        "the C over a cached standard library differs from the C over a parsed one"
+    );
+    let _ = fa::remove_dir_all(&tree);
 }
 
 /// `@FR-E-Assert` (loft#3044) — a shipped build leaves out the assertions, so what it caches

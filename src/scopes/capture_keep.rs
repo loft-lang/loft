@@ -1,0 +1,564 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@FR-P-Cap-View` — a pattern's capture answers the value it matched.  It is a view of the
+//! subject's place, so a write through it reaches the subject; where the arm gives that place a
+//! new value while the capture is read afterwards, the capture first moves to a copy of its own:
+//!
+//! ```text
+//! match b { B { k } => { k.n = 9; b.k = mk(50); k.n } }
+//!
+//!   k.n = 9                                    // b.k is written
+//!   __keep_capture_1 = k;  k = __keep_capture_1  // written here, in front of the new value
+//!   b.k = mk(50)
+//!   k.n                                        // 9
+//! ```
+//!
+//! The view walk finds the statements ([`CaptureKeeps`], [`ViewWalk::capture_keeps`]): the ones
+//! that end a capture a later statement reads.  An arm that gives the place no new value, or
+//! reads the capture no more, gets nothing.
+//!
+//! A `text` payload's capture holds its characters already, and each write to it is written back
+//! into the subject (`Function::text_payload_views`).  A write reached after the place got its
+//! new value loses that write back; the ones in front of it keep theirs.
+use super::disturbance::{
+    Disturbance, disturbance_site, disturbance_via, report_materialised_view,
+};
+use super::view_walk::ViewWalk;
+use crate::data::{Data, DefType, Type, Value, v_set};
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use crate::variables::Function;
+
+/// The prefix of the local that holds a capture's copy.
+const KEEP: &str = "__keep_capture_";
+
+/// `LOFT_NO_CAPTURE_KEEP=1` leaves every capture a view of its place, copied at its bind where
+/// the store under it is released.
+pub(crate) fn enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_KEEP").is_some())
+}
+
+/// Is `v` a capture a new value of its place ends: one that views the place, or a `text` one whose
+/// writes are written back into it?
+pub(super) fn ends_with_its_place(function: &Function, v: u16) -> bool {
+    views_a_place(function, v) || function.text_payload_views.contains(&v)
+}
+
+/// Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
+pub(super) fn views_a_place(function: &Function, v: u16) -> bool {
+    (function.pattern_captures.contains(&v) || function.label(v).starts_with("_mv_"))
+        && matches!(
+            function.tp(v).base(),
+            Type::Reference(..)
+                | Type::Enum(_, true, _)
+                | Type::Vector(..)
+                | Type::Hash(..)
+                | Type::Index(..)
+                | Type::Sorted(..)
+                | Type::Radix(..)
+                | Type::Trie(..)
+        )
+}
+
+/// The captures of `code` that [`rewrite_program`] gave a copy: the scope pass leaves their
+/// binds alone.
+pub(super) fn kept(code: &Value, function: &Function) -> HashSet<u16> {
+    let mut out = HashSet::default();
+    if (0..function.count()).any(|v| function.label(v).starts_with(KEEP)) {
+        code.walk(&mut |n| {
+            let Value::Set(v, rhs) = n else { return };
+            let place = match rhs.unspan() {
+                Value::Call(_, args) => args.first().map_or(&**rhs, Value::unspan),
+                other => other,
+            };
+            if let Value::Var(w) = place
+                && function.label(*w).starts_with(KEEP)
+            {
+                out.insert(*v);
+            }
+        });
+    }
+    out
+}
+
+/// The capture whose value the variable `keep` holds ([`write_keeps`]); `None` for any other
+/// variable.
+pub(crate) fn kept_capture(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    keep: u16,
+) -> Option<u16> {
+    if !function.label(keep).starts_with(KEEP) {
+        return None;
+    }
+    let mut capture = None;
+    code.walk(&mut |n| {
+        let source = match n {
+            Value::Set(k, rhs) if *k == keep => rhs.unspan(),
+            Value::Call(d, args) => match (data.def(*d).name(), args.as_slice()) {
+                ("OpReplaceVector", [to, from, _]) | ("OpReplaceKeyed", [from, to, _])
+                    if matches!(to.unspan(), Value::Var(k) if *k == keep) =>
+                {
+                    from.unspan()
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        if let Value::Var(v) = source {
+            capture = Some(*v);
+        }
+    });
+    capture
+}
+
+/// The statements of `code`, and all they hold, that run after `keep` got its value on every path.
+pub(crate) fn after_keep(code: &Value, keep: u16) -> HashSet<*const Value> {
+    let mut out = HashSet::default();
+    after_keep_in(code, keep, false, &mut out);
+    out
+}
+
+/// Whether `keep` has its value after `node`, given whether it has it before.
+fn after_keep_in(node: &Value, keep: u16, mut held: bool, out: &mut HashSet<*const Value>) -> bool {
+    if held {
+        out.insert(std::ptr::from_ref(node));
+    }
+    match node {
+        Value::Span(b) => after_keep_in(&b.1, keep, held, out),
+        Value::Block(b) | Value::Loop(b) => {
+            let before = held;
+            for o in &b.operators {
+                held = after_keep_in(o, keep, held, out);
+            }
+            if matches!(node, Value::Loop(_)) {
+                before
+            } else {
+                held
+            }
+        }
+        Value::Insert(ops) => {
+            for o in ops {
+                held = after_keep_in(o, keep, held, out);
+            }
+            held
+        }
+        Value::If(c, t, e) => {
+            held = after_keep_in(c, keep, held, out);
+            let then = after_keep_in(t, keep, held, out);
+            let other = after_keep_in(e, keep, held, out);
+            then && other
+        }
+        // The capture is bound to the value kept right after the copy.
+        Value::Set(_, rhs) => {
+            let named = match rhs.unspan() {
+                Value::Call(_, args) => args.first().map(Value::unspan),
+                other => Some(other),
+            };
+            held || matches!(named, Some(Value::Var(k)) if *k == keep)
+        }
+        _ => held,
+    }
+}
+
+/// The statements that ended one capture on the paths to this point.
+#[derive(Clone, Default)]
+pub(super) struct Ended {
+    at: Vec<*const Value>,
+    /// Every path here passed one of them, so a later one ends nothing more.
+    always: bool,
+}
+
+/// What the walk remembers of the captures' ends: the statement it is at, the ends per path,
+/// and the ones a later read confirmed.
+#[derive(Default)]
+pub(super) struct CaptureKeeps {
+    pub(super) at: *const Value,
+    pub(super) ended: HashMap<u16, Ended>,
+    pub(super) confirmed: Vec<(*const Value, u16)>,
+    /// The statements that read a `text` capture where it may have ended: a write back among them
+    /// is dropped.
+    pub(super) past: Vec<*const Value>,
+    /// The appends spelled against the field a linked group's capture projects
+    /// (`Function::group_write_views`), where the capture may have ended.
+    pub(super) grouped: Vec<*const Value>,
+    /// The statements that build a closure over a capture.
+    built: HashMap<u16, Vec<*const Value>>,
+    /// Where each bound name's place lies in the innermost record that holds it
+    /// ([`ViewWalk::inner_offset`]).
+    pub(super) inner: HashMap<u16, Option<u32>>,
+    /// The captures used after they ended: what ended each, and whether something writes through
+    /// it from there on.
+    noted: Vec<(u16, Disturbance, bool)>,
+}
+
+impl CaptureKeeps {
+    /// The statement the walk is at ends `v`.
+    pub(super) fn end(&mut self, v: u16) {
+        let e = self.ended.entry(v).or_default();
+        if !e.always {
+            if !e.at.contains(&self.at) {
+                e.at.push(self.at);
+            }
+            e.always = true;
+        }
+    }
+
+    /// The `text` capture `v` is read; answers whether it may have ended.
+    pub(super) fn read_text(&mut self, v: u16) -> bool {
+        let ended = self.ended.get(&v).is_some_and(|e| !e.at.is_empty());
+        if ended {
+            self.past.push(self.at);
+        }
+        ended
+    }
+
+    /// `v` is read; answers whether it may have ended.
+    pub(super) fn read(&mut self, v: u16) -> bool {
+        let ends = self.ended.get(&v).map_or(&[][..], |e| &e.at);
+        for &at in ends {
+            if !self.confirmed.contains(&(at, v)) {
+                self.confirmed.push((at, v));
+            }
+        }
+        !ends.is_empty()
+    }
+
+    /// `v`, which `cause` ended, is used, and written through where `written`.
+    pub(super) fn note(&mut self, v: u16, cause: Disturbance, written: bool) {
+        match self.noted.iter_mut().find(|(c, _, _)| *c == v) {
+            Some((_, _, w)) => *w |= written,
+            None => self.noted.push((v, cause, written)),
+        }
+    }
+
+    pub(super) fn is_noted(&self, v: u16) -> bool {
+        self.noted.iter().any(|(c, _, _)| *c == v)
+    }
+
+    /// The ended captures among `roots` are written through.
+    pub(super) fn written(&mut self, roots: &[u16]) {
+        for (v, _, w) in &mut self.noted {
+            *w |= roots.contains(v);
+        }
+    }
+
+    /// `v`'s group is appended to through the field it projects, by `write`, where `v` may have
+    /// ended: the append is `v`'s own from here on.  Where a path reaches it with the place as it
+    /// was, the statement that makes the element (`opens`) copies `v` first: one append names one
+    /// owner, so on that path the subject does not get the element.
+    pub(super) fn append(&mut self, v: u16, write: *const Value, opens: bool) {
+        let Some(e) = self.ended.get_mut(&v).filter(|e| !e.at.is_empty()) else {
+            return;
+        };
+        if !self.grouped.contains(&write) {
+            self.grouped.push(write);
+        }
+        if opens && !e.always {
+            if !self.confirmed.contains(&(self.at, v)) {
+                self.confirmed.push((self.at, v));
+            }
+            e.always = true;
+        }
+    }
+
+    /// The statement the walk is at builds a closure over `v`.
+    pub(super) fn build(&mut self, v: u16) {
+        let built = self.built.entry(v).or_default();
+        if !built.contains(&self.at) {
+            built.push(self.at);
+        }
+    }
+
+    /// `v` ended under a closure that holds it, which may read it at any time: the copy is made
+    /// where the closure is built, so the two share one record.  Answers whether there is one.
+    pub(super) fn read_by_closure(&mut self, v: u16) -> bool {
+        let built = self.built.get(&v).map_or(&[][..], Vec::as_slice);
+        for &at in built {
+            if !self.confirmed.contains(&(at, v)) {
+                self.confirmed.push((at, v));
+            }
+        }
+        !built.is_empty()
+    }
+
+    /// Join the ends another path reaches this point with.
+    pub(super) fn join(&mut self, other: HashMap<u16, Ended>) {
+        for (v, e) in &mut self.ended {
+            e.always &= other.get(v).is_some_and(|o| o.always);
+        }
+        for (v, o) in other {
+            match self.ended.get_mut(&v) {
+                Some(e) => {
+                    for at in o.at {
+                        if !e.at.contains(&at) {
+                            e.at.push(at);
+                        }
+                    }
+                }
+                None => {
+                    self.ended.insert(
+                        v,
+                        Ended {
+                            at: o.at,
+                            always: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Write the copies in front of the statements that need them, in every body not yet scoped.
+pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::Stores) {
+    if !enabled() {
+        return;
+    }
+    let candidates: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            matches!(def.def_type, DefType::Function)
+                && !def.variables.done
+                && !matches!(def.code, Value::Null)
+                && (0..def.variables.count()).any(|v| ends_with_its_place(&def.variables, v))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let _param_writes = crate::parser::param_writes_summary(data);
+    let _written_params = crate::use_analysis::written_params_summary(data);
+    let removed = super::disturbance::removed_params_map(data);
+    let disturbed = crate::keys::callee_disturb_enabled()
+        .then(|| super::disturbance::nulled_params_map(data, Some(database)));
+    let mut plans: Vec<(u32, CaptureKeeps)> = Vec::new();
+    for d in candidates {
+        crate::data::checkpoint_def("parse/reshape-refusals/capture-keeps", data, d);
+        let def = data.def(d);
+        let found = ViewWalk::capture_keeps(
+            &def.code,
+            &def.variables,
+            data,
+            &removed,
+            disturbed.as_ref(),
+            database,
+            def.position.line,
+        );
+        if !found.confirmed.is_empty() || !found.past.is_empty() || !found.grouped.is_empty() {
+            plans.push((d, found));
+        }
+    }
+    for (d, mut found) in plans {
+        if !found.past.is_empty() {
+            let past = found.past.iter().copied().collect();
+            let mut dropped = Vec::new();
+            drop_write_backs(&mut data.definitions[d as usize].code, &past, &mut dropped);
+            found.written(&dropped);
+        }
+        report_kept(data, d, &found.noted);
+        if !found.grouped.is_empty() {
+            let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+            let vars = &data.definitions[d as usize].variables;
+            respell_appends(&mut code, &found.grouped, vars, data);
+            data.definitions[d as usize].code = code;
+        }
+        if !found.confirmed.is_empty() {
+            write_keeps(data, database, d, found.confirmed);
+        }
+    }
+}
+
+/// `@FR-B-View`, `@FR-B-Disturb` — a capture whose place was disturbed holds a copy from there on,
+/// and the author is told where a later write goes to that copy.
+fn report_kept(data: &Data, d: u32, noted: &[(u16, Disturbance, bool)]) {
+    let vars = &data.def(d).variables;
+    for (v, cause, written) in noted.iter().filter(|(_, cause, _)| !cause.covers) {
+        report_materialised_view(
+            data,
+            cause.reported_cause(),
+            vars.name(*v),
+            vars.name(cause.container),
+            &data.def(d).original_name(),
+            disturbance_via(data, cause).as_deref(),
+            disturbance_site(data, d, cause),
+            *written,
+            vars.var_source(*v),
+            vars.was_loop_var(*v),
+        );
+    }
+}
+
+/// Drop the write backs among the statements `past` (the parser's `text_mirror` blocks).  In place,
+/// so the statements around them stay where the walk met them.  `captures` takes the capture of
+/// each.
+fn drop_write_backs(code: &mut Value, past: &HashSet<*const Value>, captures: &mut Vec<u16>) {
+    let dropped = matches!(&*code, Value::Block(b) if b.name == "text_mirror"
+        && (past.contains(&std::ptr::from_ref(&*code))
+            || b.operators.iter().any(|o| past.contains(&std::ptr::from_ref(o)))));
+    if dropped {
+        if let Value::Block(b) = &*code {
+            captures.extend(super::scan::mirrored_binding(b));
+        }
+        *code = Value::Null;
+    } else {
+        code.for_each_child_mut(&mut |c| drop_write_backs(c, past, captures));
+    }
+}
+
+/// The appends `writes` go to the capture itself (`Scopes::respelled_group_write`'s spelling).
+/// In place, as [`drop_write_backs`].
+fn respell_appends(code: &mut Value, writes: &[*const Value], vars: &Function, data: &Data) {
+    if writes.contains(&std::ptr::from_ref(&*code))
+        && let Some((binding, _)) = group_append(code, vars, data)
+        && let Some(Value::Call(_, args)) = append_call(code)
+    {
+        let n = args.len();
+        args[0] = Value::Var(binding);
+        args[n - 2] = Value::Int(i32::from(vars.group_write_views[&binding]));
+        args[n - 1] = Value::Int(i32::from(u16::MAX));
+        return;
+    }
+    code.for_each_child_mut(&mut |c| respell_appends(c, writes, vars, data));
+}
+
+/// The call of the append `node` is.
+fn append_call(node: &mut Value) -> Option<&mut Value> {
+    match node {
+        Value::Set(_, rhs) => Some(rhs.unspan_mut()),
+        Value::Call(..) => Some(node),
+        _ => None,
+    }
+}
+
+/// `_elm = OpNewRecord(owner, T, f)` and `OpFinishRecord(owner, _elm, T, f)` where the element
+/// is one of a linked group's capture and `owner` is the record the group lies in (loft#1664):
+/// the capture, and whether the element is made here.
+pub(super) fn group_append(node: &Value, vars: &Function, data: &Data) -> Option<(u16, bool)> {
+    let (call, elm) = match node {
+        Value::Set(elm, rhs) => (rhs.unspan(), Some(*elm)),
+        Value::Call(..) => (node, None),
+        _ => return None,
+    };
+    let Value::Call(d, args) = call else {
+        return None;
+    };
+    let made = match (data.def(*d).name(), elm, &args[..]) {
+        ("OpNewRecord", Some(e), [_, _, _]) => e,
+        ("OpFinishRecord", None, [_, e, _, _]) => match e.unspan() {
+            Value::Var(e) => *e,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let binding = vars
+        .tp(made)
+        .depend()
+        .into_iter()
+        .find(|b| vars.group_write_views.contains_key(b))?;
+    let own = matches!(args[0].unspan(), Value::Var(x) if *x == binding);
+    (!own).then_some((binding, elm.is_some()))
+}
+
+/// Give each capture of `found` its local, and write `keep = capture; capture = keep` in front
+/// of each statement that ends it.
+fn write_keeps(
+    data: &mut Data,
+    database: &mut crate::database::Stores,
+    d: u32,
+    mut found: Vec<(*const Value, u16)>,
+) {
+    found.sort_by_key(|&(_, v)| v);
+    let mut keeps: Vec<(u16, u16)> = Vec::new();
+    let mut plan: HashMap<*const Value, Vec<Value>> = HashMap::default();
+    for (at, v) in found {
+        let k = if let Some(&(_, k)) = keeps.iter().find(|(c, _)| *c == v) {
+            k
+        } else {
+            let vars = &mut data.definitions[d as usize].variables;
+            let tp = vars.tp(v).without_deps();
+            let k = vars.add_temp_var(&format!("{KEEP}{}", vars.count()), &tp);
+            let view = vars.tp(v).joined_deps(&tp.depending(k));
+            vars.set_type(v, view);
+            keeps.push((v, k));
+            k
+        };
+        let stmts = plan.entry(at).or_default();
+        let row = data.definitions[d as usize]
+            .variables
+            .tp(v)
+            .base()
+            .heap_def_nr()
+            .map(|r| i32::from(data.def(r).known_type()));
+        // A record copies at the bind, and the capture is a place in the copy; a collection's
+        // copy is written out.
+        if let Some(row) = row {
+            stmts.push(v_set(k, Value::Var(v)));
+            let place = vec![Value::Var(k), Value::Int(0), Value::Int(row)];
+            stmts.push(v_set(v, Value::Call(data.def_nr("OpGetField"), place)));
+        } else {
+            let tp = data.definitions[d as usize].variables.tp(v).clone();
+            if let Some(row) = super::scan_set::keyed_type_id(database, data, &tp) {
+                let row = i32::from(row);
+                let copy = vec![Value::Var(v), Value::Var(k), Value::Int(row)];
+                stmts.push(Value::Call(data.def_nr("OpReplaceKeyed"), copy));
+            } else {
+                let elem = match tp.base() {
+                    Type::Vector(inner, _) => data.vector_element_type(inner, database),
+                    _ => None,
+                };
+                let elem = Value::Int(elem.map_or(0, i32::from));
+                let copy = vec![Value::Var(k), Value::Var(v), elem];
+                stmts.push(Value::Call(data.def_nr("OpReplaceVector"), copy));
+            }
+            stmts.push(v_set(v, Value::Var(k)));
+        }
+    }
+    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    insert_before(&mut code, &plan);
+    // Null from the entry, so the release at the end holds on every path.
+    if let Value::Block(b) = code.unspan_mut() {
+        for (_, k) in keeps.into_iter().rev() {
+            b.operators.insert(0, v_set(k, Value::Null));
+        }
+    }
+    data.definitions[d as usize].code = code;
+}
+
+/// Insert the statements of `plan` in front of the statement each names.
+fn insert_before(code: &mut Value, plan: &HashMap<*const Value, Vec<Value>>) {
+    code.for_each_child_mut(&mut |c| insert_before(c, plan));
+    let find = |o: &Value| {
+        plan.get(&std::ptr::from_ref(o))
+            .or_else(|| plan.get(&std::ptr::from_ref(o.unspan())))
+    };
+    match code {
+        Value::Block(b) | Value::Loop(b) => insert_in(&mut b.operators, &find),
+        Value::Insert(ops) => insert_in(ops, &find),
+        // An arm that is one statement: the arm's value stays its last.
+        Value::If(_, t, e) => {
+            for arm in [t, e] {
+                if let Some(stmts) = find(arm) {
+                    let mut ops = stmts.clone();
+                    ops.push(std::mem::replace(&mut **arm, Value::Null));
+                    **arm = Value::Insert(ops);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn insert_in<'p>(ops: &mut Vec<Value>, find: &impl Fn(&Value) -> Option<&'p Vec<Value>>) {
+    let mut at: Vec<(usize, &Vec<Value>)> = Vec::new();
+    for (k, o) in ops.iter().enumerate() {
+        if let Some(stmts) = find(o) {
+            at.push((k, stmts));
+        }
+    }
+    for (k, stmts) in at.into_iter().rev() {
+        ops.splice(k..k, stmts.iter().cloned());
+    }
+}

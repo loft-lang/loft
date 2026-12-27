@@ -32,6 +32,7 @@ int-block-write	int	{ <C>.calls += 1; <C>.log += "S"; 1 }
 int-block-one	int	{ <C>.calls += 1; 1 }
 int-if	int	if yes(<C>, true) { 1 } else { 2 }
 int-match	int	match at(<C>, 2) { 2 => 1, _ => 0 }
+int-match-leaving	int	match at(<C>, 2) { 9 => { if len("a") == 1 { return; } else { return; } }, 2 => 1, _ => 0 }
 int-fnval	int	fnv(at(<C>, 0))
 int-literal-method	int	[at(<C>, 7)].len()
 bool-var	bool	b

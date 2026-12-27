@@ -48,7 +48,7 @@ binary idiom below.
 ### Binary files (structured reads and writes)
 
 Set `f#format` to `LittleEndian` or `BigEndian`, then use `f#read`
-for reads and `f += value` for writes.  `#next` seeks to an
+for reads and `f += value` for writes.  `f#after = pos` seeks to an
 absolute byte offset.  All file-handle operations should live
 inside a `{ ... }` scope block so the handle flushes/closes at
 block exit:

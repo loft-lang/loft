@@ -1,0 +1,466 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I86 — Startup cache & embedded stdlib: the collector for the on-disk caches (`loft#861`).
+// Surveys `~/.loft/build-cache` by `.loft-build-fp` stamp (exact) and
+// `~/.loft/registry/*/native-auto` by retention window (conservative, sparing `[c] shim`
+// artifacts), and prunes dead entries without touching live generations or unstamped trees.
+
+pub const KEEP_ARTIFACTS = 8;
+pub const BASIS_EXACT = 0;
+pub const BASIS_CONSERVATIVE = 1;
+
+pub struct Removal {
+  pub is_tree: boolean,
+  pub path: text,
+  pub siblings: vector<text>,
+}
+
+pub struct Area {
+  pub name: text,
+  pub root: text,
+  pub items: integer,
+  pub bytes: integer,
+  pub dead_items: integer,
+  pub dead_bytes: integer,
+  pub basis: integer,
+  pub dead: vector<Removal>,
+}
+
+struct AutoEntry {
+  mtime_sec: i64,
+  so_path: text,
+  size: integer,
+}
+
+struct AutoFamily {
+  family: text,
+  entries: vector<AutoEntry>,
+}
+
+pub fn basis_label(basis: integer) -> text {
+  if basis == BASIS_EXACT {
+    "cannot be selected by this loft"
+  } else {
+    "beyond the newest 8 kept per package"
+  }
+}
+
+pub fn live_bytes(area: Area) -> integer {
+  if area.bytes > area.dead_bytes { area.bytes - area.dead_bytes } else { 0 }
+}
+
+pub fn cdylib_ext() -> text {
+  if path_sep() == '\\' {
+    "dll"
+  } else if exists("/System/Library") {
+    "dylib"
+  } else {
+    "so"
+  }
+}
+
+fn file_len(p: text) -> integer {
+  if !is_file(p) || is_symlink(p) {
+    return 0;
+  }
+  bs = read_bytes(p);
+  if bs == null { 0 } else { len(bs!) }
+}
+
+pub fn dir_bytes(dir: text) -> integer {
+  entries = list_dir(dir);
+  if entries == null {
+    return 0;
+  }
+  total = 0;
+  for nm in entries! {
+    if nm == "." || nm == ".." {
+      continue;
+    }
+    full = "{dir}/{nm}";
+    if is_symlink(full) {
+      continue;
+    }
+    if is_dir(full) {
+      total += dir_bytes(full);
+    } else if is_file(full) {
+      total += file_len(full);
+    }
+  }
+  total
+}
+
+fn remove_tree(dir: text) -> boolean {
+  entries = list_dir(dir);
+  if entries != null {
+    for nm in entries! {
+      if nm == "." || nm == ".." {
+        continue;
+      }
+      full = "{dir}/{nm}";
+      if is_dir(full) && !is_symlink(full) {
+        _ = remove_tree(full);
+      } else {
+        _ = delete(full);
+      }
+    }
+  }
+  rmdir(dir).ok()
+}
+
+fn remove_one(r: Removal) -> boolean {
+  if r.is_tree {
+    return remove_tree(r.path);
+  }
+  ok = delete(r.path).ok();
+  for s in r.siblings {
+    _ = delete(s);
+  }
+  ok
+}
+
+pub fn survey_build_cache(root: text, current_key: text) -> Area {
+  area = Area {
+    name: "build-cache",
+    root: root,
+    items: 0,
+    bytes: 0,
+    dead_items: 0,
+    dead_bytes: 0,
+    basis: BASIS_EXACT,
+    dead: []
+  };
+  entries = list_dir(root);
+  if entries == null {
+    return area;
+  }
+  names = entries!;
+  names.sort();
+  for nm in names {
+    if nm == "." || nm == ".." {
+      continue;
+    }
+    dir = "{root}/{nm}";
+    if !is_dir(dir) {
+      continue;
+    }
+    b = dir_bytes(dir);
+    area.items += 1;
+    area.bytes += b;
+    fp_path = "{dir}/release/.loft-build-fp";
+    if is_file(fp_path) {
+      stamped = (file(fp_path).content() ?? "").trim();
+      if stamped != "" && stamped != current_key {
+        area.dead_items += 1;
+        area.dead_bytes += b;
+        area.dead += [Removal { is_tree: true, path: dir, siblings: [] }];
+      }
+    }
+  }
+  area
+}
+
+fn sibling_sources(dir: text, stem: text) -> vector<text> {
+  unprefixed = if stem.starts_with("lib") { stem[3..stem.size()] } else { stem };
+  ["{dir}/{unprefixed}.rs", "{dir}/{unprefixed}.args"]
+}
+
+fn insert_entry_sorted(entries: vector<AutoEntry>, e: AutoEntry) -> vector<AutoEntry> {
+  out: vector<AutoEntry> = [];
+  placed = false;
+  for x in entries {
+    if !placed && (e.mtime_sec > x.mtime_sec || (e.mtime_sec == x.mtime_sec && e.so_path < x.so_path)) {
+      out += [e];
+      placed = true;
+    }
+    out += [x];
+  }
+  if !placed {
+    out += [e];
+  }
+  out
+}
+
+fn add_to_family(families: vector<AutoFamily>, fam: text, e: AutoEntry) -> vector<AutoFamily> {
+  out: vector<AutoFamily> = [];
+  placed = false;
+  for f in families {
+    if f.family == fam {
+      out += [AutoFamily { family: fam, entries: insert_entry_sorted(f.entries, e) }];
+      placed = true;
+    } else if !placed && fam < f.family {
+      out += [AutoFamily { family: fam, entries: [e] }, f];
+      placed = true;
+    } else {
+      out += [f];
+    }
+  }
+  if !placed {
+    out += [AutoFamily { family: fam, entries: [e] }];
+  }
+  out
+}
+
+pub fn survey_native_auto(registry_root: text, keep: integer) -> Area {
+  area = Area {
+    name: "registry native-auto",
+    root: registry_root,
+    items: 0,
+    bytes: 0,
+    dead_items: 0,
+    dead_bytes: 0,
+    basis: BASIS_CONSERVATIVE,
+    dead: []
+  };
+  pkgs = list_dir(registry_root);
+  if pkgs == null {
+    return area;
+  }
+  pkg_names = pkgs!;
+  pkg_names.sort();
+  ext = cdylib_ext();
+  dot_ext = ".{ext}";
+  for pnm in pkg_names {
+    if pnm == "." || pnm == ".." {
+      continue;
+    }
+    auto = "{registry_root}/{pnm}/native-auto";
+    if !is_dir(auto) {
+      continue;
+    }
+    files = list_dir(auto);
+    if files == null {
+      continue;
+    }
+    families: vector<AutoFamily> = [];
+    for fnm in files! {
+      if !fnm.ends_with(dot_ext) {
+        continue;
+      }
+      stem = fnm[0..fnm.size() - dot_ext.size()];
+      unprefixed = if stem.starts_with("lib") { stem[3..stem.size()] } else { stem };
+      if !unprefixed.starts_with("loft_auto_") {
+        continue;
+      }
+      us = unprefixed.rfind("_");
+      if us == null {
+        continue;
+      }
+      fam = unprefixed[0..us!];
+      full = "{auto}/{fnm}";
+      if is_symlink(full) || !is_file(full) {
+        continue;
+      }
+      families = add_to_family(families, fam, AutoEntry {
+        mtime_sec: mtime(full),
+        so_path: full,
+        size: file_len(full)
+      });
+    }
+    for f in families {
+      for ent in f.entries {
+        sl = ent.so_path.rfind("/") ?? 0;
+        dir = ent.so_path[0..sl];
+        fnm = ent.so_path[sl + 1..ent.so_path.size()];
+        stem = fnm[0..fnm.size() - dot_ext.size()];
+        sibs = sibling_sources(dir, stem);
+        sib_bytes = 0;
+        for sb in sibs {
+          if is_file(sb) {
+            sib_bytes += file_len(sb);
+          }
+        }
+        tot = ent.size + sib_bytes;
+        area.items += 1;
+        area.bytes += tot;
+        if ent#index >= keep {
+          area.dead_items += 1;
+          area.dead_bytes += tot;
+          area.dead += [Removal { is_tree: false, path: ent.so_path, siblings: sibs }];
+        }
+      }
+    }
+  }
+  area
+}
+
+pub fn prune(area: Area) -> (integer, integer) {
+  items = 0;
+  bytes = 0;
+  for r in area.dead {
+    sz = if r.is_tree {
+      dir_bytes(r.path)
+    } else {
+      sb_sz = 0;
+      for s in r.siblings {
+        if is_file(s) { sb_sz += file_len(s); }
+      }
+      file_len(r.path) + sb_sz
+    };
+    if remove_one(r) {
+      items += 1;
+      bytes += sz;
+    }
+  }
+  (items, bytes)
+}
+
+pub fn prune_all(area: Area) -> (integer, integer) {
+  if area.name != "build-cache" {
+    return prune(survey_native_auto(area.root, 0));
+  }
+  items = 0;
+  bytes = 0;
+  entries = list_dir(area.root);
+  if entries == null {
+    return (0, 0);
+  }
+  for nm in entries! {
+    if nm == "." || nm == ".." {
+      continue;
+    }
+    d = "{area.root}/{nm}";
+    if is_dir(d) {
+      sz = dir_bytes(d);
+      if remove_tree(d) {
+        items += 1;
+        bytes += sz;
+      }
+    }
+  }
+  (items, bytes)
+}
+
+pub fn human(bytes: integer) -> text {
+  b = bytes as float;
+  if bytes >= 1073741824 {
+    gb = b / 1073741824.0;
+    "{gb:.2} GB"
+  } else if bytes >= 1048576 {
+    mb = ((b / 1048576.0) + 0.5) as integer;
+    "{mb} MB"
+  } else if bytes >= 1024 {
+    kb = ((b / 1024.0) + 0.5) as integer;
+    "{kb} kB"
+  } else {
+    "{bytes} B"
+  }
+}
+
+fn user_loft_home() -> text {
+  ov = env_variable("LOFT_HOME") ?? "";
+  if ov != "" {
+    return ov;
+  }
+  hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? ".";
+  "{hm}/.loft"
+}
+
+pub fn running_is_the_installed_loft() -> boolean {
+  pdir = program_directory();
+  exe_nm = if path_sep() == '\\' { "loft.exe" } else { "loft" };
+  running = if pdir != "" && is_file("{pdir}/{exe_nm}") { "{pdir}/{exe_nm}" } else { "" };
+  if running == "" {
+    return false;
+  }
+  path_env = env_variable("PATH") ?? "";
+  sep = if path_sep() == '\\' { ';' } else { ':' };
+  for d in path_env.split(sep) {
+    if d != "" && is_file("{d}/{exe_nm}") {
+      return "{d}/{exe_nm}" == running;
+    }
+  }
+  false
+}
+
+fn cache_report(areas: vector<Area>, remove: boolean, all: boolean, installed: boolean) {
+  total = 0;
+  dead = 0;
+  for a in areas {
+    total += a.bytes;
+    dead += a.dead_bytes;
+  }
+  if total == 0 {
+    println("loft cache: nothing cached yet.");
+    return;
+  }
+  for a in areas {
+    target = if all { a.bytes } else { a.dead_bytes };
+    target_items = if all { a.items } else { a.dead_items };
+    println("{a.name:<22} {human(a.bytes):>10}  {a.items} entries");
+    if target_items > 0 {
+      why = if all { "everything (--all)" } else { basis_label(a.basis) };
+      println("  {"":>20} {human(target):>10}  {target_items} reclaimable — {why}");
+    }
+  }
+  println("{"total":<22} {human(total):>10}");
+  if !remove {
+    would = if all { total } else { dead };
+    if would == 0 {
+      return;
+    }
+    flag = if all { " --all" } else { "" };
+    println("\n{human(would)} reclaimable — `loft cache prune{flag}` to take it.");
+    if !installed {
+      println("  (this is not the installed loft: it answers for its own cache key, so the figure\n   above counts generations the installed loft is still using.)");
+    }
+    if !all {
+      println("  (--all also drops the LIVE generation: correct, but the next build of each package pays a full rustc rebuild.)");
+    }
+    return;
+  }
+  freed_bytes = 0;
+  freed_items = 0;
+  for a in areas {
+    (it, by) = if all { prune_all(a) } else { prune(a) };
+    freed_items += it;
+    freed_bytes += by;
+  }
+  if freed_items == 0 {
+    println("\nnothing to prune.");
+  } else {
+    println("\nfreed {human(freed_bytes)} across {freed_items} entries.");
+  }
+}
+
+pub fn run_cache(args: vector<text>, current_key: text) -> integer {
+  sub = "status";
+  start_idx = 0;
+  if len(args) > 0 && !args[0]!.starts_with("-") {
+    sub = args[0]!;
+    start_idx = 1;
+  }
+  all = false;
+  force = false;
+  for i in start_idx..len(args) {
+    if args[i]! == "--all" { all = true; }
+    if args[i]! == "--force" { force = true; }
+  }
+  home = user_loft_home();
+  reg = env_variable("LOFT_REGISTRY_CACHE") ?? "{home}/registry";
+  areas = [
+    survey_build_cache("{home}/build-cache", current_key),
+    survey_native_auto(reg, KEEP_ARTIFACTS)
+  ];
+  installed = running_is_the_installed_loft();
+  if sub == "status" {
+    cache_report(areas, false, all, installed);
+    return 0;
+  }
+  if sub == "prune" {
+    if !installed && !force {
+      eprintln("loft cache prune: this is not the installed loft, so it answers for a different\n  cache key — it would drop the generation the installed loft is still using,\n  and every project on this machine would rebuild from cold.\n\n  `loft cache status` is safe from here. Use the installed binary to prune, or\n  --force if this build IS the one you want the cache keyed to.");
+      return 1;
+    }
+    cache_report(areas, true, all, installed);
+    return 0;
+  }
+  if sub == "warm" {
+    println("cache warm: standard library ready");
+    return 0;
+  }
+  eprintln("usage: loft cache <status|prune|warm> [--all] [--force]");
+  1
+}

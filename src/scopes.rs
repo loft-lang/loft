@@ -95,6 +95,10 @@ mod capture_home;
 mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
+mod capture_keep;
+pub(crate) use capture_keep::{
+    after_keep, enabled as keeps_captures, kept_capture, rewrite_program as keep_captures,
+};
 mod closure_keep;
 mod confinement;
 mod construct_elide;
@@ -121,7 +125,9 @@ mod insert_free;
 mod join_rewrite;
 mod kept_closure;
 mod last_use;
+mod loop_captures;
 mod loop_names;
+mod nameless_parts;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
@@ -137,7 +143,7 @@ pub(crate) use placed_facts::*;
 pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
-mod places;
+pub(crate) mod places;
 mod rebound_captures;
 mod record_presence;
 mod reshape_refusals;
@@ -155,7 +161,7 @@ mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
-pub(crate) use witness::witnessed_mix_locals;
+pub(crate) use witness::{coalesce_holder, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
@@ -181,7 +187,9 @@ use last_use::{
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
 pub use par_writes::{closure_written_captures, worker_calls_parent_write_deep};
-pub(crate) use phase::{collect_fnref_captures, collect_fnref_targets, multi_assigned_in};
+pub(crate) use phase::{
+    collect_fnref_captures, collect_fnref_targets, droppable_par_rows, multi_assigned_in,
+};
 use phase::{hidden_return_buffer_var, run_scan_phase};
 pub use places::{ParamPlace, call_arg_place, compose_param_place, same_place};
 pub(crate) use places::{named_place_depth, value_view_places_depth};
@@ -192,7 +200,7 @@ pub use stored_refs::{
     insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
-pub(crate) use view_walk::link_set_repoints;
+pub(crate) use view_walk::{hands_to_code, link_set_repoints, plain_bind};
 
 /// What a bind of a call result is, as `scan_set` decides it — the four facts
 /// [`Scopes::pair_call_buffers`] reads to choose which of the call's buffers to pair with the
@@ -726,6 +734,13 @@ struct Scopes<'s> {
     /// Read at the source's scope-end release, set at the hand-off, and cleared when the
     /// SOURCE is reassigned — `@FR-O-Latest`: what it holds from there on is its own again.
     handed_off: HashMap<u16, u16>,
+    /// The local that holds a `par` loop's row count owns the buffer of its results: the
+    /// definition of the call that drops it, by local (`@FR-O-Complete`, loft#3054).
+    par_rows: HashMap<u16, u32>,
+    /// The rows of a `par` loop no round reached, where their type runs a hook at its end
+    /// (`@FR-H-Drop`, loft#3053): by the local that holds the row count, the loop's index and
+    /// the hook on the row it names.
+    par_unreached: HashMap<u16, (u16, Value)>,
     /// The `(destination, source)` pairs [`Self::handed_off`] was minted for — the copies
     /// whose hand-off is per path. Keyed by the PAIR because one source may be handed to
     /// different destinations on different arms, and a bare source would then set the flag at
@@ -1043,6 +1058,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
+        loop_captures::own_copy_per_build(
+            &mut orig_code,
+            &mut orig_vars,
+            data,
+            database,
+            disturbed,
+        );
         capture_views::own_backing_per_copy(
             d_nr,
             &mut orig_code,
@@ -1081,6 +1103,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !written_out.is_empty()
             && rewrite_written_out(&mut orig_code, &mut orig_vars, data, &written_out)
         {
+            // The owners the first scan found late are read off the value form, where a join of a
+            // fresh record and a place (`m = if c { T {…} } else { list[0] }`) copies into a store
+            // of its own; written out, `m` views each arm's record, and freeing it as an owner
+            // released `list` twice.  This scan says anew which are late.  `@FR-H-FreeTwice`
+            if crate::keys::late_owner_refresh() {
+                late.clear();
+            }
             let (_, more) = run_scan_phase(
                 data,
                 database,
@@ -1363,16 +1392,17 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
-    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
-    // that ownership to another record holding the same store when it is released first.
-    owner_handover::hand_over_owned_captures(data, &fresh);
     // The licence census (`LOFT_OWN_ORACLE=census`), an observer, now that every free is in.
     crate::ownership_cfg::oracle_free_checks(data);
     // #682 — record which closure captures the record ADOPTS, now that every dep
     // rewrite above has settled.  Must run after the loop, not inside it: the
     // verdict is the same `owns` fact `get_free_vars` uses, and that fact is only
     // final once the call-result rewrites (`make_independent`) have run.
-    mark_borrowed_captures(data, database);
+    mark_borrowed_captures(data, database, &fresh);
+    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
+    // that ownership to another record holding the same store when it is released first.  Asked
+    // here, where the release of a record that leaves on another path runs its cascade too.
+    owner_handover::hand_over_owned_captures(data, &fresh);
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);
@@ -1386,7 +1416,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
-    crate::use_analysis::unpin_return_classes(data);
+    crate::use_analysis::unpin_return_classes(data, &fresh);
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

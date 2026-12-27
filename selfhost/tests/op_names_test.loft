@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I67 — a standard library whose operators are not the ones this interpreter carries is refused, the
+// first operator that differs named.  (`lib/loft_vm/tests/op_names_test.loft` has
+// the comparison itself; here a program is held to it.)
+
+use loft_ir;
+use loft_vm;
+use ir;
+use state;
+use state_ops;
+use op_table;
+
+#test
+fn test_such_a_program_does_not_run() {
+  img = ir::empty_run_image();
+  img.ops = op_table::names();
+  good = state::new_state(img, 1 << 12);
+  assert(!good.stopped && good.fault == "", good.fault);
+  img.ops = ["OpNew"] + op_table::names();
+  bad = state::new_state(img, 1 << 12);
+  assert(bad.stopped && bad.fault.contains("operator slot 0 declares `OpNew`"), bad.fault);
+}

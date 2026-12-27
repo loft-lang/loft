@@ -471,6 +471,9 @@ result = match direction {
 }
 ```
 
+In every `match` a comma follows each arm; it may be left out after the last arm and after an arm
+whose body is a `{ … }` block (`@FR-M-Sep`).
+
 **Enum match:** each arm names a variant. All variants must be covered or a `_` wildcard
 must be present. The `_` comes last: an arm written after it, or after any unguarded arm
 that takes every value (a bare name, `x: _`, a tuple pattern of only names and `_`), is refused,
@@ -516,10 +519,32 @@ match (a, b) {
 }
 ```
 
+Arms that together name every value of a tuple's or a struct's enum and boolean positions need
+no `_`: `(A, _)` with `(B, _)` covers an `(E, integer)`.  Where they leave a value out, the match
+answers `null` for it, its type is nullable, and advice at the match names the value
+(`@FR-M-Total`).
+
 An alternative may also stand inside one tuple element — `(Circle { r } | Square { r }, k) =>
 r + k` — and a plain-struct subject lists patterns the same way: `P { x: 0, y: v } | P { x: v,
 y: 0 } => v` (a field's bare name, `y: v`, binds it).  A field's pattern lists alternatives the
 same way as a tuple element's: `Box { s: Circle { r } | Square { r }, n } => r + n`.
+
+**A pattern reads the same wherever it stands** (`@FR-P-Position`): in an arm, a field, a tuple
+element, and a slice element before or after the `..`.
+
+| written below the arm | takes |
+|---|---|
+| `Order { lines: [first, ..] }`, `([], _)`, `[[1, ..], ..]` | a slice pattern over a vector |
+| `Rect { at: (0, y) }`, `((1, b), c)` | a tuple pattern over a tuple |
+| `Order { n: count: 1..=9 }`, `[.., last: 7 \| 8]` | a name, then the test of the value it names |
+| `[(A \| B), ..]`, `(A \| B) => …` | alternatives grouped by parentheses |
+| `Order { state: State::Paid }` | a variant named through its enum |
+
+`w: A | B` names the value whichever alternative takes it.  Reading a field through `w` then
+warns unless the body checks the variant first, for `w` may hold either.
+
+One pattern binds a name once: `(x, x)` is refused, and two values are compared in a guard,
+`(a, b) if a == b` (`@FR-P-Linear`).
 
 **Bind a variant's fields or leave.**  A `match` is a value, and an arm that leaves — `return`,
 `break`, `continue` — fits any type (`(C-Never)`), so one line takes a field out of the variant
@@ -559,14 +584,15 @@ match e {
 }
 
 match n {
-    Num { v } => { v = 9; }                    // scalar: `n` is unchanged
+    Num { v } => { v += 9; }                   // scalar: `n` is unchanged
     _ => { }
 }
 ```
 
 The view rule holds for a `text` payload as well as a heap one (loft#673) and through
 nested patterns (`Wrap { inner: Holder { items } }`).  To change a scalar payload, build
-the variant again (`n = Num { v: 9 }`).
+the variant again (`n = Num { v: 9 }`).  A whole new value takes a name of its own: `v = 9` is
+refused.
 
 A whole-value BIND is a third case and always copies — `b = e.items; b += "y"` leaves
 `e` alone (@C86); the difference is that a pattern binding is not a bind, and you never
@@ -612,10 +638,7 @@ struct-enum, so pattern matching is the canonical way to dispatch on a parsed
 JSON value.  Each arm names a variant; the destructured field exposes the
 inner payload (`items` for `JArray`, `fields` for `JObject`, `value` for the
 primitive variants).  A wildcard or `JNull` arm covers parse failures.
-Assign the parse result to a variable first, as below — the inline form
-`match json_parse(raw) { … }` compiles and dispatches correctly, but the
-interpreter currently leaks one store per inline parse (the hoisted
-temporary is never freed), so the assign-first form is the reliable one.
+`match json_parse(raw) { … }` does the same without the variable.
 
 ```
 v = json_parse(raw);
@@ -658,8 +681,12 @@ match v {
 }
 ```
 
-**`..` skips the middle.** Put it between the elements you care about. The vector may be any
-length that leaves room for them:
+An element takes what an arm takes: `[1 | 2, x]` asks for 1 or 2 first, and `[7..9]` is one
+element from 7 up to, not including, 9. The same holds in a tuple pattern: `(1 | 2, "x" | "y")`,
+`(10..20, s)`. An UPPER_CASE name is a constant and is compared: `LIMIT => …`, `[LIMIT, ..]`.
+
+**`..` skips the middle.** Put it between the elements you care about, with a comma on each
+side that has an element. The vector may be any length that leaves room for them:
 
 ```
 match v {
@@ -736,6 +763,13 @@ Note the one place this differs from an enum arm: a `text` **payload** of a vari
 touches the vector it came from, which is what makes it safe to return.  A capture is never the
 target of `=` (`(P-CapNoAssign)`): give a new value a name of its own; `+=` and a write to a
 part are allowed.
+
+A capture answers the value the pattern **matched**.  After the arm gives the place a new value,
+it still reads the old one, and a write through it from there on does not reach the subject:
+
+```
+match b { Box { k } => { k.n = 9; b.k = Part { n: 50 }; k.n = 3; } }   // b.k.n is 50, not 3
+```
 
 **Element patterns.** Beyond a name, a `_` and a literal, an element of a struct-enum vector
 can be matched by its variant, and a run of elements can be collected into one binding. This is

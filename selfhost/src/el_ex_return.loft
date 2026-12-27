@@ -7,6 +7,7 @@
 use el_ex_base::*;
 use el_ex_format;
 use ir;
+use diagnostics;
 use syntax::*;
 use lex;
 use el;
@@ -374,9 +375,14 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           ofn = el::def(e, ofd).name;
           ofroot = place_root(e, el_ir::unspan(v.code));
           of_field = ofn == "OpGetField" && len(ofa) > 0 && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVectorNullable") && ofroot >= 0 && vars.vars[ofroot].argument && !hidden_param(e, vars, ofroot);
-          if of_field || ofn == "OpConstRef" {
+          // (So is a member of a record held in a work ref, `return boxed(i)!.w`.)
+          of_held = el_ex_base::held_record_root(e, v.code) >= 0 && !(v.tp is TyOptional);
+          if of_field || of_held || ofn == "OpConstRef" {
             if e.first_pass {
-              if ofn == "OpGetField" {
+              if of_held && !e.owed_buffer.contains(e.context) {
+                e.owed_buffer += [e.context];
+              }
+              if of_field {
                 ofpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, ofroot));
                 ofpr = el::def(e, e.context).returned[0] ?? result;
                 if ofpa >= 0 && !el_types::deps(ofpr).contains(ofpa) {
@@ -646,10 +652,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         // exit).
         NdCall { def_nr: rfd, args: rfa } => {
           rfn = el::def(e, rfd).name;
-          froot = place_root(e, el_ir::unspan(v.code));
+          // (A record held in a work ref, `return boxed(i)!.w`, is that work ref.)
+          held_root = el_ex_base::held_record_root(e, v.code);
+          froot = if held_root >= 0 { held_root } else { place_root(e, el_ir::unspan(v.code)) };
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
-          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => false };
+          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) };
           if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root)) || rfn == "OpConstRef" {
             if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
               if e.first_pass && fcall_root && !e.owed_buffer.contains(e.context) {
@@ -800,11 +808,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // (A void function returning a void call — `x ?? return note(0)` — runs the call and leaves:
     // `return n_note(0)`.)
-    if result is TyVoid && v.tp is TyVoid {
+    if result is TyVoid && v.tp is TyVoid && (e.first_pass || vars.exit_value == x) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if result is TyVoid && !(e.first_pass && el_types::is_unknown(v.tp)) {
-      el::diag_error(e, jump_at, "Expect no expression after return");
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, x!), "Expect no expression after return");
       return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }
     if v.tp is TyNull && keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) {
@@ -1528,7 +1536,14 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (…or what a call through a fn-ref PARAMETER answered, `return f(4)`: `record_return`'s
   // leg for it.)
   fnref_src = el_ex_base::calls_a_fnref_parameter(vars, x);
-  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src) {
+  // (…or what a call without a loft body reads out of a local, `return doc.field("p")`.)
+  native_src = el_ex_base::native_view_of_local(e, vars, x, v.tp);
+  // (…or a part of a temporary that a call with no loft body answered, `json_parse(raw).item(1)`:
+  // read as it stands, its temporary lifted by the scope pass.  A field or an element read
+  // straight off an answer, `f(o).inner`, is a projection whose root call is bound and the copy
+  // tested, loft#2006; one off a discharged answer, `f(o)!.inner`, has no such root.)
+  part_src = !(el_ex_copy::record_read(e, x) && el_ex_assign::call_rooted(e, vars, x)) && el_ex_tail_view::views_a_temporary(e, vars, x);
+  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || native_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
     // (`bind_return_source`: an answer the slot's `fn(…) -> S?` says may be nothing is read once
@@ -1549,7 +1564,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       src = ir::NdVar { n: lrs };
     }
     // (`bind_return_source` runs on the second pass alone: `_ret_root_N` is minted there.)
-    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src {
+    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src && !native_src && !part_src {
       root_call = el_ir::unspan(el_ex_assign::projection_root(e, x) ?? ir::NdNull);
       rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(match root_call { NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid, _ => ir::TyVoid })));
       pre = [el_ir::v_set(rr, root_call)];

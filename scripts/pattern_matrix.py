@@ -39,11 +39,12 @@ INT_KINDS = {  # kind -> (pattern, the inputs it takes)
     "4 | 7..=8": {4, 7, 8},
     "n: 7..=8": {7, 8},
     "n: 7 | 8": {7, 8},
+    "n: (7 | 8)": {7, 8},
     "K": {7},  # K = 7, a file-scope constant
 }
 INT_PRE = (
     "K = 7;\nenum O { Nope, Val { v: integer } }\nstruct P { v: integer, w: integer }\n"
-    "struct H { items: vector<integer> }\n"
+    "struct H { items: vector<integer> }\nstruct Q { v: (integer, integer) }\n"
 )
 INT_POS = {  # position -> the body of `fn f(x: integer) -> text`
     "arm": 'match x { PAT => "h", _ => "-" }',
@@ -54,6 +55,10 @@ INT_POS = {  # position -> the body of `fn f(x: integer) -> text`
     "slice `[p, ..]`": 'v = [x, 0]; match v { [PAT, ..] => "h", _ => "-" }',
     "slice `[.., p]`": 'v = [0, x]; match v { [.., PAT] => "h", _ => "-" }',
     "slice in a field": 'hh = H { items: [x, 0] }; match hh { H { items: [PAT, ..] } => "h", _ => "-" }',
+    "slice in a tuple": 'v = [x, 0]; match (v, 0) { ([PAT, ..], _) => "h", _ => "-" }',
+    "slice in a slice": 'v = [[x, 0]]; match v { [[PAT, ..], ..] => "h", _ => "-" }',
+    "tuple in a field": 'q = Q { v: (x, 0) }; match q { Q { v: (PAT, _) } => "h", _ => "-" }',
+    "tuple in a tuple": 'match ((x, 0), 0) { ((PAT, _), _) => "h", _ => "-" }',
 }
 
 # ---- an enum value under the pattern -------------------------------------------------------
@@ -67,6 +72,9 @@ ENUM_KINDS = {
     "A | C { x: 2 }": {0, 3},
     "w: C { x }": {2, 3},
     "w: A | B": {0, 1},
+    "(A | B)": {0, 1},
+    "w: (A | B)": {0, 1},
+    "A | w: B": {0, 1},
     "E::A": {0},
 }
 ENUM_PRE = (
@@ -82,6 +90,8 @@ ENUM_POS = {
     "slice `[p, ..]`": 'v = [e, A]; match v { [PAT, ..] => "h", _ => "-" }',
     "slice `[.., p]`": 'v = [B, e]; match v { [.., PAT] => "h", _ => "-" }',
     "slice in a field": 'hh = H { items: [e, A] }; match hh { H { items: [PAT, ..] } => "h", _ => "-" }',
+    "slice in a tuple": 'v = [e, A]; match (v, 0) { ([PAT, ..], _) => "h", _ => "-" }',
+    "tuple in a tuple": 'match ((e, 0), 0) { ((PAT, _), _) => "h", _ => "-" }',
 }
 
 # ---- a text under the pattern --------------------------------------------------------------
@@ -101,6 +111,36 @@ TEXT_POS = {
     "slice `[p, ..]`": 'v = [s, "q"]; match v { [PAT, ..] => "h", _ => "-" }',
     "slice `[.., p]`": 'v = ["q", s]; match v { [.., PAT] => "h", _ => "-" }',
 }
+
+# ---- a value that may be absent under the pattern, per type (`null` first, then a present one)
+NULL_TYPES = {
+    "integer": "0", "float": "0.0", "text": '""', "boolean": "false", "character": "'a'",
+    "E": "A", "V": "Q", "R": "R { k: 0 }", "vector<integer>": "[]",
+}
+NULL_POS = {
+    "arm": 'match x { null => "h", _ => "-" }',
+    "variant field": 'o = Val { v: x }; match o { Val { v: null } => "h", _ => "-" }',
+    "struct field": 'p = P { v: x, w: 0 }; match p { P { v: null } => "h", _ => "-" }',
+    "tuple element": 'match (x, 0) { (null, _) => "h", _ => "-" }',
+    "slice `[p, ..]`": 'v: vector<TYPE?> = [x, x]; match v { [null, ..] => "h", _ => "-" }',
+    "slice `[.., p]`": 'v: vector<TYPE?> = [x, x]; match v { [.., null] => "h", _ => "-" }',
+}
+
+
+def null_cells():
+    """`null` takes the absent value and nothing else, of every type at every position."""
+    for ty, present in NULL_TYPES.items():
+        pre = (
+            "enum E { A, B }\nenum V { Q, W { n: integer } }\nstruct R { k: integer }\n"
+            f"enum O {{ Nope, Val {{ v: {ty}? }} }}\nstruct P {{ v: {ty}?, w: integer }}\n"
+        )
+        for pos, body in NULL_POS.items():
+            src = (
+                f"{pre}fn f(x: {ty}?) -> text {{\n  {body.replace('TYPE', ty)}\n}}\n"
+                f'fn main() {{ a = f(null); b = f({present}); println("{{a}} {{b}}"); }}\n'
+            )
+            yield "null", ty, pos, src, "h -"
+
 
 FAMILIES = {
     "integer": (INT_PRE, "integer", "x", INT_KINDS, INT_POS, [str(i) for i in INTS], INTS),
@@ -124,6 +164,7 @@ def cells():
                 )
                 expected = " ".join("h" if k in hits else "-" for k in keys)
                 yield fam, kind, pos, src, expected
+    yield from null_cells()
 
 
 def run_cell(loft, modes, path, expected):
@@ -180,7 +221,8 @@ def main():
         if args.list and verdict != "ok":
             print(f"{fam:8s} {pos:18s} {kind:16s} {verdict:8s} {note[:150]}  [{os.path.basename(path)}]")
     if not args.list:
-        for fam, (_, _, _, kinds, poss, _, _) in FAMILIES.items():
+        tables = [(fam, kinds, poss) for fam, (_, _, _, kinds, poss, _, _) in FAMILIES.items()]
+        for fam, kinds, poss in [*tables, ("null", NULL_TYPES, NULL_POS)]:
             print(f"\n**{fam}**\n")
             print("| pattern | " + " | ".join(poss) + " |")
             print("|---|" + "---|" * len(poss))

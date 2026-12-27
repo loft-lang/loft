@@ -612,6 +612,45 @@ pub fn range_facts(x: Cx, w: W, ops: vector<ir::Node>, i: integer) {
   }
 }
 
+// `@FR-R-Base` — does the vector the header `held` describes keep its length throughout loop `lp`?
+// Every access the loop writes without an index test asks this: the counter clause's reads and
+// writes and the split.  A header derived on each access (`loft_vh_fresh`), and one taken again
+// after a statement of this loop (`opt_apart::growth_args`: a callee may remove as well as grow),
+// says no length the loop can rely on.
+pub fn length_fixed(x: Cx, w: W, lp: ir::Block, held: text) -> boolean {
+  if held.starts_with("loft_vh_fresh") {
+    return false;
+  }
+  if !w.grown_headers.contains(held) {
+    return true;
+  }
+  path = "";
+  for hd in w.headers {
+    if hd.name == held {
+      path = hd.path;
+      break;
+    }
+  }
+  if path == "" {
+    return false;
+  }
+  moved = [false];
+  for op in lp.operators {
+    opt_non_sentinel::walk(op, fn(n: ir::Node) {
+      match n {
+        NdSet { var, inner: _ } => { if path.starts_with("{var}:") { moved[0] = true; } },
+        _ => {},
+      }
+      for g in opt_apart::growth_args(x.b, n) {
+        if path.starts_with("{g}:") {
+          moved[0] = true;
+        }
+      }
+    });
+  }
+  !moved[0]!
+}
+
 // `counters_in_range`: in `for i in 0..len(v)` with `v` held for the loop, the counters are
 // inside `v` when the body assigns none of them.
 pub fn counters_in_range(x: Cx, w: W, lp: ir::Block) {
@@ -655,7 +694,7 @@ pub fn counters_in_range(x: Cx, w: W, lp: ir::Block) {
       continue;
     }
     h = held_vector(x, w, r.vec);
-    if h == "" || (r.via >= 0 && assigned[r.via]!) {
+    if h == "" || (r.via >= 0 && assigned[r.via]!) || !length_fixed(x, w, lp, h) {
       continue;
     }
     w.in_range_lens += [InRange { var: end, header: h }];

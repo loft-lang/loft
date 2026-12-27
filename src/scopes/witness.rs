@@ -9,7 +9,7 @@ use super::backings::delivered_work_ref;
 use super::call;
 use super::capture_builds::{capture_build_backings, has_owner_slot};
 use super::disturbance::Disturbance;
-use crate::data::{Data, Type, Value, v_set};
+use crate::data::{Block, Data, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -544,34 +544,6 @@ pub(super) fn owner_witness_locals(
                 && admits(v)
             {
                 captured_witnesses.insert(v);
-            }
-        }
-    }
-    // `@FR-L-CapKeep`, `@FR-L-CapOne` — a local captured by a record a fn-ref can keep from one
-    // loop pass to the next (`first = f`): the records of two passes coexist, and among records
-    // adopting one store exactly one may own it.  Without a witness each build's capture slot
-    // owns, so two kept records free one store twice; witnessed, the capture slot borrows and
-    // the one owner slot carries the store from record to record (`closure_keep_handover`).
-    // `LOFT_NO_KEPT_CAPTURE_WITNESS=1` leaves such a local unwitnessed.
-    if any_capture && crate::keys::kept_capture_witness() {
-        // Only a local whose store outlives a pass: one bound inside a loop gives each run's
-        // record a store of its own, and the capture slot's ownership is right for it.
-        let mut in_loops: HashSet<u16> = HashSet::default();
-        set_in_loops(code, false, &mut in_loops);
-        for v in super::closure_keep::closure_keep_set(data, function, code).kept_captures() {
-            if v < function.count()
-                && !in_loops.contains(&v)
-                && function.is_captured(v)
-                && has_owner_slot(data, function, v)
-                && !function.is_argument(v)
-                && !function.label(v).starts_with("__")
-                && !function.was_loop_var(v)
-                && !matches!(function.tp(v).base(), Type::RefVar(_))
-                && function.tp(v).base().heap_def_nr().is_some()
-                && !materialised_views.contains_key(&v)
-            {
-                minted.insert(v);
-                viewed.insert(v);
             }
         }
     }
@@ -1374,7 +1346,7 @@ fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<
 
 /// The expressions a value can deliver: through a block's (or insert's) last operator and both
 /// arms of a branch.  Any other node is its own tail.
-fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
+pub(super) fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
     match value.unspan() {
         Value::Block(b) => {
             if let Some(last) = b.operators.last() {
@@ -1392,6 +1364,23 @@ fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
         }
         other => out.push(other),
     }
+}
+
+/// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
+/// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
+/// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names
+/// no variable is read by its first `Set`; with neither it answers none, and the caller then
+/// treats the block as one that holds nothing.
+pub(crate) fn coalesce_holder(b: &Block) -> Option<u16> {
+    if let Some(Value::If(_, present, _)) = b.operators.last().map(Value::unspan)
+        && let Value::Var(t) = present.unspan()
+    {
+        return Some(*t);
+    }
+    b.operators.iter().find_map(|op| match op.unspan() {
+        Value::Set(t, _) => Some(*t),
+        _ => None,
+    })
 }
 
 /// The subject temp of a `??` value (`{#ncc __ncc_N = subject; if __ncc_N { __ncc_N } else { … } }`)

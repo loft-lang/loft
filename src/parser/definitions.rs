@@ -1208,6 +1208,26 @@ impl Parser {
                     let v_nr = self.data.variant_of(d_nr, &v_name);
                     if v_nr != u32::MAX {
                         self.data.definitions[v_nr as usize].returned = parent_returned.clone();
+                        // `@FR-F-Order` — the tag is a variant's first attribute, so a variant
+                        // without fields takes it here too: a method declared on it is an
+                        // attribute as well, and every reader of the tag takes the first.
+                        if self.data.attributes(v_nr) == 0 {
+                            let e_attr = self.data.add_attribute(
+                                &mut self.lexer,
+                                v_nr,
+                                "enum",
+                                Type::Enum(
+                                    self.data.def_nr("enumerate"),
+                                    false,
+                                    crate::data::Deps::none(),
+                                ),
+                            );
+                            self.data.set_attr_value(
+                                v_nr,
+                                e_attr,
+                                Value::Enum(a_nr as u8 + 1, u16::MAX),
+                            );
+                        }
                     }
                     self.data.definitions[d_nr as usize].attributes[a_nr].typedef =
                         parent_returned.clone();
@@ -3522,10 +3542,6 @@ impl Parser {
             self.first_pass,
         );
         self.vars = Function::new(&fn_name, self.lexer.pos().file.as_str());
-        // Var numbers are per-function, so a stale `len(X)` binding from the previous body
-        // would attach to an unrelated local here.
-        self.len_bound_locals.clear();
-        self.char_count_locals.clear();
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
@@ -4455,7 +4471,11 @@ impl Parser {
             self.lexer.to(warn_pos);
         }
         self.lexer.has_token(";");
+        let errors = self.lexer.diagnostics().error_count();
         self.parse_rust();
+        if !self.fn_has_body && self.lexer.diagnostics().error_count() == errors {
+            self.check_has_code(&as_written, &name_at);
+        }
         self.check_drop_signature();
         self.data.op_code(self.context);
         self.body_end(self.context);
@@ -4467,6 +4487,39 @@ impl Parser {
         // follows is never depth-guarded.
         self.in_sandbox = false;
         true
+    }
+
+    /// `@FR-F-Code` — a function has a body, or an annotation that says where its code is
+    /// (`#c`, `#native`).  One that has neither is refused here, for every route: a call of it
+    /// ran whatever stood at position 0 and answered a wrong number.  A standard-library
+    /// declaration may also be a template (`#rust`), a form the compiler lowers (`#builtin`) or a
+    /// native this binary carries under its name; one it does not carry is another tree's.
+    /// (An interface's method declaration is read by `parse_interface`, not here.)
+    fn check_has_code(&mut self, written: &str, at: &Position) {
+        if self.first_pass {
+            return;
+        }
+        let def = self.data.def(self.context);
+        if !def.native().is_empty() || !def.c_symbol.is_empty() || !def.rust().is_empty() {
+            return;
+        }
+        if !self.default {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and nothing says where its code is — write its body, or \
+                 bind it to C code with `#c`"
+            );
+        } else if !def.is_operator() && !def.builtin && !crate::native::has_builtin(def.name()) {
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`{written}` has no body, and this loft binary has no native code for it — \
+                 rebuild loft from the tree that owns this standard library"
+            );
+        }
     }
 
     /// @PLN24 arc A — `#c "<symbol>" "<c-signature>"`.
@@ -8886,8 +8939,6 @@ impl Parser {
         let saved_type_vars =
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
-        let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
-        let saved_char_counts = std::mem::take(&mut self.char_count_locals);
         self.context = tmpl_nr;
         self.fn_has_body = true;
         self.parse_depth = 0;
@@ -9021,8 +9072,6 @@ impl Parser {
         self.vars = saved_vars;
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
-        self.len_bound_locals = saved_len_bound;
-        self.char_count_locals = saved_char_counts;
         self.context = saved_context;
     }
 

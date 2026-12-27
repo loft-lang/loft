@@ -362,6 +362,9 @@ pub(crate) struct FnWriter<'a> {
     /// The arm each open `set_stmt` took, innermost last, for `LOFT_TRACE_BIND_C` (the lowering
     /// census): a value's own assignments are lowered inside its arm.
     bind_arm: Vec<&'static str>,
+    /// Did the innermost open `set_stmt` release the store its rebind copied out of
+    /// ([`Self::release_aliased_prior`])?
+    prior_released: bool,
     /// The joined rebind just lowered freed a promoted buffer ARGUMENT's displaced store with
     /// no entry witness (loft#2686): the census names that arm apart (`join-arg-bare`), a store
     /// effect the bytecode writer never takes.
@@ -1106,6 +1109,7 @@ impl<'a> FnWriter<'a> {
             slice_carriers: Vec::new(),
             vr: value::VrFn::of(cx, d).map(Box::new),
             bind_arm: Vec::new(),
+            prior_released: false,
             join_arg_bare: false,
             tr: None,
             room_minted: std::collections::HashMap::new(),
@@ -4490,8 +4494,38 @@ impl FnWriter<'_> {
         self.rec_ptrs.push((r, pa, pl));
     }
 
-    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop (so its
-    /// length is fixed there) and the range's end read from that length, the counters are
+    /// `@FR-R-Base` — does the vector the header `held` describes keep its length throughout loop
+    /// `b`?  Every access the loop writes without an index test asks this: the counter clause's
+    /// reads and writes and the split.  A header derived on each access (`loft_vh_fresh`), and one
+    /// taken again after a statement of this loop (`apart::growth_args`: a callee may remove as
+    /// well as grow), says no length the loop can rely on.
+    fn length_fixed(&self, b: &Block, held: &str) -> bool {
+        if held.starts_with("loft_vh_fresh") {
+            return false;
+        }
+        if !self.grown_headers.contains(held) {
+            return true;
+        }
+        let Some(root) = self
+            .headers
+            .iter()
+            .flat_map(|f| f.iter())
+            .find(|(_, h, _)| h == held)
+            .map(|(p, _, _)| p.0)
+        else {
+            return false;
+        };
+        !b.operators.iter().any(|op| {
+            op.any_node(&mut |n| {
+                matches!(n, Value::Set(x, _) if *x == root)
+                    || crate::opt::apart::growth_args(n, self.cx.data)
+                        .is_some_and(|xs| xs.contains(&root))
+            })
+        })
+    }
+
+    /// `@FR-R-Base`'s counter clause: in `for i in 0..len(v)`, `v` held for the loop with its
+    /// length fixed there (`length_fixed`) and the range's end read from that length, the counters are
     /// inside `v` — at least 0 (the range starts at 0) and below the end — when the body assigns
     /// none of them.  Recorded for the loop's duration; `counter_index` reads it.
     /// `LOFT_NO_COUNTER_IN_RANGE=1` records nothing.
@@ -4515,6 +4549,7 @@ impl FnWriter<'_> {
             .iter()
             .filter(|r| r.end == *end)
             .filter_map(|r| self.held_vector(&r.vec).map(|h| (h, r.local, r.via)))
+            .filter(|(h, _, _)| self.length_fixed(b, h))
             .collect();
         if held.is_empty() {
             return;
@@ -6147,8 +6182,9 @@ impl FnWriter<'_> {
     /// hold: an exclusive counted range seeded at 0 whose end variable only the iterator names
     /// and whose counters the body never assigns; a body of at most 1200 IR nodes (the bound
     /// `(R-Peel)` puts on its copies); and at least one OTHER vector read or written at a counter
-    /// through a header the loop holds with its base fixed (a vector the loop grows is re-derived
-    /// on each access, `loft_vh_fresh`, and its length is not fixed).  Answers the end variable,
+    /// through a header the loop holds with its base fixed (a vector the loop grows or hands to a
+    /// call is re-derived on each access, `loft_vh_fresh`, or after the statement,
+    /// `grown_headers`, and its length is not fixed).  Answers the end variable,
     /// the index the iterator steps, the headers and the counters an access may index them by.
     fn split_plan(&self, b: &Block) -> Option<(u16, u16, Vec<String>, Vec<u16>)> {
         if crate::env_once!(std::env::var("LOFT_NO_COUNTER_SPLIT").is_ok_and(|v| v != "0")) {
@@ -6205,7 +6241,7 @@ impl FnWriter<'_> {
                     return;
                 };
                 let ours = self.in_range.iter().any(|(c, hh)| c == ix && *hh == h);
-                if !ours && !h.starts_with("loft_vh_fresh") && !heads.contains(&h) {
+                if !ours && !heads.contains(&h) && self.length_fixed(b, &h) {
                     heads.push(h);
                 }
             });
@@ -7027,37 +7063,30 @@ impl FnWriter<'_> {
         }
     }
 
-    /// `v = c[i]` binding an owning record variable to an element of a container: the
-    /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
-    /// dependency, no owner witness, a projection of a container).  The store type.
+    /// `v = c[i]` binding a record variable to an element of a container it takes a copy of: the
+    /// store type.  Whether the bind copies is `bind_lowering`'s decision (`F4`, `R2d`), which the
+    /// bytecode writer reads too (`@FR-O-NoDiverge`), and no test is added here.
     fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
-        let tp = self.vars.tp(v);
-        let d = tp.base().heap_def_nr()?;
-        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
-        // as the bytecode writer does.  The step of a walker into its own record
-        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
-        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
-        if !first
-            && !crate::keys::c_own_element_copy()
-            && !matches!(
-                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
-                crate::bind_lowering::ReArm::ElementCopy { .. }
-            )
-        {
-            return None;
-        }
-        // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
-        // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
-        // had no owner and leaked one record per bind (the self-hosted elaborator's
-        // `sink_ncc`; C only).  `LOFT_C_SKIPFREE_ELEMENT_COPY=1` copies there too.
-        // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
-        // captured arm): its witness exists because it is captured, and releases by identity.
-        (tp.depend().is_empty()
-            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
-            && (!self.vars.is_skip_free(v)
-                || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
-            && crate::use_analysis::is_copyable_projection(self.cx.data, x))
-        .then(|| self.cx.data.def(d).known_type())
+        use crate::bind_lowering::{FirstArm, ReArm, first_arm, re_bind};
+        let data = self.cx.data;
+        let d_nr = if first {
+            match first_arm(data, self.d, self.vars, v, x) {
+                FirstArm::ElementCopy { d_nr } => d_nr,
+                _ => return None,
+            }
+        } else {
+            // The other `R2d`, a value that reads `v` and answers a view, is computed before
+            // anything is displaced: `reading_view_copy`.
+            match re_bind(data, self.d, self.vars, v, x).arm {
+                ReArm::ElementCopy { d_nr }
+                    if crate::use_analysis::is_copyable_projection(data, x) =>
+                {
+                    d_nr
+                }
+                _ => return None,
+            }
+        };
+        Some(data.def(d_nr).known_type())
     }
 
     /// `var = x` where `var` owns what it displaces and `x` reads it and answers a view
@@ -7239,18 +7268,24 @@ impl FnWriter<'_> {
     ) -> String {
         if first
             || crate::env_once!(std::env::var_os("LOFT_C_ALIASED_PRIOR_KEEP").is_some())
-            || self.vars.owner_witness(var).is_some()
-            || self.vars.entry_witness(var).is_some()
-            || !self.vars.owns_displaced_store(var, x, self.cx.data)
-            || !self.reads_a_view_of(x, var)
+            || !self.displaces_what_it_reads(var, x)
         {
             return String::new();
         }
+        self.prior_released = true;
         let prior = self.temp(CType::Ref);
         self.line(ind, &format!("{prior} = {name};"));
         format!(
             " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
         )
+    }
+
+    /// Does a rebind of `var` to `x` displace a store `var` owns, and may `x` lie in it?
+    fn displaces_what_it_reads(&self, var: u16, x: &Value) -> bool {
+        self.vars.owner_witness(var).is_none()
+            && self.vars.entry_witness(var).is_none()
+            && self.vars.owns_displaced_store(var, x, self.cx.data)
+            && self.reads_a_view_of(x, var)
     }
 
     /// Does `x` read a variable whose dep chain reaches `var` (or `var` itself)?  The fallback
@@ -7718,10 +7753,15 @@ impl FnWriter<'_> {
         let first = !self.bound[var as usize];
         let line = crate::bind_lowering::row_line(x, self.cur_line);
         self.bind_arm.push("");
+        let outer = std::mem::replace(&mut self.prior_released, false);
         let r = self.set_stmt_arms(var, x, ind);
         let arm = self.bind_arm.pop().unwrap_or("");
+        let released = std::mem::replace(&mut self.prior_released, outer);
         if r.is_ok() && !first && arm == "element-copy" {
             self.copy_beside_decision(var, x, line);
+        }
+        if r.is_ok() && !first && !released {
+            self.copy_leaves_its_store(var, x, arm, line);
         }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
@@ -7762,6 +7802,26 @@ impl FnWriter<'_> {
                 data.def(d).name(),
                 self.vars.name(var),
                 rb.arm.trace_name(),
+            ));
+        }
+    }
+
+    /// `@FR-O-Owner` — under the same checker, a rebind this writer copied out of the store its
+    /// variable owned, with no release of that store after the copy, is a finding: only the C
+    /// program makes that release, so the records never see it missing.
+    fn copy_leaves_its_store(&self, var: u16, x: &Value, arm: &str, line: u32) {
+        let copies = matches!(
+            arm,
+            "call-copy" | "call-copy-free" | "element-copy" | "var-copy"
+        );
+        if copies
+            && std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records")
+            && self.displaces_what_it_reads(var, x)
+        {
+            self.cx.bind_finding(format!(
+                "RED {}: store-leak {} (v{var}) copied at line {line} out of the store it owned, which nothing releases (@FR-O-Owner)",
+                self.cx.data.def(self.d).name(),
+                self.vars.name(var),
             ));
         }
     }
@@ -8004,12 +8064,14 @@ impl FnWriter<'_> {
             let e = self.expr(x, ind)?;
             let r = self.temp(CType::Ref);
             self.line(ind, &format!("{r} = {};", as_ref(e)?));
+            // (`x = k.sub[0]` with `k` an element of `x`: the source lies in the store displaced.)
+            let release = self.release_aliased_prior(var, x, first, &name, ind);
             self.fresh_unless_owned(var, x, first, &name, ind);
             self.keep_entry_on_null(var, &r, &name, first, ind);
             self.line(
                 ind,
                 &format!(
-                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release}",
                     bytes_c = self.cx.type_number(bytes),
                 ),
             );
@@ -8056,12 +8118,13 @@ impl FnWriter<'_> {
             self.set_arm("var-copy");
             let bytes = self.copyable(tp)?;
             let src = self.var(src);
+            let release = self.release_aliased_prior(var, x, first, &name, ind);
             self.fresh_unless_owned(var, x, first, &name, ind);
             self.keep_entry_on_null(var, &src, &name, first, ind);
             self.line(
                 ind,
                 &format!(
-                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});",
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});{release}",
                     bytes_c = self.cx.type_number(bytes),
                 ),
             );

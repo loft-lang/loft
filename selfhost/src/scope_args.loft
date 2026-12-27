@@ -23,6 +23,7 @@ use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
 use opt_names;
+use opt_writes;
 use lower;
 use scope_handoff;
 use scope_backings;
@@ -409,7 +410,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
     return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given!), [])), elem: 0 };
   }
   d = b.data.definitions[d_nr];
-  if d == null || !binds::is_loft_defined(d!) {
+  if d == null || !binds::loft_defined(b, d_nr) {
     return no_bind();
   }
   ret = d!.returned[0] ?? ir::TyVoid;
@@ -612,7 +613,21 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
     _ => false
   };
   // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail) && arm_tails_need_binding(s, b, value, v, f)
+  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+}
+
+// `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose stores
+// a witness releases: the copy is made in a temp, as an arm's is.  Only a read the emitters copy
+// into it: any other the temp would name as a view, and release.  Not into a captured
+// local the emitters copy into already: its store goes with the closure.
+pub fn witnessed_copy(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, f: ir::Function) -> boolean {
+  scope_scan::get(s.views_to_materialise, v) >= 0
+    && binds::owner_witness(f, v) != null
+    && !binds::copies_captured_projection(f, v)
+    && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
+    && match scope_fn::unspan(value) { NdCall { def_nr } => own::is_projection_op(b, def_nr), _ => false }
+    && binds::is_copyable_projection(b, value)
+    && env_variable("LOFT_NO_WITNESSED_COPY") == null
 }
 
 // `@FR-O-Complete`, `@FR-H-Free`: the arm lifts
@@ -862,7 +877,7 @@ fn lift_owned_call_tails(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home
       d = b.data.definitions[def_nr];
       // `@FR-G-Own` — a generator step mints for its consumer as a minting call does.
       given = held::step_hands_over(b, f, n);
-      if d == null || (given == null && !binds::is_loft_defined(d!)) {
+      if d == null || (given == null && !binds::loft_defined(b, def_nr)) {
         return n;
       }
       ret = given ?? d!.returned[0] ?? ir::TyVoid;
@@ -1114,7 +1129,7 @@ fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee:
   // (`binds::may_return_a_borrow`), for an answer that holds a store: a recursive join reads
   // `Join(base=?)` while its deps name only its buffer.  The oracle is asked last, once the
   // argument has passed every cheaper filter.  `LOFT_NO_ORACLE_BORROW_LIFT` asks the proxy alone.
-  if !borrows && (callee == null || !binds::is_loft_defined(callee!)
+  if !borrows && (callee == null || !binds::loft_defined(b, outer_call)
       || scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction
       || env_variable("LOFT_NO_ORACLE_BORROW_LIFT") != null
       || !scope_fn::is_dbref(scope_fn::base(callee!.returned[0] ?? ir::TyVoid))) {
@@ -1286,7 +1301,7 @@ fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
   };
   fn_nr = match inner { NdCall { def_nr } => def_nr, _ => return null };
   d = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(d) {
+  if !binds::loft_defined(b, fn_nr) {
     return null;
   }
   match d.returned[0] ?? ir::TyVoid {
@@ -1869,8 +1884,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
           if p.constant {
             continue;
           }
-          native = len(d.code) == 0 || scope_fn::unspan(d.code[0]!) is NdNull;
-          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, depth + 1) {
+          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || callee_writes_vector(b, def_nr, k, depth + 1) {
             return true;
           }
         }
@@ -1884,6 +1898,58 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
     }
   }
   false
+}
+
+const WRITES_DEPTH = 6;
+
+// Does callee `d` write the vector its parameter `k` holds, asked `depth` calls down from the
+// append?  Past `WRITES_DEPTH`, and for a callee with no body, it may; one placed from its header
+// answers as its body did, at the same depth (@PLN249 B10).
+fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -> boolean {
+  if scalar_param(b, d, k) {
+    return false;
+  }
+  if depth > WRITES_DEPTH {
+    return true;
+  }
+  fact = own::placed_fact(b, d, "vector_writes");
+  if fact != null {
+    for t in fact!.split(' ') {
+      if t.starts_with("{k}:") && t[t.find(":")! + 1..t.size()].contains("{depth}") {
+        return true;
+      }
+    }
+    return false;
+  }
+  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  scope_fn::unspan(code) is NdNull || writes_vector_at(b, code, k, depth)
+}
+
+fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
+  p = b.data.definitions[d]!.attributes[k];
+  p != null && opt_writes::is_scalar(p!.typedef[0] ?? ir::TyVoid)
+}
+
+// The answer a header carries for `d` (`vector_writes`): each parameter `k` whose vector the body
+// writes at some depth, as `k:<depths>`.
+pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
+  def = b.data.definitions[d]!;
+  out: vector<text> = [];
+  for k in 0..len(def.attributes) {
+    if scalar_param(b, d, k) {
+      continue;
+    }
+    depths = "";
+    for t in 1..=WRITES_DEPTH {
+      if writes_vector_at(b, def.code[0]!, k, t) {
+        depths += "{t}";
+      }
+    }
+    if depths != "" {
+      out += ["{k}:{depths}"];
+    }
+  }
+  out.join(" ")
 }
 
 // A vector's contents taken into a `__lift_N` store of
@@ -1936,8 +2002,8 @@ pub fn wrapper_of(b: ir::Bundle, elem: ir::TypeT) -> Wrapper? {
 // `@FR-E-Asgn-Compound` for a text append whose
 // right side writes the variable: its value is read first.  The variable's value and the right
 // side are taken into temps, and the variable is set back before the append (@PLN236 P15-D3).
-// `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.  A LIST append keeps what its right side appended
-// to the same list (`(D-op-27)`).
+// `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.  Only a `&text` handed to a function value reaches
+// here: a write a body shows is refused (`el_ex_compound`, @C215).
 fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   if len(ls) < 2 || env_variable("LOFT_NO_COMPOUND_OLD_VALUE") != null {
     return;
@@ -2202,7 +2268,7 @@ pub fn opened_value_call(n: ir::Node) -> ir::Node {
 #long "inherited"
 pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function, outer_call: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) {
   callee: ir::Definition? = if outer_call >= 0 { b.data.definitions[outer_call] } else { null };
-  borrows = callee != null && binds::is_loft_defined(callee!) && returns_borrowed_view(callee!)
+  borrows = callee != null && binds::loft_defined(b, outer_call) && returns_borrowed_view(callee!)
     && !(scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction);
   moved_arg = moved_source_arg(b, outer_call, args);
   // The argument whose elements the call takes over: a copied record's, or the collection a whole
@@ -2422,7 +2488,7 @@ fn is_fresh_gen(b: ir::Bundle, v: ir::Node) -> boolean {
       if d.name.starts_with("OpCursorKeep") {
         len(args) > 0 && is_fresh_gen(b, args[0]!)
       } else {
-        binds::is_loft_defined(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator
+        binds::loft_defined(b, def_nr) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator
       }
     },
     _ => false
@@ -2430,25 +2496,13 @@ fn is_fresh_gen(b: ir::Bundle, v: ir::Node) -> boolean {
 }
 
 fn inline_generator_return(b: ir::Bundle, val: ir::Node, outer_call: integer) -> ir::TypeT? {
-  if !inline_handle_needs_holder(b, outer_call) || len(env_variable("LOFT_NO_INLINE_GEN_LIFT")) > 0 || !is_fresh_gen(b, val) {
+  if !scope_fn::inline_handle_needs_holder(b, outer_call) || len(env_variable("LOFT_NO_INLINE_GEN_LIFT")) > 0 || !is_fresh_gen(b, val) {
     return null;
   }
   match scope_fn::unspan(val) {
     NdCall { def_nr: g } => def_returned(b, g),
     _ => null
   }
-}
-
-// Does an inline generator handle passed to `fn_nr` need a holder of its own (`@FR-G-Hold`)?
-fn inline_handle_needs_holder(b: ir::Bundle, fn_nr: integer) -> boolean {
-  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
-    return false;
-  }
-  d = b.data.definitions[fn_nr]!;
-  if d.name == "OpCoroutineNext" || d.name == "OpCoroutineExhausted" {
-    return true;
-  }
-  binds::is_loft_defined(d) && !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator)
 }
 
 // `args::writes_vector`, read wider: a rebind of `x`, any call through a fn-ref, or any call

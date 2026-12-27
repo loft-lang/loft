@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — Rust-free guard for BearSSL + TLS/SSH source listing, staging, and `link:` lines (@PLN254 Part 7 row 2).
+// Found via `--lib lib/loft_cgen/src` without compiling the full generator.
+// @ARGS: --lib lib/loft_cgen/src
+use cgen_tls;
+
+fn scratch(tag: text) -> text {
+  d = "{temp_dir() ?? "/tmp"}/loft_cgen_tls_{tag}_{now()}_{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn clean_tree(d: text) {
+  for f in file(d).files() {
+    _ = delete(f.path);
+  }
+  for sub in list_dir(d) ?? [] {
+    sp = "{d}/{sub}";
+    for sf in list_dir(sp) ?? [] {
+      _ = delete("{sp}/{sf}");
+    }
+    _ = rmdir(sp);
+  }
+  _ = rmdir(d);
+}
+
+#test
+fn test_the_tls_sources_are_the_directory() {
+  dir = if exists("../../src/c/tls/bearssl/x509_minimal.c") {
+    "../../src/c/tls/bearssl"
+  } else if exists("../src/c/tls/bearssl/x509_minimal.c") {
+    "../src/c/tls/bearssl"
+  } else {
+    "src/c/tls/bearssl"
+  };
+  diff = cgen_tls::verify_bearssl_dir(dir);
+  assert(diff == "", "vendored BearSSL directory matches cgen_tls::bearssl_sources(): {diff}");
+
+  // Negative control: an unlisted `.c` file added to a BearSSL directory is caught.
+  fake = scratch("unlisted");
+  for nm in cgen_tls::bearssl_sources() {
+    _ = file("{fake}/{nm}").write("/* stub */");
+  }
+  assert(cgen_tls::verify_bearssl_dir(fake) == "", "exact set passes");
+  _ = file("{fake}/sneaky_extra.c").write("/* unlisted */");
+  bad_add = cgen_tls::verify_bearssl_dir(fake);
+  assert(bad_add.contains("sneaky_extra.c"), "unlisted BearSSL source is caught: {bad_add}");
+
+  // Negative control: a listed file missing on disk is caught.
+  _ = delete("{fake}/sneaky_extra.c");
+  _ = delete("{fake}/x509_minimal.c");
+  bad_miss = cgen_tls::verify_bearssl_dir(fake);
+  assert(bad_miss.contains("x509_minimal.c"), "missing BearSSL source is caught: {bad_miss}");
+  clean_tree(fake);
+}
+
+#test
+fn test_tls_unit_lines_and_link_inputs() {
+  ok_lines = cgen_tls::unit_lines_from_build("/cache/c-tls/abc/libloft_tls.a", "");
+  assert(ok_lines == "#define LOFT_HTTPS 1\n/* link: /cache/c-tls/abc/libloft_tls.a */\n", "{ok_lines}");
+  links = cgen_tls::link_inputs("/* head */\n{ok_lines}int x;\n/* link: /c d.c */\n");
+  assert(len(links) == 2 && links[0] == "/cache/c-tls/abc/libloft_tls.a" && links[1] == "/c d.c", "{links}");
+
+  err_lines = cgen_tls::unit_lines_from_build("", "no C compiler\nmore detail");
+  assert(err_lines.starts_with("#define LOFT_TLS_UNAVAILABLE \"the TLS client did not build: no C compiler\""), "{err_lines}");
+}

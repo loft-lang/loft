@@ -39,20 +39,63 @@ macro_rules! selfhost_files {
 }
 
 selfhost_files! {
+    the_selfhost_api_diff_tests_pass => "api_diff_test.loft",
+    the_selfhost_api_surface_tests_pass => "api_surface_test.loft",
+    the_selfhost_api_tests_pass => "api_test.loft",
+    the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
+    the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
+    the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
     the_selfhost_cgen_tidy_tests_pass => "cgen_tidy_test.loft",
+    the_selfhost_cgen_tls_tests_pass => "cgen_tls_test.loft",
+    the_selfhost_cgen_units_directives_tests_pass => "cgen_units_directives_test.loft",
+    the_selfhost_cgen_units_tests_pass => "cgen_units_test.loft",
+    the_selfhost_cgen_wide_ledger_tests_pass => "cgen_wide_ledger_test.loft",
+    the_selfhost_compat_tests_pass => "compat_test.loft",
+    the_selfhost_develop_tests_pass => "develop_test.loft",
+    the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_integrity_tests_pass => "integrity_test.loft",
+    the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
+    the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
+    the_selfhost_layout_tests_pass => "layout_test.loft",
+    the_selfhost_library_image_tests_pass => "library_image_test.loft",
+    the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_load_tests_pass => "load_test.loft",
+    the_selfhost_loft_version_tests_pass => "loft_version_test.loft",
     the_selfhost_lower_tests_pass => "lower_test.loft",
+    the_selfhost_maintain_tests_pass => "maintain_test.loft",
+    the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
+    the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
+    the_selfhost_new_tests_pass => "new_test.loft",
+    the_selfhost_op_names_tests_pass => "op_names_test.loft",
+    the_selfhost_package_tests_pass => "package_test.loft",
+    the_selfhost_publish_tests_pass => "publish_test.loft",
+    the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
+    the_selfhost_registry_cmd_tests_pass => "registry_cmd_test.loft",
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
+    the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_search_tests_pass => "search_test.loft",
+    the_selfhost_shim_tests_pass => "shim_test.loft",
+    the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
+    the_selfhost_triggers_tests_pass => "triggers_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
+    the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
+    the_selfhost_yank_tests_pass => "yank_test.loft",
 }
 
-/// A test file added to `selfhost/tests/` runs only once it has its test above.
+/// Files that run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), which this run
+/// does not have: building its three programs takes tens of minutes.  The port check
+/// (`selfhost/bench/lil_check.py`) has them built and runs these files on both halves.
+const PORT_CHECK_FILES: &[&str] = &["abstract_alias_test.loft", "superseded_lib_test.loft"];
+
+/// A test file added to `selfhost/tests/` runs only once it has its test above, or is one the port
+/// check runs.
 #[test]
 fn every_selfhost_test_file_has_its_test() {
     let mut files: Vec<String> = fa::read_dir(root().join("selfhost/tests"))
@@ -63,26 +106,58 @@ fn every_selfhost_test_file_has_its_test() {
         .filter_map(fa::file_name)
         .collect();
     files.sort();
-    let mut listed: Vec<String> = SELFHOST_FILES.iter().map(|f| (*f).to_string()).collect();
+    let mut listed: Vec<String> = SELFHOST_FILES
+        .iter()
+        .chain(PORT_CHECK_FILES)
+        .map(|f| (*f).to_string())
+        .collect();
     listed.sort();
     assert_eq!(
         files, listed,
-        "selfhost/tests and the `selfhost_files!` list in tests/selfhost.rs differ"
+        "selfhost/tests and the lists in tests/selfhost.rs differ"
     );
+    // The port check names the programs it leaves out in `SLOW_PROGRAMS`.
+    let check = fa::read_to_string(root().join("selfhost/bench/lil_check.py")).expect("lil_check");
+    let slow = check
+        .split_once("SLOW_PROGRAMS = {")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .expect("SLOW_PROGRAMS in lil_check.py")
+        .0;
+    for file in PORT_CHECK_FILES {
+        assert!(
+            !slow.contains(file),
+            "{file} runs nowhere: the port check leaves it out"
+        );
+    }
+}
+
+/// The `--lib` directories of a file's `// @ARGS:` lines, the ones `lil_check.py` reads too.
+fn module_dirs(source: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for line in source.lines() {
+        let Some(args) = line.trim().strip_prefix("// @ARGS:") else {
+            continue;
+        };
+        let mut words = args.split_whitespace();
+        while let Some(word) = words.next() {
+            if word == "--lib" {
+                dirs.push(root().join(words.next().expect("a directory after --lib")));
+            }
+        }
+    }
+    dirs
 }
 
 /// One file of the selfhost package's tests, on images this harness emits: S0.3's loader (a
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
-    // A `cgen_*` file tests one module of `loft_cgen` that imports nothing, and a `registry_*`
-    // file one of `selfhost/src` that needs one more: it compiles that alone, not the package.
-    let module_dir = if file.starts_with("cgen_") {
-        Some("lib/loft_cgen/src")
-    } else {
-        file.starts_with("registry_").then_some("selfhost/src")
-    };
-    if module_dir.is_none() {
+    let source =
+        fa::read_to_string(root().join("selfhost/tests").join(file)).expect("the test file");
+    // A file that names the directories of the modules it tests compiles those alone, not the
+    // package.
+    let module_dirs = module_dirs(&source);
+    if module_dirs.is_empty() {
         warm_libraries();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
@@ -112,10 +187,7 @@ fn selfhost_file_passes(file: &str) {
     );
 
     // The kernel images, only for a file that reads them: emitting them is most of the cost.
-    let reads_kernels = fa::read_to_string(root().join("selfhost/tests").join(file))
-        .expect("the test file")
-        .contains("LOFT_SELFHOST_KERNELS");
-    let kernels = if reads_kernels {
+    let kernels = if source.contains("LOFT_SELFHOST_KERNELS") {
         kernel_images()
     } else {
         tmp.join("no-kernels")
@@ -124,7 +196,11 @@ fn selfhost_file_passes(file: &str) {
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
         .args(std::env::var("LOFT_SELFHOST_BACKEND").ok())
-        .args(module_dir.map_or_else(Vec::new, |dir| vec!["--lib".into(), root().join(dir)]))
+        .args(
+            module_dirs
+                .iter()
+                .flat_map(|dir| [PathBuf::from("--lib"), dir.clone()]),
+        )
         .arg(format!("tests/{file}"))
         .current_dir(root().join("selfhost"))
         .env("LOFT_SELFHOST_IMAGE", &image)
@@ -136,8 +212,9 @@ fn selfhost_file_passes(file: &str) {
     let _ = fa::remove_dir_all(&tmp);
     let out = String::from_utf8_lossy(&tested.stdout);
     let err = String::from_utf8_lossy(&tested.stderr);
+    // The run's own result line: a tested command may print `FAILED` where it should.
     assert!(
-        tested.status.success() && out.contains("passed") && !out.contains("FAIL"),
+        tested.status.success() && out.contains("test result: ok. "),
         "selfhost tests/{file}:\n{out}\n{err}"
     );
 }

@@ -1,6 +1,7 @@
 uncarried	0
 port	lib/loft_opt/src/opt_vr_disturb.loft
 port	lib/loft_opt/src/opt_vr_fnvalue.loft
+port	selfhost/src/scope_view_places.loft
 port	selfhost/src/scope_view_walk.loft
 port	selfhost/src/el_loop_walk.loft
 registered	@FR-H-Materialise	the port owes it: a missing advice (`view-copied`, for a view the port does materialise); the program's answer is the same — loft-in-loft parity, @PLN91

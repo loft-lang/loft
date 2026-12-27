@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARMED: LOFT_STRICT_STORES=1
 //
 // loft#1954 — a record buffer is pooled (`@FR-O-LazyBuffer`: minted once behind a null test,
 // refilled per call) only where its result local is bound ONCE, because a second bind

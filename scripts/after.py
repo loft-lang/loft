@@ -296,6 +296,9 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
         steps.append(Step("rule tags", pr_checks.command("rule-tags"), rs or loft or formal, "A"))
     if src:
         steps.append(Step("o_proxy", pr_checks.command("o_proxy"), src, "A"))
+    c_runtime = first_match(paths, r"^src/c/")
+    if c_runtime:
+        steps.append(Step("c runtime", pr_checks.command("c-runtime"), c_runtime, "A"))
     if receipts:
         steps.append(Step("receipts review", pr_checks.command("receipts-review"), receipts, "A"))
     if added:

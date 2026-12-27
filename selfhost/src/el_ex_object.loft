@@ -12,6 +12,7 @@ use lex;
 use el;
 use el_ir;
 use scope_fn;
+use scope_tuple_members;
 use fold;
 use el_vars;
 use el_types;
@@ -348,6 +349,26 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       built += [true];
       continue;
     }
+    // A comprehension item builds straight into its element, as one of a plain literal does.
+    if !(in2 is TyVoid) && e.p.nodes[it] is SComprehension && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: el_types::deps(el_vars::tp(vars, elm)) });
+      ncb = el_ex_loop::comprehension_into(e, vars, elm, it, declared: in2, append: true);
+      if e.first_pass {
+        continue;
+      }
+      if ncb.code is NdNull {
+        return null;
+      }
+      nat3 = ir::NdVar { n: elm };
+      nb3: vector<ir::Node> = [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])), el::cl(e, "OpSetInt4", [nat3, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      match ncb.code {
+        NdInsert { items: ncbi } => { nb3 += ncbi; },
+        _ => { nb3 += [ncb.code]; }
+      }
+      xs += [ex(ir::NdInsert { items: nb3 + [el::cl(e, "OpFinishRecord", [r, nat3, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
+      built += [true];
+      continue;
+    }
     if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: el_types::deps(el_vars::tp(vars, elm)) });
       nat2 = ir::NdVar { n: elm };
@@ -413,7 +434,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     // `fn_ref_slot_dnr` does: numbered before what follows the literal.)
     if el_types::base(inner) is TyFunction {
       for fx in xs {
-        if !built[fx#index] && el_ir::unspan(fx.code) is NdInt {
+        if !built[fx#index] && match el_ir::unspan(fx.code) { NdInt => true, NdFnRef { var: fxw } => fxw == el::NO_TYPE, _ => false } {
           ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(inner), []));
           el_vars::set_defined(vars, ftmp);
           el_vars::set_skip_free(vars, ftmp, "fn_ref_slot_dnr");
@@ -500,6 +521,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       at = ir::NdVar { n: elm };
       if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
         out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
+        out += [el::cl(e, "OpCopyRecord", [el::cl(e, "OpNullRefSentinel", []), at, ir::NdInt { n: el::def(e, sen).known_type + 16384 }])];
         out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
       } else {
         fill = el_ex_link::record_item_copy(e, vars, elm, sen, x);
@@ -528,6 +550,20 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         _ => { out += [fw!]; }
       }
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyVector && elm >= 0 && el_schema::content_type(e, el_types::base(inner)) >= 0 {
+      // A vector item that is no literal is copied into the element made for it, its header zeroed
+      // first, as an item of a plain vector literal is.
+      ivt = el_schema::content_type(e, el_types::base(inner));
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: match el_types::base(inner) { TyVector { inner: vin3 } => vin3, _ => ir::TyVoid }, dep: el_types::deps(el_vars::tp(vars, elm)) });
+      at = ir::NdVar { n: elm };
+      absent = el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+      vcopy = el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }]);
+      out += [
+        el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])),
+        el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        if inner is TyOptional && x.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [x.code]), absent, vcopy) } else { vcopy },
+        el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])
+      ];
     } else if el_types::base(inner) is TyTuple {
       tel = match el_types::base(inner) { TyTuple { elems: te0 } => te0, _ => [] };
       at = ir::NdVar { n: elm };
@@ -730,6 +766,9 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   e.discovering += 1;
   got: vector<el_ex_generic::Binding> = [];
   e.lit_unbound = -1;
+  e.lit_why = "";
+  waiting = "";
+  bound_by: vector<text> = [];
   conflicted = false;
   for fi in fields {
     match e.p.nodes[fi] {
@@ -745,10 +784,14 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
             b = el_ex_generic::Binding { vars: [], types: [], ok: true };
             el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
             if b.ok {
+              if e.lit_why == "" { e.lit_why = second_binding(e, d, fname, b, got, bound_by, vt); }
               got += [b];
+              bound_by += [fname];
             } else {
               conflicted = true;
             }
+          } else {
+            waiting = fname;
           }
         }
       },
@@ -816,13 +859,46 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     if bound == null {
       if !conflicted {
         e.lit_unbound = v;
+        if waiting != "" && e.lit_why == "" {
+          tn = literal_type_name(e, d);
+          e.lit_why = "`{el::def(e, d).name} {{ … }}` cannot tell what {el_dispatch::type_var_spelling(el::def(e, v).name)} is — the `|…|` lambda in `{waiting}` takes its types from the field; spell it `fn(…) -> <type> {{ … }}`, or give the binding its type, `x: {tn}<integer> = {el::def(e, d).name} {{ … }}`";
+        }
       }
       return -1;
     }
     args += [el_types::without_deps(bound!)];
   }
+  if e.lit_why != "" {
+    return -1;
+  }
   inst = el_types::instance_def(e, template, args);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
+}
+
+fn literal_type_name(e: el::El, d: integer) -> text {
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { el::def(e, d).name }
+}
+
+// A field that binds a variable an earlier field bound, to a type its value does not convert to: why the
+// literal is refused, else "".
+fn second_binding(e: el::El, d: integer, field: text, now: el_ex_generic::Binding, earlier: vector<el_ex_generic::Binding>, by: vector<text>, given: ir::TypeT) -> text {
+  if el_types::base(given) is TyFunction {
+    return "";
+  }
+  for v in now.vars {
+    t = now.types[v#index] ?? ir::TyUnknown { n: 0 };
+    if el_types::is_unknown(t) || t is TyNull || t is TyVoid || t is TyNever { continue; }
+    for b in earlier {
+      for bv in b.vars {
+        first = b.types[bv#index] ?? ir::TyUnknown { n: 0 };
+        if bv != v || el_types::is_unknown(first) || first is TyNull || first is TyNever || el_types::any_names_type_var(e, [first]) { continue; }
+        if el_types::is_equal(e, el_types::base(first), el_types::base(t)) || el_convert::converts(e, t, first) { return ""; }
+        s = el_dispatch::type_var_spelling(el::def(e, v).name);
+        return "`{el::def(e, d).name} {{ … }}` binds {s} to {el_convert::source_type_name(e, first)} through `{by[b#index]!}` and to {el_convert::source_type_name(e, t)} through `{field}` — a type variable is one type in a literal; give `{field}` a value of the same type, or give the two fields a variable each";
+      }
+    }
+  }
+  ""
 }
 
 // `parse_object`'s refusal of a generic literal no field value binds (`@FR-E-Record`): the
@@ -830,11 +906,14 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
 // (`P<integer>` names nothing), so the cure names its enum.  "" where `literal_instance` left
 // every variable bound (or a field bound one two ways).
 pub fn unbound_literal_note(e: el::El, d: integer) -> text {
+  if e.lit_why != "" && d >= 0 {
+    return e.lit_why;
+  }
   if e.lit_unbound < 0 || d < 0 {
     return "";
   }
   name = el::def(e, d).name;
-  typed = if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { name };
+  typed = literal_type_name(e, d);
   tvn = el::def(e, e.lit_unbound).name;
   spelled = tvn[0..(tvn.find("#") ?? len(tvn))];
   "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
@@ -849,7 +928,8 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // pass either; the stub is the VARIANT's name, which its declaration adopts.)
   if e.first_pass && member != "" && name != "" && el::def_nr(e, name) < 0 && !el::use_exists(e, name) && el_vars::var(vars, name) < 0 {
     if el::def_nr(e, member) < 0 && !el::pending_import_names(e, member) && el::any_source_nr(e, member) < 0 {
-      e.speculative += [el::add_def(e, member, el::pos_at(e, at), el::DT_UNKNOWN)];
+      stub = el::add_def(e, member, el::pos_at(e, at), el::DT_UNKNOWN);
+      e.speculative += [stub];
     }
     return true;
   }
@@ -869,7 +949,8 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return false;
   }
   if d < 0 {
-    e.speculative += [el::add_def(e, name, el::pos_at(e, at), el::DT_UNKNOWN)];
+    stub = el::add_def(e, name, el::pos_at(e, at), el::DT_UNKNOWN);
+    e.speculative += [stub];
   }
   true
 }
@@ -1102,6 +1183,7 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   // value as a call's is) go through the temporary (`fn_ref_slot_through_temp`).
   through_temp = match el_ir::unspan(val) {
     NdInt { n: _ } => true,
+    NdFnRef { def_nr: _, var: fw } => fw == el::NO_TYPE,
     NdCall { def_nr: _, args: _ } => true,
     NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base",
     _ => false
@@ -1112,7 +1194,11 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   tmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(ft), []));
   el_vars::set_defined(vars, tmp);
   el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
-  el_ir::v_block([el_ir::v_set(tmp, val), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
+  src = match el_ir::unspan(val) {
+    NdInt { n: d } => if d > 0 { el_ex_name::fn_number_value(e, d, el_types::with_deps(el_types::base(ft), [])) } else { val },
+    _ => val
+  };
+  el_ir::v_block([el_ir::v_set(tmp, src), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
 }
 
 // (@C116, `@FR-L-Escape`).
@@ -1281,6 +1367,7 @@ fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, 
   if clash_var < 0 {
     return true;
   }
+  // @C215 — two owners of one value read as one each, so they are refused, not shared.
   nm = vars.vars[clash_var].name;
   el::diag_error(e, -1, "the closures in fields `{clash_field}` and `{fname}` both capture `{nm}`: a struct's closure fields are released separately, so they cannot share it — keep one closure field that takes a selector argument, or hold `{nm}` in a field with plain methods");
   false
@@ -1508,25 +1595,49 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
 // its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
 // frame share the name's slot.  A name held as another type in the same frame gets
 // `<name>__<lambda>`.
+// `@FR-L-Fn` — a slot that goes with a capture (`<name>__clos`, the closure half of a captured
+// fn-ref; `<name>__own`, `<name>#exit`) is found beside it, by the capture's slot name and the
+// same ending, so it is named after that slot and never on its own.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
   frame = el::lambda_frame(e, lambda);
+  // Each capture that took a slot of another name, beside that slot.
+  moved: vector<text> = [];
+  moved_to: vector<text> = [];
   for fa in el::def(e, from).attributes {
+    beside = "";
+    for m in moved {
+      for end in ["__clos", "__own", "#exit"] {
+        if fa.name == "{m}{end}" {
+          beside = "{moved_to[m#index]!}{end}";
+        }
+      }
+    }
+    if beside != "" && attr_nr(el::def(e, into), beside) >= 0 {
+      continue;
+    }
     at = attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
     sf = el::slot_frame(e, into, fa.name);
     other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
-    if other_frame {
+    if beside != "" {
+      slot = beside;
+    } else if other_frame {
       framed = "f{frame}__{fa.name}";
       fat = attr_nr(el::def(e, into), framed);
+      moved += [fa.name];
       if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        moved_to += [framed];
         continue;
       }
       slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+      moved_to += [slot];
     } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         continue;
       }
       slot = "{fa.name}__{lambda}";
+      moved += [fa.name];
+      moved_to += [slot];
     }
     e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
@@ -1597,7 +1708,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdCallRef || el_ir::unspan(val) is NdBlock || el_ir::unspan(val) is NdIf || el_ir::unspan(val) is NdTupleGet) {
       tv = el_vars::work_ref(vars, el_types::with_deps(vt, []));
       if !e.first_pass {
-        el_vars::set_var_type(vars, tv, vt);
+        // `@FR-O-Borrow` — a member read out of a tuple is a view of that tuple, whose records
+        // stay its own: held as their owner, the temporary freed them a second time where `t`
+        // of `t = ((K { … }, 2), 1)` is returned (loft#3086).
+        proj = scope_tuple_members::tuple_projection_of(val);
+        el_vars::set_var_type(vars, tv, if proj >= 0 { el_types::with_deps(vt, [proj / 65536]) } else { vt });
       }
       ops += [el_ir::v_set(tv, val)];
     }

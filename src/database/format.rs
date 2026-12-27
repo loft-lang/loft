@@ -16,6 +16,10 @@ const DEEP_TEXT_NESTING: usize = 2_000;
 /// walk's frames together.
 const DEEP_TEXT_FRAME: usize = 8 * 1024;
 
+/// What a text read answers when the machine gives no thread with the stack it needs
+/// (`@FR-F-Render-Child`); `loft_parse.h` says the same.
+const NO_READ_STACK: &str = "a document nested this deep could not be given a stack to read it in";
+
 /// How deep `text` nests: the most `{`/`[` open at once outside its strings.  A scan, no parse.
 fn nesting_depth(text: &str) -> usize {
     let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
@@ -234,6 +238,10 @@ impl Stores {
     /// `@FR-F-Render-Ref` / `@FR-F-Render-Refs` — render `top` with every reference written as a
     /// pointer, and the targets the value does not reach appended under `$refs`.  A nested call
     /// (a render inside a render) and a value that reaches no reference render as before.
+    ///
+    /// # Panics
+    /// When a value nests deeper than this stack carries and the machine gives no thread with a
+    /// larger one.
     pub fn render_top(&self, s: &mut String, top: &ShowDb) {
         // `@FR-F-Render-Child` — the walk goes one call deeper per nested record that is not
         // a record's last field, so a tree as deep as an untrusted document can make would
@@ -271,11 +279,8 @@ impl Stores {
                     .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             });
             let Some(text) = text else {
-                // No thread could be given that stack: render here, unbounded.
-                self.rendering(|r| r.begin_attempt(0));
-                self.render_top_here(s, top);
-                self.rendering(RenderState::end_attempt);
-                return;
+                // This stack does not carry it, so there is nothing to go on with.
+                panic!("out of memory: no stack to render a value nested this deep");
             };
             s.push_str(&text);
             if !self.rendering(RenderState::end_attempt) || levels == u32::MAX {
@@ -856,12 +861,7 @@ impl Stores {
                     .stack_size(stack)
                     .spawn_scoped(scope, || self.read_text_here(text, tp, result))
                     .map_or_else(
-                        |_| {
-                            Err(TextErr::Malformed(format!(
-                                "a document nested {depth} levels deep could not be given a \
-                                 stack to read it in"
-                            )))
-                        },
+                        |_| Err(TextErr::Malformed(NO_READ_STACK.to_string())),
                         |h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
                     )
             });
@@ -2345,26 +2345,25 @@ impl ShowDb<'_> {
     /// leaves out.  Used by `write_struct` so the JSON-pretty open-brace newline only
     /// fires when there's something inside.
     fn has_visible_field(fields: &[Field]) -> bool {
-        fields.iter().any(Self::is_shown_field)
+        (0..fields.len()).any(|i| Self::is_shown_field(fields, i))
     }
 
     /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
     /// `null` (JSON `null` under `:j`), so `{x:3,y:null}` and `{"x":3,"y":null}` say what the
     /// record holds.  The fields left out are the ones that are not values of the record at
     /// all: the `enum` discriminator (the variant name already says it), an internal
-    /// `#`-named field, and a secondary VIEW of records a sibling field owns (a leading
-    /// `u16::MAX` in `other_indexes`).  None of the three is about null.
-    fn is_shown_field(fld: &Field) -> bool {
-        fld.name != "enum"
-            && !fld.name.starts_with('#')
-            && fld.other_indexes.first() != Some(&u16::MAX)
+    /// `#`-named field, and every member of a linked group but its first
+    /// ([`Field::group_written`]).  None of the three is about null.
+    fn is_shown_field(fields: &[Field], i: usize) -> bool {
+        let fld = &fields[i];
+        fld.name != "enum" && !fld.name.starts_with('#') && Field::group_written(fields, i)
     }
 
     fn write_fields(&self, s: &mut String, fields: &[Field], indent: u16, complex: bool) {
         let mut first = true;
-        let last = fields.iter().rposition(Self::is_shown_field);
+        let last = (0..fields.len()).rfind(|i| Self::is_shown_field(fields, *i));
         for (f_nr, fld) in fields.iter().enumerate() {
-            if !Self::is_shown_field(fld) {
+            if !Self::is_shown_field(fields, f_nr) {
                 continue;
             }
             if first {

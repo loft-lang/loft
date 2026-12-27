@@ -1,0 +1,3 @@
+uncarried	0
+port	selfhost/src/lil_registry_cache.loft
+port	selfhost/src/lil_integrity.loft

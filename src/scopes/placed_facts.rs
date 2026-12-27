@@ -60,6 +60,11 @@ pub(crate) const FACT_PAR_WRITE: &str = "par_write";
 /// The `&` parameters a call removes from, closed over calls
 /// (`disturbance::removed_params_map`).
 pub(crate) const FACT_REMOVES: &str = "removes";
+
+/// The parameters the function hands to a call through a function value, itself or through a
+/// callee (`use_analysis::hands_to_a_value_call`): which function runs is no fact of its body,
+/// so the caller counts what it handed over as written (`@FR-B-Copy`).
+pub(crate) const FACT_HANDS_ON: &str = "hands_on";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -102,6 +107,10 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
 /// answers a store the caller never owns; absent when it may not be placed.
 pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
+/// A function with a hidden return buffer mints into none of its arguments, so a caller may
+/// hand it the field its answer goes to (`opt::hoist::fills_its_buffer`, `@FR-R-ElemFirst`):
+/// present when it does not.
+pub(crate) const FACT_FILLS_BUFFER: &str = "fills_buffer";
 /// The refusal a C build meets in a function's reach, closed over calls: `<native>: <why>`, a
 /// body-less native's own refusal (`c::native_refusal`) as the one-unit build words it.  A
 /// per-file build does not write a function no program reaches that has one, and a program
@@ -143,6 +152,8 @@ pub(crate) struct FactCx<'a> {
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// `opt::hoist::fills_its_buffer`, for [`FACT_FILLS_BUFFER`].
+    pub fills_its_buffer: fn(&Data, u32) -> bool,
     /// [`FACT_TUPLE_READS`] of every function with a body here.
     pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
     /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
@@ -343,6 +354,15 @@ pub(crate) const FACTS: &[Fact] = &[
         }),
     },
     Fact {
+        name: FACT_FILLS_BUFFER,
+        compute: Compute::One(|cx, d| {
+            flag(
+                cx.data.def(d).hidden_return_buffer_attr().is_some()
+                    && (cx.hooks.fills_its_buffer)(cx.data, d),
+            )
+        }),
+    },
+    Fact {
         name: FACT_RETURNS_NON_SENTINEL,
         compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
     },
@@ -353,6 +373,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_KEEPS_CLOSURE,
         compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_HANDS_ON,
+        compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
     },
     Fact {
         name: FACT_REMOVES,

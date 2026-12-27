@@ -4474,9 +4474,14 @@ fn lazy_buffer_guard(stmt: &Value, data: &Data) -> Option<u16> {
 /// positive test `@FR-R-Place`'s buffer-is-the-place clause reads (`Parser::buffer_is_the_place`):
 /// a loft-defined body with no `OpDatabase` into any argument slot.  A callee returning a vector
 /// literal mints into its buffer and would mint over the element's field.
-fn fills_its_buffer(data: &Data, g: u32) -> bool {
+#[must_use]
+pub fn fills_its_buffer(data: &Data, g: u32) -> bool {
     if (g as usize) >= data.definitions.len() {
         return false;
+    }
+    // A function placed from its file's header has no body here to ask.
+    if let Some(fact) = crate::scopes::placed_fact(data, g, crate::scopes::FACT_FILLS_BUFFER) {
+        return fact.is_some();
     }
     let def = data.def(g);
     if !def.is_loft_defined() || matches!(def.code(), Value::Null) {
@@ -4667,7 +4672,7 @@ pub fn element_first(
                         if matches!(a.unspan(), Value::Var(w) if *w == buf) {
                             if is_release {
                                 released += 1;
-                            } else if callee.is_loft_defined() {
+                            } else if data.loft_defined(*d) {
                                 calls += 1;
                             }
                         }

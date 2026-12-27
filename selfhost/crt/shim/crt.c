@@ -34,7 +34,46 @@
 #ifndef LOFT_CRT_NO_BODIES
 #define LOFT_PATH_FOLD 1
 #endif
+#define LOFT_CRT_H 1
 #include "loft_crt.h"
+/* `LOFT_STRICT_STORES` and `LOFT_POISON` on the interpreted program's stores (loft_rt.h): the shim
+ * carries the checks and the run's environment says which are on.  A use after free is kept for the
+ * interpreter to tell (`loft_crt_strict_take`): a position in the bytecode is all this side has. */
+#ifndef LOFT_STRICT_STORES
+#define LOFT_STRICT_STORES 1
+#endif
+#define LOFT_SHIM_UNIT 1
+#include "loft_os.h"
+#include "loft_width.h"
+#include "loft_cc.h"
+#include "loft_cx.h"
+#include "loft_text.h"
+#include "loft_store.h"
+static int loft_crt_strict_on = -1;
+static int loft_crt_poison_on = -1;
+static uint32_t loft_crt_cur_pc = 0;
+#define LOFT_STRICT_ON (loft_crt_strict_on > 0)
+#define LOFT_STRICT_AT (loft_crt_cur_pc)
+#define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
+static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
+/* The calls the interpreted program is in, told just before a call that ends it. */
+static char *loft_crt_chain = 0;
+static uint64_t loft_crt_chain_len = 0;
+static void loft_crt_show_chain(void);
+#define LOFT_HOST_CHAIN loft_crt_show_chain
+static int loft_crt_keyed_verify_on = -1;
+static int loft_crt_no_one_probe_on = -1;
+static int loft_crt_no_typed_keyed_on = -1;
+static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
+#define loft_store_freed(cx, nr) (loft_store_freed(cx, nr), loft_crt_on_store_freed(cx, nr))
+#include "loft_rt.h"
+#include "loft_keys.h"
+#include "loft_hash.h"
+#include "loft_btree.h"
+#include "loft_radix.h"
+#include "loft_radix_walk.h"
+#include "loft_radix_db.h"
+#include "loft_keyed.h"
 /* The file routines (@PLN91 S6's files): a File record of the interpreted program is read and
  * written by the runtime's own `loft_get_file`, `loft_write_file`, `loft_read_file`, …, and a
  * relative path resolves against the program's directory as a C program's does. */
@@ -113,6 +152,252 @@ void loft_crt_test_arm(int64_t on) {
     loft_crt_test_faulted = 0;
     loft_main_cx.in_test = 0;
     loft_main_cx.fail_msg.len = 0;
+    if (loft_crt_strict_on < 0) {
+        const char *s = getenv("LOFT_STRICT_STORES");
+        loft_crt_strict_on = (s && strcmp(s, "0") != 0) ? 1 : 0;
+        const char *p = getenv("LOFT_POISON");
+        loft_crt_poison_on = (p && strcmp(p, "0") != 0) ? 1 : 0;
+    }
+}
+
+static void loft_crt_refresh_env(void) {
+    const char *s = getenv("LOFT_STRICT_STORES");
+    loft_crt_strict_on = (s && *s && strcmp(s, "0") != 0) ? 1 : 0;
+    const char *p = getenv("LOFT_POISON");
+    loft_crt_poison_on = (p && *p && strcmp(p, "0") != 0) ? 1 : 0;
+    const char *kv = getenv("LOFT_KEYED_VERIFY");
+    loft_crt_keyed_verify_on = (kv && *kv && strcmp(kv, "0") != 0) ? 1 : 0;
+    const char *nop = getenv("LOFT_NO_ONE_PROBE_INSERT");
+    loft_crt_no_one_probe_on = (nop && *nop && strcmp(nop, "0") != 0) ? 1 : 0;
+    const char *ntk = getenv("LOFT_NO_TYPED_KEYED");
+    loft_crt_no_typed_keyed_on = (ntk && *ntk && strcmp(ntk, "0") != 0) ? 1 : 0;
+    (void) getenv("LOFT_NO_FAST_ORDER");
+    (void) getenv("LOFT_NO_HALF_LOAD");
+}
+
+static inline int loft_crt_is_strict(void) {
+    if (loft_crt_strict_on < 0) loft_crt_refresh_env();
+    return loft_crt_strict_on;
+}
+
+static inline int loft_crt_is_poison(void) {
+    if (loft_crt_poison_on < 0) loft_crt_refresh_env();
+    return loft_crt_poison_on;
+}
+
+static inline int loft_crt_is_keyed_verify(void) {
+    if (loft_crt_keyed_verify_on < 0) loft_crt_refresh_env();
+    return loft_crt_keyed_verify_on;
+}
+
+static inline int loft_crt_is_no_one_probe(void) {
+    if (loft_crt_no_one_probe_on < 0) loft_crt_refresh_env();
+    return loft_crt_no_one_probe_on;
+}
+
+static inline int loft_crt_is_no_typed_keyed(void) {
+    if (loft_crt_no_typed_keyed_on < 0) loft_crt_refresh_env();
+    return loft_crt_no_typed_keyed_on;
+}
+
+/* Stack-frame `loft_text` buffer ledger (`@PLN104`, `LOFT_TEXT_TIMELINE` / runner text-leak guard):
+ * tracks every owned heap buffer living in a stack-frame `loft_text` slot so an orphaned return or
+ * unfreed work buffer is caught reliably at frame/test exit, and halted frames can release their
+ * active owned text slots without touching stale or shared bytes (`loft#2121`). */
+typedef struct {
+    char *p;
+    size_t cap;
+    int64_t store;
+    int64_t at;
+} loft_crt_tt_entry;
+
+static loft_crt_tt_entry *loft_crt_tt_buf = 0;
+static size_t loft_crt_tt_n = 0;
+static size_t loft_crt_tt_cap = 0;
+static uint64_t loft_crt_tt_allocs = 0;
+static uint64_t loft_crt_tt_frees = 0;
+static size_t loft_crt_tt_live_bytes = 0;
+static size_t loft_crt_tt_peak_bytes = 0;
+
+static int loft_crt_tt_remove(const char *p) {
+    if (!p) return 0;
+    for (size_t i = loft_crt_tt_n; i > 0; i--) {
+        if (loft_crt_tt_buf[i - 1].p == p) {
+            if (loft_crt_tt_live_bytes >= loft_crt_tt_buf[i - 1].cap)
+                loft_crt_tt_live_bytes -= loft_crt_tt_buf[i - 1].cap;
+            else
+                loft_crt_tt_live_bytes = 0;
+            loft_crt_tt_buf[i - 1] = loft_crt_tt_buf[--loft_crt_tt_n];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void loft_crt_tt_upsert(int64_t store, int64_t at, char *p, size_t cap) {
+    if (!p || cap == 0) return;
+    for (size_t i = loft_crt_tt_n; i > 0; i--) {
+        if (loft_crt_tt_buf[i - 1].p == p) {
+            loft_crt_tt_live_bytes = loft_crt_tt_live_bytes + cap - loft_crt_tt_buf[i - 1].cap;
+            loft_crt_tt_buf[i - 1].cap = cap;
+            loft_crt_tt_buf[i - 1].store = store;
+            loft_crt_tt_buf[i - 1].at = at;
+            if (loft_crt_tt_live_bytes > loft_crt_tt_peak_bytes)
+                loft_crt_tt_peak_bytes = loft_crt_tt_live_bytes;
+            return;
+        }
+    }
+    if (loft_crt_tt_n == loft_crt_tt_cap) {
+        size_t ncap = loft_crt_tt_cap ? loft_crt_tt_cap * 2 : 64;
+        loft_crt_tt_entry *nb = (loft_crt_tt_entry *) realloc(loft_crt_tt_buf, ncap * sizeof *nb);
+        if (!nb) return;
+        loft_crt_tt_buf = nb;
+        loft_crt_tt_cap = ncap;
+    }
+    loft_crt_tt_buf[loft_crt_tt_n].p = p;
+    loft_crt_tt_buf[loft_crt_tt_n].cap = cap;
+    loft_crt_tt_buf[loft_crt_tt_n].store = store;
+    loft_crt_tt_buf[loft_crt_tt_n].at = at;
+    loft_crt_tt_n++;
+    loft_crt_tt_allocs++;
+    loft_crt_tt_live_bytes += cap;
+    if (loft_crt_tt_live_bytes > loft_crt_tt_peak_bytes)
+        loft_crt_tt_peak_bytes = loft_crt_tt_live_bytes;
+}
+
+static inline void loft_crt_tt_after(int64_t store, int64_t at, const loft_text *t, const char *bp, size_t bc) {
+    if (!t) return;
+    char *ap = t->p;
+    size_t ac = t->cap;
+    if (bc == ac && bp == ap) return;
+    if (bc > 0 && (bp != ap || ac == 0)) (void) loft_crt_tt_remove(bp);
+    if (ac > 0) loft_crt_tt_upsert(store, at, ap, ac);
+}
+
+#define LOFT_CRT_TT_MUT(store, at, texpr, stmt) do { \
+    loft_text *_tt = (texpr); \
+    const char *_bp = _tt ? _tt->p : 0; \
+    size_t _bc = _tt ? _tt->cap : 0; \
+    stmt; \
+    loft_crt_tt_after((store), (at), _tt, _bp, _bc); \
+} while (0)
+
+int64_t loft_crt_live_texts(void) {
+    return (int64_t) loft_crt_tt_n;
+}
+
+void loft_crt_text_tl_reset(void) {
+    loft_crt_tt_allocs = 0;
+    loft_crt_tt_frees = 0;
+    loft_crt_tt_peak_bytes = loft_crt_tt_live_bytes;
+}
+
+void loft_crt_text_tl_summary(void) {
+    size_t leaked = loft_crt_tt_n;
+    if (leaked == 0) {
+        fprintf(stderr,
+                "[text-timeline] SUMMARY: %llu allocs, %llu frees, peak %zu bytes live — NO text leak (every buffer freed)\n",
+                (unsigned long long) loft_crt_tt_allocs,
+                (unsigned long long) loft_crt_tt_frees,
+                loft_crt_tt_peak_bytes);
+    } else {
+        fprintf(stderr,
+                "[text-timeline] SUMMARY: %llu allocs, %llu frees, peak %zu bytes live — %zu text buffer(s) LEAKED (%zu bytes) — orphaned Strings (loft#568 class)\n",
+                (unsigned long long) loft_crt_tt_allocs,
+                (unsigned long long) loft_crt_tt_frees,
+                loft_crt_tt_peak_bytes,
+                leaked,
+                loft_crt_tt_live_bytes);
+    }
+}
+
+static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr) {
+    if (nr >= cx->nstores) return;
+    loft_store_t *s = &cx->stores[nr];
+    if (loft_crt_is_poison() && !s->mapped && s->buf) {
+        static const uint8_t poison[4] = { 0xEF, 0xBE, 0xAD, 0xDE };
+        for (size_t off = 8; off < (size_t) s->size * 8; off++) {
+            s->buf[off] = poison[off & 3];
+        }
+    }
+}
+
+static void loft_crt_forget_tells(void);
+void loft_crt_strict_reset(void) {
+    loft_crt_refresh_env();
+    loft_strict_violations = 0;
+    loft_crt_forget_tells();
+}
+
+int64_t loft_crt_strict_violations(void) {
+    return loft_crt_is_strict() ? (int64_t) loft_strict_violations : 0;
+}
+
+int64_t loft_crt_poison_enabled(void) {
+    return loft_crt_is_poison() ? 1 : 0;
+}
+
+int64_t loft_crt_nstores(void) {
+    return (int64_t) loft_main_cx.nstores;
+}
+
+static LOFT_COLD int loft_crt_oob_fail(loft_cx *cx, int64_t store, uint64_t rec, uint64_t off, uint32_t width) {
+    char m[256];
+    uint32_t sb = (store >= 0 && (uint32_t) store < cx->nstores) ? cx->stores[store].size * 8u : 0u;
+    uint16_t kt = (store >= 0 && (uint32_t) store < cx->nstores) ? cx->stores[store].known : 0xFFFFu;
+    snprintf(m, sizeof m,
+             "Store access out of bounds: rec=%llu fld=%llu width=%u store_bytes=%u type=%u"
+             " \xe2\x80\x94 the reference is corrupt, not merely out of range; run with LOFT_STRICT_STORES=1 to name the free",
+             (unsigned long long) rec, (unsigned long long) off, (unsigned) width, (unsigned) sb, (unsigned) kt);
+    if (loft_crt_test_armed) {
+        if (!loft_crt_test_faulted) {
+            cx->fail_msg.len = 0;
+            loft_push(cx, &cx->fail_msg, m, strlen(m));
+            loft_crt_test_faulted = 1;
+        }
+        return 0;
+    }
+    loft_assert(cx, 0, loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0);
+    return 0;
+}
+
+static inline int loft_crt_rec_ok(loft_cx *cx, int64_t store, int64_t rec, int64_t pos, uint32_t fld, uint32_t width) {
+    if (rec == 0 || store == 0xFFFF || store == 0xFFFE) return 1;
+    if (LOFT_UNLIKELY(store < 0 || (uint32_t) store >= cx->nstores))
+        return loft_crt_oob_fail(cx, store, (uint64_t) rec, (uint64_t) fld, width);
+    const loft_store_t *s = &cx->stores[store];
+#ifdef LOFT_FOREIGN
+    if (LOFT_UNLIKELY((uint32_t) rec == LOFT_FOREIGN_REC)) return 1;
+#endif
+    if (LOFT_UNLIKELY(rec < 0 || pos < 0 || (uint64_t) rec * 8u + (uint64_t) pos + fld + width > (uint64_t) s->size * 8u))
+        return loft_crt_oob_fail(cx, store, (uint64_t) rec, (uint64_t) fld, width);
+    return 1;
+}
+
+static inline int loft_crt_vec_ok(loft_cx *cx, int64_t store, int64_t rec, int64_t pos) {
+    if (rec == 0 || pos == 0 || store == 0xFFFF || store == 0xFFFE) return 1;
+    if (!loft_crt_rec_ok(cx, store, rec, pos, 0, 4)) return 0;
+    loft_store_t *s = &cx->stores[store];
+    uint32_t vr = loft_collection_rec(cx, s, (uint32_t) rec, (uint32_t) pos);
+#ifdef LOFT_FOREIGN
+    if (vr == LOFT_FOREIGN_REC) return 1;
+#endif
+    if (LOFT_UNLIKELY(vr != 0 && (uint64_t) vr * 8u + 8u > (uint64_t) s->size * 8u))
+        return loft_crt_oob_fail(cx, store, (uint64_t) vr, 4, 4);
+    return 1;
+}
+
+static inline int loft_crt_text_field_ok(loft_cx *cx, int64_t store, int64_t rec, int64_t pos, uint32_t fld) {
+    if (rec == 0 || store == 0xFFFF || store == 0xFFFE) return 1;
+    if (!loft_crt_rec_ok(cx, store, rec, pos, fld, 4)) return 0;
+    loft_store_t *s = &cx->stores[store];
+    uint32_t srec = loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos + fld);
+#ifdef LOFT_FOREIGN
+    if (srec == LOFT_FOREIGN_REC) return 1;
+#endif
+    if (LOFT_UNLIKELY(srec != 0 && (uint64_t) srec * 8u + 8u > (uint64_t) s->size * 8u))
+        return loft_crt_oob_fail(cx, store, (uint64_t) srec, 0, 4);
+    return 1;
 }
 
 int64_t loft_crt_test_faulted_now(void) {
@@ -133,6 +418,9 @@ int64_t loft_crt_test_fault_msg(char *out, int64_t cap) {
 void loft_crt_release_stores_since(int64_t mark) {
     loft_cx *cx = &loft_main_cx;
     loft_release_stores_since(cx, (uint64_t) mark);
+    while (cx->strict_floor > 0 && (cx->strict_floor > cx->nstores || !cx->stores[cx->strict_floor - 1].live)) {
+        cx->strict_floor--;
+    }
 }
 
 void loft_crt_free_held(int64_t ptr) {
@@ -224,7 +512,6 @@ static loft_ref loft_crt_get_ref(loft_cx *cx, const int64_t *io, int64_t n) {
 }
 
 static int64_t loft_crt_dummy_const = -1;
-static uint32_t loft_crt_cur_pc = 0;
 static uint32_t *loft_crt_alloc_pc = NULL;
 static uint32_t loft_crt_alloc_pc_cap = 0;
 
@@ -245,6 +532,58 @@ void loft_crt_set_pc(int64_t pc) {
     loft_crt_cur_pc = pc > 0 ? (uint32_t) pc : 0;
 }
 
+/* The uses after free not told yet: the reference, the store's type, and where the program was
+ * when the store was made, freed and used. */
+#define LOFT_CRT_TELLS 20
+#define LOFT_CRT_TELL_PARTS 7
+static int64_t loft_crt_tells[LOFT_CRT_TELLS][LOFT_CRT_TELL_PARTS];
+static int64_t loft_crt_ntells = 0;
+
+static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos) {
+    if (loft_crt_ntells >= LOFT_CRT_TELLS) return;
+    int64_t *t = loft_crt_tells[loft_crt_ntells++];
+    const loft_free_site *freed = loft_freed_site(cx, store);
+    t[0] = store;
+    t[1] = rec;
+    t[2] = pos;
+    t[3] = LOFT_KNOWN(cx->stores[store]);
+    t[4] = store < loft_crt_alloc_pc_cap ? loft_crt_alloc_pc[store] : 0;
+    t[5] = freed ? freed->line : 0;
+    t[6] = loft_crt_cur_pc;
+}
+
+static void loft_crt_forget_tells(void) { loft_crt_ntells = 0; }
+
+/* The checks set by hand, whatever the environment says. */
+void loft_crt_watch(int64_t strict, int64_t poison) {
+    loft_crt_strict_on = strict != 0;
+    loft_crt_poison_on = poison != 0;
+    loft_strict_violations = 0;
+    loft_crt_ntells = 0;
+}
+
+/* The next operator starts at `pc`: how many uses after free wait to be told. */
+int64_t loft_crt_watch_step(int64_t pc) {
+    loft_crt_set_pc(pc);
+    return loft_crt_ntells;
+}
+
+int64_t loft_crt_strict_enabled(void) { return loft_crt_is_strict(); }
+
+/* How many uses after free the run made so far. */
+int64_t loft_crt_strict_count(void) {
+    return (int64_t) loft_strict_violations;
+}
+
+/* The oldest use after free not told yet, its parts in `out`; answers 0 when there is none. */
+int64_t loft_crt_strict_take(int64_t *out, int64_t n) {
+    if (loft_crt_ntells == 0 || n < LOFT_CRT_TELL_PARTS) return 0;
+    memcpy(out, loft_crt_tells[0], sizeof loft_crt_tells[0]);
+    loft_crt_ntells--;
+    memmove(loft_crt_tells[0], loft_crt_tells[1], (size_t) loft_crt_ntells * sizeof loft_crt_tells[0]);
+    return 1;
+}
+
 /* OpDatabase of a record type, on the variable in `io`: a store it already names is cleared and
  * made again in place, any other variable gets a fresh store; the root is a zeroed record of
  * `bytes`. */
@@ -252,6 +591,7 @@ int64_t loft_crt_database(int64_t *io, int64_t n, int64_t bytes, int64_t tp) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_crt_get_ref(cx, io, n);
+    if (r.rec == 0xDEADBEEFu && r.pos == 0xDEADBEEFu) r = loft_ref_null(cx);
     loft_database_typed(cx, &r, (uint32_t) bytes, (uint16_t) tp);
     loft_crt_note_pc(r.store_nr, loft_crt_cur_pc);
     loft_crt_check_store_limit(cx, r.store_nr);
@@ -277,6 +617,7 @@ static void loft_crt_stack_span(loft_cx *cx, loft_store_t *s) {
 /* `database_defined`: a fresh stack store of at least `bytes` of frame, pinned to its slot. */
 int64_t loft_crt_stack_new(int64_t *io, int64_t n, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
+    if (loft_crt_strict_on < 0) loft_crt_refresh_env();
     if (cx->nstores == 0 && loft_crt_dummy_const < 0) {
         loft_ref c0 = loft_ref_null(cx);
         loft_database(cx, &c0, 8);
@@ -479,21 +820,53 @@ static int64_t loft_crt_slot_part(loft_cx *cx, loft_ref r, int64_t part) {
 }
 int64_t loft_crt_vec_get_part(int64_t part, int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx) {
     loft_cx *cx = &loft_main_cx;
-    return loft_crt_slot_part(cx, loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx), part);
+    LOFT_CRT_TRY_RET(cx, part == 0 ? 0xFFFF : 0);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); return part == 0 ? 0xFFFF : 0; }
+    int64_t v = loft_crt_slot_part(cx, loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx), part);
+    LOFT_CRT_END(cx);
+    return v;
 }
 int64_t loft_crt_get_dbref_part(int64_t part, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    return loft_crt_slot_part(cx, loft_get_dbref(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld), part);
+    LOFT_CRT_TRY_RET(cx, part == 0 ? 0xFFFF : 0);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, 12)) { LOFT_CRT_END(cx); return part == 0 ? 0xFFFF : 0; }
+    int64_t v = loft_crt_slot_part(cx, loft_get_dbref(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld), part);
+    LOFT_CRT_END(cx);
+    return v;
 }
 void loft_twin_vec_get_to(int64_t to, int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx) {
     loft_cx *cx = &loft_main_cx;
+    if (loft_crt_test_armed) {
+        if (loft_crt_test_faulted) { loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
+        cx->in_test = 1;
+        if (setjmp(cx->test_jmp) != 0) {
+            cx->in_test = 0;
+            loft_crt_test_faulted = 1;
+            loft_twin_poke_ref(to, 0xFFFF, 0, 0);
+            return;
+        }
+    }
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
     loft_ref r = idx == INT64_MIN ? loft_ref_null(cx) : loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
     loft_twin_poke_ref(to, r.store_nr, r.rec, r.pos);
+    LOFT_CRT_END(cx);
 }
 void loft_twin_get_dbref_to(int64_t to, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
+    if (loft_crt_test_armed) {
+        if (loft_crt_test_faulted) { loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
+        cx->in_test = 1;
+        if (setjmp(cx->test_jmp) != 0) {
+            cx->in_test = 0;
+            loft_crt_test_faulted = 1;
+            loft_twin_poke_ref(to, 0xFFFF, 0, 0);
+            return;
+        }
+    }
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, 12)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
     loft_ref r = loft_get_dbref(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
     loft_twin_poke_ref(to, r.store_nr, r.rec, r.pos);
+    LOFT_CRT_END(cx);
 }
 
 /* The text a slot holds — a local's (`arg` 0) or an argument's (1) — copied into `out` when it
@@ -523,26 +896,47 @@ void loft_crt_slot_text_init(int64_t store, int64_t at) {
 void loft_crt_set_slot_text(int64_t store, int64_t at, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
-    loft_text_set(cx, t, loft_crt_str(cx, val, bytes));
+    LOFT_CRT_TT_MUT(store, at, t, loft_text_set(cx, t, loft_crt_str(cx, val, bytes)));
 }
 
 /* `val` appended to a local (`OpAppendText`, `loft_text_concat`): a null local stays null, a null
  * `val` makes it null (`@FR-E-NullArg`). */
 void loft_crt_slot_text_append(int64_t store, int64_t at, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
-    loft_text_concat(cx, (loft_text *) loft_crt_slot_at(cx, store, at), loft_crt_str(cx, val, bytes));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
+    LOFT_CRT_TT_MUT(store, at, t, loft_text_concat(cx, t, loft_crt_str(cx, val, bytes)));
 }
 
 /* `OpClearText`: the local emptied, its buffer kept. */
 void loft_crt_slot_text_clear(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
-    loft_text_set(cx, (loft_text *) loft_crt_slot_at(cx, store, at), loft_lit(cx, "", 0));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
+    LOFT_CRT_TT_MUT(store, at, t, loft_text_set(cx, t, loft_lit(cx, "", 0)));
 }
 
 /* `OpFreeText`: the local's buffer released; the slot reads as the empty text. */
 void loft_crt_slot_text_free(int64_t store, int64_t at) {
     loft_cx *cx = &loft_main_cx;
-    loft_text_free(cx, (loft_text *) loft_crt_slot_at(cx, store, at));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
+    if (t->cap > 0 && t->p && loft_crt_tt_remove(t->p)) loft_crt_tt_frees++;
+    loft_text_free(cx, t);
+}
+
+void loft_crt_release_halted_text_slot(int64_t store, int64_t at) {
+    loft_cx *cx = &loft_main_cx;
+    if (store < 0 || (uint32_t) store >= cx->nstores || !cx->stores[store].live || at < 0) return;
+    loft_store_t *s = &cx->stores[store];
+    if (s->size <= LOFT_ST_PRIMARY) return;
+    size_t frame_bytes = (size_t) (s->size - LOFT_ST_PRIMARY) * 8;
+    if (frame_bytes < 8 + (size_t) at + sizeof(loft_text)) return;
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
+    if (t->cap == 0 || !t->p) return;
+    for (size_t i = 0; i < loft_crt_tt_n; i++) {
+        if (loft_crt_tt_buf[i].p == t->p && loft_crt_tt_buf[i].cap == t->cap && loft_crt_tt_buf[i].store == store) {
+            loft_crt_slot_text_free(store, at);
+            return;
+        }
+    }
 }
 
 /* An argument's slot: a view of a copy of `val`, or the null text's view (no pointer). */
@@ -624,7 +1018,8 @@ void loft_crt_stack_str_of_text(int64_t store, int64_t at, int64_t src) {
 /* `OpAppendText`: the view at `src` appended to the text local at `at`. */
 void loft_crt_stack_text_append_str(int64_t store, int64_t at, int64_t src) {
     loft_cx *cx = &loft_main_cx;
-    loft_text_concat(cx, (loft_text *) loft_crt_slot_at(cx, store, at), *(loft_str *) loft_crt_slot_at(cx, store, src));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, store, at);
+    LOFT_CRT_TT_MUT(store, at, t, loft_text_concat(cx, t, *(loft_str *) loft_crt_slot_at(cx, store, src)));
 }
 
 /* `OpConstFloat` and its kin: `n` bytes of the image's code at `from` copied onto the stack at
@@ -644,7 +1039,23 @@ void loft_crt_stack_str_null(int64_t store, int64_t at) {
  * bytes stay in the store. */
 void loft_crt_stack_str_of_field(int64_t store, int64_t at, int64_t s, int64_t r, int64_t p, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
+    if (loft_crt_test_armed) {
+        if (loft_crt_test_faulted) { *(loft_str *) loft_crt_slot_at(cx, store, at) = loft_null_text(cx); return; }
+        cx->in_test = 1;
+        if (setjmp(cx->test_jmp) != 0) {
+            cx->in_test = 0;
+            loft_crt_test_faulted = 1;
+            *(loft_str *) loft_crt_slot_at(cx, store, at) = loft_null_text(cx);
+            return;
+        }
+    }
+    if (!loft_crt_text_field_ok(cx, s, r, p, (uint32_t) fld)) {
+        *(loft_str *) loft_crt_slot_at(cx, store, at) = loft_null_text(cx);
+        LOFT_CRT_END(cx);
+        return;
+    }
     *(loft_str *) loft_crt_slot_at(cx, store, at) = loft_get_text(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld);
+    LOFT_CRT_END(cx);
 }
 
 /* A `*_dest` native's write: `val` appended to the text the reference `(s, r, p)` names — a text
@@ -652,7 +1063,7 @@ void loft_crt_stack_str_of_field(int64_t store, int64_t at, int64_t s, int64_t r
 void loft_crt_ref_text_append(int64_t s, int64_t r, int64_t p, const char *val, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
-    if (t) loft_text_concat(cx, t, loft_crt_str(cx, val, bytes));
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_concat(cx, t, loft_crt_str(cx, val, bytes)));
 }
 
 /* A rendering appended in place to the text a format operator writes: the text local in the
@@ -668,24 +1079,27 @@ void loft_crt_append_int(int64_t store, int64_t rec, int64_t pos, int64_t val, i
                          int64_t dir) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = loft_crt_fmt_target(cx, store, rec, pos);
-    if (t) loft_format_long(cx, t, is_null ? LOFT_NULL : val, (uint8_t) radix, width, (uint8_t) token,
-                            (int) plus, (int) note, (int) dir);
+    int64_t at = rec < 0 ? pos : (rec == LOFT_ST_PRIMARY ? pos - 8 : -1);
+    if (t) LOFT_CRT_TT_MUT(store, at, t, loft_format_long(cx, t, is_null ? LOFT_NULL : val, (uint8_t) radix, width, (uint8_t) token,
+                                                          (int) plus, (int) note, (int) dir));
 }
 void loft_crt_append_float(int64_t store, int64_t rec, int64_t pos, int64_t bits, int64_t is_null,
                            int64_t width, int64_t prec, int64_t token, int64_t plus, int64_t dir,
                            int64_t single) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = loft_crt_fmt_target(cx, store, rec, pos);
+    int64_t at = rec < 0 ? pos : (rec == LOFT_ST_PRIMARY ? pos - 8 : -1);
     double v;
     memcpy(&v, &bits, 8);
     if (is_null) v = NAN;
-    if (t) loft_format_float(cx, t, v, width, prec, (uint8_t) token, (int) plus, (int) dir, (int) single);
+    if (t) LOFT_CRT_TT_MUT(store, at, t, loft_format_float(cx, t, v, width, prec, (uint8_t) token, (int) plus, (int) dir, (int) single));
 }
 void loft_crt_append_text(int64_t store, int64_t rec, int64_t pos, const char *val, int64_t bytes,
                           int64_t width, int64_t dir, int64_t token) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = loft_crt_fmt_target(cx, store, rec, pos);
-    if (t) loft_format_text(cx, t, loft_crt_str(cx, val, bytes), width, (int) dir, (uint8_t) token);
+    int64_t at = rec < 0 ? pos : (rec == LOFT_ST_PRIMARY ? pos - 8 : -1);
+    if (t) LOFT_CRT_TT_MUT(store, at, t, loft_format_text(cx, t, loft_crt_str(cx, val, bytes), width, (int) dir, (uint8_t) token));
 }
 
 /* The null text appended to the text the reference names, which makes it null: what a Rust
@@ -694,14 +1108,14 @@ void loft_crt_append_text(int64_t store, int64_t rec, int64_t pos, const char *v
 void loft_crt_ref_text_append_null(int64_t s, int64_t r, int64_t p) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
-    if (t) loft_text_concat(cx, t, loft_null_text(cx));
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_concat(cx, t, loft_null_text(cx)));
 }
 
 /* `OpClearStackText`: the text the reference `(s, r, p)` names emptied, its buffer kept. */
 void loft_crt_ref_text_clear(int64_t s, int64_t r, int64_t p) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
-    if (t) loft_text_set(cx, t, loft_lit(cx, "", 0));
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_set(cx, t, loft_lit(cx, "", 0)));
 }
 
 /* `OpCastTextFromBool`: the view of "true", "false" or — for the null boolean (255) — the null
@@ -872,7 +1286,7 @@ void loft_crt_ref_text_append_view(int64_t s, int64_t r, int64_t p, int64_t stk,
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
     loft_str v = *(loft_str *) loft_crt_slot_at(cx, stk, at);
-    if (t) loft_text_concat(cx, t, v);
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_concat(cx, t, v));
 }
 
 /* A program's own `#c` binding, called as the interpreter's `c_call` calls it: the symbol looked
@@ -880,31 +1294,122 @@ void loft_crt_ref_text_append_view(int64_t s, int64_t r, int64_t p, int64_t stk,
  * slot's width (`args`: `b` a byte, `c` four bytes, `i` eight; the first deepest under `top`)
  * and handed over as a 64-bit integer, the answer narrowed to the C return's width and sign
  * (`ret_bits` 0 for none).  -1 in `*ok` where the symbol is not found or the arity is past the
- * ladder; the caller stops the run then. */
+ * ladder; the caller stops the run then.  `ret_bits` 65 and 33 are a `double` and a `float`; 66 is a
+ * `char *` the loft side holds as a text: its bytes copied (null stays null, @C80), never freed, and
+ * written to the text whose reference lies at `top`. */
 #define LOFT_CRT_CCALLS 4096
+int64_t loft_crt_long_bits(void) { return (int64_t) (8 * sizeof(long)); }
+int64_t loft_crt_char_signed(void) { return (char) -1 < 0; }
+
+/* A C function called on `n` arguments, each a 64-bit integer.  One that takes fewer than its rung
+ * leaves the rest unread. */
+#define LOFT_CRT_A4(i) a[i], a[i + 1], a[i + 2], a[i + 3]
+#define LOFT_CRT_A16(i) LOFT_CRT_A4(i), LOFT_CRT_A4(i + 4), LOFT_CRT_A4(i + 8), LOFT_CRT_A4(i + 12)
+#define LOFT_CRT_T4 int64_t, int64_t, int64_t, int64_t
+#define LOFT_CRT_T16 LOFT_CRT_T4, LOFT_CRT_T4, LOFT_CRT_T4, LOFT_CRT_T4
+#define LOFT_CRT_CALL(R, f, n) \
+    ((n) == 0 ? ((R (*)(void)) (f))() \
+     : (n) <= 16 ? ((R (*)(LOFT_CRT_T16)) (f))(LOFT_CRT_A16(0)) \
+                 : ((R (*)(LOFT_CRT_T16, LOFT_CRT_T16)) (f))(LOFT_CRT_A16(0), LOFT_CRT_A16(16)))
 static void *loft_crt_cfn[LOFT_CRT_CCALLS];
+
+/* The program's C libraries (`Data::c_libraries`), put in the tables a compiled unit fills from
+ * its own (`loft_cl`, `loft_cls`, `loft_col`): so a symbol is looked for, and
+ * `c_library_available` answers, as there.  `cands` and `syms`: one a line.  An optional one is
+ * opened when it is first asked for; any other now, 0 where none of its candidates opens. */
+#define LOFT_CRT_LIBS 64
+static const char *loft_crt_cl[LOFT_CRT_LIBS];
+static const char *const *loft_crt_cls[LOFT_CRT_LIBS];
+static loft_c_optlib loft_crt_col[LOFT_CRT_LIBS];
+static char *loft_crt_copy(const char *s, int64_t n) {
+    char *c = (char *) malloc((size_t) n + 1);
+    if (!c) { fputs("loft: out of memory\n", stderr); abort(); }
+    memcpy(c, s, (size_t) n);
+    c[n] = 0;
+    return c;
+}
+/* The lines of `s` as a table that ends in a null. */
+static const char *const *loft_crt_lines(const char *s, int64_t n) {
+    int64_t rows = 0;
+    for (int64_t i = 0; i < n; i++) rows += s[i] == '\n';
+    const char **out = (const char **) malloc(sizeof *out * (size_t) (rows + 2));
+    if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
+    int64_t at = 0;
+    size_t k = 0;
+    while (at < n) {
+        int64_t end = at;
+        while (end < n && s[end] != '\n') end++;
+        out[k++] = loft_crt_copy(s + at, end - at);
+        at = end + 1;
+    }
+    out[k] = 0;
+    return out;
+}
+int64_t loft_crt_library(const char *name, int64_t nl, const char *pkg, int64_t pl, const char *cands, int64_t cl,
+                         const char *syms, int64_t sl, int64_t optional) {
+    loft_cx *cx = &loft_main_cx;
+    if (loft_ncl >= LOFT_CRT_LIBS || loft_ncol >= LOFT_CRT_LIBS) return 0;
+    const char *const *cv = loft_crt_lines(cands, cl);
+    if (optional) {
+        loft_c_optlib o = { loft_crt_copy(name, nl), loft_crt_copy(pkg, pl), cv, loft_crt_lines(syms, sl) };
+        loft_crt_col[loft_ncol++] = o;
+        loft_col = loft_crt_col;
+        return 1;
+    }
+#if defined(LOFT_DL)
+    for (const char *const *c = cv; *c && loft_ncbl_handles < 64; c++) {
+        void *h = loft_dl_open(cx, *c, LOFT_DL_LOCAL);
+        if (!h) continue;
+        loft_cbl_handles[loft_ncbl_handles++] = h;
+        loft_crt_cl[loft_ncl] = loft_crt_copy(name, nl);
+        loft_crt_cls[loft_ncl++] = loft_crt_lines(syms, sl);
+        loft_cl = loft_crt_cl;
+        loft_cls = loft_crt_cls;
+        return 1;
+    }
+#endif
+    return 0;
+}
+/* Another program in this process: none of the last one's libraries or symbols are its. */
+void loft_crt_libraries_clear(void) {
+    memset(loft_crt_cfn, 0, sizeof loft_crt_cfn);
+    loft_ncl = 0;
+    loft_ncol = 0;
+#if defined(LOFT_DL)
+    loft_ncbl_handles = 0;
+    memset(loft_fs_loft_c_optlib_open_handles, 0, sizeof loft_fs_loft_c_optlib_open_handles);
+    memset(loft_fs_loft_c_optlib_open_tried, 0, sizeof loft_fs_loft_c_optlib_open_tried);
+#endif
+}
+/* A `#c` symbol: what the process has and the opened libraries export, then an optional library
+ * whose package names it, opened now (`loft_c_lazy_sym`). */
+static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
+    void *p = loft_c_bound_sym(cx, sym);
+    for (uint32_t i = 0; !p && i < loft_ncol; i++) {
+        for (const char *const *s = loft_col[i].syms; !p && *s; s++) {
+            if (strcmp(*s, sym) == 0) p = loft_c_lazy_sym(cx, sym, loft_col[i].pkg);
+        }
+    }
+    return p;
+}
 int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symlen, const char *args,
                         int64_t nargs, int64_t ret_bits, int64_t ret_signed, int64_t idx, int64_t *ok,
                         int64_t okn) {
     loft_cx *cx = &loft_main_cx;
     if (okn < 1) return 0;
     ok[0] = -1;
-    if (nargs < 0 || nargs > 16 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
+    if (nargs < 0 || nargs > 32 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
     void *f = loft_crt_cfn[idx];
     if (!f) {
-        /* What the process has loaded, by the runtime's own lookup (`dlsym` on POSIX, every
-         * module's `GetProcAddress` on Windows); a host with no loader finds nothing. */
-#if defined(LOFT_DL)
-        f = loft_dl_self_sym(cx, sym);
-#endif
+        f = loft_crt_c_sym(cx, sym);
         if (!f) return 0;
         loft_crt_cfn[idx] = f;
     }
-    int64_t a[16] = { 0 };
+    int64_t a[32] = { 0 };
     /* A text argument (`t`) is its 16-byte view; C reads to the first NUL, so it gets a
      * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`).
      * A vector argument (`v`, or `V` with its element count) is its 16-byte `loft_ref`. */
-    char *owned[16] = { 0 };
+    char *owned[32] = { 0 };
     int64_t owned_n = 0;
     int64_t bytes = 0;
     int64_t c_nargs = 0;
@@ -913,7 +1418,7 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         bytes += (ak == 't' || ak == 'v' || ak == 'V') ? 16 : 8;
         c_nargs += (ak == 'V') ? 2 : 1;
     }
-    if (c_nargs > 16) return 0;
+    if (c_nargs > 32) return 0;
     int64_t at = top - bytes;
     int64_t ci = 0;
     for (int64_t k = 0; k < nargs; k++) {
@@ -947,39 +1452,28 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         else { memcpy(&a[ci++], q, 8); }
         at += 8;
     }
+    int64_t r = 0;
     if (ret_bits == 65) {
-        typedef double (*d0)(void);
-        typedef double (*d16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                              int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        double dr = (c_nargs == 0) ? ((d0) f)()
-            : ((d16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
-        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
-        ok[0] = 0;
-        int64_t bits = 0;
-        memcpy(&bits, &dr, 8);
-        return bits;
-    }
-    if (ret_bits == 33) {
-        typedef float (*g0)(void);
-        typedef float (*g16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                             int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        float fr = (c_nargs == 0) ? ((g0) f)()
-            : ((g16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
-        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
-        ok[0] = 0;
-        uint32_t bits = 0;
+        double dr = LOFT_CRT_CALL(double, f, c_nargs);
+        memcpy(&r, &dr, 8);
+    } else if (ret_bits == 33) {
+        float fr = LOFT_CRT_CALL(float, f, c_nargs);
+        uint32_t bits;
         memcpy(&bits, &fr, 4);
-        return (int64_t) bits;
+        r = (int64_t) bits;
+    } else {
+        r = LOFT_CRT_CALL(int64_t, f, c_nargs);
     }
-    typedef int64_t (*f0)(void);
-    typedef int64_t (*f16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
-                           int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-    int64_t r;
-    if (c_nargs == 0) r = ((f0) f)();
-    else r = ((f16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-                       a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+    /* Before the arguments' copies go: the answer may point into one. */
+    if (ret_bits == 66) {
+        loft_ref to;
+        memcpy(&to, loft_crt_slot_at(cx, stk, top), sizeof to);
+        loft_text *t = (loft_text *) loft_place(cx, to, 0);
+        if (t) {
+            loft_text_free(cx, t);
+            *t = loft_text_from_cstr(cx, (const char *) (intptr_t) r);
+        }
+    }
     for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
     ok[0] = 0;
     switch (ret_bits) {
@@ -1017,7 +1511,7 @@ void loft_crt_ref_text_replace_view(int64_t s, int64_t r, int64_t p, int64_t stk
     loft_text out = loft_replace(cx, loft_crt_view_or_empty(cx, stk, self_at),
                                  loft_crt_view_or_empty(cx, stk, val_at),
                                  loft_crt_view_or_empty(cx, stk, with_at));
-    if (t) loft_text_concat(cx, t, loft_view(cx, &out));
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t, loft_text_concat(cx, t, loft_view(cx, &out)));
     loft_text_free(cx, &out);
 }
 
@@ -1184,6 +1678,26 @@ int64_t loft_crt_log_on(int64_t sev, const char *f, int64_t flen) {
     return loft_log_on(cx, sev, loft_crt_str(cx, f, flen));
 }
 
+/* The logger as a program starts with it, for the next program of this process: its settings are
+ * read again, and what this context counted and opened is released.  No other thread logs. */
+void loft_crt_log_reset(void) {
+    loft_cx *cx = &loft_main_cx;
+    loft_log_conf *cf = loft_log_settings(cx);
+    loft_log_end(cx);
+    cx->log_gen = 0;
+    free(loft_lg.file);
+    free(loft_lg.base);
+    while (cf) {
+        loft_log_conf *earlier = cf->earlier;
+        for (size_t i = 0; i < cf->nlevels; i++) free(cf->levels[i].key);
+        free(cf->levels);
+        free(cf->path);
+        free(cf);
+        cf = earlier;
+    }
+    memset(&loft_lg, 0, sizeof loft_lg);
+}
+
 /* ── The `#c_twin` routines of crt.loft's typed byte reads and writes: each loads or stores
  * its width at `at` in the `n` bytes of `b`, little-endian as the host is; outside the bytes a
  * read answers 0 and a write does nothing, as each loft body says.  A fixed-size `memcpy` is a
@@ -1310,6 +1824,16 @@ int64_t loft_crt_stack_str(char *out, int64_t cap, int64_t store, int64_t at) {
 /* The run's end: the stack store released (a pinned store keeps itself from `loft_free_ref`). */
 void loft_crt_stack_free(int64_t store) {
     loft_cx *cx = &loft_main_cx;
+    for (size_t i = loft_crt_tt_n; i > 0; i--) {
+        if (loft_crt_tt_buf[i - 1].store == store) {
+            loft_tp_give(cx, loft_crt_tt_buf[i - 1].p, loft_crt_tt_buf[i - 1].cap);
+            if (loft_crt_tt_live_bytes >= loft_crt_tt_buf[i - 1].cap)
+                loft_crt_tt_live_bytes -= loft_crt_tt_buf[i - 1].cap;
+            else
+                loft_crt_tt_live_bytes = 0;
+            loft_crt_tt_buf[i - 1] = loft_crt_tt_buf[--loft_crt_tt_n];
+        }
+    }
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
     loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
@@ -1358,30 +1882,38 @@ void loft_crt_free_constant(int64_t store) {
  * FIELD read as a value). */
 int64_t loft_crt_place_ref(int64_t *out, int64_t n, int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;
-    loft_store_t *s = &cx->stores[store];
+    LOFT_CRT_TRY_RET(cx, 0);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, 0, 12)) { loft_crt_put_ref(cx, out, n, loft_ref_null(cx)); LOFT_CRT_END(cx); return 0; }
+    loft_store_t *s = loft_store_of(cx, loft_crt_ref(cx, store, rec, pos));
     loft_ref x;
     x.store_nr = (uint16_t) loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos);
     x.rec = loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 4);
     x.pos = loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 8);
     loft_crt_put_ref(cx, out, n, x);
+    LOFT_CRT_END(cx);
     return 0;
 }
 
 void loft_crt_set_place_ref(int64_t store, int64_t rec, int64_t pos, int64_t r_store, int64_t r_rec,
                             int64_t r_pos) {
     loft_cx *cx = &loft_main_cx;
-    loft_store_t *s = &cx->stores[store];
+    LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, 0, 12)) { LOFT_CRT_END(cx); return; }
+    loft_store_t *s = loft_store_of(cx, loft_crt_ref(cx, store, rec, pos));
     loft_set_u32(cx, s, (uint32_t) rec, (uint32_t) pos, (uint32_t) r_store);
     loft_set_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 4, (uint32_t) r_rec);
     loft_set_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 8, (uint32_t) r_pos);
+    LOFT_CRT_END(cx);
 }
 
 /* OpFreeRef of a variable: its store released, the variable reset to the sentinel. */
 void loft_crt_free_var(int64_t *io, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_VOID(cx);
     loft_ref r = loft_crt_get_ref(cx, io, n);
     loft_free_var(cx, &r);
     loft_crt_put_ref(cx, io, n, r);
+    LOFT_CRT_END(cx);
 }
 
 /* OpFreeRefIfDistinct of a variable: released and reset unless it names the witness's store. */
@@ -1414,13 +1946,18 @@ void loft_crt_free_displaced(int64_t d_store, int64_t d_rec, int64_t d_pos, int6
 
 int64_t loft_crt_get_int(int64_t store, int64_t rec, int64_t pos, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    return loft_get_int(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
+    LOFT_CRT_TRY_RET(cx, LOFT_NULL);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, 8)) { LOFT_CRT_END(cx); return LOFT_NULL; }
+    int64_t v = loft_get_int(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
+    LOFT_CRT_END(cx);
+    return v;
 }
 
 void loft_crt_set_int(int64_t store, int64_t rec, int64_t pos, int64_t fld, int64_t v,
                       int64_t is_null) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, 8)) { LOFT_CRT_END(cx); return; }
     loft_set_int(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, is_null ? LOFT_NULL : v);
     LOFT_CRT_END(cx);
 }
@@ -1430,10 +1967,13 @@ void loft_crt_set_int(int64_t store, int64_t rec, int64_t pos, int64_t fld, int6
 int64_t loft_crt_get_text(char *out, int64_t cap, int64_t store, int64_t rec, int64_t pos,
                           int64_t fld) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, -1);
+    if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return -1; }
     loft_str v = loft_get_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
-    if (loft_str_is_null(cx, v)) return -1;
+    if (loft_str_is_null(cx, v)) { LOFT_CRT_END(cx); return -1; }
     int64_t len = (int64_t) v.len;
     if (len <= cap && len > 0) memcpy(out, v.p, (size_t) len);
+    LOFT_CRT_END(cx);
     return len;
 }
 
@@ -1441,6 +1981,7 @@ void loft_crt_set_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, con
                        int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, 4)) { LOFT_CRT_END(cx); return; }
     loft_str v = loft_crt_str(cx, val, bytes);
     loft_set_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v);
     LOFT_CRT_END(cx);
@@ -1451,6 +1992,7 @@ void loft_crt_refill_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, 
                           int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_text_field_ok(cx, store, rec, pos, (uint32_t) fld)) { LOFT_CRT_END(cx); return; }
     loft_str v = loft_crt_str(cx, val, bytes);
     loft_refill_text(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, v);
     LOFT_CRT_END(cx);
@@ -1468,33 +2010,43 @@ void loft_crt_refill_text(int64_t store, int64_t rec, int64_t pos, int64_t fld, 
 int64_t loft_crt_get_w(int64_t which, int64_t store, int64_t rec, int64_t pos, int64_t fld,
                        int64_t min) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, LOFT_NULL);
+    uint32_t w = (which == 1 || which == 2 || which == 6 || which == 7) ? 1 : (which == 3 || which == 4) ? 2 : 4;
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, w)) { LOFT_CRT_END(cx); return LOFT_NULL; }
     loft_ref r = loft_crt_ref(cx, store, rec, pos);
     uint32_t f = (uint32_t) fld;
+    int64_t res = LOFT_NULL;
     switch (which) {
-    case 0: return loft_get_int4(cx, r, f);
-    case 1: return loft_get_byte(cx, r, f, min);
-    case 2: return loft_get_byte_nullable(cx, r, f, min);
-    case 3: return loft_get_short(cx, r, f, min);
-    case 4: return loft_get_short_raw(cx, r, f, min);
-    case 5: return (int64_t) loft_get_char(cx, r, f);
+    case 0: res = loft_get_int4(cx, r, f); break;
+    case 1: res = loft_get_byte(cx, r, f, min); break;
+    case 2: res = loft_get_byte_nullable(cx, r, f, min); break;
+    case 3: res = loft_get_short(cx, r, f, min); break;
+    case 4: res = loft_get_short_raw(cx, r, f, min); break;
+    case 5: res = (int64_t) loft_get_char(cx, r, f); break;
     case 6: {
         uint8_t b = loft_get_bool(cx, r, f);
-        return b == LOFT_BOOL_NULL ? LOFT_NULL : (int64_t) b;
+        res = b == LOFT_BOOL_NULL ? LOFT_NULL : (int64_t) b;
+        break;
     }
     case 7: {
         uint8_t e = loft_get_enum(cx, r, f);
-        return e == 255 ? LOFT_NULL : (int64_t) e;
+        res = e == 255 ? LOFT_NULL : (int64_t) e;
+        break;
     }
-    case 8: return loft_get_int4_raw(cx, r, f);
-    case 9: return loft_get_int4_full(cx, r, f);
-    default: return LOFT_NULL;
+    case 8: res = loft_get_int4_raw(cx, r, f); break;
+    case 9: res = loft_get_int4_full(cx, r, f); break;
+    default: break;
     }
+    LOFT_CRT_END(cx);
+    return res;
 }
 
 void loft_crt_set_w(int64_t which, int64_t store, int64_t rec, int64_t pos, int64_t fld,
                     int64_t min, int64_t v, int64_t is_null) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    uint32_t w = (which == 1 || which == 2 || which == 6 || which == 7) ? 1 : (which == 3 || which == 4) ? 2 : 4;
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, w)) { LOFT_CRT_END(cx); return; }
     loft_ref r = loft_crt_ref(cx, store, rec, pos);
     uint32_t f = (uint32_t) fld;
     int64_t x = is_null ? LOFT_NULL : v;
@@ -1518,8 +2070,12 @@ void loft_crt_set_w(int64_t which, int64_t store, int64_t rec, int64_t pos, int6
 /* OpGetFloat and OpGetSingle (`single` 1): NaN is the null either way. */
 double loft_crt_get_float(int64_t store, int64_t rec, int64_t pos, int64_t fld, int64_t single) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, (double) NAN);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, single ? 4 : 8)) { LOFT_CRT_END(cx); return (double) NAN; }
     loft_ref r = loft_crt_ref(cx, store, rec, pos);
-    return single ? (double) loft_get_single(cx, r, (uint32_t) fld) : loft_get_float(cx, r, (uint32_t) fld);
+    double v = single ? (double) loft_get_single(cx, r, (uint32_t) fld) : loft_get_float(cx, r, (uint32_t) fld);
+    LOFT_CRT_END(cx);
+    return v;
 }
 
 /* OpSetFloat and OpSetSingle: the value is `val[0]`, a float argument being a vector of one. */
@@ -1527,6 +2083,7 @@ void loft_crt_set_float(int64_t store, int64_t rec, int64_t pos, int64_t fld, co
                         int64_t n, int64_t is_null, int64_t single) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, (uint32_t) fld, single ? 4 : 8)) { LOFT_CRT_END(cx); return; }
     loft_ref r = loft_crt_ref(cx, store, rec, pos);
     double v = is_null || n < 1 ? (double) NAN : val[0];
     if (single) loft_set_single(cx, r, (uint32_t) fld, (float) v);
@@ -1553,7 +2110,11 @@ int64_t loft_crt_field_pos(int64_t store, int64_t rec, int64_t pos, int64_t fld)
 /* OpLengthVector. */
 int64_t loft_crt_vec_len(int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;
-    return loft_vec_len(cx, loft_crt_ref(cx, store, rec, pos));
+    LOFT_CRT_TRY_RET(cx, 0);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); return 0; }
+    int64_t len = loft_vec_len(cx, loft_crt_ref(cx, store, rec, pos));
+    LOFT_CRT_END(cx);
+    return len;
 }
 
 /* OpGetVector and OpGetVectorNullable: the element at `idx` (negative from the end), or the null
@@ -1561,7 +2122,10 @@ int64_t loft_crt_vec_len(int64_t store, int64_t rec, int64_t pos) {
 int64_t loft_crt_vec_get(int64_t *out, int64_t n, int64_t store, int64_t rec, int64_t pos,
                          int64_t size, int64_t idx) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, 0);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { loft_crt_put_ref(cx, out, n, loft_ref_null(cx)); LOFT_CRT_END(cx); return 0; }
     loft_crt_put_ref(cx, out, n, loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx));
+    LOFT_CRT_END(cx);
     return 0;
 }
 
@@ -1569,13 +2133,18 @@ int64_t loft_crt_vec_get(int64_t *out, int64_t n, int64_t store, int64_t rec, in
  * in one step: null where there is no such element, and no write to one. */
 int64_t loft_crt_vec_elem_int(int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
+    LOFT_CRT_TRY_RET(cx, LOFT_NULL);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); return LOFT_NULL; }
     loft_ref e = loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
-    return e.rec == 0 ? LOFT_NULL : loft_get_int(cx, e, (uint32_t) fld);
+    int64_t v = e.rec == 0 ? LOFT_NULL : loft_get_int(cx, e, (uint32_t) fld);
+    LOFT_CRT_END(cx);
+    return v;
 }
 void loft_crt_vec_elem_set_int(int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx, int64_t fld,
                                int64_t v, int64_t is_null) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); return; }
     loft_ref e = loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
     if (e.rec != 0) loft_set_int(cx, e, (uint32_t) fld, is_null ? LOFT_NULL : v);
     LOFT_CRT_END(cx);
@@ -1775,6 +2344,7 @@ int64_t loft_crt_database_wrapper(int64_t *io, int64_t n, int64_t bytes, int64_t
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_crt_get_ref(cx, io, n);
+    if (r.rec == 0xDEADBEEFu && r.pos == 0xDEADBEEFu) r = loft_ref_null(cx);
     /* A local slot holding a stale store number whose store was already freed cannot have
      * `loft_remove_claims` walk its dead bytes (whose old `known` type may have been another
      * struct); revive or allocate fresh through `loft_database` as `loft_database_typed` does. */
@@ -2635,6 +3205,19 @@ void loft_crt_copy_record(int64_t s_store, int64_t s_rec, int64_t s_pos, int64_t
                      loft_crt_ref(cx, d_store, d_rec, d_pos), (int) flags);
 }
 
+/* A `par` row moved into the store its queue's rows are packed in (`loft_par_pack`). */
+void loft_crt_par_pack(int64_t *io, int64_t n, int64_t tp, int64_t size) {
+    loft_cx *cx = &loft_main_cx;
+    if (!loft_crt_types || tp < 0 || (uint32_t) tp >= loft_crt_ntypes || n < 6) return;
+    LOFT_CRT_TRY_VOID(cx);
+    loft_ref pack = loft_crt_get_ref(cx, io + 3, 3);
+    loft_par_slot row;
+    loft_par_pack(cx, loft_crt_types, (uint16_t) tp, (uint32_t) size, loft_crt_get_ref(cx, io, 3), &pack, &row);
+    loft_crt_put_ref(cx, io, 3, row.r);
+    loft_crt_put_ref(cx, io + 3, 3, pack);
+    LOFT_CRT_END(cx);
+}
+
 /* OpClearVector: emptied, the claims its elements own released, by the loaded table. */
 void loft_crt_vec_clear(int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;
@@ -2649,11 +3232,14 @@ void loft_crt_vec_clear(int64_t store, int64_t rec, int64_t pos) {
  * A lookup's values are pushed one part at a time onto a KEY STACK, and the find takes the top
  * `n` parts: a key may itself be a lookup (`h[g[k].name]`), whose parts are pushed and popped
  * before the outer one's are pushed.  A text part is copied, so it outlives the interpreter's
- * text it came from until the find pops it. */
+ * text it came from until the find that pops it is done. */
 #define LOFT_CRT_KEYS 256
 static loft_kv loft_crt_kv[LOFT_CRT_KEYS];
 static char *loft_crt_kv_owned[LOFT_CRT_KEYS];
 static int loft_crt_nkv = 0;
+/* The text copies of the parts popped last: the lookup that popped them still reads them. */
+static char *loft_crt_kv_popped[LOFT_CRT_KEYS];
+static int loft_crt_npopped = 0;
 
 static void loft_crt_key_push(loft_cx *cx, loft_kv k, char *owned) {
     if (loft_crt_nkv >= LOFT_CRT_KEYS) {
@@ -2696,13 +3282,35 @@ void loft_crt_key_view(int64_t store, int64_t at) {
     loft_crt_key_push(cx, loft_kv_text(cx, *(const loft_str *) loft_crt_slot_at(cx, store, at)), 0);
 }
 
-/* The top `n` parts popped, their text copies released. */
+/* The top `n` parts popped.  A lookup copies its parts and pops them before it searches, so that a
+ * fault leaves no part behind; their texts are released by the next pop, when it is done. */
 static void loft_crt_key_pop(loft_cx *cx, int64_t n) {
+    (void) cx;
+    while (loft_crt_npopped > 0) free(loft_crt_kv_popped[--loft_crt_npopped]);
     while (n-- > 0 && loft_crt_nkv > 0) {
         loft_crt_nkv--;
-        free(loft_crt_kv_owned[loft_crt_nkv]);
+        if (loft_crt_kv_owned[loft_crt_nkv]) loft_crt_kv_popped[loft_crt_npopped++] = loft_crt_kv_owned[loft_crt_nkv];
         loft_crt_kv_owned[loft_crt_nkv] = 0;
     }
+}
+
+/* The top `n` parts popped into `kv` for a search that still reads them: their text copies go to
+ * `owned`, which `loft_crt_key_free` releases after it.  `ok` 0: popped and released, nothing read. */
+static void loft_crt_key_take(loft_cx *cx, loft_kv *kv, char **owned, int64_t n, int ok) {
+    if (!ok) {
+        loft_crt_key_pop(cx, n);
+        return;
+    }
+    loft_crt_nkv -= (int) n;
+    for (int64_t i = 0; i < n; i++) {
+        kv[i] = loft_crt_kv[loft_crt_nkv + i];
+        owned[i] = loft_crt_kv_owned[loft_crt_nkv + i];
+        loft_crt_kv_owned[loft_crt_nkv + i] = 0;
+    }
+}
+
+static void loft_crt_key_free(char **owned, int64_t n, int ok) {
+    for (int64_t i = 0; ok && i < n; i++) free(owned[i]);
 }
 
 static int loft_crt_keyed(loft_cx *cx, int64_t tp) {
@@ -2714,12 +3322,38 @@ static int loft_crt_keyed(loft_cx *cx, int64_t tp) {
 int64_t loft_crt_hash_find(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos,
                            int64_t tp, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    loft_kv kv_copy[8];
+    int ok = loft_crt_keyed(cx, tp) && n >= 0 && n <= 8 && n <= loft_crt_nkv;
+    char *owned[8];
+    loft_crt_key_take(cx, kv_copy, owned, n, ok);
+    loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
+    LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
-    if (loft_crt_keyed(cx, tp) && n >= 0 && n <= loft_crt_nkv)
-        r = loft_h_find(cx, loft_crt_ref(cx, store, rec, pos), loft_crt_types[tp].keys,
-                        &loft_crt_kv[loft_crt_nkv - n], (int) n);
-    loft_crt_key_pop(cx, n);
+    if (ok) {
+        loft_ref c = loft_crt_ref(cx, store, rec, pos);
+        const loft_tdesc *T = &loft_crt_types[tp];
+        r = loft_h_find(cx, c, T->keys, kv_copy, (int) n);
+        if (!loft_crt_is_no_typed_keyed() && n == 1 && T->nk == 1) {
+            if (kv_copy[0].kind == LOFT_KV_INT && (T->keys[0].type == 1 || T->keys[0].type == 2)) {
+                loft_ref fast = loft_h_find_i64(cx, c, T->keys, kv_copy[0].i);
+                if (loft_crt_is_keyed_verify() && (fast.rec != r.rec || fast.pos != r.pos)) {
+                    loft_panic(cx, loft_lit(cx, "LOFT_KEYED_VERIFY: typed int hash lookup disagrees with general lookup", 70),
+                               loft_lit(cx, "crt.c", 5), 0);
+                }
+                r = fast;
+            } else if (kv_copy[0].kind == LOFT_KV_TEXT && T->keys[0].type == 6) {
+                loft_ref fast = loft_h_find_text(cx, c, T->keys, kv_copy[0].s);
+                if (loft_crt_is_keyed_verify() && (fast.rec != r.rec || fast.pos != r.pos)) {
+                    loft_panic(cx, loft_lit(cx, "LOFT_KEYED_VERIFY: typed text hash lookup disagrees with general lookup", 71),
+                               loft_lit(cx, "crt.c", 5), 0);
+                }
+                r = fast;
+            }
+        }
+    }
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
+    LOFT_CRT_END(cx);
     return 0;
 }
 
@@ -2730,21 +3364,50 @@ int64_t loft_crt_hash_find(int64_t *out, int64_t no, int64_t store, int64_t rec,
 int64_t loft_crt_keyed_entry(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos,
                              int64_t elem, int64_t tp, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    loft_kv kv[4];
+    int ok = loft_crt_keyed(cx, tp) && loft_crt_keyed(cx, elem) && n >= 1 && n <= 4 && n <= loft_crt_nkv;
+    char *owned[4];
+    loft_crt_key_take(cx, kv, owned, n, ok);
+    loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
+    LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
-    if (loft_crt_keyed(cx, tp) && loft_crt_keyed(cx, elem) && n >= 1 && n <= 4 && n <= loft_crt_nkv) {
-        const loft_kv *kv = &loft_crt_kv[loft_crt_nkv - n];
+    if (ok) {
         loft_ref c = loft_crt_ref(cx, store, rec, pos);
         const loft_tdesc *T = &loft_crt_types[tp];
-        if (kv[0].kind == LOFT_KV_TEXT)
+        if (loft_crt_is_no_one_probe()) {
+            if (c.store_nr == 0xFFFF || c.rec == 0) {
+                r = loft_ref_null(cx);
+            } else if (LOFT_WRITE_REFUSED(loft_store_of(cx, c))) {
+                r = loft_h_find(cx, c, T->keys, kv, (int) n);
+            } else {
+                loft_ref e = loft_keyed_place_begin(cx, loft_crt_types, (uint16_t) elem, c, LOFT_KEYED_HASH, T->keys, T->nk, kv, (int) n);
+                if (e.rec != 0) {
+                    loft_st_fresh(cx, loft_store_of(cx, e), e.rec, e.pos, loft_crt_types[elem].size);
+                    loft_key_texts_clear(cx, e, T->keys, T->nk);
+                    if (kv[0].kind == LOFT_KV_TEXT)
+                        loft_set_text(cx, e, T->keys[0].pos, kv[0].s);
+                    loft_keyed_place_finish(cx, loft_crt_types, (uint16_t) elem, c, e, LOFT_KEYED_HASH, T->keys, T->nk, kv, (int) n);
+                    r = loft_h_find(cx, c, T->keys, kv, (int) n);
+                }
+            }
+        } else if (kv[0].kind == LOFT_KV_TEXT) {
             r = loft_keyed_entry_text(cx, loft_crt_types, (uint16_t) elem, c, T->keys, T->nk, kv[0].s);
-        else {
+        } else {
             int64_t ks[4];
             for (int i = 0; i < n; i++) ks[i] = kv[i].i;
             r = loft_keyed_entry_ints(cx, loft_crt_types, (uint16_t) elem, c, T->keys, T->nk, ks);
         }
+        if (loft_crt_is_keyed_verify() && r.rec != 0) {
+            loft_ref found = loft_h_find(cx, c, T->keys, kv, (int) n);
+            if (found.rec != r.rec || found.pos != r.pos) {
+                loft_panic(cx, loft_lit(cx, "LOFT_KEYED_VERIFY: keyed_entry disagrees with general lookup", 60),
+                           loft_lit(cx, "crt.c", 5), 0);
+            }
+        }
     }
-    loft_crt_key_pop(cx, n);
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
+    LOFT_CRT_END(cx);
     return 0;
 }
 
@@ -2762,10 +3425,24 @@ int64_t loft_crt_hash_entry(int64_t *out, int64_t no, int64_t store, int64_t rec
 void loft_crt_hash_insert(int64_t store, int64_t rec, int64_t pos, int64_t r_store, int64_t r_rec,
                           int64_t r_pos, int64_t elem, int64_t tp) {
     loft_cx *cx = &loft_main_cx;
-    if (!loft_crt_keyed(cx, tp) || !loft_crt_keyed(cx, elem)) return;
-    (void) loft_hash_insert(cx, loft_crt_types, (uint16_t) elem, loft_crt_ref(cx, store, rec, pos),
-                            loft_crt_ref(cx, r_store, r_rec, r_pos), loft_crt_types[tp].keys,
-                            loft_crt_types[tp].nk, 0);
+    LOFT_CRT_TRY_VOID(cx);
+    if (!loft_crt_keyed(cx, tp) || !loft_crt_keyed(cx, elem)) { LOFT_CRT_END(cx); return; }
+    loft_ref c = loft_crt_ref(cx, store, rec, pos);
+    loft_ref rec_ref = loft_crt_ref(cx, r_store, r_rec, r_pos);
+    const loft_tdesc *T = &loft_crt_types[tp];
+    (void) loft_hash_insert(cx, loft_crt_types, (uint16_t) elem, c, rec_ref, T->keys, T->nk, 0);
+    if (loft_crt_is_keyed_verify() && cx->h_filed.rec != 0 && T->nk >= 1 && T->nk <= 8) {
+        loft_kv vk[8];
+        loft_ref filed = cx->h_filed;
+        for (int i = 0; i < T->nk; i++)
+            vk[i] = loft_key_get(cx, loft_store_of(cx, filed), filed.rec, filed.pos, &T->keys[i]);
+        loft_ref found = loft_h_find(cx, c, T->keys, vk, T->nk);
+        if (found.rec != filed.rec || found.pos != filed.pos) {
+            loft_panic(cx, loft_lit(cx, "LOFT_KEYED_VERIFY: hash_insert filed record disagrees with general lookup", 73),
+                       loft_lit(cx, "crt.c", 5), 0);
+        }
+    }
+    LOFT_CRT_END(cx);
 }
 
 /* OpHashRemove on a hash of type `tp` (element type `elem`): the entry unlinked from its key, and
@@ -3174,7 +3851,8 @@ int64_t loft_crt_get_file(int64_t store, int64_t rec, int64_t pos) {
 /* OpGetFileText: the whole file into the text local at byte `at` of the stack store. */
 void loft_crt_file_text(int64_t store, int64_t rec, int64_t pos, int64_t stk, int64_t at) {
     loft_cx *cx = &loft_main_cx;
-    loft_get_file_text(cx, loft_crt_ref(cx, store, rec, pos), (loft_text *) loft_crt_slot_at(cx, stk, at));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, stk, at);
+    LOFT_CRT_TT_MUT(stk, at, t, loft_get_file_text(cx, loft_crt_ref(cx, store, rec, pos), t));
 }
 
 /* `write_bytes(path, bytes)`: the file is the store vector's bytes. */
@@ -3250,21 +3928,24 @@ int64_t loft_crt_read_file(int64_t store, int64_t rec, int64_t pos, int64_t n, i
 /* The read bytes as the text local at byte `at` of the stack store. */
 void loft_crt_de_slot_text(int64_t stk, int64_t at) {
     loft_cx *cx = &loft_main_cx;
-    loft_text_set(cx, (loft_text *) loft_crt_slot_at(cx, stk, at),
-                  loft_lit(cx, (const char *) loft_crt_rbuf, (size_t) (loft_crt_rlen < 0 ? 0 : loft_crt_rlen)));
+    loft_text *t = (loft_text *) loft_crt_slot_at(cx, stk, at);
+    LOFT_CRT_TT_MUT(stk, at, t,
+                    loft_text_set(cx, t, loft_lit(cx, (const char *) loft_crt_rbuf, (size_t) (loft_crt_rlen < 0 ? 0 : loft_crt_rlen))));
 }
 
 void loft_crt_de_ref_text(int64_t s, int64_t r, int64_t p) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
-    if (t) loft_text_set(cx, t, loft_lit(cx, (const char *) loft_crt_rbuf, (size_t) (loft_crt_rlen < 0 ? 0 : loft_crt_rlen)));
+    if (t) LOFT_CRT_TT_MUT(s, r == LOFT_ST_PRIMARY ? p - 8 : -1, t,
+                           loft_text_set(cx, t, loft_lit(cx, (const char *) loft_crt_rbuf, (size_t) (loft_crt_rlen < 0 ? 0 : loft_crt_rlen))));
 }
 
 /* `OpGetFileText`: the file's text into the text the reference `(ts, tr, tp)` names. */
 void loft_crt_file_text_ref(int64_t store, int64_t rec, int64_t pos, int64_t ts, int64_t tr, int64_t tp) {
     loft_cx *cx = &loft_main_cx;
     loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, ts, tr, tp), 0);
-    if (t) loft_get_file_text(cx, loft_crt_ref(cx, store, rec, pos), t);
+    if (t) LOFT_CRT_TT_MUT(ts, tr == LOFT_ST_PRIMARY ? tp - 8 : -1, t,
+                           loft_get_file_text(cx, loft_crt_ref(cx, store, rec, pos), t));
 }
 
 /* The read bytes `off..off+n` as a text field. */
@@ -3432,6 +4113,17 @@ void loft_crt_assert(int64_t test, const char *msg, int64_t mlen, const char *fi
     LOFT_CRT_END(cx);
 }
 
+static void loft_crt_show_chain(void) {
+    if (loft_crt_chain) fwrite(loft_crt_chain, 1, (size_t) loft_crt_chain_len, stderr);
+}
+
+void loft_crt_fault_chain(const char *lines, int64_t len) {
+    free(loft_crt_chain);
+    loft_crt_chain = len > 0 ? (char *) malloc((size_t) len) : 0;
+    loft_crt_chain_len = loft_crt_chain ? (uint64_t) len : 0;
+    if (loft_crt_chain) memcpy(loft_crt_chain, lines, (size_t) len);
+}
+
 void loft_crt_exit(int64_t code) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
@@ -3565,19 +4257,35 @@ void loft_crt_keyed_finish(int64_t store, int64_t rec, int64_t pos, int64_t r_st
 int64_t loft_crt_keyed_find(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos,
                             int64_t kind, int64_t tp, int64_t n) {
     loft_cx *cx = &loft_main_cx;
+    loft_kv kv[8];
+    int ok = loft_crt_keyed(cx, tp) && n >= 0 && n <= 8 && n <= loft_crt_nkv;
+    char *owned[8];
+    loft_crt_key_take(cx, kv, owned, n, ok);
+    loft_crt_put_ref(cx, out, no, loft_ref_null(cx));
+    LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_ref_null(cx);
-    if (loft_crt_keyed(cx, tp) && n >= 0 && n <= loft_crt_nkv) {
+    if (ok) {
         loft_ref c = loft_crt_ref(cx, store, rec, pos);
         const loft_key *keys = loft_crt_types[tp].keys;
         int nk = loft_crt_types[tp].nk;
-        const loft_kv *kv = &loft_crt_kv[loft_crt_nkv - n];
         if (kind == 1) r = loft_seq_find(cx, c, loft_crt_size_of(cx, loft_crt_types[tp].elem), keys, nk, kv, (int) n);
         else if (kind == 2) r = loft_seq_find(cx, c, 0, keys, nk, kv, (int) n);
-        else if (kind == 3) r = loft_ix_find(cx, c, keys, nk, kv, (int) n);
-        else r = loft_rx_find(cx, c, keys, nk, kind == 5, kv, (int) n);
+        else if (kind == 3) {
+            r = loft_ix_find(cx, c, keys, nk, kv, (int) n);
+            if (loft_crt_is_keyed_verify() && n == nk && c.store_nr != 0xFFFF && c.rec != 0) {
+                uint32_t walked = loft_ix_find_boundary(cx, c, keys, nk, kv, (int) n).rec;
+                if (walked != r.rec) {
+                    loft_panic(cx, loft_lit(cx, "LOFT_KEYED_VERIFY: exact index descent disagrees with boundary walk", 67),
+                               loft_lit(cx, "crt.c", 5), 0);
+                }
+            }
+        } else {
+            r = loft_rx_find(cx, c, keys, nk, kind == 5, kv, (int) n);
+        }
     }
-    loft_crt_key_pop(cx, n);
+    loft_crt_key_free(owned, n, ok);
     loft_crt_put_ref(cx, out, no, r);
+    LOFT_CRT_END(cx);
     return 0;
 }
 
@@ -3669,14 +4377,25 @@ int64_t loft_crt_slot_get(int64_t *out, int64_t no, int64_t s, int64_t r, int64_
  * written at the address `to` (`OpGetStackRef`'s arm). */
 int64_t loft_crt_place_ref_part(int64_t store, int64_t rec, int64_t pos, int64_t part) {
     loft_cx *cx = &loft_main_cx;
-    loft_store_t *s = &cx->stores[store];
+    LOFT_CRT_TRY_RET(cx, part == 0 ? 0xFFFF : 0);
+    if (!loft_crt_rec_ok(cx, store, rec, pos, 0, 12)) { LOFT_CRT_END(cx); return part == 0 ? 0xFFFF : 0; }
+    loft_store_t *s = loft_store_of(cx, loft_crt_ref(cx, store, rec, pos));
     uint32_t v = loft_u32(cx, s, (uint32_t) rec, (uint32_t) (pos + part * 4));
+    LOFT_CRT_END(cx);
     return part == 0 ? (int64_t) (uint16_t) v : (int64_t) v;
 }
 extern void loft_twin_place_ref_to(int64_t to, int64_t store, int64_t rec, int64_t pos);
 LOFT_STEP_FN void loft_twin_place_ref_to(int64_t to, int64_t store, int64_t rec, int64_t pos) {
     loft_cx *cx = &loft_main_cx;
-    loft_store_t *s = &cx->stores[store];
+    if (LOFT_UNLIKELY(loft_crt_test_armed && loft_crt_test_faulted)) {
+        loft_twin_poke_ref(to, 0xFFFF, 0, 0);
+        return;
+    }
+    if (!loft_crt_rec_ok(cx, store, rec, pos, 0, 12)) {
+        loft_twin_poke_ref(to, 0xFFFF, 0, 0);
+        return;
+    }
+    loft_store_t *s = loft_store_of(cx, loft_crt_ref(cx, store, rec, pos));
     loft_twin_poke_ref(to, (uint16_t) loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos),
                        loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 4),
                        loft_u32(cx, s, (uint32_t) rec, (uint32_t) pos + 8));
@@ -3893,7 +4612,8 @@ int64_t loft_crt_walk_remove(int64_t state, int64_t store, int64_t rec, int64_t 
  *   Float                zero u8 · len u8 · the value as `%.17g` (exact: it reads back as itself)
  *   Double, Single       len u8 · the value as `%.17g` (a single's value is exact as a double)
  *   every other kind     nothing
- * The last record is `End` (kind 88), so a reader needs no count. */
+ * After the `End` (kind 88) stands one record per error of the scan:
+ *   89 · line u32 · col u32 · level u8 · len u32 · its code, a line end, its message */
 #define LOFT_LEX 1
 #include "loft_lex.h"
 
@@ -3938,6 +4658,15 @@ int64_t loft_crt_lex(char *out, int64_t cap, const char *src, int64_t bytes) {
         case LOFT_LX_DOUBLE: case LOFT_LX_SINGLE: loft_crt_lex_float(cx, &e, t->f); break;
         default: break;
         }
+    }
+    for (size_t i = 0; i < toks.ne; i++) {
+        const loft_lx_err *r = &toks.e[i];
+        loft_lx_buf_byte(cx, &e, 89);
+        loft_crt_lex_u32(cx, &e, r->line, 4);
+        loft_crt_lex_u32(cx, &e, r->col, 4);
+        loft_lx_buf_byte(cx, &e, r->level);
+        loft_crt_lex_u32(cx, &e, r->s_len, 4);
+        loft_lx_buf_put(cx, &e, toks.txt.p + r->s_at, r->s_len);
     }
     loft_lx_toks_free(cx, &toks);
     int64_t n = (int64_t) e.len;
@@ -3990,8 +4719,22 @@ int64_t loft_crt_body_call(int64_t entry, int64_t stk, int64_t sp) {
 
 int64_t loft_crt_body_call_dest(int64_t entry, int64_t stk, int64_t sp, int64_t s, int64_t r, int64_t p) {
     loft_cx *cx = &loft_main_cx;
-    LOFT_CRT_TRY_RET(cx, 0);
+    loft_text *t = (loft_text *) loft_place(cx, loft_crt_ref(cx, s, r, p), 0);
+    const char *bp = t ? t->p : 0;
+    size_t bc = t ? t->cap : 0;
+    int64_t at = r == LOFT_ST_PRIMARY ? p - 8 : -1;
+    if (loft_crt_test_armed) {
+        if (loft_crt_test_faulted) return 0;
+        cx->in_test = 1;
+        if (setjmp(cx->test_jmp) != 0) {
+            cx->in_test = 0;
+            loft_crt_test_faulted = 1;
+            loft_crt_tt_after(s, at, t, bp, bc);
+            return 0;
+        }
+    }
     int64_t ans = loft_body_call_dest(entry, stk, sp, s, r, p);
+    loft_crt_tt_after(s, at, t, bp, bc);
     LOFT_CRT_END(cx);
     return ans;
 }
@@ -4042,6 +4785,7 @@ int64_t loft_crt_kernel(int64_t which, int64_t a, int64_t b, const char *s, int6
     case 36: return loft_kernel_client_udp_bound(cx);
     case 37: loft_kernel_client_frame(cx); return 0;
     case 38: return loft_kernel_swap_step(cx);
+    case 39: return loft_c_library_available(cx, t);
     default: return LOFT_NULL;
     }
 }
@@ -4264,7 +5008,11 @@ int64_t loft_crt_process_run(int64_t stk, int64_t argv_at, int64_t in_at,
     loft_text dummy_out = { 0, 0, 0 }, dummy_err = { 0, 0, 0 };
     loft_text *out_t = (loft_text *) loft_place(cx, loft_crt_ref(cx, os, or_, op), 0);
     loft_text *err_t = (loft_text *) loft_place(cx, loft_crt_ref(cx, es, er, ep), 0);
+    const char *obp = out_t ? out_t->p : 0, *ebp = err_t ? err_t->p : 0;
+    size_t obc = out_t ? out_t->cap : 0, ebc = err_t ? err_t->cap : 0;
     int64_t code = loft_process_run(cx, argv, input, out_t ? out_t : &dummy_out, err_t ? err_t : &dummy_err);
+    if (out_t) loft_crt_tt_after(os, or_ == LOFT_ST_PRIMARY ? op - 8 : -1, out_t, obp, obc);
+    if (err_t) loft_crt_tt_after(es, er == LOFT_ST_PRIMARY ? ep - 8 : -1, err_t, ebp, ebc);
     loft_text_free(cx, &dummy_out);
     loft_text_free(cx, &dummy_err);
     return code;
@@ -4287,6 +5035,12 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     setenv(nb, vb, 1);
 #endif
     if (vb != stack_vb) free(vb);
+    if (!strcmp(nb, "LOFT_LOG_CONF")) loft_crt_log_reset();
+    loft_crt_strict_on = -1;
+    loft_crt_poison_on = -1;
+    loft_crt_keyed_verify_on = -1;
+    loft_crt_no_one_probe_on = -1;
+    loft_crt_no_typed_keyed_on = -1;
 }
 
 void loft_crt_unset_env(const char *name, int64_t nlen) {
@@ -4298,6 +5052,104 @@ void loft_crt_unset_env(const char *name, int64_t nlen) {
     _putenv_s(nb, "");
 #else
     unsetenv(nb);
+#endif
+    if (!strcmp(nb, "LOFT_LOG_CONF")) loft_crt_log_reset();
+    loft_crt_strict_on = -1;
+    loft_crt_poison_on = -1;
+    loft_crt_keyed_verify_on = -1;
+    loft_crt_no_one_probe_on = -1;
+    loft_crt_no_typed_keyed_on = -1;
+}
+
+/* `Tree::Foreground`: the program `words` names — each word ended by a NUL — with this one's input,
+ * output, terminal and process group, so it reads what is typed and shows what it writes as it
+ * writes it.  Its exit code, 256 and the signal that ended it, 124 when it was still there after
+ * `ms` milliseconds (0: as long as it takes), or -1 when it cannot be started. */
+int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
+    int n = 0;
+    for (int64_t i = 0; i < len; i++) n += words[i] == 0;
+    if (!n || words[len - 1]) return -1;
+    char **argv = (char **) calloc((size_t) n + 1, sizeof *argv);
+    if (!argv) return -1;
+    const char *w = words;
+    for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
+    fflush(0);
+#if defined(_WIN32)
+    HANDLE h = (HANDLE) _spawnvp(_P_NOWAIT, argv[0], (const char *const *) argv);
+    free(argv);
+    if (h == (HANDLE) -1) return -1;
+    DWORD code = 124;
+    if (WaitForSingleObject(h, ms > 0 ? (DWORD) ms : INFINITE) == WAIT_TIMEOUT) TerminateProcess(h, 124);
+    else GetExitCodeProcess(h, &code);
+    CloseHandle(h);
+    return (int64_t) code;
+#elif defined(__wasi__) || defined(__EMSCRIPTEN__)
+    free(argv);
+    (void) ms;
+    return -1;
+#else
+    int report[2];
+    if (pipe(report) != 0) {
+        free(argv);
+        return -1;
+    }
+    fcntl(report[1], F_SETFD, FD_CLOEXEC);
+    /* An interrupt typed at the terminal is the program's to answer: this one waits for it. */
+    void (*was_int)(int) = signal(SIGINT, SIG_IGN), (*was_quit)(int) = signal(SIGQUIT, SIG_IGN);
+    pid_t parent = getpid(), pid = fork();
+    if (pid == 0) {
+        signal(SIGINT, was_int);
+        signal(SIGQUIT, was_quit);
+        signal(SIGPIPE, SIG_DFL);
+#if defined(__linux__)
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(0);
+#endif
+        close(report[0]);
+        execvp(argv[0], argv);
+        ssize_t told = write(report[1], "x", 1);
+        (void) told;
+        _exit(127);
+    }
+    (void) parent;
+    free(argv);
+    close(report[1]);
+    char not_there;
+    int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
+    close(report[0]);
+    int status = 0, late = 0;
+    if (pid > 0) {
+        struct timespec t0, t, nap = { 0, 2000000 };
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        for (;;) {
+            pid_t got = waitpid(pid, &status, ms > 0 && !late ? WNOHANG : 0);
+            if (got == pid || (got < 0 && errno != EINTR)) break;
+            if (got < 0) continue;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 >= ms) {
+                kill(pid, SIGKILL);
+                late = 1;
+            } else {
+                nanosleep(&nap, 0);
+            }
+        }
+    }
+    signal(SIGINT, was_int);
+    signal(SIGQUIT, was_quit);
+    if (failed) return -1;
+    if (late) return 124;
+    if (!WIFSIGNALED(status)) return WEXITSTATUS(status);
+    /* (The one signal here whose number is not the same everywhere is told as Linux's.) */
+    return 256 + (WTERMSIG(status) == SIGBUS ? 7 : WTERMSIG(status));
+#endif
+}
+
+/* Is what this program writes to its error stream shown by a terminal? */
+int64_t loft_crt_error_is_terminal(void) {
+#if defined(_WIN32)
+    return _isatty(2) != 0;
+#else
+    return isatty(2) != 0;
 #endif
 }
 
@@ -4312,6 +5164,45 @@ int64_t loft_crt_chmod_exec(const char *path, int64_t plen) {
     memcpy(pb, path, (size_t) plen);
     pb[plen] = '\0';
     return chmod(pb, 0755) == 0 ? 1 : 0;
+#endif
+}
+
+/* `cache_safe_to_execute`: a file loft kept for itself and will run or link — a file and no link,
+ * this user's own, closed to everybody else, and without the bits that lend its owner's rights.
+ * Windows keeps no such bits: a file that is no link. */
+int64_t loft_crt_own_file(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+#if defined(_WIN32)
+    DWORD at = GetFileAttributesA(pb);
+    return at != INVALID_FILE_ATTRIBUTES && !(at & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+#else
+    struct stat st;
+    return lstat(pb, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 06077) == 0;
+#endif
+}
+
+/* 1 on Windows. */
+int64_t loft_crt_windows(void) {
+#if defined(_WIN32)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* `tighten_cache_binary`: a kept file is its owner's alone. */
+int64_t loft_crt_close_file(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+#if defined(_WIN32)
+    return 1;
+#else
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    return chmod(pb, 0700) == 0;
 #endif
 }
 

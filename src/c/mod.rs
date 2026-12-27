@@ -1587,7 +1587,7 @@ impl<'a> Cx<'a> {
             .enumerate()
             .map(|(i, f)| {
                 let hidden = u8::from(f.name.starts_with('#'));
-                let (view, group) = match Self::group_owner(fields, i) {
+                let (view, group) = match crate::database::Field::group_owner(fields, i) {
                     Some(o) if o != i => {
                         let elem = self.stores.content(f.content);
                         let nullable =
@@ -1612,24 +1612,6 @@ impl<'a> Cx<'a> {
                 list.join(", ")
             }
         )
-    }
-
-    /// The owner of field `i`'s linked group — the member that holds the records, the one
-    /// whose `other_indexes` does not start with the view marker — or `None` outside a group.
-    fn group_owner(fields: &[crate::database::Field], i: usize) -> Option<usize> {
-        let others = fields[i].other_indexes();
-        if others.is_empty() {
-            return None;
-        }
-        if others.first() != Some(&u16::MAX) {
-            return Some(i);
-        }
-        others
-            .iter()
-            .copied()
-            .filter(|m| *m != u16::MAX)
-            .map(usize::from)
-            .find(|&m| fields[m].other_indexes().first() != Some(&u16::MAX))
     }
 
     /// The copy table: one `loft_tdesc` per registered type, at its type number.
@@ -2084,8 +2066,9 @@ impl Cx<'_> {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
         let def = self.data.def(d);
-        let skip = body::fnref_only_texts(def, self.data);
+        let mut skip = body::fnref_only_texts(def, self.data);
         let count = def.variables().count();
+        skip.extend((0..count).filter(|&u| def.variables().is_moved_from(u)));
         let mut next = 0u16;
         let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
             // @PLN253 B7 — ranked by the code: the arguments, then each local where the body

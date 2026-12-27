@@ -653,11 +653,14 @@ fn generic_close(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Does a parameter list (the text after its `(`) open with `self`?
+/// `both` declares a method and a free function at once, so it is a method here too.
 fn takes_self(params: &str) -> bool {
-    params
-        .trim_start()
-        .strip_prefix("self")
-        .is_some_and(|rest| !rest.bytes().next().is_some_and(is_ident_char))
+    let first = params.trim_start();
+    ["self", "both"].iter().any(|word| {
+        first
+            .strip_prefix(word)
+            .is_some_and(|rest| !rest.bytes().next().is_some_and(is_ident_char))
+    })
 }
 
 fn push_once<'a>(name: &'a str, list: &mut Vec<&'a str>) {

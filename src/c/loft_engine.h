@@ -400,6 +400,8 @@ static int loft_eh_admits(loft_cx *cx, const char *head, size_t n) {
     const char *want = loft_eh_debug_token(cx);
     if (!want) return 0;
     size_t wn = strlen(want);
+    const char *nl = (const char *) memchr(head, '\n', n);
+    if (nl) n = (size_t) (nl - head);
     const char *sp = (const char *) memchr(head, ' ', n);
     if (!sp) return 0;
     const char *t = sp + 1, *end = head + n;

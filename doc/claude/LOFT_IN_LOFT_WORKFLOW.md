@@ -110,7 +110,9 @@ LOFT_BUILD_TIMES=1 python3 selfhost/bench/lil_check.py prog.loft
 ```
 
 The check builds the tools your file is part of, and only those; the others are taken from this
-checkout or from GitHub.  One line says where each came from:
+checkout or from GitHub.  After an edit of the compiler alone none is built: they are those of the
+loft you started from ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
+One line says where each came from:
 
 ```
 check tools: cgen ready here; lil_elab, lil_middle fetched from GitHub's tools pre-release; lil_vm built here
@@ -259,6 +261,17 @@ python3 selfhost/bench/lil_check.py --changed origin/integration-ready    # ever
                                                                           # (origin/integration until that branch exists)
 python3 selfhost/bench/lil_check.py --timings prog.loft                   # each step of one program
 ```
+
+`--changed`, a shard and a whole run leave out the programs of `SLOW_PROGRAMS` in `lil_check.py` and
+print `NOT CHECKED` for each; a program given by name is checked.  Rust runs them in every PR
+(`tests/selfhost.rs`).  The list only shrinks.  Each process a
+check starts may take 8 GiB of address space (`LOFT_CHECK_MEMORY=<GiB>`, 0 for no bound).
+
+A run of over a minute says every minute how many programs it has checked and which have been running
+for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
+ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  The CI
+jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
+The table of `--timings-tsv` grows while the run goes on.
 
 `--timings` prints the steps in the order they ran, with the exit code:
 

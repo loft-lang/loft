@@ -108,6 +108,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
   a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  if a.tp is TyVoid && void_left_operator(op) {
+    no_left_value(e, l, op);
+    _ = el_ex_assign::expression(e, vars, r);
+    return ex(ir::NdNull, if is_comparison(op) { ir::TyBoolean } else { ir::TyUnknown { n: 0 } });
+  }
   // The right operand is read in the left's context (`parse_operators`' `parent_tp`): a vector
   // literal there knows its element.
   match el_types::base(a.tp) {
@@ -133,6 +138,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     }
   }
   b = el_ex_assign::expression(e, vars, r);
+  refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
   vars.wide_lit_ok = keep_bin_wlo;
   vars.lit_hint_node = -1;
@@ -157,7 +163,65 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
+  if !e.first_pass && (op == "<<" || op == ">>") {
+    shift_in_range(e, b.code, el::past_node(e, r));
+  }
   el_ex_operator::arithmetic_span(e, at, op, x)
+}
+
+// An operator that no expression starts with: after a call that answers nothing it is that call's,
+// and the program is wrong.  Any other may start the next statement (`if c { return 0; }  -1`).
+pub fn void_left_operator(op: text) -> boolean {
+  is_comparison(op) && op != "<=>" || op == "^" || op == "<<" || op == ">>" || op == "*" || op == "/" || op == "%" || op == "**" || op == "&&" || op == "and" || op == "||" || op == "or"
+}
+
+pub fn no_left_value(e: el::El, l: integer, op: text) {
+  if !e.first_pass {
+    el::diag_error(e, el::past_node(e, l), "`{op}` needs a value on its left, and the expression before it answers nothing");
+  }
+}
+
+// A shift by a constant outside 0..=63 asserts a result that there is none of; a `??` after it says
+// what to answer instead.  An amount only known as the program runs answers null (@C80).
+fn shift_in_range(e: el::El, by: ir::Node, past: integer) {
+  amt = el_convert::const_int(e, by) ?? return;
+  if (amt >= 0 && amt <= 63) || e.p.src[past] is QuestQuest {
+    return;
+  }
+  el::diag_past(e, diagnostics::DG_ERROR, "shift-amount-out-of-range", past, "shift by {amt} is out of the valid range 0..=63 — a constant out-of-range shift has no defined result");
+  diagnostics::fix_last(e.diags, "shift by an amount inside `0..=63`", "{amt} is not the amount you meant", "shift operators · @F37");
+  diagnostics::fix_last(e.diags, "give the shift a fallback: `?? <default>`", "shifting by {amt} is deliberate and `<default>` is the right result when it has none", "null coalescing · @F2");
+}
+
+// `@FR-N-Default-Div` (`Parser::refuse_defaulted_divisor`): a number's default is 0, which no
+// division takes, so a `?` that ends the divisor (`a / b?`, `a /= b?`) can only have been meant for
+// the quotient.  `(b?)` in brackets says it on purpose.  `sign` is the operator's token.
+pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sign: integer, a: ir::TypeT, b: ir::TypeT) {
+  if e.first_pass || !(op == "/" || op == "%" || op == "/=" || op == "%=") || !is_number(a) || !is_number(b) {
+    return;
+  }
+  // The operand is the whole divisor, or all of it behind a minus sign.
+  under = match e.p.nodes[r] { SUnary { op: uop, e: ue } => if uop == "-" && ue != null { ue! } else { r }, _ => r };
+  mark = match e.p.nodes[under] { SPostfix { at: qat, op: qop } => if qop == "?" { qat } else { -1 }, _ => -1 };
+  if mark < 0 {
+    return;
+  }
+  right_at = el_ex_null::node_start(e, r);
+  owner = el_ex_null::source_between(e, el_ex_null::node_start(e, under), mark);
+  left = el_ex_null::source_between(e, el_ex_null::node_start(e, l), sign);
+  right = el_ex_null::source_between(e, right_at, mark);
+  div = op[0..1];
+  known = owner != "a value" && left != "a value" && right != "a value";
+  quotient = if known { "({left} {div} {right})?" } else { "(a {div} b)?" };
+  cure = if len(op) == 1 { quotient } else if known { "{left} = {quotient}" } else { "a = {quotient}" };
+  who = if known { "`{owner}`" } else { "the divisor" };
+  el::diag_error_coded(e, "default-as-divisor", el::past_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
+  diagnostics::fix_last(e.diags, "give the answer the default — `{cure}`", "0 is the right answer when {who} is missing or 0", "null coalescing · @F2");
+}
+
+fn is_number(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  b is TyInteger || b is TyFloat || b is TySingle
 }
 
 // `@FR-W-Op` (`handle_operator`'s and `compound_op`'s regime step): in a file under the 32-bit
@@ -283,7 +347,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
   }
-  code = if record || senum { nullable_getter(e, x.code) } else if vec || txt { x.code } else { nullable_arith(e, x.code, true) };
+  code = if record || senum || vec { nullable_getter(e, x.code) } else if txt { x.code } else { nullable_arith(e, x.code, true) };
   held = -1;
   subject = code;
   match code {
@@ -404,12 +468,17 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
 pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // (A subject read straight into a bind's destination borrows nothing — `parse_var`'s `into`
   // arm — so its join is no view and homes no call arm.)
-  is_bind_coalesce = (l == vars.read_into && vars.bind_rhs) || l == vars.item_into || (vars.expect_node >= 0 && match e.p.nodes[vars.expect_node] { SBin { op: cop, l: cl } => cop == "??" && cl == l, _ => false });
+  is_bind_coalesce = (l == vars.read_into && !vars.reads_part && vars.bind_rhs) || l == vars.item_into || (vars.expect_node >= 0 && match e.p.nodes[vars.expect_node] { SBin { op: cop, l: cl } => cop == "??" && cl == l, _ => false });
   // `e as N ?? d`: the `??` supplies a narrowing cast's fallback, so the cast is checked.
   outer = vars.dn4_coalesce;
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  if x.tp is TyVoid {
+    no_left_value(e, l, "??");
+    _ = el_ex_assign::expression(e, vars, r);
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
     if !e.first_pass {
       el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
@@ -427,6 +496,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     if nn_fld != "" {
       // loft#1003 — a `??` after a not-null field read is warned as `redundant-coalesce`.
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
+      from = el::pos_at(e, el::past_node(e, l) - 1);
+      to = el::pos_at(e, el::past_node(e, r) - 1);
+      if from.line == to.line { diagnostics::edit_last(e.diags, from.line, from.pos, to.pos - from.pos, ""); }
     }
   }
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`
@@ -434,7 +506,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // bind's copy leaf, `name_expression` has already asked that arm — which copies only into a
   // destination typed as a record, so a fresh local's first-pass bind still borrows the
   // subject (`@FR-B-Copy`) — and its answer stands.
-  strip_into = l == vars.read_into && l != vars.copy_into;
+  strip_into = l == vars.read_into && !vars.reads_part && l != vars.copy_into;
   if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
@@ -467,7 +539,11 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
       },
       _ => {}
     }
-    return coalesce_jump(e, vars, x, el_ex_assign::expression(e, vars, r));
+    outer_exit = vars.exit_value;
+    vars.exit_value = match e.p.nodes[r] { SJump { e: ev } => ev ?? -1, _ => -1 };
+    left = el_ex_assign::expression(e, vars, r);
+    vars.exit_value = outer_exit;
+    return coalesce_jump(e, vars, x, left);
   }
   // A field's view as the subject: its literal default is built against the subject's type,
   // which names the record it borrows — no store of its own (`build_null_coalesce_default`).
@@ -557,6 +633,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     return coalesce_jump(e, vars, x, d);
   }
   vars.coalesce_is_bind = is_bind_coalesce;
+  vars.coalesce_past = el::past_node(e, r);
   el_ex_null::coalesce_with(e, vars, x, d)
 }
 
@@ -576,7 +653,7 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     // loft#2738: an `OpCoroutineNext` subject is held as owned, so no inline lift releases its default.
     // loft#2739: the advance's `__ncc` holder owns its result, so the frame frees no default it never owned.
-    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::is_loft_defined(el::def(e, def_nr)) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
+    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::loft_defined(e.b, def_nr) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),
     NdBlock { block } => len(block[0].operators) > 0 && every_tail_is_an_owned_call(e, block[0].operators[-1]!),
@@ -642,8 +719,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     dd = rd;
   }
   if rd <= 0 || (!variant_fits && (el::def(e, rd).def_type != el::DT_STRUCT || dd != rd)) {
-    refuse_known(e, dtp, "a `??` on a record with a default of another type: {type_kind(dtp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return el_ex_null::coalesce_mismatch(e, vars, d, lhs);
   }
   // A record a loft function answers is a fresh one the holder owns: the result views the
   // holder (`owned_record_subject`).
@@ -746,8 +822,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   db = el_types::base(edtp);
   fits = match db { TyEnum { n } => n == en, TyReference { n } => el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent == en, _ => false };
   if !fits {
-    refuse_known(e, edtp, "a `??` on a struct enum with a default of another type: {type_kind(edtp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return el_ex_null::coalesce_mismatch(e, vars, d, lhs);
   }
   if x.code is NdVar {
     // (The result is the subject's type, as Rust's `result_type` is: the default converts to it

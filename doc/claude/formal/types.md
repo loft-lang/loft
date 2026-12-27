@@ -206,6 +206,10 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                `has_default(τ)` is a STATIC side-condition — where it fails, `e?` is a
                COMPILE error, never a runtime one (§ Defaults below).  The pairing is the
                mnemonic: `??` = the default YOU give, `?` = the default the TYPE gives.
+  (N-Default-Div) a / b?,  a % b?,  a /= b?  and  a %= b?  over two numbers are no programs: the
+               default of a number is 0, which no division takes, so the `?` helps neither a
+               missing b nor one that is 0.  (a / b)? defaults the answer; (b?) in brackets is
+               taken as written.  A type with a division of its own is not judged.
   (N-Present)  Γ ⊢ e ⇒ τ?                              ⟹   Γ ⊢ e! ⇒ τ            (C160)
                no default: present, or a halt that names it.  e!  ≡  e ?? panic("<e> is
                null"), the message quoting e's source text, the halt at the `!`.  No

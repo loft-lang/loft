@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F89 — Test runner (fn test_*, loft --tests)
+// @F89 — Test runner (`#test`, loft --tests)
 
 //! Test runner: discover and run callable functions in `.loft` files.
 
@@ -81,7 +81,7 @@ fn package_root_for(file: &str) -> Option<std::path::PathBuf> {
 ///
 /// Answerable means: inside this package's own directory.  That excludes the stdlib,
 /// dependencies (whether resolved from the registry cache, a lib dir, or a sibling
-/// directory in the same checkout), and the test file itself — its `fn test_*` are the
+/// directory in the same checkout), and the test file itself — its tests are the
 /// drivers, which the runner already reports on. Charging a package for a dependency
 /// would make its number depend on how much of that dependency it happens to touch,
 /// which says nothing about the package's own tests.
@@ -1340,7 +1340,10 @@ pub(crate) fn run_tests(
                     // A library file the C backend refuses: the test file is built whole,
                     // which answers for it as a whole build does.
                     Err(crate::per_file_build::Stop::Refused(_)) => None,
-                    Err(crate::per_file_build::Stop::Failed(why)) => {
+                    Err(
+                        crate::per_file_build::Stop::Diagnosed(why, _)
+                        | crate::per_file_build::Stop::Failed(why),
+                    ) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;
@@ -1948,8 +1951,7 @@ pub(crate) fn run_tests(
 
             // @FR-F-Test (C23-R10) — when a file marks a function `#test`, the marked ones
             // are the whole test set, leaving zero-parameter helpers (`setup`, `main`)
-            // unexecuted (`Data::narrow_to_tests`; for this release a file with no mark
-            // still narrows to its `test_*`).  A file with neither keeps zero-parameter
+            // unexecuted (`Data::narrow_to_tests`).  A file that marks none keeps zero-parameter
             // discovery so `--tests` can still exercise a plain demonstration or script
             // file.
             //
@@ -2214,10 +2216,9 @@ pub(crate) fn run_tests(
                             };
                             let mut lg = lg;
                             if production {
-                                lg.config.production = true;
+                                lg = lg.forced_production();
                             }
-                            state.database.logger =
-                                Some(std::sync::Arc::new(std::sync::Mutex::new(lg)));
+                            state.database.logger = Some(std::sync::Arc::new(lg));
                         }
 
                         // Arm coverage for this run.  Sized to the definition table so

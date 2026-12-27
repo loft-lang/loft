@@ -688,6 +688,34 @@ Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-featu
 **Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
 `…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
 
+## C215 — A construction whose result a reader would guess wrong is refused, with a plain way out
+
+**Decision.** Where a glance at a line gives the wrong idea of what it does, and a plain spelling
+says the same thing, the line is refused and the message names that spelling.  It is not given a
+mechanism that makes it work.  Two constructions are refused by it:
+
+- `place op= e`, and `place = place op e`, where a body shows that `e` changes `place` itself:
+  take the value first (`x = f(o); o.n += x;`);
+- two closures in fields of one struct that capture one value with a release of its own: give
+  each closure a value of its own.
+
+**Why.** `o.n += f(o)` with `f` writing `o.n` has two defensible answers, and a reader takes
+whichever comes to mind.  An answer chosen by the language makes the line run and leaves the
+wrong idea in place, for people and for agents alike; the machinery behind it is hard to get
+right and is there for programs nobody should write.  The way out costs one line and says what
+happens.
+
+**What it is not.** A refusal needs a body that SHOWS the clash.  A write loft cannot see —
+through a function value, or two names of one record — is not refused on suspicion: the rule of
+the construction states what it answers.
+
+**Revisit when.** A refused shape turns up in programs that have no plain way out.  Decided
+2026-12-25 (owner) — [record](DESIGN_DECISIONS-history.md#c215--a-construction-whose-result-a-reader-would-guess-wrong-is-refused-with-a-plain-way-out).
+**Holds at:** `@C215` — `src/parser/compound_writes.rs`, `src/parser/vectors.rs`; guards
+`loft-suite/rules/operational/E-Asgn-Compound/a-right-side-that-changes-the-place-it-is-added-to-is-refused.loft`,
+`loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
+**Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
+
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
 
 **Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the

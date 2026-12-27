@@ -1,0 +1,545 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// @PLN91 — `@FR-P-Cap-View`: a pattern's capture answers the value it matched.  It is a view of
+// the subject's place, so a write through it reaches the subject; where the arm gives that place
+// a new value while the capture is read afterwards, the capture first moves to a copy of its own,
+// written in front of the statement that gives the new value:
+//
+//   __keep_capture_1 = k;  k = __keep_capture_1;  b.k = mk(50)
+//
+// The view walk finds the statements (`scope_view_walk::rewrite_capture_keeps`): the ones that
+// end a capture a later statement reads.  An arm that gives the place no new value, or reads the
+// capture no more, gets nothing.
+//
+// A `text` payload's capture holds its characters already, and each write to it is written back
+// into the subject (the `text_mirror` blocks).  A write reached after the place got its new value
+// loses that write back; the ones in front of it keep theirs.
+
+use ir;
+use own;
+use scope_fn;
+use scope_link_reaim;
+use scope_inline_returns;
+use ir_fill_loop;
+use ir_pass_tree;
+
+// The prefix of the local that holds a capture's copy.
+const KEEP = "__keep_capture_";
+
+// `Keeps::inner` of a name no bind gave a place, and of one whose place the walk cannot say.
+pub const UNBOUND = -1;
+pub const UNKNOWN = -2;
+
+// The statements that ended one capture on the paths to this point; `always`: every path here
+// passed one of them, so a later one ends nothing more.
+pub struct Ended {
+  at: vector<integer>,
+  always: boolean
+}
+
+// Capture `v` needs its copy in front of statement `at`.
+pub struct Kept {
+  pub at: integer,
+  pub v: integer
+}
+
+// What the walk remembers of the captures' ends: the statement it is at, the ends per path, the
+// ones a later read confirmed, the statements that build a closure over a capture, and where each
+// bound name's place lies in the innermost record that holds it.  Empty where `on` is false.
+pub struct Keeps {
+  pub on: boolean = false,
+  pub at: integer = -1,
+  pub ended: vector<Ended> = [],
+  pub confirmed: vector<Kept> = [],
+  // The statements that read a `text` capture where it may have ended: a write back among them is
+  // dropped.
+  pub past: vector<integer> = [],
+  // The appends spelled against the field a linked group's capture projects, where the capture may
+  // have ended.
+  pub grouped: vector<Kept> = [],
+  built: vector<Kept> = [],
+  pub inner: vector<integer> = []
+}
+
+pub fn no_keeps() -> Keeps {
+  Keeps {}
+}
+
+pub fn new_keeps(n: integer) -> Keeps {
+  Keeps { on: true, ended: [for _ in 0..n { Ended { at: [], always: false } }], inner: [for _ in 0..n { UNBOUND }] }
+}
+
+pub fn enabled() -> boolean {
+  env_variable("LOFT_NO_CAPTURE_KEEP") == null
+}
+
+// Is `v` a capture a new value of its place ends: one that views the place, or a `text` one whose
+// writes are written back into it?
+pub fn ends_with_its_place(f: ir::Function, v: integer) -> boolean {
+  views_a_place(f, v) || holds_text(f, v)
+}
+
+// Is `v` the capture of a `text` payload (`Function::text_payload_views`)?
+pub fn holds_text(f: ir::Function, v: integer) -> boolean {
+  (scope_fn::base(scope_fn::tp(f, v)) is TyText) && scope_fn::fn_label(f, v).starts_with("_mv_")
+}
+
+// Is `v` a capture that views a heap place?  A scalar and a `text` one hold their value.
+pub fn views_a_place(f: ir::Function, v: integer) -> boolean {
+  (scope_fn::is_pattern_capture(f, v) || scope_fn::fn_label(f, v).starts_with("_mv_"))
+    && match scope_fn::base(scope_fn::tp(f, v)) {
+      TyReference => true,
+      TyVector => true,
+      TyEnum { is_ref } => is_ref,
+      _ => scope_fn::is_keyed(scope_fn::tp(f, v))
+    }
+}
+
+pub fn is_keep(f: ir::Function, v: integer) -> boolean {
+  scope_fn::fn_label(f, v).starts_with(KEEP)
+}
+
+// The captures of `code` that the rewrite gave a copy, per variable: the scope pass leaves their
+// binds alone.  Empty where there are none.
+pub fn kept(code: ir::Node, f: ir::Function) -> vector<boolean> {
+  any = false;
+  for x in f.variables {
+    if is_keep(f, x#index) {
+      any = true;
+      break;
+    }
+  }
+  if !any {
+    return [];
+  }
+  out: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
+  mark_kept(code, f, out);
+  out
+}
+
+fn mark_kept(n: ir::Node, f: ir::Function, out: &vector<boolean>) {
+  match n {
+    NdSet { var, inner } => {
+      place = match scope_fn::unspan(inner) {
+        NdCall { args } => if len(args) > 0 { scope_fn::unspan(args[0]!) } else { ir::NdNull },
+        _ => scope_fn::unspan(inner)
+      };
+      match place {
+        NdVar { n: w } => if is_keep(f, w) { out[var] = true; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    mark_kept(c, f, out);
+  }
+}
+
+// The capture whose value the variable `keep` holds (`write_keeps`); -1 for any other variable.
+pub fn kept_capture(b: ir::Bundle, code: ir::Node, f: ir::Function, keep: integer) -> integer {
+  if is_keep(f, keep) { kept_in(b, code, keep) } else { -1 }
+}
+
+// (The last copy written, as Rust reads it.)
+fn kept_in(b: ir::Bundle, n: ir::Node, keep: integer) -> integer {
+  found = match n {
+    NdSet { var, inner } => if var == keep { named_var(inner) } else { -1 },
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpReplaceVector" && len(args) == 3 && named_var(args[0]!) == keep {
+        named_var(args[1]!)
+      } else if nm == "OpReplaceKeyed" && len(args) == 3 && named_var(args[1]!) == keep {
+        named_var(args[0]!)
+      } else {
+        -1
+      }
+    },
+    _ => -1
+  };
+  for c in scope_fn::children(n) {
+    below = kept_in(b, c, keep);
+    if below >= 0 {
+      found = below;
+    }
+  }
+  found
+}
+
+fn named_var(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) { NdVar { n: v } => v, _ => -1 }
+}
+
+// Whether `keep` has its value after `node` on every path, given whether it has it before.
+pub fn held_after(node: ir::Node, keep: integer, before: boolean) -> boolean {
+  if before {
+    return true;
+  }
+  match node {
+    NdSpan { inner } => held_after(inner, keep, false),
+    NdBlock { block } => held_after_all(block[0]!.operators, keep),
+    NdInsert { items } => held_after_all(items, keep),
+    NdIf { cond, t, f } => held_after(cond, keep, false) || (held_after(t, keep, false) && held_after(f, keep, false)),
+    // The capture is bound to the value kept right after the copy.
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdCall { args } => len(args) > 0 && named_var(args[0]!) == keep,
+      _ => named_var(inner) == keep
+    },
+    _ => false
+  }
+}
+
+fn held_after_all(ops: vector<ir::Node>, keep: integer) -> boolean {
+  for o in ops {
+    if held_after(o, keep, false) {
+      return true;
+    }
+  }
+  false
+}
+
+// The statement the walk is at ends `v`.
+pub fn end(k: Keeps, v: integer) {
+  if !k.ended[v]!.always {
+    if !k.ended[v]!.at.contains(k.at) {
+      k.ended[v].at += [k.at];
+    }
+    k.ended[v].always = true;
+  }
+}
+
+// A bind of `v` starts it anew.
+pub fn begin(k: Keeps, v: integer, inner: integer) {
+  k.ended[v] = Ended { at: [], always: false };
+  k.inner[v] = inner;
+}
+
+// `v` is read where it may have ended.
+pub fn read(k: Keeps, v: integer) {
+  for at in k.ended[v]!.at {
+    note(k.confirmed, at, v);
+  }
+}
+
+// The `text` capture `v` is read where it may have ended.
+pub fn read_text(k: Keeps, v: integer) {
+  if len(k.ended[v]!.at) > 0 {
+    k.past += [k.at];
+  }
+}
+
+// `v`'s group is appended to through the field it projects, where `v` may have ended: the append
+// is `v`'s own from here on.  Where a path reaches it with the place as it was, the statement that
+// makes the element (`opens`) copies `v` first: one append names one owner, so on that path the
+// subject does not get the element.
+pub fn append(k: Keeps, v: integer, opens: boolean) {
+  if len(k.ended[v]!.at) == 0 {
+    return;
+  }
+  note(k.grouped, k.at, v);
+  if opens && !k.ended[v]!.always {
+    note(k.confirmed, k.at, v);
+    k.ended[v].always = true;
+  }
+}
+
+// The statement the walk is at builds a closure over `v`.
+pub fn build(k: Keeps, v: integer) {
+  note(k.built, k.at, v);
+}
+
+// `v` ended under a closure that holds it, which may read it at any time: the copy is made where
+// the closure is built, so the two share one record.
+pub fn read_by_closure(k: Keeps, v: integer) {
+  for x in k.built {
+    if x.v == v {
+      note(k.confirmed, x.at, v);
+    }
+  }
+}
+
+fn note(list: &vector<Kept>, at: integer, v: integer) {
+  for x in list {
+    if x.at == at && x.v == v {
+      return;
+    }
+  }
+  list += [Kept { at: at, v: v }];
+}
+
+pub fn copy_ended(list: vector<Ended>) -> vector<Ended> {
+  [for x in list { Ended { at: [for a in x.at { a }], always: x.always } }]
+}
+
+// The ends two paths reach one point with.
+pub fn join_ended(a: vector<Ended>, b: vector<Ended>) -> vector<Ended> {
+  out = copy_ended(a);
+  for o in b {
+    i = o#index;
+    out[i].always = out[i]!.always && o.always;
+    for at in o.at {
+      if !out[i]!.at.contains(at) {
+        out[i].at += [at];
+      }
+    }
+  }
+  out
+}
+
+struct Seq {
+  next: integer
+}
+
+// A number for every node of `code`, so a statement of a spliced list and an arm that is one
+// statement have one as well; a span and what it holds share theirs.
+pub fn number(code: ir::Node) -> scope_link_reaim::IdTree {
+  number_in(code, Seq { next: 0 }, -1)
+}
+
+fn number_in(n: ir::Node, seq: Seq, own_id: integer) -> scope_link_reaim::IdTree {
+  id = own_id;
+  if id < 0 {
+    id = seq.next;
+    seq.next += 1;
+  }
+  inner_id = if (n is NdSpan) { id } else { -1 };
+  scope_link_reaim::IdTree { id: id, kids: [for c in scope_fn::children(n) { number_in(c, seq, inner_id) }] }
+}
+
+// Drop the write backs among the statements `past` (the parser's `text_mirror` blocks).  Each
+// leaves a null in its place, which numbers as one node.
+pub fn drop_write_backs(n: ir::Node, idt: scope_link_reaim::IdTree, past: vector<integer>) -> ir::Node {
+  if writes_back(n) && (past.contains(idt.id) || any_in(idt.kids, past)) {
+    return ir::NdNull;
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { drop_write_backs(c, idt.kids[c#index]!, past) }])
+}
+
+// What `group_append` finds: the capture, -1 for none, and whether the element is made here.
+pub struct GroupAppend {
+  pub v: integer,
+  pub opens: boolean
+}
+
+// `_elm = OpNewRecord(owner, T, f)` and `OpFinishRecord(owner, _elm, T, f)` where the element is
+// one of a linked group's capture and `owner` is the record the group lies in (loft#1664).
+pub fn group_append(b: ir::Bundle, f: ir::Function, n: ir::Node) -> GroupAppend {
+  none = GroupAppend { v: -1, opens: false };
+  made = -1;
+  opens = false;
+  call = match n {
+    NdSet { var, inner } => { made = var; opens = true; scope_fn::unspan(inner) },
+    _ => n
+  };
+  match call {
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if opens {
+        if nm != "OpNewRecord" || len(args) != 3 {
+          return none;
+        }
+      } else if nm == "OpFinishRecord" && len(args) == 4 {
+        made = named_var(args[1]!);
+      }
+      if made < 0 {
+        return none;
+      }
+      for v in scope_fn::deps(f, made) {
+        if scope_fn::fn_label(f, v).starts_with("_mv_") {
+          return if named_var(args[0]!) == v { none } else { GroupAppend { v: v, opens: opens } };
+        }
+      }
+      none
+    },
+    _ => none
+  }
+}
+
+// The appends of the statements `grouped` go to the capture itself
+// (`scope_scan::respelled_group_write`'s spelling).
+pub fn respell_appends(b: ir::Bundle, f: ir::Function, code: ir::Node, idt: scope_link_reaim::IdTree, grouped: vector<Kept>) -> ir::Node {
+  respell_in(b, f, code, code, idt, grouped, false)
+}
+
+fn respell_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, idt: scope_link_reaim::IdTree, grouped: vector<Kept>, inside: boolean) -> ir::Node {
+  here = inside;
+  for g in grouped {
+    if g.at == idt.id {
+      here = true;
+    }
+  }
+  if here {
+    a = group_append(b, f, n);
+    if a.v >= 0 {
+      row = bound_row(code, a.v, scope_fn::def_nr(b, "OpGetField"));
+      return match n {
+        NdSet { var, inner } => ir::NdSet { var: var, inner: own_append(inner, a.v, row) },
+        _ => own_append(n, a.v, row)
+      };
+    }
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { respell_in(b, f, code, c, idt.kids[c#index]!, grouped, here) }])
+}
+
+fn own_append(call: ir::Node, v: integer, row: integer) -> ir::Node {
+  match call {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: own_append(inner, v, row) },
+    NdCall { def_nr, args } => {
+      out = [for x in args { x }];
+      n = len(out);
+      out[0] = ir::NdVar { n: v };
+      out[n - 2] = ir::NdInt { n: row };
+      out[n - 1] = ir::NdInt { n: 65535 };
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    _ => call
+  }
+}
+
+// The write back of a `text` capture into its subject.
+pub fn writes_back(n: ir::Node) -> boolean {
+  match n { NdBlock { block } => block[0]!.name == "text_mirror", _ => false }
+}
+
+fn any_in(kids: vector<scope_link_reaim::IdTree>, past: vector<integer>) -> boolean {
+  for k in kids {
+    if past.contains(k.id) {
+      return true;
+    }
+  }
+  false
+}
+
+// The statements to write in front of statement `at`.
+struct Before {
+  at: integer,
+  stmts: vector<ir::Node>
+}
+
+// Give each capture of `found` its local, and write `keep = capture; capture = keep` in front of
+// each statement that ends it.
+pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, found: vector<Kept>) {
+  code = b.data.definitions[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  keeps: vector<integer> = [];
+  plan: vector<Before> = [];
+  get_field = scope_fn::def_nr(b, "OpGetField");
+  for v in 0..scope_fn::count(f) {
+    k = -1;
+    for x in found {
+      if x.v == v {
+        t = scope_fn::tp(f, v);
+        if k < 0 {
+          k = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", scope_fn::without_deps(t));
+          f.variables[v].type_def = [scope_inline_returns::with_deps(t, scope_fn::depend(t) + [k])];
+          keeps += [k];
+        }
+        add_before(plan, x.at, copy_of(b, code, v, k, t, get_field));
+      }
+    }
+  }
+  b.data.definitions[d].variables = f;
+  b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps)];
+}
+
+// A record copies at the bind, and the capture is a place in the copy; a collection's copy is
+// written out.
+fn copy_of(b: ir::Bundle, code: ir::Node, v: integer, k: integer, t: ir::TypeT, get_field: integer) -> vector<ir::Node> {
+  rec = own::heap_def_nr(t);
+  if rec != null {
+    row = b.data.definitions[rec!]!.known_type;
+    return [
+      scope_fn::v_set(k, ir::NdVar { n: v }),
+      scope_fn::v_set(v, ir::NdCall { def_nr: get_field, args: [ir::NdVar { n: k }, ir::NdInt { n: 0 }, ir::NdInt { n: row }] })
+    ];
+  }
+  copy = match scope_fn::base(t) {
+    TyVector { inner } => {
+      elem = ir_fill_loop::vector_element_type(b, inner);
+      ir::NdCall { def_nr: scope_fn::def_nr(b, "OpReplaceVector"), args: [ir::NdVar { n: k }, ir::NdVar { n: v }, ir::NdInt { n: if elem < 0 { 0 } else { elem } }] }
+    },
+    _ => ir::NdCall { def_nr: scope_fn::def_nr(b, "OpReplaceKeyed"), args: [ir::NdVar { n: v }, ir::NdVar { n: k }, ir::NdInt { n: keyed_row(b, code, v, t, get_field) }] }
+  };
+  [copy, scope_fn::v_set(v, ir::NdVar { n: k })]
+}
+
+// The type row of a keyed capture: the one its bind reads its field as, else the first of its
+// kind and content.
+fn keyed_row(b: ir::Bundle, code: ir::Node, v: integer, t: ir::TypeT, get_field: integer) -> integer {
+  bound = bound_row(code, v, get_field);
+  if bound >= 0 { bound } else { ir_fill_loop::keyed_type_row(b, t) }
+}
+
+fn bound_row(n: ir::Node, v: integer, get_field: integer) -> integer {
+  match n {
+    NdSet { var, inner } => if var == v {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr, args } => if def_nr == get_field && len(args) > 2 {
+          match scope_fn::unspan(args[2]!) { NdInt { n: row } => return row, _ => {} }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    row = bound_row(c, v, get_field);
+    if row >= 0 {
+      return row;
+    }
+  }
+  -1
+}
+
+fn add_before(plan: &vector<Before>, at: integer, stmts: vector<ir::Node>) {
+  for x in plan {
+    if x.at == at {
+      plan[x#index].stmts += stmts;
+      return;
+    }
+  }
+  plan += [Before { at: at, stmts: stmts }];
+}
+
+fn before(plan: vector<Before>, at: integer) -> vector<ir::Node> {
+  for x in plan {
+    if x.at == at {
+      return x.stmts;
+    }
+  }
+  []
+}
+
+fn insert_before(n: ir::Node, idt: scope_link_reaim::IdTree, plan: vector<Before>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  done: vector<ir::Node> = [for c in kids { insert_before(c, idt.kids[c#index]!, plan) }];
+  out: vector<ir::Node> = [];
+  for c in done {
+    stmts = before(plan, idt.kids[c#index]!.id);
+    if len(stmts) == 0 {
+      out += [c];
+    } else if (n is NdBlock) || (n is NdLoop) || (n is NdInsert) {
+      out += stmts;
+      out += [c];
+    } else if (n is NdIf) && c#index > 0 {
+      // An arm that is one statement: the arm's value stays its last.
+      out += [ir::NdInsert { items: stmts + [c] }];
+    } else {
+      out += [c];
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}

@@ -21,6 +21,7 @@ use binds;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
+use scope_loop_captures;
 use scope_reshape_refusals;
 use scope_handoff;
 use post_scope_dead_stores;
@@ -365,6 +366,12 @@ fn syn_is_owned_generator_source(b: ir::Bundle, p: syntax::Syntax, def: ir::Defi
 fn find_var_type(f: ir::Function, name: text) -> ir::TypeT {
   for v in f.variables {
     if v.name == name && len(v.type_def) > 0 {
+      return v.type_def[0]!;
+    }
+  }
+  // The result of a `par` loop is a local of the lowering's own name (`_r_par1`).
+  for v in f.variables {
+    if v.user_named && len(v.type_def) > 0 && scope_fn::shown_name(f, v#index) == name {
       return v.type_def[0]!;
     }
   }
@@ -1165,12 +1172,14 @@ fn check_structure_slot(
             for mv in moved_vars {
               if mv.name == vnm {
                 el::diag_error_coded(e, "read-after-move", at, "`{vnm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+                diagnostics::fix_last(e.diags, "give `{vnm}` a new value before this read", "this line means a new value of its own", "move · @F106");
                 return;
               }
             }
             ln0 = el::start_pos_at(e, at).line;
             if in_loop && !loop_defined.contains(vnm) {
               el::diag_error_coded(e, "read-after-move", at, "`{vnm}` is read after its value moved at line {ln0} — the structure it moved into releases it now");
+              diagnostics::fix_last(e.diags, "give `{vnm}` a new value before this read", "this line means a new value of its own", "move · @F106");
               return;
             }
             moved_vars += [VarMove { name: vnm, moved_line: ln0 }];
@@ -1193,6 +1202,7 @@ fn check_structure_slot(
           use_at,
           "`{sc.who}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
         );
+        diagnostics::fix_last(e.diags, "give `{sc.who}` a new value before this read", "this line means a new value of its own", "move · @F106");
         return;
       }
     }
@@ -1205,6 +1215,7 @@ fn check_structure_slot(
         use_at,
         "`{sc.who}` is read after its value moved at line {ln} — the structure it moved into releases it now"
       );
+      diagnostics::fix_last(e.diags, "give `{sc.who}` a new value before this read", "this line means a new value of its own", "move · @F106");
       return;
     }
     moved_vars += [VarMove { name: sc.who, moved_line: ln }];
@@ -1246,6 +1257,7 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
               at,
               "`{name}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
             );
+            diagnostics::fix_last(cx.diags, "give `{name}` a new value before this read", "this line means a new value of its own", "move · @F106");
           }
           return;
         }
@@ -1320,6 +1332,7 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
             if !spent_seen.contains(key) {
               spent_seen += [key];
               el::diag_error_coded(cx, "read-after-move", va_at, "`{va_nm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+              diagnostics::fix_last(cx.diags, "give `{va_nm}` a new value before this read", "this line means a new value of its own", "move · @F106");
             }
             return;
           }
@@ -1370,7 +1383,7 @@ fn walk_fn_lints(
       }
       return;
     }
-    SFor { binds: fbinds, source, filter, body } => {
+    SFor { binds: fbinds, source, par, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
       walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       saved_len = len(loop_vars);
@@ -1388,6 +1401,16 @@ fn walk_fn_lints(
       for fbn in fbinds {
         if !loop_defined.contains(fbn) {
           loop_defined += [fbn];
+        }
+      }
+      if par != null {
+        match cx.p.nodes[par!] {
+          SPar { var: row } => {
+            if !loop_defined.contains(row) {
+              loop_defined += [row];
+            }
+          },
+          _ => {}
         }
       }
       if filter != null {
@@ -1502,6 +1525,8 @@ fn walk_fn_lints(
                 at,
                 "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
               );
+              diagnostics::fix_last(cx.diags, "write the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
+              place_return_fix(cx, b, find_callee_def(cx.p, b, recv!));
             }
           }
         }
@@ -1655,6 +1680,16 @@ fn find_callee_def(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> integer {
     _ => {}
   }
   -1
+}
+
+// The fix of a write lost in the value that call `d` returns: a `&` on its return makes the value the
+// place itself.
+fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
+  if d >= 0 {
+    def = &b.data.definitions[d]!;
+    nm = shown_name(def.name);
+    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_ex_base::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
+  }
 }
 
 fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> text {
@@ -1834,11 +1869,6 @@ fn walk_expr_structures(
           SName { name: cname, member: cmem } => {
             if cmem == "" {
               callee_nm = cname;
-              for sf in superseded_fns {
-                if sf.name == cname {
-                  el::diag_advice(cx, "superseded-call", at, "`{cname}` is superseded — (the old form keeps working)");
-                }
-              }
               for cd in b.data.definitions {
                 if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
                   callee_d = cd#index;
@@ -1870,6 +1900,9 @@ fn walk_expr_structures(
                 syn_node_at(cx.p, ae_idx),
                 "`{callee_nm}` writes to `{pname}`, but the argument here is a value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; pass the element itself, or bind the result and read it back."
               );
+              diagnostics::fix_last(cx.diags, "pass the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
+              diagnostics::fix_last(cx.diags, "declare the parameter `&{pname}` so the write is delivered", "the accessor is meant to be written through", "reference · @F21");
+              place_return_fix(cx, b, find_callee_def(cx.p, b, ae_idx));
             }
           }
         }
@@ -1922,14 +1955,7 @@ fn walk_expr_structures(
     SHole { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
-    SMember { at: mat, e: se, name: mname, args, call } => {
-      if call {
-        for sf in superseded_fns {
-          if sf.name == mname {
-            el::diag_advice(cx, "superseded-call", mat, "`{mname}` is superseded — (the old form keeps working)");
-          }
-        }
-      }
+    SMember { at: _, e: se, name: _, args, call: _ } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
       for a in args {
         match cx.p.nodes[a]! {
@@ -2002,6 +2028,7 @@ fn check_routine_lengths(e: el::El, items: vector<integer>) {
           el::diag_warn(e, "stale-long-mark", name_at, "`{fnm}` is {size}, within the 100-line bar for a routine, and still says `#long`");
         } else {
           el::diag_warn(e, "long-routine", name_at, "`{fnm}` is {size}, over the 100-line bar for a routine, and does not say why it is one");
+          diagnostics::fix_last(e.diags, "split it into routines of at most 100 lines, or write `#long \"<why it is one routine>\"` on the line above it", "a reason a reader can check against the code: one arm per opcode, one table", "functions · @F16");
         }
       }
       _ => {}
@@ -2068,11 +2095,67 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     pos = def.position;
     if y < 0 {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
+      diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
+      diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is not actually superseded by anything", "superseded · @F109");
       continue;
     }
     generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
     if !calls_successor(b, def.code[0] ?? ir::NdNull, y, generic, succ) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
+      diagnostics::fix_last(e.diags, "reimplement `{shown}` as a shim that calls `{succ}`", "`{succ}` can express what `{shown}` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead", "superseded · @F109");
+      diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is meant to stay an independent implementation, not a shim", "superseded · @F109");
+    }
+  }
+}
+
+fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Position, seen: &vector<text>) {
+  cur = pos;
+  match n {
+    NdSpan { pos: sp, inner } => {
+      walk_superseded_calls(e, b, inner, sp, seen);
+      return;
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        cdef = b.data.definitions[def_nr]!;
+        succ = cdef.superseded;
+        if succ != "" {
+          key = "{cur.file}:{cur.line}:{cur.pos}:{def_nr}";
+          if !seen.contains(key) {
+            seen += [key];
+            shown = shown_name(cdef.name);
+            diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "superseded-call", "`{shown}` is superseded — use `{succ}` (the old form keeps working)", cur.file, cur.line, cur.pos);
+            diagnostics::fix_last_at(e.diags, "call `{succ}` instead", "", "superseded · @F109", cur.line, cur.pos, size(shown), succ);
+          }
+        }
+      }
+      for a in args {
+        walk_superseded_calls(e, b, a, cur, seen);
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    walk_superseded_calls(e, b, c, cur, seen);
+  }
+}
+
+// `@PLN102` arc C step 3 — steer calls from owned entry-project source (`MAIN_SOURCE`) to any
+// `#superseded "Y"` definition (whether declared in the entry file, the standard library, or an
+// imported library).  Opted out by `LOFT_NO_STEER`.
+fn superseded_call_diagnostics(e: el::El, b: ir::Bundle) {
+  if env_on_flag("LOFT_NO_STEER") {
+    return;
+  }
+  seen: vector<text> = [];
+  for def in b.data.definitions {
+    if def.source != el::MAIN_SOURCE || def.def_type != el::DT_FUNCTION {
+      continue;
+    }
+    body = def.code[0] ?? ir::NdNull;
+    if !(el_ir::unspan(body) is NdNull) {
+      walk_superseded_calls(e, b, body, def.position, seen);
     }
   }
 }
@@ -2131,6 +2214,7 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
     def = b.data.definitions[d]!;
     pos = def.position;
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "c-binding-not-interpretable", "`{shown_name(def.name)}` is bound to the C symbol `{def.c_symbol}` with `#c`, which no backend can call: {c_binding_uncovered(def)}", pos.file, pos.line, pos.pos);
+    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
 }
 
@@ -2159,220 +2243,14 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen += [key];
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
-    }
-  }
-}
-
-struct VariantHit {
-  binding: integer,
-  base: integer,
-  line: integer,
-  col: integer,
-}
-
-struct VariantArmCond {
-  v: integer,
-  f: integer,
-  tag: integer,
-}
-
-struct VariantWatch {
-  f: ir::Function,
-  place_v: integer,
-  place_f: integer,
-  tag: integer,
-  bound: vector<integer>,
-  stale: boolean,
-  line: integer,
-  col: integer,
-  has_written: boolean,
-  w_line: integer,
-  w_col: integer,
-  hits: vector<VariantHit>,
-}
-
-fn variant_check_cond(b: ir::Bundle, cond: ir::Node) -> VariantArmCond? {
-  u = el_ir::unspan(cond);
-  tail = u;
-  match u {
-    NdBlock { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
-    NdLoop { block } => if len(block[0]!.operators) > 0 { tail = el_ir::unspan(block[0]!.operators[-1]!); } else { tail = ir::NdNull; },
-    NdInsert { items } => if len(items) > 0 { tail = el_ir::unspan(items[-1]!); } else { tail = ir::NdNull; },
-    _ => {}
-  }
-  match tail {
-    NdCall { def_nr: eq_d, args: eq_args } => {
-      if eq_d < 0 || eq_d >= len(b.data.definitions) || b.data.definitions[eq_d]!.name != "OpEqInt" || len(eq_args) != 2 {
-        return null;
-      }
-      tag = match el_ir::unspan(eq_args[1]!) { NdInt { n: tn } => tn, _ => { return null; } };
-      match el_ir::unspan(eq_args[0]!) {
-        NdCall { def_nr: cv_d, args: cv_args } => {
-          if cv_d < 0 || cv_d >= len(b.data.definitions) || b.data.definitions[cv_d]!.name != "OpConvIntFromEnum" || len(cv_args) == 0 {
-            return null;
-          }
-          subj = cv_args[0]!;
-          match el_ir::unspan(cv_args[0]!) {
-            NdCall { def_nr: ge_d, args: ge_args } => if ge_d >= 0 && ge_d < len(b.data.definitions) && b.data.definitions[ge_d]!.name == "OpGetEnum" && len(ge_args) > 0 {
-              subj = ge_args[0]!;
-            },
-            _ => {}
-          }
-          vp = scope_view_walk::view_source_place_depth(b, subj);
-          if vp == null {
-            return null;
-          }
-          return VariantArmCond { v: vp!.v, f: vp!.f, tag: tag };
-        },
-        _ => { return null; }
-      }
-    },
-    _ => { return null; }
-  }
-}
-
-fn variant_watch_walk(b: ir::Bundle, node: ir::Node, w: VariantWatch) {
-  u = el_ir::unspan(node);
-  match u {
-    NdLine { n } => {
-      if n != w.line {
-        w.line = n;
-        w.col = 1;
-      }
-      return;
-    },
-    _ => {}
-  }
-  outer_line = w.line;
-  outer_col = w.col;
-  match node {
-    NdSpan { pos } => if pos.line > 0 {
-      w.line = pos.line;
-      w.col = pos.pos;
-    },
-    _ => {}
-  }
-  handled = false;
-  match u {
-    NdSet { var, inner } => {
-      variant_watch_walk(b, inner, w);
-      if starts_with(scope_fn::fn_label(w.f, var), "_mv_") {
-        if !w.bound.contains(var) {
-          w.bound += [var];
-        }
-        w.hits = [for h in w.hits if h.binding != var { h }];
-      }
-      handled = true;
-    },
-    NdVar { n } => {
-      if w.stale && w.bound.contains(n) {
-        use_w = w.has_written && (w.line < w.w_line || (w.line == w.w_line && w.col < w.w_col));
-        hl = if use_w { w.w_line } else { w.line };
-        hc = if use_w { w.w_col } else { w.col };
-        w.hits += [VariantHit { binding: n, base: w.place_v, line: hl, col: hc }];
-      }
-    },
-    NdCall { def_nr, args } => {
-      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSetEnum" && len(args) >= 3 {
-        vp = scope_view_walk::view_source_place_depth(b, args[0]!);
-        ord = match el_ir::unspan(args[2]!) { NdEnum { ord: eo } => eo, _ => -1 };
-        if vp != null && ord >= 0 && vp!.v == w.place_v && vp!.f == w.place_f && ord != w.tag {
-          w.stale = true;
-          if !w.has_written {
-            w.has_written = true;
-            w.w_line = w.line;
-            w.w_col = w.col;
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  if !handled {
-    for c in el_ir::children(u) {
-      variant_watch_walk(b, c, w);
-    }
-  }
-  w.line = outer_line;
-  w.col = outer_col;
-}
-
-fn collect_variant_arms(b: ir::Bundle, def: ir::Definition, node: ir::Node, hits: &vector<VariantHit>) {
-  u = el_ir::unspan(node);
-  match u {
-    NdIf { cond, t } => {
-      vc = variant_check_cond(b, cond);
-      if vc != null {
-        w = VariantWatch {
-          f: def.variables,
-          place_v: vc!.v,
-          place_f: vc!.f,
-          tag: vc!.tag,
-          bound: [],
-          stale: false,
-          line: def.position.line,
-          col: def.position.pos,
-          has_written: false,
-          w_line: 0,
-          w_col: 0,
-          hits: [],
-        };
-        variant_watch_walk(b, t, w);
-        hits += w.hits;
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(u) {
-    collect_variant_arms(b, def, c, hits);
-  }
-}
-
-fn warn_variant_overwritten(e: el::El, b: ir::Bundle, std_end: integer) {
-  if env_on_flag("LOFT_NO_VARIANT_OVERWRITTEN") {
-    return;
-  }
-  for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
-      continue;
-    }
-    raw_hits: vector<VariantHit> = [];
-    collect_variant_arms(b, def, body, raw_hits);
-    if len(raw_hits) == 0 {
-      continue;
-    }
-    def_file = if def.position.file == "" { e.file } else { def.position.file };
-    seen_b: vector<integer> = [];
-    for _ in 0..len(raw_hits) {
-      best = -1;
-      for h in raw_hits {
-        if seen_b.contains(h.binding) {
-          continue;
-        }
-        if best < 0 {
-          best = h#index;
-        } else {
-          bh = raw_hits[best]!;
-          better = h.binding < bh.binding
-            || (h.binding == bh.binding && h.base < bh.base)
-            || (h.binding == bh.binding && h.base == bh.base && h.line < bh.line)
-            || (h.binding == bh.binding && h.base == bh.base && h.line == bh.line && h.col < bh.col);
-          if better {
-            best = h#index;
-          }
-        }
-      }
-      if best < 0 {
-        break;
-      }
-      hit = raw_hits[best]!;
-      seen_b += [hit.binding];
-      field = vp_census::author_spelling(scope_fn::name(def.variables, hit.binding));
-      subject = scope_fn::name(def.variables, hit.base);
-      msg = "`{field}` names the payload of the variant this arm matched, and `{subject}` is given a DIFFERENT variant while `{field}` is still read — the binding keeps naming the same slot, so this reads the new variant's bytes at `{field}`'s offset. Copy the payload out before the write (`x = {field};`) and read `x`";
-      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "variant-overwritten-binding", msg, def_file, hit.line, hit.col);
+      shown_type = el_ex_base::display_type_name(e, scope_fn::tp(def.variables, wb.view));
+      cut = shown_type.find("<") ?? -1;
+      diagnostics::fix_last(
+        e.diags,
+        if cut >= 0 { "bind `{name}` as a copy: `{name}: {shown_type} = {shown_type[..cut]} {{ ..<place> }}`" } else { "bind `{name}` as a copy: `{name} = {shown_type} {{ ..<place> }}`" },
+        "`{name}` is meant to keep the value the place in `{scope_fn::name(def.variables, wb.container)}` held when it was bound",
+        "copy · @F106"
+      );
     }
   }
 }
@@ -2403,42 +2281,27 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   for kc in scope_kept_closure::kept_closure_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", kc.message, kc.file, kc.line, 1);
   }
+  // `@FR-L-CapOwn` — one kept past its pass whose outer value no copy can stand for.
+  for lc in scope_loop_captures::refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", lc.message, lc.file, lc.line, 1);
+  }
   if diagnostics::has_errors(e.diags) {
     return;
   }
   superseded_fold_diagnostics(e, b);
+  superseded_call_diagnostics(e, b);
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }
   post_scope_double_move::warn_double_move(e, b, std_end);
   post_scope_linked_group::warn_linked_group_append(e, b, std_end);
   warn_written_back_views(e, b, std_end);
-  warn_variant_overwritten(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;
   }
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
   superseded_fns: vector<VarMove> = [];
-  for item in items {
-    match e.p.nodes[item]! {
-      SFn { name: fnm, annots } => {
-        for an in annots {
-          match e.p.nodes[an]! {
-            SAnnot { name: anm } => {
-              if anm == "superseded" {
-                superseded_fns += [VarMove { name: fnm, moved_line: 0 }];
-              }
-            }
-            _ => {}
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-  // Known superseded stdlib shims (`sum_of`, etc.):
-  superseded_fns += [VarMove { name: "sum_of", moved_line: 0 }];
 
   for item in items {
     match e.p.nodes[item]! {

@@ -1,0 +1,351 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the vendored BearSSL + TLS/SSH source list, staging, and `link:` lines (@PLN203 C5)
+
+// Every vendored `.c` and `.h` file under `src/c/tls/bearssl/`, kept in sorted order and guarded
+// against the directory by `verify_bearssl_dir`.
+pub fn bearssl_sources() -> vector<text> {
+  [
+    "aes_ct.c",
+    "aes_ct64.c",
+    "aes_ct64_cbcdec.c",
+    "aes_ct64_cbcenc.c",
+    "aes_ct64_ctr.c",
+    "aes_ct64_dec.c",
+    "aes_ct64_enc.c",
+    "aes_ct_cbcdec.c",
+    "aes_ct_cbcenc.c",
+    "aes_ct_ctr.c",
+    "aes_ct_dec.c",
+    "aes_ct_enc.c",
+    "aes_pwr8.c",
+    "aes_pwr8_cbcdec.c",
+    "aes_pwr8_cbcenc.c",
+    "aes_pwr8_ctr.c",
+    "aes_x86ni.c",
+    "aes_x86ni_cbcdec.c",
+    "aes_x86ni_cbcenc.c",
+    "aes_x86ni_ctr.c",
+    "bearssl.h",
+    "bearssl_aead.h",
+    "bearssl_block.h",
+    "bearssl_ec.h",
+    "bearssl_hash.h",
+    "bearssl_hmac.h",
+    "bearssl_kdf.h",
+    "bearssl_pem.h",
+    "bearssl_prf.h",
+    "bearssl_rand.h",
+    "bearssl_rsa.h",
+    "bearssl_ssl.h",
+    "bearssl_x509.h",
+    "ccopy.c",
+    "chacha20_ct.c",
+    "chacha20_sse2.c",
+    "config.h",
+    "dec32be.c",
+    "dec32le.c",
+    "dec64be.c",
+    "ec_all_m31.c",
+    "ec_c25519_m31.c",
+    "ec_c25519_m64.c",
+    "ec_default.c",
+    "ec_p256_m31.c",
+    "ec_p256_m64.c",
+    "ec_prime_i31.c",
+    "ec_pubkey.c",
+    "ec_secp256r1.c",
+    "ec_secp384r1.c",
+    "ec_secp521r1.c",
+    "ecdsa_atr.c",
+    "ecdsa_default_sign_asn1.c",
+    "ecdsa_i31_bits.c",
+    "ecdsa_i31_sign_asn1.c",
+    "ecdsa_i31_sign_raw.c",
+    "ecdsa_i31_vrfy_asn1.c",
+    "ecdsa_i31_vrfy_raw.c",
+    "ecdsa_rta.c",
+    "enc32be.c",
+    "enc32le.c",
+    "enc64be.c",
+    "ghash_ctmul.c",
+    "ghash_ctmul64.c",
+    "ghash_pclmul.c",
+    "ghash_pwr8.c",
+    "hmac.c",
+    "hmac_ct.c",
+    "hmac_drbg.c",
+    "i31_add.c",
+    "i31_bitlen.c",
+    "i31_decmod.c",
+    "i31_decode.c",
+    "i31_decred.c",
+    "i31_encode.c",
+    "i31_fmont.c",
+    "i31_iszero.c",
+    "i31_modpow.c",
+    "i31_modpow2.c",
+    "i31_montmul.c",
+    "i31_mulacc.c",
+    "i31_muladd.c",
+    "i31_ninv31.c",
+    "i31_reduce.c",
+    "i31_rshift.c",
+    "i31_sub.c",
+    "i31_tmont.c",
+    "i32_div32.c",
+    "i62_modpow2.c",
+    "inner.h",
+    "multihash.c",
+    "pemdec.c",
+    "poly1305_ctmul.c",
+    "poly1305_ctmulq.c",
+    "prf.c",
+    "prf_sha256.c",
+    "prf_sha384.c",
+    "rsa_default_modulus.c",
+    "rsa_default_pkcs1_sign.c",
+    "rsa_default_pkcs1_vrfy.c",
+    "rsa_default_priv.c",
+    "rsa_i31_modulus.c",
+    "rsa_i31_pkcs1_sign.c",
+    "rsa_i31_pkcs1_vrfy.c",
+    "rsa_i31_priv.c",
+    "rsa_i31_pub.c",
+    "rsa_i62_pkcs1_sign.c",
+    "rsa_i62_pkcs1_vrfy.c",
+    "rsa_i62_priv.c",
+    "rsa_i62_pub.c",
+    "rsa_pkcs1_sig_pad.c",
+    "rsa_pkcs1_sig_unpad.c",
+    "rsa_ssl_decrypt.c",
+    "sha1.c",
+    "sha2big.c",
+    "sha2small.c",
+    "skey_decoder.c",
+    "ssl_client.c",
+    "ssl_engine.c",
+    "ssl_engine_default_aescbc.c",
+    "ssl_engine_default_aesgcm.c",
+    "ssl_engine_default_chapol.c",
+    "ssl_engine_default_ec.c",
+    "ssl_engine_default_ecdsa.c",
+    "ssl_engine_default_rsavrfy.c",
+    "ssl_hashes.c",
+    "ssl_hs_client.c",
+    "ssl_hs_server.c",
+    "ssl_io.c",
+    "ssl_rec_cbc.c",
+    "ssl_rec_chapol.c",
+    "ssl_rec_gcm.c",
+    "ssl_scert_single_ec.c",
+    "ssl_scert_single_rsa.c",
+    "ssl_server.c",
+    "sysrng.c",
+    "x509_decoder.c",
+    "x509_minimal.c",
+  ]
+}
+
+// All sources staged into the TLS archive directory: loft's TLS and SSH wrappers first, then BearSSL.
+pub fn all_sources() -> vector<text> {
+  ["loft_tls.c", "loft_ssh.c"] + bearssl_sources()
+}
+
+// The `.c` translation units compiled into the TLS archive.
+pub fn compiled_sources() -> vector<text> {
+  [for n in all_sources() if n.ends_with(".c") { n }]
+}
+
+// Compare `bearssl_sources()` against the `.c` and `.h` files on disk in `bearssl_dir`.
+// Returns `""` when they match 1-for-1, or a diagnostic describing the mismatch.
+pub fn verify_bearssl_dir(bearssl_dir: text) -> text {
+  entries = list_dir(bearssl_dir);
+  if entries == null {
+    return "cannot read BearSSL directory: {bearssl_dir}";
+  }
+  on_disk: vector<text> = [];
+  for n in entries! {
+    if n.ends_with(".c") || n.ends_with(".h") {
+      on_disk += [n];
+    }
+  }
+  on_disk.sort();
+  listed = bearssl_sources();
+  listed.sort();
+  missing: vector<text> = [for f in on_disk if !listed.contains(f) { f }];
+  extra: vector<text> = [for f in listed if !on_disk.contains(f) { f }];
+  if len(missing) == 0 && len(extra) == 0 {
+    return "";
+  }
+  "BearSSL source list mismatch (unlisted on disk: {missing}; missing on disk: {extra})"
+}
+
+fn c_quote(s: text) -> text {
+  out = "\"";
+  for i in 0..s.size() {
+    b = s.byte_at(i);
+    if b == 34 {
+      out += "\\\"";
+    } else if b == 92 {
+      out += "\\\\";
+    } else if b == 63 {
+      out += "\\?";
+    } else if b >= 32 && b <= 126 {
+      out += s[i..i + 1];
+    } else {
+      d2 = (b >> 6) & 7;
+      d1 = (b >> 3) & 7;
+      d0 = b & 7;
+      out += "\\{d2}{d1}{d0}";
+    }
+  }
+  "{out}\""
+}
+
+fn fnv64_hex(parts: vector<text>) -> text {
+  h0 = 8997;
+  h1 = 33826;
+  h2 = 40164;
+  h3 = 52210;
+  for p in parts {
+    for i in 0..p.size() {
+      b = p.byte_at(i);
+      h0 = h0 ^ b;
+      m0 = h0 * 435;
+      n0 = m0 & 65535;
+      m1 = h1 * 435 + (m0 >> 16);
+      n1 = m1 & 65535;
+      m2 = h2 * 435 + h0 * 256 + (m1 >> 16);
+      n2 = m2 & 65535;
+      m3 = h3 * 435 + h1 * 256 + (m2 >> 16);
+      n3 = m3 & 65535;
+      h0 = n0;
+      h1 = n1;
+      h2 = n2;
+      h3 = n3;
+    }
+    h0 = h0 ^ 0;
+    m0z = h0 * 435;
+    n0z = m0z & 65535;
+    m1z = h1 * 435 + (m0z >> 16);
+    n1z = m1z & 65535;
+    m2z = h2 * 435 + h0 * 256 + (m1z >> 16);
+    n2z = m2z & 65535;
+    m3z = h3 * 435 + h1 * 256 + (m2z >> 16);
+    n3z = m3z & 65535;
+    h0 = n0z;
+    h1 = n1z;
+    h2 = n2z;
+    h3 = n3z;
+  }
+  "{h3:04x}{h2:04x}{h1:04x}{h0:04x}"
+}
+
+pub fn tls_cache_root() -> text {
+  lh = env_variable("LOFT_HOME") ?? "";
+  if lh != "" {
+    return "{lh}/.loft/c-tls";
+  }
+  hm = env_variable("HOME") ?? (env_variable("USERPROFILE") ?? "");
+  if hm != "" {
+    return "{hm}/.loft/c-tls";
+  }
+  "{temp_dir() ?? "/tmp"}/.loft/c-tls"
+}
+
+fn source_path_in_runtime(runtime_dir: text, name: text) -> text {
+  if name == "loft_tls.c" || name == "loft_ssh.c" {
+    "{runtime_dir}/tls/{name}"
+  } else {
+    "{runtime_dir}/tls/bearssl/{name}"
+  }
+}
+
+// Stage all TLS + BearSSL `.c` and `.h` files from `runtime_dir` into a content-addressed directory
+// under `~/.loft/c-tls/<hash>/` (respecting `LOFT_HOME`) via write-and-rename.
+pub fn stage_sources(runtime_dir: text, err: &text) -> text {
+  names = all_sources();
+  contents: vector<text> = [];
+  hash_parts: vector<text> = [];
+  for nm in names {
+    sp = source_path_in_runtime(runtime_dir, nm);
+    txt = file(sp).content();
+    if txt == null {
+      err = "cannot read {sp}";
+      return "";
+    }
+    contents += [txt!];
+    hash_parts += [nm, txt!];
+  }
+  key = fnv64_hex(hash_parts);
+  dir = "{tls_cache_root()}/{key}";
+  if !mkdir_all(dir).ok() && !exists(dir) {
+    err = "cannot create {dir}";
+    return "";
+  }
+  tag = "{now()}_{ticks()}";
+  for i in 0..len(names) {
+    nm = names[i]!;
+    dst = "{dir}/{nm}";
+    if exists(dst) {
+      continue;
+    }
+    stage = "{dir}/.{nm}.{tag}";
+    if !file(stage).write(contents[i]!).ok() {
+      _ = delete(stage);
+      err = "cannot write {stage}";
+      return "";
+    }
+    if !move(stage, dst).ok() && !exists(dst) {
+      _ = delete(stage);
+      err = "cannot write {dst}";
+      return "";
+    }
+    _ = delete(stage);
+  }
+  dir
+}
+
+pub fn archive_path_in(dir: text) -> text {
+  "{dir}/libloft_tls.a"
+}
+
+// Format the C preprocessor + `/* link: ... */` lines for a unit that fetches over URLs.
+pub fn unit_lines_from_build(archive_path: text, err: text) -> text {
+  if err == "" && archive_path != "" {
+    return "#define LOFT_HTTPS 1\n/* link: {archive_path} */\n";
+  }
+  first = (err.split('\n')[0] ?? "").trim();
+  "#define LOFT_TLS_UNAVAILABLE {c_quote("the TLS client did not build: {first}")}\n"
+}
+
+// Return ready `tls_lines` when the content-addressed TLS archive has already been built on disk.
+pub fn existing_unit_lines(runtime_dir: text) -> text {
+  err = "";
+  dir = stage_sources(runtime_dir, err);
+  if err != "" || dir == "" {
+    return "";
+  }
+  ar = archive_path_in(dir);
+  if exists(ar) {
+    return unit_lines_from_build(ar, "");
+  }
+  ""
+}
+
+// Extract every `/* link: <path> */` input from an emitted C unit.
+pub fn link_inputs(c_src: text) -> vector<text> {
+  out: vector<text> = [];
+  for raw in c_src.split('\n') {
+    line = if raw.ends_with("\r") { raw[0..raw.size() - 1] } else { raw };
+    if line.starts_with("/* link: ") && line.ends_with(" */") && line.size() > 12 {
+      p = line[9..line.size() - 3];
+      if p != "" && !out.contains(p) {
+        out += [p];
+      }
+    }
+  }
+  out
+}

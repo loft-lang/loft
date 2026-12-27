@@ -204,6 +204,9 @@ imaging/loft.toml
 #   * C132 (@PLN182) retired a program's `fn Op…`: `time/src/time.loft` declares its
 #     operators and conversions as `operator` definitions, as time 0.4.0 does.
 web/tests/pack.loft
+#   * loft's integer is 64 bits wide: the fixture's Rust natives take and answer `i64`.  The
+#     pinned tag predates it, and web 0.5.0 has no Rust part to pin to.
+web/native/src/lib.rs
 time/src/time.loft
 # --- loft#1302 env_variable answers null when unset -------------------------------
 game_protocol/examples/tictactoe_client_v2.loft

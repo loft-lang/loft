@@ -303,6 +303,7 @@ impl Stores {
         // Which numbers each EXISTING field gains, as a list: a keyed member arriving last has
         // to give its siblings each other as well as itself (see the `(Col-Group)` block below).
         let mut linked: std::collections::HashMap<u16, Vec<u16>> = std::collections::HashMap::new();
+        let mut matched: Vec<u16> = Vec::new();
         if matches!(
             self.types[content as usize].parts,
             Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_)
@@ -369,7 +370,6 @@ impl Stores {
             // the `group_has_key == false` case below.
             let elem = self.content(content);
             let new_is_keyed = Self::is_group_kind(&self.types[content as usize].parts);
-            let mut matched: Vec<u16> = Vec::new();
             let group_has_key = new_is_keyed
                 || (elem != u16::MAX
                     && fld.iter().any(|f| {
@@ -383,13 +383,6 @@ impl Stores {
                 }
                 if !group_has_key {
                     continue;
-                }
-                if others.is_empty() {
-                    // Leading `u16::MAX` marks this field as a VIEW of records
-                    // another field also holds — read by the JSON walker to skip
-                    // default-initialising it. It is a marker, not a link, and
-                    // everything that walks this list skips it.
-                    others.push(u16::MAX);
                 }
                 // Link BOTH ways so neither field's declaration order is privileged:
                 // two keyed collections over one element type are two VIEWS of one
@@ -440,6 +433,7 @@ impl Stores {
                 target: u16::MAX,
                 other_indexes: others,
             });
+            self.mark_group_views(structure, &matched, num);
             if num > 8
                 || self.types[content as usize].complex
                 || matches!(
@@ -455,6 +449,47 @@ impl Stores {
                 "Adding field {name} to a non structure type {}",
                 self.types[structure as usize].name
             );
+        }
+    }
+
+    /// `@FR-Col-Group` — the member of a linked group that OWNS its records is its first
+    /// vector, wherever it is declared: a vector holds every record, in the order they came,
+    /// where a keyed member has its own order and lets go of a record whose key came again
+    /// (`@FR-Col-Group-Dup`).  Only a group without a vector is owned by its first keyed
+    /// member.  Every other member is a VIEW, led by `u16::MAX`: a marker, not a link, which
+    /// everything that walks the list skips.
+    ///
+    /// `new` is the field just declared and `linked` the members it joins, none when it is in no
+    /// group.
+    fn mark_group_views(&mut self, structure: u16, linked: &[u16], new: u16) {
+        let Some(&first) = linked.first() else {
+            return;
+        };
+        let members: Vec<u16> = linked.iter().copied().chain([new]).collect();
+        let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            &self.types[structure as usize].parts
+        else {
+            return;
+        };
+        let keyed = |m: u16| {
+            let content = fields[m as usize].content;
+            Self::is_group_kind(&self.types[content as usize].parts)
+        };
+        let owner = members
+            .iter()
+            .copied()
+            .find(|m| !keyed(*m))
+            .unwrap_or(first);
+        if let Parts::Struct(fields) | Parts::EnumValue(_, fields) =
+            &mut self.types[structure as usize].parts
+        {
+            for m in members {
+                let links = &mut fields[m as usize].other_indexes;
+                links.retain(|o| *o != u16::MAX);
+                if m != owner {
+                    links.insert(0, u16::MAX);
+                }
+            }
         }
     }
 
@@ -1242,6 +1277,50 @@ impl Stores {
             return Some((f.content, base + f.position));
         }
         None
+    }
+
+    /// The element type and the key field of the keyed collection type `db_tp` that byte `offset`
+    /// of an element lies in, both by name; `None` for no key's byte or no keyed collection.
+    pub(crate) fn key_holding(&self, db_tp: u16, offset: i64) -> Option<(String, String)> {
+        let (content, keys): (u16, Vec<u16>) = match &self.types.get(db_tp as usize)?.parts {
+            Parts::Hash(c, k) | Parts::Radix(c, k) => (*c, k.clone()),
+            Parts::Trie(c, k) => (*c, vec![*k]),
+            Parts::Sorted(c, k) | Parts::Ordered(c, k) | Parts::Index(c, k) => {
+                (*c, k.iter().map(|(f, _)| *f).collect())
+            }
+            _ => return None,
+        };
+        let owner = self.key_owner(content);
+        let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            &self.types[owner as usize].parts
+        else {
+            return None;
+        };
+        let at = offset - i64::from(self.key_base(content));
+        let name = keys
+            .iter()
+            .filter_map(|k| fields.get(*k as usize))
+            .find(|f| self.field_holds(owner, &f.name, at))?
+            .name
+            .clone();
+        Some((self.types[owner as usize].declared_name().to_string(), name))
+    }
+
+    /// Does byte `offset` of a record of type `tp` lie in its field `name`?
+    pub(crate) fn field_holds(&self, tp: u16, name: &str, offset: i64) -> bool {
+        let Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+            self.types.get(tp as usize).map(|t| &t.parts)
+        else {
+            return false;
+        };
+        fields.iter().any(|f| {
+            let from = i64::from(f.position);
+            let size = self
+                .types
+                .get(f.content as usize)
+                .map_or(1, |t| i64::from(t.size));
+            f.name == name && f.position != u16::MAX && (from..from + size.max(1)).contains(&offset)
+        })
     }
 
     /// THE key-arity chokepoint: every `(content type, absolute position)` ONE key field

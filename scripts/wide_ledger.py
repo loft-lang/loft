@@ -31,9 +31,15 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LOFT = os.environ.get("LOFT_BIN") or str(ROOT / "target" / "release" / "loft")
+_DEFAULT_RUST = ROOT / "target" / "release" / "loft"
+_PORT_DRIVER = ROOT / "selfhost" / "bench" / "lil_loft.py"
+LOFT = os.environ.get("LOFT_BIN") or (str(_DEFAULT_RUST) if _DEFAULT_RUST.is_file() else str(_PORT_DRIVER))
 BASELINE = ROOT / "scripts" / "wide_ledger.baseline"
 HELD = ("undeclared", "runtime")
+
+
+def _loft_cmd(loft_bin: str) -> list[str]:
+    return [sys.executable, loft_bin] if loft_bin.endswith(".py") else [loft_bin]
 
 
 def corpus():
@@ -48,7 +54,7 @@ def one(job):
     led = os.path.join(tmp, f"{k}.tsv")
     env = dict(os.environ, LOFT_WIDTH="32", LOFT_WIDE_LEDGER=led, LOFT_TIMEOUT="60", LOFT_NO_CACHE="1")
     c = os.path.join(tmp, f"{k}.c")
-    subprocess.run([LOFT, "--native", "--no-warnings", "--native-emit", c, path], cwd=ROOT, env=env,
+    subprocess.run([*_loft_cmd(LOFT), "--native", "--no-warnings", "--native-emit", c, path], cwd=ROOT, env=env,
                    capture_output=True)
     if os.path.exists(c):
         os.remove(c)
@@ -79,9 +85,13 @@ def main():
     ap = argparse.ArgumentParser(description="The wide ledger over the corpus.")
     ap.add_argument("files", nargs="*")
     ap.add_argument("--bless", action="store_true")
+    ap.add_argument("--port", action="store_true", help="Run against the self-hosted driver (selfhost/bench/lil_loft.py)")
     ap.add_argument("--top", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
+    global LOFT
+    if a.port:
+        LOFT = str(_PORT_DRIVER)
     files = a.files or corpus()
     totals, held = Counter(), Counter()
     emitted = 0

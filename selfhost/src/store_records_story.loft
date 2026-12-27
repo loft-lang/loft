@@ -182,6 +182,10 @@ pub fn g_add_node(g: Graph, site: integer) -> integer {
 }
 
 pub fn g_slot(g: Graph, t: integer, off: integer) -> integer {
+  // A record that was never built has no slot: the read answers null (`@FR-H-ReadNull`).
+  if t == TGT_NULL {
+    return TGT_NULL;
+  }
   if !is_node_tgt(t) || t >= len(g.nodes) {
     return TGT_UNKNOWN;
   }

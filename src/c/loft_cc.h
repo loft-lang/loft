@@ -69,6 +69,12 @@ LOFT_NORETURN void loft_android_exit(int code);
 #define LOFT_THREADS 1
 #endif
 
+/* Whether two threads may run this unit at once: it starts threads, or it is a library whose
+ * caller does (`LOFT_HOSTED`: each `par` worker of the interpreter calls into the same unit). */
+#if defined(LOFT_THREADS) || defined(LOFT_HOSTED)
+#define LOFT_SHARED 1
+#endif
+
 /* A file's modification time in nanoseconds from a `struct stat` (a lazy source's pin): Darwin
  * names it `st_mtimespec` under `_DARWIN_C_SOURCE`, which the layer above always asks for on an
  * Apple host (its `st_mtimensec` is the strict-POSIX spelling, hidden then), the others
@@ -388,10 +394,10 @@ static inline int64_t loft_plain_div_v(int64_t a, int64_t b, int rem, const char
  * Data more than one thread may write: a value set lazily by whichever thread asks first (a
  * flag read from the environment, a resolved symbol), a program-wide flag or counter, a log file
  * opened on first use.  Each read and write goes through these: the compiler's atomics where this
- * layer found them, one program-wide lock otherwise, and plain access in a unit without threads.
+ * layer found them, one program-wide lock otherwise, and plain access in a unit only one thread runs.
  * A lazily set value is computed by whichever threads arrive first, each the same answer, and
  * published once seen; anything longer than one word is set under `loft_pub_lock`. */
-#if !defined(LOFT_THREADS)
+#if !defined(LOFT_SHARED)
 static inline void loft_pub_lock(void) {}
 static inline void loft_pub_unlock(void) {}
 #elif defined(LOFT_GNU) || defined(LOFT_MSVC)
@@ -437,7 +443,7 @@ static inline void loft_pub_unlock(void) { pthread_mutex_unlock(&loft_pub_mutex)
  * out): add `d`, `out` the sum; LOFT_PUB_CAS(slot, expect, v): `v` when `slot` holds `expect`,
  * true when it did (else `expect` reads what it held).  Without the compiler's atomics each is
  * the lock around one word (doc/claude/LOCKS.md). */
-#if defined(LOFT_THREADS) && defined(LOFT_GNU)
+#if defined(LOFT_SHARED) && defined(LOFT_GNU)
 #define LOFT_PUB_CAS(slot, expect, v) \
     __atomic_compare_exchange_n(&(slot), &(expect), (v), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)
 #define LOFT_PUB_GET(slot, out) ((out) = __atomic_load_n(&(slot), __ATOMIC_ACQUIRE))

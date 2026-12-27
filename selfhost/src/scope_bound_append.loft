@@ -196,6 +196,11 @@ fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::
     int_tp = b.data.definitions[len_op]!.returned[0] ?? ir::TyVoid;
     b0 = ir_pass_tree::add_unique(f, "ba_b0", int_tp, 65535);
     kl = ir_pass_tree::add_unique(f, "ba_kl", int_tp, 65535);
+    // `k` holds nothing now, so it is no name the buffer's elements are released through.
+    match scope_fn::unspan(cargs[at!] ?? ir::NdNull) {
+      NdVar { n } => { scope_fn::make_independent(f, k, n); },
+      _ => {}
+    }
     len_dst = ir::NdCall { def_nr: len_op, args: [ir::NdVar { n: dst }] };
     for x in i + 1..j {
       ops[x] = serve_lengths(b, ops[x]!, k, dst, kl, b0);

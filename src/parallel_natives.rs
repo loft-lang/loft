@@ -328,6 +328,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
         primitive_input_size,
         tuple_input_types,
         worker_return_size,
+        packed,
     ) = {
         let ctx = crate::parallel::ParallelCtx::of(stores)
             .unwrap_or_else(|| panic!("{fn_label} called outside State::execute()"));
@@ -381,6 +382,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
             primitive_input_size,
             tuple_input_types,
             worker_return_size,
+            crate::variants::par_packed_type(data, stores, d_nr),
         )
     };
 
@@ -454,6 +456,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
                 n_hidden_dests,
                 primitive_input_size,
                 tuple_input_types,
+                packed,
             );
             let n = refs.len() as i64;
             stores.par_ref_buffer_stack.push((refs, adopted));
@@ -927,4 +930,15 @@ fn n_parallel_buf_drop_fn(stores: &mut Stores, _stack: &mut DbRef) {
         .pop()
         .expect("parallel_buf_drop_fn: par_fn_buffer_stack is already empty");
     crate::store_census::par_mark('Q');
+}
+
+#[cfg(test)]
+mod name_tests {
+    /// The parser asks `native::has_builtin` for these by their prefix.
+    #[test]
+    fn every_parallel_native_has_the_prefix() {
+        for (name, _) in super::FUNCTIONS {
+            assert!(name.starts_with(crate::native::PARALLEL_PREFIX), "{name}");
+        }
+    }
 }

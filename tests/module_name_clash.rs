@@ -60,7 +60,7 @@ fn parse_two_packages(tag: &str, extra: &[(&str, &str)], top_body: &str) -> (Lev
 
     fa::write(
         dep.join("loft.toml"),
-        "[package]\nname = \"pkg_dep\"\nversion = \"0.1.0\"\nentry = \"src/pkg_dep.loft\"\n",
+        "[package]\nname = \"pkg_dep\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg_dep.loft\"\n",
     )
     .unwrap();
     fa::write(
@@ -76,7 +76,7 @@ fn parse_two_packages(tag: &str, extra: &[(&str, &str)], top_body: &str) -> (Lev
 
     fa::write(
         top.join("loft.toml"),
-        "[package]\nname = \"pkg_top\"\nversion = \"0.1.0\"\nentry = \"src/pkg_top.loft\"\n\n\
+        "[package]\nname = \"pkg_top\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg_top.loft\"\n\n\
          [dependencies]\npkg_dep = { path = \"../pkg_dep\" }\n",
     )
     .unwrap();
@@ -399,7 +399,7 @@ fn a_same_package_basename_collision_is_not_advised() {
     fa::create_dir_all(pkg.join("tests")).expect("mkdir tests");
     fa::write(
         pkg.join("loft.toml"),
-        "[package]\nname = \"pkg_solo\"\nversion = \"0.1.0\"\nentry = \"src/pkg_solo.loft\"\n",
+        "[package]\nname = \"pkg_solo\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg_solo.loft\"\n",
     )
     .unwrap();
     fa::write(
@@ -646,7 +646,7 @@ fn use_self_takes_the_same_import_spec_as_a_library() {
         fa::create_dir_all(pkg.join("src")).expect("mkdir");
         fa::write(
             pkg.join("loft.toml"),
-            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nentry = \"src/pkg.loft\"\n",
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg.loft\"\n",
         )
         .unwrap();
         fa::write(
@@ -678,7 +678,7 @@ fn use_self_takes_the_same_import_spec_as_a_library() {
     fa::create_dir_all(pkg.join("src")).expect("mkdir");
     fa::write(
         pkg.join("loft.toml"),
-        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nentry = \"src/pkg.loft\"\n",
+        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg.loft\"\n",
     )
     .unwrap();
     fa::write(
@@ -707,7 +707,7 @@ fn use_self_takes_the_same_import_spec_as_a_library() {
     fa::create_dir_all(pkg.join("src")).expect("mkdir");
     fa::write(
         pkg.join("loft.toml"),
-        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nentry = \"src/pkg.loft\"\n",
+        "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg.loft\"\n",
     )
     .unwrap();
     fa::write(
@@ -748,7 +748,7 @@ fn use_self_refuses_to_search_outside_its_own_package() {
     fa::create_dir_all(pkg.join("src")).expect("mkdir src");
     fa::write(
         pkg.join("loft.toml"),
-        "[package]\nname = \"pkg_solo\"\nversion = \"0.1.0\"\nentry = \"src/pkg_solo.loft\"\n",
+        "[package]\nname = \"pkg_solo\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pkg_solo.loft\"\n",
     )
     .unwrap();
     fa::write(

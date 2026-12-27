@@ -25,7 +25,7 @@
 <article>
 <p>A vector is an ordered list of values that can grow and shrink while your program runs. Every element must have the same type — you cannot mix integers and text in one vector. Write a vector literal with square brackets: <code>[1, 2, 3]</code>. Loft automatically manages the storage, so vectors grow as you add elements without declaring a size up front.</p>
 <h2 id="transforming-vectors-map-filter-reduce">Transforming vectors: map, filter, reduce</h2>
-<p><code>map</code>, <code>filter</code>, and <code>reduce</code> each take a function and apply it to the vector. Pass the function by writing its NAME on its own — <code>map(v, triple)</code>, with no <code>fn</code> in front of it. map(v, f)          — apply f to every element; returns a new vector filter(v, pred)    — keep only elements for which pred returns true reduce(v, init, f) — combine all elements into a single value, starting from init</p>
+<p><code>map</code>, <code>filter</code>, and <code>reduce</code> each take a function and apply it to the vector. Pass the function by writing its NAME on its own — <code>map(v, triple)</code>, with no <code>fn</code> in front of it. map(v, f)          — apply f to every element; returns a new vector filter(v, pred)    — keep only elements for which pred returns true reduce(v, init, f) — combine all elements into a single value, starting from init Over a vector or a keyed collection <code>map</code> and <code>filter</code> answer a new vector; over a generator they answer a generator, which takes one item at a time.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">triple</span>(x: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   x * <span class="nm">3</span>
 }</code></pre>
@@ -108,7 +108,7 @@
 <p>You can fill a vector with many copies of the same value using <code>; count</code> syntax: [SomeStruct { field: value }; 16] This creates 16 identical copies in one expression. See the Struct page for examples.</p>
 <h2 id="passing-vectors-to-functions">Passing vectors to functions</h2>
 <p>A vector parameter is a shared view of the caller's vector — no data is copied. So everything the function does to the CONTENTS is visible to the caller once it returns: writing an element, appending, removing, clearing. You do not need to mark the parameter for any of that.</p>
-<p>Exactly one thing stays local: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function gives that function a different vector and leaves the caller's alone (replacing a plain parameter without reading the new value triggers <code>warning[dead-assignment]</code> and <code>warning[never-read]</code>). Mark the parameter <code>&amp;</code> when you want that replacement to reach the caller as well.</p>
+<p>Exactly one thing a plain parameter does not take: replacing the WHOLE value. Writing <code>v = [7, 7]</code> inside the function is refused, and the error names both cures: give the new vector a name of its own (<code>next = [7, 7]</code>), which leaves the caller's alone, or mark the parameter <code>&amp;</code> when the replacement should reach the caller.</p>
 <pre><code>fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
 </code></pre>
 <p>So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
@@ -121,7 +121,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grown) == <span class="nm">4</span>, <span class="st">"…and so does an append, with no '&amp;' needed"</span>);
   kept: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1, then its own [7, 7]"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"a new value with a name of its own stays inside the function"</span>);
   swapped: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replace_all</span>(swapped);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swapped[<span class="nm">0</span>] == <span class="nm">7</span>, <span class="st">"…unless the parameter is marked '&amp;'"</span>);
@@ -143,7 +143,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">15</span>, <span class="st">"reduce sum: {total}"</span>);
   product = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(nums, <span class="nm">1</span>,  mul_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(product == <span class="nm">120</span>, <span class="st">"reduce product: {product}"</span>);</code></pre>
-<p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators.</p>
+<p>You can chain these calls: filter first, then map, then reduce. Method syntax (<code>nums.filter(...)</code>) works identically, <code>reduce</code> can fold into any accumulator type (such as <code>text</code>), and all three also accept keyed collections (<code>hash</code>, <code>sorted</code>, <code>index</code>, <code>trie</code>, <code>spatial</code>) and <code>iterator&lt;T&gt;</code> generators. Over a generator <code>map</code> and <code>filter</code> are lazy: they answer a generator.</p>
 <pre><code>  result = <span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">map</a></span>(<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(nums,  is_even_n),  triple), <span class="nm">0</span>,  sum_acc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(result == <span class="nm">18</span>, <span class="st">"filter+map+reduce: {result}"</span>);
   joined = nums.<span class="fn-call"><a href="stdlib-lazy-map-and-filter.html">filter</a></span>(is_even_n).<span class="fn-call"><a href="stdlib-vector-aggregates.html">reduce</a></span>(<span class="st">""</span>, |acc, x| { <span class="st">"{acc}{x};"</span> });
@@ -181,6 +181,8 @@
 //   map(v, f)          — apply f to every element; returns a new vector
 //   filter(v, pred)    — keep only elements for which pred returns true
 //   reduce(v, init, f) — combine all elements into a single value, starting from init
+// Over a vector or a keyed collection 'map' and 'filter' answer a new vector; over a
+// generator they answer a generator, which takes one item at a time.
 fn triple(x: integer) -&gt; integer {
   x * 3
 }
@@ -306,11 +308,11 @@ fn main() {
   // it returns: writing an element, appending, removing, clearing. You do not need
   // to mark the parameter for any of that.
   //
-  // Exactly one thing stays local: replacing the WHOLE value. Writing 'v = [7, 7]'
-  // inside the function gives that function a different vector and leaves the
-  // caller's alone (replacing a plain parameter without reading the new value
-  // triggers 'warning[dead-assignment]' and 'warning[never-read]'). Mark the
-  // parameter '&amp;' when you want that replacement to reach the caller as well.
+  // Exactly one thing a plain parameter does not take: replacing the WHOLE value.
+  // Writing 'v = [7, 7]' inside the function is refused, and the error names both
+  // cures: give the new vector a name of its own ('next = [7, 7]'), which leaves
+  // the caller's alone, or mark the parameter '&amp;' when the replacement should
+  // reach the caller.
   //
   //   fn replace_all(v: &amp;vector&lt;integer&gt;) { v = [7, 7]; }   // caller sees the new vector
   //
@@ -328,7 +330,7 @@ fn main() {
   assert(len(grown) == 4, "…and so does an append, with no '&amp;' needed");
   kept: vector&lt;integer&gt; = [1, 2, 3];
   assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
-  assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
+  assert(len(kept) == 3 and kept[0] == 1, "a new value with a name of its own stays inside the function");
   swapped: vector&lt;integer&gt; = [1, 2, 3];
   replace_all(swapped);
   assert(swapped[0] == 7, "…unless the parameter is marked '&amp;'");
@@ -355,6 +357,7 @@ fn main() {
   // Method syntax ('nums.filter(...)') works identically, 'reduce' can fold into any
   // accumulator type (such as 'text'), and all three also accept keyed collections
   // ('hash', 'sorted', 'index', 'trie', 'spatial') and 'iterator&lt;T&gt;' generators.
+  // Over a generator 'map' and 'filter' are lazy: they answer a generator.
   result = reduce(map(filter(nums,  is_even_n),  triple), 0,  sum_acc);
   assert(result == 18, "filter+map+reduce: {result}");
   joined = nums.filter(is_even_n).reduce("", |acc, x| { "{acc}{x};" });

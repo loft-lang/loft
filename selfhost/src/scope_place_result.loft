@@ -347,7 +347,7 @@ fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) ->
     return false;
   }
   def = b.data.definitions[fn_nr]!;
-  if !binds::is_loft_defined(def) {
+  if !binds::loft_defined(b, fn_nr) {
     return false;
   }
   rt = returned_of(def);
@@ -505,6 +505,12 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
   chain_writes_buffer(b, bs, fn_nr, buf_idx, active)
 }
 
+// The same clause of a function's own body, as a header carries it (`writes_buffer`).
+pub fn writes_buffer_at_every_exit(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
+  f = b.data.definitions[fn_nr]!.variables;
+  callee_writes_buffer_at_every_exit(b, Bodies { d_nr: -1, code: ir::NdNull, f: f, refused_nrs: [] }, fn_nr, buf_idx)
+}
+
 // `@FR-H-RefHome` (`callee_keeps_an_offered_record`): may a caller hand callee `fn_nr` a record
 // claimed in another store as its buffer (argument `buf_idx`)?  Every exit writes that buffer as
 // a literal (the callee clause above), and every mint of it stands in the else arm of the
@@ -515,6 +521,11 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
 pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
   if fn_nr < 0 || fn_nr >= defs_len(b) {
     return false;
+  }
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "keeps_offered", buf_idx);
+  if placed != null {
+    return placed!;
   }
   def = b.data.definitions[fn_nr]!;
   bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
@@ -564,7 +575,7 @@ fn mints_behind_offer(b: ir::Bundle, node: ir::Node, buf: integer, under_offer: 
       if def_nr == database && on_buf(args, buf) {
         return under_offer;
       }
-      if def_nr >= 0 && def_nr < defs_len(b) && binds::is_loft_defined(b.data.definitions[def_nr]!) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
+      if def_nr >= 0 && def_nr < defs_len(b) && binds::loft_defined(b, def_nr) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
         return false;
       }
     },
@@ -596,6 +607,11 @@ fn chain_writes_buffer(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integ
 struct Exits { buf_var: integer, active: vector<integer>, count: integer = 0, ok: boolean = true }
 
 fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer, active: vector<integer>) -> boolean {
+  // @PLN249 B10 — a callee placed from its header answers as its body did.
+  placed = own::placed_names(b, fn_nr, "writes_buffer", buf_idx);
+  if placed != null {
+    return placed!;
+  }
   def = b.data.definitions[fn_nr]!;
   attr = def.attributes[buf_idx];
   if attr == null {
@@ -759,7 +775,7 @@ fn chain_block(b: ir::Bundle, op: ir::Node, buf_var: integer) -> Target? {
           },
           _ => return null
         }
-        if g < 0 || g >= defs_len(b) || !binds::is_loft_defined(b.data.definitions[g]!) {
+        if g < 0 || g >= defs_len(b) || !binds::loft_defined(b, g) {
           return null;
         }
         g_buf = binds::hidden_return_buffer_attr(b.data.definitions[g]!);
@@ -1070,7 +1086,7 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
     return st0;
   }
   def = cx.b.data.definitions[d]!;
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(cx.b, d) {
     return fail(cx, "the local or the buffer is handed to a loft-defined call");
   }
   if def.name.starts_with("OpFreeRef") {
@@ -1827,7 +1843,7 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   if def.name.starts_with("OpFreeRef") {
     return lfail(cx, "a free names the local or the buffer outside the turn's end");
   }
-  if binds::is_loft_defined(def) {
+  if binds::loft_defined(cx.b, d) {
     // A scalar read of the local may be an argument; the local itself may not.
     for a in args {
       if !lchild(cx, a#index, a) {

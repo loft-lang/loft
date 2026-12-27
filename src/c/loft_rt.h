@@ -1048,7 +1048,11 @@ LOFT_STATE void (*loft_trace_site_hook)(loft_cx *cx, FILE *f) LOFT_INIT(loft_tra
  * five at most with a count of the rest; nothing for a single frame, whose `-->` line already
  * says where. */
 static void loft_fault_chain(loft_cx *cx) {
-#ifdef LOFT_CALL_CHAIN
+#if defined(LOFT_HOST_CHAIN)
+    /* An interpreter over this runtime keeps the frames, and tells them. */
+    (void) cx;
+    LOFT_HOST_CHAIN();
+#elif defined(LOFT_CALL_CHAIN)
     size_t top = cx->nframes, n = top - cx->frames_floor, shown = n < 5 ? n : 5;
     if (n <= 1) return;
     fprintf(stderr, "  in fn %s() \xe2\x86\x90 called from\n", cx->frames[top - 1].fn);
@@ -1616,7 +1620,17 @@ static LOFT_COLD void loft_write_dropped(loft_cx *cx, loft_ref r, const char *fi
  * interpreter's words (`strict_store_violation`, a native run's: no bytecode positions); and a
  * store still live at exit is reported too (`loft_leak_report`).  Either makes the run exit 1.
  * The driver builds with it when `LOFT_STRICT_STORES` is set.  For probes: never reusing a slot
- * walks a long run off the end of the store table. */
+ * walks a long run off the end of the store table.
+ *
+ * `LOFT_STRICT_ON` and `LOFT_POISON_ON` say whether a build that carries a check runs it: always
+ * for a program built with it, and by the run for the shim that holds an interpreted program's
+ * stores (`selfhost/crt/shim/crt.c`), which is built once for every run. */
+#if defined(LOFT_STRICT_STORES) && !defined(LOFT_STRICT_ON)
+#define LOFT_STRICT_ON 1
+#endif
+#if defined(LOFT_POISON) && !defined(LOFT_POISON_ON)
+#define LOFT_POISON_ON 1
+#endif
 /* `strict_note_free` (keys.rs): where each store slot was last freed — the function running and
  * the line it was at (`loft_frame_site`; a C unit has no bytecode position) — so a use after free
  * names the free that killed it, and the re-free census (`LOFT_DOUBLE_FREE`) tells a re-free from
@@ -1627,6 +1641,12 @@ typedef struct loft_free_site { const char *fn, *file; uint32_t line; } loft_fre
 /* Where the program is now: the innermost frame and the line it is at. */
 static loft_free_site loft_site_here(loft_cx *cx) {
     loft_free_site w = { 0, 0, 0 };
+#ifdef LOFT_STRICT_AT
+    /* The host's own position, which it turns into a function and a line itself. */
+    w.fn = "";
+    w.line = LOFT_STRICT_AT;
+    return w;
+#endif
     if (cx->nframes) {
         const loft_frame *f = &cx->frames[cx->nframes - 1];
         w.fn = f->fn;
@@ -1663,6 +1683,11 @@ LOFT_STATE uint64_t loft_strict_violations LOFT_INIT(0);
 
 static LOFT_COLD void loft_strict_use_after_free(loft_cx *cx, loft_ref r) {
     uint64_t n = loft_strict_violations++;
+#ifdef LOFT_STRICT_TELL
+    /* The host names the places: it alone knows the program's functions and lines. */
+    if (n < 20) LOFT_STRICT_TELL(cx, r);
+    return;
+#endif
     if (n < 20) {
         uint16_t kt = LOFT_KNOWN(cx->stores[r.store_nr]);
         const loft_free_site *w = loft_freed_site(cx, r.store_nr);
@@ -1704,7 +1729,8 @@ static LOFT_COLD void loft_strict_use_after_free(loft_cx *cx, loft_ref r) {
 
 LOFT_HOT_INLINE loft_store_t *loft_store_of(loft_cx *cx, loft_ref r) {
 #ifdef LOFT_STRICT_STORES
-    if (LOFT_UNLIKELY(r.store_nr < cx->nstores && !cx->stores[r.store_nr].live)) loft_strict_use_after_free(cx, r);
+    if (LOFT_UNLIKELY(LOFT_STRICT_ON && r.store_nr < cx->nstores && !cx->stores[r.store_nr].live))
+        loft_strict_use_after_free(cx, r);
 #endif
     return &cx->stores[r.store_nr];
 }
@@ -1824,6 +1850,11 @@ typedef struct {
     /* The unit's walk table joins the context's peers, at its first walk (`walks::add_peer`). */
     void (*walk_peer)(void *stores, void *unit, const uint32_t *live,
                       loft_word (*apply)(void *unit, const void *call));
+    /* `log_info` and its kin (`loft_log_put`), and the level test of `@FR-R-QuietLog`: the
+     * program has one logger, the interpreter's. */
+    void (*log)(void *stores, uint32_t sev, const char *msg, size_t msg_len, const char *file,
+                size_t file_len, uint32_t line);
+    uint32_t (*log_on)(void *stores, uint32_t sev, const char *file, size_t file_len);
 } loft_hosted_table;
 LOFT_STATE const loft_hosted_table *loft_hosted LOFT_INIT(0);
 /* The depth of the routine a bridge call called, less one: set by the bridge, restored after. */
@@ -1895,17 +1926,14 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
 #endif
 #ifdef LOFT_STRICT_STORES
     /* `no_slot_reuse`: every slot below the floor was made once, and stays dead once freed. */
-    nr = cx->strict_floor;
+    if (LOFT_STRICT_ON) nr = cx->strict_floor;
+    else
 #endif
-#ifndef LOFT_STRICT_STORES
     if (cx->hint_table == cx->stores && cx->hint <= cx->nstores) nr = cx->hint;
-#endif
     while (nr < cx->nstores && cx->stores[nr].live) nr++;
 #ifdef LOFT_STRICT_STORES
-    cx->strict_floor = nr + 1;
-#endif
-#ifdef LOFT_STRICT_STORES
-    if (nr >= 0xFFFF) {
+    if (LOFT_STRICT_ON) cx->strict_floor = nr + 1;
+    if (LOFT_STRICT_ON && nr >= 0xFFFF) {
         uint32_t live = 0, i;
         for (i = 0; i < cx->nstores; i++) live += cx->stores[i].live != 0;
         fprintf(stderr, "loft: store table exhausted by the checking mode, not by a leak: this run made 65535 "
@@ -2458,14 +2486,16 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
 #endif
     s->live = 0;
     loft_store_freed(cx, r.store_nr);
-#if defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE)
+#if defined(LOFT_DOUBLE_FREE)
     loft_note_free(cx, r.store_nr);
+#elif defined(LOFT_STRICT_STORES)
+    if (LOFT_STRICT_ON) loft_note_free(cx, r.store_nr);
 #endif
 #ifdef LOFT_STRICT_STORES
     /* `Stores::trim_free_top`, as the interpreter's strict mode keeps it: a freed TOP slot
      * lowers the floor, down past every dead slot under it, so the next store takes that
      * number again — a run that frees and re-makes in a loop stays within the table. */
-    if (r.store_nr + 1u == cx->strict_floor)
+    if (LOFT_STRICT_ON && r.store_nr + 1u == cx->strict_floor)
         while (cx->strict_floor > 0 && !cx->stores[cx->strict_floor - 1].live) cx->strict_floor--;
 #endif
     LOFT_TRACE("F %s\n", loft_trace_name(cx, s));
@@ -2483,7 +2513,7 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
 #ifdef LOFT_POISON
     /* `LOFT_POISON` (free_named): every byte past the first word reads 0xDEADBEEF, so a stale
      * reference into the freed store reads loud garbage. */
-    {
+    if (LOFT_POISON_ON) {
         static const uint8_t poison[4] = { 0xEF, 0xBE, 0xAD, 0xDE };
         for (size_t off = 8; off < (size_t) s->size * 8; off++) s->buf[off] = poison[off & 3];
     }
@@ -7134,8 +7164,10 @@ static void *loft_deep_thread(void *a) {
 #endif
 #endif
 
-/* Run `fn(arg)` on a fresh stack, or here when no thread can be started. */
-static void loft_deep_call(void (*fn)(void *), void *arg) {
+/* Run `fn(arg)` on a fresh stack; 0, and nothing run, when the machine gives no thread for one.
+ * It never goes on here instead: this stack holds a segment, and data may nest any deeper.  A
+ * build without threads has only this stack. */
+static int loft_deep_call(void (*fn)(void *), void *arg) {
 #if defined(LOFT_DEEP_THREADS)
     loft_deep_job j;
     j.fn = fn;
@@ -7145,8 +7177,8 @@ static void loft_deep_call(void (*fn)(void *), void *arg) {
     if (h) {
         WaitForSingleObject(h, 0xFFFFFFFFul);
         CloseHandle(h);
-        return;
     }
+    return h != 0;
 #else
     pthread_attr_t at;
     pthread_t id;
@@ -7155,13 +7187,13 @@ static void loft_deep_call(void (*fn)(void *), void *arg) {
     pthread_attr_setstacksize(&at, LOFT_DEEP_STACK);
     started = pthread_create(&id, &at, loft_deep_thread, &j) == 0;
     pthread_attr_destroy(&at);
-    if (started) {
-        pthread_join(id, 0);
-        return;
-    }
+    if (started) pthread_join(id, 0);
+    return started;
 #endif
-#endif
+#else
     fn(arg);
+    return 1;
+#endif
 }
 
 /* Is the walk at the end of a segment, where its next level starts on a fresh stack? */
@@ -7186,8 +7218,11 @@ static void loft_show_nested(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref
     n.r = r;
     n.fmt = fmt;
     n.ind = ind;
-    if (loft_deep_turn(cx)) loft_deep_call(loft_show_nest_run, &n);
-    else loft_show_nest_run(&n);
+    if (!loft_deep_turn(cx)) loft_show_nest_run(&n);
+    else if (!loft_deep_call(loft_show_nest_run, &n)) {
+        fputs("loft: out of memory: no stack to render a value nested this deep\n", stderr);
+        abort();
+    }
 }
 
 static void loft_push_i64(loft_cx *cx, loft_text *s, int64_t v) {

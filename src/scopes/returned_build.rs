@@ -113,6 +113,7 @@ struct Out {
     taken: Vec<Taken>,
     names: Names,
     set_ref: u32,
+    free_if: u32,
 }
 
 /// Release at a `return` inside a loop only what the closure it answers did not take.
@@ -181,9 +182,10 @@ pub(super) fn keep_what_goes_out(data: &mut Data, d_nr: u32) {
         taken,
         names: Names::new(data),
         set_ref: data.def_nr("OpSetDbRef"),
+        free_if: data.def_nr("OpFreeRefIfDistinct"),
     };
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    let free = out.names.free;
+    let free = (out.names.free, out.free_if);
     out.taken.retain(|t| released_at_return(&code, t, free));
     if !out.taken.is_empty() {
         let vars = &mut data.definitions[d_nr as usize].variables;
@@ -201,25 +203,39 @@ pub(super) fn keep_what_goes_out(data: &mut Data, d_nr: u32) {
 
 /// Where statement list `ops` releases `t`'s store and then answers the closure that may hold it:
 /// each statement, with the local of `made` it names.
-fn releases_of(ops: &[Value], t: &Taken, free: u32) -> Vec<(usize, usize)> {
+fn releases_of(ops: &[Value], t: &Taken, free: (u32, u32)) -> Vec<(usize, usize)> {
     let Some(Value::Return(v)) = ops.last().map(Value::unspan) else {
         return Vec::new();
     };
     if !matches!(v.unspan(), Value::Var(g) if *g == t.returned) {
         return Vec::new();
     }
-    let freed = |op: &Value| match op.unspan() {
-        Value::Call(d, args) if *d == free => match args.first().map(Value::unspan) {
-            Some(Value::Var(b)) => t.owner.made.iter().position(|m| m == b),
-            _ => None,
-        },
-        _ => None,
-    };
+    let made = |b: u16| t.owner.made.iter().position(|m| *m == b);
     let at = ops.iter().enumerate();
-    at.filter_map(|(i, op)| Some((i, freed(op)?))).collect()
+    at.filter_map(|(i, op)| Some((i, made(freed(op, free)?)?)))
+        .collect()
 }
 
-fn released_at_return(n: &Value, t: &Taken, free: u32) -> bool {
+/// The local statement `op` releases, `free` being `OpFreeRef` and `OpFreeRefIfDistinct`: as it
+/// stands, or asking a closure's slot first whether it holds the store (loft#3125).  The slot names
+/// one store, and a pass that built no closure left it to an earlier pass's.
+fn freed(op: &Value, free: (u32, u32)) -> Option<u16> {
+    match op.unspan() {
+        Value::Call(d, args) if *d == free.0 => match args.first()?.unspan() {
+            Value::Var(b) => Some(*b),
+            _ => None,
+        },
+        Value::If(_, held, plain) => {
+            let b = freed(plain, free)?;
+            matches!(held.unspan(), Value::Call(d, args)
+                if *d == free.1 && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == b))
+            .then_some(b)
+        }
+        _ => None,
+    }
+}
+
+fn released_at_return(n: &Value, t: &Taken, free: (u32, u32)) -> bool {
     let n = n.unspan();
     let here = match n {
         Value::Block(b) | Value::Loop(b) => !releases_of(&b.operators, t, free).is_empty(),
@@ -250,7 +266,7 @@ impl Out {
             _ => return,
         };
         for t in &self.taken {
-            for (at, k) in releases_of(ops, t, self.names.free) {
+            for (at, k) in releases_of(ops, t, (self.names.free, self.free_if)) {
                 ops[at] = Value::Call(self.names.free, vec![Value::Var(t.owner.owns(k))]);
             }
         }

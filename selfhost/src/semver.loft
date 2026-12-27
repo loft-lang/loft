@@ -5,7 +5,7 @@
 
 // `registry_index::compare_semver`'s parts: major, minor and patch (a patch's `-…` suffix
 // dropped), an unparseable part read as 0.
-fn semver_parts(v: text) -> vector<integer> {
+pub fn semver_parts(v: text) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
   for p in v.split('.') {

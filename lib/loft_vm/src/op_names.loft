@@ -1,0 +1,33 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I67 — an operator is run by its number, and its number is its place among the operators the
+// standard library declares.  A library of another tree, one operator more or fewer, moves every later
+// one under the wrong body: the run then ends in a corrupt reference somewhere past the first.  So the
+// library a program was compiled with is held to the names this interpreter was made from.
+
+// What sets the operators a program was compiled with apart from the ones carried here, "" where they
+// are the same.  A program's image may leave out an operator it does not use, with "".
+pub fn unlike(declared: const vector<text>, carried: const vector<text>) -> text {
+  intro = "the standard library does not match this loft";
+  whole = true;
+  for d in declared {
+    slot = d#index;
+    if d == "" {
+      whole = false;
+      continue;
+    }
+    if slot >= len(carried) {
+      return "{intro}: operator slot {slot} declares `{d}`, and this loft has no body for it.\n  An operator was added to `default/` after this loft was made: write its body (`selfhost/front/create.loft`) and build again.";
+    }
+    if d != carried[slot] {
+      return "{intro}: operator slot {slot} declares `{d}` where this loft carries `{carried[slot] ?? ""}`.\n  The two come from different trees: use the `default/` this loft was made with, or build loft from the tree that owns this one.";
+    }
+  }
+  if whole && len(declared) > 0 && len(declared) < len(carried) {
+    slot = len(declared);
+    return "{intro}: this loft carries `{carried[slot] ?? ""}` at operator slot {slot}, and the library declares nothing there.\n  This `default/` is older than the loft: use the one it was made with.";
+  }
+  ""
+}

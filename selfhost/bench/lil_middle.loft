@@ -97,6 +97,7 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   def_port = if legacy { "0" } else { "1" };
   port = (env_variable("LOFT_SCOPE_PORT") ?? def_port) != "0";
   seed_ivs: vector<scope::Intervals> = [];
+  bodies = header_write::parse_bodies(b!);
   sr = if port { scope_check::check_with_ivs(b!, upto, seed_ivs) } else { scope::scope_bundle(b!) };
   if len(sr) > 0 {
     if legacy {
@@ -123,7 +124,7 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   store_records::observe(b!, upto);
   st = per_file::load_placed(per_file::sidecar_path(in_raw));
   st.scoped = true;
-  herr = header_write::write_or_check_headers(b!, st);
+  herr = header_write::write_or_check_headers(b!, bodies, st);
   if herr != "" {
     eprintln("stopped: {herr}");
     exit(2);

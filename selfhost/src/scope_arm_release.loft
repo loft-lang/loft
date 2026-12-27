@@ -102,7 +102,8 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
   others: vector<integer> = [for l in g.locals if l != v { l }];
   is_fn = c >= 0 && scope_fn::base(scope_fn::tp(f, c)) is TyFunction;
   keeps = true;
-  if c >= 0 && !is_fn && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, c) {
+  if c >= 0 && !is_fn && (scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c)
+      || scope_capture_builds::rebound_join_capture(s.capture_build_backing, c)) {
     // The frame releases this store itself on the runs no record is there to, and the arm
     // leaves none there.
     keeps = false;
@@ -112,7 +113,7 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
     keeps = true;
   } else if scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
     keeps = false;
-  } else if scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) {
+  } else if scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) {
     keeps = true;
   } else if scope_capture_adoption::group_every_record_leaves(s, b, f, g) {
     keeps = g.locals[0]! == v;
@@ -228,6 +229,63 @@ pub fn possible_records(f: ir::Function, code: ir::Node, c: integer) -> vector<i
   h.records
 }
 
+// `@FR-L-CapOne` — where record local `record` may be held at an exit that hands out the fn-refs
+// `rets` besides in one of those: in the slot of a closure that captured the fn-ref the record was
+// bound to and is handed out itself, through any depth of captors.
+pub fn leaver_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, record: integer, rets: vector<integer>) -> vector<scope_capture_builds::LeaverSlot> {
+  out: vector<scope_capture_builds::LeaverSlot> = [];
+  if env_variable("LOFT_NO_CAPTOR_LEAVER") != null {
+    return out;
+  }
+  names: vector<scope_scan::VarList> = [];
+  for h in 0..scope_fn::count(f) {
+    if scope_fn::base(scope_fn::tp(f, h)) is TyFunction && !scope_fn::fn_label(f, h).starts_with("__ret_") {
+      names += [scope_scan::VarList { v: h, items: possible_records(f, s.def_code, h) }];
+    }
+  }
+  slots_walk(s, b, f, rets, names, record, [], out);
+  out
+}
+
+fn slots_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, rets: vector<integer>, names: vector<scope_scan::VarList>, r: integer, path: vector<integer>, out: vector<scope_capture_builds::LeaverSlot>) {
+  unnamed = true;
+  handed: vector<integer> = [];
+  for e in names {
+    if !scope_fn::has(e.items, r) {
+      continue;
+    }
+    unnamed = false;
+    if scope_fn::has(rets, e.v) {
+      handed += [e.v];
+    }
+    captors = scope_capture_adoption::leaving_captors(s, b, f, e.v);
+    for big in captors {
+      if big#index % 2 != 0 || big == r || len(path) >= 16 {
+        continue;
+      }
+      on_path = false;
+      for p in path {
+        if p#index % 2 == 0 && p == big {
+          on_path = true;
+        }
+      }
+      if !on_path {
+        slots_walk(s, b, f, rets, names, big, path + [big, captors[big#index + 1]!], out);
+      }
+    }
+  }
+  if len(path) == 0 {
+    return;
+  }
+  if unnamed {
+    // Built as it is returned: no name holds it but the return.
+    out += [scope_capture_builds::LeaverSlot { path: path, ret: -1 }];
+  }
+  for h in handed {
+    out += [scope_capture_builds::LeaverSlot { path: path, ret: h }];
+  }
+}
+
 const LAST = 1000000000;
 
 fn follow(h: Holding, n: ir::Node, v: integer, before: integer) {
@@ -298,7 +356,7 @@ pub fn arm_released_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   // A store with an owner per arm is released in the arms by every one of them, so an owner
   // that leaves inside another closure is stood down where that closure stays.
   for g in adopters {
-    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(b, f, s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
       continue;
     }
     owners = adoption_owners(s, b, f, g, held);

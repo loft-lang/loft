@@ -627,6 +627,16 @@ static char *loft_resolve(loft_cx *cx, loft_str raw) {
     return full;
 }
 
+/* `loft_resolve` for a question or a read, which creates no name (`@FR-Path-Case`): where the file
+ * system keeps case apart a second spelling names nothing, so there is nothing to look for. */
+static char *loft_resolve_read(loft_cx *cx, loft_str raw) {
+#if defined(__APPLE__) || defined(_WIN32)
+    return loft_resolve(cx, raw);
+#else
+    return loft_normalize(cx, raw, loft_program_relative ? loft_anchor : "", 1);
+#endif
+}
+
 /* file_access::given: a directory the OS hands the program, in the portable form. */
 static loft_text loft_given(loft_cx *cx, const char *path) {
     char *p = loft_normalize(cx, loft_lit(cx, path, strlen(path)), "", 0);
@@ -637,6 +647,10 @@ static loft_text loft_given(loft_cx *cx, const char *path) {
 
 static char *loft_file_path(loft_cx *cx, loft_ref f) {
     return loft_resolve(cx, loft_get_text(cx, f, 24));
+}
+
+static char *loft_file_path_read(loft_cx *cx, loft_ref f) {
+    return loft_resolve_read(cx, loft_get_text(cx, f, 24));
 }
 
 /* A File record's handle (byte 28) is the OS descriptor it reads and writes through, kept PLUS
@@ -803,6 +817,7 @@ static int32_t loft_file_fd(loft_cx *cx, loft_ref f) {
 #endif
 
 static char *loft_file_path(loft_cx *cx, loft_ref f);
+static char *loft_file_path_read(loft_cx *cx, loft_ref f);
 
 /* `f`'s handle for a read or a write: its open descriptor, else its path opened as `how` says —
  * kept in the record where a build has descriptors.  0 when it does not open, with `*path` the
@@ -817,7 +832,7 @@ static int loft_file_get(loft_cx *cx, loft_ref f, int how, loft_fh *h, char **pa
         return 1;
     }
 #endif
-    *path = loft_file_path(cx, f);
+    *path = how == LOFT_OPEN_EXISTING ? loft_file_path_read(cx, f) : loft_file_path(cx, f);
     if (!*path) return 0;
     *h = loft_fh_open(cx, *path, how);
 #if defined(LOFT_FD)
@@ -1029,7 +1044,7 @@ static int loft_fill_file(loft_cx *cx, loft_ref f, const char *path) {
 /* OpGetFile (Stores::get_file): what the File's path names. */
 static uint8_t loft_get_file(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return 0;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) {
         loft_fill_absent(cx, f);
         return 0;
@@ -1044,7 +1059,7 @@ static uint8_t loft_get_file(loft_cx *cx, loft_ref f) {
 static void loft_get_file_text(loft_cx *cx, loft_ref f, loft_text *out) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return;
     out->len = 0;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) return;
     FILE *h = loft_fopen(path, "rb");
     if (!h) { loft_path_free(cx, path); return; }
@@ -1074,7 +1089,7 @@ static void loft_write_file(loft_cx *cx, loft_ref f, const loft_text *bytes) {
     if (format != 1 && format != 2 && format != 3 && format != 5) return;
     int64_t next = loft_file_long(cx, f, 16);
     if (next == LOFT_NULL) {
-        char *path = loft_file_path(cx, f);
+        char *path = loft_file_path_read(cx, f);
         int64_t size = 0;
         next = path && loft_stat(cx, path, &size) != 0 ? size : 0;
         loft_path_free(cx, path);
@@ -1166,7 +1181,7 @@ static void loft_seek_file(loft_cx *cx, loft_ref f, int64_t pos) {
 /* OpSizeFile: the file's size now, or null. */
 static int64_t loft_size_file(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return LOFT_NULL;
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     int64_t size = 0;
     int kind = path ? loft_stat(cx, path, &size) : 0;
     loft_path_free(cx, path);
@@ -1193,7 +1208,7 @@ static uint8_t loft_truncate_file(loft_cx *cx, loft_ref f, int64_t size) {
         loft_file_set_long(cx, f, 8, LOFT_NULL);
         loft_file_set_long(cx, f, 16, LOFT_NULL);
     }
-    char *path = loft_file_path(cx, f);
+    char *path = loft_file_path_read(cx, f);
     if (!path) return 0;
     int ok;
 #if defined(LOFT_POSIX)
@@ -1471,7 +1486,7 @@ static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n) {
  * filled as `file()` fills one; `size` is a File record's.  True whenever the path is not
  * refused, whether or not it could be listed. */
 static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size) {
-    char *dir = loft_resolve(cx, raw);
+    char *dir = loft_resolve_read(cx, raw);
     if (!dir) return 0;
     size_t n = 0;
     char **names = loft_dir_names(cx, dir, &n);
@@ -1692,7 +1707,7 @@ static void loft_de6(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n
 /* read_bytes (Stores::fs_read_bytes): the whole file as a `vector<u8>` in a store of its own,
  * or null for a missing or unreadable one. */
 static loft_ref loft_read_bytes(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     FILE *h = path ? loft_fopen(path, "rb") : 0;
     loft_path_free(cx, path);
     if (!h) return loft_ref_null(cx);
@@ -1766,7 +1781,7 @@ static void loft_unmap(void *bytes, size_t n) {
  * every POSIX host, where a private map on macOS goes on answering the bytes it already read. */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     if (!path) return loft_ref_null(cx);
     struct _stat64 st;
     if (loft_wstat64(path, &st) != 0 || (uint64_t) st.st_size > UINT32_MAX) {
@@ -1791,7 +1806,7 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
     if (m) CloseHandle(m);
     if (!map) return loft_ref_null(cx);
 #elif defined(LOFT_POSIX_HOST)
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     if (!path) return loft_ref_null(cx);
     int fd = open(path, O_RDONLY);
     loft_path_free(cx, path);
@@ -1876,7 +1891,7 @@ static uint8_t loft_write_text_raw(loft_cx *cx, loft_ref f, loft_str v) {
 /* list_dir (Stores::fs_list_dir): the entries' names in order, or null for a path that is not a
  * readable directory. */
 static loft_ref loft_list_dir(loft_cx *cx, loft_str raw) {
-    char *dir = loft_resolve(cx, raw);
+    char *dir = loft_resolve_read(cx, raw);
     if (!dir) return loft_ref_null(cx);
     loft_ref r = loft_ref_null(cx);
     size_t n = 0;
@@ -1897,7 +1912,7 @@ static loft_ref loft_list_dir(loft_cx *cx, loft_str raw) {
 
 /* mtime: the path's modification time in Unix seconds, 0 when unknown. */
 static int64_t loft_mtime(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     int64_t t = 0;
 #if defined(LOFT_POSIX)
     struct stat st;
@@ -1911,7 +1926,7 @@ static int64_t loft_mtime(loft_cx *cx, loft_str raw) {
 }
 
 static uint8_t loft_is_dir_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     uint8_t r = (uint8_t) (path && loft_is_dir(cx, path));
     loft_path_free(cx, path);
     return r;
@@ -1920,7 +1935,7 @@ static uint8_t loft_is_dir_at(loft_cx *cx, loft_str raw) {
 /* is_symlink (Stores::fs_is_symlink_at): the path itself is a link, not followed; false
  * without POSIX, where no link is seen. */
 static uint8_t loft_is_symlink_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     uint8_t r = 0;
 #if defined(LOFT_POSIX)
     struct stat st;
@@ -1931,7 +1946,7 @@ static uint8_t loft_is_symlink_at(loft_cx *cx, loft_str raw) {
 }
 
 static uint8_t loft_is_file_at(loft_cx *cx, loft_str raw) {
-    char *path = loft_resolve(cx, raw);
+    char *path = loft_resolve_read(cx, raw);
     int64_t size;
     uint8_t r = (uint8_t) (path && loft_stat(cx, path, &size) == 1);
     loft_path_free(cx, path);

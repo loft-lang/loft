@@ -1113,6 +1113,12 @@ pub fn check_exit(r: Run, st: State, how: text) {
       }
     }
   }
+  // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
+  if len(st.par_open) > 0 {
+    detail = "a path reaches {how} with the results of a `par` loop standing";
+    r.par_left_found += [Finding { kind: "leak", site: UMAX, detail: detail, line: r.line }];
+    add_finding(r, "leak", UMAX, detail);
+  }
   for info in st.stores {
     if !sinfo_has(info, ST_LIVE) || len(iset_inter(info.live, info.handed_by)) > 0 {
       continue;

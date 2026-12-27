@@ -489,6 +489,16 @@ pub fn owns_entries(store: &Store, claim: u32) -> bool {
     stride(store, claim) != 0
 }
 
+/// What a sound table ([`sound`]) keeps, for the walk over its entries.
+pub(crate) struct SoundTable {
+    /// The arena's directory and chunk records: blocks of this table alone.
+    pub blocks: Vec<u32>,
+    /// The entries that lie inside the table's own blocks, as (record, byte).
+    pub inside: Vec<(u32, u32)>,
+    /// The entries that are records of their own, which another collection may name as well.
+    pub records: Vec<u32>,
+}
+
 /// `@FR-S-Sound` — whether table record `claim`, a claimed block of `room` words holding a
 /// hash of `size`-byte elements, has the layout every lookup, insert and removal follows
 /// (`(S-Hash)`, `(S-Arena)`, `(S-Inline)`):
@@ -503,12 +513,7 @@ pub fn owns_entries(store: &Store, claim: u32) -> bool {
 /// Answers the entries the table names, as `(record, byte)`, or the first number that does
 /// not hold.  The keys are not hashed: a table that is sound here and wrongly placed answers
 /// wrongly, and stays inside its store doing so.
-pub(crate) fn sound(
-    store: &Store,
-    claim: u32,
-    room: u32,
-    size: u32,
-) -> Result<Vec<(u32, u32)>, String> {
+pub(crate) fn sound(store: &Store, claim: u32, room: u32, size: u32) -> Result<SoundTable, String> {
     if room < RESERVED_WORDS {
         return Err(format!(
             "hash table record {claim} is {room} words, too small"
@@ -523,14 +528,19 @@ pub(crate) fn sound(
         ));
     }
     if flags & INLINE != 0 {
-        return inline_sound(store, claim, room, flags, stride);
+        return Ok(SoundTable {
+            blocks: Vec::new(),
+            inside: inline_sound(store, claim, room, flags, stride)?,
+            records: Vec::new(),
+        });
     }
-    let mut out = Vec::new();
+    let mut inside = Vec::new();
+    let mut records = Vec::new();
     let mut used = 0u64;
     let sb = if flags & TAGGED != 0 { 8 } else { SLOT_BYTES };
     let count = slots_in(room - RESERVED_WORDS, sb);
-    let next = if stride == 0 {
-        1
+    let (next, blocks) = if stride == 0 {
+        (1, Vec::new())
     } else {
         arena::sound(store, claim, stride)?
     };
@@ -551,7 +561,7 @@ pub(crate) fn sound(
                     "hash entry record {rec} is not a record that holds an element"
                 ));
             }
-            out.push((rec, crate::store::RECORD_PAYLOAD));
+            records.push(rec);
             continue;
         }
         if slot >= next {
@@ -564,7 +574,7 @@ pub(crate) fn sound(
             return Err(format!("hash entry {slot} is named by two buckets"));
         }
         let (k, off) = arena::locate(slot, stride);
-        out.push((arena::chunk_rec(store, dir, k), off));
+        inside.push((arena::chunk_rec(store, dir, k), off));
     }
     let len = store.get_u32_raw(claim, LEN_FLD);
     if used > u64::from(len) || len > count {
@@ -575,7 +585,11 @@ pub(crate) fn sound(
     if stride != 0 {
         arena::free_list_sound(store, claim, stride, next, &mut taken)?;
     }
-    Ok(out)
+    Ok(SoundTable {
+        blocks,
+        inside,
+        records,
+    })
 }
 
 /// [`sound`] for an INLINE table (`(S-Inline)`): its buckets and entry area lie inside its

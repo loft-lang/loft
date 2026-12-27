@@ -11,6 +11,7 @@
 // Part of content `==` / `!=` for every type (`@F2`).
 use ir;
 use crt;
+use types;
 
 // Two places compared as values of type `tp`.
 struct Pair {
@@ -339,11 +340,11 @@ fn base(x: crt::Pos, y: crt::Pos, tp: integer) -> boolean {
   }
 }
 
-// `eq_fields`: each field at its position — a hidden (`#`) field and a linked group's view member
-// skipped, a plain enum by its byte, a stored reference followed (`eq_reference`).
+// `eq_fields`: each field at its position — a hidden (`#`) field and every member of a linked group
+// but the first skipped, a plain enum by its byte, a stored reference followed (`eq_reference`).
 fn fields_eq(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, fields: vector<ir::DbField>, st: EqState) -> boolean {
   for f in fields {
-    if f.name.starts_with("#") || (f.other_indexes[0] ?? -1) == 65535 {
+    if f.name.starts_with("#") || !types::group_written(fields, f#index) {
       continue;
     }
     a = crt::moved(x, f.position);

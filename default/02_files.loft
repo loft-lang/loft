@@ -438,7 +438,9 @@ pub fn mtime(path: text) -> i64 fs#read;
 ///
 /// A `reference<T>` to a record in the same collection is carried: it names the
 /// same record in the image.  Returns `false` on an I/O or format error, and for a
-/// collection the image cannot carry — one holding a reference into another store.
+/// collection the image cannot carry: one holding a reference into another store, or to a
+/// struct kept inside another one (`g.at = r.pos`: point at `r` and read its `pos`).
+/// Nothing is written then.
 /// The image is sized to its content, with none of the growth slack the live store
 /// keeps.  Beside it goes its layout (`<path>.dschema`).  A guard (`<path>.guard`,
 /// the SHA-256 of both files) is not written here: whoever wants one writes it, and

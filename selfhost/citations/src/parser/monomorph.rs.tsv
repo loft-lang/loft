@@ -15,7 +15,6 @@ registered	loft#1033	The port expands a template's `par` loop per instance (`el_
 registered	@FR-F-Std	The port has no par-worker retarget (a template's `par` is expanded per instance); the stdlib-only test on `n_parallel_…` is kept in `el_buffers`.	selfhost/src/el_buffers.loft
 registered	@PLN235	The hidden return buffers of a monomorph's calls are reconciled by the port's `reconcile_monomorph_call_abis`.	selfhost/src/el_ex_base.loft
 registered	loft#2269	The port's `substitute_code` re-resolves only a stub of the variable it substitutes (`stub_call`).	selfhost/src/el_ex_base.loft
-registered	@FR-O-Proxy	Which work refs take a preamble null-init is the port's `el_expressions` preamble (`work_ref_takes_preamble`).	selfhost/src/el_expressions.loft
 registered	@C182	An instance's field is read by the port's `field_get`, which reads a linked (out-of-line) child through its child record.	selfhost/src/el_ex_base.loft
 registered	@FR-E-Asgn	An instance's whole write of a vector field is the port's `lower_open_field_set`, which empties the field and refills it.	selfhost/src/el_ex_name.loft
 registered	loft#1078	The port's `lower_open_object` mints its work ref from the pass-2 sequence (`el_vars::work_ref_p2`).	selfhost/src/el_ex_name.loft

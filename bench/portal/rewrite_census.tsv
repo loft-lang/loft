@@ -290,9 +290,9 @@
 11_par	-	c	R-Counter	7
 11_par	-	c	R-DischargeInto	1
 11_par	-	c	R-FormatAppend	2
-11_par	-	c	R-Fuse	44
-11_par	-	c	R-Fuse/jump	37
-11_par	-	c	R-Fuse/text	37
+11_par	-	c	R-Fuse	45
+11_par	-	c	R-Fuse/jump	38
+11_par	-	c	R-Fuse/text	39
 11_par	-	c	R-Header	1
 11_par	-	c	R-Inline	2
 11_par	-	c	R-InlineLeaf	8
@@ -303,7 +303,7 @@
 11_par	-	c	R-RecPtr	1
 11_par	-	c	R-RefParam	4
 11_par	-	c	R-RetAdopt	3
-11_par	-	c	R-Rotate	13
+11_par	-	c	R-Rotate	12
 11_par	-	c	R-SingleUse	2
 11_par	-	c	R-StickySum	3
 11_par	-	c	R-TextBorrow	15
@@ -733,10 +733,10 @@
 19_stdlib_par	-	c	R-FieldAppend/bare	1
 19_stdlib_par	-	c	R-FormatAppend	2
 19_stdlib_par	-	c	R-ForwardWalk	2
-19_stdlib_par	-	c	R-Fuse	80
+19_stdlib_par	-	c	R-Fuse	83
 19_stdlib_par	-	c	R-Fuse/field	1
-19_stdlib_par	-	c	R-Fuse/jump	56
-19_stdlib_par	-	c	R-Fuse/text	37
+19_stdlib_par	-	c	R-Fuse/jump	57
+19_stdlib_par	-	c	R-Fuse/text	39
 19_stdlib_par	-	c	R-Header	1
 19_stdlib_par	-	c	R-Inline	4
 19_stdlib_par	-	c	R-InlineLeaf	9
@@ -749,7 +749,7 @@
 19_stdlib_par	-	c	R-RecPtr/param	1
 19_stdlib_par	-	c	R-RefParam	12
 19_stdlib_par	-	c	R-RetAdopt	3
-19_stdlib_par	-	c	R-Rotate	30
+19_stdlib_par	-	c	R-Rotate	25
 19_stdlib_par	-	c	R-Scalar	3
 19_stdlib_par	-	c	R-SingleUse	5
 19_stdlib_par	-	c	R-SpecChain	2
@@ -758,7 +758,7 @@
 19_stdlib_par	-	c	R-View	3
 19_stdlib_par	-	c	R-WalkPlain	3
 19_stdlib_par	-	c	R-WorkBuffer	2
-19_stdlib_par	-	c	R-WorkPark	4
+19_stdlib_par	-	c	R-WorkPark	3
 19_stdlib_par	-	c	R-Wrapper	14
 19_stdlib_par	-	c	R-ZeroCount	8
 20_interpreter	-	c	H-ClearRelease/plain	4

@@ -1,0 +1,6 @@
+uncarried	0
+port	selfhost/src/lil_package.loft
+port	selfhost/src/lil_archive.loft
+port	selfhost/src/lil_publish.loft
+registered	README.md	A file of an example package and the design file of the floors, no reason for the code.
+registered	tests/_tmp_	An example of a scratch file git ignores, which the port leaves out as well.

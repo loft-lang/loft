@@ -53,6 +53,17 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     scope_scan::put(s.split_count, v, scope_scan::get(s.split_count, v) + 1);
   }
+  match scope_fn::unspan(value) {
+    NdCall { def_nr } => {
+      callee = b.data.definitions[def_nr]!.name;
+      if callee.starts_with("n_parallel_queue") {
+        kind = callee["n_parallel_queue".len()..];
+        scope_scan::put(s.par_rows, v, scope_fn::def_nr(b, "n_parallel_buf_drop{kind}"));
+      }
+    },
+    _ => {}
+  }
+  scope_drops::par_row_bound(s, b, f, v, value);
   t = scope_fn::tp(f, v);
   // A fn-ref binding takes the generic legs below (its deps reserved, its first bind registered
   // with its closure record after it); its rebind and scope-end releases live in `convert`
@@ -73,9 +84,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // A view the walk will copy, read through the silent element peer: respelled so the copy
   // below recognises it (`plain_element_read`).
   rebuilt_value = false;
-  if scope_scan::get(s.views_to_materialise, v) >= 0 && binds::projection_container_var(b, scope_fn::unspan(value)) == null {
+  if scope_scan::get(s.views_to_materialise, v) >= 0 && !binds::is_copyable_projection(b, value) {
     plain = plain_element_read(b, value);
-    if !(plain is NdNull) && binds::projection_container_var(b, scope_fn::unspan(plain)) != null {
+    if !(plain is NdNull) && binds::is_copyable_projection(b, plain) {
       value = plain;
       rebuilt_value = true;
     }
@@ -541,7 +552,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       match c {
         NdCall { def_nr: fn_nr, args } => {
           d = b.data.definitions[fn_nr];
-          if d == null || !binds::is_loft_defined(d!) {
+          if d == null || !binds::loft_defined(b, fn_nr) {
             continue;
           }
           for arg in args {
@@ -577,7 +588,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     // A loft-defined callee, a `t_` method or generic monomorph among them (@PLN85
     // generic-tuple-return-fix.md); the predicate lives in one place, so this decision and
     // codegen's copy-or-adopt name the same callees (loft#810).
-    if fn_nr != null && binds::is_loft_defined(b.data.definitions[fn_nr!]!) {
+    if fn_nr != null && binds::loft_defined(b, fn_nr!) {
       callee = b.data.definitions[fn_nr!]!;
       adopts_fresh_store = binds::return_adopts_fresh_store(callee);
       scope_scan::oracle_guard(s, unspanned);
@@ -655,10 +666,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     NdVar { n: src } => own::is_loop_step_view(f, src),
     _ => false
   };
+  told = false;
+  // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk names the
+  // container that is disturbed, and the copy ends the borrow of every arm.
+  from_choice = binds::projects_from_choice(b, unspanned);
   if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || keyed_view) && scope_scan::get(s.views_to_materialise, v) >= 0 {
     // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root, no
     // variable; the walk names the anchor that stands for the constant store as its container.
-    mat_c = if is_loop_view || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
+    mat_c = if is_loop_view || from_choice || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
       scope_scan::get(s.views_to_materialise, v)
     } else {
       binds::projection_container_var(b, unspanned)
@@ -668,7 +683,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       // a loop variable may hold a parser dep on the loop's temp instead (`@FR-I-Item`).
       c_deps = scope_fn::deps(f, mat_c!);
       all_c = true;
-      if !is_loop_view {
+      if !is_loop_view && !from_choice {
         for d in scope_fn::deps(f, v) {
           if d != mat_c! && !scope_fn::has(c_deps, d) && (env_variable("LOFT_NO_OTHER_BIND_DEP") != null || scope_fn::reads_var(unspanned, d)) {
             all_c = false;
@@ -677,6 +692,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       }
       if all_c {
         scope_scan::vp_census_view(s, f, v);
+        told = true;
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
@@ -687,6 +703,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
           ktp0 = keyed_store_type_of(b, t, unspanned);
           if ktp0 >= 0 {
             keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
+            scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, keyed_copy_tmp);
             f.variables[v].skip_free = true;
             name_the_copy(f, v, keyed_copy_tmp);
             keyed_copy_tp = ktp0;
@@ -698,6 +715,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
             if elem >= 0 && elem != 65535 {
               vtp = ir::TyVector { inner: inner, dep: [] };
               collection_copy_tmp = scope_scan::materialise_buffer(s, f, vtp, v);
+              scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, collection_copy_tmp);
               f.variables[v].skip_free = true;
               name_the_copy(f, v, collection_copy_tmp);
               collection_copy_elem = elem;
@@ -725,9 +743,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     if home < 0 {
       home = s.scope;
     }
+    // In a block the temp is what the local names, as in an arm; bound to it straight, the
+    // emitters copy the temp once more.
+    if scope_args::witnessed_copy(s, b, value, v, f) {
+      value = ir::NdBlock { block: [ir::Block { name: "place copy", operators: [value], result: [scope_fn::without_deps(scope_fn::tp(f, v))], scope: scope_fn::NONE, var_size: 0 }] };
+    }
     lifted = scope_args::lift_join_arm_tails(s, b, value, home, v, f);
     // (`report_materialised_view` is owed where a lift was taken over a view the walk copies.)
-    if len(s.vp_views) > 0 && scope_scan::get(s.views_to_materialise, v) >= 0 && "{lifted}" != "{value}" {
+    if !told && len(s.vp_views) > 0 && scope_scan::get(s.views_to_materialise, v) >= 0 && "{lifted}" != "{value}" {
       scope_scan::vp_census_view(s, f, v);
     }
     value = lifted;
@@ -814,6 +837,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     for vt in viewed {
       if scope_fn::fn_label(f, vt).starts_with("_ncr_") && scope_fn::has(ncr_tails, vt) {
         s.moved_temps += [ov, vt];
+        move_buffer_pairing(s, vt, v);
       } else {
         kept_views += [vt];
       }
@@ -1257,6 +1281,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   if root >= 0 && root != v && root < scope_fn::count(f) && scope_fn::fn_label(f, root).starts_with("__lift_") {
     set_deps(f, v, [root]);
+    // A closure that captured `v` took the lift's store: where its build may not run, the frame's
+    // release asks the record (loft#3125).
+    scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, root);
   } else if scope_fn::has(s.multi_assigned, ov) && scope_fn::is_dbref(scope_fn::base(t)) {
     r2 = call_view_root(b, set_value);
     if r2 >= 0 && r2 != v && r2 < scope_fn::count(f) && scope_fn::fn_label(f, r2).starts_with("__lift_") {
@@ -1635,7 +1662,7 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   match value {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
-      if d == null || !binds::is_loft_defined(d!) {
+      if d == null || !binds::loft_defined(b, def_nr) {
         return -1;
       }
       if len(d!.returned) > 0 {
@@ -1895,10 +1922,16 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
   }
   unspanned = scope_fn::unspan(value);
   if !scope_fn::is_keyed(t) && scope_scan::get(s.views_to_materialise, v) >= 0 {
+    if binds::projects_from_choice(b, unspanned) {
+      return true;
+    }
     mc = binds::projection_container_var(b, unspanned);
     if mc == null {
       plain = plain_element_read(b, value);
       if !(plain is NdNull) {
+        if binds::projects_from_choice(b, plain) {
+          return true;
+        }
         mc = binds::projection_container_var(b, scope_fn::unspan(plain));
       }
     }
@@ -1924,7 +1957,7 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
   }
   if unspanned is NdCall || unspanned is NdCallRef {
     fn_nr = binds::callee_of(b, scope_scan::defs(s, b), unspanned);
-    if fn_nr != null && binds::is_loft_defined(b.data.definitions[fn_nr!]!) {
+    if fn_nr != null && binds::loft_defined(b, fn_nr!) {
       if scope_fn::has(s.displaced_owned, ov) || (!binds::return_adopts_fresh_store(b.data.definitions[fn_nr!]!) && view_elision_bind(s, b, f, v, unspanned) < 0) {
         return true;
       }
@@ -2199,7 +2232,7 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
+      if (binds::loft_defined(b, def_nr) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
       rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
@@ -2757,39 +2790,34 @@ fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> inte
     },
     _ => {}
   }
-  pt = match scope_fn::base(t) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(t) };
-  td = match pt {
-    TyHash { n } => n,
-    TySorted { n } => n,
-    TyIndex { n } => n,
-    TyRadix { n } => n,
-    TyTrie { n } => n,
-    _ => -1
-  };
-  if td < 0 || td >= len(b.data.definitions) {
-    return -1;
+  ir_fill_loop::keyed_type_row(b, t)
+}
+
+// `@FR-O-Buffer`, `@FR-H-FreeTwice`: the store of temp `t` moves into `v`, and with it the
+// question whether the callee answered in the buffer it was handed: the buffer is paired with `v`
+// from here on (`Scopes::move_buffer_pairing`).  `LOFT_NO_MOVED_TEMP_PAIRING=1` leaves it.
+fn move_buffer_pairing(s: scope_scan::Scopes, t: integer, v: integer) {
+  v_scope = scope_scan::get(s.var_scope, v);
+  if t == v || v_scope < 0 || env_variable("LOFT_NO_MOVED_TEMP_PAIRING") != null {
+    return;
   }
-  content = b.data.definitions[td]!.known_type;
-  if content < 0 || content == 65535 {
-    return -1;
-  }
-  for tp in b.types {
-    if len(tp.parts) > 0 {
-      ok = match tp.parts[0]! {
-        PtHash { content: c } => (pt is TyHash) && c == content,
-        PtSorted { content: c } => (pt is TySorted) && c == content,
-        PtOrdered { content: c } => (pt is TySorted) && c == content,
-        PtIndex { content: c } => (pt is TyIndex) && c == content,
-        PtRadix { content: c } => (pt is TyRadix) && c == content,
-        PtTrie { content: c } => (pt is TyTrie) && c == content,
-        _ => false
-      };
-      if ok {
-        return tp#index;
-      }
+  buffers = [for av in scope_scan::list_of(s.witness_buffer, t) { av }];
+  kept: vector<scope_scan::VarList> = [for e in s.witness_buffer if e.v != t { e }];
+  s.witness_buffer.clear();
+  s.witness_buffer += kept;
+  for av in buffers {
+    av_scope = scope_scan::get(s.var_scope, av);
+    if av_scope < 0 || v_scope <= av_scope {
+      scope_scan::put_if_absent(s.paired_witness, av, v);
+    } else {
+      scope_scan::list_add(s.witness_buffer, v, av);
     }
   }
-  -1
+  for w in s.paired_witness {
+    if w == t {
+      s.paired_witness[w#index] = v;
+    }
+  }
 }
 
 // `@FR-L-CapOwn` — the local names the buffer its copy lies in, and its type says so: a closure

@@ -1237,6 +1237,11 @@ static int loft_um_old_index(loft_cx *cx, const loft_ln *on, const loft_lf *f) {
     return -1;
 }
 
+/* `Deriver::is_vector`: new type `tp` holds its elements in the order they came. */
+static int loft_um_is_vector(loft_cx *cx, const loft_upmap *m, uint16_t tp) {
+    return loft_um_has_node(cx, m->nd, tp) && (m->nd->n[tp].kind == LOFT_LN_VECTOR || m->nd->n[tp].kind == LOFT_LN_ARRAY);
+}
+
 /* `Deriver::record`: the per-field plan of a record whose name did not change. */
 static int loft_um_record(loft_cx *cx, loft_upmap *m, const char *name, uint16_t new_id, const loft_ln *on, const loft_ln *nn,
                           const char *path, loft_ff **plan_out, uint16_t *nplan) {
@@ -1248,14 +1253,15 @@ static int loft_um_record(loft_cx *cx, loft_upmap *m, const char *name, uint16_t
     for (uint16_t at = 0; at < nn->nf; at++) {
         const loft_lf *f = &nn->f[at];
         if (!loft_um_is_data(cx, f)) { plan[np++].from = LOFT_FF_LAYOUT; continue; }
-        /* In each index group the FIRST member with stored data is converted; the others
-         * receive its records by filing. */
+        /* In each index group ONE member with stored data is converted, a vector before a keyed
+         * one, as the vector owns the group's records; the others receive them by filing. */
         long first = -1;
         for (int g = -1; g < (int) f->ngroup; g++) {
             uint16_t mbr = g < 0 ? at : f->group[g];
             if (mbr == 0xFFFF || mbr >= nn->nf) continue;
             if (loft_um_old_index(cx, on, &nn->f[mbr]) < 0) continue;
-            if (first < 0 || mbr < first) first = mbr;
+            int before = first >= 0 ? loft_um_is_vector(cx, m, nn->f[mbr].content) - loft_um_is_vector(cx, m, nn->f[first].content) : 1;
+            if (before > 0 || (before == 0 && mbr < first)) first = mbr;
         }
         if (first >= 0 && first != at) {
             plan[np].from = LOFT_FF_GROUP;

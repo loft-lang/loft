@@ -399,6 +399,8 @@ fn main() {
 const HANDED_ON: &str = "\
 fn pass<T>(v: vector<T>) -> vector<T> { [for x in v { x }] }
 fn over<T, U>(v: vector<T>, f: fn(T) -> U) -> vector<U> { [for x in v { f(x) }] }
+fn pairs<T, U>(a: T, b: U) -> (T, U) { (a, b) }
+fn each<T>(v: vector<T>) -> iterator<T> { for x in v { yield x; } }
 fn mixed<T, K: Ordered>(v: vector<T>, k: K) -> vector<T> { if k < k { [] } else { [for x in v { x }] } }
 fn most<T: Ordered>(v: vector<T>) -> T { m = v[0]!; for x in v { if m < x { m = x; } } m }
 ";
@@ -406,9 +408,9 @@ fn most<T: Ordered>(v: vector<T>) -> T { m = v[0]!; for x in v { if m < x { m = 
 #[test]
 fn an_abstract_alias_passes_a_generic_that_never_looks_at_it() {
     // What decides is the type variable the alias meets, wherever it stands in the parameter: a
-    // vector's or a cursor's element, a lambda's answer.  Without a bound it
-    // is handed on and the answer keeps the type; with one, on a generic whose first variable
-    // has one too, its representation is read.  The names do not decide: a program's own generic and the library's are judged alike.
+    // vector's or a cursor's element, a tuple's member, a lambda's answer.  Without a bound it
+    // is handed on and the answer keeps the type; with one its representation is read.  The
+    // names do not decide: a program's own generic and the library's are judged alike.
     // `v` holds the handles 1 and 2; each answer is computed by hand.
     let id = |of: &str| format!("println(\"{{units::id_of({of})}}\");");
     let big = "|x| { units::id_of(x) > 1 }";
@@ -475,6 +477,16 @@ fn an_abstract_alias_passes_a_generic_that_never_looks_at_it() {
             "2",
         ),
         (
+            "own-tuple",
+            format!("(p, n) = pairs(v[1]!, 3); {}", id("p")),
+            "2",
+        ),
+        (
+            "own-cursor",
+            format!("for h in each(v) {{ {} }}", id("h")),
+            "1\n2",
+        ),
+        (
             "own-second-bound",
             format!("m = mixed(v, 3); {}", id("m[1]")),
             "2",
@@ -483,22 +495,6 @@ fn an_abstract_alias_passes_a_generic_that_never_looks_at_it() {
             "sort-by",
             format!("v.sort_by(|x| {{ -units::id_of(x) }}); {}", id("v[0]!")),
             "2",
-        ),
-        // a bounded variable that is not the generic's first takes the alias
-        (
-            "sort-by-itself",
-            format!("v.sort_by(|x| {{ x }}); {}", id("v[0]!")),
-            "1",
-        ),
-        (
-            "sum-by-itself",
-            "println(\"{v.sum_by(|x| { x })}\");".to_string(),
-            "3",
-        ),
-        (
-            "own-second-bound-takes",
-            "println(\"{len(mixed([1], v[0]!))}\");".to_string(),
-            "1",
         ),
     ];
     for (tag, body, want) in &handed_on {
@@ -540,9 +536,34 @@ fn an_abstract_alias_passes_a_generic_that_never_looks_at_it() {
             "m = pass(v); println(\"{m[0]! + 1}\");",
             "`+` reads",
         ),
+        (
+            "own-cursor-after",
+            "for h in each(v) { println(\"{h + 1}\"); }",
+            "`+` reads",
+        ),
+        (
+            "own-tuple-after",
+            "(p, n) = pairs(v[0]!, 3); println(\"{p + n}\");",
+            "`+` reads",
+        ),
         ("own-bound", "h = most(v);", "parameter `v` of `most`"),
+        (
+            "own-second-bound-reads",
+            "m = mixed([1], v[0]!);",
+            "parameter `k` of `mixed`",
+        ),
         ("sum", "println(\"{sum(v)}\");", "parameter `v` of `sum`"),
         ("sort", "v.sort();", "parameter `self` of `sort`"),
+        (
+            "sort-by-itself",
+            "v.sort_by(|x| { x });",
+            "parameter `key` of `sort_by`",
+        ),
+        (
+            "sum-by-itself",
+            "println(\"{v.sum_by(|x| { x })}\");",
+            "parameter `key` of `sum_by`",
+        ),
     ];
     for (tag, body, why) in read {
         let program =

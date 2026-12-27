@@ -8,6 +8,7 @@
 
 use super::backings::{literal_backing_of, outer_collection_backing, producer_of};
 use super::capture_adoption::owning_record_locals;
+use super::capture_builds::{adoption_build_is_conditional, unless_slot_holds};
 use super::{Scopes, call};
 use crate::data::{Data, Type, Value, v_if, v_set};
 use crate::fxhash::FxHashSet as HashSet;
@@ -92,6 +93,67 @@ impl Scopes<'_> {
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
             && !crate::env_once!(std::env::var_os("LOFT_NO_UNBUILT_BUFFER_HOOK").is_some())
+    }
+
+    /// `@FR-H-Drop`, loft#3053 — `v` is bound to `value`: where that is a `par` loop's row whose
+    /// round runs its hook ([`Function::is_par_row`]), the loop runs those of the rows it did not
+    /// reach.
+    pub(super) fn par_row_bound(
+        &mut self,
+        v: u16,
+        value: &Value,
+        function: &Function,
+        data: &Data,
+    ) {
+        let row = data.def_nr("n_parallel_buf_get_ref");
+        if !function.is_par_row(v) {
+            return;
+        }
+        let Some(&len) = function.tp(v).depend().first() else {
+            return;
+        };
+        let len = *self.var_mapping.get(&len).unwrap_or(&len);
+        let mut index = None;
+        value.walk(&mut |n| {
+            if let Value::Call(d, args) = n
+                && *d == row
+                && let Some(Value::Var(i)) = args.first().map(Value::unspan)
+            {
+                index = Some(*i);
+            }
+        });
+        let Some(index) = index.filter(|_| self.par_rows.contains_key(&len)) else {
+            return;
+        };
+        let mut read = value.clone();
+        let to = *self.var_mapping.get(&index).unwrap_or(&index);
+        if to != index {
+            crate::parser::collections::replace_var_in_ir(&mut read, index, &Value::Var(to));
+        }
+        let cascade = data.release_cascade_nr(function.tp(v));
+        let hook = v_if(
+            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![read.clone()]),
+            Value::Call(cascade, vec![read]),
+            Value::Null,
+        );
+        self.par_unreached.insert(len, (to, hook));
+    }
+
+    /// The hooks of the rows the `par` loop with its row count in `len` did not reach, in their
+    /// order: the workers made them, and no round releases them.
+    pub(super) fn par_unreached_hooks(&self, len: u16, data: &Data) -> Option<Value> {
+        let (index, hook) = self.par_unreached.get(&len)?;
+        let i = || Value::Var(*index);
+        let next = Value::Call(data.def_nr("OpAddInt"), vec![i(), Value::Int(1)]);
+        let past = Value::Call(data.def_nr("OpLeInt"), vec![Value::Var(len), i()]);
+        Some(crate::data::v_loop(
+            vec![
+                v_set(*index, next),
+                v_if(past, Value::Break(0), Value::Null),
+                hook.clone(),
+            ],
+            "par rows not reached",
+        ))
     }
 
     /// The scope-end hook for `v` at THIS exit, or `None` where the exit has already placed it.
@@ -481,6 +543,41 @@ impl Scopes<'_> {
             .collect()
     }
 
+    /// `@FR-H-Drop`, `@FR-L-CapOwn` (loft#3055) — vector local `v`, which a closure built on a
+    /// path captures, at its own scope's end: the elements each of its outer backings holds are
+    /// released and the backing emptied, unless a record holds its store.  Left to the function's end
+    /// the release would read `v` after its scope, on a run that never wrote it as well, and a
+    /// loop would lose the elements of every pass but the last.
+    pub(super) fn unbuilt_capture_release(
+        &self,
+        function: &Function,
+        data: &Data,
+        v: u16,
+        exited: &std::collections::HashSet<u16>,
+    ) -> Vec<Value> {
+        if !matches!(function.tp(v).base(), Type::Vector(_, _))
+            || !adoption_build_is_conditional(function, &self.capture_build_backing, v)
+        {
+            return Vec::new();
+        }
+        let slots: Vec<(u16, i32)> =
+            owning_record_locals(data, function, self.d_nr, &self.capture_build_backing, v)
+                .into_iter()
+                .filter_map(|r| Some((r, self.capture_release_slot(function, data, r, v)?)))
+                .collect();
+        if slots.is_empty() {
+            return Vec::new();
+        }
+        self.collection_backings_at_end(function, v, exited)
+            .into_iter()
+            .filter_map(|b| {
+                let hook = self.scope_end_drop(function, b, data)?;
+                let release = Value::Insert(vec![hook, emptied_backing(function, v, b, data)]);
+                Some(unless_slot_holds(b, &slots, release, data))
+            })
+            .collect()
+    }
+
     /// `@FR-L-CapOwn` for a collection captured by a record built in a LOOP: the statements
     /// that detach the frame's backing from the store the record just adopted (loft#1610).
     ///
@@ -525,6 +622,10 @@ impl Scopes<'_> {
             // holder stays the store's release — detached, the store would leak.
             if !rebuild_releases_displaced(function, data, *rec)
                 || !builds.rebuilt_in_loop.contains(x)
+                // One built once is over: no later pass refills the backing under it, and the
+                // frame's release of the backing stands down for it (loft#3079).
+                || (crate::keys::backing_per_record()
+                    && !builds.records_built_in_loop.contains(rec))
             {
                 return;
             }
@@ -1115,7 +1216,7 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // buffer nobody bound handed its value somewhere that releases it (a field, an
         // argument), and cascading over the buffer as well releases twice — measured on
         // `b.v = mkv()`, which doubles on `--native` where the field's place IS the buffer.
-        Type::Vector(_, _) if function.is_self_dropping_buffer(v) => v,
+        Type::Vector(_, _) if function.is_self_dropping_buffer(v) || function.is_par_row(v) => v,
         // The holder a function value's answer is lifted into, for an element read out of it: no
         // buffer names that store, so the holder is its owner (loft#2984).
         // @FR-O-Proxy asks free — the hook is that owner's release.
@@ -1194,6 +1295,17 @@ pub(super) fn delivered_binding(function: &Function, buffer: u16) -> Option<u16>
         found = Some(x);
     }
     found
+}
+
+/// Is call buffer `b`'s value one a local of another scope names, so that the elements were
+/// released where that scope ended ([`Scopes::unbuilt_capture_release`])?  The buffer's own hook
+/// reads the local ([`drop_hook`]), which is written only while its scope runs.
+pub(super) fn delivered_elsewhere(
+    function: &Function,
+    b: u16,
+    exited: &std::collections::HashSet<u16>,
+) -> bool {
+    delivered_binding(function, b).is_some_and(|x| !exited.contains(&x))
 }
 
 /// Does rebuilding record local `v` release what the record it displaces held — the snapshot

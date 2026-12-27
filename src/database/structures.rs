@@ -1151,6 +1151,12 @@ impl Stores {
                 rec,
                 pos: 8,
             };
+            // Nor has the null record of a `vector<S?>`, which a second vector still lists.
+            if self.absent_nullable_record(elem, &elem_ref)
+                && !matches!(self.types[view_tp as usize].parts, Parts::Array(_))
+            {
+                continue;
+            }
             // A displaced record is settled across the whole group below, once this view
             // holds everything it will.
             let _ = self.insert_record(view, &elem_ref, view_tp, true);
@@ -4067,10 +4073,15 @@ impl Stores {
             } else {
                 found_more.contains(&f_nr)
             };
-            if (f.other_indexes.is_empty() || f.other_indexes[0] != u16::MAX)
-                && !named
-                && f.name != "enum"
-            {
+            // `@FR-Col-Group` — a member the text named filled the whole group, the owner with it.
+            let filled = f.other_indexes.iter().any(|m| {
+                if *m < 64 {
+                    found & (1 << m) != 0
+                } else {
+                    found_more.contains(m)
+                }
+            });
+            if f.other_indexes.first() != Some(&u16::MAX) && !named && !filled && f.name != "enum" {
                 let (f_content, position) = (f.content, f.position);
                 let slot = DbRef {
                     store_nr: base.store_nr,

@@ -6,6 +6,67 @@
 > what it cost, and what closed it.  The rules doc carries the CURRENT state (how many are open,
 > and which); everything below is the record behind it.
 
+## Deviations carried by matching.md until 2026-12-27
+
+* **D-match-31** *(opened 2026-12-26, CLOSED 2026-12-27, loft#3156)* — `(P-Point)`,
+  `(G-Pat-Group)` and `(P-Alt)` for a plain struct below the arm.  `(S)`, `(S | S)`,
+  `S {…} | S {…}` and `(x: S)` took only a value equal to the record they spell, a field left out
+  read as zero, and `s: T` over an `S` compiled.  The one reader
+  took a struct's pattern only where the next token was that struct's own name; anything else fell
+  to the scalar path, which built a record from the pattern and compared the value with it.  The
+  reader now asks which form a struct's pattern has, and a plain struct goes through the struct
+  enum's alternation without a tag: each branch asks its fields' tests alone, and one without
+  tests takes every value.  196 of 304 matrix cells (8 positions, 38 patterns) were wrong; what is
+  still refused is `S | _`, `null | S`, as for a variant, and a parenthesised struct pattern as
+  the WHOLE arm.  Guards, in the suite: `rules/matching/P-Point/3156-*.loft`.
+
+## Deviations carried by matching.md until 2026-12-25
+
+* **D-match-28** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3027)* — `(M-Total)` and
+  `(M-Absent)`'s typing.  A match over a tuple or a plain struct whose arms left a value out was
+  typed non-null and answered null, from a `-> integer` function too, with nothing said on either
+  backend.  Neither path asked about coverage: a `_`-shaped arm made the match total and anything
+  else ended in the result's null with the arms' own type.  Widening on "no such arm" alone would
+  have made every complete match nullable (`(A, _)` with `(B, _)`), so the arms are now read as
+  rows over their positions' domains (`match_cover.rs`, lil's `el_ex_cover.loft`) and only a value
+  no row is sure to take makes the match `τ?`.  The advice, not a refusal, was chosen because
+  programs that compile today have such holes.  Guards:
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-a-tuple-or-struct-match-that-leaves-a-value-out-is-advised-and-nullable.loft` and
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/M-Total/3027-arms-that-name-every-value-of-a-tuple-or-struct-answer-non-null.loft`.
+
+* **D-match-30** *(opened 2026-12-25, CLOSED 2026-12-25, loft#3025)* — `(P-Position)`, the NAME
+  clause.  An UPPER_CASE constant was compared in a field, after `|`, as a range bound and
+  behind a `-`; alone in an arm and in a slice element it bound, so the arm took every value,
+  and in a tuple element it was refused as "not a variant".  A misspelt variant in a slice
+  element bound in the same way.  The arm, the tuple and the slice asked whether a name was
+  lower_case only after taking it for a binding; each now asks the name's case first.  A
+  pattern operand that names nothing had no reader to report it and stopped the generator
+  with a panic, `1 | nope` too; it is an unknown variable now.  Guards:
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-constant-in-a-pattern-is-compared-at-every-position.loft` and
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/3025-a-capitalised-name-that-is-no-pattern-is-refused.loft`.
+
+* **`(P-Alt)` and `(P-Range)` at a tuple and a slice element** *(2026-12-25, loft#3028, loft#3029; a part of `D-match-29`)*.
+  An alternation of literals was computed as a bitwise or in a slice element (`[7 | 8]` asked
+  for 15) and in a parenthesised tuple element, and refused bare in a tuple element; a range
+  was refused in a tuple and a slice element, and `[7..9]` was read as `[7, .., 9]`.  A tuple
+  element and a slice element had each their own literal reader, which handed the text to the
+  expression parser.  Both now call the reader a field uses (`parse_field_sub_pattern`), which
+  is `(P-Position)`; the matrix went from 98 to 121 of 176 cells right, 8 wrong to 3.  Guard:
+  the suite's `rules/matching/P-Position/a-pattern-is-read-the-same-at-every-position.loft`.
+* **D-match-29** *(opened 2026-12-25, CLOSED 2026-12-26, loft#3030)* — `(P-Position)`.  What the
+  two entries above and the `null` pattern left refused: a name before a tested value in a field
+  and after a slice's rest; a parenthesised group in a slice element and over an enum arm; a
+  qualified variant below the arm; an alternative of a struct enum that tests its own field; a
+  slice pattern in a field, a tuple element or a slice element, and a tuple pattern in a tuple
+  element.  `w: A | B` in a field and in a slice group bound null for every alternative but the
+  first, and in an arm it counted as proof of the first one's variant, so `w.x` on a `B` answered
+  null with no warning.  Rust gained the forms in the one reader it had; loft in loft had four
+  cascades and has one reader now (`el_ex_subpattern`).  The matrix went from 180 of 230 cells
+  right to 329 of 330, the last a refusal the rule names.  Guards, under
+  `doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/P-Position/`:
+  `3030-a-name-a-group-and-a-path-stand-before-a-pattern-at-every-position.loft` and
+  `3030-a-slice-and-a-tuple-pattern-stand-below-the-arm.loft`.
+
 ## Deviations carried by matching.md until 2026-12-22
 
 * **D-match-27** *(opened 2026-12-22, CLOSED 2026-12-22)* — (P-Cap-View).  A capture of a whole

@@ -575,6 +575,20 @@ pub fn hard_link(from: impl HostPath, link: impl HostPath) -> io::Result<()> {
     run(from, |p| std::fs::hard_link(p, &dest))
 }
 
+/// [`symlink`], where this machine lets the process make one: `false` where Windows asks for a
+/// privilege the process does not hold.
+///
+/// # Errors
+/// Any other refusal of [`symlink`].
+pub fn symlink_if_allowed(target: impl HostPath, link: impl HostPath) -> io::Result<bool> {
+    // `ERROR_PRIVILEGE_NOT_HELD`; on Unix the number names no error.
+    const PRIVILEGE_NOT_HELD: i32 = 1314;
+    match symlink(target, link) {
+        Err(e) if e.raw_os_error() == Some(PRIVILEGE_NOT_HELD) => Ok(false),
+        made => made.map(|()| true),
+    }
+}
+
 /// A symbolic link `link` naming `target`.  On Windows a link is a file link or a directory
 /// link; it is the kind `target` is.
 ///
@@ -836,6 +850,12 @@ pub fn path_refused() -> std::io::Error {
     )
 }
 
+/// Does the program's host answer one file to two spellings that differ in case alone?
+#[must_use]
+pub fn folds_case() -> bool {
+    cfg!(any(windows, target_os = "macos")) || Flavor::emulating()
+}
+
 /// `@FR-Path-Case` — a name means exactly its spelling.  `Err` when a name on `full`'s way
 /// matches an entry of its directory only when case is ignored: on a case-folding file
 /// system (Windows, macOS) the OS would answer for that other entry, and on Linux the two
@@ -860,8 +880,9 @@ pub fn case_clash(full: &str) -> Result<(), String> {
             None => return Ok(()),
         }
     }
-    let folding = cfg!(any(windows, target_os = "macos")) || Flavor::emulating();
-    if folding && let Some(on_disk) = canonical(&existing) {
+    if folds_case()
+        && let Some(on_disk) = canonical(&existing)
+    {
         // Compare the trailing names: a pair equal without case but not with it is a clash.
         for (asked, real) in existing
             .parts()

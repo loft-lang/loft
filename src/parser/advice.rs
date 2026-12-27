@@ -66,6 +66,48 @@ impl Parser {
         });
     }
 
+    /// `@F97` — warn where a bound of `char_slice`, which counts characters, is a byte offset
+    /// (`holds_byte_offset`): `s.char_slice(0, s.find(":")!)` takes one character too many per
+    /// multi-byte character before the match, and is right on ASCII.
+    pub(super) fn warn_char_slice_byte_bound(&mut self, d_nr: u32, code: &Value) {
+        if self.first_pass || self.default || !crate::keys::text_index_units_lint_enabled() {
+            return;
+        }
+        let Value::Call(_, args) = code else { return };
+        if self.data.def(d_nr).name() != "t_4text_char_slice"
+            || !args
+                .iter()
+                .skip(1)
+                .take(2)
+                .any(|a| self.holds_byte_offset(a))
+        {
+            return;
+        }
+        diagnostic!(
+            self.lexer,
+            Level::Warning,
+            code = "char-slice-byte-bound",
+            "`char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, \
+             `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "slice by bytes: `text[a..b]`, or `text[a..]` for the rest".to_string(),
+            condition: None,
+            edit: None,
+            concept: "len vs size",
+            concept_ref: "@F97",
+        });
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "turn the offset into a count with `text[0..i].len()`".to_string(),
+            condition: Some("you meant a number of CHARACTERS from there".to_string()),
+            edit: None,
+            concept: "len vs size",
+            concept_ref: "@F97",
+        });
+    }
+
     /// Advice: this function's cognitive complexity has passed [`crate::keys::COMPLEXITY_ADVICE_AT`]
     /// — a whole algorithm in one body.
     ///

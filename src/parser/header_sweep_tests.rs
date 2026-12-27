@@ -287,8 +287,8 @@ fn corpus() -> Vec<(String, Vec<String>)> {
 
 /// `@FR-F-Order` (@PLN250 P1) — over the whole corpus, what the header sweep declares of each
 /// item is what the program ends with: the plan's guard that the sweep's declarations equal
-/// `headers::declaration` for every file of the suite.  A program that does not parse cleanly
-/// is skipped: its declarations are not finished either.
+/// `headers::declaration` for every file of the suite.  Only a program that declares its refusal
+/// is left out ([`corpus`]); any other that does not parse fails here with its name.
 #[test]
 fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     let programs = corpus();
@@ -300,6 +300,7 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
         .min(4);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Vec::new());
+    let unread = std::sync::Mutex::new(Vec::new());
     let parsed_count = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..jobs {
@@ -312,9 +313,22 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                             break;
                         };
                         let p = parsed_on(file, libs, stdlib.as_deref());
-                        if p.lexer.diagnostics().level() >= crate::diagnostics::Level::Error
-                            || p.swept_declarations.is_empty()
+                        let entries = p.lexer.diagnostics().entries();
+                        if let Some(e) = entries
+                            .iter()
+                            .find(|e| e.level >= crate::diagnostics::Level::Error)
                         {
+                            unread
+                                .lock()
+                                .unwrap()
+                                .push(format!("{file}: {}", e.message));
+                            continue;
+                        }
+                        if p.swept_declarations.is_empty() {
+                            unread
+                                .lock()
+                                .unwrap()
+                                .push(format!("{file}: the sweep declared nothing"));
                             continue;
                         }
                         parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -335,11 +349,16 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     }
     let found = found.into_inner().unwrap();
     let n = parsed_count.into_inner();
+    let mut unread: Vec<String> = unread.into_inner().unwrap();
+    unread.sort();
     assert!(
-        n * 2 > programs.len(),
-        "most of the corpus parses: {n} of {}",
-        programs.len()
+        unread.is_empty(),
+        "{} of {} programs do not parse and declare no @EXPECT_ERROR, so they are not checked:\n{}",
+        unread.len(),
+        programs.len(),
+        unread.join("\n")
     );
+    assert!(n > 100, "expected many programs to parse, got {n}");
     assert!(
         found.is_empty(),
         "{} of {n} programs:\n{}",

@@ -25,6 +25,7 @@ SETTERS = ["OpSetBoolean", "OpSetByte", "OpSetByteNullable", "OpSetCharacter", "
 
 fn enabled() -> boolean {
   (env_variable("LOFT_NO_KEYED_ENTRY") ?? "0") == "0"
+    && (env_variable("LOFT_NO_ONE_PROBE_INSERT") ?? "0") == "0"
 }
 
 fn trace() -> boolean {

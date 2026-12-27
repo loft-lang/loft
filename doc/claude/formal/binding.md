@@ -678,6 +678,17 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
                  on the same terms: a write through it reaches the subject.
+                 A capture answers the value it MATCHED: where the place, or a value that holds
+                 it, is given a new value, the capture keeps the old one, and a write through it
+                 from there on reaches that kept value only.  A disturbance of the container
+                 (B-Disturb) ends the capture in the same way, and there the author is told
+                 where a later write through the capture misses the subject
+                 (`advice[view-copied]`); a write ahead of the disturbance reaches it.
+                 A new value given through the
+                 capture (`k ⊕= e`) is the subject's too, and the capture answers it.  A scalar
+                 or `text` capture holds
+                 its value in the same way; a write to the `text` of an enum's payload reaches
+                 the subject until the place has a new value.
   (P-CapNoAssign) a pattern capture — of every type, a capture of the whole subject included —
                  is never the target of `=` in its arm: the program gives the new value a name
                  of its own (`next = …`), or writes the subject's field the capture names.  `⊕=`
@@ -689,7 +700,9 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
 
 **In words.** Binding a single interior piece of the matched value — a field, a struct element — is
 a *view* onto that place — a capture is not a bind, so it is not copied — and a mutation writes
-through. A `..rest` tail or a repetition's collected vector is instead a *fresh* vector,
+through.  It answers what the pattern matched, so an arm that gives the place a new value
+(`match b { B { k } => { b.k = mk(50); k.n } }`) reads the old one: the compiler copies the value
+in front of that write, and only where the capture is read afterwards (`scopes::capture_keep`). A `..rest` tail or a repetition's collected vector is instead a *fresh* vector,
 independent of the subject — the same "fresh result vector" a comprehension builds (`I-Comp`) — so
 mutating a captured `rest` never touches the original. This split keeps the cheap case cheap while
 avoiding an interior-sub-slice lifetime that neither backend models cleanly.

@@ -49,11 +49,10 @@ reference is taken first and the write lands in the store `v` named before the r
 (`args::lift_rebound_place`).
 
 **`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text append read
-its variable after a right side that writes it: `s += { s = "X"; "y" }` answers `Xy`.  With it
-off the variable's value is taken into a temp first and set back after the right side
-(`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept write
-out of a text append.  A list append is not covered: it keeps what its right side appended to the
-same list, deviation D-op-27 in [operational.md](formal/operational.md).
+its variable after a function VALUE its right side hands it to: `s += f(s)`, with `f` a held
+`fn(&text)` that appends `x` and answers `y`, is `axy` where the rule says `ay`.  With it off the
+variable's value is taken into a temp first and set back after the right side
+(`args::read_compound_place_first`).  A write a body shows is refused before either (@C215).
 
 ## An operand read before a later operand writes it
 

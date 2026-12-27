@@ -204,6 +204,12 @@ two forms are the same text.  Inside a record or a vector a null of every type i
               stack than a bounded number of levels — past it the interpreter walks again on a
               stack sized to the data, and C continues on a fresh stack every segment.  The
               depth of a document read is the input's to choose, so no depth is refused.
+              The one exception is a typed read on wasm, whose host gives a module one stack:
+              it refuses a document nested more than 512 deep, counted as json_parse counts it,
+              with an error in `#errors` and the defaults of any refused document (WASM.md).
+              Where the machine gives no stack to go on with, a read answers a parse error and
+              a render ends the program with "out of memory"; neither goes on in a stack that
+              cannot carry it.
 ```
 
 ### A reference renders as a pointer to its target

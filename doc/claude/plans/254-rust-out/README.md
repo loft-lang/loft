@@ -56,6 +56,33 @@ runs on the same programs; where the two differ the rule decides, not the Rust.
 | S4 | **A test's switch works in the port** | Per `LOFT_*` switch on an `@ARMED` line a program that must FAIL with it on, through both halves | 110 programs name one; 14 use a switch the port names nowhere; for the rest a name in the source is no proof |
 | S5 | **The rule against run-time deciders is guarded on the port** | `scripts/runtime_lifetime.py` counts `selfhost/src` and `lib/loft_*` too | It reads `src` and `default` |
 | S6 | **Loft in loft is fast enough** | Its time against Rust per step and program, the largest gap first | On those 8 programs 18.4 times Rust's processor time (tools at `-O1`, Rust in full), 54 times on 720 lines.  The bound is an open question below |
+| S7 | **The port reports a use after free and a double free** (R21): its interpreter at run time, its lifetime report at compile time | [PORT_WORK.md](PORT_WORK.md) Part 2, and Part 9's planted fault found where the Rust finds it | The lifetime report finds the planted fault at all 40 places the Rust's does, and at no other.  At run time both are reported, by its interpreter and by its C: of 40 places with the fault planted each answers as the Rust does there |
+
+### Where the port's time goes
+
+Measured for S6 on 2026-12-25, one container, the tools at `-O1`.  Thirteen programs of
+`tests/scripts` with a `main` took 15.2 times the Rust's processor time.  An empty program takes
+8.7 times: 1.4 seconds against 0.16, so a small program pays for the start.
+
+| Program | Elaborator | Middle | Interpreter |
+|---|---|---|---|
+| empty | 0.47 s | 0.57 s | 0.24 s |
+| 108 lines | 1.05 s | 1.61 s | 0.57 s |
+| 419 lines | 1.85 s | 2.52 s | 0.55 s |
+
+On the empty program 46% of the elaborator's instructions and 48% of the middle's are in the
+functions that copy a record (`loft_copy_claims*`, `loft_copy_bytes`), before the stores made and
+freed for the copies.  One place to look first: `children` (`selfhost/src/scope_fn.loft:646`),
+which answers a node's children as a new vector and is called by the walks of many passes.
+It copies the whole subtree at each level: a chain of `else if` takes the middle 1.6 s at 25 branches,
+5.5 s at 100 and 22.6 s at 200; the Rust runs the last in 0.5 s, start to end.
+
+Under `LOFT_STRICT_STORES` the interpreter checks at every instruction that frees or reads a store:
+a program that builds a large tree took over 100 s against 7 s.  That is the price of the check, paid
+only where it is asked for.
+
+In CI three green runs of `loft-in-loft` took 56, 59 and 82 minutes, 20 to 24 of them for building
+the tools; three green runs of `ci.yml` took 38, 47 and 66.
 
 ### The three forms of the C
 
@@ -143,12 +170,12 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P1 — loft builds itself** | [toolchain-seed.md](../91-self-host/toolchain-seed.md) P0–P6, unchanged.  Its P0 probe decides the size of the rest: what the front end and the generator refuse on their own five sources, and how long they take. | The fixpoint: C(S2) = C(S1) per unit.  A build over the 2-minute bar of PERFORMANCE.md is a red of this phase, not a later one — after the cut it is the edit loop. |In-flight — the porter: the toolchain's own sources through the loft front end and generator |
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests and the scripts tied to Rust** | **The equivalence pass (R9).**  A ledger, one row per `tests/*.rs` file and per test in it, naming its `.loft` equivalent: a suite cell or a `.loft` test that fails on the defect the Rust test catches.  Where there is none, one is created — as a suite cell under its `@FR-` rule, passing `lil_check.py` — and only then is the row closed.  A test of a Rust type or function has no equivalent to make: its row reads `leaves`, with the formal rule it stood for or `none`.  A test that reads the compiler's output (emitted C, a census, a dump) has its equivalent in the same output of the loft toolchain over the same program.  The scripts that call `cargo` or `rustc` or read `.rs` files (164 of @PLN179's 512, 124 of them a gate, a CI caller or a hook: [rust-tied-scripts.tsv](rust-tied-scripts.tsv)) get the same ledger — **retarget** (reads the port, calls the loft binary), or **leaves** (its subject is Rust alone: clippy, the crate layers) — and the retargeted ones are @PLN179's first tranche (R6). | An equivalent is accepted when it goes red where the Rust test does: under the `LOFT_NO_*` switch or the planted defect that turns the Rust test red (`make falsify`).  A pair that is not shown red together stays `unverified`; the counts of `unverified` and `undecided` rows are pinned and only fall. | Ledger built, no row closed.  [test-ledger.tsv](test-ledger.tsv) (480 files) and [test-ledger-tests.tsv](test-ledger-tests.tsv) (4,071 tests), written by `probes/test_ledger.py`: a FIRST classing from each file's text, with the `.loft` tests naming the same rule or issue as candidates (5,164 read: this tree and the suite at its pin).  By file: 26 wrappers (67 tests), 96 with a candidate (1,952), 110 owed (681), 187 output (913), 9 script (102), 30 host tools (300), 22 leaving (56).  Per test inside the files holding loft source: 481 name a rule or issue a `.loft` test names, 2,152 name none — a file's header cites the rule, its tests mostly do not, so the pass reads a file at a time.  The classing is by pattern and a sample of 14 files showed about 3 doubtful (a pin on emitted output read as a candidate, and the reverse): the class is where a row is looked at first, and the verdict goes into `test-ledger-closed.tsv` by hand, which the probe reads back.  Next: the 26 wrappers through `make falsify`, on a local checkout.  **Scripts:** [script-verdicts.tsv](script-verdicts.tsv) gives all 164 a verdict by pattern, and the 44 gate-level ones that read Rust sources a verdict by READING them ([script-verdicts-ruled.tsv](script-verdicts-ruled.tsv), which the probe never overwrites): 21 retarget (5 a path change, 13 the extraction rewritten, 3 the check redesigned), 8 only lose their Rust branch, 6 leave, 4 follow the test runner, 3 need only the binary, 2 only name Rust.  What the reading found is listed under [What the scripts need first](#what-the-scripts-need-first). |
-| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | All 1,480 judged: 222 covered, 969 made, 289 leave; none shown on a defect.  The ledger is reading and may start now (R13); the tests follow in small lots |
+| **P3b — the tests inside `src/`** | A ledger with a row for each of the 1,480 tests P3's ledger does not read, and for the 245 it classes `leaves`: **covered** by a named `.loft` test or suite cell; **made**, where the property still has to hold in the port or the C runtime and nothing asserts it, so a test is written; or **leaves**, where the subject is Rust alone, with the reason.  The property is written down before the verdict: such a test has no counterpart to look up.  Stores and data first (180 of the 1,048 that call Rust functions only: `src/database`, `store.rs`, `data.rs`), since a fault missed there is silent; then the registry and installing; the lexer, parser and variables; the rest. | A `covered` or `made` row is accepted when that test goes red on the defect the Rust test catches.  A row without a verdict is counted, and the count only falls. | All 1,480 judged: 352 covered, 839 made, 289 leave; shown on a defect only where the row's note says so.  The ledger is reading and may start now (R13); the tests follow in small lots |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
 | **P5 — the reference in C** | `bench.c` beside each of the 23 `bench.rs` here: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Built, table owed.  `bench/cref.h` and 23 `bench.c` (6,474 lines): each prints its Rust twin's hash on every row and the same sink at two repetition counts, compiles without warnings under gcc and clang, and is clean under ASan+UBSan.  `stats.py --lanes rust,cref,c,cship` prints `cship/cref` and `cref/rust` per routine; the verdict stays on the Rust twin.  Owed: the table, taken on the owner's machine, and from it the number (open question 2).  To review with the table: where a C programmer does less work than the Rust twin did — one reused buffer for a text per item (`char_roundtrip`, `par_text`, `panel_build`), a fixed table for a hash map (`lru_mixed`) — the C twin runs at 0.15 to 0.4 of the Rust one, and the row is that much harder on loft. |
 | **P5L — the library sweep** | A sweep of its own over the eight `loft-libs-*` repositories, after P5 has set the form of a C twin (R10): the 39 library `bench.rs` (22,420 lines, `std` only) each become a `bench.c`, in the order the portal weighs them, and the Rust twin is deleted in the same change; `loft-libs-net/plugin_runtime`'s two crates are removed, their failure cases (`security_gate.rs`, `limits.rs`) first written into its DESIGN.md as the cases a loader must refuse. | Per package: the `bench.c` prints the hash its `bench.rs` printed, checked before the Rust twin is deleted; G9's command per repository. | Open |
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `library-ci-reusable.yml`, which every library repository calls at `@main`, and `loft-libs-graphics`'s `browser.yml` and `sanitize.yml`, which build loft with cargo themselves, switched before the cut (R7); `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
-| **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
+| **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4), as R22 orders it.  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
 ## What the wrapper tests need first
 
@@ -327,7 +354,8 @@ The second tranche: the 221 tests of `registry*.rs`, `install.rs`, `self_update.
 | The C runtime | 4 | made |
 | The Rust alone | 8 | leaves |
 
-- **Nothing is covered.**  No test that needs no Rust asserts a property of the registry,
+- **Nothing was covered** when this was read; what Part 5 built since is.  No test that needed no Rust asserted a
+  property of the registry,
   the installer, a manifest or a lock file; 141 of the 213 that owe a test guard against a silent fault.
 - **The port's command-line tool has the verbs and not the safeguards**: 770 lines of
   `lil_registry.loft` stand where about 10,000 of Rust do.  It checks no signature, resolves
@@ -365,8 +393,8 @@ them.  The rest is read.
   the walk that finds a text freed on the way to its own return.  Their 12 tests that must
   fire are `made`, by hand, where the reading said `leaves`: what they hold is a property of
   every compiled program.  The other 15 leave.
-- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  For the
-  owner: they are `leaves` if the port's store-records checker is ruled to stand for them.
+- **Three ownership checks of `use_analysis.rs` are not ported** (15 rows, `made`).  R21: they
+  stay owed, as tests of the lifetime report.
 - **Covered rows lean on few files**: 47 of the 52 closure-cell tests on two.
 
 ### The C writer, JSON, file access and the IR readers
@@ -419,8 +447,6 @@ were run are named.
   text, `develop` writes a marker nothing reads, `compat check` prints "compatible",
   `cache prune` empties the live generation too, `--migrate-long` is three text replaces and
   turns `x: longitude` into `x: integeritude`.
-- **No full diagnostic display in the port**: the one-line form only; no caret block, no
-  cascade, no count of errors (11 tests).
 - **The C runtime matches the Rust wherever it was read and is guarded almost nowhere**:
   the arena, the hash, vector growth, the memory limit, the paged reader, the engine host's
   seal and admit, the git query's closed vocabulary.  What a loft program cannot see needs a
@@ -430,42 +456,38 @@ were run are named.
 
 ### The whole ledger
 
-All 1,480 tests inside `src/` have a property and a verdict.
+All 1,467 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 31 | 381 | 227 | — |
-| Not ported: the tool must still do it | — | 300 | 157 | — |
-| The C runtime | 36 | 216 | 135 | — |
-| A loft program can see it | 155 | 72 | 46 | — |
-| The Rust alone | — | — | — | 289 |
-| **1,480** | **222** | **969** | **565** | **289** |
+| The port has a counterpart | 230 | 267 | 155 | — |
+| Not ported: the tool must still do it | — | 213 | 101 | — |
+| The C runtime | 159 | 88 | 57 | — |
+| A loft program can see it | 179 | 48 | 26 | — |
+| The Rust alone | — | — | — | 283 |
+| **1,467** | **568** | **616** | **339** | **283** |
 
-- **Two thirds of what the tests inside `src/` hold is held by nothing else.**  G10 as written
-  asks for 969 tests; that is the size of P3b, and it is far larger than the "small lots"
-  its row foresaw.
-- **Many rows share a test.**  The 300 unported rows are requirements on about twenty
-  features of the tool, and fall to P2 and P4 as those are built.  The 216 of the C runtime
-  wait on one decision, below.  The 381 of the port are the real count of tests to write.
+- **Of 1,467 tests 616 have nothing beside them yet.**  222 were covered when the ledger was
+  read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
+- **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
+  fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real
+  count of tests to write, the latter in C (R17).
 - **291 rows say the port visibly does something else.**  Five were run and differ
   ([PORT_WORK.md](PORT_WORK.md) Parts 6 and 7), three were run and are equal; the rest are
   read, and Parts 5 and 8 list the gravest.
-- **41 of the 222 covered rows rest on the suite's attic**, and 14 on a `.loft` test only a
+- **41 of the 222 rows covered at first rest on the suite's attic**, and 14 on a `.loft` test only a
   Rust harness runs.
-- **Nothing here was shown on a defect.**  A covered row is a reading that a test asserts the
-  property, not a test seen to go red.
+- **Few rows were shown on a defect.**  The tests in `src/c/tests/` were, each on a fault planted in
+  the runtime.  Any other covered row whose note says nothing of it is a reading that a test asserts
+  the property, not a test seen to go red.
 
 For the owner:
 
 1. ~~A C test harness for `src/c`, or more calls in the `crt` shim?~~  Ruled: R17, tests in C.
-2. **Does the port's store-records checker stand for the three checks of
-   `use_analysis.rs`?**  15 rows leave if so; the checker lacks one of the Rust's own rules
-   and has no test, so today it does not.
+2. ~~Does the port's store-records checker stand for the three checks of
+   `use_analysis.rs`?~~  Ruled: R21, yes, on two conditions.
 3. ~~What is a backslash in a path the compiler is given?~~  Ruled: R18, an error.
-4. **Which of the unported features does the tool keep?**  Each one dropped, as R16 dropped
-   `registry.txt`, turns its rows to `leaves`: the debugger, REPL completion, `api_diff`,
-   the profiler, Android packaging, `--html` embeds and fonts, the ESP image gate, the
-   build phase, the crash report, `LOFT_NET_PROFILE`, `gendoc`, `--serve`.
+4. ~~Which of the unported features does the tool keep?~~  Ruled: R20, each one until it is dropped by a ruling of its own.
 
 ## What the scripts need first
 
@@ -509,7 +531,7 @@ switched before the cut, never at it.  "now" in the table reads: once @PLN253 is
 | Step | What | Starts when | Why here |
 |---|---|---|---|
 | **0** | **@PLN253**, and beside it what measures: S2 to S6's reports, the ledger of P3b. | now | Only a file that compiles alone has a time and a memory of its own to work on, and equal C needs no judgement. |
-| **0b** | **The switch**: S1 to S6 hold, S2b with them, then loft in loft decides. | S1–S6 | The Rust beside it shows every difference while it can still be asked. |
+| **0b** | **The switch**: S1 to S7 hold, S2b with them, then loft in loft decides. | S1–S7 | The Rust beside it shows every difference while it can still be asked. |
 | **1** | **P0 — the positions and the pins.**  One session. | now | Every later step is read as a count that falls.  Without the pins nobody can say which push moved one, and @PLN91's tables still describe the tree before parity. |
 | **1** | **P1's probe — the toolchain's own sources through itself** (in flight, the porter). | now | Its answer sizes P1: what is refused, how long a build takes.  Everything in step 3 waits on P1. |
 | **2a** | **P5 — the 23 C twins, the `cref` lane, the table of both ratios.** | now | Needs no fixpoint.  It sets the form P5L copies, and its table is what the open question on @C136's number is ruled from. |
@@ -584,9 +606,10 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
 - **R17 — the C runtime is tested in C (owner, 2026-12-25).**  What a loft program cannot see
   of `src/c` — where a block lies, a capacity, a count of fetches — gets a test in C beside
   the runtime, built with the C compiler alone; the runtime is headers, so a test that includes
-  one reaches its `static` functions.  Tried: twelve lines that claim three records, free the
-  middle one and claim again build with `cc -I src/c` and find the block reused.  Behaviour at
-  the runtime's edge stays a `.loft` test.
+  one reaches its `static` functions.  They are in `src/c/tests/`: `python3 src/c/tests/run.py`
+  builds and runs them in seconds, with the address and undefined-behaviour checkers where the
+  compiler has them, and CI runs it as `pr_checks.py c-runtime`.  Behaviour at the runtime's edge
+  stays a `.loft` test.
 - **R18 — a path is spelled with `/`, and `\` is an error (owner, 2026-12-25).**  On every host,
   on the command line and in a program.  The Windows port turns `/` into the host's separator
   where it calls the host; the Unix path is the one kept fast.  It replaces `@FR-Path-Sep`,
@@ -597,14 +620,47 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   opposite.
 - **R19 — a second spelling is looked for only where a name is created (owner, 2026-12-25).**
   On a host whose file system keeps case apart, a read of `B.txt` beside `b.txt` fails without
-  the check, so only the log line goes; run on both compilers.  `@FR-Path-Case` asks the
-  refusal for reading too, and is to say this.  In the C runtime a path that exists goes from
+  the check, so only the log line goes; run on both compilers.  `@FR-Path-Case` says so, and both
+  compilers do it.  `delete`, `rmdir` and `move` still look before they answer `Other`, which the
+  suite's cell pins; an existing name costs them one question to the file system.  In the C runtime a path that exists goes from
   1,361 ns to 827, a missing one in a directory of 300 files from 47,579 to 735.  macOS and
   Windows fold case and keep the full check.
+- **R20 — an unported feature exists before the cut unless it is dropped by name (owner,
+  2026-12-25).**  The debugger, REPL completion, `api_diff`, the profiler, Android packaging,
+  `--html` embeds and fonts, the ESP image gate, the build phase, the crash report,
+  `LOFT_NET_PROFILE` and `gendoc` keep their rows as `made`.  A feature may be dropped, with
+  care and never several at once: one ruling each, after a look at who uses it, as R16 was.
+  It is dropped from the Rust first, so loft in loft is always built to equal the Rust that is
+  there; its rows turn to `leaves` when the Rust no longer has it.
+  Taking it out there shows its full effect — each test, document, script and library that
+  leaned on it — while the code is still at hand to put back.
+  Time does not weigh against keeping one.
+- **R21 — the lifetime report takes the place of the three ownership checks of
+  `use_analysis.rs` (owner, 2026-12-25).**  A use after free and a double free are found during
+  development and testing, and the tool that explains a lifetime stays.  `introspect
+  --show-ownership` prints the lines of `LOFT_LIFETIME_CHECK` for the function it shows, in the
+  Rust first, then in the port; the three checks go after that.  Their 15 rows stay `made`, as
+  tests of the report.  With a guarded free made plain in one function at a time, 128 places in
+  `tests/scripts`, the store-records checker reported 40 and the three checks 4, none of them
+  alone; of 60 such programs run, the 10 that broke are the 10 it reported; the three checks
+  also warned on 2 of 120 clean programs.  Two conditions, both before the switch (S7): the
+  port's checker finds the same faults at those places, and the port's interpreter reports both
+  kinds under `LOFT_STRICT_STORES` and `LOFT_POISON`.  Measured the same day: the first holds
+  (Part 9 of [PORT_WORK.md](PORT_WORK.md)); of the second, the double free is reported, the use
+  after free is not.
+- **R22 — the Rust project is `loft-lang/loft-rust`, read-only (owner, 2026-12-25).**  It is the
+  whole tree with its history at the cut tag (R4).  In this order: the owner makes the repository
+  with Actions off, since 30 workflows start on a push or a clock, `release.yml` on a `v*` tag;
+  the mirror is pushed; one commit on top names the Rust version in `rust-toolchain.toml`, which
+  asks for the newest stable today, and points the README at loft; the build and the suite pass
+  there once (G6); then GitHub's archive setting goes on.  The crates are not stored with it:
+  `Cargo.lock` holds the 189 to their versions, and a copy of them is 310 MB.
 
 ## Open design questions
 
-1. **Its name and home** (`loft-lang/loft-rust` is the working name).
+The smaller ones, each with what is worked to meanwhile, are in [QUESTIONS.md](QUESTIONS.md).
+
+1. ~~Its name and home.~~  Ruled: R22, `loft-lang/loft-rust`, read-only.
 2. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
    the number that leaves today's list of defects as it is.  Ruled once P5's table exists.
 

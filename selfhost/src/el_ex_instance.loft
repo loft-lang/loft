@@ -300,6 +300,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     el::refuse(e, "a generic call whose argument types bind no type");
     return -1;
   }
+  // A `&` parameter links its argument's own place, so no width is taken for another there.
+  if len([for lp in tmpl.attributes if !lp.hidden && (lp.typedef[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 1 && report_binding_clash(e, g, types) {
+    e.reported_binding_clash = true;
+    return -1;
+  }
   in_template = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
   unbound: vector<text> = [];
   for bt in b!.types {
@@ -396,7 +401,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   }
   if why != "" {
     if nm != "" && el::def_nr(e, nm) < 0 {
-      e.refused_instances += [signature_instance(e, g, fb, nm)];
+      refused = signature_instance(e, g, fb, nm);
+      e.refused_instances += [refused];
       mint_wrappers_of_refused(e, g, fb.vars, fb.types);
     }
     el::refuse(e, why);
@@ -479,9 +485,12 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
 // second-pass body was read — a template declared below its caller — is filled from that body
 // (loft#1023).
 // Template `g`'s second-pass body is read: this run read it, or it came with the standard
-// library's image (the warm start's templates carry their bodies).
+// library's image (the warm start's templates carry their bodies), or it was placed from its
+// file's header (`Data::final_templates`).
 pub fn has_body(e: el::El, g: integer) -> boolean {
-  e.bodies2.contains(g) || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+  e.bodies2.contains(g)
+    || (!e.default && el::def(e, g).source == el::STD_SOURCE)
+    || (len(el::def(e, g).code) > 0 && e.placed.placed_sources.contains(el::def(e, g).source))
 }
 
 pub fn rebuild_stale(e: el::El) {
@@ -1746,8 +1755,8 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       ops: vector<ir::Node> = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }];
       b = el_types::base(bound);
       if bl.name == "tvselect" && len(ops) >= 3 {
-        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => ssn, _ => -1 };
-        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => shn, _ => e.source };
+        sel_src = match el_ir::unspan(ops[0]!) { NdInt { n: ssn } => el_dispatch::file_of_member(e, ssn, -1), _ => -1 };
+        sel_home = match el_ir::unspan(ops[1]!) { NdInt { n: shn } => el_dispatch::file_of_member(e, shn, e.source), _ => e.source };
         sel_name = match el_ir::unspan(ops[2]!) { NdText { s: snm } => snm, _ => "" };
         sel_list: vector<ir::Node> = [];
         sel_tps: vector<ir::TypeT> = [];
@@ -2225,7 +2234,7 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &par
         match el_ir::unspan(a) {
           NdCall { def_nr: op, args: cargs } => if el::def(e, op).name == "OpCreateStack" && len(cargs) > 0 {
             match el_ir::unspan(cargs[0]!) {
-              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (el_ex_call::param_rebinds_owned(e, callee, w)[a#index] ?? false) {
+              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (param_walk::query(e.b, callee, w)[a#index] ?? false) {
                 out += [v];
               },
               _ => {}
@@ -2248,7 +2257,7 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
   sets: vector<BoundSet> = [];
   collect_sets(code, sets);
   rebound: vector<integer> = [];
-  pw = param_walk::new();
+  pw = param_walk::new(param_walk::REBINDS_OWNED);
   collect_amp_rebound(e, code, rebound, pw);
   kept: vector<integer> = [];
   for x in xs {

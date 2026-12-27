@@ -90,15 +90,10 @@ range, so a failing cell names a gap in that window, not a missing mechanism.
 
 ### A2  Logger: hot-reload, run-mode helpers, release + debug flags
 **Sources:** [LOGGER.md](LOGGER.md) § Remaining Work
-**Description:** Four independent additions to the logging system.  The core framework
+**Description:** Three independent additions to the logging system.  The core framework
 (production mode, source-location injection, log file rotation, rate limiting) is shipped;
 these are the remaining pieces.
 **Fix path:**
-
-**A2.1 — Wire hot-reload** (`src/native.rs`):
-Call `lg.check_reload()` at the top of each `n_log_*`, `n_panic`, and `n_assert` body so
-the config file is re-read at most every 5 s.  `check_reload()` is already implemented.
-*Tests:* write a config file; change the level mid-run; verify subsequent calls respect the new level.
 
 **A2.2 — `is_production()` and `is_debug()` helpers** (`src/native.rs`, `default/01_code.loft`):
 Two new loft natives read `stores.run_mode`.  The `RunMode` enum replaces the current

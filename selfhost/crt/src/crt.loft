@@ -167,6 +167,21 @@ fn c_stack_free(store: integer);
 fn c_set_pc(pc: integer);
 #c "loft_crt_set_pc" "void(int64_t)"
 
+fn c_watch(strict: boolean, poison: boolean);
+#c "loft_crt_watch" "void(int64_t, int64_t)"
+
+fn c_strict_enabled() -> integer;
+#c "loft_crt_strict_enabled" "int64_t()"
+
+fn c_watch_step(pc: integer) -> integer;
+#c "loft_crt_watch_step" "int64_t(int64_t)"
+
+fn c_strict_count() -> integer;
+#c "loft_crt_strict_count" "int64_t()"
+
+fn c_strict_take(out: vector<integer>) -> integer;
+#c "loft_crt_strict_take" "int64_t(int64_t*, int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -418,6 +433,36 @@ pub fn set_pc(pc: integer) {
   c_set_pc(pc);
 }
 
+// A run begins: are the checks of `LOFT_STRICT_STORES` and `LOFT_POISON` on for the program's
+// stores?  Under the first each operator tells its position before it runs (`watch_step`).
+pub fn watch(strict: boolean, poison: boolean) {
+  c_watch(strict, poison);
+}
+
+// Does this run ask for the strict check (`LOFT_STRICT_STORES`)?
+pub fn strict_on() -> boolean {
+  c_strict_enabled() != 0
+}
+
+// The next operator starts at `pc`: how many uses of a freed store wait to be told.
+pub fn watch_step(pc: integer) -> integer {
+  c_watch_step(pc)
+}
+
+// How many uses of a freed store the run made.
+pub fn strict_count() -> integer {
+  c_strict_count()
+}
+
+// The parts `strict_take` writes: the reference's three, the store's type, and the positions
+// where the store was made, freed and used (0: not known).
+pub STRICT_PARTS = 7;
+
+// The oldest use of a freed store not told yet, into `out`; false when there is none.
+pub fn strict_take(out: vector<integer>) -> boolean {
+  c_strict_take(out) != 0
+}
+
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
 pub fn lock_constant(store: integer) {
   c_lock_constant(store);
@@ -563,6 +608,8 @@ fn c_par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: in
 #c "loft_crt_par_row" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer);
 #c "loft_crt_par_row_wide" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_par_pack(io: vector<integer>, tp: integer, size: integer);
+#c "loft_crt_par_pack" "void(int64_t*, int64_t, int64_t, int64_t)"
 fn c_par_row_tuple(store: integer, rec: integer, pos: integer, stk: integer, at: integer, plan: vector<integer>);
 #c "loft_crt_par_row_tuple" "void(int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_group_finish(elem: integer, held: integer, nullable: integer, ps: integer, pr: integer, pp: integer, rs: integer, rr: integer, rp: integer, m: vector<integer>);
@@ -901,8 +948,29 @@ pub fn ref_text_append_view(s: integer, r: integer, p: integer, stk: integer, at
   c_ref_text_append_view(s, r, p, stk, at);
 }
 
+// The bits of a C `long`, and whether a plain `char` has a sign, on this machine.
+pub fn c_long_bits() -> integer;
+#c "loft_crt_long_bits" "int64_t()"
+
+pub fn c_char_signed() -> boolean;
+#c "loft_crt_char_signed" "int64_t()"
+
 fn c_c_call(stk: integer, top: integer, sym: text, symlen: integer, args: text, nargs: integer, ret_bits: integer, ret_signed: boolean, idx: integer, ok: vector<integer>) -> integer;
 #c "loft_crt_c_call" "int64_t(int64_t, int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t*, int64_t)"
+
+fn c_library(name: text, nl: integer, pkg: text, pl: integer, cands: text, cl: integer, syms: text, sl: integer, optional: boolean) -> integer;
+#c "loft_crt_library" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+
+// A C library of the running program: `name` as its package at `pkg` declares it, `cands` the files
+// or sonames to try, `syms` the symbols its package binds.  False where it does not open.
+pub fn library(name: text, pkg: text, cands: vector<text>, syms: vector<text>, optional: boolean) -> boolean {
+  cs = cands.join("\n");
+  ss = syms.join("\n");
+  c_library(name, name.size(), pkg, pkg.size(), cs, cs.size(), ss, ss.size(), optional) != 0
+}
+
+pub fn libraries_clear();
+#c "loft_crt_libraries_clear" "void()"
 
 // A program's own `#c` binding called on its arguments under `top` (`State::c_call_native`):
 // the answer, `ok[0]` -1 where the symbol was not found.
@@ -1076,6 +1144,13 @@ pub fn par_row(store: integer, rec: integer, pos: integer, esize: integer, stk: 
 // A `par` row passed wide: `n` bytes of the row copied to stack `at`.
 pub fn par_row_wide(store: integer, rec: integer, pos: integer, stk: integer, at: integer, n: integer) {
   c_par_row_wide(store, rec, pos, stk, at, n);
+}
+
+// A `par` worker's record result `io[0..3]`, of type `tp` and `size` bytes, moved into the store
+// its queue's rows are packed in, `io[3..6]` — made here for the first of them.  Both are written
+// back.
+pub fn par_pack(io: vector<integer>, tp: integer, size: integer) {
+  c_par_pack(io, tp, size);
 }
 
 // A tuple row re-laid out for a worker taking the tuple, by the image's plan
@@ -2912,6 +2987,30 @@ fn c_unset_env(name: text, nlen: integer);
 fn c_chmod_exec(path: text, plen: integer) -> integer;
 #c "loft_crt_chmod_exec" "int64_t(const char*, int64_t)"
 
+fn c_foreground(words: text, wlen: integer, ms: integer) -> integer;
+#c "loft_crt_foreground" "int64_t(const char*, int64_t, int64_t)"
+
+// Run a program — its name and its arguments — in this one's place: with its input, its terminal and its
+// output, which is seen as it is written.  Its exit code, 256 and the signal that ended it (which
+// no program can answer), 124 when it was stopped after `ms` (0: it may take as long as it likes), -1 when
+// it cannot be started.
+pub fn foreground(words: vector<text>, ms: integer = 0) -> integer {
+  all = "";
+  for w in words { all += "{w}\0"; }
+  c_foreground(all, all.size(), ms)
+}
+
+fn c_error_is_terminal() -> integer;
+#c "loft_crt_error_is_terminal" "int64_t(void)"
+
+pub fn error_is_terminal() -> boolean { c_error_is_terminal() != 0 }
+
+fn c_fault_chain(lines: text, len: integer);
+#c "loft_crt_fault_chain" "void(const char*, int64_t)"
+
+// What a fault the runtime tells ends with: the calls the program is in.
+pub fn fault_chain(lines: text) { c_fault_chain(lines, lines.size()); }
+
 pub fn set_env(name: text, val: text) {
   c_set_env(name, name.size(), val, val.size());
 }
@@ -2922,6 +3021,32 @@ pub fn unset_env(name: text) {
 
 pub fn chmod_exec(path: text) -> boolean {
   c_chmod_exec(path, path.size()) != 0
+}
+
+fn c_own_file(path: text, plen: integer) -> integer;
+#c "loft_crt_own_file" "int64_t(const char*, int64_t)"
+
+fn c_windows() -> integer;
+#c "loft_crt_windows" "int64_t()"
+
+// Does this run on Windows?  No loft function says: a program answers alike on every platform
+// (`path_sep()` is '/' there too), and the tool asks for the names of the files it makes.
+pub fn windows() -> boolean {
+  c_windows() != 0
+}
+
+fn c_close_file(path: text, plen: integer) -> integer;
+#c "loft_crt_close_file" "int64_t(const char*, int64_t)"
+
+// Is `path` a file loft may run or link because it kept it itself: no link, this user's own, closed to
+// everybody else?  (A project's `.loft/cache` can come with the project.)
+pub fn own_file(path: text) -> boolean {
+  c_own_file(path, path.size()) != 0
+}
+
+// Close `path` to everybody else.
+pub fn close_file(path: text) -> boolean {
+  c_close_file(path, path.size()) != 0
 }
 
 fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;
@@ -2942,4 +3067,67 @@ pub fn claim(path: text, wait_ms: integer) -> integer {
 
 pub fn unclaim(h: integer, path: text) {
   c_unclaim(h, path, path.size());
+}
+
+fn c_strict_reset();
+#c "loft_crt_strict_reset" "void()"
+
+fn c_strict_violations() -> integer;
+#c "loft_crt_strict_violations" "int64_t()"
+
+fn c_poison_enabled() -> integer;
+#c "loft_crt_poison_enabled" "int64_t()"
+
+fn c_nstores() -> integer;
+#c "loft_crt_nstores" "int64_t()"
+
+pub fn strict_reset() {
+  c_strict_reset();
+}
+
+pub fn strict_violations() -> integer {
+  c_strict_violations()
+}
+
+pub fn poison_enabled() -> boolean {
+  c_poison_enabled() != 0
+}
+
+pub fn nstores() -> integer {
+  c_nstores()
+}
+
+fn c_log_reset();
+#c "loft_crt_log_reset" "void()"
+
+fn c_live_texts() -> integer;
+#c "loft_crt_live_texts" "int64_t()"
+
+fn c_release_halted_text_slot(store: integer, at: integer);
+#c "loft_crt_release_halted_text_slot" "void(int64_t, int64_t)"
+
+fn c_text_tl_reset();
+#c "loft_crt_text_tl_reset" "void()"
+
+fn c_text_tl_summary();
+#c "loft_crt_text_tl_summary" "void()"
+
+pub fn log_reset() {
+  c_log_reset();
+}
+
+pub fn live_texts() -> integer {
+  c_live_texts()
+}
+
+pub fn release_halted_text_slot(store: integer, at: integer) {
+  c_release_halted_text_slot(store, at);
+}
+
+pub fn text_tl_reset() {
+  c_text_tl_reset();
+}
+
+pub fn text_tl_summary() {
+  c_text_tl_summary();
 }

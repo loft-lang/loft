@@ -23,10 +23,10 @@
 #     emitter registry — reads as possibly lost at exit; measured at 179 records on a clean
 #     run.  `--errors-for-leak-kinds=definite` is that decision, spelled where valgrind
 #     reads it.
-#   * the one suppression (scripts/valgrind.supp) is the deliberate interning of a declared
-#     text field default — bounded, one block per field, the same frame the ASan leak gate
-#     names.  It suppresses nothing else on purpose: see the file for the text-buffer class
-#     LSan hides and this sweep does not.
+#   * two suppressions (scripts/valgrind.supp): the deliberate interning of a declared text
+#     field default — bounded, one block per field, the same frame the ASan leak gate names —
+#     and one comparison the compiler makes before the test that decides it.  Nothing else, on
+#     purpose: see the file for the text-buffer class LSan hides and this sweep does not.
 #   * loft's own store arena is INVISIBLE to memcheck (DEBUG_STORES.md § Debugging store-ownership
 #     bugs): a leaked or over-freed STORE is a wrong answer, never a valgrind error.  That
 #     half of the memory gate is `M-leaks` under `LOFT_STRICT_STORES=1`, not this one.

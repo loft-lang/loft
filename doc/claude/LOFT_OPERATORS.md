@@ -271,6 +271,18 @@ misses: integer? = null;
 misses += 1;                // null  — no `?`, so the null propagates through `+`
 ```
 
+**A right side that changes the place it is added to is refused.** `o.n += f(o)`, where `f`
+writes `o.n`, does not say which value counts, so take the value first:
+
+```loft
+x = f(o);
+o.n += x;
+```
+
+The same goes for `o.n = o.n + f(o)`, for every operator and every type, and for a list handed to
+a function that appends to it (`lines += [flush(word, lines)]`). A function of the same file that
+writes another field of `o` is fine (@C215, `@FR-E-Asgn-Compound`).
+
 `(a ?? d) += e` is refused rather than guessed: it names two values and no place, so it takes
 no assignment at all. A place whose **address calls a function** is fine — `w[idx()]? += 1`
 calls `idx()` once, as [@C92](DESIGN_DECISIONS.md) requires of every compound assignment.

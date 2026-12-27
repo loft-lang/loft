@@ -266,7 +266,7 @@ pub fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: 
   if reader {
     return "";
   }
-  loft_fn = binds::is_loft_defined(def) && !nm.starts_with("Op");
+  loft_fn = binds::loft_defined(b, op) && !nm.starts_with("Op");
   for i in 0..len(args) {
     if !arg_reaches(b, f, cx, args[i]!, rd) {
       continue;
@@ -556,7 +556,7 @@ pub fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, a
   if nm == "OpRefFromChildRec" || nm == "OpDistinctStore" || nm == "OpRefAlias" || (own::has(cx.frees, op) && len(args) > 0 && mine(args[0]!, wx)) {
     return "";
   }
-  owners_only = !binds::is_loft_defined(def) || nm.starts_with("Op");
+  owners_only = !binds::loft_defined(b, op) || nm.starts_with("Op");
   reaching: vector<ir::Node> = [];
   for a in args {
     if arg_reaches(b, f, cx, a, wx.rd) {

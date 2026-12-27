@@ -257,7 +257,7 @@ pub(super) fn run_scan_phase(
             orig_vars.var_count(),
             data,
         ),
-        written_through: crate::use_analysis::written_through_locals(orig_code, data),
+        written_through: super::view_walk::frame_writes(orig_code, orig_vars, data),
         // Filled below, from the working copy that records which views are materialised.
         capture_build_backing: crate::variables::CaptureBuilds::default(),
         arm_released_records: HashSet::default(),
@@ -302,6 +302,8 @@ pub(super) fn run_scan_phase(
         witness_aliases: HashMap::default(),
         arm_lift_temps: HashSet::default(),
         handed_off: HashMap::default(),
+        par_rows: HashMap::default(),
+        par_unreached: HashMap::default(),
         per_path_pairs: HashSet::default(),
         handle_views: HashSet::default(),
         owned_handle_members: HashSet::default(),
@@ -334,6 +336,11 @@ pub(super) fn run_scan_phase(
             // scan's stack, which is empty here.
             scopes.var_scope.insert(buffer, 1);
             scopes.materialise_buffers.insert(v, buffer);
+            super::capture_builds::note_materialised_backing(
+                &mut scopes.capture_build_backing,
+                v,
+                buffer,
+            );
         }
     }
     // The holders of the step vectors a borrowing binding takes, for the same reason.
@@ -558,6 +565,9 @@ pub(super) fn run_scan_phase(
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
         .collect();
+    for v in hooked_par_rows(orig_code, &function, data) {
+        function.mark_par_row(v);
+    }
     let mut stopped: Vec<u16> = scopes
         .per_path_pairs
         .iter()
@@ -992,19 +1002,65 @@ fn whole_value_hoists_in(code: &Value, function: &Function, data: &Data) -> Hash
             whole.insert(*v);
         }
     });
-    if whole.is_empty() {
-        return whole;
+    if !whole.is_empty() {
+        // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+        code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan()
+                && whole.contains(v)
+                && tails(rhs, function, data).is_none()
+            {
+                whole.remove(v);
+            }
+        });
     }
-    // A `None` bind disqualifies; a bind that is only null neither makes nor breaks it.
+    // A `par` loop's result is a whole value of its row under a name of the lowering's, bound
+    // once: a hoist by the same reading.
+    let row = data.def_nr("n_parallel_buf_get_ref");
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && whole.contains(v)
-            && tails(rhs, function, data).is_none()
+            && reads_par_row(rhs, row)
         {
-            whole.remove(v);
+            whole.insert(*v);
         }
     });
     whole
+}
+
+/// `@FR-H-Drop`, loft#3053 — the rows whose hook the scope pass runs at their round's end.
+/// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
+fn hooked_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_PAR_ROW_HOOK").is_some()) {
+        return Vec::new();
+    }
+    droppable_par_rows(code, function, data)
+}
+
+/// `@FR-H-Drop` — the variables bound to a row of a `par` loop that owns its rows (the row count is
+/// all they view) and whose type runs a hook at its end.  A worker's answer that is the caller's own
+/// record views that record too, and the caller releases it.
+pub(crate) fn droppable_par_rows(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    let mut out = Vec::new();
+    let row = data.def_nr("n_parallel_buf_get_ref");
+    code.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n.unspan()
+            && reads_par_row(rhs, row)
+            && matches!(function.tp(*v).depend()[..], [len] if function.label(len).starts_with("_par_len_"))
+            && data.release_cascade_nr(function.tp(*v)) != u32::MAX
+        {
+            out.push(*v);
+        }
+    });
+    out
+}
+
+/// Does `rhs` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+/// collection its result record holds?
+fn reads_par_row(rhs: &Value, row: u32) -> bool {
+    match rhs.unspan() {
+        Value::Call(d, _) if *d == row => true,
+        Value::Call(_, args) => args.first().is_some_and(|a| reads_par_row(a, row)),
+        _ => false,
+    }
 }
 
 /// The compiler temps a value block binds from a PROJECTION and hands back as its tail — `{

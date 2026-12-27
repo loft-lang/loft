@@ -98,7 +98,7 @@ struct Found {
 }
 
 // The operators this pass reads and writes.
-struct HandOps { child_rec: integer, set_ref: integer, database: integer, get_field: integer, is_null: integer, free: integer, free_if: integer }
+struct HandOps { child_rec: integer, set_ref: integer, database: integer, get_field: integer, is_null: integer, free: integer, free_if: integer, distinct: integer }
 
 // The frame's name for a store a closure may take.  A move writes null to the name it leaves, so one
 // name at most owns the store, and a release of the frame's names frees what no closure took.
@@ -149,7 +149,7 @@ fn hand_ops(b: ir::Bundle) -> HandOps {
   HandOps {
     child_rec: scope_fn::def_nr(b, "OpChildRec"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), database: scope_fn::def_nr(b, "OpDatabase"),
     get_field: scope_fn::def_nr(b, "OpGetField"), is_null: scope_fn::def_nr(b, "OpRefIsNull"), free: scope_fn::def_nr(b, "OpFreeRef"),
-    free_if: scope_fn::def_nr(b, "OpFreeRefIfDistinct")
+    free_if: scope_fn::def_nr(b, "OpFreeRefIfDistinct"), distinct: scope_fn::def_nr(b, "OpDistinctStore")
   }
 }
 
@@ -944,6 +944,19 @@ fn after(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, op: ir::Node) -> 
   out
 }
 
+// The local a release first asks a closure's slot about (`if <built and held elsewhere> …`), or -1.
+fn asks_a_slot(n: ir::Node, o: HandOps) -> integer {
+  match n {
+    NdIf { cond: ask } => {
+      match scope_fn::unspan(ask) {
+        NdIf { t: elsewhere } => called_with(elsewhere, o.distinct, 0),
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
 // `items` and then `n0`, or `n0` alone where there are none.
 fn ahead(items: vector<ir::Node>, n0: ir::Node) -> ir::Node {
   if len(items) == 0 { n0 } else { ir::NdInsert { items: items + [n0] } }
@@ -984,6 +997,25 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, aro
         return ir::NdInsert { items: hand_over(m, o, g) + [ir::NdCall { def_nr: m.names.free, args: [ir::NdVar { n: owns(g.owner, k) }] }] };
       }
       break;
+    }
+  }
+  // A release that asks a closure's slot whether it holds the store asks the owning name instead,
+  // which is null once a build took it: the slot names one store, and the frame may still own
+  // another (loft#3125).
+  asked = asks_a_slot(n0, o);
+  for g in m.given {
+    k = if asked < 0 { -1 } else { made_at(g.owner, asked) };
+    if k >= 0 {
+      match n0 {
+        NdIf { t: release } => {
+          return ir::NdIf {
+            cond: ir::NdCall { def_nr: o.is_null, args: [ir::NdVar { n: owns(g.owner, k) }] },
+            t: ir::NdNull,
+            f: place(m, b, f, o, release, around, in_loop)
+          };
+        },
+        _ => {}
+      }
     }
   }
   // A release of the store frees what the frame still owns.

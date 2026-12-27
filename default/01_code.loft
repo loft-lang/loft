@@ -138,12 +138,11 @@ pub interface Scalable {
 }
 
 /// Types that format in `"{x}"` and convert with `x as text`.
-/// Every scalar, `text`, struct, enum, variant and `vector` satisfies `Printable` with
-/// the built-in rendering; a type's own `operator to_text(self: T) -> text` (or
+/// Every scalar, `text`, struct, enum, variant, `vector` and keyed collection satisfies
+/// `Printable` with the built-in rendering; a type's own `operator to_text(self: T) -> text` (or
 /// `operator to_text(self: T, spec: text) -> text`) replaces it for `"{x}"` and `x as text`.
 /// `"{x:j}"` always writes the built-in JSON form.  A struct with a plain `fn to_text`
-/// does not satisfy it until that is written with `operator`; a `hash` or a `sorted` has
-/// no text rendering and does not satisfy it.
+/// does not satisfy it until that is written with `operator`.
 // @FR-G-Sat-Print
 pub interface Printable {
   operator to_text(self: Self) -> text
@@ -2589,7 +2588,7 @@ pub fn contains < T: Equatable > (self: const vector<T>, value: T) -> boolean {
 }
 #pure
 /// Smallest element in a vector, or null when the vector is empty (the type is
-/// honest about the empty case).  Works on any Ordered type (op <).
+/// honest about the empty case).  Works on any Ordered type (one with `<`).
 /// Example: @STD-004
 pub fn min_of < T: Ordered > (v: const vector<T>) -> T? {
   result = v[0];
@@ -2600,7 +2599,7 @@ pub fn min_of < T: Ordered > (v: const vector<T>) -> T? {
 }
 #pure
 /// Largest element in a vector, or null when the vector is empty (the type is
-/// honest about the empty case).  Works on any Ordered type (op <).
+/// honest about the empty case).  Works on any Ordered type (one with `<`).
 /// Example: @STD-004
 pub fn max_of < T: Ordered > (v: const vector<T>) -> T? {
   result = v[0];
@@ -2654,8 +2653,8 @@ fn null_first_less < T: Ordered > (a: T?, b: T?) -> boolean {
 }
 
 /// Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `<`
-/// (`Ordered`) — a struct defining `op <` sorts by it — and is stable: elements that compare
-/// equal keep their order.  A null element sorts first.
+/// (`Ordered`) — a struct defining `operator compare` sorts by it — and is stable: elements that
+/// compare equal keep their order.  A null element sorts first.
 pub fn sort < T: Ordered > (self: vector<T>) {
   // The runtime sorts integer, float, single and text itself (`#builtin`); this body is the
   // sort for every other element: a bottom-up merge that moves elements by copy, through `<`.
@@ -2845,8 +2844,8 @@ pub fn tree_walk < T: Walkable > (wk_root: T, cap: integer) -> vector<T> {
 ///
 /// `assert(got == want, "…")` puts the expected value in the CONDITION, so a failure says
 /// what was got and leaves the reader to recover what was wanted by reading the expression.
-/// This says both.  Works on any type that is `Equatable` (op ==) and `Printable`
-/// (to_text) — every built-in scalar, and a user type defining both.
+/// This says both.  Works on any type that is `Equatable` (every type is) and `Printable`:
+/// every scalar, `text`, struct, enum, `vector` and keyed collection, with nothing to define.
 ///
 /// Failure behaves exactly as `assert` does, because it IS `assert`: the run aborts (and in
 /// `--production` logs an error instead), and the reported position is the CALLER's, not
@@ -2854,13 +2853,6 @@ pub fn tree_walk < T: Walkable > (wk_root: T, cap: integer) -> vector<T> {
 /// manually.
 ///
 pub fn assert_eq < AssertValue: Equatable + Printable > (got: AssertValue, want: AssertValue, what: text, file: text, line: integer) {
-  // The type variable is spelled `AssertValue` and NOT `T` on purpose, and a stdlib
-  // generic bound to a common method needs the same treatment.  A type variable's bound
-  // stubs are keyed by its NAME (`t_1T_to_text`), so every generic spelling its variable
-  // `T` shares one namespace with a user `struct T` — and a bound declaring a method as
-  // common as `to_text` or `op ==` then blocks that struct from defining its own: with
-  // these bounds on `T`, a user struct named `T` formats as EMPTY and cannot declare
-  // `to_text` at all.
   if got != want {
     if what == "" {
       assert(false, "got {got}, want {want}", file, line);
