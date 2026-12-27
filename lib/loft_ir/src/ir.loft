@@ -570,7 +570,14 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
+  // What the C is built into: a program of this machine, a WASI module, or a page's module, which
+  // opens no library and waits by giving the stack back (`cgen_page.loft`).
+  pub target: integer,
 }
+
+pub const HOST = 0;
+pub const WASM = 1;
+pub const PAGE = 2;
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
 // rewritten or optional wrapper; -1 for any other type.
@@ -655,7 +662,7 @@ pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
 // schema for the same graph falls out of it
 // The empty bundle a program image is read into (`load.loft`).
 pub fn empty_bundle() -> Bundle {
-  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [] }
+  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [], target: HOST }
 }
 
 // @PLN91 the RUN image (`loft --emit-run-image`): the bytecode the Rust writer produced

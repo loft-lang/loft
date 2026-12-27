@@ -1,0 +1,536 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F54 — a browser page around a program's wasm module: what `loft.toml` declares for it (`[[font]]`,
+// `[[embed]]`, `[wasm.bridge] host_js`), the scripts it runs on (`doc/loft-*.js`) and the one file all of
+// it is written into (`doc/loft-page.html.in`).
+//
+// A program finds in the page what it finds on the desktop, under the same name: a file by the path it
+// passes, a font by the base name of the file it opens.  Neither says a thing when the name is another, so
+// a declaration that cannot hold is refused before the module is built.
+
+use process;
+use crt;
+use lil_manifest;
+use lil_shim;
+use lil_app_files;
+use lil_wasm;
+
+// One `[[font]]`; "" for what it does not say.
+pub struct Font {
+  // The CSS family, which is also what the program looks the font up by.
+  pub family: text,
+  // The file the program opens on every other target.
+  pub native: text,
+  // A font file the page fetches, or a provider's stylesheet.
+  pub url: text,
+  pub stylesheet: text,
+}
+
+// One `[[embed]]`: the path the program passes, and where the bytes are when the page is built.
+pub struct Embed {
+  pub path: text,
+  pub source: text,
+  // The directory both are read from: the program's own for the program's manifest, a library's for its.
+  pub root: text,
+}
+
+pub struct Declared {
+  pub fonts: vector<Font>,
+  pub embeds: vector<Embed>,
+  // The scripts of the libraries, in the order they are used.
+  pub scripts: vector<text>,
+}
+
+// A file the page carries, by its key in the page's own file system.
+pub struct PageFile {
+  pub key: text,
+  pub source: text,
+}
+
+// ---- What the manifests declare ----
+
+fn add_font(d: Declared, f: Font) {
+  for o in d.fonts { if o == f { return; } }
+  d.fonts += [f];
+}
+
+fn add_embed(d: Declared, e: Embed) {
+  for o in d.embeds { if o == e { return; } }
+  d.embeds += [e];
+}
+
+// What `content` adds to `d`, its files read from `root`; its script only as a library's (`bridge`, the
+// library's directory, "" for the program's own manifest).
+pub fn declare(d: Declared, content: text, root: text, bridge: text) {
+  fonts: vector<Font> = [];
+  embeds: vector<Embed> = [];
+  table = "";
+  for line in lil_manifest::statements(content) {
+    if line.starts_with("[") {
+      table = line;
+      if table == "[[font]]" { fonts += [Font { family: "", native: "", url: "", stylesheet: "" }]; }
+      if table == "[[embed]]" { embeds += [Embed { path: "", source: "", root: root }]; }
+      continue;
+    }
+    eq = line.find("=") ?? -1;
+    if eq < 1 { continue; }
+    key = line[0..eq].trim();
+    v = lil_manifest::quoted_text(line[eq + 1..line.size()]);
+    if table == "[[font]]" {
+      at = len(fonts) - 1;
+      if key == "family" { fonts[at].family = v; }
+      if key == "native" { fonts[at].native = v; }
+      if key == "url" { fonts[at].url = v; }
+      if key == "stylesheet" { fonts[at].stylesheet = v; }
+    } else if table == "[[embed]]" {
+      at = len(embeds) - 1;
+      if key == "path" { embeds[at].path = v; }
+      if key == "source" { embeds[at].source = v; }
+    } else if table == "[wasm.bridge]" && key == "host_js" && bridge != "" {
+      script = "{bridge}/{v}";
+      if !d.scripts.contains(script) { d.scripts += [script]; }
+    }
+  }
+  for f in fonts { add_font(d, f); }
+  for e in embeds { add_embed(d, e); }
+}
+
+// The directory above `at` that holds a manifest; "" for none.
+fn package_of(file_name: text) -> text {
+  at = file_name.dir();
+  for _ in 0..64 {
+    if exists(if at == "" { "loft.toml" } else { "{at}/loft.toml" }) { return if at == "" { "." } else { at }; }
+    if at == "" || at == "/" { return ""; }
+    at = at.dir();
+  }
+  ""
+}
+
+fn read_text(path: text) -> text { file(path).content() ?? "" }
+
+// What the program and the packages it uses declare; `sources` is every file the program is made of.
+pub fn declared(program: text, sources: const vector<text>) -> Declared {
+  d = Declared { fonts: [], embeds: [], scripts: [] };
+  own = package_of(program);
+  // The program's own paths are from the program, as the program itself passes them.
+  if own != "" { declare(d, read_text("{own}/loft.toml"), program.dir(), ""); }
+  seen: vector<text> = [];
+  for s in sources {
+    if s == program { continue; }
+    pkg = package_of(s);
+    if pkg == "" || seen.contains(pkg) { continue; }
+    content = read_text("{pkg}/loft.toml");
+    // A program's own package is a library to it only when it uses it as one.
+    if pkg == own {
+      m = lil_manifest::read(content);
+      entry = if m.entry == "" { "src/{m.name}.loft" } else { m.entry };
+      if s != (if pkg == "." { entry } else { "{pkg}/{entry}" }) { continue; }
+    }
+    seen += [pkg];
+    declare(d, content, pkg, pkg);
+  }
+  d
+}
+
+// The character of `value` that would end the piece of script, style or markup it is written in; "" for
+// none.
+fn breaks_out(value: text) -> text {
+  for c in value {
+    if c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' || c == '\n' || c == '\r' { return "{c}"; }
+  }
+  ""
+}
+
+// ---- Fonts ----
+
+pub fn base_name(path: text) -> text {
+  unix = path.replace("\\", "/");
+  cut = unix.rfind("/") ?? -1;
+  name = unix[cut + 1..unix.size()];
+  dot = name.rfind(".") ?? -1;
+  if dot > 0 { name[0..dot] } else { name }
+}
+
+// The fonts of the page, one for each family, or in `wrong` why there is none.  A `family` that is not the
+// base name of `native` would register one name while the program asks for another, and its text would be
+// drawn in a fallback without a word.
+pub fn fonts(asked: vector<Font>, wrong: &vector<text>) -> vector<Font> {
+  out: vector<Font> = [];
+  for f in asked {
+    if f.family.trim() == "" {
+      wrong += ["loft.toml: a [[font]] declares no `family` — the family name is also the name the program looks the font up by, so it cannot be left out"];
+      continue;
+    }
+    bad = breaks_out(f.family);
+    if bad != "" {
+      wrong += [unfit("family", f.family, bad)];
+      continue;
+    }
+    if breaks_out(f.url) != "" { wrong += [unfit("url", f.url, breaks_out(f.url))]; }
+    if breaks_out(f.stylesheet) != "" { wrong += [unfit("stylesheet", f.stylesheet, breaks_out(f.stylesheet))]; }
+    if f.url != "" && f.stylesheet != "" {
+      wrong += ["loft.toml: [[font]] `{f.family}` declares both `url` and `stylesheet` — a family comes from one source or the other, so name the one the browser should use"];
+      continue;
+    }
+    base = base_name(f.native);
+    if f.native != "" && base != f.family {
+      wrong += ["loft.toml: [[font]] `family = \"{f.family}\"` does not match `native = \"{f.native}\"`, whose base name is `{base}`.\n  The browser resolves a font by that base name, so the page would register `{f.family}` while the program asks for `{base}` and text would silently draw in a fallback.\n  Rename one of the two so they agree."];
+      continue;
+    }
+    same = [for o in out if o.family == f.family { o#index }];
+    if len(same) == 0 {
+      out += [f];
+    } else if out[same[0]!].url != f.url || out[same[0]!].stylesheet != f.stylesheet {
+      wrong += ["loft.toml: [[font]] `{f.family}` is declared twice with different sources — the page can serve one family from one place only"];
+    }
+  }
+  out
+}
+
+fn unfit(what: text, value: text, bad: text) -> text {
+  "loft.toml: [[font]] {what} `{value}` contains `{bad}`, which cannot appear in the page's CSS or HTML"
+}
+
+// What the browser is told a font file is; nothing for another ending, since it then reads the bytes and a
+// wrong word makes it refuse them.
+fn format_of(url: text) -> text {
+  cut = url.find("?") ?? url.size();
+  path = url[0..cut].to_lowercase();
+  for row in ["woff2 woff2", "woff woff", "ttf truetype", "otf opentype"] {
+    p = row.split(' ');
+    if path.ends_with(".{p[0]!}") { return " format(\"{p[1]!}\")"; }
+  }
+  ""
+}
+
+pub fn fonts_head(list: const vector<Font>) -> text {
+  faces = "";
+  links = "";
+  for f in list {
+    if f.url != "" { faces += "@font-face{{font-family:\"{f.family}\";src:url(\"{f.url}\"){format_of(f.url)}}}"; }
+    if f.stylesheet != "" { links += "\n<link rel=\"stylesheet\" href=\"{f.stylesheet}\">"; }
+  }
+  if faces == "" { links } else { "\n<style>{faces}</style>{links}" }
+}
+
+// The page starts the program once every declared family has arrived or cannot: the bridge keeps a font's
+// family with its handle, so one asked for too early would draw in a fallback for the whole run.
+pub fn fonts_await(list: const vector<Font>) -> text {
+  if len(list) == 0 { return ""; }
+  names = [for f in list { "\"{f.family}\"" }].join(",");
+  "\n  await Promise.all([{names}].map(f=>document.fonts.load('16px \"'+f+'\"').catch(()=>{{}})));"
+}
+
+// ---- Files ----
+
+// The key of a declared path, or in `wrong` why it has none: it must be what the program passes, so no
+// spelling that comes down to another one.
+fn key_of(path: text, wrong: &text) -> text {
+  wrong = "";
+  p = path.trim();
+  if p == "" {
+    wrong = "loft.toml: an [[embed]] declares no `path` — the path is what the program passes to read the file, so it cannot be left out";
+    return "";
+  }
+  if p.starts_with("/") || p.contains("\\") || p.size() > 1 && p.byte_at(1) == 58 {
+    wrong = "loft.toml: [[embed]] `path = \"{p}\"` is not a relative path.\n  `path` is what the PROGRAM passes, and a program that names a build-box path runs on this box only.\n  Name the path the program uses (`assets/game.pack`) and point `source` at the build-box file.";
+    return "";
+  }
+  for part in p.split('/') {
+    if part == "" || part == "." || part == ".." {
+      wrong = "loft.toml: [[embed]] `path = \"{p}\"` is not in normal form.\n  The page carries the file under this exact name, so a spelling that resolves to something else would leave the program asking for a key the page does not hold.\n  Write it the way the program writes it, with no `.`, `..` or empty segments.";
+      return "";
+    }
+  }
+  bad = breaks_out(p);
+  if bad != "" {
+    wrong = "loft.toml: [[embed]] `path = \"{p}\"` contains `{bad}`, which cannot appear in the page's JavaScript";
+    return "";
+  }
+  "/{p}"
+}
+
+fn absolute(p: text) -> boolean { p.starts_with("/") || p.size() > 1 && p.byte_at(1) == 58 }
+
+pub fn embeds(asked: vector<Embed>, wrong: &vector<text>) -> vector<PageFile> {
+  out: vector<PageFile> = [];
+  for e in asked {
+    why = "";
+    key = key_of(e.path, why);
+    if why != "" {
+      wrong += [why];
+      continue;
+    }
+    rel = if e.source == "" { e.path.trim() } else { e.source };
+    at = if absolute(rel) || e.root == "" { rel } else { "{e.root}/{rel}" };
+    if !is_file(at) {
+      wrong += ["loft.toml: [[embed]] `{e.path}` has no file at `{at}`.\n  The page carries the bytes themselves, so they have to exist when it is built.\n  Build the file first (a `[[build.asset]]` step is the usual home for that), or fix `source`."];
+      continue;
+    }
+    same = [for o in out if o.key == key { o.source }];
+    if len(same) == 0 {
+      out += [PageFile { key: key, source: at }];
+    } else if same[0]! != at {
+      wrong += ["loft.toml: [[embed]] `{e.path}` is declared twice from different sources (`{same[0]!}` and `{at}`) — the page can carry one file under one name only"];
+    }
+  }
+  // A store is read only beside the description of its records (`@FR-S-Gate`), so that travels with it.
+  beside: vector<PageFile> = [];
+  for f in out {
+    side = "{f.key}.dschema";
+    if is_file("{f.source}.dschema") && len([for o in out if o.key == side { 1 }]) == 0 {
+      beside += [PageFile { key: side, source: "{f.source}.dschema" }];
+    }
+  }
+  out + beside
+}
+
+// The statement that fills the page's file system; "" without a file.  It adds to what a library's script
+// or the page's author put there.
+pub fn files_script(files: const vector<PageFile>, wrong: &text) -> text {
+  if len(files) == 0 { return ""; }
+  rows: vector<text> = [];
+  for f in files {
+    b = read_bytes(f.source);
+    if b == null {
+      wrong = "loft: cannot embed into the page: `{f.source}` cannot be read";
+      return "";
+    }
+    rows += ["\n\"{f.key}\":Uint8Array.from(atob(\"{base64(b!)}\"),c=>c.charCodeAt(0))"];
+  }
+  "globalThis.loftBaseFS=Object.assign(globalThis.loftBaseFS||{{}},{{{rows.join(",")}}});\n"
+}
+
+const SIX = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn base64(b: const vector<u8>) -> text {
+  out: vector<u8> = [];
+  n = len(b);
+  i = 0;
+  while i < n {
+    three = (b[i]! as integer) * 65536 + (b[i + 1] ?? 0) * 256 + (b[i + 2] ?? 0);
+    out += [(SIX.byte_at(three >> 18) & 255) as u8];
+    out += [(SIX.byte_at((three >> 12) & 63) & 255) as u8];
+    out += [if i + 1 < n { (SIX.byte_at((three >> 6) & 63) & 255) as u8 } else { 61 as u8 }];
+    out += [if i + 2 < n { (SIX.byte_at(three & 63) & 255) as u8 } else { 61 as u8 }];
+    i += 3;
+  }
+  text_from_bytes(out)
+}
+
+// The pictures beside the program, which the page decodes before the program starts.
+pub fn pictures(dir: text) -> text {
+  rows: vector<text> = [];
+  names = list_dir(if dir == "" { "." } else { dir }) ?? [];
+  names.sort();
+  for n in names {
+    if !n.to_lowercase().ends_with(".png") || !plain_name(n) { continue; }
+    b = read_bytes(if dir == "" { n } else { "{dir}/{n}" });
+    if b != null { rows += ["\"{n}\":\"{base64(b!)}\""]; }
+  }
+  "{{{rows.join(",")}}}"
+}
+
+fn plain_name(n: text) -> boolean {
+  for k in 0..n.size() {
+    b = n.byte_at(k);
+    if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 46 || b == 95 || b == 45) { return false; }
+  }
+  true
+}
+
+// ---- What the module asks of the page ----
+
+fn word_byte(b: integer) -> boolean {
+  b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 95 || b >= 128
+}
+
+// Does `script` define `name`: `name(…)`, `name:` or `name = …`, as a whole word?  In doubt it does: a
+// name taken for defined costs a message, one taken for missing a program that runs.
+pub fn defines(script: text, name: text) -> boolean {
+  from = 0;
+  #decreases script.size() - from
+  while from < script.size() {
+    at = script[from..script.size()].find(name);
+    if at == null { return false; }
+    s = from + at!;
+    e = s + name.size();
+    from = e;
+    if s > 0 && word_byte(script.byte_at(s - 1)) { continue; }
+    k = e;
+    #decreases script.size() - k
+    while k < script.size() && (script.byte_at(k) == 32 || script.byte_at(k) == 9) { k += 1; }
+    if k >= script.size() { return false; }
+    b = script.byte_at(k);
+    if b == 58 || b == 40 && k == e { return true; }
+    if b == 61 && !(k + 1 < script.size() && script.byte_at(k + 1) == 61) { return true; }
+  }
+  false
+}
+
+// The functions of loft or a library the module imports and no script of the page defines.
+pub fn missing(imports: const vector<lil_wasm::Import>, script: text) -> vector<text> {
+  [for i in imports if i.kind == lil_wasm::FUNCTION && i.module.starts_with("loft_") && !defines(script, i.name) { "{i.module}.{i.name}" }]
+}
+
+// A call the page cannot serve answers the zero of its type and says so once, so one program runs on the
+// desktop and in a page (loft#709).  Every import is named here; one that is defined stays as it is.
+pub fn stand_ins(imports: const vector<lil_wasm::Import>) -> text {
+  rows = "";
+  for i in imports {
+    if i.kind != lil_wasm::FUNCTION || !i.module.starts_with("loft_") { continue; }
+    zero = if i.answers == 126 { "0n" } else if i.answers == 0 { "undefined" } else { "0" };
+    rows += "[\"{i.module}\",\"{i.name}\",{zero}],";
+  }
+  if rows == "" { return ""; }
+  "\n(function(){{const seen=new Set();for(const[m,f,z]of[{rows}]){{\n  const mod=(imports[m]||(imports[m]={{}}));\n  if(f in mod)continue;\n  mod[f]=function(){{ if(!seen.has(f)){{seen.add(f);\n    console.warn('loft: '+f+' is not available in the browser — returning '+String(z));}}\n    return z; }};\n}}}})();\n"
+}
+
+// The modules the page has nothing for: the module would not start.
+pub fn foreign(imports: const vector<lil_wasm::Import>) -> vector<text> {
+  out: vector<text> = [];
+  for i in imports {
+    known = i.module.starts_with("loft_") || i.module == "env" && i.kind == lil_wasm::MEMORY || i.module == "wasi_snapshot_preview1" || i.module == "wasi";
+    if !known && !out.contains(i.module) { out += [i.module]; }
+  }
+  out
+}
+
+// ---- The page ----
+
+// `template` with each `@@name@@` replaced by the text `slots` has for it; what is put in is not read for
+// slots again, so a script may hold any text.
+pub fn filled(template: text, slots: const vector<text>) -> text {
+  out = "";
+  rest = template;
+  #decreases rest.size()
+  while rest != "" {
+    at = rest.find("@@") ?? return out + rest;
+    out += rest[0..at];
+    behind = rest[at + 2..rest.size()];
+    to = behind.find("@@") ?? return out + rest[at..rest.size()];
+    name = behind[0..to];
+    for k in 0..len(slots) {
+      if k % 2 == 0 && slots[k]! == name { out += slots[k + 1]!; }
+    }
+    rest = behind[to + 2..behind.size()];
+  }
+  out
+}
+
+// The page's own scripts lie beside the documentation of the loft that builds it.
+fn script(rt_dir: text, name: text, wrong: &text) -> text {
+  at = "{rt_dir}/../../doc/{name}";
+  said = file(at).content();
+  if said == null {
+    wrong = "a page is built from `{name}`, which is not at `{at}`";
+    return "";
+  }
+  // Written into the page they are no modules, so they give nothing out.
+  out: vector<text> = [];
+  for line in said!.split('\n') {
+    if !(line.starts_with("export {{") && line.ends_with("}};")) { out += [line]; }
+  }
+  out.join("\n")
+}
+
+fn xml(t: text) -> text { t.replace("&", "&amp;").replace("<", "&lt;") }
+
+pub struct Page {
+  pub title: text,
+  // The directory of the program.
+  pub dir: text,
+  pub rt_dir: text,
+  pub ship: boolean,
+  pub fonts: vector<Font>,
+  pub files: vector<PageFile>,
+  pub scripts: vector<text>,
+  // The author's own page serves what the module asks for (`--host-provided`).
+  pub host_provided: boolean,
+}
+
+// The page around `module`; in `wrong` why there is none, in `notes` what its author should know.
+pub fn page(p: const Page, module: const vector<u8>, wrong: &text, notes: &vector<text>) -> text {
+  wrong = "";
+  imports = lil_wasm::imports(module) ?? [];
+  bad = foreign(imports);
+  if len(bad) > 0 {
+    wrong = "--html produced a page whose wasm imports module(s) {bad.join(", ")}, which the page does not supply, so it would not instantiate in a browser.  No HTML was written.  This is a defect of the page build: please report it with the program.";
+    return "";
+  }
+  extra = "";
+  for path in p.scripts {
+    said = file(path).content();
+    if said == null {
+      wrong = "--html: cannot read [wasm.bridge].host_js file '{path}'";
+      return "";
+    }
+    extra += "\n/* === {path} === */\n{said!}";
+  }
+  // The web library's calls are the runtime's own, unless an older one brought its script.
+  if len([for i in imports if i.module == "loft_web" { 1 }]) > 0 && !extra.contains("imports.loft_web") {
+    extra += "\n{script(p.rt_dir, "loft-web.js", wrong)}";
+  }
+  if len([for i in imports if i.module == "wasi_snapshot_preview1" { 1 }]) > 0 {
+    extra += "\n{script(p.rt_dir, "loft-wasi.js", wrong)}";
+  }
+  // A page to be shipped takes no `LOFT_*` from its address, which is whoever made the link's to write.
+  env = if p.ship { "function loftInstallEnv() {{}}\n" } else { script(p.rt_dir, "loft-env.js", wrong) };
+  gl = script(p.rt_dir, "loft-gl-wasm.js", wrong);
+  fs = script(p.rt_dir, "loft-fs.js", wrong);
+  thread = script(p.rt_dir, "loft-thread.js", wrong);
+  slots = [
+    "title", xml(p.title),
+    "fonts_head", fonts_head(p.fonts),
+    "asyncify_js", script(p.rt_dir, "loft-asyncify.js", wrong),
+    "env_js", env,
+    "reader_js", script(p.rt_dir, "loft-deliver.js", wrong),
+    "thread_js", thread,
+    "fs_js", fs,
+    "base_fs_js", files_script(p.files, wrong),
+    "gl_js", gl,
+    "host_js_extensions", extra,
+    "wasm_b64", base64(module),
+    "assets_js", pictures(p.dir),
+    "stub_js", stand_ins(imports),
+    "fonts_await", fonts_await(p.fonts),
+  ];
+  template = script(p.rt_dir, "loft-page.html.in", wrong);
+  if wrong != "" { return ""; }
+  left = missing(imports, "{gl}{fs}{extra}{thread}");
+  if len(left) > 0 {
+    verb = if len(left) == 1 { "a function" } else { "functions" };
+    notes += [if p.host_provided {
+      "--html: {verb} not provided by loft's page:\n    {left.join("\n    ")}\n  Building anyway (--host-provided): your host supplies the imports, and a name it does not define fails when the module starts."
+    } else {
+      "--html: this program calls {verb} the browser host does not provide:\n    {left.join("\n    ")}\n  The page still builds and runs: each of these returns its zero value (false / 0) and reports itself once in the browser console, so check the result as you would any other failure.\n  To serve one for real, add a handler to doc/loft-gl-wasm.js (or your library's [wasm.bridge] host_js)."
+    }];
+  }
+  filled(template, slots)
+}
+
+// ---- wasm-opt ----
+
+// The calls a page waits in: their frames are given back and made again.  One left out here is not
+// prepared for that, and waiting in it then ruins the stack.
+const WAITS = "loft_gl.loft_gl_swap_buffers,loft_gl.gg_present,loft_web.ws_yield,loft_io.loft_host_http_get,loft_io.loft_host_http_range";
+
+// Prepare the module in `from` for a page, into `to`: the pass that lets it wait is no optimisation.
+// Only `-O1` keeps the imports beside that pass.
+pub fn prepared(from: text, to: text, asked: const lil_wasm::Asked) -> boolean {
+  a: vector<text> = if asked.threads != "" { ["--enable-threads", "--enable-bulk-memory", "--enable-mutable-globals"] } else { [] };
+  a += ["-O1", if asked.names { "--strip-dwarf" } else { "--strip-debug" }, "--strip-producers", "--asyncify", "--pass-arg=asyncify-imports@{WAITS}"];
+  if asked.names { a += ["-g"]; }
+  lil_shim::command("wasm-opt", a + ["-o", to, from]).run(timeout: 600000).ok
+}
+
+pub fn optimiser_cure() -> text {
+  if crt::windows() {
+    "put binaryen's `bin` on PATH (github.com/WebAssembly/binaryen/releases, the x86_64-windows archive)"
+  } else if lil_shim::mac() {
+    "`brew install binaryen`"
+  } else {
+    "`apt install binaryen` on Debian/Ubuntu, binaryen from your distribution elsewhere"
+  }
+}

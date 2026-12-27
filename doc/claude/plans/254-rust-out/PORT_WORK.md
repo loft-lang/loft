@@ -296,7 +296,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 |---|---|---|
 | 1 | `loft build` made the native program whatever it was asked: a target nobody declared, `html`, an asset step and a declared `[[test]]` were passed over in silence, and `loft check` ran `tests/` instead | **done**: `lil_build_plan.loft`, `selfhost/tests/build_plan_test.loft`; its words are the Rust's |
 | 2 | `loft doc` wrote the lines of a source in a `<pre>`: no guides, no members, no installed package | **done**: `doc_page.loft` and `lil_doc.loft`, `selfhost/tests/doc_test.loft`; the pages of four packages are the Rust's byte for byte |
-| 3 | A page (`--html`) is a shell of the port's own over the WASI module: text out only.  No canvas or library JavaScript, no wait for a fetch or a frame (`--asyncify`), no threads, no `[[embed]]`, `--assets`, `[[font]]` or adjacent picture, no trap report, no check of what the module imports; `main.rs` puts those together from `doc/loft-*.js` | read |
+| 3 | A page (`--html`) was a shell of the port's own over the WASI module: text out only, with no canvas, wait, declared file or font, or check of what the module imports | **done**: `cgen_page.loft`, `lil_wasm.loft`, `lil_html.loft`, `lil_app_files.loft` and the page itself in `doc/loft-page.html.in`; `selfhost/tests/html_test.loft`. Five programs were run in Chromium beside the page the Rust makes of them, with equal output. To do: a page on threads, run |
 | 4 | `loft debug` pauses nothing: `break` and `step` move a line number over the source | read |
 | 5 | The REPL: 14 tests of `repl.rs` have no counterpart | read |
 | 6 | A 32-bit device image is not looked through for 64-bit work (`esp_width64.rs`) | read |

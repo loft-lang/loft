@@ -295,7 +295,7 @@ pub fn clear(dir: text) {
   _ = rmdir(dir);
 }
 
-fn mac() -> boolean {
+pub fn mac() -> boolean {
   host() == "Darwin"
 }
 

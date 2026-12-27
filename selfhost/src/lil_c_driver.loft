@@ -11,6 +11,7 @@
 use ir;
 use per_file;
 use cgen;
+use cgen_clibs;
 use cgen_bodies;
 use cgen_tls;
 use crt;
@@ -272,7 +273,7 @@ fn resolve_c_library_facts(b: ir::Bundle) {
 
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
   resolve_c_library_facts(b);
-  if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+  if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
     b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
   }
   missing = "";
@@ -285,6 +286,10 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
   if unit.refused != "" {
     if st.per_file {
       _ = file("{out_c}.refused").write("{unit.refused}\n");
+    }
+    if unit.refused.starts_with(cgen_clibs::CONTRACT) {
+      eprintln("loft: {unit.refused[cgen_clibs::CONTRACT.size()..unit.refused.size()]}");
+      return 2;
     }
     eprintln("cgen: not carried: {unit.refused}");
     return 3;
@@ -748,7 +753,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       continue;
     }
     b = compiled!;
-    if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+    if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
       b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
     }
     is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);

@@ -389,6 +389,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   has_html = false;
   html_out = "";
   html_names = false;
+  html_threads = -1;
+  html_host_provided = false;
   has_native_android = false;
   native_android_out = "";
   has_native_esp = false;
@@ -688,8 +690,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       }
     } else if a == "--names" {
       html_names = true;
-    } else if a == "--threads" || a == "--no-threads" || a == "--host-provided" || a == "--no-host-check" {
-      // Cross-target browser flags accepted and validated downstream.
+    } else if a == "--threads" {
+      html_threads = 1;
+    } else if a == "--no-threads" {
+      html_threads = 0;
+    } else if a == "--host-provided" || a == "--no-host-check" {
+      html_host_provided = true;
     } else if a == "--fresh" {
       fresh_repl = true;
     } else if a == "--lib-worker" || a == "--lib-server" {
@@ -1179,11 +1185,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_c_driver::emit_program_c_file(b_em!, placed_em, rt_dir, out_c_path);
   }
 
-  if has_native_wasm {
-    return lil_targets::build_native_wasm(std!, file_name, native_wasm_out, ship_build, html_names, lib_dirs, project_dir, no_warnings, denied, rt_dir, false);
-  }
-  if has_html {
-    return lil_targets::build_html_page(std!, file_name, html_out, ship_build, html_names, has_debug_flag, lib_dirs, project_dir, no_warnings, denied, rt_dir);
+  if has_native_wasm || has_html {
+    ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: if has_native_wasm { native_wasm_out } else { html_out }, ship: ship_build, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
+    return if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
   }
   if has_native_esp {
     return lil_targets::build_native_esp(std!, file_name, native_esp_dir, target_assets, lib_dirs, project_dir, no_warnings, denied, rt_dir);

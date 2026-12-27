@@ -455,16 +455,16 @@ were run are named.
 
 ### The whole ledger
 
-All 1,474 tests inside `src/` have a property and a verdict.
+All 1,478 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 417 | 83 | 22 | — |
-| Not ported: the tool must still do it | 68 | 146 | 63 | — |
+| The port has a counterpart | 436 | 83 | 22 | — |
+| Not ported: the tool must still do it | 68 | 127 | 54 | — |
 | The C runtime | 239 | 11 | 8 | — |
 | A loft program can see it | 222 | 2 | 1 | 3 |
 | The Rust alone | — | — | — | 287 |
-| **1,474** | **946** | **242** | **94** | **290** |
+| **1,478** | **965** | **223** | **85** | **290** |
 
 - **Of 1,474 tests 242 have nothing beside them yet.**  222 were covered when the ledger was
   read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
