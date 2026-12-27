@@ -650,12 +650,13 @@ pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   en
 }
 
-// The nullable scalars a vector's element may be, stored as the scalar itself: a plain
+// The nullable scalars a vector's element may be, stored as the scalar itself: an eight-byte
 // `integer?`, a `float?`, a `boolean?` — the scalar's name, or "" for any other type.
 pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => match inner {
-      TyInteger { spec } => if elem_name(e, inner) == "integer" && spec.forced_size == 0 { "integer" } else { "" },
+      // (A declared range of no narrow width keeps `integer`'s eight bytes and its null.)
+      TyInteger { spec } => if spec.forced_size == 0 && narrow_width(spec) == 0 { "integer" } else { "" },
       TyFloat => "float",
       TySingle => "single",
       TyBoolean => "boolean",
