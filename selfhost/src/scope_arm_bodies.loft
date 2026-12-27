@@ -1,0 +1,273 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: an arm of a `parallel` block
+//
+// `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, called with the
+// enclosing locals it reads.
+//
+// An arm runs on a worker, over a frame of its own, and may only read what is around it.  As a
+// part of the enclosing body it shared that body's variables and was passed over by every pass
+// that places a release.  Made a function ahead of those passes, it is released, hooked and given
+// slots as any other is.
+use ir;
+use own;
+use scope_fn;
+use scope_loop_names;
+use scope_capture_builds;
+use scope_by_index;
+use scope_pure_reuse;
+use ir_pass_tree;
+
+// A buffer of the compiler's and the first value the parser gives it at the head of the body
+// (`__work_1 = ""`, `__ref_1 = null`), whatever statement uses it.
+struct HeadInit { v: integer, init: ir::Node }
+
+// The function an arm is taken from.
+struct Around {
+  function: integer,
+  // Its variables before any arm was taken.
+  frame: ir::Function,
+  // What its body names outside its `parallel` blocks.
+  named: vector<integer>,
+  head: vector<HeadInit>,
+  // The arms made so far, over the whole body.
+  nr: integer
+}
+
+// Make each arm of the functions from `from` on a function of its own, after the others.  An arm
+// that is already a call of a function whose arguments are plain reads stays as it is.
+pub fn arms_apart(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_ARM_BODY") != null {
+    return;
+  }
+  todo: vector<integer> = [];
+  for d in b.data.definitions {
+    if d#index >= from && d.def_type == 1 && len(d.code) > 0 {
+      todo += [d#index];
+    }
+  }
+  // The last first, as the definitions of the new functions are numbered.
+  for i in 0..len(todo) {
+    arms_of(b, todo[-1 - i]!);
+  }
+}
+
+// An arm of a block in an arm is an arm of the function made of that one, which has fewer blocks
+// than the body it came from.
+fn arms_of(b: ir::Bundle, d: integer) {
+  body = b.data.definitions[d]!.code[0]!;
+  if !has_parallel(body) {
+    return;
+  }
+  made: vector<integer> = [];
+  function_arms(b, d, body, made);
+  for i in 0..len(made) {
+    arms_of(b, made[-1 - i]!);
+  }
+}
+
+fn has_parallel(n: ir::Node) -> boolean {
+  if n is NdParallel {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if has_parallel(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn function_arms(b: ir::Bundle, d: integer, body: ir::Node, made: &vector<integer>) {
+  frame = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  head: vector<HeadInit> = [];
+  ops = scope_fn::children(body);
+  for op in ops {
+    v = head_init(op, frame);
+    if v < 0 {
+      break;
+    }
+    head += [HeadInit { v: v, init: op }];
+  }
+  rest = ir_pass_tree::with_children(body, ops[len(head)..]);
+  around = Around { function: d, frame: frame, named: [], head: head, nr: 0 };
+  named_outside_arms(rest, around.named);
+  code = apart(b, rest, around, made);
+  // What the body itself still names starts as it did; the rest went with the arms.
+  left: vector<integer> = [];
+  named_outside_arms(code, left);
+  kept: vector<ir::Node> = [for h in head if left.contains(h.v) { h.init }];
+  kept += scope_fn::children(code);
+  code = ir_pass_tree::with_children(code, kept);
+  if len(made) > 0 {
+    settle_locals(b, d, frame, code);
+  }
+  b.data.definitions[d].code = [code];
+}
+
+// The buffer `op` gives its first value, -1 for another statement.
+fn head_init(op: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(op) {
+    NdSet { var: v, inner } => {
+      first = match scope_fn::unspan(inner) { NdNull => true, NdText { s } => s == "", _ => false };
+      if first && scope_fn::is_compiler_generated(f, v) { v } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+fn named_outside_arms(n: ir::Node, out: &vector<integer>) {
+  if n is NdParallel {
+    return;
+  }
+  v = scope_loop_names::mentioned(n);
+  if v >= 0 && !out.contains(v) {
+    out += [v];
+  }
+  for c in scope_fn::children(n) {
+    named_outside_arms(c, out);
+  }
+}
+
+fn apart(b: ir::Bundle, n: ir::Node, around: Around, made: &vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  if n is NdParallel {
+    return ir::NdParallel { arms: [for arm in kids { arm_function(b, arm, around, made) }] };
+  }
+  ir_pass_tree::with_children(n, [for c in kids { apart(b, c, around, made) }])
+}
+
+// (A buffer the call answers in is the arm's own.)
+fn is_plain_call(arm: ir::Node, head: vector<HeadInit>) -> boolean {
+  match scope_fn::unspan(arm) {
+    NdCall { args } => {
+      for a in args {
+        match scope_fn::unspan(a) {
+          NdVar { n: v } => {
+            for h in head {
+              if h.v == v {
+                return false;
+              }
+            }
+          },
+          NdInt { n: _ } => {},
+          _ => { return false; }
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn arm_function(b: ir::Bundle, arm: ir::Node, around: Around, made: &vector<integer>) -> ir::Node {
+  if is_plain_call(arm, around.head) {
+    return arm;
+  }
+  d = around.function;
+  named: vector<integer> = [];
+  bound: vector<integer> = [];
+  scope_loop_names::named_and_bound(arm, named, bound);
+  // `@FR-C-Arms`: an arm binds no enclosing local, so what it binds is its own; what it names and
+  // the body names too is read from around it.  A text buffer (`__work_N`) each use fills anew, so
+  // the arm's function has one of its own.
+  f = around.frame;
+  given: vector<integer> = [];
+  for v in named {
+    if !bound.contains(v) && (around.named.contains(v) || scope_fn::is_argument(f, v)) && !scope_fn::fn_label(f, v).starts_with("__work_") {
+      given += [v];
+    }
+  }
+  operators: vector<ir::Node> = [for h in around.head if named.contains(h.v) && !given.contains(h.v) { h.init }];
+  operators += [arm];
+  types: vector<ir::TypeT> = [for v in given { ir_pass_tree::with_deps(scope_fn::tp(f, v), []) }];
+  around.nr += 1;
+  // Not `<name>…`: a test's name would make a test of each of its arms.
+  t = scope_by_index::add_ir_twin(b, d, "n___arm_{around.nr}_{b.data.definitions[d]!.name}");
+  made += [t];
+  b.data.definitions[t].synthetic = "parallel arm";
+  // The function whose frame the closures of this body were laid out for: an instance's table
+  // carries its template's name.
+  b.data.definitions[t].instance_of = scope_capture_builds::frame_def(b, f);
+  b.data.definitions[t].attributes = [];
+  b.data.definitions[t].returned = [ir::TyVoid];
+  own_vars = scope_fn::copy_function(b.data.definitions[t]!.variables);
+  for v in own_vars.variables {
+    if v.argument {
+      own_vars.variables[v#index].argument = false;
+      own_vars.variables[v#index].stack_allocated = false;
+    }
+  }
+  b.data.definitions[t].variables = own_vars;
+  b.data.definitions[t].code = [ir::NdBlock { block: [ir::Block { name: "parallel arm", operators: operators, result: [ir::TyVoid], scope: 0, var_size: 0 }] }];
+  for tp in types {
+    _ = scope_pure_reuse::insert_param(b, t, tp#index, tp);
+  }
+  code = b.data.definitions[t]!.code[0]!;
+  vars = scope_fn::copy_function(b.data.definitions[t]!.variables);
+  for v in given {
+    // Every parameter came in front of the variables the arm had.
+    code = ir_pass_tree::renumber(code, v + len(given), v#index);
+    scope_pure_reuse::renumber_types_in_fn(vars, v + len(given), v#index);
+  }
+  // A parameter has the name of the local it stands for: a closure finds what it keeps by it.
+  for v in given {
+    scope_by_index::rename_binding(vars, v#index, f.variables[v]!.name, f.variables[v]!.made);
+    b.data.definitions[t].attributes[v#index].name = f.variables[v]!.name;
+    b.data.definitions[t].attributes[v#index].name_made = f.variables[v]!.made;
+  }
+  b.data.definitions[t].variables = vars;
+  b.data.definitions[t].code = [code];
+  settle_locals(b, t, around.frame, code);
+  call = ir::NdCall { def_nr: t, args: [for v in given { ir::NdVar { n: v } }] };
+  match arm {
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: call },
+    _ => call
+  }
+}
+
+// `settle_locals`: the variable table of `d`, whose body is now `code`, a part of what `frame` was
+// made for.  The locals `code` does not name are retired, and one that only a closure of another
+// part keeps counts as not captured here: its release is this frame's.
+fn settle_locals(b: ir::Bundle, d: integer, frame: ir::Function, code: ir::Node) {
+  named: vector<integer> = [];
+  bound: vector<integer> = [];
+  scope_loop_names::named_and_bound(code, named, bound);
+  vars = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  every: vector<integer> = [for w in 0..len(frame.variables) { w }];
+  for v in vars.variables {
+    if v.captured && any_keeps(b, frame, frame, every, v.name) && !any_keeps(b, frame, vars, named, v.name) {
+      vars.variables[v#index].captured = false;
+    }
+    if !v.argument && !named.contains(v#index) {
+      vars.variables[v#index].user_named = false;
+      vars.variables[v#index].user_appended = false;
+      vars.variables[v#index].value_const = false;
+      // (No pass may take it for a local of its type: a closure record nothing here builds
+      // reads as one that borrows its captures.)
+      vars.variables[v#index].type_def = [scope_by_index::i32_type()];
+    }
+  }
+  b.data.definitions[d].variables = vars;
+}
+
+// Is one of the locals `of` of `vars` a closure record that keeps the local `name` of `frame`?
+fn any_keeps(b: ir::Bundle, frame: ir::Function, vars: ir::Function, of: vector<integer>, name: text) -> boolean {
+  for w in of {
+    if !scope_capture_builds::is_record_local(vars, w) {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(vars, w)) {
+      TyReference { n: record } => {
+        if scope_capture_builds::capture_slot(b, frame, record, name) >= 0 || scope_capture_builds::capture_slot(b, frame, record, "{name}__clos") >= 0 {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}

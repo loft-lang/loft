@@ -1523,6 +1523,7 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { resolve_content_eq(e, vars, o, stale, bound, heap) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { resolve_content_eq(e, vars, o, stale, bound, heap) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_content_eq(e, vars, inner, stale, bound, heap) },
     NdReturn { inner } => ir::NdReturn { inner: resolve_content_eq(e, vars, inner, stale, bound, heap) },
     NdIf { cond, t, f } => ir::NdIf { cond: resolve_content_eq(e, vars, cond, stale, bound, heap), t: resolve_content_eq(e, vars, t, stale, bound, heap), f: resolve_content_eq(e, vars, f, stale, bound, heap) },
@@ -1647,6 +1648,7 @@ fn apply_vec_fmt_fixes(e: el::El, n: ir::Node, fixes: vector<integer>) -> ir::No
     NdBlock { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { apply_vec_fmt_fixes(e, o, fixes) }]; ir::NdBlock { block: [bl] } },
     NdLoop { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { apply_vec_fmt_fixes(e, o, fixes) }]; ir::NdLoop { block: [bl] } },
     NdInsert { items } => ir::NdInsert { items: [for o in items { apply_vec_fmt_fixes(e, o, fixes) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { apply_vec_fmt_fixes(e, o, fixes) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: apply_vec_fmt_fixes(e, inner, fixes) },
     NdReturn { inner } => ir::NdReturn { inner: apply_vec_fmt_fixes(e, inner, fixes) },
     NdIf { cond, t, f } => ir::NdIf { cond: apply_vec_fmt_fixes(e, cond, fixes), t: apply_vec_fmt_fixes(e, t, fixes), f: apply_vec_fmt_fixes(e, f, fixes) },
@@ -2078,6 +2080,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { lower_tv_blocks(e, vars, o, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { lower_tv_blocks(e, vars, o, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) }] },
     NdSet { var, inner } => {
       ninner = lower_tv_blocks(e, vars, inner, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds);
       retype_unboxed(vars, var, inner, ninner);
@@ -2132,6 +2135,7 @@ fn defer_fnref_buffers(e: el::El, vars: el_vars::Vars, n: ir::Node, made: vector
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { defer_fnref_buffers(e, vars, o, made) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { defer_fnref_buffers(e, vars, o, made) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: defer_fnref_buffers(e, vars, inner, made) },
     NdReturn { inner } => ir::NdReturn { inner: defer_fnref_buffers(e, vars, inner, made) },
     NdIf { cond, t, f } => ir::NdIf { cond: defer_fnref_buffers(e, vars, cond, made), t: defer_fnref_buffers(e, vars, t, made), f: defer_fnref_buffers(e, vars, f, made) },
@@ -2176,6 +2180,7 @@ pub fn resolve_order_stubs(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { resolve_order_stubs(e, vars, o, h, bound) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { resolve_order_stubs(e, vars, o, h, bound) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_order_stubs(e, vars, inner, h, bound) },
     NdReturn { inner } => ir::NdReturn { inner: resolve_order_stubs(e, vars, inner, h, bound) },
     NdIf { cond, t, f } => ir::NdIf { cond: resolve_order_stubs(e, vars, cond, h, bound), t: resolve_order_stubs(e, vars, t, h, bound), f: resolve_order_stubs(e, vars, f, h, bound) },
@@ -2524,6 +2529,7 @@ fn stage_text_self_reads_walk(e: el::El, vars: el_vars::Vars, n: ir::Node, becam
       ir::NdLoop { block: [bl] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { stage_text_self_reads_walk(e, vars, o, became) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { stage_text_self_reads_walk(e, vars, o, became) }] },
     NdIf { cond, t, f } => ir::NdIf { cond: stage_text_self_reads_walk(e, vars, cond, became), t: stage_text_self_reads_walk(e, vars, t, became), f: stage_text_self_reads_walk(e, vars, f, became) },
     NdSet { var, inner } => {
       if became.contains(var) && el_ir::reads_var(inner, var) {

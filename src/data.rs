@@ -692,6 +692,25 @@ impl Value {
         }
     }
 
+    /// The local the node itself names, its children apart: a walk reaches the node under a
+    /// `Span` by itself, and every other node names none, or only through a child.  A function
+    /// value that keeps nothing (`FnRef` at `u16::MAX`) names no local either.
+    #[must_use]
+    pub fn frame_var(&self) -> Option<u16> {
+        match self {
+            Value::FnRef(_, u16::MAX, _) => None,
+            Value::Var(v)
+            | Value::Set(v, _)
+            | Value::CallRef(v, _)
+            | Value::FnRef(_, v, _)
+            | Value::FnRefDnr(v)
+            | Value::TupleGet(v, _)
+            | Value::TuplePut(v, _, _)
+            | Value::Iter(v, ..) => Some(*v),
+            _ => None,
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -741,7 +760,7 @@ impl Value {
                 b.renumber_frame_var(from, to);
                 c.renumber_frame_var(from, to);
             }
-            Value::TupleGet(v, _) => {
+            Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
                 if *v == from {
                     *v = to;
                 }
@@ -5216,7 +5235,8 @@ pub struct Definition {
     pub type_params: Vec<u32>,
     /// @PLN165 D3 — the type template this struct was minted from (`Box<integer>` → `Box`), or
     /// `u32::MAX`.  A stored fact: reading it back out of the instance's NAME is the decoder
-    /// problem finding 3 names.
+    /// problem finding 3 names.  For an arm of a `parallel` block, the function it was taken
+    /// from (`scopes::arm_bodies`).
     pub instance_of: u32,
     /// @PLN165 D3 — the instance's type arguments, in the template's header order.
     pub instance_args: Vec<Type>,
@@ -5309,7 +5329,8 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), or a
+    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
+    /// `parallel` block (`__arm_*`), or a
     /// default value lowered into a function of its own (`__dflt_*`, loft#699 for a parameter,
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
@@ -5320,6 +5341,7 @@ impl Definition {
     pub fn is_compiler_written_fn(&self) -> bool {
         self.label().starts_with("n___lambda_")
             || self.label().starts_with("n___dflt_")
+            || self.label().starts_with("n___arm_")
             || self.label() == "n___par_template"
     }
 

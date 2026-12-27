@@ -331,22 +331,35 @@ pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
 }
 
 // `@FR-L-CapOwn` (loft#2886): the definitions frame `f`
-// answers for, its own and the template it is an instance of.
+// answers for: its own, the template it is an instance of, and the function an arm of a `parallel`
+// block was taken from (`scope_arm_bodies`).
 // (`Data::fn_def_nr`: a body's variables carry the name as written, its definition `n_<name>`;
 // a lambda's is a made definition, which the by-name lookup passes over.)
 fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  d = frame_def(b, f);
+  ids: vector<integer> = [];
+  // (A definition is made after the one it is an instance of.)
+  #decreases d + 1
+  while d >= 0 {
+    ids += [d];
+    d = b.data.definitions[d]!.instance_of;
+  }
+  ids
+}
+
+// The definition whose name the variable table `f` carries, -1 for none.
+pub fn frame_def(b: ir::Bundle, f: ir::Function) -> integer {
   d = scope_fn::def_nr(b, "n_{f.name}");
-  if d < 0 {
-    for df in b.data.definitions {
-      if d < 0 && df.made && df.name == "n_{f.name}" {
-        d = df#index;
-      }
+  if d >= 0 {
+    return d;
+  }
+  for df in b.data.definitions {
+    // (A table a pass made carries its definition's whole name.)
+    if (df.made && df.name == "n_{f.name}") || df.name == f.name {
+      return df#index;
     }
   }
-  if d < 0 {
-    return [];
-  }
-  [d, b.data.definitions[d]!.instance_of]
+  -1
 }
 
 // `@FR-L-CapOwn` (loft#2886): the attribute of

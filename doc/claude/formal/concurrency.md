@@ -116,9 +116,13 @@ their order.
               ≡  snapshot σ := the enclosing frame and heap at the block's entry ;
                  run e1 … en AT ONCE, each on its own thread, each against its own copy of σ ;
                  continue when every ei has ended.        (each ei's value is discarded)
-            where an ei reads σ and writes none of it (assigning an enclosing local, mutating
-            one through a reference and naming a parameter are compile errors), and whatever
-            an ei makes — locals, texts, stores — is its own and is gone when it ends.
+            where an ei reads σ and writes none of it (assigning an enclosing local, changing
+            what one holds by any way that reaches it — an element, a link, a call, a closure —
+            and naming a parameter are compile errors), and ei is the body of a function of its
+            own, called with what it reads of σ: a name it binds is its own, and what it makes
+            is released, and runs its hook, where a function's would.  Its only end is its last
+            statement: a `return` in it, and a `break` or `continue` of a loop around the block,
+            are compile errors.
 ```
 
 **In words.** Each top-level expression of the block is an arm, and every arm is running

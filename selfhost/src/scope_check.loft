@@ -80,6 +80,7 @@ use scope_capture_copy;
 use scope_loop_captures;
 use scope_value_names;
 use scope_loop_names;
+use scope_arm_bodies;
 use scope_arm_binds;
 use scope_capture_binds;
 use scope_tuple_binds;
@@ -102,6 +103,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   iops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, iops);
   free = scope_pure::effect_free(b);
+  // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
+  // reads a body or places a release.
+  scope_arm_bodies::arms_apart(b, from);
   // @PLN239 P4 S4–S5c — a local stored back or bound from a call names its callee's MOVED or
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).

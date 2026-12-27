@@ -2486,13 +2486,14 @@ pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usi
 }
 
 /// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
-/// template it is an instance of (a template's lambdas were laid out under the template).
-fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
-    let d = data.fn_def_nr(function);
-    if d == u32::MAX {
-        return [u32::MAX; 2];
-    }
-    [d, data.def(d).instance_of]
+/// template it is an instance of (a template's lambdas were laid out under the template), or
+/// the function an arm of a `parallel` block was taken from (`scopes::arm_bodies`).
+fn frame_ids(data: &Data, function: &Function) -> Vec<u32> {
+    let known = |d: u32| (d != u32::MAX).then_some(d);
+    std::iter::successors(known(data.fn_def_nr(function)), |&d| {
+        known(data.def(d).instance_of)
+    })
+    .collect()
 }
 
 /// loft#2886, `@FR-L-CapOwn` — the attribute of closure record `record` that holds capture
@@ -2502,11 +2503,9 @@ fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
 /// frame that fills it; every other capture's slot is its name.
 pub(crate) fn capture_slot(data: &Data, function: &Function, record: u32, name: &str) -> usize {
     for f in frame_ids(data, function) {
-        if f != u32::MAX {
-            let a = data.attr(record, &format!("f{f}__{name}"));
-            if a != usize::MAX {
-                return a;
-            }
+        let a = data.attr(record, &format!("f{f}__{name}"));
+        if a != usize::MAX {
+            return a;
         }
     }
     data.attr(record, name)
