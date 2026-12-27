@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Ref-Src — a tuple that is a field of a record is one block in it, each member at a place its own
+// width asks for: no member shares a byte with another, with the fields on either side, or with the
+// next record of a list.
+//
+// CHANNEL: every value read back after all of them were written, each filled to its last byte; then the
+// same after each is written once more in the other order.
+struct Row {
+  a: u8, narrow_wide: (u8, integer),
+  b: u8, wide_narrow: (integer, u8),
+  c: u8, narrow_half: (u8, single),
+  d: u8, half_half_bit: (i32, i32, boolean),
+  e: u8
+}
+
+const LOW = -9223372036854775807;
+const HIGH = 9223372036854775807;
+
+fn row(odd: boolean) -> Row {
+  if odd {
+    Row { a: 254, narrow_wide: (1, LOW), b: 254, wide_narrow: (LOW, 1), c: 254, narrow_half: (1, -1.5f), d: 254, half_half_bit: (-2147483647, 2147483647, false), e: 254 }
+  } else {
+    Row { a: 1, narrow_wide: (254, HIGH), b: 1, wide_narrow: (HIGH, 254), c: 1, narrow_half: (254, 0.1f), d: 1, half_half_bit: (2147483647, -2147483647, true), e: 1 }
+  }
+}
+
+fn holds(r: Row, odd: boolean, why: text) {
+  n = if odd { 254 } else { 1 };
+  w = if odd { 1 } else { 254 };
+  big = if odd { LOW } else { HIGH };
+  assert(r.a == n && r.b == n && r.c == n && r.d == n && r.e == n, "{why}: the fields between are {r.a} {r.b} {r.c} {r.d} {r.e}");
+  assert(r.narrow_wide.0 == w && r.narrow_wide.1 == big, "{why}, narrow_wide: {r.narrow_wide.0} {r.narrow_wide.1}");
+  assert(r.wide_narrow.0 == big && r.wide_narrow.1 == w, "{why}, wide_narrow: {r.wide_narrow.0} {r.wide_narrow.1}");
+  assert(r.narrow_half.0 == w && r.narrow_half.1 == (if odd { -1.5f } else { 0.1f }), "{why}, narrow_half: {r.narrow_half.0} {r.narrow_half.1}");
+  assert(r.half_half_bit.0 == -r.half_half_bit.1 && (r.half_half_bit.0 < 0) == odd && r.half_half_bit.2 != odd, "{why}, half_half_bit: {r.half_half_bit.0} {r.half_half_bit.1} {r.half_half_bit.2}");
+}
+
+fn main() {
+  rows: vector<Row> = [];
+  for i in 0..4 { rows += [row(i % 2 == 1)]; }
+  for i in 0..4 { holds(rows[i], i % 2 == 1, "made {i}"); }
+  // Turned over from the last to the first, a neighbour of each written after it.
+  for k in 0..4 {
+    i = 3 - k;
+    odd = i % 2 == 0;
+    rows[i].half_half_bit = (if odd { (-2147483647, 2147483647, false) } else { (2147483647, -2147483647, true) });
+    rows[i].narrow_half = (if odd { (1, -1.5f) } else { (254, 0.1f) });
+    rows[i].wide_narrow = (if odd { (LOW, 1) } else { (HIGH, 254) });
+    rows[i].narrow_wide = (if odd { (1, LOW) } else { (254, HIGH) });
+    n: u8 = if odd { 254 } else { 1 };
+    rows[i].e = n; rows[i].d = n; rows[i].c = n; rows[i].b = n; rows[i].a = n;
+    for j in 0..4 { holds(rows[j], (j % 2 == 1) != (j >= i), "{j} after {i} was turned"); }
+  }
+}

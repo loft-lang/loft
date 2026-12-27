@@ -34,6 +34,15 @@ fn test_a_file_outside_every_root_has_its_own_name() {
   names(named("/opt/loft/default2/m.loft"), "m.loft", "and as the standard library's");
 }
 
+// A separator behind a directory's name, or two, says nothing.
+fn test_a_root_is_the_same_with_a_separator_behind_it() {
+  for behind in ["", "/", "//"] {
+    names(opt_names::name_from("/work/app/lib/shapes.loft", "{APP}{behind}", "{STD}{behind}"), "lib/shapes.loft", "`{behind}` behind the program's");
+    names(opt_names::name_from("/work/application/m.loft", "{APP}{behind}", "{STD}{behind}"), "m.loft", "`{behind}`, and not in it");
+    names(opt_names::name_from("{STD}/02_files.loft", "{APP}{behind}", "{STD}{behind}"), "default/02_files.loft", "`{behind}` behind the library's");
+  }
+}
+
 fn put(at: text) {
   _ = file(at).write("");
 }

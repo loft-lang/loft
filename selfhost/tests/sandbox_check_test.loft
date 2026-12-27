@@ -19,9 +19,14 @@ fn beside() -> text {
 
 // What the command says of `source` with the functions of `names` designated.
 fn checked(names: text, budget: text, source: text) -> Said {
+  checked_with("\"env#read\"", names, budget, source)
+}
+
+// The same with the capabilities of `grants` allowed.
+fn checked_with(grants: text, names: text, budget: text, source: text) -> Said {
   d = "{temp_dir() ?? "."}/loft-sandbox-check-{now()}-{ticks()}";
   _ = mkdir_all(d);
-  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [{names}]\n[profile.mod]\nallow_libs = [\"code\"]\nallow = [\"env#read\"]\n{budget}");
+  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [{names}]\n[profile.mod]\nallow_libs = [\"code\"]\nallow = [{grants}]\n{budget}");
   _ = file("{d}/mod.loft").write("{source}fn main() {{ println(\"RAN\"); }}\n");
   c: process::Command = "{process::path(beside())} sandbox-check {process::path("{d}/mod.loft")}";
   r = c.run(timeout: 60000);
@@ -81,4 +86,22 @@ fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
 fn test_a_list_on_several_lines_guards_as_one_line_does() {
   s = checked("\n  \"fn:other\", # not this one\n  \"fn:f\" # but this\n", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
   assert(s.code == 1 && s.out.contains("`mtime`"), "guarded: {s.out}");
+}
+
+// A field may carry several links, and each is asked for by its own use of the field (@FR-Cap-Deny).
+fn test_every_link_of_a_field_is_held() {
+  types = "capability stats\ncapability bag\nstruct Item {{ v: integer }}\nstruct Entity {{ id: integer, health: integer stats#read stats#update, loot: vector<Item> bag#read bag#append }}\n";
+  all = ["stats#read", "stats#update", "bag#read", "bag#append"];
+  source = "{types}fn f(e: Entity) -> integer {{ e.health += 1; e.loot += [Item {{ v: 1 }}]; e.id + e.health + len(e.loot) }}\n";
+  for missing in all {
+    grants = "";
+    for g in all { if g != missing { grants += "\"{g}\", "; } }
+    s = checked_with(grants[..size(grants) - 2], "\"fn:f\"", "", source);
+    assert(s.code == 1 && s.out.contains("needs capability `{missing}`"), "{missing}: {s.out}");
+    for g in all { assert(g == missing || !s.out.contains("needs capability `{g}`"), "{g} is granted: {s.out}"); }
+  }
+  s = checked_with("\"stats#read\", \"stats#update\", \"bag#read\", \"bag#append\"", "\"fn:f\"", "", source);
+  assert(s.code == 0, "all granted: {s.out}");
+  s = checked("\"fn:f\"", "", "{types}fn f(e: Entity) -> integer {{ e.id }}\n");
+  assert(s.code == 0, "a field without a link: {s.out}");
 }

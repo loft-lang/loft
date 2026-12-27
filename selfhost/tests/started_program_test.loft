@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @F44 — a loft program started by a loft program lies in its own directory: its relative paths read
+// @F41 — a loft program started by a loft program lies in its own directory: its relative paths read
 // and write beside itself, not beside the program that started it (loft#3178).
 //
 // CHANNEL: which of two files of one name was read, and which directory got the new one.
