@@ -13,6 +13,9 @@ use binds;
 // `u16::MAX`: no variable, no scope.
 pub NONE = 65535;
 
+// `variants::LET_GO`: the block a bound move places after its statement.
+pub const LET_GO = "bound move let-go";
+
 pub fn count(f: ir::Function) -> integer {
   len(f.variables)
 }

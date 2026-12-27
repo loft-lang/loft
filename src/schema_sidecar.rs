@@ -94,6 +94,13 @@ pub fn nul_is_null(text: &str) -> bool {
 pub fn nul_is_null_beside(image: &Path) -> bool {
     crate::file_access::read_to_string(dschema_path(image)).is_ok_and(|t| nul_is_null(&t))
 }
+
+/// The text of the sidecar beside the store image at `image`; empty when none can be read.
+#[must_use]
+pub fn text_beside(image: &Path) -> String {
+    crate::file_access::read_to_string(dschema_path(image)).unwrap_or_default()
+}
+
 /// Where the facts start, after the dump.
 const FACTS_FENCE: &str = "--facts--\n";
 

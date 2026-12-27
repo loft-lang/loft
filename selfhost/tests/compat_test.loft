@@ -159,6 +159,17 @@ fn test_one_run_looks_at_the_newest_the_floor_and_one_between() {
   assert(lil_compat::sample_of(["0.1.0"], "0.1.0", "", 7).join(" ") == "0.1.0", "there is one");
 }
 
+fn test_a_withdrawn_release_is_replaced_by_the_nearest_that_can_be_compared() {
+  all = ["0.1.0", "0.2.0", "0.2.1", "0.2.2", "0.3.0"];
+  other = fn(v: text, taken: text, gone: text) -> text {
+    lil_compat::in_place_of(v, ["0.1.0", "0.2.0", "0.2.1", "0.2.2", "0.3.0"], taken.split(' '), [for g in gone.split(' ') { lil_compat::Withdrawn { version: g, why: "advisory" } }])
+  };
+  assert(other("0.2.0", "0.3.0 0.2.0", "0.2.0") == "0.2.1", "the next newer release");
+  assert(other("0.2.0", "0.2.0 0.2.1", "0.2.0 0.2.2") == "0.3.0", "past a sampled and a withdrawn one");
+  assert(other("0.3.0", "0.3.0", "0.3.0") == "0.2.2", "the newest by the nearest older one");
+  assert(other("0.2.0", all.join(" "), "0.2.0") == "", "nothing is left to compare");
+}
+
 fn test_the_levels_a_registry_asks_for() {
   first = "[package]\nname = \"p\"\nversion = \"0.2.0\"\n";
   m = lil_manifest::read(first);

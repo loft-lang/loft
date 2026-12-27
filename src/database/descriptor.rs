@@ -86,6 +86,10 @@ pub struct LayoutField {
     /// reader that wants the declaration without moving the hash a store was
     /// written under.
     pub nullable: bool,
+    /// Which elements of a collection field were DECLARED nullable: bit `n` for those `n + 1`
+    /// levels in (`vector<integer?>` is 1, `vector<vector<text?>>` is 2).  Carried, never
+    /// rendered, as `nullable` is.
+    pub elem_null: u8,
     /// @PLN196 — the type a stored `reference<T>` field points at (`Field::target`), or
     /// `u16::MAX`.  Carried, never rendered: the 12-byte row is the same for every target, so
     /// the layout identity cannot see it, and an upgrade that re-points references needs it.
@@ -721,6 +725,7 @@ impl Stores {
             position: f.position,
             content: f.content,
             nullable: f.nullable,
+            elem_null: f.elem_null,
             target: f.target,
             group: f.other_indexes().to_vec(),
         };

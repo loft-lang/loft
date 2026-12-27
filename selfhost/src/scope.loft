@@ -283,7 +283,7 @@ fn tail_return(body: ir::Node) -> ir::Node {
 }
 
 // `u32::MAX`: no definition yet.
-NO_DEF = 4294967295;
+pub const NO_DEF = 4294967295;
 
 // Each variable's live interval, `[first_def, last_use]` in the walk's sequence numbers, and the
 // sequence range of each loop scope (`compute_intervals`).  The loop scopes are the ones the
@@ -681,7 +681,7 @@ fn unspan(n: ir::Node) -> ir::Node {
 
 // A counted range loop's variable and its index (`loop_shape::range_counters`), as one pair
 // of two variable numbers; -1 where the loop is not one.
-struct Alias { lv: integer, ix: integer }
+pub struct Alias { pub lv: integer, pub ix: integer }
 
 fn range_counter(lp: ir::Block, ops: Ops) -> Alias? {
   first = lp.operators[0];
@@ -925,7 +925,7 @@ pub fn local_start(f: ir::Function) -> integer {
 // `variables::align`: a stack tuple aligns to the strongest of its own elements' STACK
 // alignments, recursing here rather than through the record table, where a text is weaker
 // (@PLN114).
-fn align(t: ir::TypeT) -> integer {
+pub fn align(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => align(inner),
     TyBoolean => 1,
@@ -962,7 +962,7 @@ fn align(t: ir::TypeT) -> integer {
 // `slots_v2::slot_kind`: a slot a free releases, or one held in place.  A `τ?` shares `τ`'s
 // storage, so it carries `τ`'s kind (@PLN25): a nullable heap local classed as held in place
 // would lose its free and the interval it extends.
-fn ref_slot(t: ir::TypeT) -> boolean {
+pub fn ref_slot(t: ir::TypeT) -> boolean {
   match t {
     TyOptional { inner } => ref_slot(inner),
     TyEnum { is_ref } => is_ref,

@@ -29,6 +29,7 @@ use own;
 use binds;
 use el_ex_assign;
 use el_ex_null;
+use el_ex_operator;
 use el_ex_if;
 use el_ex_return;
 use el_ex_match;
@@ -164,7 +165,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         lkt = ir::NdInt { n: def.known_type };
         return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, lkt]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, lkt]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
       }
-      match el_vars::tp(vars, tv) {
+      match el_types::base(el_vars::tp(vars, tv)) {
         TyTuple { elems } => {
           for m in elems {
             members += [ir::NdTupleGet { var: tv, idx: m#index }];
@@ -422,7 +423,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     }
   }
   ops += [ir::NdVar { n: w }];
-  el_ir::v_block(ops, owned, "synthetic_tuple_return")
+  built = el_ir::v_block(ops, owned, "synthetic_tuple_return");
+  // `@FR-L-Null` (loft#3201) — a `T?` handed up by a `-> T?` may hold nothing: its answer is then no
+  // record, where a record built of null members would read as present.
+  if !e.first_pass && (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional {
+    absent_v = match el_ir::unspan(n) { NdVar { n: av } => if (el_vars::tp(vars, av) is TyOptional) { av } else { -1 }, _ => -1 };
+    if absent_v >= 0 {
+      match el_types::base(el_vars::tp(vars, absent_v)) {
+        TyTuple { elems: ae } => {
+          present = el_ex_operator::tuple_not_null(e, vars, absent_v, ae);
+          if present != null {
+            return el_ir::v_if(present!, built, el::cl(e, "OpNullRefSentinel", []));
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  built
 }
 
 // A returned value already built into its `__tuple<…>` record: the `synthetic_tuple_return`

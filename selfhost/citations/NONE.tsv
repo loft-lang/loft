@@ -62,6 +62,7 @@ src/database/image_sound.rs	runtime
 src/database/journal.rs	runtime
 src/database/lazy.rs	runtime
 src/database/loft_file.rs	runtime
+src/database/paged_nulls.rs	runtime
 src/database/rebase.rs	runtime
 src/database/release.rs	runtime
 src/database/search.rs	runtime
@@ -236,3 +237,13 @@ src/web_browser.rs	host
 src/web_bytes.rs	host
 src/ws_handshake.rs	host
 src/parser/header_sweep_tests.rs	host
+lib/loft_cgen/src/cgen_page.loft	port only: a browser page's entry and its imports, written as C
+selfhost/src/doc_page.loft	the pages of `loft doc`, which the Rust writes in a host module
+selfhost/src/fix_choice.loft	the choice of `loft fix --apply`, which the Rust makes in a host module
+selfhost/src/lil_app_files.loft	the files a built program carries, which the Rust finds in host modules
+selfhost/src/lil_build_plan.loft	what `loft build` does, which the Rust reads in a host module
+selfhost/src/lil_doc.loft	the command `loft doc`, a host module of the Rust
+selfhost/src/lil_html.loft	the page around a wasm module, a host module of the Rust
+selfhost/src/lil_wasm.loft	the clang and the WASI sysroot of this machine, a host module of the Rust
+selfhost/src/slot_check.loft	port only: the invariants of the slot placement, asked by its tests
+selfhost/src/text_ends.loft	a function answers no text it released, asked after the scope pass

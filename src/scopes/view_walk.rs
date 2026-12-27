@@ -1094,22 +1094,39 @@ impl ViewWalk<'_> {
             .collect()
     }
 
+    /// `@FR-P-Cap-View` — does `stmt` bind the capture `v` before every read it makes of it?
+    /// Then `v` views nothing that an earlier turn of a loop ended, and in front of `stmt` there
+    /// is nothing to copy (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
+    fn capture_bound_within(&self, stmt: &Value, v: u16) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_BOUND_WITHIN").is_some())
+            && super::capture_keep::ends_with_its_place(self.function, v)
+            && super::capture_keep::binds_before_reads(stmt, v)
+    }
+
     /// Note the captures a closure `stmt` builds holds.
     fn note_captures_built(&mut self, stmt: &Value) {
-        let Some(keeps) = self.keeps.as_mut() else {
+        if self.keeps.is_none() {
             return;
-        };
+        }
+        let mut held: Vec<u16> = Vec::new();
         if stmt.any_node(
             &mut |n| matches!(n, Value::Var(v) if self.function.label(*v).starts_with("___clos")),
         ) {
             stmt.walk(&mut |n| {
                 if let Value::Var(v) = n
+                    && !held.contains(v)
                     && self.function.is_captured(*v)
                     && super::capture_keep::views_a_place(self.function, *v)
                 {
-                    keeps.build(*v);
+                    held.push(*v);
                 }
             });
+        }
+        held.retain(|v| !self.capture_bound_within(stmt, *v));
+        if let Some(keeps) = self.keeps.as_mut() {
+            for v in held {
+                keeps.build(v);
+            }
         }
     }
 
@@ -1727,12 +1744,28 @@ impl ViewWalk<'_> {
         match v.unspan() {
             Value::Call(d, args) => {
                 let d = *d;
-                for a in args {
-                    if !self.walk_leading_values(a) {
+                let mut quiet = true;
+                for (i, a) in args.iter().enumerate() {
+                    if self.walk_leading_values(a) {
+                        continue;
+                    }
+                    // `@FR-P-Cap-View` — an operand with an effect in front of a match: what it
+                    // ends is noted first, and the match is then walked in its order, so a
+                    // capture its arm ends and reads is seen (`LOFT_NO_VALUE_AFTER_EFFECT=1`).
+                    if self.keeps.is_none()
+                        || crate::env_once!(
+                            std::env::var_os("LOFT_NO_VALUE_AFTER_EFFECT").is_some()
+                        )
+                        || !args[i + 1..]
+                            .iter()
+                            .any(|later| later.any_node(&mut |n| carries_statements(n)))
+                    {
                         return false;
                     }
+                    self.leaf(a);
+                    quiet = false;
                 }
-                crate::same_read::pure(self.data, &Value::Call(d, Vec::new()))
+                quiet && crate::same_read::pure(self.data, &Value::Call(d, Vec::new()))
             }
             Value::Set(_, rhs) => {
                 self.walk_leading_values(rhs);
@@ -4602,7 +4635,8 @@ impl ViewWalk<'_> {
         used.extend(self.plain_parents(&used));
         for v in used {
             if let Some(cause) = self.shaken.get(&v).copied() {
-                if let Some(k) = self.keeps.as_mut() {
+                let within = self.keeps.is_some() && self.capture_bound_within(stmt, v);
+                if let Some(k) = self.keeps.as_mut().filter(|_| !within) {
                     if self.function.text_payload_views.contains(&v) {
                         if k.read_text(v) {
                             k.note(v, cause, false);
@@ -4894,45 +4928,44 @@ fn established_stores(
         Value::Set(t, rhs) => {
             // `Set(v, Null)` is the in-place re-init prelude that PRECEDES an `OpDatabase`
             // for the same var, not an establishment of its own.
-            let establishes = match rhs.unspan() {
-                Value::Var(src) => matches!(
-                    function.tp(*src).base(),
-                    Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
-                ),
-                // A tuple literal gives a tuple local new members (`note` keeps the tuples
-                // holding a heap one).
-                Value::Tuple(_) => true,
-                Value::Call(f, _) => {
-                    // A native's result is established as a loft body's is; a method's too.
-                    let def = data.def(*f);
-                    def.name.starts_with("n_") || data.loft_defined(*f)
-                }
-                // A struct-ENUM literal builds into a work-ref and hands the variable that
-                // block: `sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`.  The tail is
-                // the same `Var` establishment the first arm names, one wrapper out — and
-                // read only through the wrapper's own `OpDatabase`, which names the COMPILER
-                // work-ref and is filtered out, no reassignment of a struct-enum local
-                // established anything.  A payload view of it then survived the subject's
-                // reassignment with no materialise and no warning, where the plain-struct
-                // twin (which builds in place, `OpDatabase(h)`) materialises and says so.
-                // `Value::tail` stops at an `If`, so a `??` or a branch-valued right-hand
-                // side still answers "no" here.
-                Value::Block(_) | Value::Insert(_) => matches!(
-                    rhs.tail().unspan(),
-                    Value::Var(src) if matches!(
-                        function.tp(*src).base(),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    )
-                ),
-                _ => false,
-            };
-            if establishes {
+            if hands_over_a_store(rhs, function, data) {
                 note(*t, &mut out);
             }
         }
         _ => {}
     });
     out
+}
+
+/// Does the value `rhs` give the local it is bound to a store, on some path?
+fn hands_over_a_store(rhs: &Value, function: &Function, data: &Data) -> bool {
+    match rhs.unspan() {
+        Value::Var(src) => matches!(
+            function.tp(*src).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
+        ),
+        // A tuple literal gives a tuple local new members (`note` keeps the tuples
+        // holding a heap one).
+        Value::Tuple(_) => true,
+        Value::Call(f, _) => {
+            // A native's result is established as a loft body's is; a method's too.
+            let def = data.def(*f);
+            def.name.starts_with("n_") || data.loft_defined(*f)
+        }
+        // A block hands over what its tail does: an arm's call, or the work-ref a struct-ENUM literal
+        // is built in (`sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`), whose own `OpDatabase`
+        // names that work-ref and is filtered out.
+        Value::Block(_) | Value::Insert(_) => match rhs.tail().unspan() {
+            Value::Block(_) | Value::Insert(_) => false,
+            tail => hands_over_a_store(tail, function, data),
+        },
+        // `@FR-B-Disturb` — a `??` or a branch value gives the local a new value on the path of
+        // each arm (`m = mq(8) ?? mb(1)`), and a view into the old one ends whichever ran.
+        Value::If(_, t, e) => {
+            hands_over_a_store(t, function, data) || hands_over_a_store(e, function, data)
+        }
+        _ => false,
+    }
 }
 
 /// `@FR-I-Item` (C14) — the loop variables a `walk follow keep` block binds to the keep after a

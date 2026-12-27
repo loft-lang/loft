@@ -322,6 +322,11 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if fetches || x.seed.net {
     json += "#define LOFT_NET 1\n{b.tls_lines}";
   }
+  // A page's module jumps nowhere unless a lazy driver's fault must be contained: it is then built
+  // without wasm's exceptions, which the pass that lets it wait cannot carry.
+  if b.target == ir::PAGE && !lazy {
+    json += "#define LOFT_NO_JUMPS 1\n";
+  }
   if process {
     json += "#define LOFT_PROCESS 1\n";
   }

@@ -2357,12 +2357,17 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
         return seq_ops(r, bl.operators, op_nids, s);
       }
+      outer = r.block_scope;
+      r.block_scope = bl.scope;
       out = seq_ops(r, bl.operators, op_nids, st_in);
+      r.block_scope = outer;
       if out == null {
         return null;
       }
       s = out!.st;
-      store_records_shapes::shapes_scope_ends(r, s, bl.scope);
+      if bl.scope != outer {
+        store_records_shapes::shapes_scope_ends(r, s, bl.scope);
+      }
       StepOut { st: s, val: out!.val }
     }
     NdInsert { items: ops } => {
@@ -2372,7 +2377,11 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdLoop { block } => {
       ops = block[0]!.operators;
       op_nids = child_nids(r.sub_size, nid, len(ops));
-      run_loop(r, ops, op_nids, st_in)
+      outer = r.block_scope;
+      r.block_scope = block[0]!.scope;
+      out = run_loop(r, ops, op_nids, st_in);
+      r.block_scope = outer;
+      out
     }
     NdVar { n: x } => {
       st = clone_state(st_in);
@@ -2863,6 +2872,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdIter { var: _, create: _, next: _, init: _ } => {
       r.imprecise = true;
       StepOut { st: clone_state(st_in), val: val_unknown() }
+    }
+    NdParallel { arms } => {
+      store_records_ends::par_arms(r, arms);
+      StepOut { st: clone_state(st_in), val: val_null() }
     }
     _ => {
       st = clone_state(st_in);

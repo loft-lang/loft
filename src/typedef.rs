@@ -69,6 +69,18 @@ pub(crate) fn declared_range(tp: &Type, database: &Stores, content: u16) -> Opti
     }
 }
 
+/// Which elements of the collection `tp` are declared nullable (`crate::database::Field::elem_null`).
+pub(crate) fn nullable_elements(tp: &Type) -> u8 {
+    let mut levels = 0;
+    let mut at = tp.base();
+    for level in 0..u8::BITS {
+        let Type::Vector(elem, _) = at else { break };
+        levels |= u8::from(matches!(**elem, Type::Optional(_))) << level;
+        at = elem.base();
+    }
+    levels
+}
+
 /// Fold a field's declared default (`height: float = 1.5`) to the constant
 /// the store schema can carry, or `None` when it is not one.
 ///
@@ -1768,6 +1780,10 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             }
             if let Some(range) = declared_range(&data.attr_type(d_nr, a_nr), database, tp) {
                 database.set_field_range(s_type, &data.attr_name(d_nr, a_nr), range);
+            }
+            let levels = nullable_elements(&data.attr_type(d_nr, a_nr));
+            if levels != 0 {
+                database.set_field_elem_null(s_type, &data.attr_name(d_nr, a_nr), levels);
             }
             // The same "ONE parse-time site that knows" for the field's
             // DECLARED default.  It lives here as an IR node and the store layer has no

@@ -22,7 +22,6 @@ registered	@FR-H-FreeAny	Store runtime code (claims, frees, copies and walks of 
 registered	@FR-H-FreeNull	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-FreeStack	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-FreeTwice	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
-registered	@FR-H-Handle	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-KeepRoom	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-LongRef	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-H-Removed	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.

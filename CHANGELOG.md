@@ -36,6 +36,16 @@ policy of the nearest `loft.toml` at or above the program.  A program that break
 reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
 test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
 
+**A compiled program started by another compiled loft program lies in its own directory.**  Its
+relative paths read and wrote beside the program that started it, over a file of the same name there.
+A program that relied on that now names the other directory itself (loft#3178).
+
+**A generic is refused at a type its own spelling could not take.**  A field `d: T?` at a tuple is
+refused as a written `d: (integer, text)?` is: the interpreter read a `null` there as a value.  Make the
+members nullable, or give the tuple a struct.  A `vector<T>` at a `hash`, `sorted`, `index`, `spatial` or
+`trie` is refused as a written `vector<hash<…>>` is: its elements read back wrong.  Hold the collection in
+a struct and make a vector of that (#3201, #3202).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -115,6 +125,14 @@ stays allowed: `y` is then the record in `s`, whose hook now runs once (#3185).
 function's last line left one text behind for each call, and so did a `??` answered by a block or
 an arm, and a call answered straight from a function of an imported module.  Every answer was
 right; a program that did this for long kept growing (#3144).
+
+**A stored empty value becomes the default once the field lost its `?`.**  Change `score: integer?`
+to `score: integer` and an old store loads without a routine: what was stored stays, and an empty one
+becomes the value a new record would get, `= 5` if you declared it and else 0.  The same holds for the
+elements of a list, for a struct and for an enum, and `i32?` to `i32`, which was refused, loads too.  Before, the
+empty value of an `integer` or a `text` came through the load, into a field that says it has none.  To
+give those records another value, write an `upgrade` routine.  The file stays as it is
+until your program writes it or you run `loft layout upgrade`.  To keep the empty value, keep the `?`.
 
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
@@ -199,6 +217,12 @@ collections write through as before.
 while `c` was still in use, but `v = []` was accepted, and a write through `c` was lost.  It is now
 refused too.  Move the `v = []` after the last use of `c`, or bind without the `&` (`c = v[0]!`) to
 work on a copy.
+
+**A `&` link ends where its record is given one of several values.**  After `w = &m.items`, a new
+value `m = other()` was refused while `w` was still in use, but `m = find(1) ?? other()` and
+`m = if c { one() } else { other() }` were accepted.  `w` was then a copy: a write through it
+(`w += [9]`) never reached `m`.  They are refused too now.  Move the new value after the last use of
+`w`, or bind without the `&` (`w = m.items`) to work on a copy.
 
 **An object that refers to a record of a loop may not be kept past the loop.**  A graphics
 material refers to the shader it was made from.  In
@@ -803,6 +827,17 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
+session and the stopped function have answered the session's value, and so did a trace point.
+
+**A null reads as `null` at the prompt.**  A null `integer?` was shown as -9223372036854775808, a
+null `float?` as `NaN` and a null `boolean?` as `false`.  A name that took `null` later kept showing
+its old value, and `:vars` failed after `x = a[4]` where `a` has no such element.
+
+**A template in an arm builds the type of a field or a list's element.**  `Box { c: if n == 0 { "a{n}" }
+else { "b{n}" } }` was refused where `c: Cmd = if …` was accepted.  And a `match` that makes a record in
+one arm and builds it from a template in a later one no longer stops with "a store was freed twice".
+
 **The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
 past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
 the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
@@ -812,6 +847,16 @@ it and an exit code of 1.
 a sorted list or an index with a `?`, held null, `store_load` refused the file it had written itself.
 The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
 as an empty one; it is null there too.
+
+**A generic that answers a part of its own record or one of its parameters is right on every path.**
+Where one arm answered `b.d` of a record built in the generic and another answered a parameter, the
+parameter's path handed up a value already released: a list came back empty, or the program stopped
+(#3223).
+
+**A `null` given for a generic's `T?` is absent where `T` is a tuple.**  `f(t, null)` at a tuple read the
+null as a value on the interpreter or crashed, and gave wrong answers in a compiled program.  A tuple that
+one generic hands to another to answer is freed by the caller; one stayed behind for each call in some
+programs (#3201, #3219).
 
 **A generic that reads a tuple answered by another generic gets its members.**  With
 `fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`
@@ -839,15 +884,56 @@ built in a block that gives an answer (`r = { c = w[i] ?? spare; f = fn() { c.x 
 or kept beside a field, a hash entry or a tuple's member read that way.  2026.12.0 ran most of these
 right.  The closure now has a copy of its own, and the list keeps its element (#3198).
 
+**A match inside a larger value keeps what it matched.**  In `add(log(1), match e { B { k } => { e =
+other(); k.n }, … })` the arm read `k` out of the new `e`; it reads the value it matched.  In a loop,
+`x = if c { e = next(); P { n: match e { … } } } else { … }` could stop the interpreter with an
+internal error, depending on what ran before it.
+
 **A closure and the frame share a part of a value that has no name, where the part is bound once.**
 In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
 a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
 
-**A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
-lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
-without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
-error, which says how to write it: each list on one line, `mods = ["a.loft", "b.loft"]`.
+**A sandbox policy that loft cannot read refuses the program.**  Under `[sandbox]` or a profile, a
+bracket or a quote left open, a limit that is no number and a header without its `]` were passed over,
+and the program ran without a word.  Such a line is an error now, which says how to write it.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
+
+**A lambda may end in a call that links what it captured.**  Where `f` takes its first argument by `&`
+and answers a record or a list, `fn(u: text) -> Answer { f(h, u) }` ended the compiler with an internal
+error (loft#3180).
+
+**A part of a captured record is a place too.**  `fn() { bump(o.h); }`, with `bump` taking a `&`, was
+refused inside the closure and accepted outside it, and the advice given, a local copy, lost the write.
+A field or an element, however deep, is linked in place now (loft#3181).
+
+**An empty `[]` is refused where no collection is asked for.** `P { n: [] }` with `n: integer`
+wrote 0 and said nothing, a text became null, an argument crashed the interpreter and a typed local
+stopped the compiler. Each is an error now that names the type (loft#3187).
+
+**A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
+server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
+it. Rebuild a page that loads one (loft#3191).
+
+**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
+the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
+Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
+hold until now may be refused.
+
+**A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
+`c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or
+cut in two, and the script was refused.  The interactive prompt waited for more after such a line.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
 
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program

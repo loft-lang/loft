@@ -525,14 +525,26 @@ build is refused by this rule or converted by the upgrade map
                       conversion a carried field takes; a field of O the stored record lacks
                       takes the value a constructor gives an omitted field (O's default),
                       never a value from another field.  O holds no reference.
-  (L-Upgrade-Null)    a field T declares without `?`, stored with one, that O declares with
-                      `?`: a stored value is carried, a stored null leaves T's default for the
-                      field, and the routine, which reads the null in old, is asked.  One that
-                      never writes the field is warned about where it is written.  This holds
-                      too where the two layouts are otherwise equal (`integer?` and `integer`
-                      are one layout): such a store is converted, not read raw.  A field O does
-                      not declare so, or a store no routine runs on, is judged by its layout
-                      alone.
+  (L-Upgrade-Null)    a value T declares without `?`, stored with one — a field, the elements
+                      of a list at any level, a member of a tuple: a stored value is carried, and
+                      a stored null becomes the default, the value a constructor gives an omitted
+                      field (its declared `= expr`, else the type's zero, for an enum the
+                      variant of D-Enum; for `S?` to `S` the struct with its defaults).  This needs no routine, and holds for a store of
+                      any release, also where the two layouts are otherwise equal (`integer?` and
+                      `integer` are one layout): such a store is converted, not read raw, and one
+                      that lost no `?` is read raw as before.  An O that declares the field with
+                      `?` reads the null in old, and what the routine writes stands; a routine
+                      that never writes the field is warned about where it is written.
+                      Where the type has no default (an enum none of whose variants comes to an
+                      end, D-Enum) and the field declares none, a store that holds such a null is
+                      refused by the field's name, unless a routine runs on its record.  The row
+                      of a stored reference allows null whatever its field declares, so it keeps
+                      one.  The `?` of a list's elements is the sidecar's `elements=` fact; a
+                      store without it is judged by its layout alone.
+                      A loader that reads page by page does the same to each entry it copies,
+                      before it is filed, where the two layouts are otherwise equal; it runs no
+                      expression, so a field whose declared default is computed gets the type's.
+                      Why: an old store stays readable without a routine (@C216).
   (L-Upgrade-Source)  a project baseline records, per computed field (a default that reads
                       the record), the stored fields it reads — through nested structs too —
                       and the release that first recorded that line, carried across later

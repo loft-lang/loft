@@ -329,6 +329,9 @@ impl LayoutDesc {
                     if f.nullable {
                         lines.push(format!("{name}.{}\tnullable", f.name));
                     }
+                    if f.elem_null != 0 {
+                        lines.push(format!("{name}.{}\telements={}", f.name, f.elem_null));
+                    }
                     if f.target != u16::MAX {
                         let t = self.names.get(&f.target).cloned().unwrap_or_default();
                         lines.push(format!("{name}.{}\ttarget={t}", f.name));
@@ -397,6 +400,8 @@ impl LayoutDesc {
                 .ok_or_else(|| format!("`{tname}` has no field `{fname}`"))?;
             if fact == "nullable" {
                 f.nullable = true;
+            } else if let Some(n) = fact.strip_prefix("elements=") {
+                f.elem_null = n.parse().map_err(|_| format!("bad elements `{n}`"))?;
             } else if let Some(t) = target {
                 f.target = t;
             } else if let Some(g) = fact.strip_prefix("group=") {
@@ -508,6 +513,7 @@ impl LayoutDesc {
             fs.iter()
                 .map(|f| LayoutField {
                     nullable: false,
+                    elem_null: 0,
                     target: u16::MAX,
                     group: Vec::new(),
                     ..f.clone()
@@ -813,6 +819,7 @@ impl Cx<'_> {
                     position,
                     content,
                     nullable: false,
+                    elem_null: 0,
                     target: u16::MAX,
                     group: Vec::new(),
                 })

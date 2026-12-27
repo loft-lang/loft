@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I86 — Rust-free unit tests for `lil_cache_gc.loft` (`loft#861`, @PLN254 Part 8 `cache prune`).
-// @ARGS: --lib selfhost/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib lib/process/src --lib selfhost/crt/src
 use process;
 use lil_cache_gc;
 

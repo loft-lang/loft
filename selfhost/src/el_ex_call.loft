@@ -879,7 +879,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
       _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name), at: argument_at(e, vars, a#index, a.name));
-      conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
+      nul = el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, []);
+      // (A type variable's null waits for its binding: at a tuple it is the absent tuple.)
+      conv += [if el_types::type_var(e, el_types::base(pt)) >= 0 { el_ir::v_block([nul], el_types::without_deps(pt), "tvnull") } else { nul }];
       continue;
     }
     // `@FR-W-Call`, the argument's side: a 64-bit caller hands a regime callee its argument at
@@ -890,8 +892,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     ubtd = match el_types::base(el_types::peel_link(at)) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
-    if ubtd >= 0 && pt is TyTuple {
-      dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
+    if ubtd >= 0 && el_types::base(pt) is TyTuple {
+      dste = match el_types::base(pt) { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
         ub = el_ex_tuple::unbox_tuple_dbref(e, vars, arg, ubtd, dste);
         if ub != null {
@@ -900,6 +902,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           continue;
         }
       }
+    }
+    if el_convert::refuse_empty_vector(e, empty_arg_syntax(e, vars, a#index, a.name), pt) {
+      conv += [arg];
+      continue;
     }
     if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
       ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));

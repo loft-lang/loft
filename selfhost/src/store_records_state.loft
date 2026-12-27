@@ -296,6 +296,28 @@ pub fn is_closure_record(r: Run, w: integer) -> boolean {
 
 // ── `Summary` join ──
 
+// Whether `x` answers no argument but the two `of` names: its buffer, handed back as it came, and its
+// parameter.
+fn among(x: const Summary, of: const Summary) -> boolean {
+  if x.kind == SUM_ARG {
+    return x.a == of.a || x.a == of.b;
+  }
+  x.kind == SUM_ARGS && of.a < 32 && of.b < 32 && x.a & ~((1 << of.a) | (1 << of.b)) == 0
+}
+
+// The buffer `buf` joined with the arguments `args` holds: the buffer or that parameter where `args`
+// is the buffer and one other, unknown for any other set.
+fn buffer_beside(buf: integer, args: integer) -> Summary {
+  if buf < 0 || buf >= 32 || args & (1 << buf) == 0 {
+    return sum_unknown();
+  }
+  rest = args & ~(1 << buf);
+  for i in 0..32 {
+    if rest == 1 << i { return Summary { kind: SUM_BUF_ARG, a: buf, b: i }; }
+  }
+  sum_unknown()
+}
+
 pub fn summary_join(a: Summary, b: Summary) -> Summary {
   if a.kind == SUM_BOTTOM {
     return b;
@@ -356,12 +378,15 @@ pub fn summary_join(a: Summary, b: Summary) -> Summary {
     if b.kind == SUM_BUF_ARG && a.kind == SUM_BUF && b.a == a.a {
       return b;
     }
-    if a.kind == SUM_BUF_ARG && b.kind == SUM_ARG && a.b == b.a {
+    if a.kind == SUM_BUF_ARG && among(b, a) {
       return a;
     }
-    if b.kind == SUM_BUF_ARG && a.kind == SUM_ARG && b.b == a.a {
+    if b.kind == SUM_BUF_ARG && among(a, b) {
       return b;
     }
+    // The arguments collected first, the buffer among them.
+    if a.kind == SUM_ARGS && b.kind == SUM_BUF { return buffer_beside(b.a, a.a); }
+    if a.kind == SUM_BUF && b.kind == SUM_ARGS { return buffer_beside(a.a, b.a); }
   }
   if a.kind == SUM_FRESH && (b.kind == SUM_SLOT || b.kind == SUM_JOIN_SLOT) {
     return Summary { kind: SUM_JOIN_SLOT, a: b.a, b: b.b };

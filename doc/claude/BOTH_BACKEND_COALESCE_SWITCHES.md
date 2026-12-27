@@ -50,6 +50,10 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement as no choice
+(`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+the list it came from after `e` is written, and its store is released twice
+(`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
@@ -57,7 +61,8 @@ where the return site made its free conditional on the store not being the one r
 temp whose record the returned local took runs the hook the caller runs again.  **`LOFT_NO_BUFFER_HOOK_SCOPE=1`** lets a call's vector buffer run its hook at the function's
 end over a binding whose own block has ended (`if c { w = mkv(); }`): that binding ran the hook
 at its block's end and emptied the vector, so the second run releases nothing, and it names a
-local outside its block.  Each is the
+local outside its block; the same in front of the call that fills the buffer, where the binding
+does not exist yet (`if c { return []; } return f() ?? [S { .. }];`).  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
 **`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store

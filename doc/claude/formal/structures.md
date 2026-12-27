@@ -157,8 +157,8 @@ it may place blocks differently, but it must write each kind of block the same w
                 <facts>
               hash is FNV-1a 64 over the dump's bytes.  The dump opens with an @endian line and
               lists every type the root reaches, one line each, sorted by name (layout.md's
-              identity).  The facts (a type's `linked`, a field's `nullable`, `target=`,
-              `group=`) are carried for the reader and are not part of the identity.  A sidecar
+              identity).  The facts (a type's `linked`, a field's `nullable`, `elements=`,
+              `target=`, `group=`) are carried for the reader and are not part of the identity.  A sidecar
               with none of root, slot, version and facts is written in the v1 form: the same
               text without those lines and without the facts fence.  A project baseline adds a
               --sources-- section after the facts (layout.md L-Upgrade-Source).  v3 says the
@@ -178,9 +178,9 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Gate)    a reader compares an image's sidecar with its own identity before it reads one
               byte under it:
                 - equal hash and dump, or equal after reading its older tokens as its own
-                  (S-Format) — the bytes are read as written, unless a routine is asked about
-                  a field that lost its `?` (layout.md L-Upgrade-Null), which a loader of the
-                  whole image converts;
+                  (S-Format) — the bytes are read as written, unless a field or the elements
+                  of one lost their `?` (layout.md L-Upgrade-Null): a loader of the whole
+                  image converts, a paged one gives each entry it copies its defaults;
                 - a release below the reader's floor — refused (layout.md L-Release);
                 - a different identity — converted by a loader that reads the whole image
                   (the upgrade, layout.md) and refused by a paged one; never read raw;

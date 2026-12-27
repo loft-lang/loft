@@ -3,8 +3,8 @@
 //
 // @PLN91 / @F54 — Cross-compilation targets for the unified self-hosted `loft` CLI
 // executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 14a):
-// - `--native-wasm [out.wasm]` (WASI WebAssembly via `cgen` + `clang --target=wasm32-wasi*`)
-// - `--html [out.html]` (self-contained single-file HTML5 + embedded WebAssembly bundle)
+// - `--native-wasm [out.wasm]` (a module for a WASI host: `cgen` + `lil_wasm`)
+// - `--html [out.html]` (one page that holds the program: `lil_wasm` + `lil_html`)
 // - `--native-esp [dir]` (Tanmatsu 32-bit ESP-IDF project emitter + optional `idf.py build`)
 // - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
 
@@ -14,35 +14,19 @@ use per_file;
 use lil_test_run;
 use lil_c_driver;
 use lil_shim;
+use lil_app_files;
+use lil_wasm;
+use lil_html;
 
 const ESP_PARTITIONS = "# Name,   Type, SubType, Offset,   Size,   Flags\nnvs,      data, nvs,     0x19000,  16K,\nphy_init, data, phy,     0x1F000,  4K,\napp,      app,  factory, 0x20000,  8128K,\n";
 
 const ESP_SDKCONFIG = "CONFIG_IDF_TARGET=\"esp32p4\"\nCONFIG_BSP_TARGET_TANMATSU=y\nCONFIG_ESP32P4_SELECTS_REV_LESS_V3=y\nCONFIG_ESP32P4_REV_MIN_1=y\nCONFIG_ESPTOOLPY_FLASHMODE_QIO=y\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\nCONFIG_PARTITION_TABLE_CUSTOM=y\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"partitions.csv\"\nCONFIG_SPIRAM=y\nCONFIG_SPIRAM_SPEED_200M=y\nCONFIG_IDF_EXPERIMENTAL_FEATURES=y\nCONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536\nCONFIG_SPIRAM_MEMTEST=n\nCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\nCONFIG_COMPILER_OPTIMIZATION_PERF=y\nCONFIG_FREERTOS_HZ=1000\nCONFIG_ESP_MAIN_TASK_STACK_SIZE=65536\nCONFIG_ESP_TASK_WDT_INIT=n\nCONFIG_LOG_DEFAULT_LEVEL_WARN=y\nCONFIG_BT_ENABLED=n\n";
 
 fn default_target_out(file_name: text, ext: text) -> text {
-  d = lil_test_run::parent_dir(file_name);
-  st = lil_c_driver::file_stem(file_name);
-  if d == "" { "{st}.{ext}" } else { "{d}/{st}.{ext}" }
-}
-
-fn find_wasm_clang(target_out: &text) -> text {
-  cands: vector<text> = [];
-  env_cc = env_variable("LOFT_WASM_CC") ?? "";
-  if env_cc != "" {
-    cands += [env_cc];
-  }
-  cands += ["clang", "clang-20", "clang-19", "clang-18", "clang-17"];
-  for cc in cands {
-    vcmd: process::Command = "{cc} --version";
-    if !vcmd.run(timeout: 3000).ok {
-      continue;
-    }
-    for tgt in ["wasm32-wasip1", "wasm32-wasi"] {
-      target_out = tgt;
-      return cc;
-    }
-  }
-  ""
+  d = file_name.dir();
+  at = if d == "" { ".loft" } else { "{d}/.loft" };
+  _ = mkdir_all(at);
+  "{at}/{lil_c_driver::file_stem(file_name)}.{ext}"
 }
 
 fn emit_monolithic_c(
@@ -64,170 +48,141 @@ fn emit_monolithic_c(
   lil_c_driver::emit_program_c_file(b!, placed, rt_dir, out_c)
 }
 
-// `--native-wasm [out.wasm]` (`c_driver::build_wasm`).  `page` is a module for a browser page,
-// which keeps the pre-standard encoding of an exception; a WASI host takes the standard one.
-pub fn build_native_wasm(
-  std: ir::Bundle,
-  file_name: text,
-  wasm_out_arg: text,
-  ship: boolean,
-  keep_names: boolean,
-  lib_dirs: vector<text>,
-  project_dir: text,
-  no_warnings: boolean,
-  deny_warnings: boolean,
-  rt_dir: text,
-  page: boolean
-) -> integer {
-  out_wasm = if wasm_out_arg != "" { wasm_out_arg } else { default_target_out(file_name, "wasm") };
-  tmp_c = "{lil_c_driver::default_native_emit_path(file_name)}.wasm.c";
-  rc_em = emit_monolithic_c(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, tmp_c);
-  if rc_em != 0 {
-    return rc_em;
-  }
-  tgt = "";
-  clang_bin = find_wasm_clang(tgt);
-  if clang_bin == "" {
-    _ = delete(tmp_c);
-    eprintln("loft: --native-wasm: no `clang` compiler found (install clang + wasi-libc or set LOFT_WASM_CC)");
-    return 1;
-  }
-  out_dir = lil_test_run::parent_dir(out_wasm);
-  if out_dir != "" {
-    _ = mkdir_all(out_dir);
-  }
-  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(tmp_c).content() ?? ""));
-  inc = "{tmp_c}.inc";
-  staged = len(shims) > 0 && lil_shim::stage(inc, shims, shims, rt_dir);
-  sysroot = env_variable("WASI_SYSROOT") ?? (if exists("/usr/share/wasi-sysroot") { "/usr/share/wasi-sysroot" } else { "" });
-  opt = if ship { "-O3" } else { "-O2" };
-
-  cargs: vector<text> = [
-    "--target={tgt}",
-    "-std=c11",
-    opt,
-    "-w",
-    "-D_WASI_EMULATED_PROCESS_CLOCKS",
-    "-D_WASI_EMULATED_SIGNAL",
-    "-DLOFT_NO_THREADS",
-    "-mllvm",
-    "-wasm-enable-sjlj",
-    "-I{rt_dir}",
-  ];
-  eh = ["-mllvm", "-wasm-use-legacy-eh=false"];
-  if !page && lil_c_driver::make_cmd(clang_bin, ["--target={tgt}"] + eh + ["-x", "c", "-c", "/dev/null", "-o", "/dev/null"]).run(timeout: 30000).ok {
-    cargs += eh;
-  }
-  if sysroot != "" {
-    cargs += ["--sysroot={sysroot}"];
-  }
-  if !ship {
-    cargs += ["-DLOFT_CALL_CHAIN"];
-  }
-  if staged {
-    cargs += ["-I{inc}"];
-  }
-  if keep_names {
-    cargs += ["-g", "-fno-inline"];
-  }
-  // The stack first, at the bottom of memory, and as large as the Rust driver's
-  // (`c_driver::build_wasm`): an overflow traps below address 0 instead of running into the
-  // data, and a document nested as deep as a typed read takes on wasm has room (`WASM.md`).
-  cargs += [tmp_c] + shims;
-  cargs += ["-o", out_wasm, "-Wl,-z,stack-size=8388608", "-Wl,--stack-first", "-lm", "-lsetjmp"];
-  cargs += ["-lwasi-emulated-process-clocks", "-lwasi-emulated-signal"];
-
-  cmd = lil_c_driver::make_cmd(clang_bin, cargs);
-  r = cmd.run(timeout: 180000);
-  lil_shim::clear(inc);
-  _ = delete(tmp_c);
-  if !r.ok {
-    eprintln("loft: --native-wasm: `{clang_bin}` failed for target `{tgt}`:\n{r.stderr}");
-    return 1;
-  }
-  0
+// What a wasm module is built from, and how.
+pub struct Ask {
+  pub file_name: text,
+  pub lib_dirs: vector<text>,
+  pub project_dir: text,
+  pub no_warnings: boolean,
+  pub deny_warnings: boolean,
+  pub rt_dir: text,
+  // "" for `.loft/` beside the program.
+  pub out: text,
+  pub ship: boolean,
+  // `--names`: a fault in the module names the functions that were written.
+  pub names: boolean,
+  // `--threads` 1, `--no-threads` 0, -1 for what the program needs.
+  pub threads: integer,
+  // `--host-provided`: the author's own page serves what the module asks for.
+  pub host_provided: boolean,
+  // `--assets`, for a page whose manifest declares no `[[embed]]`.
+  pub assets: vector<text>,
 }
 
-fn base64_encode(bytes: vector<u8>) -> text {
-  alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  out = "";
-  n = len(bytes);
-  i = 0;
-  #decreases n - i
-  while i < n {
-    b0 = bytes[i]! as integer;
-    b1 = if i + 1 < n { bytes[i + 1]! as integer } else { 0 };
-    b2 = if i + 2 < n { bytes[i + 2]! as integer } else { 0 };
-    triple = (b0 << 16) | (b1 << 8) | b2;
-    c0 = (triple >> 18) & 63;
-    c1 = (triple >> 12) & 63;
-    c2 = (triple >> 6) & 63;
-    c3 = triple & 63;
-    out += alphabet[c0..c0 + 1];
-    out += alphabet[c1..c1 + 1];
-    out += if i + 1 < n { alphabet[c2..c2 + 1] } else { "=" };
-    out += if i + 2 < n { alphabet[c3..c3 + 1] } else { "=" };
-    i += 3;
-  }
-  out
+fn told(what: text) -> integer {
+  eprintln("loft: {what}");
+  1
 }
 
-// `--html [out.html]` (`@F54` single-file browser page bundler).
-pub fn build_html_page(
-  std: ir::Bundle,
-  file_name: text,
-  html_out_arg: text,
-  ship: boolean,
-  keep_names: boolean,
-  has_debug: boolean,
-  lib_dirs: vector<text>,
-  project_dir: text,
-  no_warnings: boolean,
-  deny_warnings: boolean,
-  rt_dir: text
-) -> integer {
+// Write the program's C for `target` into `out_c`; `sources` gets every file the program is made of.
+fn write_c(std: ir::Bundle, q: Ask, target: integer, out_c: text, sources: &vector<text>) -> integer {
+  placed = per_file::empty_placed_state();
+  rc = 0;
+  b = lil_test_run::compile_for_cli(std, q.file_name, q.lib_dirs, q.project_dir, q.no_warnings, q.deny_warnings, placed, false, rc);
+  if b == null {
+    return rc;
+  }
+  last = "";
+  for d in b!.data.definitions {
+    f = d.position.file;
+    if f != last && f != "" && !sources.contains(f) { sources += [f]; }
+    last = f;
+  }
+  b!.target = target;
+  lil_c_driver::emit_program_c_file(b!, placed, q.rt_dir, out_c)
+}
+
+// `--native-wasm [out.wasm]`: a module a WASI host runs.
+pub fn build_native_wasm(std: ir::Bundle, q: Ask) -> integer {
+  out = if q.out != "" { q.out } else { default_target_out(q.file_name, "wasm") };
+  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.wasm.c";
+  sources: vector<text> = [];
+  rc = write_c(std, q, ir::WASM, c_file, sources);
+  if rc != 0 {
+    return rc;
+  }
+  if out.dir() != "" { _ = mkdir_all(out.dir()); }
+  shims = lil_c_driver::linked_sources(lil_c_driver::linked(file(c_file).content() ?? ""));
+  why = lil_wasm::build(lil_wasm::toolchain(), c_file, out, shims, q.rt_dir, lil_wasm::Asked { page: false, threads: "", ship: q.ship, names: q.names });
+  if !kept_c() { _ = delete(c_file); }
+  if why != "" { told(why) } else { 0 }
+}
+
+fn kept_c() -> boolean { (env_variable("LOFT_KEEP_NATIVE_C") ?? "") != "" }
+
+// `--html [out.html]`: one file a browser opens, with the program and all it needs in it.
+pub fn build_html_page(std: ir::Bundle, q: Ask, has_debug: boolean) -> integer {
   if has_debug {
     eprintln("loft: --html: a page has no debug channel; drop --debug, and debug the program natively");
     return 2;
   }
-  out_html = if html_out_arg != "" { html_out_arg } else { default_target_out(file_name, "html") };
-  tmp_wasm = "{out_html}.tmp.wasm";
-  rc_w = build_native_wasm(std, file_name, tmp_wasm, ship, keep_names, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, true);
-  if rc_w != 0 {
-    _ = delete(tmp_wasm);
-    return rc_w;
+  out = if q.out != "" { q.out } else { default_target_out(q.file_name, "html") };
+  c_file = "{lil_c_driver::default_native_emit_path(q.file_name)}.html.c";
+  sources: vector<text> = [];
+  rc = write_c(std, q, ir::PAGE, c_file, sources);
+  if rc != 0 {
+    return rc;
   }
-  wbytes = read_bytes(tmp_wasm) ?? [];
-  _ = delete(tmp_wasm);
-  b64 = base64_encode(wbytes);
-  title = lil_c_driver::file_stem(file_name);
-  page = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title></head>\n";
-  page += "<body style=\"background:#111;color:#eee;font-family:monospace;padding:16px\"><pre id=\"out\"></pre>\n";
-  page += "<script>\n(async () => {{\n";
-  page += "  const out = document.getElementById('out');\n";
-  page += "  const raw = Uint8Array.from(atob('{b64}'), c => c.charCodeAt(0));\n";
-  page += "  let mem;\n";
-  page += "  const dec = new TextDecoder();\n";
-  page += "  const wasi = {{\n";
-  page += "    args_sizes_get: (c, b) => {{ const v = new DataView(mem.buffer); v.setUint32(c, 0, true); v.setUint32(b, 0, true); return 0; }},\n";
-  page += "    args_get: () => 0, environ_sizes_get: (c, b) => {{ const v = new DataView(mem.buffer); v.setUint32(c, 0, true); v.setUint32(b, 0, true); return 0; }},\n";
-  page += "    environ_get: () => 0, clock_time_get: (_id, _p, t) => {{ new DataView(mem.buffer).setBigUint64(t, BigInt(Date.now()) * 1000000n, true); return 0; }},\n";
-  page += "    fd_close: () => 0, fd_seek: () => 0, fd_fdstat_get: () => 0,\n";
-  page += "    fd_write: (_fd, iovs, len, nwritten) => {{\n";
-  page += "      const v = new DataView(mem.buffer); let total = 0;\n";
-  page += "      for (let i = 0; i < len; i++) {{ const ptr = v.getUint32(iovs + i * 8, true); const l = v.getUint32(iovs + i * 8 + 4, true); out.textContent += dec.decode(new Uint8Array(mem.buffer, ptr, l)); total += l; }}\n";
-  page += "      v.setUint32(nwritten, total, true); return 0;\n";
-  page += "    }},\n";
-  page += "    proc_exit: (code) => {{ throw new Error('exit:' + code); }}\n";
-  page += "  }};\n";
-  page += "  const {{ instance }} = await WebAssembly.instantiate(raw, {{ wasi_snapshot_preview1: wasi }});\n";
-  page += "  mem = instance.exports.memory;\n";
-  page += "  try {{ instance.exports._start(); }} catch (e) {{ if (!String(e).includes('exit:0')) out.textContent += '\\n' + e; }}\n";
-  page += "}})();\n</script></body></html>\n";
-  if !file(out_html).write(page).ok() {
-    eprintln("loft: --html: cannot write {out_html}");
+  rc = page_from(q, c_file, out, sources);
+  if !kept_c() { _ = delete(c_file); }
+  for m in ["{c_file}.wasm", "{c_file}.opt.wasm"] { if exists(m) { _ = delete(m); } }
+  rc
+}
+
+fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>) -> integer {
+  c = file(c_file).content() ?? "";
+  dir = q.file_name.dir();
+  // What the manifests declare is judged before anything is built.
+  declared = lil_html::declared(q.file_name, sources);
+  wrong: vector<text> = [];
+  fonts = lil_html::fonts(declared.fonts, wrong);
+  files = lil_html::embeds(declared.embeds, wrong);
+  if len(wrong) > 0 {
+    eprintln(wrong.join("\n"));
     return 1;
   }
+  // Without a declaration a page carries what an app does (@C164).
+  if len(files) == 0 {
+    why = "";
+    at = if dir == "" { "." } else { dir };
+    carried = if len(q.assets) > 0 { lil_app_files::asked_for(at, q.assets, why) } else { lil_app_files::named_by(at, c) };
+    if why != "" { return told(why); }
+    files = [for f in carried { lil_html::PageFile { key: "/{f.rel}", source: f.path } }];
+  }
+  tc = lil_wasm::toolchain();
+  // A `par` loop's worker has a name of its own in the C.
+  wants = if q.threads < 0 { c.contains("loft_parbody") } else { q.threads == 1 };
+  threads = if wants { lil_wasm::threads_sysroot(tc) } else { "" };
+  if wants && threads == "" {
+    eprintln("loft: --html: this page runs `par` on the main thread — no WASI sysroot for wasm32-wasip1-threads was found (`make wasi-threads-sysroot` installs one)");
+  }
+  asked = lil_wasm::Asked { page: true, threads: threads, ship: q.ship, names: q.names };
+  made = "{c_file}.wasm";
+  why = lil_wasm::build(tc, c_file, made, lil_c_driver::linked_sources(lil_c_driver::linked(c)), q.rt_dir, asked);
+  if why != "" {
+    return told(why);
+  }
+  ready = "{c_file}.opt.wasm";
+  if !lil_html::prepared(made, ready, asked) {
+    eprintln("WARNING: a required tool ('wasm-opt', from the 'binaryen' package) is not installed.\n  Without it this game page will FREEZE the browser tab (it locks up and never draws).\n  Install it and rebuild before publishing: {lil_html::optimiser_cure()}.");
+    ready = made;
+  }
+  module = read_bytes(ready) ?? [];
+  if q.names && lil_wasm::named_functions(module) == 0 {
+    eprintln("loft: --names was requested but the emitted wasm carries no name section, so a browser backtrace will still show bare frame indices.\n  This needs a binaryen that honours `-g` (`wasm-opt --version`); without one, build without --names and bisect by hand.");
+  }
+  p = lil_html::Page { title: lil_c_driver::file_stem(q.file_name), dir: dir, rt_dir: q.rt_dir, ship: q.ship, fonts: fonts, files: files, scripts: declared.scripts, host_provided: q.host_provided };
+  notes: vector<text> = [];
+  html = lil_html::page(p, module, why, notes);
+  if why != "" {
+    return told(why);
+  }
+  for n in notes { eprintln("loft: {n}"); }
+  if out.dir() != "" { _ = mkdir_all(out.dir()); }
+  if !file(out).write(html).ok() {
+    return told("cannot write HTML to {out}");
+  }
+  println("wrote {out} ({html.size() / 1024} KB, WASM {len(module) / 1024} KB)");
   0
 }
 

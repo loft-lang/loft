@@ -3386,6 +3386,8 @@ impl Parser {
                     Type::Never
                 };
             };
+            // An instance taken from the binding's type was not named through `instance_def`.
+            self.check_named_instance(inst);
             // @PLN165 D5 — an open instance has no layout: its literal is deferred to each
             // monomorph (`Parser::TV_OBJECT`) — a variant's literal as the open instance's
             // variant of that name (D8).
@@ -8151,11 +8153,13 @@ impl Parser {
     /// reads `expected`).  An instance of a generic struct or enum is its own context; a
     /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
     /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
-    /// `None` for a type no generic literal builds.
+    /// A type a template builds is its own context too, so a template in an arm of the place's
+    /// value builds it (`@FR-F-Target-Pos`).  `None` for every other type.
     pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
         let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
         match tp.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ if self.interpolation_target(tp) != u32::MAX => Some(tp.clone()),
             _ => self
                 .data
                 .nullable_struct_payload(tp)
@@ -8378,6 +8382,7 @@ impl Parser {
     pub(crate) fn instance_def(&mut self, template: u32, args: &[Type]) -> u32 {
         let inst = self.data.instance_def(&mut self.lexer, template, args);
         self.lay_out_instance(inst);
+        self.check_named_instance(inst);
         inst
     }
 
@@ -10847,6 +10852,9 @@ impl Parser {
         // The sibling classification in `parse_object_field` peels the same way; the
         // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
+        if Self::is_untyped_empty_literal(value, exp_tp) && self.refuses_empty_vector(&td) {
+            return None;
+        }
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
         // `__nullable<S>` field.  Build the `Some` variant from the source when

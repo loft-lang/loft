@@ -41,6 +41,7 @@ use el_ex_iter_attr;
 use el_ex_for;
 use el_ex_closure;
 use el_ex_tuple;
+use el_ex_format;
 use el_ex_substitute;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
@@ -995,7 +996,18 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       vars.item_into = leftmost(e, it);
       keep_rhint = vars.enum_hint;
       vars.enum_hint = item_enum(e, declared, held_elem, xs);
+      // (A template item, or one in an arm of the item, builds the element's type,
+      // `@FR-F-Target-Pos`.)
+      rec_want = if el_types::is_unknown(declared) { held_elem } else { declared };
+      keep_ren = vars.expect_node;
+      keep_rex = ex(ir::NdNull, vars.expect);
+      if el_ex_format::interpolation_target(e, rec_want) >= 0 {
+        vars.expect_node = it;
+        vars.expect = el_types::without_deps(rec_want);
+      }
       xs += [el_ex_assign::expression(e, vars, it)];
+      vars.expect_node = keep_ren;
+      vars.expect = keep_rex.tp;
       vars.enum_hint = keep_rhint;
       vars.item_into = keep_into;
     } else {

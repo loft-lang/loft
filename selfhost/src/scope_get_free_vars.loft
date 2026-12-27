@@ -949,11 +949,13 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         }
       }
       hook = owner_hook(s, b, f, v, exited, guarded_hooks);
+      // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases that store itself
+      // where no record took it.
       if len(waits) == 0 {
         release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
-        guarded += [if hook != null { ir::NdInsert { items: [hook!, release] } } else { release }];
+        guarded += [scope_drops::lift_viewer_guard(s, v, if hook != null { ir::NdInsert { items: [hook!, release] } } else { release })];
       } else {
-        guarded += [scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook)];
+        guarded += [scope_drops::lift_viewer_guard(s, v, scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook))];
       }
     }
   }
@@ -1112,7 +1114,9 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       db = scope_drops::delivered_binding(f, v);
       if db >= 0 {
         bs = scope_scan::get(s.var_scope, db);
-        binding_ended = bs >= 0 && bs != s.scope && !scope_fn::has(s.stack, bs);
+        // (Nor where the walk has not reached the binding yet: an exit in front of the call that
+        // fills the buffer finds nothing delivered.)
+        binding_ended = if bs < 0 { !scope_fn::is_argument(f, db) } else { bs != s.scope && !scope_fn::has(s.stack, bs) };
       }
     }
     if !is_buffer && !binding_ended {
@@ -1307,7 +1311,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
 // and as the store it held on the interpreter.  A reader after such a release moves to just
 // before it, across releases only; a pair that reads each other keeps its order.
 // `LOFT_NO_WITNESS_ORDER=1` keeps the registration order.
-fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
+pub fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
   if env_variable("LOFT_NO_WITNESS_ORDER") != null {
     return;
   }

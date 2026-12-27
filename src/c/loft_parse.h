@@ -575,10 +575,10 @@ static int loft_pw_number_fits(loft_cx *cx, const loft_pw *w, const loft_ptype *
     return t->kind == LOFT_P_INT || t->kind == LOFT_P_LONG || loft_pw_fits(cx, t, n);
 }
 
-/* `write_absent_element`: a list's element without a value, its null or the default of its range. */
-static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref slot) {
-    loft_pw_default(cx, w, tp, 1, 1, slot);
-    const loft_pfield *f = w->ranged;
+/* `write_element_without_value`: null where the element may be, else its default, within the
+ * range of the field `f` that holds the list. */
+static void loft_pw_element(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, const loft_pfield *f, loft_ref slot) {
+    loft_pw_default(cx, w, tp, nullable, 1, slot);
     if (tp == 0xFFFF || !f || !f->ranged || f->absent == INT64_MIN) return;
     switch (w->P[tp].kind) {
     case LOFT_P_INT: case LOFT_P_LONG:
@@ -589,6 +589,11 @@ static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_re
         break;
     default: break;
     }
+}
+
+/* `write_absent_element`: a list's element without a value, its null or the default of its range. */
+static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref slot) {
+    loft_pw_element(cx, w, tp, 1, w->ranged, slot);
 }
 
 /* One member or element of a tree walked one level deeper: `@FR-F-Render-Child` — past a segment
