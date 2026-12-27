@@ -36,7 +36,7 @@ use super::kept_closure::{At, Body};
 use super::nameless_parts::{Nameless, parts_of_nameless};
 use super::reshape_refusals::ReshapeRefusal;
 use super::view_walk::collect_views_to_materialise;
-use crate::data::{Block, Data, DefType, Deps, Type, Value, v_if, v_set};
+use crate::data::{Block, Data, DefType, Type, Value, v_if, v_set};
 use crate::database::Stores;
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::use_analysis::{lambda_reads_capture, lambda_writes_capture, written_through_locals};
@@ -68,6 +68,8 @@ enum Why {
     Kind,
     /// A part of a value nothing names, and releasing that value runs a `drop`.
     Part,
+    /// A part of a value nothing names, that needs a copy where it is bound and is bound twice.
+    ReboundPart,
 }
 
 /// What each build that needs it does with a value from outside its pass.
@@ -76,7 +78,28 @@ struct Plan {
     copies: HashMap<*const Value, Vec<u16>>,
     /// The captures a build leaves out: nothing its closure reads lies in them.
     unread: HashMap<*const Value, Vec<u16>>,
+    /// The parts of a nameless value that a closure shares with a write, and the keyed ones, where
+    /// a named value would be shared: each is a value of its own from its bind on, as that is.
+    owned: Vec<u16>,
     refused: Vec<(u32, u16, u16, Why)>,
+}
+
+impl Plan {
+    /// A closure built at `line` shares `x`, a part of a nameless value: `x` gets a copy at its
+    /// bind where it is bound `once`.
+    fn own_part(&mut self, x: u16, once: bool, line: u32, vars: &Function, data: &Data) {
+        let why = if data.type_owns_droppable_anywhere(vars.tp(x)) {
+            Why::Part
+        } else if once && !vars.is_argument(x) {
+            if !self.owned.contains(&x) {
+                self.owned.push(x);
+            }
+            return;
+        } else {
+            Why::ReboundPart
+        };
+        self.refused.push((line, u16::MAX, x, why));
+    }
 }
 
 /// Give each closure built in a loop a copy of the outer values it captures.
@@ -88,6 +111,9 @@ pub(super) fn own_copy_per_build(
     disturbed: Option<&DisturbedParams>,
 ) {
     let plan = plan(code, vars, data, database, disturbed);
+    for &x in &plan.owned {
+        own_from_bind(x, code, vars, data);
+    }
     if plan.copies.is_empty() && plan.unread.is_empty() {
         return;
     }
@@ -139,6 +165,17 @@ pub(super) fn refusals(
                             "a closure cannot keep `{x}` here: it is a part of a value that has \
                              no name, and releasing that value runs a `drop` — keep the whole \
                              value in a variable and read the part from it in the closure"
+                        ),
+                    };
+                }
+                Why::ReboundPart => {
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "a closure cannot share `{x}` here: it is a part of a value that has \
+                             no name, and another `=` gives `{x}` a value too — keep the whole \
+                             value in a variable and read the part from that"
                         ),
                     };
                 }
@@ -298,6 +335,10 @@ fn plan(
             match refused(code, b, x, &builds, vars, data) {
                 Some(Why::Drops) if part => {
                     plan.refused.push((b.at.line, u16::MAX, x, Why::Part));
+                }
+                Some(Why::Written | Why::Kind) if part && !copies => {
+                    let once = made.get(&x).is_some_and(|m| m.len() == 1);
+                    plan.own_part(x, once, b.at.line, vars, data);
                 }
                 Some(why) => {
                     plan.refused
@@ -667,17 +708,53 @@ fn read_the_copies(
     *ops = displaced;
 }
 
+/// Give `x`, bound once to a part of a value nothing names, a store of its own: another local views
+/// the part (`v = made(i)!.items`), and `x` is a copy of that.
+fn own_from_bind(x: u16, code: &mut Value, vars: &mut Function, data: &Data) {
+    /// The view ahead of the copy, in the list the bind of `x` lies in.
+    fn split(n: &mut Value, x: u16, view: u16, tp: &Type, data: &Data) {
+        let ops = match n.unspan_mut() {
+            Value::Block(b) | Value::Loop(b) => &mut b.operators,
+            Value::Insert(ops) => ops,
+            other => {
+                other.for_each_child_mut(&mut |c| split(c, x, view, tp, data));
+                return;
+            }
+        };
+        for at in 0..ops.len() {
+            if let Value::Set(v, rhs) = ops[at].unspan_mut()
+                && *v == x
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                *v = view;
+                // The field a keyed part is read from names the row of its kind.
+                let row = match rhs.unspan() {
+                    Value::Call(_, args) => args.get(2).cloned(),
+                    _ => None,
+                };
+                let mut steps = Vec::new();
+                copy_into(x, view, tp, row, data, &mut steps);
+                let rest = ops.split_off(at + 1);
+                ops.extend(steps);
+                ops.extend(rest);
+                return;
+            }
+            split(&mut ops[at], x, view, tp, data);
+        }
+    }
+    let tp = vars.tp(x).clone();
+    let first = vars.add_temp_var(vars.name(x).to_string().as_str(), &tp);
+    let view = vars.copy_variable(first);
+    // The value it is a part of is released by what holds that value.
+    vars.set_skip_free(view);
+    let own = tp.without_deps();
+    split(code, x, view, own.base(), data);
+    vars.set_type(x, own);
+}
+
 /// The statements that copy `x`, into `ahead`; answers the local that holds the copy.
 fn copy(x: u16, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16 {
-    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
-    let kt = |d: u32| Value::Int(i32::from(data.def(d).known_type()));
-    let tp = vars.tp(x).base().clone();
-    let (tp, element) = match tp {
-        Type::Vector(element, _) => (Type::Vector(element.clone(), Deps::none()), Some(element)),
-        Type::Enum(d, held, _) => (Type::Enum(d, held, Deps::none()), None),
-        Type::Reference(d, _) => (Type::Reference(d, Deps::none()), None),
-        other => (other, None),
-    };
+    let tp = vars.tp(x).base().without_deps();
     // Named as the slot it fills: a capture is looked up by its local's name.
     let name = vars.name(x).to_string();
     let first = vars.add_temp_var(&name, &tp);
@@ -685,15 +762,30 @@ fn copy(x: u16, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16
     vars.set_captured(c);
     // The build that follows gives it to the record on every run: the frame has no release of it.
     vars.set_skip_free(c);
-    let (from, to) = (Value::Var(x), Value::Var(c));
-    let steps = if let Some(element) = element {
-        let whole = data.def_nr(&data.vector_wrapper_name(&element));
+    copy_into(c, x, &tp, None, data, ahead);
+    c
+}
+
+/// The statements that make `to`, of type `tp`, a copy of `from`; `row` is a keyed one's.
+fn copy_into(to: u16, from: u16, tp: &Type, row: Option<Value>, data: &Data, out: &mut Vec<Value>) {
+    let call = |op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let kt = |d: u32| Value::Int(i32::from(data.def(d).known_type()));
+    out.push(v_set(to, Value::Null));
+    let (from, to) = (Value::Var(from), Value::Var(to));
+    if let Some(row) = row
+        && crate::data::is_keyed(tp)
+    {
+        out.push(call("OpReplaceKeyed", vec![from, to, row]));
+        return;
+    }
+    let steps = if let Type::Vector(element, _) = tp {
+        let whole = data.def_nr(&data.vector_wrapper_name(element));
         vec![
             call("OpDatabase", vec![to.clone(), kt(whole)]),
             call("OpSetInt4", vec![to.clone(), Value::Int(0), Value::Int(0)]),
             call(
                 "OpAppendVector",
-                vec![to, from.clone(), kt(data.type_def_nr(&element))],
+                vec![to, from.clone(), kt(data.type_def_nr(element))],
             ),
         ]
     } else {
@@ -703,11 +795,9 @@ fn copy(x: u16, vars: &mut Function, data: &Data, ahead: &mut Vec<Value>) -> u16
             call("OpCopyRecord", vec![from.clone(), to, kt(d)]),
         ]
     };
-    ahead.push(v_set(c, Value::Null));
-    ahead.push(v_if(
+    out.push(v_if(
         call("OpConvBoolFromRef", vec![from]),
         Value::Insert(steps),
         Value::Null,
     ));
-    c
 }
