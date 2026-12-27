@@ -966,11 +966,11 @@ pub fn materialize_bundle(
         (ds::BUNDLE_RETURN_CLASSES, &data.settled_classes),
         (ds::BUNDLE_PARSED_CLASSES, &data.pinned_classes),
     ] {
-        let Some(&last) = classes.keys().max() else {
+        let Some(&top) = classes.keys().max() else {
             continue;
         };
         let list = Record::new(root).field_recvec(at, ds::INT_STRIDE);
-        for d in 0..=last {
+        for d in 0..=top {
             let held = classes
                 .get(&d)
                 .map_or(0, |&(kind, base)| 1 + i64::from(kind) + 4 * i64::from(base));

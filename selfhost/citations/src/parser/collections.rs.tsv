@@ -47,3 +47,4 @@ registered	loft#1548	The port refuses an `insert` whose element reads the vector
 registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
 registered	loft#1868	read as missing in the port (no stride marker for a tuple element in `vector_step`), but the cell a-generic-over-a-vector-of-tuples-of-its-type-variables.loft, which walks such vectors, passes on both: no difference measured
 registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
+port	selfhost/src/el_walk_places.loft

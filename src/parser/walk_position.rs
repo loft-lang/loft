@@ -234,6 +234,10 @@ impl Parser {
     /// holder makes, and the active-walk table for every walk the compiler cannot prove one of
     /// those for (a callee's move, a function value, recursion, a generator, a cursor leaving
     /// its frame, two parameters a call may hand one store).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the functions: what each walk needs is gathered beside its rewrite"
+    )]
     pub(crate) fn register_moved_vector_walks(&mut self) {
         let Some(op_ids) = WalkOpIds::lookup(&self.data) else {
             return;
@@ -1287,18 +1291,8 @@ impl Parser {
                 );
                 record_param_or_capture_effect(d_nr, &pl, &def.variables, max_steps, &mut move_map);
             }
-            let mut reorders = Vec::new();
-            let mut moves = Vec::new();
-            let mut grows = Vec::new();
-            self.collect_direct_node_effects(
-                &def.variables,
-                &def.code,
-                links,
-                aliases,
-                &mut reorders,
-                &mut moves,
-                &mut grows,
-            );
+            let (reorders, moves, grows) =
+                self.collect_direct_node_effects(&def.variables, &def.code, links, aliases);
             for p in reorders {
                 record_param_or_capture_effect(
                     d_nr,
@@ -1392,16 +1386,17 @@ impl Parser {
         (reorder_map, move_map, grow_map)
     }
 
+    /// The places `subtree`'s own operators reorder, move and grow.
     fn collect_direct_node_effects(
         &self,
         vars: &Function,
         subtree: &Value,
         links: &HashMap<u16, ReplacePlace>,
         aliases: &HashMap<u16, ReplacePlace>,
-        reorders: &mut Vec<ReplacePlace>,
-        moves: &mut Vec<ReplacePlace>,
-        grows: &mut Vec<ReplacePlace>,
-    ) {
+    ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
+        let mut reorders = Vec::new();
+        let mut moves = Vec::new();
+        let mut grows = Vec::new();
         subtree.walk(&mut |node| {
             let Value::Call(d, args) = node else {
                 return;
@@ -1410,8 +1405,8 @@ impl Parser {
                 if let Some(arg0) = args.first()
                     && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                 {
-                    push_unique(reorders, p.clone());
-                    push_unique(moves, p);
+                    push_unique(&mut reorders, p.clone());
+                    push_unique(&mut moves, p);
                 }
                 return;
             }
@@ -1421,8 +1416,8 @@ impl Parser {
                     if let Some(arg0) = args.first()
                         && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                     {
-                        push_unique(reorders, p.clone());
-                        push_unique(moves, p);
+                        push_unique(&mut reorders, p.clone());
+                        push_unique(&mut moves, p);
                     }
                 }
                 "OpInsertVector" | "OpRemoveVector" | "OpClearVector" | "OpClear"
@@ -1431,16 +1426,16 @@ impl Parser {
                     if let Some(arg0) = args.first()
                         && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                     {
-                        push_unique(moves, p.clone());
-                        push_unique(grows, p);
+                        push_unique(&mut moves, p.clone());
+                        push_unique(&mut grows, p);
                     }
                 }
                 "OpRemove" => {
                     if let Some(arg1) = args.get(1)
                         && let Some(p) = self.resolve_vec_place(vars, arg1, links, aliases)
                     {
-                        push_unique(moves, p.clone());
-                        push_unique(grows, p);
+                        push_unique(&mut moves, p.clone());
+                        push_unique(&mut grows, p);
                     }
                 }
                 _ if name == "OpNewRecord"
@@ -1453,16 +1448,18 @@ impl Parser {
                     || name.starts_with("OpPush") =>
                 {
                     if let Some(p) = self.resolve_op_vec_place(vars, name, args, links, aliases) {
-                        push_unique(grows, p);
+                        push_unique(&mut grows, p);
                     }
                 }
                 _ => {}
             }
         });
+        (reorders, moves, grows)
     }
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "interprocedural effect propagation across calls and closures"
     )]
     fn collect_call_effects(
@@ -2184,18 +2181,8 @@ impl Parser {
     }
 
     fn stmt_reordered_places(&self, stmt: &Value, env: &FnWalkEnv<'_>) -> Vec<ReplacePlace> {
-        let mut reorders = Vec::new();
-        let mut dummy_m = Vec::new();
-        let mut dummy_g = Vec::new();
-        self.collect_direct_node_effects(
-            &self.vars,
-            stmt,
-            &env.links,
-            &env.aliases,
-            &mut reorders,
-            &mut dummy_m,
-            &mut dummy_g,
-        );
+        let (mut reorders, _, _) =
+            self.collect_direct_node_effects(&self.vars, stmt, &env.links, &env.aliases);
         let (cr, _, _) = self.collect_call_effects(
             &self.vars,
             env.d_nr,
