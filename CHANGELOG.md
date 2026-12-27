@@ -23,6 +23,10 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
+`data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
+text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

@@ -24,7 +24,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 6 | In 176 of 684 error programs only the column differs: loft in loft points at the start of the wrong word, Rust at where its reader stood, often after it. | Loft in loft keeps its place where it is the better one |
 | 7 | Diagnostics of loft in loft carried no fixes. | Done: ported (Part 8 row 5) |
 | 8 | A stored image whose field changed between `integer` and `integer?` is read raw by both. | The layout gate refuses it |
-| 9 | The sandbox's memory rule misses a text grown by formatting (`t += "{i}"`) in both. | Cured in loft in loft first, then in Rust |
+| 9 | Done: the sandbox's memory rule missed a text grown by formatting (`t += "{i}"`) in both. | Cured in both |
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |
 | 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds, until its cost is measured |
 
