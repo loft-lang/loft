@@ -414,9 +414,12 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
       dnm = el::def(e, d).name;
       earlier = false;
       for fd in 0..d {
-        fdef = el::def(e, fd);
-        ft = fdef.def_type;
-        if fdef.name == dnm && !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
+        // (The name first, read in place: this walks every earlier definition.)
+        if el::def(e, fd).name != dnm {
+          continue;
+        }
+        ft = el::def(e, fd).def_type;
+        if !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
           earlier = true;
           break;
         }
