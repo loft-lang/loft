@@ -62,7 +62,9 @@ pub(super) fn tail_calls(v: &Value) -> Vec<&Value> {
 /// it does for a branch's tail call.  Read wherever such a block is the VALUE: the tail of a
 /// value block (`x = { f()! }`, a comprehension's body, a `match`) and the arm of a branch, so
 /// how the bind is spelled does not decide who releases the store.  Any other tail contributes
-/// no call.  `LOFT_NO_NESTED_COALESCE_WITNESS=1` reads the whole value alone.
+/// no call, and neither does a call that fills `t` itself (`{ t = call(…, t); t }`, an arm that
+/// owns its buffer): there `t` is the buffer, not a temp that adopts it.
+/// `LOFT_NO_NESTED_COALESCE_WITNESS=1` reads the whole value alone.
 pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
     let nested = !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_COALESCE_WITNESS").is_some());
     let bl = match v.unspan() {
@@ -86,6 +88,12 @@ pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
             _ => None,
         })
         .unwrap_or_default()
+        .into_iter()
+        .filter(|call| {
+            !matches!(call, Value::Call(_, args)
+            if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == t)))
+        })
+        .collect()
 }
 
 /// The locals handed to a `&` heap parameter anywhere in `ops` — `OpCreateStack(Var(v))` as a

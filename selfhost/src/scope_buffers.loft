@@ -39,7 +39,9 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
 // `{ t = call(…); if !t { return }; t }`, the call a block that may leave delivers (a
 // diverging `??`, a `!`), adopted as a branch's tail call is (loft#2219).  Read wherever such a
 // block is the VALUE: the tail of a value block and the arm of a branch, so how the bind is
-// spelled does not decide who releases the store.  Any other tail contributes no call.
+// spelled does not decide who releases the store.  Any other tail contributes no call, and
+// neither does a call that fills `t` itself (`{ t = call(…, t); t }`, an arm that owns its
+// buffer): there `t` is the buffer, not a temp that adopts it.
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
@@ -61,11 +63,23 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
   for op in ops {
     match scope_fn::unspan(op) {
-      NdSet { var, inner } => if var == t { return tail_calls(inner); },
+      NdSet { var, inner } => if var == t { return [for c in tail_calls(inner) if !hands_over(c, t) { c }]; },
       _ => {}
     }
   }
   []
+}
+
+// Does the call `c` take the local `t` as an argument?
+fn hands_over(c: ir::Node, t: integer) -> boolean {
+  if c is NdCall { args } {
+    for a in args {
+      if (ir_pass_tree::var_of(a) ?? -1) == t {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // `@FR-R-Reuse`: a call's hidden RECORD buffer an
