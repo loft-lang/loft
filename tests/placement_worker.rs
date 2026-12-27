@@ -315,6 +315,10 @@ fn a_library_that_cannot_load_is_reported_against_its_name() {
                 msg.contains("badlib"),
                 "the failure must name the library; got: {msg}"
             );
+            assert!(
+                msg.contains("badlib.loft:1:") && !msg.contains("malformed"),
+                "the failure must say why the library does not load; got: {msg}"
+            );
         }
     }
 }
