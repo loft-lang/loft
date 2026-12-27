@@ -71,11 +71,13 @@ binaries with `LOFT_NATIVE_LEAK_CHECK=1` (`tests/leak_cases.rs`,
 `tests/common/cross_mode.rs`); the dedicated shape corpus lives in
 `tests/leak.rs`.
 
-⚠ **`loft --tests <file>` does NOT run this gate** — only `wrap.rs` does.  Running a
-leak regression test the quick way therefore reports `ok` while the file leaks, which
-reads exactly like a fix that works.  Check a new leak guard with
-`cargo test --test wrap`, or run the file the plain way (`loft --interpret <file>` with
-a `main`, which does print the by-type warning).
+**`loft --tests <file>` warns, unarmed (#3204).**  Every function that returns cleanly is asked
+about its stores, on both backends, and a residue prints `Warning: <fn>: N stores not freed at
+program exit: …` while the test still passes.  `LOFT_LEAK_CHECK=1` (interpreter) and the
+native child's `LOFT_NATIVE_LEAK_CHECK=1`, which the runner always sets, make the residue FAIL the
+test: that armed form is the gate.  A leak regression guard
+that must fail on a leak is still checked with `LOFT_LEAK_CHECK=1 loft --tests <file>` or
+`cargo test --test wrap`, since an unarmed `ok` now says only that the leak is a warning.
 
 ---
 

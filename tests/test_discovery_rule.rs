@@ -303,11 +303,57 @@ fn test_a_fault_is_not_asked() {
             "{case}: a clean return passes the armed gate and a declared fault is not asked:\n{armed}"
         );
     }
-    // Unarmed, the runner says nothing about stores at all — the default a library's
-    // `loft test` keeps until it opts in.
+    // Unarmed, a clean program with no residue says nothing about stores — the warning is for
+    // a residue only (the test below asks the leaking case).
     let plain = run_tests("leak_unarmed", src, &[]);
     assert!(
         plain.contains("2 passed") && !plain.contains("not freed"),
         "{plain}"
     );
+}
+
+/// @PLN193 P2 / #3204 — unarmed, `loft --tests` says that a test left stores behind, on both
+/// backends, and still passes it: a residue is a warning by default and the failure only under
+/// `LOFT_LEAK_CHECK=1`.  The fixture is the program of loft#3204 without its `main`, which
+/// leaves two `V` stores behind.  That leak is a compiler defect of its own (loft#3198): when
+/// it is cured this fixture needs another leak, and the armed precondition below says so.
+#[test]
+fn the_unarmed_runner_warns_about_a_leaked_store() {
+    let src = "\
+struct V { x: integer }
+struct T { v: V }
+struct Box { t: T? }
+fn go() -> integer {
+  b = Box { t: null };
+  r = 0;
+  for _i in 0..2 {
+    c = b.t?.v;
+    f = fn() -> integer { c.x };
+    r += f();
+  }
+  r
+}
+fn test_go() { assert(go() == 0, \"{go()}\"); }
+";
+    for (case, extra) in [("warn_interp", &[][..]), ("warn_native", &["--native"][..])] {
+        // The precondition: armed, the same program is a failure that names the residue.
+        let armed = run_tests_env(
+            &format!("{case}_armed"),
+            src,
+            extra,
+            &[("LOFT_LEAK_CHECK", "1")],
+        );
+        assert!(
+            armed.contains("FAIL") && armed.contains("not freed"),
+            "{case}: the fixture must leave a store behind under the armed gate:\n{armed}"
+        );
+        // Unarmed, the runner warns that a store was left behind and the test passes.
+        let plain = run_tests(case, src, extra);
+        assert!(
+            plain.contains("test result: ok.")
+                && plain.contains("not freed at program exit")
+                && !plain.contains("FAIL"),
+            "{case}: an unarmed run warns about the residue and still passes:\n{plain}"
+        );
+    }
 }

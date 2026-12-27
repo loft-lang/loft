@@ -801,13 +801,15 @@ pub(crate) fn run_tests(
     // whole machine.
     loft::store_budget::apply_env_limit(loft::store_budget::DEFAULT_TEST_LIMIT);
 
-    // `LOFT_LEAK_CHECK=1` — a function that returns CLEANLY but leaves a store behind FAILS
-    // (`@FR-H-FreeAll`: every store is freed exactly once by exit).  The corpus runner in
+    // Every function that returns CLEANLY is asked whether it left a store behind
+    // (`@FR-H-FreeAll`: every store is freed exactly once by exit).  A residue is a WARNING
+    // by default, the one a plain run prints, so a leak is noticed in a test as it is in a
+    // program (#3204).  `LOFT_LEAK_CHECK=1` makes it a FAILURE: the corpus runner in
     // `tests/wrap.rs` gates the language corpus on this, and the suite that
     // runs the corpus through this runner instead must not be weaker than the
     // harness it replaces.  Armed, not default: every library testbed runs `loft test`, and
     // a gate that turns a published library's CI red overnight is a breaking change
-    // (COMPATIBILITY.md), so the default stays as it was and the suite arms it.  A
+    // (COMPATIBILITY.md), so the default warns and the suite arms the gate.  A
     // function that faulted is not asked — the halt skips scope-exit cleanup, so its residue
     // is an abort artefact (the same exemption `src/main.rs` applies at a program's exit).
     // Under `--native` the child is asked the same question through
@@ -988,9 +990,9 @@ pub(crate) fn run_tests(
                 cmd.push_env("LOFT_SOURCE_DIR", dir);
             }
             cmd = cmd.stdout(std::process::Stdio::inherit());
-            if leak_check {
-                cmd.push_env("LOFT_NATIVE_LEAK_CHECK", "1");
-            }
+            // The child is always asked (#3204): its report is the warning a plain run prints,
+            // and under `LOFT_LEAK_CHECK` it is the verdict below.
+            cmd.push_env("LOFT_NATIVE_LEAK_CHECK", "1");
             // The test run's store-memory ceiling reaches the compiled child too: the runner
             // set it in this process only, and a runaway allocation in a native test is the
             // one this ceiling exists for (RUN_BOUNDS.md).
@@ -1003,13 +1005,14 @@ pub(crate) fn run_tests(
             let stderr = String::from_utf8_lossy(&out.stderr);
             eprint!("{stderr}");
             if out.status.success() {
-                // A residue is a warning with exit 0; under the gate it is the verdict.
+                // A residue is a warning with exit 0, already printed above; under the gate
+                // it is the verdict.
                 match stderr
                     .lines()
                     .find(|l| l.contains("stores not freed at program exit"))
                 {
-                    Some(line) => Err(line.trim().to_string()),
-                    None => Ok(()),
+                    Some(line) if leak_check => Err(line.trim().to_string()),
+                    _ => Ok(()),
                 }
             } else {
                 Err(native_failure(out.status, &stderr))
@@ -2294,7 +2297,7 @@ pub(crate) fn run_tests(
                         // The leak question, asked only of a function that returned
                         // cleanly (see `leak_check` above).  Collected inside the closure
                         // because the state is dropped with it.
-                        let leaks = if leak_check && !fault && returns_void {
+                        let leaks = if !fault && returns_void {
                             state.collect_store_leaks()
                         } else {
                             Vec::new()
@@ -2310,6 +2313,25 @@ pub(crate) fn run_tests(
                         || (!ann.expect_fail_file.is_empty()
                             && !ann.expect_fail_fn.contains_key(fn_name.as_str()));
                     let strict_new = loft::keys::strict_store_violations() - strict_before;
+                    // Unarmed, a residue is a warning on stderr and the test still passes
+                    // (below); the armed gate makes it the verdict.
+                    if let Ok((_, _, leaks)) = &result {
+                        if !leak_check && !leaks.is_empty() {
+                            loft::fault_log::record(
+                                "leak",
+                                &[
+                                    ("count", leaks.len().to_string()),
+                                    ("stores", leaks.join(", ")),
+                                    ("test", fn_name.clone()),
+                                ],
+                            );
+                            eprintln!(
+                                "Warning: {fn_name}: {} stores not freed at program exit: {}",
+                                leaks.len(),
+                                leaks.join(", ")
+                            );
+                        }
+                    }
                     let (passed, fail_msg) = match result {
                         Ok(_) if strict_new > 0 && loft::keys::strict_stores() => (
                             false,
@@ -2318,7 +2340,7 @@ pub(crate) fn run_tests(
                                  (each reported above with its sites)"
                             )),
                         ),
-                        Ok((_, _, leaks)) if !leaks.is_empty() => (
+                        Ok((_, _, leaks)) if leak_check && !leaks.is_empty() => (
                             false,
                             Some({
                                 loft::fault_log::record(
