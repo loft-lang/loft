@@ -11,6 +11,7 @@ port	lib/loft_cgen/src/cgen_value.loft
 port	lib/loft_cgen/src/cgen_w.loft
 port	lib/loft_ir/src/types.loft
 port	lib/loft_opt/src/cgen_natives.loft
+port	lib/loft_opt/src/opt_native_refusal.loft
 port	lib/loft_opt/src/cgen_types.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-R-FnRefValue	the port declines the plan with a function-value dispatch answering a tuple in the value-record plan itself	lib/loft_opt/src/opt_vr.loft

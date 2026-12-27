@@ -23,6 +23,7 @@ use lil_shim;
 use lil_fault;
 use lil_tls;
 use sidecars;
+use header_refusals;
 
 pub const TIER_CHECK = 0;
 pub const TIER_RELEASE = 1;
@@ -222,7 +223,7 @@ fn link_by_name(name: text, gnu: boolean) -> text {
 }
 
 // What the machine at hand says about the program's C libraries (`c::c_library_facts`).
-fn resolve_c_library_facts(b: ir::Bundle) {
+pub fn resolve_c_library_facts(b: ir::Bundle) {
   if len(b.c_libraries) == 0 {
     return;
   }
@@ -281,6 +282,7 @@ pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: tex
     why = "the C backend does not carry this program yet: {said}";
     return 3;
   }
+  tell_left_out(b, st, unit);
   out_dir = lil_test_run::parent_dir(out_c);
   if out_dir != "" {
     _ = mkdir_all(out_dir);
@@ -290,6 +292,15 @@ pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: tex
     return 2;
   }
   0
+}
+
+// The headers this run wrote say what `unit` leaves out of their files.
+pub fn tell_left_out(b: ir::Bundle, st: per_file::PlacedState, unit: cgen::Unit) {
+  for line in header_refusals::add_c_refusals(b, st, unit.left_out) {
+    if (env_variable("LOFT_TRACE_PER_FILE") ?? "") != "" {
+      eprintln("per-file: {line}");
+    }
+  }
 }
 
 // Emit compiled standard-library bodies (`--emit-c-bodies <out.c>`).
@@ -594,259 +605,4 @@ pub fn crashed(signal: integer, prog: text) -> integer {
     eprintln("  {if bus { "It also ends this way" } else { "A compiled program ends this way" }} when a recursion goes deeper than its stack holds.\n  `loft --interpret {prog}` stops such a recursion at 10000 calls and names the line it is on.");
   }
   128 + signal
-}
-
-fn extract_emitted_test_fns(c_src: text) -> vector<text> {
-  out: vector<text> = [];
-  needle = "!strcmp(loft_only, \"";
-  cur = c_src;
-  #decreases cur.size()
-  while cur != "" {
-    at = cur.find(needle) ?? -1;
-    if at < 0 {
-      break;
-    }
-    after = cur[at + needle.size()..cur.size()];
-    q = after.find("\"") ?? -1;
-    if q < 0 {
-      break;
-    }
-    fn_nm = after[0..q];
-    if fn_nm != "" && !out.contains(fn_nm) {
-      out += [fn_nm];
-    }
-    cur = after[q + 1..after.size()];
-  }
-  out
-}
-
-// In-process `loft test --native` / `--tests --native` runner.
-#long "inherited"
-pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer) -> integer {
-  specs = lil_test_run::collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
-  }
-  missing = "";
-  rt = cgen::runtime(runtime_dir, missing);
-  if rt == null {
-    eprintln("loft: runtime header {missing} cannot be read from {runtime_dir}");
-    return 2;
-  }
-  tmp_base = "{temp_dir() ?? "/tmp"}/loft-lil-native-tests-{crt::scratch_tag()}";
-  _ = mkdir_all(tmp_base);
-  bases: vector<lil_test_run::TestBaseSlot> = [];
-  total_pass = 0;
-  total_fail = 0;
-  total_skipped = 0;
-  files_failed = 0;
-  sb_seen = false;
-  sb_files = 0;
-  worst_code = 0;
-
-  for idx in 0..len(specs) {
-    spec = specs[idx]!;
-    sel = lil_test_ann::parse_selector(spec);
-    path_part = sel.path;
-    raw_src = file(path_part).content();
-    if raw_src == null {
-      eprintln("stopped: cannot read {path_part}");
-      _ = rmdir(tmp_base);
-      return 2;
-    }
-    src = raw_src ?? "";
-    ann = lil_test_ann::parse_annotations(src);
-    if ann.ignore_file {
-      if len(specs) == 1 {
-        println("  ok    {path_part}  (0 fns, 1 ignored)");
-      }
-      continue;
-    }
-    rep = lil_test_run::FileReport {
-      path: path_part,
-      outcomes: [],
-      passed: 0,
-      failed: 0,
-      ignored: 0,
-      stop_code: 0,
-      stop_reason: "",
-      exit: 1,
-      is_script: false,
-      diag_lines: [],
-      diag_done: false,
-      sandbox_policy_seen: false,
-      sandbox_checked: false,
-      cov_entries: [],
-    };
-    placed = per_file::empty_placed_state();
-    compiled = lil_test_run::compile_bundle_with_placed(std, std, path_part, src, ann, sel, cli_libs, cli_project, no_warnings, deny_warnings, bases, rep, placed, false);
-    if rep.sandbox_policy_seen {
-      sb_seen = true;
-    }
-    if rep.sandbox_checked {
-      sb_files += 1;
-    }
-    for dl in rep.diag_lines {
-      println(dl);
-    }
-    if rep.diag_done {
-      if rep.failed > 0 {
-        files_failed += 1;
-        total_fail += rep.failed;
-        if rep.exit > worst_code {
-          worst_code = rep.exit;
-        }
-      } else {
-        total_pass += if rep.passed > 0 { rep.passed } else { 1 };
-      }
-      continue;
-    }
-    if compiled == null {
-      if rep.stop_reason != "" {
-        eprintln(rep.stop_reason);
-      }
-      println("  FAIL  {path_part}");
-      files_failed += 1;
-      total_fail += 1;
-      if rep.exit > worst_code {
-        worst_code = rep.exit;
-      }
-      continue;
-    }
-    if len(ann.expect_fail_file) > 0 {
-      total_skipped += 1;
-      if len(specs) == 1 {
-        println("  ok    {path_part}  (0 fns)");
-      }
-      continue;
-    }
-    b = compiled!;
-    if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
-      b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
-    }
-    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
-    resolve_c_library_facts(b);
-    sidecars::add_seeded(b, placed);
-    unit = if is_script {
-      cgen::emit_program_placed(b, placed, rt!)
-    } else {
-      fns: vector<integer> = [];
-      if sel.has_filter {
-        for sn in sel.names {
-          d = cgen::test_fn_named(b, sn);
-          if d >= 0 {
-            fns += [d];
-          }
-        }
-      }
-      if len(fns) == 0 {
-        fns = cgen::test_functions(b);
-      }
-      expected: vector<cgen::ExpectedFail> = [];
-      cgen::emit_tests_of_placed(b, placed, rt!, fns, expected)
-    };
-    if unit.refused != "" {
-      if unit.refused.find("no test functions") != null && rep.passed > 0 {
-        total_pass += rep.passed;
-        plural = if rep.passed == 1 { "" } else { "s" };
-        println("  ok    {path_part}  ({rep.passed} fn{plural})");
-        continue;
-      }
-      eprintln("cgen: not carried: {unit.refused}");
-      println("  FAIL  {path_part}  —  cgen refused");
-      files_failed += 1;
-      total_fail += 1;
-      worst_code = 3;
-      continue;
-    }
-    c_path = "{tmp_base}/t_{idx}.c";
-    _ = file(c_path).write(unit.code);
-    built = compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs);
-    _ = delete(c_path);
-    if !built.ok {
-      if built.stderr != "" {
-        eprint(built.stderr);
-      }
-      println("  FAIL  {path_part}  —  cc exit {built.exit_code}");
-      files_failed += 1;
-      total_fail += 1;
-      continue;
-    }
-    if is_script {
-      rc_x = execute_binary(built.exe_path, path_part, b.cwd, ann.user_args, timeout_secs);
-      if rc_x == 0 {
-        total_pass += 1;
-        println("  ok    {path_part}  (1 fn: main)");
-      } else {
-        println("  FAIL  {path_part}::main  —  exit {rc_x}");
-        println("  FAIL  {path_part}  (1 failed, 0 passed)");
-        total_fail += 1;
-        files_failed += 1;
-      }
-      continue;
-    }
-    emitted_fns = extract_emitted_test_fns(unit.code);
-    file_pass = rep.passed;
-    file_fail = 0;
-    file_ign = 0;
-    passed_names: vector<text> = [for o in rep.outcomes if o.passed && !o.ignored { o.fn_name }];
-    fail_lines: vector<text> = [];
-    for fn_nm in emitted_fns {
-      if passed_names.contains(fn_nm) {
-        continue;
-      }
-      if sel.has_filter && !sel.names.contains(fn_nm) {
-        continue;
-      }
-      if lil_test_ann::is_ignored_fn(ann, fn_nm) {
-        file_ign += 1;
-        continue;
-      }
-      if lil_test_ann::should_fail(ann, fn_nm) {
-        total_skipped += 1;
-        continue;
-      }
-      rc_fn = execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
-      if rc_fn == 0 {
-        file_pass += 1;
-        passed_names += [fn_nm];
-      } else {
-        file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  exit {rc_fn}"];
-      }
-    }
-    total_pass += file_pass;
-    total_fail += file_fail;
-    if file_fail == 0 {
-      plural = if file_pass == 1 { "" } else { "s" };
-      ign_s = if file_ign > 0 { ", {file_ign} ignored" } else { "" };
-      lst = if len(passed_names) > 0 { ": {passed_names.join(", ")}" } else { "" };
-      println("  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})");
-    } else {
-      files_failed += 1;
-      for fl in fail_lines {
-        println(fl);
-      }
-      println("  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)");
-    }
-  }
-  _ = rmdir(tmp_base);
-  skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
-  adm_note = if sb_files > 0 {
-    "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
-  } else if sb_seen {
-    "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
-  } else {
-    "; no [sandbox] policy — admission not exercised"
-  };
-  fword = if len(specs) == 1 { "file" } else { "files" };
-  scope = "[ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]";
-  if files_failed == 0 && total_fail == 0 {
-    println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
-    return 0;
-  }
-  tot = total_pass + total_fail;
-  println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
-  if worst_code > 1 { worst_code } else { 1 }
 }

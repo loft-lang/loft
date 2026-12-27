@@ -12,6 +12,7 @@ use el_buffer_exits;
 use el_closure_flow;
 use el_refhome;
 use binds;
+use opt_native_refusal;
 use opt_non_sentinel;
 use opt_tuple_reads;
 use opt_vr_disturb;
@@ -182,11 +183,12 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
   answers: vector<text> = [for _ in 0..n { "" }];
   any = false;
   for d in b.data.definitions {
-    if d.source == 0 || d.c_sig != "" {
+    if ir::is_stdlib_source(d.position.file) || d.c_sig != "" {
       continue;
     }
-    if d.rust != "" && (len(d.code) == 0 || (d.code[0]! is NdNull)) && d.native == "" {
-      answers[d#index] = "{binds::original_name(d)}: unimplemented native function";
+    why = opt_native_refusal::native_refusal(b, d#index);
+    if why != "" {
+      answers[d#index] = "{binds::original_name(d)}: {why}";
       any = true;
     } else {
       pf = placed_fact(st, d#index, FACT_C_REFUSES);

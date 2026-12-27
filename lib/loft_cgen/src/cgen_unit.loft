@@ -21,6 +21,7 @@ use cgen_clibs;
 use cgen_names;
 use cgen_natives;
 use opt_names;
+use opt_native_refusal;
 use opt_frame_calls;
 use opt_non_sentinel;
 use binds;
@@ -48,6 +49,14 @@ pub struct Assembled {
   // The `tables` layer's line (`LOFT_TRACE_TABLES`) of a written unit.
   pub tables: text,
   pub fns: vector<integer>,
+  // What a per-file unit leaves out (`emit_per_file`).
+  pub left_out: vector<LeftOut>,
+}
+
+// A function a per-file unit does not hold, and the least refusal of the C writer its calls reach.
+pub struct LeftOut {
+  pub d: integer,
+  pub answer: text,
 }
 
 fn not_carried(why: text) -> Assembled {
@@ -222,7 +231,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       continue;
     }
     n = d.name;
-    rt = cgen_clibs::in_binary(d.native);
+    rt = opt_native_refusal::in_binary(d.native);
     if rt.starts_with("loft_kernel_") || rt.starts_with("loft_swap_") || rt.starts_with("loft_rebuild_") || rt == "loft_live_flip" {
       engine = true;
     }
@@ -631,6 +640,8 @@ pub fn emit_per_file(
   keep_out: &vector<text>
 ) -> Assembled {
   unwritten: vector<integer> = [];
+  // Each function left out, by the least refusal its reach holds (`c_refuses`).
+  refusals: vector<text> = [for _ in 0..len(b.data.definitions) { "" }];
   dups = cgen_names::duplicate_fn_names(b);
   #ends "each retry adds at least one element of `roots` to `unwritten`, or returns immediately"
   while true {
@@ -659,6 +670,7 @@ pub fn emit_per_file(
           keep_out += [sk];
         }
       }
+      a.left_out = [for r in refusals if r != "" { LeftOut { d: r#index, answer: r } }];
       return a;
     }
     colon = a.refused.find(": ") ?? -1;
@@ -681,6 +693,14 @@ pub fn emit_per_file(
     }
     if len(refused_defs) == 0 || own_hits {
       return a;
+    }
+    // The function that is refused, by the name the source gives it, as a header's fact says it.
+    said = if rfn.starts_with("n_") { "{binds::original_name(b.data.definitions[refused_defs[0]!]!)}{a.refused[colon..a.refused.size()]}" } else { a.refused };
+    for up in opt_frame_calls::reaching(b, st, refused_defs) {
+      least = refusals[up] ?? "";
+      if least == "" || said < least {
+        refusals[up] = said;
+      }
     }
     before = len(unwritten);
     for rt in roots {

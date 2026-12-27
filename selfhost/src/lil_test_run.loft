@@ -222,6 +222,12 @@ fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_tes
   ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
 }
 
+// The directories the libraries of test file `f` are found in: the run's, the project's and the ones
+// its annotations add.
+pub fn library_dirs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> vector<text> {
+  resolve_libs(canonical_path(f), cli_libs, cli_project, ann).lib_dirs
+}
+
 // `leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
 // plus complete `;`-terminated `use` statements, or `""` when the file must parse on its own.
 pub fn leading_use_region(source: text) -> text {
@@ -436,7 +442,8 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
-// Normalize `.` and `..` segments in an absolute POSIX path (`plain_canonical_str`).
+// An absolute POSIX path with its `.` and `..` steps folded and its links followed
+// (`plain_canonical_str`).
 fn normalize_abs_path(p: text) -> text {
   segs: vector<text> = [];
   for part in p.split('/') {
@@ -451,7 +458,7 @@ fn normalize_abs_path(p: text) -> text {
     }
     segs += [part];
   }
-  if len(segs) == 0 { "/" } else { "/{segs.join("/")}" }
+  if len(segs) == 0 { "/" } else { crt::real_path("/{segs.join("/")}") }
 }
 
 pub fn canonical_path(p: text) -> text {

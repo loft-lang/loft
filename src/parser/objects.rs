@@ -3193,7 +3193,7 @@ impl Parser {
     ///
     /// Takes `&mut` and rewrites nothing: `visit_constant_vars` is the exhaustive walker,
     /// and a read-only twin of it would be a second list of the same facts.
-    fn constant_carries_no_slot(code: &mut Value) -> bool {
+    pub(super) fn constant_carries_no_slot(code: &mut Value) -> bool {
         let mut sentinel = false;
         crate::parser::definitions::visit_constant_vars(code, &mut |v| {
             if *v == u16::MAX {
@@ -3501,6 +3501,7 @@ impl Parser {
             } else if self.data.def_type(d_nr) == DefType::Constant {
                 let mut const_code = self.data.def(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
+                self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own
                 // declaration still holds pass 1's answer, and pass 1 resolves names
                 // against an incomplete table.  `create_var` has no frame at file scope,

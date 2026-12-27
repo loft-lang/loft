@@ -1776,6 +1776,8 @@ pub struct Parser {
     forward_constants: HashSet<(u16, u32, u32)>,
     /// The constant just read was one of those (`Parser::note_swept_item` takes it).
     untyped_constant: bool,
+    /// Pass 1 read a constant that has no type yet, as the operand being parsed.
+    read_untyped_constant: bool,
     /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
     walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
@@ -2764,6 +2766,7 @@ impl Parser {
             swept_items: HashMap::new(),
             forward_constants: HashSet::new(),
             untyped_constant: false,
+            read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]

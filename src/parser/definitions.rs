@@ -2450,12 +2450,14 @@ impl Parser {
             // refusal too, and that message names the limitation better than this
             // one would. This covers what is left: a constant whose VALUE is a
             // scalar but whose initialiser needs a temporary to compute it.
-            if !self.first_pass
-                && !matches!(
-                    tp.base(),
-                    Type::Text(_) | Type::Vector(_, _) | Type::Reference(_, _)
-                )
-            {
+            // A variant with fields (`A { n: 3 }`) is a Reference too, and no struct: nothing
+            // above answers for it, and pasted it read `null` at every use.
+            let answered_above = match tp.base() {
+                Type::Text(_) | Type::Vector(_, _) => true,
+                Type::Reference(d, _) => self.data.def(*d).def_type() == DefType::Struct,
+                _ => false,
+            };
+            if !self.first_pass && !answered_above {
                 let mut carries_a_slot = false;
                 let mut probe = val.clone();
                 let accounted = visit_constant_vars(&mut probe, &mut |_| carries_a_slot = true);
@@ -2500,7 +2502,10 @@ impl Parser {
                     });
                 }
             }
-            self.untyped_constant = self.sweeping_headers() && tp.has_unknown();
+            // A declared type says nothing of the value: `const K: fn(integer) -> integer = f;`
+            // above `fn f` has its type and no value yet.
+            self.untyped_constant = self.sweeping_headers()
+                && (tp.has_unknown() || Self::constant_carries_no_slot(&mut val));
             if self.first_pass && !self.sweeping_bodies() {
                 // detect a name collision before calling `add_def`,
                 // which would otherwise panic with `Dual definition of <name>`.

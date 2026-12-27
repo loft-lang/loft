@@ -5170,6 +5170,25 @@ int64_t loft_crt_chmod_exec(const char *path, int64_t plen) {
 /* `cache_safe_to_execute`: a file loft kept for itself and will run or link — a file and no link,
  * this user's own, closed to everybody else, and without the bits that lend its owner's rights.
  * Windows keeps no such bits: a file that is no link. */
+/* The path `path` names once its links are followed, into `out`: its length, or 0 where `path` is that
+ * path already or names nothing.  A length over `cap` writes nothing. */
+int64_t loft_crt_real_path(const char *path, int64_t plen, char *out, int64_t cap) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+#if defined(_WIN32) || defined(__wasi__)
+    (void) out;
+    (void) cap;
+    return 0;
+#else
+    char pb[4096], real[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    if (!realpath(pb, real) || !strcmp(pb, real)) return 0;
+    int64_t n = (int64_t) strlen(real);
+    if (n <= cap) memcpy(out, real, (size_t) n);
+    return n;
+#endif
+}
+
 int64_t loft_crt_own_file(const char *path, int64_t plen) {
     if (!path || plen <= 0 || plen >= 4096) return 0;
     char pb[4096];

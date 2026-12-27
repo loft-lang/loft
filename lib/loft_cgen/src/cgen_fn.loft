@@ -52,6 +52,7 @@ use lower;
 use cgen_file;
 use cgen_texts;
 use cgen_natives;
+use opt_native_refusal;
 use cgen_unicode;
 use opt_names;
 use opt_writes;
@@ -1472,7 +1473,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   native = if route == "" { "" } else { cgen_natives::native_c(route) ?? "" };
   // A synthesized function (`__frames_<collection>`, loft#1601) has a body without an `n_`
   // name: it is called as any written function.
-  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def) && !binds::has_code(def) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) {
+  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def) && !binds::has_code(def) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) && opt_native_refusal::native_refusal(x.b, d) == "" {
     refuse(w, "a call of a function without a loft body");
     return none();
   }
@@ -4329,7 +4330,8 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   cgen_vr::mark(x, index);
   d = &x.b.data.definitions[index]!;
   if d.c_symbol != "" || len(d.code) == 0 || d.code[0] == NdNull {
-    return Written { text: "", refused: "a function without a loft body" };
+    native_why = opt_native_refusal::native_refusal(x.b, index);
+    return Written { text: "", refused: if native_why != "" { native_why } else { "a function without a loft body" } };
   }
   why = "";
   shapes = cgen_types::variable_shapes(d, why) ?? return Written { text: "", refused: why };

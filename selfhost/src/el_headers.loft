@@ -988,6 +988,7 @@ pub fn try_place_library(
   }
   if hdr.package && !e.placed.package_sources.contains(placed_src) {
     e.placed.package_sources += [placed_src];
+    el::note_package_file(e, f);
   }
   if hdr.width32 {
     if !e.placed.width32_sources.contains(placed_src) {

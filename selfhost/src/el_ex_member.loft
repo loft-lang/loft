@@ -1458,6 +1458,15 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
   el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
 }
 
+// Is the called name a file-scope constant whose value is a function, no local taking the name?
+fn names_fn_constant(e: el::El, vars: el_vars::Vars, source: integer, name: text) -> boolean {
+  if name == "" || (source < 0 && el_vars::var(vars, name) >= 0) {
+    return false;
+  }
+  d = if source >= 0 { el::source_nr(e, source, name) } else { el::def_nr(e, name) };
+  d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction
+}
+
 #long "inherited"
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
   name = "";
@@ -1578,7 +1587,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // A call through an expression answering a function value (`fs[1](4)`, `pass(fn(x) { … })(2)`,
   // `(fn(x) { … })(5)`): held in a `__fn_ref_tmp` and called through it (`fn_call_tmp`).
-  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SPostfix || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
+  // A constant that holds a function (`const K = f; K(2)`) is pasted and called the same way.
+  if (name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SPostfix || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock)) || names_fn_constant(e, vars, source, name) {
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);

@@ -35,6 +35,7 @@ use lil_new;
 use lil_migrate_long;
 use lil_layout;
 use lil_library_image;
+use lil_native_tests;
 use lil_per_file;
 use lil_registry;
 use lil_package;
@@ -1023,7 +1024,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     tier = if production { lil_c_driver::TIER_PRODUCTION } else if native_debug { lil_c_driver::TIER_DEBUG } else { lil_c_driver::TIER_CHECK };
     leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
     host_rc = if native_mode {
-      lil_c_driver::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout)
+      lil_native_tests::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout, root)
     } else {
       lil_test_run::run_pure_batch_from_std(std!, [tests_dir], lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, true)
     };
@@ -1042,7 +1043,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         }
         dtarget = if exists("{dd}/tests") { "{dd}/tests" } else { dd };
         drc = if native_mode {
-          lil_c_driver::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout)
+          lil_native_tests::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout, root)
         } else {
           lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
         };

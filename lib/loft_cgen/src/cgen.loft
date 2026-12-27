@@ -52,6 +52,8 @@ use cgen_wide_ledger;
 pub struct Unit {
   pub code: text,
   pub refused: text,
+  // The functions a per-file unit leaves out, for the headers of their files.
+  pub left_out: vector<cgen_unit::LeftOut>,
 }
 
 // Expected runtime failure substrings for one test function (`fn_name == ""` for a file-level
@@ -629,7 +631,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
     tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
-    return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
+    return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "", left_out: a.left_out };
   }
   decls = "";
   bodies = "";
@@ -759,7 +761,7 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
   main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
   full = "{out}\n{wrappers}{main_body}";
   tidied = cgen_tidy::drop_unnamed_keeping(full, RUNTIME_END, keep);
-  Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" }
+  Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "", left_out: a.left_out }
 }
 
 // One function body's line of the `bodies` layer.
