@@ -41,6 +41,11 @@ new `b` each pass then ran the `operator drop` of the last one only.  Each now r
 its own pass.  Two such locals are now released last declared first, as all others are: a `??`
 over a member of each released them in the opposite order (#3141).
 
+**A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
+function's last line left one text behind for each call, and so did a `??` answered by a block or
+an arm, and a call answered straight from a function of an imported module.  Every answer was
+right; a program that did this for long kept growing (#3144).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
