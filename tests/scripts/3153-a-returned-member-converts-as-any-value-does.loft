@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Num, @FR-C-Tuple: an integer beside a declared float converts, also as the member of a tuple
+// that is returned with a text or a record beside it, which goes by a record of the caller's.
+//
+// CHANNEL: the values.
+// @falsified-at: 7a55ad76c — every written-in-place form reads the integer's bits as a float, on the
+// interpreter; native does not compile them.
+struct P { x: integer }
+
+fn last(n: integer) -> (float, text) { (n, "t") }
+fn returned(n: integer) -> (text, float) { return ("t", n); }
+fn by_arm(n: integer) -> (float, text) { if n > 3 { (n, "more") } else { (0, "less") } }
+fn beside_a_record(n: integer) -> (P, float) { (P { x: n }, n + 1) }
+fn from_a_name(n: integer) -> (float, text) { t = (n, "t"); t }
+fn without(n: integer) -> (float, integer) { (n, 1) }
+
+fn test_an_integer_converts() {
+  assert_eq(last(3).0, 3.0, "the last expression");
+  assert_eq(returned(4).1, 4.0, "a return");
+  assert_eq(by_arm(5).0, 5.0, "an arm");
+  assert_eq(by_arm(1).0, 0.0, "the other arm");
+  assert_eq(beside_a_record(6).1, 7.0, "beside a record");
+  assert_eq(from_a_name(8).0, 8.0, "a tuple in a variable");
+  assert_eq(without(9).0, 9.0, "a tuple of numbers");
+}

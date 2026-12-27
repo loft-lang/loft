@@ -31,6 +31,17 @@ text grew.  Both are refused now; set `max_string_len` in the profile to say how
 interpreter always did: past 512 MiB, or what the setting says, the load is refused.  A setting that
 does not read as a size is now said, and the standard limit stays.
 
+**A value of the wrong type is refused in two places that took it.**  A `hash`, `index`, `sorted`,
+`trie` or `spatial` field in a struct literal took a number, a text or a record, and a returned tuple
+with a text, a record or a collection in it took any value there (`-> (integer, text) { (1, 2) }`).
+Such a program crashed or answered wrong; the compiler now names the two types.
+
+**A tuple is written and answered at its declared member types.**  `w = two()` through a
+`w: &(integer, integer)` wrote nothing at all, and `w = (1, 2.5)` wrote the bits of the float; the
+first is now written and the second refused.  An integer returned beside a text where a `float` is
+declared read as a number near zero, and a member of a named tuple read where a `boolean` is declared
+was false for 0, 256 and 2.5; both are converted, as a value of its own is.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
@@ -626,6 +637,11 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
 
 **A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
 an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,

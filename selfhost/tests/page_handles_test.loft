@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The page's drawing library (`doc/loft-gl-wasm.js`, @F54) numbers what it hands out from 1: a program
+// asks whether a shader, a vertex array or a texture was made by comparing with 0, and an index would
+// make the first one on a page a failure.
+//
+// CHANNEL: the text of the page's script; no browser runs here.
+fn test_a_handle_is_never_nought() {
+  js = file("{source_dir()}/../../doc/loft-gl-wasm.js").content() ?? "";
+  assert(size(js) > 0, "the page's script is there");
+  for table in ["programs", "vaos", "textures"] {
+    assert(!js.contains("{table}.length; {table}.push"), "{table} gives its index");
+  }
+  assert(js.contains("const hold = (arr, obj) => arr.push(obj)"), "a handle is the new length, so 1 is the first");
+  assert(js.contains("const slot = (arr, h) => (h > 0 && h <= arr.length ? arr[h - 1] : null)"), "and 0 names nothing");
+}

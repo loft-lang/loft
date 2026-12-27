@@ -129,6 +129,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   if x.tp is TyNull {
     return d;
   }
+  if !e.first_pass && lhs is TyVector && (el_convert::vectors_apart(d.tp, lhs) || (el_types::base(d.tp) is TyVector && el_convert::apart(e, d.tp, lhs))) {
+    return coalesce_mismatch(e, vars, d, lhs);
+  }
   fallback_nullable = (el_ir::unspan(d.code) is NdNull && d.tp is TyNull) || d.tp is TyOptional;
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {

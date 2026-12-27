@@ -28,6 +28,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |
 | 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds, until its cost is measured |
 | 23 | One call too many in a production run: @C66 says such a run never aborts, but the refused call has no answer.  The interpreter went on with whatever stood on the stack (loft#3146). | Logged, then the run ends, on every road |
+| 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
 
 ## Tool and release
 

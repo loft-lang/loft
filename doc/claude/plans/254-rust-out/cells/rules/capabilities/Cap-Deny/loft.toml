@@ -6,6 +6,10 @@ open = ["fn:keeps_some"]
 short = ["fn:joins"]
 formatted = ["fn:joins_formatted", "fn:shows_each"]
 named = ["fn:joins_capped"]
+out = ["fn:out_direct", "fn:out_value", "fn:out_helper", "fn:out_helper_calls", "fn:out_listed", "fn:out_given", "fn:out_given_back", "fn:out_kept", "fn:out_argument", "fn:out_apply", "fn:out_forever", "fn:out_index", "fn:out_link", "fn:out_nested", "fn:out_loop", "fn:out_element", "fn:out_element_link", "fn:out_append", "fn:out_append_link", "fn:out_shown", "fn:out_json", "fn:out_matched", "fn:out_copied"]
+own = ["fn:own_writes", "fn:own_reads", "fn:own_shows", "fn:own_walks", "fn:own_lambda"]
+whole = ["**/a-helper-of-a-designated-file-is-judged-with-it.loft", "**/a-helper-of-a-designated-file-may-compute.loft"]
+vets = ["fn:out_vets"]
 
 [profile.ends]
 allow_libs = ["code"]
@@ -37,3 +41,15 @@ data_budget = 8_000
 allow_libs = ["code"]
 max_input_n = 10
 data_budget = 8_000
+
+[profile.out]
+allow_libs = ["code"]
+
+[profile.own]
+allow_libs = ["code"]
+
+[profile.whole]
+allow_libs = ["code"]
+
+[profile.vets]
+allow_libs = ["code", "a-profile-does-not-allow-the-script-s-own-library"]

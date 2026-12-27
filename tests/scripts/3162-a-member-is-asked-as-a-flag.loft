@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Tuple: a tuple's member stored where a `boolean` is declared answers what the value answers as
+// a flag, whether the tuple is written in place or comes out of a name.
+//
+// CHANNEL: the values.
+// @falsified-at: 7a55ad76c — out of a name the lowest byte of the value is read: 0, 256 and 2.5 are
+// false.
+fn flag(t: (integer, boolean)) -> boolean { t.1 }
+fn of_integer(t: (integer, integer)) -> (integer, boolean) { t }
+fn of_float(t: (integer, float)) -> (integer, boolean) { return t; }
+fn beside_text(n: integer) -> (text, boolean) { ("t", n) }
+fn through(w: &(integer, boolean), n: integer) { w = (1, n); }
+
+fn test_a_member_is_asked_as_a_flag() {
+  zero = (1, 0);
+  big = (1, 256);
+  part = (1, 2.5);
+  assert(flag(zero) && flag(big) && flag(part), "an argument out of a name");
+  assert(flag((1, 0)) && flag((1, 256)) && flag((1, 2.5)), "an argument in place");
+  assert(of_integer(zero).1 && of_integer(big).1 && of_float(part).1, "a result");
+  d: (integer, boolean) = zero;
+  assert(d.1, "a declared local");
+  assert(beside_text(0).1 && beside_text(256).1, "a result with a text");
+  e: (integer, boolean) = (1, false);
+  through(e, 256);
+  assert(e.1, "through a link");
+}

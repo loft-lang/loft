@@ -2722,7 +2722,7 @@ fn tuple_needs_rebuild(e: el::El, have: vector<ir::TypeT>, want: vector<ir::Type
     };
     widens = (sb0 is TyInteger && (db0 is TyFloat || db0 is TySingle)) || (sb0 is TySingle && db0 is TyFloat);
     owes_guard = !lit_tails && !(db0 is TyTuple) && el_convert::guard_range(e, ir::NdVar { n: 0 }, w, ht0, w is TyOptional) != ir::NdVar { n: 0 };
-    if nested_rb || widens || owes_guard {
+    if nested_rb || widens || owes_guard || el_convert::flag_of(sb0, db0) {
       return true;
     }
   }

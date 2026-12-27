@@ -950,7 +950,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
         if tuple_open_join && tj_cand == null {
           if !e.first_pass {
-            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, b.tp)} on a match arm");
+            el::diag_error(e, el_ex_null::node_start(e, body ?? node), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, b.tp)} on a match arm");
           }
         } else if tj_cand != null {
           result = tj_cand!;
@@ -1148,7 +1148,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     return ex(ir::NdNull, p1_res);
   }
   if !vars.stmt_construct && unreported_void_arm && !(el_types::base(result) is TyVoid || el_types::base(result) is TyNull || el_types::base(result) is TyNever || el_types::is_unknown(result)) {
-    el::diag_error(e, if void_arm_at >= 0 { void_arm_at } else { e.at }, "expected {el_ex_base::display_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
+    el::diag_error(e, if void_arm_at >= 0 { void_arm_at } else { e.at }, "expected {el_convert::source_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
   }
   en_chk = if sd >= 0 { sd } else if enum_subject { match st { TyEnum { n: een } => een, _ => -1 } } else { -1 };
   if !any_wild && en_chk >= 0 && !starts_with(el::def(e, en_chk).name, "__nullable<") {
