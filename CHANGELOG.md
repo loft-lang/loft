@@ -706,6 +706,10 @@ release refuses it and says so, rather than reading it wrong.
 function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
 followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
 
+**A parse error names the right column behind an accented letter.**  The column and the caret of
+`json_errors()`, and the column in a record's `#errors`, counted bytes, so each `é` or `中` before
+the fault moved them to the right.  They count characters; `(byte 10)` is still the byte (#3149).
+
 **A tuple returned with a text, a record or a collection holds its declared types.**  Such a tuple
 was not checked: `-> (integer, text) { (1, 5) }` compiled and then stopped or printed something
 else (#3151), `-> (float, text) { (n, "t") }` read the integer `n` as a float (#3153), and

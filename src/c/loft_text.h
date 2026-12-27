@@ -501,6 +501,17 @@ static void loft_push_cstr(loft_cx *cx, loft_text *s, const char *p) {
     loft_push(cx, s, p, strlen(p));
 }
 
+/* `json::line_col_of`: the line and the column of byte `at`, both from 1.  The column counts
+ * characters, one at every byte that continues none. */
+static void loft_line_col(const uint8_t *in, size_t len, size_t at, size_t *line, size_t *col) {
+    size_t cap = at < len ? at : len;
+    *line = 1;
+    *col = 1;
+    for (size_t i = 0; i < cap; i++)
+        if (in[i] == '\n') { ++*line; *col = 1; }
+        else if ((in[i] & 0xC0) != 0x80) ++*col;
+}
+
 /* Is `p[0..n)` well-formed UTF-8, as Rust's `String::from_utf8` asks? */
 static int loft_utf8_valid(loft_cx *cx, const unsigned char *p, size_t n) {
     size_t i = 0;
