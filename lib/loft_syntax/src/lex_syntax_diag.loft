@@ -65,6 +65,84 @@ fn has_unclosed_brace(p: syntax::Syntax, upto: integer) -> boolean {
   braces > 0
 }
 
+// A format hole that holds more than an expression and its spec.
+const HOLE_OPEN = "this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}}`; write `{{{{` and `}}}}` for literal braces";
+
+// Is token `k` a piece of text that goes on after a hole of its own string?
+fn goes_on(p: syntax::Syntax, k: integer) -> boolean {
+  (tok_at(p, k) is StrHole || tok_at(p, k) is Str) && tok_at(p, k - 1) is RBrace && p.eline[k - 1] == p.line[k] && p.ecol[k - 1] == p.col[k]
+}
+
+// The first piece of the string that piece `k` is part of; a string inside one of its holes is passed over.
+fn string_start(p: syntax::Syntax, k: integer) -> integer {
+  at = k;
+  inside = 0;
+  #decreases at + 1
+  while at >= 0 {
+    if p.src[at]! is Str && at < k && goes_on(p, at) {
+      inside += 1;
+    } else if p.src[at]! is StrHole && !goes_on(p, at) {
+      if inside == 0 { return at; }
+      inside -= 1;
+    } else if at == k && !goes_on(p, at) {
+      return at;
+    }
+    at -= 1;
+  }
+  0
+}
+
+// The complaints that follow an escape a format hole does not take (`x`): the hole has no close, and
+// neither has the bracket it stands in, its statement or the body around it.
+fn unread_hole(p: syntax::Syntax, x: LexErr, target_file: text, d: diagnostics::Diagnostics) {
+  bad = -1;
+  for i in 0..len(p.src) {
+    if p.src[i]! is Bad && (p.line[i] ?? 0) == x.line && (p.col[i] ?? 0) == x.col - 1 { bad = i; break; }
+  }
+  if bad < 0 {
+    return;
+  }
+  missing: vector<text> = [];
+  before = tok_at(p, bad - 1);
+  if is_value_expecting_op(before) { missing += ["Expected a value after `{spell(before)}`"]; }
+  missing += [HOLE_OPEN];
+  k = bad;
+  while k >= 0 && !(p.src[k]! is StrHole) { k -= 1; }
+  first = string_start(p, k);
+  k = first - 1;
+  depth = 0;
+  head = false;
+  #decreases k + 1
+  while k >= 0 {
+    t = p.src[k]!;
+    if goes_on(p, k) {
+      k = string_start(p, k);
+    } else if t is RParen || t is RBracket || t is RBrace {
+      if t is RBrace && depth == 0 { break; }
+      depth += 1;
+    } else if t is LParen || t is LBracket || t is LBrace {
+      if depth == 0 {
+        if t is LParen {
+          missing += ["Expect token )"];
+          head = tok_at(p, k - 1) is Ident && tok_at(p, k - 2) is KwFn;
+        } else if t is LBracket {
+          missing += ["Expect token ]"];
+        }
+        break;
+      }
+      depth -= 1;
+    } else if depth == 0 {
+      if t is Semi { break; }
+      if t is KwIf || t is KwWhile || t is KwMatch { head = true; break; }
+    }
+    k -= 1;
+  }
+  if head { missing += ["Expect token {{"]; }
+  missing += ["Expect token ;"];
+  if head || has_unclosed_brace(p, first) { missing += ["Expect token }}"]; }
+  for m in missing { diagnostics::add_at(d, diagnostics::DG_ERROR, m, target_file, x.line, x.col); }
+}
+
 // What the lexer refused, in its own words; a token it could not read and said nothing of is
 // an `Invalid token`.  True when it reported any.
 pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) -> boolean {
@@ -75,6 +153,11 @@ pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Dia
       diagnostics::fix_last_at(d, "double the brace", "", "interpolation · @F35", x.line, x.col - 1, 1, "}}}}");
     } else if x.code == "format-unclosed-hole" {
       diagnostics::fix_last_at(d, "double the brace", "", "interpolation · @F35", x.line, x.col, 1, "{{{{");
+    } else if x.message.starts_with("Escape '") {
+      // The hole ends the parse, so nothing further on is read: what stands open around it is what is
+      // missing, and a later escape is not reported.
+      unread_hole(p, x, target_file, d);
+      return true;
     }
   }
   if len(p.errs) > 0 {
@@ -443,7 +526,7 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
     diagnostics::add_at(
       d,
       diagnostics::DG_ERROR,
-      "this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}}`; write `{{{{` and `}}}}` for literal braces",
+      HOLE_OPEN,
       target_file,
       ln,
       h_col
