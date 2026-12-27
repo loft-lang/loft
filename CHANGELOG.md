@@ -28,6 +28,13 @@ dependency was passed over without a word; in your own package it is now an erro
 you probably meant.  A name that a later loft brought, and that changes how the package is built,
 also asks that `loft = ">=…"` starts at that version.  A library you use is never refused for this.
 
+**A closure cannot keep a part of a value that has no name, where releasing that value runs an
+`operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
+that was already released, or its `drop` was lost; a few such programs were right and are refused
+with the rest.  Keep the whole value in a variable and read the part from it in the closure:
+`b = find(1) ?? Box { items: [] }`, then `b.items`.  Without an `operator drop` the closure keeps the
+part, or a copy of it, and `v = find(1)!.items` works in a loop too.
+
 **A `?` on a divisor is refused.**  `a / b?` reads as `a / (b?)`: the `?` gave a missing `b` the
 value 0, and dividing by 0 has no answer either, so for whole numbers it never changed anything,
 and for a `float` it turned "missing" into infinity.  The same goes for `a % b?`, `a /= b?` and
