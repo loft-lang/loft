@@ -37,6 +37,8 @@ use el_ex_copy;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
+use el_ex_instance_rewrite;
+use el_ex_generic;
 use el_ex_deliver;
 use el_ex_match;
 use el_ex_tuple;
@@ -2164,6 +2166,19 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-L-Null-Tag`, `@FR-I-Comp` — the element holds the body's value `S?` in a form of its own:
+  // a declared `vector<S?>`'s, or, undeclared, the element a written `vector<S?>` has.  A body
+  // that hands on such an element as it is stored is the slot itself.
+  as_stored = is_nullable_wrapper(e, in_t);
+  if !as_stored {
+    undeclared = el_types::is_unknown(declared) || declared is TyVoid;
+    // (Handed to another template's `vector<T?>`, the body says what `T` is.)
+    slot_t = if undeclared { el_types::nullable_record_element(e, in_t) } else if el_types::stores_nullable(e, declared) && el_ex_generic::over_foreign_type_var(e, declared) { el_types::element_binding(e, in_t) } else if is_nullable_wrapper(e, declared) || el_types::stores_nullable(e, declared) || el_ex_into::link_word_elem_def(e, declared) >= 0 { el_types::without_deps(declared) } else { ir::TyVoid };
+    if !(slot_t is TyVoid) {
+      in_t = slot_t;
+    }
+  }
+  apart = !as_stored && (is_nullable_wrapper(e, in_t) || el_types::stores_nullable(e, in_t) || el_ex_into::link_word_elem_def(e, in_t) >= 0);
   push = el_ex_literal::push_op(in_t);
   // A body that does not vary with the loop variable IS a fill (loft#884):
   // `try_const_fill_comprehension`, carried for a local bound to `[for _ in lo..hi { K }]`:
@@ -2198,14 +2213,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made_narrow = push == "" && el_types::base(in_t) is TyInteger;
-  made = (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
+  made = apart || (in_t is TyText || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
   // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
   made_tup = !(in_t is TyOptional) && len(tup_elems) > 0 && !(b.tp is TyOptional) && (e.first_pass || el_types::tuple_def_of(e, tup_elems) >= 0);
   // (A record element keeps what its body VIEWS — a local it hands back — and not the work
   // ref a literal was built in; a text keeps its body's type as it is.)
-  rec_t = if made_d >= 0 { el_types::with_deps(in_t, [for dp in el_types::deps(b.tp) if !el_vars::label(vars, dp).starts_with("__ref") { dp }]) } else { in_t };
+  rec_t = if made_d >= 0 && !apart { el_types::with_deps(in_t, [for dp in el_types::deps(b.tp) if !el_vars::label(vars, dp).starts_with("__ref") { dp }]) } else { in_t };
   if !e.first_pass && !(v >= 0 && vars.annotated.contains(v)) {
     el_types::refuse_closure_carrying_collection(e, in_t, e.at);
   }
@@ -2291,7 +2306,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
-  comp_slot_tp = if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
+  comp_slot_tp = if apart { el_types::with_deps(el_types::element_value_type(e, in_t), el_types::deps(b.tp)) } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
   comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
@@ -2356,7 +2371,22 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if fc != null {
     steps += [if ren_bsrc >= 0 { el_ex_base::rename_var(fc!, v, ren_bsrc) } else { fc! }];
   }
-  if made_tup {
+  if apart && el_ex_into::link_word_elem_def(e, in_t) >= 0 {
+    // `@C182` — a link word is filled as the append fills one: an absent slot, then the value
+    // through its field place.
+    steps += [el_ir::v_set(comp, b_code)];
+    steps += el_ex_instance_rewrite::nullable_element_write(e, vars, in_t, dest, ir::NdVar { n: comp }, true);
+  } else if apart {
+    ak = ir::NdInt { n: r.vec_known };
+    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, ak, ir::NdInt { n: 65535 }]))];
+    if is_nullable_wrapper(e, in_t) {
+      steps += [el_ex_into::nullable_slot_write_from(e, el_types::enum_context(e, in_t), ir::NdVar { n: celm }, comp, true)];
+    } else {
+      // (A template's `T?`: each instance writes the form its element has, `writes_carried`.)
+      steps += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: el::def(e, made_d).known_type + 16384 }])];
+    }
+    steps += [el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ak, ir::NdInt { n: 65535 }])];
+  } else if made_tup {
     tek = ir::NdInt { n: r.vec_known };
     tfs_c = el_ex_object::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: comp }, comp_slot_tp, "tuple_elem_set");
     if tfs_c == null {
@@ -3107,7 +3137,8 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
   if elem0 == null {
     return;
   }
-  elem = elem0!;
+  // (`Parser::collected_item`: a chained stage hands on the item the stage before it yields.)
+  elem = if len(e.chain_made) > 0 && len(e.chain_tp) > 0 && e.chain_made[0]! == el_ir::unspan(recv) { match el_types::base(e.chain_tp[0]!) { TyIterator { step } => if el_types::is_unknown(step) { elem0! } else { step }, _ => elem0! } } else { elem0! };
   clr = el_ex_base::const_view_root(e, recv, true);
   elem_const = clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const;
   if name == "map" && arg_idx == 1 {

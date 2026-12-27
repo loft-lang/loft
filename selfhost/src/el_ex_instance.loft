@@ -2413,21 +2413,65 @@ fn join_shape(e: el::El, f: ir::Function, code: ir::Node) -> boolean {
   inner = match tail { NdReturn { inner: i } => el_ir::unspan(i), _ => tail };
   params: vector<integer> = [];
   marks: vector<integer> = [0, 0];
-  join_leaves(e, f, inner, params, marks);
+  join_leaves(e, f, inner, params, marks, inner);
   len(params) > 1 || len(params) == 1 && marks[0] == 1 && marks[1] == 0
 }
 
 // The leaves of a branch: the distinct parameters into `params`; `marks[0]` set by a minted leaf
 // (a local, a call of a function), `marks[1]` by a view (a call of an operator).
-fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>, marks: vector<integer>) {
+fn join_leaves(e: el::El, f: ir::Function, n: ir::Node, params: vector<integer>, marks: vector<integer>, root: ir::Node) {
   match n {
-    NdSpan { inner } => join_leaves(e, f, inner, params, marks),
-    NdIf { t, f: el } => { join_leaves(e, f, t, params, marks); join_leaves(e, f, el, params, marks); },
-    NdBlock { block } => { if len(block[0].operators) > 0 { join_leaves(e, f, block[0].operators[-1]!, params, marks); } },
-    NdVar { n: v } => { if f.variables[v]!.argument { if !params.contains(v) { params += [v]; } } else { marks[0] = 1; } },
+    NdSpan { inner } => join_leaves(e, f, inner, params, marks, root),
+    NdIf { t, f: el } => { join_leaves(e, f, t, params, marks, root); join_leaves(e, f, el, params, marks, root); },
+    NdBlock { block } => if len(block[0].operators) > 0 { join_leaves(e, f, el_ir::last(block[0].operators), params, marks, root); },
+    NdVar { n: v } => {
+      if f.variables[v]!.argument {
+        if !params.contains(v) {
+          params += [v];
+        }
+      } else {
+        // A temp the branch itself hoists its subject into (`v[0] ?? d`, `v[0]!`) is that
+        // subject; any other local owns what it holds.
+        subject = hoisted_subject(root, v);
+        if subject is NdNull || (match el_ir::unspan(subject) { NdVar { n: sv } => sv == v, _ => false }) {
+          marks[0] = 1;
+        } else {
+          join_leaves(e, f, subject, params, marks, root);
+        }
+      }
+    },
     NdCall { def_nr } => { if starts_with(el::def(e, def_nr).name, "Op") { marks[1] = 1; } else { marks[0] = 1; } },
     _ => {}
   }
+}
+
+// What the branch `n` binds its own temp `v` to, or `NdNull` where it binds it to nothing.
+fn hoisted_subject(n: ir::Node, v: integer) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdSet { var, inner } => if var == v { return inner; },
+    NdBlock { block } => {
+      for o in block[0].operators {
+        hb = hoisted_subject(o, v);
+        if !(hb is NdNull) {
+          return hb;
+        }
+      }
+    },
+    NdInsert { items } => {
+      for o in items {
+        hi = hoisted_subject(o, v);
+        if !(hi is NdNull) {
+          return hi;
+        }
+      }
+    },
+    NdIf { t, f: el } => {
+      ht = hoisted_subject(t, v);
+      return if ht is NdNull { hoisted_subject(el, v) } else { ht };
+    },
+    _ => {}
+  }
+  ir::NdNull
 }
 
 pub fn bare_param_leaf(f: ir::Function, n: ir::Node) -> boolean {

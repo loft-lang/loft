@@ -1815,7 +1815,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.loops_p1 += [e.context * 65536 + vars.loops_started];
     }
     if infers && e.first_pass {
-      it = boxed_tuple_return(e, el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid));
+      // (`@FR-L-Null-Which` — an element of a `vector<S?>` handed on is answered as `S?`, the pointer
+      // a written `-> S?` names: the tagged form is a slot's.)
+      it = boxed_tuple_return(e, el_types::element_value_type(e, el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid)));
       // (A text answer takes the lambda's hidden `&text` buffer, `__work_ret`, which is made
       // with a DECLARED text result; any answer but a plain scalar is not carried here.)
       // (A record or a vector answer takes the lambda's late return buffer, reserved between the

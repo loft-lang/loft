@@ -1846,7 +1846,7 @@ pub fn stores_nullable(e: el::El, t: ir::TypeT) -> boolean {
 // `Data::nullable_element`: the element a written `vector<τ?>` has for `t` = `τ?` (`@FR-L-Null-Tag`,
 // `@FR-G-Mono`).  A record of the program is stored tagged, one on a size cycle as its link word, a
 // template's `T?` under the holder each instance binds; every other keeps its own null.
-fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+pub fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
   if e.source == el::STD_SOURCE {
     return t;
   }
@@ -1878,6 +1878,32 @@ fn nullable_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
     return ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } };
   }
   ir::TyEnum { n: nullable_enum_for(e, sd), is_ref: true, dep: [] }
+}
+
+// `Parser::nullable_record_element`: the element a written `vector<S?>` stores a record value of type
+// `t` = `S?` in, where that is a form of its own (`@FR-L-Null-Tag`); `TyVoid` for every other value.
+pub fn nullable_record_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => match inner {
+      TyReference { n, dep } => {
+        if dep.contains(MARKER) || n < 0 || el::def(e, n).name.starts_with("__tuple<") {
+          return ir::TyVoid;
+        }
+        stored = nullable_element(e, ir::TyOptional { inner: ir::TyReference { n: n, dep: [] } });
+        return if stored is TyOptional { ir::TyVoid } else { stored };
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  ir::TyVoid
+}
+
+// `Parser::element_value_type`: the type of the VALUE an element of type `t` holds: `S?` for one
+// stored tagged, `T?` for a template's (`element_type`), `t` itself for every other.
+pub fn element_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  payload = match t { TyEnum { n } => if n >= 0 && starts_with(el::def(e, n).name, "__nullable<") { key_bearing_def(e, n) } else { -1 }, _ => -1 };
+  if payload >= 0 { ir::TyOptional { inner: ir::TyReference { n: payload, dep: [] } } } else { element_type(e, t) }
 }
 
 // `Data::element_bindings` for one variable: what the elements of its `vector<T?>` are stored as

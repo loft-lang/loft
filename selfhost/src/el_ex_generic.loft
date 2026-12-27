@@ -130,7 +130,76 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
+// `Parser::open_literal_element`: the element a parameter `vector<T?>` of a template declares, at
+// any depth of vectors; `TyVoid` for a parameter over anything else.
+fn open_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(t) {
+    TyVector { inner } => if el_types::stores_nullable(e, inner) || !(open_element(e, inner) is TyVoid) { inner } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// `Parser::open_literal_item`: the element a literal handed to such a parameter is built at.  Its
+// first item that is no `null` says what `T` is, the parameter that an item may be absent.
+// Unknown where no item says it.
+fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::TypeT) -> ir::TypeT {
+  items: vector<integer> = match e.p.nodes[node] { SVecLit { items: its } => its, _ => [] };
+  found: ir::TypeT = ir::TyUnknown { n: 0 };
+  for it0 in items {
+    it = match e.p.nodes[it0] { SRepeat { e: re } => re ?? it0, _ => it0 };
+    if !el_types::is_unknown(found) {
+      // (An integer beside a float is that float: `[1, 2.5]`.)
+      if found is TyInteger && e.p.nodes[it] is SFloat {
+        return el_types::element_binding(e, ir::TyFloat);
+      }
+      continue;
+    }
+    if e.p.nodes[it] is SNull {
+      continue;
+    }
+    if want is TyVector && e.p.nodes[it] is SVecLit {
+      inner = settled_element(e, vars, it, match want { TyVector { inner: wi } => wi, _ => ir::TyVoid });
+      if !el_types::is_unknown(inner) {
+        return ir::TyVector { inner: inner, dep: [] };
+      }
+      continue;
+    }
+    found = literal_item_type(e, vars, it);
+    if want is TyVector && !el_types::is_unknown(found) {
+      return found;
+    }
+  }
+  if el_types::is_unknown(found) { found } else { el_types::element_binding(e, found) }
+}
+
+// The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
+// the variables, which is dropped with whatever the read reported: the build reads it again.
+fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
+  if e.p.nodes[it] is SInt {
+    return ir::TyInteger { spec: i32_spec() };
+  }
+  sd = struct_literal_def(e, it);
+  if sd >= 0 {
+    return ir::TyReference { n: sd, dep: [] };
+  }
+  vd = el_ex_literal::variant_literal_def(e, it);
+  if vd >= 0 {
+    return ir::TyEnum { n: el::def(e, vd).parent, is_ref: true, dep: [] };
+  }
+  if e.p.nodes[it] is SLambda {
+    return ir::TyUnknown { n: 0 };
+  }
+  trial = vars;
+  errors = len(e.diags.entries);
+  refused = len(e.refused);
+  t = el_types::without_deps(el_types::unrewritten(el_ex_assign::expression(e, trial, it).tp));
+  e.diags.entries = e.diags.entries[..errors];
+  e.refused = e.refused[..refused];
+  pe = el_types::variant_parent(e, t);
+  if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else if t is TyNull || t is TyVoid || t is TyNever { ir::TyUnknown { n: 0 } } else { t }
+}
+
+pub fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
   tvs: vector<integer> = [];
   el_dispatch::collect_type_vars(e, t, tvs);
   for tv in tvs {
@@ -178,6 +247,17 @@ fn param_enum(e: el::El, d: integer, i: integer, sofar: vector<ir::TypeT>) -> in
 
 fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
   if el_types::is_unknown(elem) {
+    // `@FR-T-Chk-Vec`, `@FR-G-Mono` — a literal handed to a template's `vector<T?>`.
+    if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SVecLit { items } => len(items) > 0, _ => false } {
+      open_pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
+      open_e = open_element(e, open_pt);
+      if !(open_e is TyVoid) {
+        built_e = if over_foreign_type_var(e, open_pt) { settled_element(e, vars, node, open_e) } else { open_e };
+        if !el_types::is_unknown(built_e) {
+          return el_ex_literal::vector_value(e, vars, node, elem: built_e).x;
+        }
+      }
+    }
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be
     // built at: its element temp keeps the bare reference (`parent_tp` with no content).
     over_var = d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i >= 0 && i < len(el::def(e, d).attributes) && over_type_var(e, el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid);

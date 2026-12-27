@@ -85,7 +85,7 @@ pub fn nullable_form(e: el::El, t: ir::TypeT) -> boolean {
 // `Parser::nullable_element_write`: `value`, a `τ?`, into `slot`, the element of type `elem` — as
 // the written `v += [x]` stores it where the element is `fresh`, as `v[i] = x` does where it is
 // not.  A fresh link word's `slot` is the vector: the element is pushed, then filled.
-fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, slot: ir::Node, value: ir::Node, fresh: boolean) -> vector<ir::Node> {
+pub fn nullable_element_write(e: el::El, vars: el_vars::Vars, elem: ir::TypeT, slot: ir::Node, value: ir::Node, fresh: boolean) -> vector<ir::Node> {
   zero = ir::NdInt { n: 0 };
   b = el_types::base(elem);
   bd = match b { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
