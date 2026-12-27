@@ -3037,6 +3037,15 @@ fn combinator_self_snapshot(e: el::El, vars: el_vars::Vars, parts: &vector<ir::N
   snap
 }
 
+// Does an accumulator of this type live in a store of its own?  A record, a collection, and a tuple
+// one of whose members is a text or lives in a store: `(integer, text)` folds as its record does.
+fn folds_in_store(t: ir::TypeT) -> boolean {
+  match t {
+    TyTuple { elems } => len([for m in elems if el_types::base(m) is TyText || folds_in_store(el_types::base(m)) { 1 }]) > 0,
+    _ => el_types::is_heap_record(t) || el_types::is_collection(t)
+  }
+}
+
 // `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
 // (`struct`, `vector`, …) route to the stdlib's generic `reduce<T, U>` unless open on a type var.
 // The accumulator is the one the fold names: the init's type, or the callback's first parameter
@@ -3048,7 +3057,7 @@ pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
   init = types[1]!;
   if !el_types::is_unknown(init) {
     ab0 = el_types::base(init);
-    if !(el_types::is_heap_record(ab0) || el_types::is_collection(ab0)) || ab0 is TyText {
+    if !folds_in_store(ab0) {
       return true;
     }
     return el_types::type_var(e, ab0) >= 0;
@@ -3057,7 +3066,7 @@ pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
   match fbase {
     TyFunction { args } => if len(args) > 0 {
       ab1 = el_types::base(args[0]!);
-      if !(el_types::is_heap_record(ab1) || el_types::is_collection(ab1)) || ab1 is TyText {
+      if !folds_in_store(ab1) {
         return true;
       }
       return el_types::type_var(e, ab1) >= 0;
