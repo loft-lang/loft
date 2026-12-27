@@ -1667,8 +1667,82 @@ fn class_of(a: Answer) -> Own {
   }
 }
 
+// A class as `Bundle.return_classes` holds it: never 0.
+fn pack_class(c: Own) -> integer {
+  match c {
+    Owned => 1,
+    Borrowed { base } => 2 + 4 * base,
+    Join { base } => 3 + 4 * base,
+    Unknown => 4,
+  }
+}
+
+fn unpack_class(packed: integer) -> Own {
+  match (packed - 1) % 4 {
+    0 => Owned,
+    1 => Borrowed { base: (packed - 1) / 4 },
+    2 => Join { base: (packed - 1) / 4 },
+    _ => Unknown,
+  }
+}
+
+// `LOFT_PIN_RETURN_CLASS` (`keys::pin_return_class_enabled`).
+fn pins_classes() -> boolean {
+  env_variable("LOFT_PIN_RETURN_CLASS") != null
+}
+
+// `use_analysis::pin_return_classes` (`@FR-O-Oracle`): from here to `unpin_return_classes` every ask
+// about a function's answer is given the class its body has now, as parsed, here or (a function
+// placed from its header) where it was compiled.  A body the scope pass has part rewritten answers
+// by how far the pass got, which a file built alone cannot reproduce.
+pub fn pin_return_classes(b: ir::Bundle, from: integer) {
+  if !pins_classes() {
+    return;
+  }
+  held: vector<integer> = [for _ in b.data.definitions { 0 }];
+  for d in b.data.definitions {
+    line = placed_fact(b, d#index, "return_class") ?? ABSENT;
+    if line != ABSENT {
+      parts = line.split(':');
+      held[d#index] = 1 + ((parts[0] ?? "") as integer ?? 0) + 4 * ((parts[1] ?? "") as integer ?? 0);
+    }
+  }
+  b.return_classes = [for h in held { h }];
+  parsed = classes_from(b, from);
+  for p in parsed {
+    if p > 0 {
+      held[p#index] = p;
+    }
+  }
+  b.return_classes = held;
+  b.parsed_classes = parsed;
+}
+
+// `use_analysis::unpin_return_classes`: the pass is over, and each function here answers the class
+// its checked body gives, the one its header carries.  The rewrites between the scope pass and the
+// writers keep what a function answers, not the shape its class is read off.
+pub fn unpin_return_classes(b: ir::Bundle, from: integer) {
+  if !pins_classes() {
+    return;
+  }
+  b.return_classes = [];
+  b.return_classes = classes_from(b, from);
+}
+
+// By definition number: the class of each function from `from` on that has a body here, packed.
+fn classes_from(b: ir::Bundle, from: integer) -> vector<integer> {
+  st = new_state(ops_of(b));
+  [for d in b.data.definitions {
+    if d#index >= from && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) { pack_class(return_ownership(b, st, d#index)) } else { 0 }
+  }]
+}
+
 // The class of what function `d_nr` returns, memoised.
 fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
+  held = b.return_classes[d_nr] ?? 0;
+  if held > 0 {
+    return unpack_class(held);
+  }
   m = memo_get(st, d_nr);
   if m != null {
     return m;

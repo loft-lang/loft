@@ -44,6 +44,8 @@ pub const FACT_STORED_PAIRS = "stored_pairs";
 pub const FACT_PAR_WRITE = "par_write";
 // `@FR-R-Rebind`: where a call may fill the caller's own record through the return buffer.
 pub const FACT_REBIND_SAFE = "rebind_safe";
+// The class of a function's answer off its body as parsed (`own::pin_return_classes`), `<kind>:<base>`.
+pub const FACT_RETURN_CLASS = "return_class";
 pub const FACT_REMOVES = "removes";
 // The parameters a function hands to a call through a function value, itself or through a callee
 // (`scope_call_writes::hand_ons`): which function runs is no fact of its body, so the caller counts
@@ -81,6 +83,7 @@ pub const ALL_FACT_NAMES = [
   "reassigns_ref",
   "frame_records",
   "buffer_complete",
+  "return_class",
   "rebind_safe",
   "writes_buffer",
   "keeps_closure",
@@ -330,10 +333,14 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_FRAME_RECORDS, answer: frames }];
   }
   buf = binds::hidden_return_buffer_attr(def);
+  if buf != null && ir_loop_records::buffer_complete(b, d, 0) {
+    out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
+  }
+  parsed = b.parsed_classes[d] ?? 0;
+  if parsed > 0 {
+    out += [FactPair { name: FACT_RETURN_CLASS, answer: "{(parsed - 1) % 4}:{(parsed - 1) / 4}" }];
+  }
   if buf != null {
-    if ir_loop_records::buffer_complete(b, d, 0) {
-      out += [FactPair { name: FACT_BUFFER_COMPLETE, answer: "1" }];
-    }
     rebinds = scope_rebind_place::rebind_safe_fact(b, d);
     if rebinds != "" {
       out += [FactPair { name: FACT_REBIND_SAFE, answer: rebinds }];

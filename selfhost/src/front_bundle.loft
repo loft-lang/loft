@@ -71,6 +71,7 @@ pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
   snap.data.answers_elsewhere = [for n in b.data.answers_elsewhere { n }];
   snap.data.params_elsewhere = [for n in b.data.params_elsewhere { n }];
   snap.data.facts_elsewhere = [for f in b.data.facts_elsewhere { f }];
+  snap.return_classes = [for c in b.return_classes { c }];
   snap
 }
 

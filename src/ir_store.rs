@@ -961,6 +961,21 @@ pub fn materialize_bundle(
             }
         }
     }
+    for (at, classes) in [
+        (ds::BUNDLE_RETURN_CLASSES, &data.settled_classes),
+        (ds::BUNDLE_PARSED_CLASSES, &data.pinned_classes),
+    ] {
+        let Some(&last) = classes.keys().max() else {
+            continue;
+        };
+        let list = Record::new(root).field_recvec(at, ds::INT_STRIDE);
+        for d in 0..=last {
+            let held = classes
+                .get(&d)
+                .map_or(0, |&(kind, base)| 1 + i64::from(kind) + 4 * i64::from(base));
+            list.push(stores).set_field_int(stores, 0, held);
+        }
+    }
     let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
     let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
     admitted_defs.sort_unstable();
