@@ -33,6 +33,8 @@ use lil_intel;
 use lil_compat_cmd;
 use lil_project;
 use lil_new;
+use lil_doc;
+use lil_registry_cache;
 use lil_migrate_long;
 use lil_layout;
 use lil_library_image;
@@ -333,6 +335,9 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
   handled = false;
   0
 }
+
+// This loft, as another program is told of it.
+fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
 
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
@@ -774,22 +779,14 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         check_only = true;
       } else {
         rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-        std_rc = 0;
-        std = resolve_std_bundle(path_dir, path_given, std_rc);
-        if std == null { return std_rc; }
-        rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
-        return lil_project::run_project_build(std!, rt_dir, rest, true, timeout_secs);
+        return lil_project::run_project_build(rest, true, own_tool());
       }
     } else if a == "targets" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_intel::run_targets(rest);
     } else if a == "build" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      std_rc = 0;
-      std = resolve_std_bundle(path_dir, path_given, std_rc);
-      if std == null { return std_rc; }
-      rt_dir = resolve_runtime_dir(discover_loft_root(path_dir, path_given));
-      return lil_project::run_project_build(std!, rt_dir, rest, false, timeout_secs);
+      return lil_project::run_project_build(rest, false, own_tool());
     } else if a == "test" {
       ttarget = "tests";
       test_subcommand = true;
@@ -843,7 +840,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_project::run_develop(rest);
     } else if a == "doc" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_project::run_doc(rest);
+      return lil_doc::run(rest, lil_registry_cache::home());
     } else if a == "fmt" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       return lil_fmt::run_fmt(rest);

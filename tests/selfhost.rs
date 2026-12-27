@@ -84,6 +84,8 @@ selfhost_files! {
     the_selfhost_type_shape_tests_pass => "type_shape_test.loft",
     the_selfhost_test_target_tests_pass => "test_target_test.loft",
     the_selfhost_kept_build_tests_pass => "kept_build_test.loft",
+    the_selfhost_doc_tests_pass => "doc_test.loft",
+    the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
     the_selfhost_optional_library_tests_pass => "optional_library_test.loft",
     the_selfhost_started_program_tests_pass => "started_program_test.loft",
     the_selfhost_scope_check_tests_pass => "scope_check_test.loft",
