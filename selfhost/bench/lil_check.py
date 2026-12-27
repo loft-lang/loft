@@ -1004,14 +1004,6 @@ def _encode_wire_item(s):
              .replace("|", "\\p"))
 
 
-def _lib_flags(f):
-    """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
-    name as the module it uses is taken in its place."""
-    found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
-    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    return [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
-
-
 def _parse_stage_row(line):
     cols = line.rstrip("\r\n").split("\t")
     get = lambda idx, d="": cols[idx] if idx < len(cols) else d
@@ -1527,7 +1519,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                     oracle_cmd = [loft]
                     if cenv.get("LOFT_DENY_WARNINGS") == "1":
                         oracle_cmd.append("--deny-warnings")
-                    oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else [*_lib_flags(f), "--tests", f])
+                    oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else [*verdict_cache.arg_libs(ROOT, f), "--tests", f])
                     rc_w, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
                     if row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
                         fr = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
@@ -1572,7 +1564,7 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                     oracle_cmd.extend(["--log-conf", w_conf])
                 if cenv.get("LOFT_DENY_WARNINGS") == "1":
                     oracle_cmd.append("--deny-warnings")
-                oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else [*_lib_flags(f), "--tests", f])
+                oracle_cmd.extend(["--interpret", f, *user_args] if is_prog else [*verdict_cache.arg_libs(ROOT, f), "--tests", f])
                 w_env = {**cenv, "LOFT_LOG_CONF": w_conf} if w_conf else cenv
                 rc_w, out_w, _ = _proc(oracle_cmd, w_env, cell_timeout, cwd=run_cwd)
                 vm_conf, vm_log_txt = _stage_log_conf(log_conf_p, job_tmp)

@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -955,6 +956,15 @@ HANDED = {}
 _FAILED_RUNS = {}
 
 
+def arg_libs(root, path):
+    """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
+    name as the module it uses is taken in its place."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        found = re.findall(r"^// @ARGS:(.*)$", f.read(), re.M)
+    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
+    return [x for d in dirs for x in ("--lib", os.path.join(root, d))]
+
+
 def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False):
     """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, with `native`
     of the program `loft` compiles, cached when deterministic."""
@@ -973,7 +983,7 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
     hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
     if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
-    flags = [*(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
+    flags = [*arg_libs(root, path), *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
         p = subprocess.run([loft, *flags, path], capture_output=True, text=True, errors="replace",
                            env={**cenv, **HANDED}, timeout=timeout, cwd=cwd)
