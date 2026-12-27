@@ -1,8 +1,15 @@
-// `(H-Handle)` — the descriptor of a `File` that dies is closed with it: a script written by
-// a function runs when that function is done.  A system refuses to run a file that is still open for writing.
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @falsified-at: 2baa1f196 — the interpreter written in loft kept it open: "Text file busy (os error 26)"
+// `@FR-H-Handle` — the descriptor of a `File` that dies is closed with it: a script written by a function
+// runs when that function is done.  A system refuses to run a file that is still open for writing.
+// It stands here and not in the suite because it runs the script through this tree's `lib/process`.
+//
+// @falsified-at: 2baa1f1966 — the interpreter written in loft kept it open: "Text file busy (os error 26)"
 // CHANNEL: the output of the script that was written.
+// WITNESS: a descriptor left open refuses the run, so its output is the error and not `two`.
+// ARMED: no instrument; the system itself refuses.
+// HOLDS: a file written in one call of a function, three times over.
 // @ARGS: --lib lib/process/src
 use process;
 
