@@ -396,9 +396,18 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
   el_ir::v_block(tls, ir::TyReference { n: el::def_nr(e, "reference"), dep: [wt] }, "text_ref")
 }
 
+// The work ref that carries a link to a place, for a `&` parameter.  In a lambda it is numbered apart from
+// the `__ref_N` that hold values: the first pass reads a captured record as a local and the second as a
+// place in the closure record, so one pass takes a carrier where the other links directly.  Counted
+// together, the buffer the lambda answers in had another name on each pass, and the call it ends in was
+// handed one of its own, freed before the caller read it (loft#3180).
+fn link_carrier(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
+  if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") { el_vars::work_ref_p2(vars, t) } else { el_vars::work_ref(vars, t) }
+}
+
 // The link to a record place no local holds: a carrier that borrows it, and the link to the carrier.
 pub fn place_carrier(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, reason: text) -> ir::Node {
-  wv = el_vars::work_ref(vars, el_types::base(at));
+  wv = link_carrier(e, vars, el_types::base(at));
   if !e.first_pass {
     el_vars::set_skip_free(vars, wv, reason);
     // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
@@ -446,10 +455,10 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     kt = ir::NdInt { n: el::def(e, ns_struct).known_type };
     held = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: [] } };
     viewed = ir::TyOptional { inner: ir::TyReference { n: ns_struct, dep: el_types::deps(at) } };
-    view = el_vars::work_ref(vars, viewed);
+    view = link_carrier(e, vars, viewed);
     el_vars::set_skip_free(vars, view, reason);
     el_vars::mark_inline(vars, view, reason);
-    tmp = el_vars::work_ref(vars, held);
+    tmp = link_carrier(e, vars, held);
     sentinel = el::cl(e, "OpNullRefSentinel", []);
     present = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }])]);
     vars.arg_pres += [
@@ -513,7 +522,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if slot_d != null && slot_kt != 0 {
       if e.first_pass {
         // (The `?` of the field's read is peeled first, as `convert` peels a nullable source.)
-        fwv = el_vars::work_ref(vars, el_types::base(at));
+        fwv = link_carrier(e, vars, el_types::base(at));
         return ir::NdInsert { items: [el_ir::v_set(fwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: fwv }])] };
       }
       cell = el_vars::work_ref_p2(vars, ir::TyReference { n: slot_d!, dep: [] });
@@ -651,7 +660,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     match place {
       NdTupleGet { var: htv, idx: hti } => {
         if vars.call_tok >= 0 && record_heap_member_link(e, vars, htv, hti, el::pos_at(e, el::past_call(e, vars.call_tok))) && e.first_pass {
-          hwv = el_vars::work_ref(vars, at);
+          hwv = link_carrier(e, vars, at);
           return ir::NdInsert { items: [el_ir::v_set(hwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: hwv }])] };
         }
       },
@@ -671,7 +680,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       // (Typed as the place's read: a reference member borrows the container the place is in.)
       troot1 = place_root(e, place);
       twt = if troot1 >= 0 && len(itel) > 0 { ir::TyTuple { elems: [for itm in itel { match itm { TyReference { n: itn, dep: itdp } => ir::TyReference { n: itn, dep: if itdp.contains(troot1) { itdp } else { itdp + [troot1] } }, _ => itm } }] } } else { inner };
-      twv = el_vars::work_ref(vars, twt);
+      twv = link_carrier(e, vars, twt);
       return ir::NdInsert { items: [el_ir::v_set(twv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])] };
     }
     refuse_known(e, at, "a `&` argument that is not a local");

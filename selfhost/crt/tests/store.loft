@@ -92,11 +92,11 @@ fn test_the_shims_stores_are_apart_from_the_programs() {
 // P3 rows: type 100 is a 24-byte struct — integers at 0 and 8, a text (type 5) at 16 — and type 5
 // is a text, which owns its bytes.  `owns_heap` is the value under test: 1 is the right answer for
 // a struct holding a text, 0 the wrong one.  Each row is `tp, kind, size, elem, n_fields, owns_heap, linked,
-// n_variants, n_keys, enum_top`, its fields, its variants, its key parts.
+// n_variants, n_keys, enum_top, file`, its fields, its variants, its key parts.
 fn rows(owns_heap: integer) -> vector<integer> {
   [
-    5, 1, 4, 0, 0, 1, 0, 0, 0, 0,
-    100, 2, 24, 0, 3, owns_heap, 0, 0, 0, 0,
+    5, 1, 4, 0, 0, 1, 0, 0, 0, 0, 0,
+    100, 2, 24, 0, 3, owns_heap, 0, 0, 0, 0, 0,
       0, 0, 0, 0, 0,
       8, 0, 0, 0, 0,
       16, 5, 0, 0, 0
@@ -153,19 +153,19 @@ fn test_a_wrong_row_loses_the_text() {
 // Rows that do not parse are refused, not half-loaded.
 #test
 fn test_malformed_rows_are_refused() {
-  assert(crt::load_types([100, 2, 24, 0, 3, 1, 0, 0, 0, 0], 101) == -1, "a field list cut short");
-  assert(crt::load_types([100, 4, 24, 0, 0, 1, 0, 2, 0, 0, 101], 102) == -1, "a variant list cut short");
-  assert(crt::load_types([100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 6, 8], 102) == -1, "a key list cut short");
-  assert(crt::load_types([200, 2, 24, 0, 0, 0, 0, 0, 0, 0], 101) == -1, "a type number past the table");
+  assert(crt::load_types([100, 2, 24, 0, 3, 1, 0, 0, 0, 0, 0], 101) == -1, "a field list cut short");
+  assert(crt::load_types([100, 4, 24, 0, 0, 1, 0, 2, 0, 0, 0, 101], 102) == -1, "a variant list cut short");
+  assert(crt::load_types([100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 0, 6, 8], 102) == -1, "a key list cut short");
+  assert(crt::load_types([200, 2, 24, 0, 0, 0, 0, 0, 0, 0, 0], 101) == -1, "a type number past the table");
 }
 
 // A struct enum's rows: type 100 is the enum (24 bytes, its variants listed), type 101 its one
 // variant, the tag byte at 0 and a text at 8.  `variants` is the value under test: the
 // runtime finds a variant's claims through it (`loft_copy_claims`, LOFT_T_ENUM).
 fn enum_rows(variants: vector<integer>) -> vector<integer> {
-  out = [5, 1, 4, 0, 0, 1, 0, 0, 0, 0, 100, 4, 24, 0, 0, 1, 0, len(variants), 0, 0];
+  out = [5, 1, 4, 0, 0, 1, 0, 0, 0, 0, 0, 100, 4, 24, 0, 0, 1, 0, len(variants), 0, 0, 0];
   out += variants;
-  out += [101, 2, 24, 0, 1, 1, 0, 0, 0, 0, 8, 5, 0, 0, 0];
+  out += [101, 2, 24, 0, 1, 1, 0, 0, 0, 0, 0, 8, 5, 0, 0, 0];
   out
 }
 
@@ -319,9 +319,9 @@ fn test_every_field_width_round_trips() {
 // 8).  The store's root is the hash's 4-byte table field.
 fn hash_rows() -> vector<integer> {
   [
-    5, 1, 4, 0, 0, 1, 0, 0, 0, 0,
-    100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 6, 8, 0,
-    101, 2, 16, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 5, 0, 0, 0
+    5, 1, 4, 0, 0, 1, 0, 0, 0, 0, 0,
+    100, 6, 4, 101, 0, 1, 0, 0, 1, 0, 0, 6, 8, 0,
+    101, 2, 16, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 5, 0, 0, 0
   ]
 }
 

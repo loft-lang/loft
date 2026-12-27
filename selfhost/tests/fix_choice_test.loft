@@ -22,7 +22,9 @@ fn written(source: text, fixes: vector<diagnostics_fixes::Fix>) -> text {
   }
   taken: vector<diagnostics_fixes::Edit> = [];
   for c in fix_choice::candidate_fixes(d) { _ = fix_choice::take(c, taken); }
-  diagnostics_fixes::apply_edits(source, taken)
+  // Named first: a text answered by a call as the last thing is not freed by the interpreter (loft#3144).
+  out = diagnostics_fixes::apply_edits(source, taken);
+  out
 }
 
 fn same(got: text, want: text, why: text) { assert(got == want, "{why}: `{got}`, not `{want}`"); }
