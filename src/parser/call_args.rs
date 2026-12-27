@@ -9,6 +9,7 @@
 use super::{
     ConstHandOff, Deps, Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_set,
 };
+use std::collections::BTreeSet;
 
 impl Parser {
     /// Two operands, each a value of the same plain enum (a `&E` included); a `never` operand
@@ -1375,9 +1376,13 @@ impl Parser {
             actual.push(Value::Null);
             all_types.push(Type::Unknown(0));
         }
+        // What a default reads for each earlier parameter: its argument, or the variable holding it.
+        let mut seen: Vec<Value> = Vec::new();
+        let mut held: BTreeSet<usize> = BTreeSet::new();
         {
             // Fill all missing (Null) parameter slots with defaults.
             for a_nr in 0..arity {
+                seen.extend(actual[seen.len()..a_nr].iter().cloned());
                 if actual[a_nr] != Value::Null {
                     continue;
                 }
@@ -1608,7 +1613,15 @@ impl Parser {
                     // the callee's (which wouldn't resolve at the call
                     // site).  Only parameters 0..a_nr are earlier; no
                     // recursion into the current or later default.
-                    let mut substituted = Self::substitute_param_refs(default, &actual[..a_nr]);
+                    self.hold_read_arguments(
+                        d_nr,
+                        &default,
+                        &mut actual[..a_nr],
+                        all_types,
+                        &mut seen,
+                        &mut held,
+                    );
+                    let mut substituted = Self::substitute_param_refs(default, &seen[..a_nr]);
                     all_types[a_nr] = tp.clone();
                     // loft#699 — a default that CALLS something (the function a default
                     // needing a temporary is lowered into, or a plain `= mk()`) is stored
@@ -1650,6 +1663,183 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// `@FR-F-Default` — a default reads the ARGUMENT a call supplied, which is evaluated once: each
+    /// one of `actual` that `default` names is held in a variable where it stands (`held`), and
+    /// `seen` names that variable for the defaults.  A constant answers the same read again, and so
+    /// does a variable, unless a later argument can write the value it holds.
+    fn hold_read_arguments(
+        &mut self,
+        d_nr: u32,
+        default: &Value,
+        actual: &mut [Value],
+        types: &[Type],
+        seen: &mut [Value],
+        held: &mut BTreeSet<usize>,
+    ) {
+        if self.first_pass {
+            return;
+        }
+        for k in 0..actual.len() {
+            if held.contains(&k)
+                || matches!(types[k], Type::Unknown(_) | Type::Never)
+                || matches!(self.data.attr_type(d_nr, k), Type::RefVar(_))
+                || !default.any_node(&mut |n| matches!(n, Value::Var(v) if *v as usize == k))
+            {
+                continue;
+            }
+            let is_var = |v: &Value| matches!(v.unspan(), Value::Var(_));
+            let settled = if is_var(&actual[k]) {
+                crate::data::is_dbref(types[k].base())
+                    || actual[k + 1..]
+                        .iter()
+                        .all(|a| is_var(a) || Self::same_when_read_again(a, &self.data))
+            } else {
+                Self::same_when_read_again(&actual[k], &self.data)
+            };
+            if settled {
+                continue;
+            }
+            let given = std::mem::replace(&mut actual[k], Value::Null);
+            (actual[k], seen[k]) = self.held_argument(given, &types[k]);
+            held.insert(k);
+        }
+    }
+
+    /// `given`, evaluated into a variable where it stands, and the read of that variable.  What owns
+    /// a store or a text ends with the function, as its answer may view the argument.
+    fn held_argument(&mut self, mut given: Value, tp: &Type) -> (Value, Value) {
+        if Self::same_when_read_again(&given, &self.data) {
+            return (given.clone(), given);
+        }
+        if let (Value::Tuple(members), Type::Tuple(tps)) = (given.unspan(), tp.base())
+            && members.len() == tps.len()
+        {
+            let held = members
+                .clone()
+                .into_iter()
+                .zip(tps.clone())
+                .map(|(m, t)| self.held_argument(m, &t));
+            let (given, seen) = held.unzip();
+            return (Value::Tuple(given), Value::Tuple(seen));
+        }
+        // A call's tuple is read out of the record it answers, which a work ref holds already.
+        if let Value::Block(bl) = given.unspan()
+            && bl.name == "tuple_unbox"
+            && let Some(members) = bl.operators.last().cloned()
+        {
+            return (given, members);
+        }
+        if matches!(tp.base(), Type::Text(_)) {
+            let w = self.vars.work_text_p2(&mut self.lexer);
+            let text = v_block(
+                vec![
+                    v_set(w, Value::Text(String::new())),
+                    self.cl("OpAppendText", &[Value::Var(w), given]),
+                    Value::Var(w),
+                ],
+                Type::Text(Deps::frame1(w)),
+                "held argument",
+            );
+            return (text, Value::Var(w));
+        }
+        // A member of a call's answer (`mk().list`): the record is held, and read again.
+        if let Value::Call(op, args) = given.unspan()
+            && matches!(self.data.def(*op).name(), "OpGetField" | "OpGetVector")
+            && let Some(Value::Call(made, _)) = args.first().map(Value::unspan)
+            && self.data.loft_defined(*made)
+            && !self.data.def(*made).returned_ref
+            && self.data.def(*made).returned().depend().iter().all(|&a| {
+                let attributes = self.data.def(*made).attributes();
+                attributes.get(a as usize).is_some_and(|a| a.hidden)
+            })
+        {
+            let record = self.data.def(*made).returned().without_deps();
+            let (op, mut args) = (*op, args.clone());
+            let mut again = args.clone();
+            for a in 0..args.len() {
+                let part = std::mem::replace(&mut args[a], Value::Null);
+                let part_tp = if a == 0 { &record } else { &crate::data::I32 };
+                (args[a], again[a]) = self.held_argument(part, part_tp);
+            }
+            return (Value::Call(op, args), Value::Call(op, again));
+        }
+        // An answer that lives in a store of this frame is viewed, one of its own is owned.
+        let mut homes: Vec<u16> = tp.depend().iter().copied().collect();
+        if crate::data::is_dbref(tp.base()) {
+            self.answer_homes(&given, &mut homes);
+        }
+        // A closure a call makes is owned as a record it makes is.
+        let made = matches!(tp.base(), Type::Function(..))
+            && matches!(given.unspan(), Value::Call(d, _) if self.data.loft_defined(*d));
+        let (w, held_tp) = if made || crate::data::is_dbref(tp.base()) && homes.is_empty() {
+            let w = self.vars.work_refs_p2(&tp.without_deps(), &mut self.lexer);
+            self.vars.mark_inline_ref(w);
+            (w, tp.with_deps(&Deps::frame1(w)))
+        } else {
+            let viewed = tp.with_deps(&Deps::frame(homes));
+            // (A call in one arm of a join another arm of which is viewed is given a home.)
+            self.own_joined_call_arms(&mut given, &viewed);
+            (self.create_unique("held_arg", &viewed), viewed)
+        };
+        let block = v_block(vec![v_set(w, given), Value::Var(w)], held_tp, "inline ref");
+        (block, Value::Var(w))
+    }
+
+    /// The variables of this frame that hold what `v` answers: the record a `??` tests, the buffer a
+    /// call fills with a collection, the store a literal is built in.  A call that answers a record
+    /// of its own names none.
+    fn answer_homes(&self, v: &Value, homes: &mut Vec<u16>) {
+        match v.unspan() {
+            Value::Var(v) => homes.push(*v),
+            Value::If(_, t, e) => {
+                self.answer_homes(t, homes);
+                self.answer_homes(e, homes);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.answer_homes(last, homes);
+                }
+            }
+            Value::Block(bl) => {
+                homes.extend(bl.result.depend().iter().copied());
+                if let Some(last) = bl.operators.last() {
+                    self.answer_homes(last, homes);
+                }
+            }
+            Value::Call(d, args) if crate::use_analysis::is_projection_op(&self.data, *d) => {
+                if let Some(base) = args.first() {
+                    self.answer_homes(base, homes);
+                }
+            }
+            Value::Call(d, args)
+                if crate::data::is_collection(self.data.def(*d).returned().base()) =>
+            {
+                homes.extend(args.iter().filter_map(|a| match a.unspan() {
+                    Value::Var(v) if self.vars.is_work_ref(*v) => Some(*v),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    /// Is `v` made of constants and the operators that only read?
+    fn same_when_read_again(v: &Value, data: &crate::parser::Data) -> bool {
+        !v.any_node(&mut |n| match n {
+            Value::Null
+            | Value::Int(_)
+            | Value::Long(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Boolean(_)
+            | Value::Enum(..)
+            | Value::Text(_)
+            | Value::Span(..) => false,
+            Value::Call(d, _) => !crate::pure_reuse::reads_only(data.def(*d).name()),
+            _ => true,
+        })
     }
 
     /// replace `Value::Var(from)` with `Value::Var(to)` throughout
