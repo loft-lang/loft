@@ -347,7 +347,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
   promoted
 }
 
-// The variable table of `d` with the work refs its body claimed (`el::WorkClaims`).
+// The variable table of `d` with the work refs the rounds before this one added (`el::WorkClaims`).
 fn with_claims(e: el::El, d: integer) -> el_vars::Vars {
   vars = el_vars::load(el::def(e, d).variables);
   if el_ir::renumbers_vars() && d < len(e.work_claims) {
@@ -357,7 +357,7 @@ fn with_claims(e: el::El, d: integer) -> el_vars::Vars {
   vars
 }
 
-pub fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
+fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
   if !el_ir::renumbers_vars() {
     return;
   }

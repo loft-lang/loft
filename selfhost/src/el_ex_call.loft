@@ -388,6 +388,9 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
   vars.arg_pres = [];
   vars.arg_posts = [];
   break_mark = len(vars.break_check_flags);
+  if vars.call_at >= 0 {
+    vars.mint_site = -2 - vars.call_at;
+  }
   r = call_args_at(e, vars, d, given, types, callback);
   pres = vars.arg_pres;
   posts = vars.arg_posts;

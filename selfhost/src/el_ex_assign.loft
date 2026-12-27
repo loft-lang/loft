@@ -1305,6 +1305,7 @@ pub fn expression(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 #long "inherited"
 fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   vars.site = n;
+  vars.mint_site = n;
   match e.p.nodes[n] {
     SInt { v } => ex(ir::NdInt { n: v }, count_type(e)),
     SLong { v } => {

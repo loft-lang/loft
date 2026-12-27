@@ -106,9 +106,10 @@ pub struct StepOver {
   pub site: integer
 }
 
-// A function's work refs and the order the second pass claimed them in (`Function::work_refs`,
-// `Function::work_claims`), kept past its body for the work-buffer promotions
-// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.
+// The work refs the work-buffer promotions added to a function and the order they stand in
+// (`Function::work_refs`, `Function::work_claims`), kept from one round to the next
+// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
+// are not here: a stored body has none, and the added ones are ordered among themselves.
 pub struct WorkClaims {
   pub refs: vector<integer>,
   pub claims: vector<integer>

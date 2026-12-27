@@ -86,7 +86,7 @@ pub struct LoopLenBound {
   pub key: text
 }
 
-// A work ref and the syntax node it was minted at.
+// A work ref and the site it was minted at (`Vars::mint_site`).
 pub struct RefSite {
   pub nr: integer,
   pub site: integer
@@ -292,8 +292,12 @@ pub struct Vars {
   pub step_over: vector<RefSite>,
   // The work refs this pass minted, each with its site (`Variable::source`).
   pub ref_sites: vector<RefSite>,
-  // The syntax node being elaborated: where a work ref is minted (`lexer.at()` in Rust).
+  // The syntax node entered last.
   pub site: integer = -1,
+  // Where a work ref is minted (`lexer.at()` in Rust): the syntax node entered last, or past a
+  // call's arguments that call, by its token and below zero.  A call and the one that is its last
+  // argument are two sites, as the reader stands past another `)` at each.
+  pub mint_site: integer = -1,
   // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
   // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
   pub closure_loop: vector<ir::Node> = [],
@@ -1381,12 +1385,12 @@ pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
 // promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
 // -1.  Its name finds it only where both passes minted as many refs before the site.
 fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {
-  if !el_ir::renumbers_vars() || v.site < 0 {
+  if !el_ir::renumbers_vars() || v.mint_site == -1 {
     return -1;
   }
   found = -1;
   for s in v.step_over {
-    if s.nr >= 0 && s.site == v.site && (found < 0 || s.nr < found) && v.vars[s.nr].argument && starts_with(v.vars[s.nr].name, "__ref_") && !v.work_claims.contains(s.nr) && el_types::without_deps(tp(v, s.nr)) == el_types::without_deps(t) {
+    if s.nr >= 0 && s.site == v.mint_site && (found < 0 || s.nr < found) && v.vars[s.nr].argument && starts_with(v.vars[s.nr].name, "__ref_") && !v.work_claims.contains(s.nr) && el_types::without_deps(tp(v, s.nr)) == el_types::without_deps(t) {
       found = s.nr;
     }
   }
@@ -1958,6 +1962,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.work_claims = [];
   v.ref_sites = [];
   v.site = -1;
+  v.mint_site = -1;
   v.active_loops = [];
   v.reach_ids = [];
   v.while_ids = [];
@@ -2438,7 +2443,7 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   v.inline_refs = [for x in v.inline_refs if x != nr { x }];
   v.work_refs = sorted_in(v.work_refs, nr);
   note_claim(v, nr);
-  v.ref_sites += [RefSite { nr: nr, site: v.site }];
+  v.ref_sites += [RefSite { nr: nr, site: v.mint_site }];
   nr
 }
 
@@ -2457,7 +2462,7 @@ fn another_sites_parameter(v: Vars, name: text, t: ir::TypeT) -> boolean {
   }
   for s in v.step_over {
     if s.nr == nr {
-      return s.site != v.site;
+      return s.site != v.mint_site;
     }
   }
   false
