@@ -359,7 +359,7 @@ fn recipe(
                     return None;
                 }
                 let c = part(f.content, out)?;
-                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), nulls(f));
                 push_range(&mut s, f.range);
             }
             s
@@ -371,7 +371,7 @@ fn recipe(
                     return None;
                 }
                 let c = part(f.content, out)?;
-                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), nulls(f));
                 push_range(&mut s, f.range);
             }
             s
@@ -463,6 +463,12 @@ pub fn adopt_seed_types(data: &Data, stores: &mut Stores) {
     if made {
         stores.finish();
     }
+}
+
+/// Where a field's declaration allows null, as its recipe's third word: the field itself in the
+/// lowest bit, its elements above it.
+fn nulls(f: &crate::database::Field) -> u16 {
+    u16::from(f.nullable) | u16::from(f.elem_null) << 1
 }
 
 /// Write a field's declared range onto its recipe: `:low:high`, and `:absent` where an element
@@ -560,8 +566,8 @@ fn make_type(
                 let mut f = w.split(':');
                 let fname = from_c_ident(f.next()?)?;
                 let c = part(f.next(), stores)?;
-                let nullable = f.next()? == "1";
-                fields.push((fname, c, nullable, read_range(&mut f)));
+                let nulls: u16 = f.next()?.parse().ok()?;
+                fields.push((fname, c, nulls, read_range(&mut f)));
             }
             // A row of this name the program has is another type: two can share a name only
             // under different keys, and this one is not the program's to rename.
@@ -569,14 +575,15 @@ fn make_type(
                 return None;
             }
             let s = stores.structure(&name, 0);
-            for (fname, c, nullable, range) in &fields {
+            for (fname, c, nulls, range) in &fields {
                 stores.field(s, fname, *c);
                 if let Some(range) = range {
                     stores.set_field_range(s, fname, *range);
                 }
-                if *nullable {
+                if nulls & 1 != 0 {
                     stores.set_field_nullable(s, fname, true);
                 }
+                stores.set_field_elem_null(s, fname, (nulls >> 1) as u8);
             }
             if let Some((alignment, size)) = group {
                 stores.types[usize::from(s)]

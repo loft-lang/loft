@@ -32,12 +32,13 @@ struct Walk {
   // The pairs met, as `old:new`, and the structs a routine reads that were looked at.
   met: vector<text>,
   projected: vector<text>,
-  // The next pair is of a value known not to be null (`@FR-L-Upgrade-Null`).
-  present: boolean,
+  // The `?`s that the value of the next pair lost: bit 0 its own, bit `n` that of its elements `n` levels
+  // in.  A null there takes a default, so the pair is of a value that is not null (`@FR-L-Upgrade-Null`).
+  lost: integer,
 }
 
-// A value and how it is held: in place, in a record of its own (`@FR-L-OutOfLine`), or in the payload
-// of a nullable.
+// A value and how it is held: in place, in a record of its own (`@FR-L-OutOfLine`), in the payload
+// of a nullable, or as a struct that is always there.
 struct Held {
   tp: integer,
   how: text,
@@ -160,6 +161,7 @@ fn all_of(l: const lil_layout_text::Layout, side: text, tp: integer) -> text {
     for p in k.parts {
       todo += [p.tp];
       if p.nullable { lines += ["{k.name}.{p.name}?"]; }
+      if p.elements != 0 { lines += ["{k.name}.{p.name}[{p.elements}]?"]; }
       if p.target >= 0 { lines += ["{k.name}.{p.name}->{l.kinds[p.target]!.name}"]; }
     }
     todo += [k.elem];
@@ -191,10 +193,11 @@ fn readable(k: const lil_layout_text::Kind) -> boolean {
 
 // Whether a value of old type `o` becomes one of new type `n`; `at` names it.  A `whole` value may be
 // taken as it is.
-fn pair(w: Walk, o: integer, n: integer, at: text, whole: boolean) -> boolean {
+fn pair(w: Walk, o: integer, n: integer, at: text, may_whole: boolean) -> boolean {
   key = "{o}:{n}";
-  present = w.present;
-  w.present = false;
+  lost = w.lost;
+  w.lost = 0;
+  whole = may_whole && lost == 0;
   if whole && w.met.contains(key) {
     return true;
   }
@@ -208,17 +211,53 @@ fn pair(w: Walk, o: integer, n: integer, at: text, whole: boolean) -> boolean {
     return refuse(w, at, "the store's {word(ok)} was written by a build that lays it out differently (placement {token}), which this build cannot read");
   }
   // Another field of these types holds its nulls: it is judged for itself.
-  if !present { w.met += [key]; }
+  if lost == 0 { w.met += [key]; }
   if ok.name == nk.name && (whole || is_leaf(ok)) && all_of(w.old, "old", o) == all_of(w.new, "new", n) {
     return true;
   }
-  converted(w, o, n, at, present)
+  converted(w, o, n, at, lost)
 }
 
-fn converted(w: Walk, o: integer, n: integer, at: text, present: boolean) -> boolean {
+// Two records of one type, or two tuples of as many members: a tuple has no name of its own, so its
+// members decide.
+fn one_record(ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind) -> boolean {
+  same_type(ok.name, nk.name) || (ok.name.starts_with("__tuple<") && nk.name.starts_with("__tuple<") && len(ok.parts) == len(nk.parts))
+}
+
+// Whether the two types say it themselves (`@FR-L-Upgrade-Null`): a number whose encoding held null
+// and no longer does, or a `S?` that is a `S` now.  All there is to go by in a store that recorded no
+// facts.  An `integer` always has room for null, so it says nothing.
+fn type_loses_null(w: const Walk, o: integer, n: integer) -> boolean {
+  if o < 0 || n < 0 {
+    return false;
+  }
   ok = w.old.kinds[o]!;
   nk = w.new.kinds[n]!;
-  if (ok.form == nk.form && ["struct", "enumvalue", "enum"].contains(ok.form)) && !same_type(ok.name, nk.name) {
+  was = range_of(ok);
+  now = range_of(nk);
+  if was != null && now != null {
+    return ok.form != "base" && was!.nullable && !now!.nullable;
+  }
+  nk.form == "struct" && ok.name.starts_with("__nullable<")
+}
+
+// Whether an element stored as `o` may be null where one of `n` may not: the field that holds them
+// says so, or their types do.
+fn elements_lose_null(w: const Walk, o: integer, n: integer, lost: integer) -> boolean {
+  (lost & 2) != 0 || type_loses_null(w, o, n)
+}
+
+fn elements(w: Walk, o: integer, n: integer, at: text, lost: integer) -> boolean {
+  fill = elements_lose_null(w, o, n, lost);
+  if fill { say(w, "{at}[] holds no null: a stored one becomes its default"); }
+  w.lost = (lost >> 1) | if fill { 1 } else { 0 };
+  pair(w, o, n, "{at}[]", true)
+}
+
+fn converted(w: Walk, o: integer, n: integer, at: text, lost: integer) -> boolean {
+  ok = w.old.kinds[o]!;
+  nk = w.new.kinds[n]!;
+  if (ok.form == nk.form && ["struct", "enumvalue", "enum"].contains(ok.form)) && !one_record(ok, nk) {
     return refuse(w, at, "now holds a `{nk.name}` where the store holds a `{ok.name}`");
   }
   if ok.form == nk.form && (ok.form == "struct" || ok.form == "enumvalue") {
@@ -236,12 +275,12 @@ fn converted(w: Walk, o: integer, n: integer, at: text, present: boolean) -> boo
       elem = w.new.kinds[nk.elem]!.name;
       say(w, if nk.form == "array" { "{at}: each `{elem}` moves into a record of its own, because a keyed collection over `{elem}` now exists" } else { "{at}: each `{elem}` moves back inline, because no keyed collection over `{elem}` is left" });
     }
-    return pair(w, ok.elem, nk.elem, "{at}[]", true);
+    return elements(w, ok.elem, nk.elem, at, lost);
   }
   if len(ok.keys) > 0 && len(nk.keys) > 0 {
     return keyed(w, ok, nk, at);
   }
-  if ok.form == "childrec" || nk.form == "childrec" {
+  if ok.form == "childrec" || nk.form == "childrec" || (ok.form == "struct") != (nk.form == "struct") {
     was = held(w.old, o);
     now = held(w.new, n);
     if was != null && now != null {
@@ -255,7 +294,7 @@ fn converted(w: Walk, o: integer, n: integer, at: text, present: boolean) -> boo
   if ok.form == "dbref12" && nk.form == "dbref12" {
     return true;
   }
-  number(w, ok, nk, at, present)
+  number(w, ok, nk, at, (lost & 1) != 0)
 }
 
 fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text, present: boolean) -> boolean {
@@ -269,7 +308,7 @@ fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::K
     return refuse(w, at, "narrows from `{ok.name}` to `{nk.name}`: a stored value may not fit");
   }
   if was!.nullable && !now!.nullable {
-    // Reported where the field lost its `?`.
+    // Reported where the value lost its `?`.
     return present || refuse(w, at, "`{nk.name}` cannot hold null, and the stored `{ok.name}` can");
   }
   say(w, "{at}: widened from `{ok.name}` to `{nk.name}`");
@@ -280,6 +319,9 @@ fn held(l: const lil_layout_text::Layout, t: integer) -> Held? {
   k = l.kinds[t]!;
   if k.form == "childrec" {
     return Held { tp: k.elem, how: "out" };
+  }
+  if k.form == "struct" {
+    return Held { tp: t, how: "plain" };
   }
   if k.form != "enum" {
     return null;
@@ -301,7 +343,9 @@ fn moved(w: Walk, was: const Held, now: const Held, name: text, at: text) -> boo
   if !pair(w, was.tp, now.tp, at, true) {
     return false;
   }
-  if was.how != "out" {
+  if was.how != "out" && now.how != "out" {
+    if was.how == "plain" { say(w, "{at}: may be null, and holds what is stored"); }
+  } else if was.how != "out" {
     say(w, "{at}: the `{name}` moves into a record of its own, because it can now hold itself");
   } else if now.how != "out" {
     say(w, "{at}: the `{name}` moves back inline, because it can no longer hold itself");
@@ -323,7 +367,7 @@ fn keyed(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Ki
   if word(ok) != word(nk) {
     return refuse(w, at, change_why(ok, nk));
   }
-  if !pair(w, ok.elem, nk.elem, "{at}[]", true) {
+  if !elements(w, ok.elem, nk.elem, at, 0) {
     return false;
   }
   was = key_names(w.old, ok);
@@ -396,7 +440,10 @@ fn finished_by_routine(w: Walk, o: integer, n: integer, at: text) -> boolean {
       return refuse(w, here, "`{old}.{f.name}` is a reference, which an upgrade routine cannot read from the old store");
     }
     was = data_part(w.old.kinds[o]!.parts, f.name);
-    if was >= 0 && !pair(w, w.old.kinds[o]!.parts[was]!.tp, f.tp, here, false) {
+    if was < 0 { continue; }
+    from = w.old.kinds[o]!.parts[was]!;
+    w.lost = nulls_lost(w, old, from, f);
+    if !pair(w, from.tp, f.tp, here, false) {
       return false;
     }
   }
@@ -449,6 +496,17 @@ fn came_and_went(w: Walk, name: text, old: const vector<lil_layout_text::Part>, 
   true
 }
 
+// The `?`s that a field of record `name` lost since it was stored as `old` (`@FR-L-Upgrade-Null`, @C216), as
+// `Walk.lost` counts them.
+fn nulls_lost(w: Walk, name: text, old: const lil_layout_text::Part, new: const lil_layout_text::Part) -> integer {
+  own = !new.nullable && (old.nullable || type_loses_null(w, old.tp, new.tp));
+  if own {
+    asked = if routine_reads_null(w, name, new.name) { ", and its `upgrade` routine is asked" } else { "" };
+    say(w, "{name}.{new.name} holds no null: a stored one becomes its default{asked}");
+  }
+  ((old.elements & (255 - new.elements)) << 1) | if own { 1 } else { 0 }
+}
+
 fn record(w: Walk, o: integer, n: integer, at: text) -> boolean {
   name = w.new.kinds[n]!.name;
   old = w.old.kinds[o]!.parts;
@@ -462,9 +520,7 @@ fn record(w: Walk, o: integer, n: integer, at: text) -> boolean {
     if !lil_layout_text::part_is_data(f) || was < 0 || filed_through(w.new, old, new, f#index) >= 0 { continue; }
     from = old[was]!;
     here = "{at}.{f.name}";
-    asked = from.nullable && !f.nullable && routine_reads_null(w, name, f.name);
-    if asked { say(w, "{name}.{f.name} holds no null: a stored one takes its default, and its `upgrade` routine is asked"); }
-    w.present = asked;
+    w.lost = nulls_lost(w, name, from, f);
     if from.tp >= 0 && w.old.kinds[from.tp]!.form == "dbref12" && !same_target(w, name, from, f, here) {
       ok = false;
     } else if !pair(w, from.tp, f.tp, here, len(f.group) == 0) {
@@ -493,7 +549,7 @@ pub fn between(old: lil_layout_text::Layout, new: lil_layout_text::Layout, roots
     o = lil_layout_text::named(old, r);
     n = lil_layout_text::named(new, r);
     if o < 0 || n < 0 { continue; }
-    w = Walk { old: old, new: new, routines: routines, out: Changes { made: [], refused: [] }, met: [], projected: [], present: false };
+    w = Walk { old: old, new: new, routines: routines, out: Changes { made: [], refused: [] }, met: [], projected: [], lost: 0 };
     _ = pair(w, o, n, r, true);
     for m in w.out.made { if !all.made.contains(m) { all.made += [m]; } }
     all.refused += w.out.refused;

@@ -108,7 +108,9 @@ use sha2::{Digest, Sha256};
 /// 25 — `DbField` carries the declared range of a number (`range` at byte 36, `nullable` moved
 /// 36 → 40, stride 40 → 48).
 /// 26 — `DbType` carries the tag an enum defaults to (`default_tag` at byte 34).
-const CACHE_FORMAT_VERSION: u8 = 26;
+///
+/// 27 — `DbField` carries which elements of a collection are nullable (`elem_null` at byte 41).
+const CACHE_FORMAT_VERSION: u8 = 27;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

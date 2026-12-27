@@ -275,6 +275,9 @@ fn write_field(out: &mut String, f: &Field) {
             r.low, r.high, r.absent
         );
     }
+    if f.elem_null != 0 {
+        let _ = write!(out, ",\"elem_null\":{}", f.elem_null);
+    }
     out.push_str(",\"other_indexes\":");
     u16_list(out, &f.other_indexes);
     out.push('}');
@@ -305,6 +308,11 @@ fn field_from(p: &Parsed) -> Result<Field, SchemaDecodeError> {
             }),
             Err(_) => None,
         },
+        elem_null: field(p, "elem_null")
+            .ok()
+            .and_then(|v| as_u16(v).ok())
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(0),
         other_indexes: u16_vec(field(p, "other_indexes")?)?,
     })
 }

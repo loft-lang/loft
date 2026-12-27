@@ -302,6 +302,18 @@ impl Stores {
         }
     }
 
+    /// Record which elements of collection field `name` are declared nullable
+    /// ([`Field::elem_null`]).
+    pub fn set_field_elem_null(&mut self, structure: u16, name: &str, levels: u8) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.elem_null = levels;
+        }
+    }
+
     /**
     Add a new field to a structure
     # Panics
@@ -444,6 +456,7 @@ impl Stores {
                 nullable: false,
                 target: u16::MAX,
                 range: None,
+                elem_null: 0,
                 other_indexes: others,
             });
             self.mark_group_views(structure, &matched, num);
@@ -4477,6 +4490,7 @@ mod layout_tests {
                 nullable: false,
                 target: u16::MAX,
                 range: None,
+                elem_null: 0,
                 other_indexes: Vec::new(),
             });
         }

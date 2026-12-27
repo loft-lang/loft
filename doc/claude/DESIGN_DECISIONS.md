@@ -98,6 +98,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C212](DESIGN_DECISIONS_SYNTAX.md#c212--map-and-filter-give-back-the-kind-they-were-given) — `map` and `filter` give back the kind they were given
 - [C207](DESIGN_DECISIONS_VALUES.md#c207--a-value-struct-that-is-released-is-also-copied) — A value struct that is released is also copied
 - [C210](DESIGN_DECISIONS_VALUES.md#c210--an-absent-subject-matches-null-and-_-only-for-every-kind-of-subject) — An absent subject matches `null` and `_` only, for every kind of subject
+- [C216](DESIGN_DECISIONS_VALUES.md#c216--a-stored-empty-value-becomes-the-default-once-its-field-lost-the-) — A stored empty value becomes the default once its field lost the `?`
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--a-nested-fn-is-a-named-lambda-that-may-call-itself) — A nested `fn` is a named lambda that may call itself

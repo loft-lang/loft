@@ -873,6 +873,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t89, "target", 0);
     let vec_range = db.vector(t0);
     db.field(t89, "range", vec_range);
+    let levels = db.byte(0, false);
+    db.field(t89, "elem_null", levels);
     let t140 = db.vector(t9);
     let _ = t140; // may be unused
     db.field(t90, "nr", 0);
