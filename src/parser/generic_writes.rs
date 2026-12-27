@@ -101,12 +101,12 @@ impl Parser {
     ) -> Option<Value> {
         let pos = Value::Int(0);
         // A `τ?` writes as `τ` does (`@FR-N-Shape`) — except a `boolean?`, whose null is a byte
-        // of its own: it is written as the concrete `v[i] = x` writes it, the value's byte
-        // unchanged, where the dense boolean's 0/1 wrap would turn the null into `false`.
+        // of its own: the setter that takes a boolean stores the value's byte unchanged, where
+        // the dense boolean's 0/1 wrap would turn the null into `false` and `OpSetByte` takes a
+        // number, which a boolean on the interpreter's stack is not.
         if matches!(concrete, Type::Optional(inner) if **inner == Type::Boolean) {
-            let d = data.def_nr("OpSetByte");
-            return (d != u32::MAX)
-                .then(|| Value::Call(d, vec![elm, pos, Value::Int(0), src_value]));
+            let d = data.def_nr("OpSetBoolean");
+            return (d != u32::MAX).then(|| Value::Call(d, vec![elm, pos, src_value]));
         }
         // A narrow integer's `?` is NOT written as its `τ`: a 1- or 2-byte `τ?` element reserves
         // a null code and, signed, shifts its offset, so its write takes the type WITH the `?`

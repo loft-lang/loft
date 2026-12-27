@@ -363,6 +363,32 @@ impl Parser {
             let fresh = i32::from(self.get_type(&Self::substitute_all(tmpl_tp, bindings)));
             note(&mut rows, stale, fresh);
         }
+        // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the
+        // inner lists of a nested one (`"{vv[0]}"`).
+        let mut unnamed: Vec<Type> = Vec::new();
+        let template = self.data.instance_key_target(d_nr);
+        if template != u32::MAX {
+            self.data.def(template).code.walk(&mut |v| match v {
+                Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
+                    Self::vector_parts(self.data.def(*d).returned(), &mut unnamed);
+                }
+                Value::Block(bl) | Value::Loop(bl) => Self::vector_parts(&bl.result, &mut unnamed),
+                _ => {}
+            });
+        }
+        for v in 0..tmpl_vars.count() {
+            Self::vector_parts(tmpl_vars.tp(v), &mut unnamed);
+        }
+        for tp in unnamed {
+            if bindings
+                .iter()
+                .any(|(h, _)| self.data.type_mentions(&tp, *h))
+            {
+                let stale = i32::from(self.get_type(&tp));
+                let fresh = i32::from(self.get_type(&Self::substitute_all(tp, bindings)));
+                note(&mut rows, stale, fresh);
+            }
+        }
         // @PLN165 D5 — the rows of the open instances this monomorph closes: none may survive
         // the rewrite below, or the instance would build a fieldless record where its twin
         // builds `Box<integer>` — a stale row, made loud here.
@@ -425,6 +451,22 @@ impl Parser {
             surviving.unwrap_or(-1)
         );
         self.data.definitions[d_nr as usize].code = code;
+    }
+
+    /// The vector types in `tp`, itself included, without the borrows no row says.
+    fn vector_parts(tp: &Type, out: &mut Vec<Type>) {
+        match tp {
+            Type::Vector(inner, _) => {
+                let whole = tp.without_deps();
+                if !out.contains(&whole) {
+                    out.push(whole);
+                }
+                Self::vector_parts(inner, out);
+            }
+            Type::Optional(inner) | Type::RefVar(inner) => Self::vector_parts(inner, out),
+            Type::Tuple(elems) => elems.iter().for_each(|e| Self::vector_parts(e, out)),
+            _ => {}
+        }
     }
 
     /// Drop the tuple-member copy this instantiation must not carry.

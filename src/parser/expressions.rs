@@ -10732,39 +10732,6 @@ use a separate collection or add after the loop"
         Type::Void
     }
 
-    /// @PLN25 E2/E3 — rewrite a nullable struct ELEMENT type `Reference(S)` to the
-    /// synthetic `__nullable<S>` enum (the inline nullable representation).  Called
-    /// at the ONE chokepoint where every inline `vector<S>` element resolves
-    /// (`sub_type`'s `vector` arm, definitions.rs), so locals / params / returns /
-    /// fields / nested all rewrite consistently.  **Default = nullable;** the
-    /// caller skips this for an `S not null` element (E3 dense opt-out).  Gated on
-    /// `LOFT_E2_SYNTH` — the inline-element ACCESS glue (par workers, native
-    /// element reads, ref-params, casts, element-into-local mutation) is
-    /// incomplete, so default-on breaks ~107 tree-wide tests (plan25 § Default-on
-    /// trigger).  Stdlib excluded so the gated state never rewrites stdlib types.
-    /// Creates the def ONLY — `fill_all` does the `register_enum_db` + layout in the
-    /// correct order (registering mid-parse corrupts the shared enum: the
-    /// `known_type != MAX` guard in fill_database then suppresses the correct
-    /// in-order registration → `id × 512` reads).
-    /// @PLN25 — whether the E2 vector-element rewrite (`vector<S>` →
-    /// `vector<__nullable<S>>`) is active for the CURRENT source.  The native
-    /// stdlib (`STD_SOURCE`) always stays DENSE: its `#rust` bodies write the
-    /// dense struct ABI (e.g. `fields()` → `vector<JsonField>`), which an E2 wrap
-    /// would desync.  E2 applies ABOVE the native layer — user files + libraries.
-    /// THE default-on switch lives here (one place): drop the source check / add
-    /// an `LOFT_E2_SYNTH` env gate to re-gate.
-    pub(crate) fn e2_rewrite_enabled(&self) -> bool {
-        // @PLN25 — GATE FLIP LANDED (2026-06-20): nullable-by-default is ON for all user files +
-        // libraries; only the native stdlib (`STD_SOURCE`) stays dense.  No `LOFT_E2_SYNTH` env gate
-        // any more — the full suite is 2416/2417 (the lone fail is the pre-existing environmental
-        // `kernel_port`, unrelated to E2).  The flip tail was cleared: keyed collections reverted to
-        // dense + shared-nullable record-sharing (Scope A/B), 86 (bounded-generic dispatch on a
-        // nullable element), 371 (forward-ref local-vector synth-enum layout), imaging (native-managed
-        // pixel vector marked `not null`); moros_glb was a cache-gotcha artifact.  See
-        // single-payload-refactor.md § "Gate-ON flip tail".
-        self.data.source != crate::data::STD_SOURCE
-    }
-
     /// [`Data::nullable_element`] at the current reading position.
     pub(crate) fn e2_nullable_elem(&mut self, elem: Type) -> Type {
         self.data.nullable_element(&mut self.lexer, elem)
