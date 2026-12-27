@@ -1216,6 +1216,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return pca!;
     }
   }
+  // `place! op= e` (`@FR-E-Asgn-Discharge`) at a tagged slot: the record in it is the place.
+  if op != "=" && vars.present_place == target_in && el_ex_base::is_nullable_wrapper(e, pt) {
+    held = el_ex_into::read_through_tag(e, vars, ex(el_ir::unspan(p.code), pt));
+    if held != null {
+      p.code = held!.code;
+      pt = el_types::base(held!.tp);
+    }
+  }
   // `@FR-E-Asgn-Compound` at a RECORD or STRUCT-ENUM place (loft#1819, @C92).
   if op != "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && el_ex_operator::operator_member(e, el_ex_operator::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
     return record_compound(e, vars, op[..-1], el_ir::unspan(p.code), el_types::base(pt), x, e.p.nodes[rhs] is SStructLit);

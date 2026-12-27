@@ -3226,13 +3226,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   d = match el_ir::unspan(list[2]!) { NdInt { n } => n, _ => -1 };
   // A tuple with a member that lives in a store is answered by the fold as its `__tuple<…>` record
   // (`boxed_tuple`): the accumulator is that record, read member by member into each step.
-  box_d = match ab {
-    TyTuple { elems: bxe } => match el_types::base(fn_ret) {
-      TyReference { n: bxd } => if bxd >= 0 && starts_with(el::def(e, bxd).name, "__tuple<") && el_types::tuple_def_of(e, [for bxm in bxe { el_types::without_deps(bxm) }]) == bxd { bxd } else { -1 },
-      _ => -1
-    },
-    _ => -1
-  };
+  box_d = el_ex_tuple::boxed_as(e, fn_ret, ab);
   box_elems = match ab { TyTuple { elems: bxe2 } => bxe2, _ => [] };
   need_fn_ref = heap_acc || box_d >= 0 || (!source_is_vector && d < 0);
   if d < 0 && !need_fn_ref {

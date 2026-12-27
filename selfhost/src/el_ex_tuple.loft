@@ -984,6 +984,13 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   e.last_forward_call = "";
 }
 
+// The `__tuple<…>` record that `answered` is, where it is the one that holds the tuple `t`; else -1.
+pub fn boxed_as(e: el::El, answered: ir::TypeT, t: ir::TypeT) -> integer {
+  elems = match el_types::base(t) { TyTuple { elems: te } => te, _ => { return -1; } };
+  d = match el_types::base(answered) { TyReference { n } => n, _ => -1 };
+  if d >= 0 && starts_with(el::def(e, d).name, "__tuple<") && el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == d { d } else { -1 }
+}
+
 // The members of the `__tuple<…>` record `td` that the local `tmp` holds, each read where it lies, and
 // the types they are read at: a member living in a store is a read of `tmp`.
 pub struct StoredMembers { pub items: vector<ir::Node>, pub types: vector<ir::TypeT> }

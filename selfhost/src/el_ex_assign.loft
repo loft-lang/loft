@@ -2424,7 +2424,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
         if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
         present = el_ex_null::postfix(e, vars, bat, "!", bin!);
+        outer_present = vars.present_place;
+        vars.present_place = bin!;
         done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
+        vars.present_place = outer_present;
         return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present.code, done.code), done.tp) };
       },
       _ => {}

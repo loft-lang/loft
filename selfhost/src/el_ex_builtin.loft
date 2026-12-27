@@ -19,6 +19,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_call;
+use el_ex_tuple;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 use el_ex_substitute;
@@ -138,7 +139,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     el::diag_error(e, at, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
-  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) {
+  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) && el_ex_tuple::boxed_as(e, ret_bare, acc) < 0 {
     el::diag_error(e, at, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
     return null;
   }
