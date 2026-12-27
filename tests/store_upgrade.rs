@@ -1717,8 +1717,7 @@ fn cell_a_routine_that_writes_nothing_leaves_the_default() {
     let routine =
         "fn upgrade(from: Release, old: Seen, item: Item) { if old.a == 99 { item.a = 98 } }\n";
     let made = "d = Item { id: 3, k: High };\n  println(\"{d.a} {d.b} {d.c} [{d.d}] {d.e} {d.f} {d.g} {d.h} {d.k} {d.m} {d.n} {d.o}\");\n}\n";
-    // The `i16` widens to an `i32` on the way.
-    let program = reader_present(routine).replace("m: i16,", "m: i32,");
+    let program = reader_present(routine);
     let program = format!("{}  {made}", program.trim_end().trim_end_matches('}'));
     loft::file_access::write(dir.join("b.loft"), program).unwrap();
     for mode in ["--interpret", "--native-c"] {
@@ -1784,6 +1783,20 @@ fn cell_a_lost_null_alone_asks_the_routine() {
         reads(name, &dir, want, "store_load");
         let _ = loft::file_access::remove_dir_all(&dir);
     }
+}
+
+/// @FR-D-Scalar — a narrow field the program added holds 0 in an older record, or the bound of its
+/// range nearest to it, as in a record the program makes; not the lowest number of the range
+/// (loft#3159).
+/// @falsified-at caea887418 (`-32768 -128 -10 5 -30 0`)
+#[test]
+fn cell_an_added_narrow_field_holds_its_default() {
+    upgrades(
+        "added_narrow",
+        "struct S { k: integer }\nstruct W { s: S }\nfn main() {\n  w = W { s: S { k: 4 } };\n  println(\"saved {store_persist_copy(w, \\\"a.store\\\")}\");\n}\n",
+        "struct T { t: i16 }\nstruct S { k: integer, a: i16, b: i8, c: integer limit(-10, 10), d: integer limit(5, 300), e: integer limit(-30, -20), f: integer limit(100000, 200000), g: T }\nstruct W { s: S }\nfn main() {\n  w = W { s: S { k: 0 } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  s = w.s;\n  println(\"{s.k} {s.a} {s.b} {s.c} {s.d} {s.e} {s.f} {s.g.t}\");\n}\n",
+        "4 0 0 0 5 -20 100000 0\n",
+    );
 }
 
 /// Case 7: the routine lives in a separate upgrade module, so the program's normal build

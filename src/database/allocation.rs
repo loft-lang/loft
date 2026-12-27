@@ -5350,11 +5350,12 @@ impl Stores {
     ///   at; a collection, a child record, and a struct or enum variant holding
     ///   any of those own one too.  A record that owns none has nothing for
     ///   `copy_claims` or `remove_claims` to walk (loft#730).
-    /// - **zero_default** — is the record's default all zero bytes under every
-    ///   `Absent` mode?  A nullable field takes a sentinel, a declared default
-    ///   its value, a text field the interned `""`, a variant its tag; a record
-    ///   with none of those, recursively, is one `zero_range` in
-    ///   `set_default_value_nullable`.
+    /// - **zero_default** — is the record's PREFILL (`Absent::Prefill`) all zero
+    ///   bytes?  A nullable field takes a sentinel, a declared default its value,
+    ///   a text field the interned `""`, a variant its tag; a record with none of
+    ///   those, recursively, is one `zero_range` in `set_default_value_nullable`.
+    ///   It does not say the value that stays (`Absent::Final`) is zero bytes: the
+    ///   zero byte of an `i16` is -32768.
     ///
     /// Exhaustive over `Parts` with no catch-all, so a kind added later is a
     /// compile error here rather than a silently wrong answer.  A type index

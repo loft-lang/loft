@@ -4703,8 +4703,8 @@ impl Stores {
         enum Shape {
             Enum,
             JsonNull,
-            Byte(bool),
-            Short(bool),
+            Byte(i32, bool),
+            Short(i32, bool),
             ShortRaw(i32, bool),
             Int(bool),
             IntRaw(bool),
@@ -4720,8 +4720,8 @@ impl Stores {
                 Shape::JsonNull
             }
             Parts::Enum(_) => Shape::Enum,
-            Parts::Byte(_, null) => Shape::Byte(*null),
-            Parts::Short(_, null) => Shape::Short(*null),
+            Parts::Byte(from, null) => Shape::Byte(*from, *null),
+            Parts::Short(from, null) => Shape::Short(*from, *null),
             Parts::ShortRaw(from, null) => Shape::ShortRaw(*from, *null),
             Parts::Int(_, null) => Shape::Int(*null),
             Parts::IntRaw(_, null) => Shape::IntRaw(*null),
@@ -4751,21 +4751,37 @@ impl Stores {
                 self.store_mut(rec)
                     .set_byte(rec.rec, rec.pos, 0, crate::native::JV_DISCR_NULL);
             }
-            Shape::Byte(null) => {
-                self.store_mut(rec)
-                    .set_byte(rec.rec, rec.pos, 0, if null { 255 } else { 0 });
+            // The value that stays is 0, or the value nearest to it that the slot can code
+            // (`@FR-E-Uncomp-NN`); a prefill, which the caller overwrites, is the zero byte.
+            Shape::Byte(from, null) => {
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(255))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_byte(rec.rec, rec.pos, from, v);
             }
-            Shape::Short(null) => {
-                self.store_mut(rec)
-                    .set_short(rec.rec, rec.pos, 0, if null { i32::MIN } else { 0 });
+            Shape::Short(from, null) => {
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(65534))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_short(rec.rec, rec.pos, from, v);
             }
             Shape::ShortRaw(from, null) => {
-                self.store_mut(rec).set_i16_raw(
-                    rec.rec,
-                    rec.pos,
-                    from,
-                    if null { i32::MIN } else { from },
-                );
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(65535))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_i16_raw(rec.rec, rec.pos, from, v);
             }
             Shape::Int(null) => {
                 self.store_mut(rec)
@@ -4778,15 +4794,18 @@ impl Stores {
                     .set_u32_raw(rec.rec, rec.pos, if null { u32::MAX } else { 0 });
             }
             Shape::Record(n_fields) => {
-                // A record whose default is all zero bytes — no nullable field, no
+                // A record whose prefill is all zero bytes — no nullable field, no
                 // declared default, no text, no variant tag, recursively — is one
-                // `zero_range` rather than a walk writing each field's zero.
+                // `zero_range` rather than a walk writing each field's zero.  The value
+                // that stays is walked too: the zero byte of an `i16` is -32768.
                 let size = self.types[tp as usize].size;
                 if size != u16::MAX {
                     if self.heap_facts(tp).1 {
                         self.store_mut(rec)
                             .zero_range(rec.rec, rec.pos, u32::from(size));
-                        return;
+                        if why == Absent::Prefill {
+                            return;
+                        }
                     }
                     // @FR-R-Prefill — every other prefill is one block write of the
                     // type's image, captured from the walk's first run.

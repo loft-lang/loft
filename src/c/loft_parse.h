@@ -207,6 +207,9 @@ static int loft_pw_declared(loft_cx *cx, loft_pw *w, uint16_t rec_tp, uint16_t f
     return ok;
 }
 
+/* The distance from `min` to 0, or to the value nearest to it of a slot that codes `span` more. */
+static int64_t loft_pw_zero_code(int64_t min, int64_t span) { return min >= 0 ? 0 : -min < span ? -min : span; }
+
 /* `set_default_value_nullable`: the absent value of `tp` at `rec`, the prefill's when `final`
  * is 0, the value a parse hands out (`Absent::Final`) otherwise. */
 static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, int final, loft_ref rec) {
@@ -246,14 +249,19 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
         if (t->size > 1) memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
         *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = !nullable && loft_p_is_json(cx, w, tp) ? LOFT_P_JNULL : 0;
         return;
-    case LOFT_P_BYTE: *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = t->nullable ? 255 : 0; return;
+    /* The value that stays is 0, or the value nearest to it that the slot can code
+     * (`@FR-E-Uncomp-NN`); a prefill, which the caller overwrites, is the zero byte. */
+    case LOFT_P_BYTE:
+        *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) =
+            t->nullable ? 255 : final ? (uint8_t) loft_pw_zero_code(t->min, 255) : 0;
+        return;
     case LOFT_P_SHORT: {
-        uint16_t v = t->nullable ? 0 : 1;
+        uint16_t v = t->nullable ? 0 : final ? (uint16_t) (loft_pw_zero_code(t->min, 65534) + 1) : 1;
         loft_p_bytes(cx, rec, &v, 2);
         return;
     }
     case LOFT_P_SHORTRAW: {
-        uint16_t v = t->nullable ? 0xFFFF : 0;
+        uint16_t v = t->nullable ? 0xFFFF : final ? (uint16_t) loft_pw_zero_code(t->min, 65535) : 0;
         loft_p_bytes(cx, rec, &v, 2);
         return;
     }
@@ -266,7 +274,7 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
     case LOFT_P_RECORD:
         if (t->zero_default) {
             memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
-            return;
+            if (!final) return;
         }
         if (!final && t->prefill) {
             loft_p_bytes(cx, rec, t->prefill, t->size);

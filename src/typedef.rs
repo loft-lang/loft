@@ -17,10 +17,32 @@
 //! - [`complete_definition`] — finalise a single definition's field layout.
 
 use crate::data::{Data, DefType, Deps, I32, IntegerSpec, Type, Value};
-use crate::database::{Stores, TYPEVAR_ROW_PREFIX};
+use crate::database::{Parts, Stores, TYPEVAR_ROW_PREFIX};
 use crate::diagnostics::Level;
 use crate::keys::{Content, Str};
 use crate::lexer::Lexer;
+
+/// `@FR-E-Uncomp-NN` — the default of a number whose declared range `tp` excludes zero, where
+/// the store cannot tell it from the slot's encoding `content`: the bound nearest zero.  `None`
+/// where the store answers it: a range that holds zero, and one whose lowest value is both the
+/// default and the encoding's start (`limit(5, 300)`).
+fn range_default(tp: &Type, database: &Stores, content: u16) -> Option<Content> {
+    // A nullable number's default is null, which its slot says itself.
+    if matches!(tp, Type::Optional(_)) {
+        return None;
+    }
+    let Type::Integer(spec) = tp else {
+        return None;
+    };
+    let default = spec.default_value();
+    let starts_there = match database.types.get(content as usize)?.parts {
+        Parts::Byte(start, _) | Parts::Short(start, _) | Parts::ShortRaw(start, _) => {
+            i64::from(start) == default
+        }
+        _ => false,
+    };
+    (default != 0 && !starts_there).then_some(Content::Long(default))
+}
 
 /// Fold a field's declared default (`height: float = 1.5`) to the constant
 /// the store schema can carry, or `None` when it is not one.
@@ -1695,7 +1717,13 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             // The same "ONE parse-time site that knows" for the field's
             // DECLARED default.  It lives here as an IR node and the store layer has no
             // evaluator, so a cast could not consult it and wrote the type's zero.
-            if let Some(c) = fold_declared_default(data, &data.def(d_nr).attributes[a_nr].value) {
+            let declared = fold_declared_default(data, &data.def(d_nr).attributes[a_nr].value);
+            let of_range = || {
+                (!nullable)
+                    .then(|| range_default(&data.attr_type(d_nr, a_nr), database, tp))
+                    .flatten()
+            };
+            if let Some(c) = declared.or_else(of_range) {
                 database.set_field_default(s_type, &data.attr_name(d_nr, a_nr), c);
             }
         }

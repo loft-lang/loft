@@ -1082,11 +1082,12 @@ fn fill_database(e: el::El, d: integer) {
     if a.nullable {
       set_field_nullable(e, s, f);
     }
-    if len(a.value) > 0 {
-      dc = fold_declared_default(e, a.value[0]!);
-      if dc != null {
-        set_field_default(e, s, f, dc!);
-      }
+    dc = if len(a.value) > 0 { fold_declared_default(e, a.value[0]!) } else { null };
+    if dc != null {
+      set_field_default(e, s, f, dc!);
+    } else if !a.nullable {
+      dr = range_default(e, ft, c);
+      if dr != null { set_field_default(e, s, f, ir::DcLong { v: dr! }); }
     }
     // A function field a capturing lambda was assigned to is split: its closure half is a
     // child record of the lambda's closure record, right after the function's number.
@@ -2299,6 +2300,29 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   fields = struct_fields(e, s);
   fields[f].default = [dc];
   set_fields(e, s, fields);
+}
+
+// `@FR-E-Uncomp-NN`: the default of a number whose declared range excludes zero, where the store
+// cannot tell it from the encoding `content` of the slot: the bound nearest zero.  Null where the store
+// answers it: a range that holds zero, and one whose lowest value is both the default and the start of
+// the encoding (`limit(5, 300)`).
+fn range_default(e: el::El, tp: ir::TypeT, content: integer) -> integer? {
+  match tp {
+    TyInteger { spec } => {
+      if spec.min <= 0 && spec.max >= 0 {
+        return null;
+      }
+      nearest = if spec.min > 0 { spec.min } else { spec.max };
+      starts_there = match e.b.types[content].parts[0] {
+        PtByte { start, nullable: _ } => start == nearest,
+        PtShort { start, nullable: _ } => start == nearest,
+        PtShortRaw { start, nullable: _ } => start == nearest,
+        _ => false
+      };
+      if starts_there { null } else { nearest }
+    },
+    _ => null
+  }
 }
 
 // A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-NoEnumF`)

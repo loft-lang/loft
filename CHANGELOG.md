@@ -722,6 +722,11 @@ program with a segmentation fault.
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
 
+**A narrow number that was given no value is 0.**  A field of type `i16`, `i8` or a `limit` that
+starts below zero, left out of a JSON text or given `null` there, or added by the program to an
+older store, read as the lowest number of its range (-32768 for an `i16`).  It now holds what a
+literal that leaves the field out gives: 0, or the number of the range nearest to 0 (#3159).
+
 **An `upgrade` routine is asked when a stored field loses its `?`.**  A store of an older release
 that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
 routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
