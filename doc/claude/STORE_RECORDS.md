@@ -346,7 +346,10 @@ dst)`, or out of a block whose value is `w`, as a `!`-unwrapped call's) leaves `
 shares `w`'s lease: a hook on `w` after it is the second drop of the member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
-ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
+ran the hook on (`@FR-H-DropOnce`).  A hook that ran only where its store is not `w`'s
+(`OpDistinctStore(v, w)`) spares the return temp too on the arm that answers `w` into it
+(`answers_into`), so each arm of `return if c { f } else { g }` may release what `f` or `g` does
+not hold.  Reported as `hook-twice`: a hook on a live store whose hook
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a

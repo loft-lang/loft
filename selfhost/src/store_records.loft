@@ -1085,6 +1085,7 @@ fn run_fn(
     end_lines: [],
     reminted: [],
     distinct_guards: [],
+    answers_into: -1,
     buffer: buffer,
     vector_buffer: store_records_unbuilt::hooked_vector_buffer(b, d_nr),
     after_hook: false,

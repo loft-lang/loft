@@ -1439,6 +1439,10 @@ struct Run<'a> {
     block_scope: u16,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
+    /// The return temp the node about to be read answers into: set at its bind, handed down to
+    /// the value of a block and the arms of an `if`, and dropped by every other node
+    /// ([`Run::read_into`]).
+    answers_into: Option<u16>,
     /// The function's return buffer, where its type runs a hook (`unbuilt.rs`).
     buffer: Option<u16>,
     /// The function's return buffer, where it is a vector whose elements run a hook.
@@ -2079,6 +2083,7 @@ fn run_fn<'a>(
         escape_moved: BTreeSet::new(),
         block_scope: u16::MAX,
         distinct_guards: Vec::new(),
+        answers_into: None,
         buffer: None,
         vector_buffer: None,
         after_hook: false,
