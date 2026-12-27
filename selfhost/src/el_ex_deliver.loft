@@ -3755,7 +3755,7 @@ pub fn last_stmt_syntax(e: el::El, body: integer) -> integer {
 pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
   d = e.context;
   dflt_fn = starts_with(ir::def_label(el::def(e, d)), "n___dflt_") || ir::def_label(el::def(e, d)).contains("___dflt_");
-  if !e.first_pass || (!e.declared_lambdas.contains(el::def(e, d).name) && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
+  if !e.first_pass || el::def(e, d).def_type == el::DT_GENERIC || (!e.declared_lambdas.contains(el::def(e, d).name) && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
     return;
   }
   bl = match code { NdBlock { block } => block[0], _ => return };
@@ -3781,12 +3781,12 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
       }
     },
     NdVar { n: gv } => {
-      gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0;
+      gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0 || var_bound_from_capture_p1(e, vars, bl.operators, gv);
       if (result is TyOptional) || !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || gcap || bound_to_branch(code, gv) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) {
         return;
       }
       for gd in el_types::deps(el_vars::tp(vars, gv)) {
-        if gd >= 0 && gd < len(vars.vars) && !vars.vars[gd].argument {
+        if gd >= 0 && gd < len(vars.vars) && (!vars.vars[gd].argument || el_vars::name_of(vars, gd) == "__closure") {
           return;
         }
       }
@@ -3899,7 +3899,7 @@ fn var_bound_from_capture_p1(e: el::El, vars: el_vars::Vars, ops: vector<ir::Nod
       NdSet { var, inner } => {
         if var == v {
           sv = match el_ir::unspan(inner) { NdVar { n: svn } => svn, _ => place_root(e, el_ir::unspan(inner)) };
-          if sv >= 0 && len([for lc in e.captures if lc.name == el_vars::name_of(vars, sv) { 1 }]) > 0 {
+          if sv >= 0 && (el_vars::name_of(vars, sv) == "__closure" || len([for lc in e.captures if lc.name == el_vars::name_of(vars, sv) { 1 }]) > 0) {
             return true;
           }
         }
