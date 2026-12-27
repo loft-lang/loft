@@ -7,6 +7,8 @@
 // declare it as a `{ path = … }` dependency keeping what the line held before, and restore it
 // byte for byte on `--done`.
 
+use crt;
+
 pub const MARK = "# loft develop: was ";
 
 pub struct DepLine {
@@ -48,7 +50,7 @@ fn strip_quotes(s: text) -> text {
 // `path` as a `loft.toml` string holds it: Windows separators normalised to `/`, refusing any
 // remaining `"` or `\`.
 pub fn toml_path(path: text) -> text? {
-  p = if path_sep() == '\\' { path.replace("\\", "/") } else { path };
+  p = if crt::windows() { path.replace("\\", "/") } else { path };
   if p.find("\"") != null || p.find("\\") != null {
     return null;
   }
@@ -56,7 +58,7 @@ pub fn toml_path(path: text) -> text? {
 }
 
 pub fn toml_path_error(path: text) -> text {
-  p = if path_sep() == '\\' { path.replace("\\", "/") } else { path };
+  p = if crt::windows() { path.replace("\\", "/") } else { path };
   "{p} cannot be written into loft.toml: rename the directory without `\"` or `\\`"
 }
 

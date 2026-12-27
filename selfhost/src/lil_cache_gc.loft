@@ -7,6 +7,8 @@
 // `~/.loft/registry/*/native-auto` by retention window (conservative, sparing `[c] shim`
 // artifacts), and prunes dead entries without touching live generations or unstamped trees.
 
+use crt;
+
 pub const KEEP_ARTIFACTS = 8;
 pub const BASIS_EXACT = 0;
 pub const BASIS_CONSERVATIVE = 1;
@@ -52,7 +54,7 @@ pub fn live_bytes(area: Area) -> integer {
 }
 
 pub fn cdylib_ext() -> text {
-  if path_sep() == '\\' {
+  if crt::windows() {
     "dll"
   } else if exists("/System/Library") {
     "dylib"
@@ -360,13 +362,13 @@ fn user_loft_home() -> text {
 
 pub fn running_is_the_installed_loft() -> boolean {
   pdir = program_directory();
-  exe_nm = if path_sep() == '\\' { "loft.exe" } else { "loft" };
+  exe_nm = if crt::windows() { "loft.exe" } else { "loft" };
   running = if pdir != "" && is_file("{pdir}/{exe_nm}") { "{pdir}/{exe_nm}" } else { "" };
   if running == "" {
     return false;
   }
   path_env = env_variable("PATH") ?? "";
-  sep = if path_sep() == '\\' { ';' } else { ':' };
+  sep = if crt::windows() { ';' } else { ':' };
   for d in path_env.split(sep) {
     if d != "" && is_file("{d}/{exe_nm}") {
       return "{d}/{exe_nm}" == running;

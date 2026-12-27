@@ -20,8 +20,9 @@ fn mode(path: text, bits: text) {
   assert(c.run().ok, "chmod {bits}");
 }
 
-// Windows has no such bits; its files are closed by the user's profile.
-fn has_modes() -> boolean { path_sep() != '\\' }
+// Windows has no such bits, its files are closed by the user's profile, and a link there takes a
+// right the user may not have.  (`path_sep()` does not tell: it is '/' on every platform.)
+fn has_modes() -> boolean { !crt::windows() }
 
 #test
 fn test_what_is_kept_is_taken() {
