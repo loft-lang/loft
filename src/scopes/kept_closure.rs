@@ -362,6 +362,7 @@ fn made_here(vars: &Function, v: u16) -> bool {
 }
 
 /// Why who releases the closure of a captured name is not read off the text.
+#[derive(Clone, Copy)]
 enum Origin {
     /// The name was given the closure this other name holds.
     Name(u16),
@@ -454,6 +455,83 @@ impl Body<'_> {
     }
 }
 
+/// Where the captured `x` gets a closure of another owner, and the way out.
+fn mixed_origin(x: &str, line: u32, origin: Origin, spelled: &dyn Fn(u16) -> String) -> String {
+    let two = format!(
+        "Give each closure a name of its own and choose inside the closure that calls \
+         them (`if … {{ {x}(…) }} else {{ {x}2(…) }}`)"
+    );
+    match origin {
+        Origin::Name(y) => {
+            let y = spelled(y);
+            format!(
+                "line {line} gives it the closure in `{y}`. Capture `{y}` itself, and make \
+                 a choice inside the closure that calls it (`if … {{ {y}(…) }} else {{ … }}`)"
+            )
+        }
+        Origin::Itself => format!(
+            "line {line} may leave it the closure it held. Give it the other one in a \
+             statement of its own (`if … {{ {x} = … }}`)"
+        ),
+        Origin::Caller => {
+            format!("line {line} gives it another closure than the caller's. {two}")
+        }
+        Origin::MadeOrAnswered => format!(
+            "it may hold a closure written here or one a call answered (line {line}). {two}"
+        ),
+    }
+}
+
+/// The names given a closure over the closure in `x` (`record`) beside another one: the name, the
+/// line of its second closure, and the refusal.
+fn second_closures(
+    body: &Body,
+    record: u16,
+    x: &str,
+    vars: &Function,
+    spelled: &dyn Fn(u16) -> String,
+) -> Vec<(u16, u32, String)> {
+    let none = HashSet::default();
+    let mut out = Vec::new();
+    for (g, rhs, _) in &body.sets {
+        if vars.name(*g).starts_with("__")
+            || !matches!(vars.tp(*g).base(), Type::Function(..))
+            || !hands_on(rhs, record, &none)
+        {
+            continue;
+        }
+        let mut binds = body.binds(*g);
+        let before = if vars.is_argument(*g) {
+            None
+        } else {
+            binds.next()
+        };
+        let Some((_, _, at)) = binds.next() else {
+            continue;
+        };
+        let holds = before.is_some_and(|(_, first, _)| hands_on(first, record, &none));
+        let g_name = spelled(*g);
+        out.push((
+            *g,
+            at.line,
+            if holds {
+                format!(
+                    "`{g_name}` cannot be given another closure: the one it holds captured the \
+                     closure in `{x}`. Give the new closure a name of its own \
+                     (`{g_name}2 = fn(…)`)"
+                )
+            } else {
+                format!(
+                    "`{g_name}` holds a closure already, so it cannot be given one that \
+                     captured the closure in `{x}`. Give each a name of its own \
+                     (`{g_name}2 = fn(…)`)"
+                )
+            },
+        ));
+    }
+    out
+}
+
 /// `@FR-L-CapOnce` — the refusals of definition `d_nr`: each closure a chain of closures holds
 /// has one name, so which record releases it is read off the text.
 pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
@@ -476,7 +554,6 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
         name.split('#').next().unwrap_or(name).to_string()
     };
     let mixed_too = !crate::env_once!(std::env::var_os("LOFT_NO_MIXED_CLOSURE_REFUSAL").is_some());
-    let none = HashSet::default();
     let mut told: HashSet<(u16, u32)> = HashSet::default();
     let mut out = Vec::new();
     let mut refuse = |x: u16, line: u32, message: String| {
@@ -518,70 +595,15 @@ pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRef
                     || "this closure".to_string(),
                     |h| format!("the closure in `{}`", spelled(h)),
                 );
-            let two = format!(
-                "Give each closure a name of its own and choose inside the closure that calls \
-                 them (`if … {{ {x}(…) }} else {{ {x}2(…) }}`)"
-            );
-            let why = match origin {
-                Origin::Name(y) => {
-                    let y = spelled(y);
-                    format!(
-                        "line {line} gives it the closure in `{y}`. Capture `{y}` itself, and make \
-                         a choice inside the closure that calls it (`if … {{ {y}(…) }} else {{ … }}`)"
-                    )
-                }
-                Origin::Itself => format!(
-                    "line {line} may leave it the closure it held. Give it the other one in a \
-                     statement of its own (`if … {{ {x} = … }}`)"
-                ),
-                Origin::Caller => {
-                    format!("line {line} gives it another closure than the caller's. {two}")
-                }
-                Origin::MadeOrAnswered => format!(
-                    "it may hold a closure written here or one a call answered (line {line}). {two}"
-                ),
-            };
+            let why = mixed_origin(&x, line, origin, &spelled);
             refuse(
                 c.x,
                 c.at.line,
                 format!("{holder} cannot capture `{x}`: {why}"),
             );
         }
-        for (g, rhs, _) in &body.sets {
-            if vars.name(*g).starts_with("__")
-                || !matches!(vars.tp(*g).base(), Type::Function(..))
-                || !hands_on(rhs, c.record, &none)
-            {
-                continue;
-            }
-            let mut binds = body.binds(*g);
-            let before = if vars.is_argument(*g) {
-                None
-            } else {
-                binds.next()
-            };
-            let Some((_, _, at)) = binds.next() else {
-                continue;
-            };
-            let holds = before.is_some_and(|(_, first, _)| hands_on(first, c.record, &none));
-            let g_name = spelled(*g);
-            refuse(
-                *g,
-                at.line,
-                if holds {
-                    format!(
-                        "`{g_name}` cannot be given another closure: the one it holds captured the \
-                         closure in `{x}`. Give the new closure a name of its own \
-                         (`{g_name}2 = fn(…)`)"
-                    )
-                } else {
-                    format!(
-                        "`{g_name}` holds a closure already, so it cannot be given one that \
-                         captured the closure in `{x}`. Give each a name of its own \
-                         (`{g_name}2 = fn(…)`)"
-                    )
-                },
-            );
+        for (g, line, message) in second_closures(&body, c.record, &x, vars, &spelled) {
+            refuse(g, line, message);
         }
     }
     out

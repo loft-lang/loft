@@ -1367,12 +1367,13 @@ fn records_reaching(held: &[(u16, u16, bool)], w: u16) -> Vec<u16> {
 /// value is `arm`: `(record, attribute)` positions of `groups` that `r` lets go of first.
 ///
 /// Asked store by store and arm by arm.  Where the arm hands out another record of the store's
-/// group, or one that reaches it through a captured closure, the store leaves with it.  Where it hands out none, one record of the group
-/// releases it: the owner the marking chose, or the first where every record owns.  A capture
-/// only `r` adopted is `r`'s own to release in every arm.
+/// group, or one that reaches it through a captured closure, the store leaves with it.  Where it
+/// hands out none, one record of the group releases it: the owner the marking chose, or the first
+/// where every record owns.  A capture only `r` adopted is `r`'s own to release in every arm.
 pub(super) struct ArmLetsGo {
     /// One entry per store `r` adopted: the capture's attribute and local, the records an
-    /// arm may hand out that hold or reach that store, and whether `r` releases it where none of them leaves.
+    /// arm may hand out that hold or reach that store, and whether `r` releases it where none of
+    /// them leaves.
     shared: Vec<(usize, u16, Vec<u16>, bool)>,
     /// The captures the frame releases itself on the runs no record is there to
     /// (`free_unless_record_built`, and `free_unless_slot_holds` for each arm of a choice), a
@@ -1384,6 +1385,10 @@ pub(super) struct ArmLetsGo {
 }
 
 impl ArmLetsGo {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the marking's facts, each held by the caller for every record it asks about"
+    )]
     pub(super) fn new(
         data: &Data,
         function: &Function,
@@ -1416,12 +1421,11 @@ impl ArmLetsGo {
                 // A captured closure this exit's arms release or hand out by themselves is
                 // released there, never by a record that stays (`if d { g } else { fwd }`).
                 let code = data.def(d_nr).code();
-                let by_itself = match captured_record(function, code, c) {
-                    Some(w) => released.contains_key(&w),
-                    None => {
-                        let own = lambdas_of(function, code, c);
-                        !own.is_empty() && own.iter().all(|w| released.contains_key(w))
-                    }
+                let by_itself = if let Some(w) = captured_record(function, code, c) {
+                    released.contains_key(&w)
+                } else {
+                    let own = lambdas_of(function, code, c);
+                    !own.is_empty() && own.iter().all(|w| released.contains_key(w))
                 };
                 let keeps = if by_itself {
                     false
