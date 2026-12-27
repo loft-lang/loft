@@ -3234,7 +3234,18 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   // A text accumulator is a function-scope work buffer from the second pass's own sequence, so
   // the block that answers it never outlives it (loft#951); a keyed one a function-scope
   // `__kvb_N` work ref, a keyed collection having no wrapper record to hand out (loft#703).
-  acc = if (ab is TyText) { el_vars::work_text_p2(vars) } else if keyed_kind(ab) { el_vars::work_keyed(vars, acc_type) } else { el_vars::create_unique(vars, "reduce_acc", acc_type) };
+  boxed_td = if unboxes_stored_tuple(e, fn_ret, acc_type) {
+    match el_types::base(fn_ret) { TyReference { n: rtd } => rtd, _ => -1 }
+  } else {
+    -1
+  };
+  boxed_elems: vector<ir::TypeT> = if boxed_td >= 0 {
+    match ab { TyTuple { elems: bte } => bte, _ => [for ba in el::def(e, boxed_td).attributes { ba.typedef[0] ?? ir::TyVoid }] }
+  } else {
+    []
+  };
+  acc_store_tp = if boxed_td >= 0 { ir::TyReference { n: boxed_td, dep: [] } } else { acc_type };
+  acc = if (ab is TyText) { el_vars::work_text_p2(vars) } else if keyed_kind(ab) { el_vars::work_keyed(vars, acc_type) } else { el_vars::create_unique(vars, "reduce_acc", acc_store_tp) };
   el_vars::set_defined(vars, acc);
   int_t = count_type(e);
   in_type0 = match el_types::base(types[0]!) {
@@ -3352,23 +3363,28 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   is_tup_elem = (in_b is TyVector) && !(in_elem is TyOptional) && (in_elem is TyTuple);
   rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match in_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match in_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
   elem_arg = if rtub != null { rtub!.code } else { ir::NdVar { n: elm_v } };
+  acc_arg: ir::Node = if boxed_td >= 0 {
+    el_ex_tuple::read_stored_tuple_var(e, vars, acc, boxed_td, boxed_elems) ?? ir::NdVar { n: acc }
+  } else {
+    ir::NdVar { n: acc }
+  };
   fcall0 = if fv >= 0 {
-    ir::NdCallRef { var: fv, args: [ir::NdVar { n: acc }, elem_arg] }
+    ir::NdCallRef { var: fv, args: [acc_arg, elem_arg] }
   } else if len(el::def(e, d).attributes) == 2 && !text_acc && !(el::def(e, d).attributes[0]!.typedef[0] is TyRefVar) && !(el::def(e, d).attributes[1]!.typedef[0] is TyRefVar) {
-    ir::NdCall { def_nr: d, args: [ir::NdVar { n: acc }, elem_arg] }
+    ir::NdCall { def_nr: d, args: [acc_arg, elem_arg] }
   } else {
     // (The fold's per-step call of a named callback: a callee answering a heap value takes the
     // hidden buffers an ordinary call site fills, through `call_args` — loft#945.)
     vars.call_at = at;
     vars.call_tok = at;
-    fcr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: acc }, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
+    fcr = el_ex_call::call_args(e, vars, d, [acc_arg, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
     vars.call_at = -2;
     if fcr == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     fcr!.code
   };
-  fcall = if !el_types::is_equal(e, el_types::without_deps(fn_ret), acc_type) && !heap_acc {
+  fcall = if boxed_td < 0 && !el_types::is_equal(e, el_types::without_deps(fn_ret), acc_type) && !heap_acc {
     el_convert::convert(e, vars, fcall0, fn_ret, acc_type, false)
   } else {
     fcall0
@@ -3397,7 +3413,19 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   steps: vector<ir::Node> = [for_next, break_if_null, ir::NdInsert { items: keep_red }, fstep];
   ops: vector<ir::Node> = [];
-  if (ab is TyVector) {
+  if boxed_td >= 0 {
+    db_tp_b = el::def(e, boxed_td).known_type;
+    ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp_b }])];
+    tfs_b = el_ex_object::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, types[1]!, "tuple_field_set");
+    if tfs_b == null {
+      el::refuse(e, "a `reduce` into an unsupported tuple accumulator");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    match tfs_b! {
+      NdBlock { block: tb0 } => { ops += tb0[0].operators; },
+      _ => { ops += [tfs_b!]; }
+    }
+  } else if (ab is TyVector) {
     velm = match ab { TyVector { inner: vei } => vei, _ => ir::TyVoid };
     vrows0 = el_ex_base::vector_rows(e, velm, 0, true);
     if vrows0 == null {
@@ -3453,6 +3481,15 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     ops += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   ops += [ir::NdVar { n: acc }];
+  if boxed_td >= 0 {
+    reduce_block = el_ir::v_block(ops, acc_store_tp, "reduce");
+    ub_red = el_ex_tuple::unbox_tuple_dbref(e, vars, reduce_block, boxed_td, boxed_elems, pass2_only: true);
+    if ub_red == null {
+      el::refuse(e, "a `reduce` whose boxed tuple accumulator cannot be unboxed");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    return ub_red!;
+  }
   ex(el_ir::v_block(ops, acc_type, "reduce"), acc_type)
 }
 

@@ -1298,8 +1298,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // Where the Rust lexer stands after `)`: on the `->`, the body's `{` or the `;`.
   after = at;
-  // A short lambda answers the hint's result, unless that names nothing (loft#945).
-  rt: ir::TypeT = if !(hint is TyFunction) || el_types::is_unknown(hint_ret) { ir::TyVoid } else { hint_ret };
+  // A short lambda answers the hint's result, unless that names nothing (loft#945); a
+  // lifetime-bearing tuple return is boxed on both passes as a named function's is (loft#1349).
+  rt: ir::TypeT = if !(hint is TyFunction) || el_types::is_unknown(hint_ret) { ir::TyVoid } else if !mentions_type_var(e, hint_ret) { boxed_tuple_return(e, hint_ret) } else { hint_ret };
   if made && starts_with(name, "__dflt_") {
     // A hoisted default has no signature in the source: its definition stands where the lexer
     // stood past the default's first token (`default_value_fn`), which is `at`.
