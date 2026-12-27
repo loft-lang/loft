@@ -229,6 +229,10 @@ take minutes each, most of it in `lil_elab` and `lil_middle`.  `LONG_PROGRAMS` i
 them over the shards; the walks behind the time are listed in
 [probes/whole_tree_walks.md](plans/254-rust-out/probes/whole_tree_walks.md).
 
+**Three of them do not pass the port check yet:** `run_test`, `fill_test` and `bodies.loft`.
+`lil_middle` reaches the check's 8 GiB of memory on each, after ten minutes or more, so a higher time
+limit would not help.  Rust runs all three in every PR (`tests/selfhost.rs`).
+
 **Nothing compares where a refusal points.**  A cell's `@EXPECT_ERROR` holds the start of the text
 alone, so the port may point elsewhere or say less and still agree.
 [probes/refusal_places.py](plans/254-rust-out/probes/refusal_places.py) compares the text and the
