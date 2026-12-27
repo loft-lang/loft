@@ -267,6 +267,14 @@ fn write_field(out: &mut String, f: &Field) {
     if f.target != u16::MAX {
         let _ = write!(out, ",\"target\":{}", f.target);
     }
+    // As `target`: written only where there is one.
+    if let Some(r) = f.range {
+        let _ = write!(
+            out,
+            ",\"low\":{},\"high\":{},\"absent\":{}",
+            r.low, r.high, r.absent
+        );
+    }
     out.push_str(",\"other_indexes\":");
     u16_list(out, &f.other_indexes);
     out.push('}');
@@ -289,6 +297,14 @@ fn field_from(p: &Parsed) -> Result<Field, SchemaDecodeError> {
             .ok()
             .and_then(|v| as_u16(v).ok())
             .unwrap_or(u16::MAX),
+        range: match field(p, "low") {
+            Ok(low) => Some(super::NumberRange {
+                low: as_i64(low)?,
+                high: as_i64(field(p, "high")?)?,
+                absent: as_i64(field(p, "absent")?)?,
+            }),
+            Err(_) => None,
+        },
         other_indexes: u16_vec(field(p, "other_indexes")?)?,
     })
 }

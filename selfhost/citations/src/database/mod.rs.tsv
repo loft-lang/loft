@@ -80,3 +80,4 @@ registered	tests/dispatch_stop.rs	A Rust test of the Rust interpreter's dispatch
 registered	tests/dumps	The Rust interpreter's execution trace files, host tooling the port does not replace.
 registered	tests/parallel_rebase.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
 registered	tests/threading.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
+registered	@FR-E-Uncomp-NN	The value a list element of a declared range takes when a document gives it none: the port's schema carries it in the field row it writes.	selfhost/src/el_schema.loft

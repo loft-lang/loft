@@ -119,7 +119,9 @@ can measure differently in two programs. A store written by one program is reada
               other narrow alias hold their whole width and take the DEFAULT.  Where the language can
               demand the author say what an unfitting value becomes it refuses instead; where it
               cannot — the compound step `x += n`, whose written-out form IS refused — the
-              default is the fallback and the `narrow-fallback` advice says so.
+              default is the fallback and the `narrow-fallback` advice says so.  A DOCUMENT's
+              number has no author to ask either: outside the declared range it is a misfit, whether
+              or not the width codes it, and the field's row carries that range (`Field::range`).
   (L-Narrow-Enc) a width does NOT determine how its bytes decode.  At 2 and 4 bytes a
               non-negative range running past the signed maximum stores UNSIGNED, and its `τ?`
               form reserves the TOP code for absence; a signed range stores two's-complement and

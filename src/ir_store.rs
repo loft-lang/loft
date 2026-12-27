@@ -828,6 +828,11 @@ fn write_db_fields(stores: &mut Stores, parent: &Record, off: u32, fields: &[Sch
             &crate::database::Field::default_to_wire(f.default.as_ref()),
         );
         dep_list(stores, &r, ds::DBFIELD_OTHER_INDEXES, f.other_indexes());
+        // Its three numbers, or an empty list: most fields have no range of their own.
+        let range = r.field_recvec(ds::DBFIELD_RANGE, ds::INT_STRIDE);
+        for n in f.range.iter().flat_map(|r| [r.low, r.high, r.absent]) {
+            range.push(stores).set_field_int(stores, 0, n);
+        }
     }
 }
 

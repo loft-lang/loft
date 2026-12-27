@@ -23,6 +23,12 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A number in a JSON text that the field's `limit` excludes does not fit.**  With
+`p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
+itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
+big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
+numbers are right.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

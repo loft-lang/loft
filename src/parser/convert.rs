@@ -2448,6 +2448,22 @@ impl Parser {
             )
     }
 
+    /// The type a text read as a list of `elem` names to the runtime: the list's own `list`, or,
+    /// where `elem` is a number whose declared range its storage does not say, the record that
+    /// wraps such a list, whose field carries the range (`@FR-L-Narrow-Spare`,
+    /// `Stores::text_shape`).
+    pub(super) fn text_list_type(&mut self, elem: &Type, list: u16) -> u16 {
+        let tp = Type::Vector(Box::new(elem.without_deps()), crate::data::Deps::none());
+        if crate::typedef::declared_range(&tp, &self.database, list).is_none() {
+            return list;
+        }
+        let wrapper = self.data.vector_def(&mut self.lexer, elem);
+        if self.data.def(wrapper).known_type() == u16::MAX {
+            crate::typedef::fill_database(&mut self.data, &mut self.database, wrapper);
+        }
+        self.data.def(wrapper).known_type()
+    }
+
     /// Record that this cast ALLOCATED its result, so the `as` handler hands back
     /// `should` as written instead of grafting the source's deps onto it.
     ///
@@ -2481,6 +2497,7 @@ impl Parser {
             return true;
         }
         let mut should_nr = self.data.type_def_nr(should);
+        let mut text_list = None;
         if let Type::Vector(c_tp, _) = should {
             let c_nr = self.data.type_def_nr(c_tp);
             // route through `vector_of` so narrow aliases
@@ -2489,8 +2506,13 @@ impl Parser {
             // fields.
             let tp = self.vector_of(c_tp);
             should_nr = self.data.check_vector(c_nr, c_tp, tp, self.lexer.pos());
+            if Self::cast_allocates(is_type, should) {
+                text_list = Some(self.text_list_type(c_tp, tp));
+            }
         }
-        let should_kt = if should_nr == u32::MAX {
+        let should_kt = if let Some(list) = text_list {
+            list
+        } else if should_nr == u32::MAX {
             u16::MAX
         } else {
             self.data.def(should_nr).known_type()

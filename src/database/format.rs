@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Display/debug formatting: `show`, `show_value`, `dump` functions.
 
-use crate::database::{Field, Parts, ShowDb, Stores};
+use crate::database::{Field, NumberRange, Parts, ShowDb, Stores};
 use crate::keys::{self, DbRef};
 use crate::store::Store;
 use crate::vector;
@@ -959,6 +959,19 @@ impl Stores {
         into
     }
 
+    /// What a text cast to type `tp` reads: a value of `tp`, or for the wrapper of a list
+    /// (`Data::vector_wrapper_name`) the list, whose numbers are held to the range the wrapper's
+    /// field declares (`Parser::text_list_type`).
+    fn text_shape(&self, tp: u16) -> (u16, Option<NumberRange>) {
+        let row = &self.types[tp as usize];
+        match &row.parts {
+            Parts::Struct(fields) if row.name.starts_with("main_vector<") && fields.len() == 1 => {
+                (fields[0].content, fields[0].range)
+            }
+            _ => (tp, None),
+        }
+    }
+
     /// `T.parse(text)` for both backends: a new store holding the `tp` that `text`
     /// describes, with the read's errors — every value that did not fit, or none — filed
     /// under the record's `#errors` and under `json_errors()` (@C148).
@@ -973,8 +986,12 @@ impl Stores {
     pub fn record_from_text(&mut self, text: &str, tp: u16) -> DbRef {
         self.last_json_errors.clear();
         self.parse_unfilled = None;
+        let (tp, range) = self.text_shape(tp);
+        self.read_range = range;
         let mut into = self.text_target(tp);
-        let mut errs = match self.read_text(text, tp, &into) {
+        let read = self.read_text(text, tp, &into);
+        self.read_range = None;
+        let mut errs = match read {
             Ok(()) => Vec::new(),
             Err(TextErr::Misfit(msgs)) => msgs,
             Err(TextErr::Malformed(msg)) => {

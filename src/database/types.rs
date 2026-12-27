@@ -290,6 +290,18 @@ impl Stores {
         }
     }
 
+    /// Record that the declared type of field `name`, or of the elements of its vector, has only
+    /// the numbers of `range` ([`Field::range`]).
+    pub fn set_field_range(&mut self, structure: u16, name: &str, range: super::NumberRange) {
+        if structure != u16::MAX
+            && let Parts::Struct(s) | Parts::EnumValue(_, s) =
+                &mut self.types[structure as usize].parts
+            && let Some(f) = s.iter_mut().find(|f| f.name == name)
+        {
+            f.range = Some(range);
+        }
+    }
+
     /**
     Add a new field to a structure
     # Panics
@@ -431,6 +443,7 @@ impl Stores {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
                 other_indexes: others,
             });
             self.mark_group_views(structure, &matched, num);
@@ -4457,6 +4470,7 @@ mod layout_tests {
                 default: None,
                 nullable: false,
                 target: u16::MAX,
+                range: None,
                 other_indexes: Vec::new(),
             });
         }

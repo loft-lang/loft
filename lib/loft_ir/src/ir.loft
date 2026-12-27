@@ -462,6 +462,10 @@ pub struct DbField {
   // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
   // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
+  // The lowest and highest number of the declared type, or of a vector's elements, where the
+  // storage codes more (`@FR-L-Narrow-Spare`), and what such an element holds without a value;
+  // empty otherwise.  Carried like `target`.
+  pub range: vector<integer>,
 }
 
 pub struct EnumPair {

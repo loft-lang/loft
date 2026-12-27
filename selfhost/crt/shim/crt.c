@@ -2907,7 +2907,7 @@ void loft_crt_ptype_fields(int64_t tp, int64_t n) {
 /* Field `i` of record row `tp`, as the C backend's `parse_field` writes it. */
 void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, int64_t content, int64_t pos,
                          int64_t nullable, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
-                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target) {
+                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target, const int64_t *range, int64_t nrange) {
     loft_cx *cx = &loft_main_cx;
     if (tp < 0 || (uint32_t) tp >= loft_crt_nptypes || !loft_crt_ptypes[tp].fields) return;
     loft_pfield *f = (loft_pfield *) &loft_crt_ptypes[tp].fields[i];
@@ -2924,6 +2924,10 @@ void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, 
     f->ds = loft_crt_cstr(cx, ds, dslen);
     f->dslen = (size_t) dslen;
     f->target = (uint16_t) target;
+    f->ranged = nrange == 3;
+    f->low = nrange == 3 ? range[0] : 0;
+    f->high = nrange == 3 ? range[1] : 0;
+    f->absent = nrange == 3 ? range[2] : 0;
 }
 
 /* The linked group field `i` of record row `tp` is a member of: `(position, kind, type)` per

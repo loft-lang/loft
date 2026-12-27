@@ -1082,6 +1082,10 @@ fn fill_database(e: el::El, d: integer) {
     if a.nullable {
       set_field_nullable(e, s, f);
     }
+    rg = declared_range(e, ft, c);
+    if len(rg) > 0 {
+      set_field_range(e, s, f, rg);
+    }
     dc = if len(a.value) > 0 { fold_declared_default(e, a.value[0]!) } else { null };
     if dc != null {
       set_field_default(e, s, f, dc!);
@@ -2250,7 +2254,8 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     default: [],
     other_indexes: others,
     nullable: false,
-    target: NO_TYPE
+    target: NO_TYPE,
+    range: []
   }];
   mark_group_views(e, fields, matched, num);
   set_fields(e, s, fields);
@@ -2300,6 +2305,54 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   fields = struct_fields(e, s);
   fields[f].default = [dc];
   set_fields(e, s, fields);
+}
+
+fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
+  fields = struct_fields(e, s);
+  fields[f].range = range;
+  set_fields(e, s, fields);
+}
+
+// The bounds of the number type `tp`, or of the elements of the vector `tp`, where the storage
+// `content` codes more numbers than it has, and the absent value of such an element
+// (`DbField.range`); empty otherwise.
+fn declared_range(e: el::El, tp: ir::TypeT, content: integer) -> vector<integer> {
+  match tp {
+    TyOptional { inner } => {
+      r = declared_range(e, inner, content);
+      if len(r) == 3 && el_types::base(inner) is TyInteger { [r[0]!, r[1]!, null] } else { r }
+    },
+    TyRewritten { inner } => declared_range(e, inner, content),
+    TyVector { inner } => match e.b.types[content].parts[0] {
+      PtVector { content: c } => declared_range(e, inner, c),
+      _ => []
+    },
+    TyInteger { spec } => {
+      full = match e.b.types[content].size {
+        1 => spec.max - spec.min == 255,
+        2 => spec.max - spec.min == 65535,
+        4 => (spec.min == -2147483647 && spec.max == 2147483647) || (spec.min == 0 && spec.max == 4294967295),
+        _ => spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
+      };
+      if full { [] } else { [spec.min, spec.max, if spec.min > 0 { spec.min } else if spec.max < 0 { spec.max } else { 0 }] }
+    },
+    _ => []
+  }
+}
+
+// The type a text read as a list of `elem` (named `nm`) names to the runtime
+// (`Parser::text_list_type`): the list's own `list`, or, where `elem` is a number whose declared
+// range its storage does not say, the record that wraps such a list, whose field carries the range.
+pub fn text_list_type(e: el::El, elem: ir::TypeT, nm: text, list: integer, at: ir::Position) -> integer {
+  if len(declared_range(e, ir::TyVector { inner: elem, dep: [] }, list)) == 0 {
+    return list;
+  }
+  make_vector_def(e, elem, nm, at, true);
+  w = wrapper_def_of(e, elem, nm);
+  if el::def(e, w).known_type == NO_TYPE {
+    fill_database(e, w);
+  }
+  el::def(e, w).known_type
 }
 
 // `@FR-E-Uncomp-NN`: the default of a number whose declared range excludes zero, where the store

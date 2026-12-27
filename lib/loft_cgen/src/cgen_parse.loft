@@ -206,7 +206,11 @@ fn parse_field(x: Cx, f: ir::DbField, group: text) -> text {
   target = if rt >= 0 { rt } else { 0 };
   skip = f.name == "enum" || (len(f.other_indexes) > 0 && f.other_indexes[0]! == 65535);
   tag = f.name == "type" && f.position == 0;
-  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target} }}"
+  range = if len(f.range) == 3 {
+    absent = f.range[2];
+    "1, INT64_C({f.range[0]!}), INT64_C({f.range[1]!}), {if absent == null { "INT64_MIN" } else { "INT64_C({absent!})" }}"
+  } else { "0, 0, 0, 0" };
+  "{{ {c_string(f.name)}, {f.content}, {f.position}, {flag(f.nullable)}, {flag(skip)}, {flag(tag)}, {dkind}, {di}, UINT64_C({dbits}), {c_string(ds)}, {len(ds)}{tail}, {target}, {range} }}"
 }
 
 fn flag(b: boolean) -> integer {
@@ -221,7 +225,7 @@ fn record_row(x: Cx, out: &text, tp: integer, fields: vector<ir::DbField>) -> te
     g = parse_group(x, out, tp, f, f#index);
     rows += [parse_field(x, f, g)];
   }
-  body = if len(rows) == 0 { "{{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }}" } else { rows.join(", ") };
+  body = if len(rows) == 0 { "{{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }}" } else { rows.join(", ") };
   out += "static const loft_pfield loft_pf{tp}[] = {{ {body} }};\n";
   zero = ptypes::zero_default(x.b.types, tp, []);
   prefill = if zero { "" } else { ", .prefill = {cgen_tables::default_name(x, tp)}" };

@@ -4191,6 +4191,7 @@ impl Parser {
             // Get the database vector type for vector<elem>.
             let elem_kt = self.data.def(elem_d_nr).known_type();
             let vec_kt = self.database.vector(elem_kt);
+            let vec_kt = self.text_list_type(&elem_tp, vec_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",
                 &[text_expr, Value::Int(i32::from(vec_kt))],

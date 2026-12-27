@@ -3346,7 +3346,7 @@ impl Stores {
                 e.path.insert(0, format!("[{idx}]"));
             }
             if misfit {
-                self.set_default_value_nullable(content, true, Absent::Final, &res);
+                self.write_absent_element(content, &res);
             }
             self.record_finish(to, &res, rec_tp, field);
             next = rd.next_item(start)?;
@@ -3447,7 +3447,10 @@ impl Stores {
                     *to
                 };
                 let seen = failed.len();
-                self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at)?;
+                self.read_range = self.record_fields(tp)[f_nr as usize].range;
+                let r = self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at);
+                self.read_range = None;
+                r?;
                 // The member's value ITSELF did not fit when an error's path is empty
                 // before its name goes in front: the field is then ABSENT, so the pass
                 // below writes its default.  An error deeper down (an element, a nested
@@ -3892,10 +3895,7 @@ impl Stores {
             | Parts::ShortRaw(_, _)
             | Parts::Int(_, _)
             | Parts::IntRaw(_, _) => {
-                let Some(n) = parsed
-                    .as_i64()
-                    .filter(|n| self.narrow_fits(tp, *n) != Some(false))
-                else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.write_narrow_value(tp, n, to);
@@ -4011,6 +4011,7 @@ impl Stores {
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(name.clone())
                     }
+                    self.read_range = f.range;
                     let res = if self.content(f.content) == u16::MAX {
                         let slot = DbRef {
                             store_nr: to.store_nr,
@@ -4029,6 +4030,7 @@ impl Stores {
                     } else {
                         self.walk_parsed_into(value, f.content, tp, f_nr as u16, to, path, *key_at)
                     };
+                    self.read_range = None;
                     self.read_refs.as_mut().map(|r| r.path.pop());
                     if f_nr < 64 {
                         found |= 1 << f_nr;
@@ -4114,7 +4116,7 @@ impl Stores {
         };
         match tp {
             0 => {
-                let Some(n) = parsed.as_i64() else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_int(to.rec, to.pos, n);
@@ -4142,7 +4144,7 @@ impl Stores {
                 Ok(())
             }
             1 => {
-                let Some(n) = parsed.as_i64() else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_long(to.rec, to.pos, n);
@@ -4257,8 +4259,13 @@ impl Stores {
             crate::keys::Content::Str(s) => crate::json::Parsed::Str(s.str().to_string()),
         };
         let mut path = Vec::new();
-        self.walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut path, 0)
-            .is_ok()
+        // The declaration was checked where it stands.
+        let range = self.read_range.take();
+        let written = self
+            .walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut path, 0)
+            .is_ok();
+        self.read_range = range;
+        written
     }
 
     /// What a slot holds when the document hands it no usable value — an omitted key, an
@@ -4317,7 +4324,28 @@ impl Stores {
                 .unwrap_or_default();
             self.parse_unfilled = Some(fname);
         }
-        self.set_default_value_nullable(tp, nullable, Absent::Final, slot);
+        if field == u16::MAX {
+            self.write_absent_element(tp, slot);
+        } else {
+            self.set_default_value_nullable(tp, nullable, Absent::Final, slot);
+        }
+    }
+
+    /// The absent value of a list's element of type `tp`: its null, or for a number of a declared
+    /// range that has none the default of that range (`@FR-E-Uncomp-NN`), which only the list's
+    /// field knows ([`NumberRange::absent`]).
+    fn write_absent_element(&mut self, tp: u16, slot: &DbRef) {
+        self.set_default_value_nullable(tp, true, Absent::Final, slot);
+        if let Some(range) = self.read_range
+            && range.absent != i64::MIN
+        {
+            if matches!(tp, 0 | 1) {
+                self.store_mut(slot)
+                    .set_int(slot.rec, slot.pos, range.absent);
+            } else {
+                self.write_narrow_value(tp, range.absent, slot);
+            }
+        }
     }
 
     /// Write `n` into a NARROW integer slot through the encoding its `Parts` declares,
@@ -4334,6 +4362,16 @@ impl Stores {
     /// makes the encoding part of the slot's LAYOUT, so it lives at one address.  A second
     /// writer re-deriving it does not fail loudly: it writes plausible bytes that decode to
     /// the wrong value, or to absence, for present input.
+    /// Has the type of the slot a document's number `n` is read into that number: the encoding of
+    /// `tp` codes it, and it lies in the declared range of the field being read
+    /// (`Self::read_range`)?  `@FR-L-Narrow-Spare`: a code left spare in the width is no number
+    /// of the type.  The wide null fits every type.
+    #[must_use]
+    pub(crate) fn number_fits(&self, tp: u16, n: i64) -> bool {
+        self.narrow_fits(tp, n) != Some(false)
+            && (n == i64::MIN || self.read_range.is_none_or(|r| r.holds(n)))
+    }
+
     /// Whether `n` fits the narrow encoding of `tp`, `None` when `tp` is not narrow.  A value
     /// read from a document has no author to name its fallback (`@FR-L-Narrow-Spare`), so a
     /// walker reads one that does not fit as a misfit — as it reads a string in that field —

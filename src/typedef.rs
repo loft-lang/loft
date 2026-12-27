@@ -17,7 +17,7 @@
 //! - [`complete_definition`] — finalise a single definition's field layout.
 
 use crate::data::{Data, DefType, Deps, I32, IntegerSpec, Type, Value};
-use crate::database::{Parts, Stores, TYPEVAR_ROW_PREFIX};
+use crate::database::{NumberRange, Parts, Stores, TYPEVAR_ROW_PREFIX};
 use crate::diagnostics::Level;
 use crate::keys::{Content, Str};
 use crate::lexer::Lexer;
@@ -42,6 +42,31 @@ fn range_default(tp: &Type, database: &Stores, content: u16) -> Option<Content> 
         _ => false,
     };
     (default != 0 && !starts_there).then_some(Content::Long(default))
+}
+
+/// The numbers of the integer type `tp`, or of the elements of the vector `tp`, where the storage
+/// `content` codes more than it has (`crate::database::Field::range`).
+pub(crate) fn declared_range(tp: &Type, database: &Stores, content: u16) -> Option<NumberRange> {
+    match tp.base() {
+        Type::Vector(elem, _) => match database.types.get(content as usize)?.parts {
+            Parts::Vector(c) => declared_range(elem, database, c),
+            _ => None,
+        },
+        Type::Integer(spec) => {
+            let (low, high) =
+                spec.range_in_width(u8::try_from(database.size(content)).unwrap_or(8))?;
+            Some(NumberRange {
+                low,
+                high,
+                absent: if matches!(tp, Type::Optional(_)) {
+                    i64::MIN
+                } else {
+                    0.clamp(low, high)
+                },
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Fold a field's declared default (`height: float = 1.5`) to the constant
@@ -1713,6 +1738,9 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             // wrapper is lost (`Optional(τ)` lays out identically to `τ`).
             if nullable {
                 database.set_field_nullable(s_type, &data.attr_name(d_nr, a_nr), true);
+            }
+            if let Some(range) = declared_range(&data.attr_type(d_nr, a_nr), database, tp) {
+                database.set_field_range(s_type, &data.attr_name(d_nr, a_nr), range);
             }
             // The same "ONE parse-time site that knows" for the field's
             // DECLARED default.  It lives here as an IR node and the store layer has no
