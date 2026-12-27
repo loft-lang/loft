@@ -731,6 +731,31 @@ list bound that way on one branch stopped with "a store was freed twice".
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
 depending on what the memory had held before (#3155).
 
+**The closures of a loop pass run their drop hooks in reverse declaration order.**  Where one
+function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
+followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
+
+**A parse error names the right column behind an accented letter.**  The column and the caret of
+`json_errors()`, and the column in a record's `#errors`, counted bytes, so each `é` or `中` before
+the fault moved them to the right.  They count characters; `(byte 10)` is still the byte (#3149).
+
+**A tuple returned with a text, a record or a collection holds its declared types.**  Such a tuple
+was not checked: `-> (integer, text) { (1, 5) }` compiled and then stopped or printed something
+else (#3151), `-> (float, text) { (n, "t") }` read the integer `n` as a float (#3153), and
+`-> (u8, text) { (300, "t") }` gave 0 (#3157).  The first and the last are now refused, as in
+every other tuple, and the integer is converted.  A member that may not fit needs a fallback or a
+mask: `(v & 255, "t")`.
+
+**A keyed field in a struct literal takes what an assignment to it takes.**  `H { items: 5 }`, with
+`items` a `hash`, `sorted`, `index` or `spatial`, compiled and read corrupt memory; it is now
+refused, as `h.items = 5` is.  `H { items: h }` with `h` a `&hash` parameter, which stopped the
+program, now copies the hash (#3150).
+
+**In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
+`k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
+the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`
+now lives as long as `k`, as it already did outside a loop (#3137).
+
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
 error frame".  The message now carries the reason, with the file and the line.

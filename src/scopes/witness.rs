@@ -448,6 +448,7 @@ pub(super) fn owner_witness_locals(
     data: &Data,
     d_nr: u32,
     materialised_views: &HashMap<u16, Disturbance>,
+    null_led_first: &HashSet<u16>,
 ) -> Vec<u16> {
     let (mut minted, mut viewed, viewed_uncopied) = bind_kinds(code, function, data, d_nr);
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
@@ -488,6 +489,8 @@ pub(super) fn owner_witness_locals(
         .filter(|&v| {
             v < function.count()
                 && function.is_captured(v)
+                // A null written ahead of the one bind, in the same pass, displaces nothing.
+                && !null_led_first.contains(&v)
                 && has_owner_slot(data, function, v)
                 && !function.is_argument(v)
                 && !function.label(v).starts_with("__")
