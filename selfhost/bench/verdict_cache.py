@@ -882,17 +882,20 @@ def lil_def_why(rec, want):
     return "self-host tool changed"
 
 
-def _of_a_failed_rust_run(rec):
-    """Says this kept record that Rust's own run failed?"""
-    said = str(rec.get("v") or rec.get("fr") or "") if isinstance(rec, dict) else ""
-    return "oracle exit" in said or said.startswith("oracle-fail")
+def _of_a_failed_run(rec):
+    """Says this kept record that a run broke off: Rust's own, a tool that ended by itself
+    (`fault exit 2`, a stage's bare `exit 2`), or a unit that did not build?"""
+    if not isinstance(rec, dict):
+        return False
+    said = str(rec.get("v") or rec.get("fr") or rec.get("co") or rec.get("stop") or "")
+    return "oracle exit" in said or said.startswith(("oracle-fail", "fault", "nobuild", "exit ", "refused (exit "))
 
 
 def _stage_records(root, cl, pk):
-    """A program's kept stage verdicts, without those of a failed Rust run: they are asked again,
-    since what that run lacked (time, a tool handed on) stands in no key."""
+    """A program's kept stage verdicts, without those of a run that broke off: they are asked
+    again, since what that run lacked (time, memory, a tool handed on) stands in no key."""
     recs = _read_vfile(_stage_verdict_file(root, cl, pk))
-    return {k: r for k, r in recs.items() if not _of_a_failed_rust_run(r)}
+    return {k: r for k, r in recs.items() if not _of_a_failed_run(r)}
 
 
 def get_lil_defined_verdict(root, loft, env, path, libs=(), osig=""):
