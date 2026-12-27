@@ -437,7 +437,7 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **0** — the closed entries, `D-match-1` to `-29`, are in
+OPEN: **0** — the closed entries, `D-match-1` to `-31`, are in
 [matching-history.md](matching-history.md).  `scripts/pattern_matrix.py` is the instrument for
 `(P-Position)`: every pattern form at every position, each cell held to what the form fixes.
 
