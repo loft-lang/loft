@@ -15,6 +15,7 @@ use syntax;
 use el;
 use el_ir;
 use el_types;
+use el_length;
 use el_dispatch;
 use diagnostics;
 use sandbox_total;
@@ -62,13 +63,6 @@ struct DesigFn {
   def_nr: integer,
   fn_name: text,
   profile: text,
-}
-
-fn format_cap_link(p: syntax::Syntax, link_idx: integer) -> text {
-  match p.nodes[link_idx]! {
-    SCapLink { path, right } => "{path.join(".")}#{right}",
-    _ => ""
-  }
 }
 
 fn syn_type_is_collection(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -159,7 +153,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
       }
     } else if nd is SFn { name, params, cap } {
       if cap != null {
-        tok = format_cap_link(p, cap!);
+        tok = syntax::cap_text(p, cap!);
         if tok != "" {
           info.fn_caps += [SandboxDesig { selector: name, profile: tok }];
         }
@@ -168,7 +162,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
         match p.nodes[pr_idx]! {
           SParam { cap: pcap, init } => {
             if pcap != null {
-              ptok = format_cap_link(p, pcap!);
+              ptok = syntax::cap_text(p, pcap!);
               if ptok.ends_with("#default") {
                 ci = eval_const_syn_int(p, init, info.const_ints);
                 ct = "";
@@ -209,7 +203,7 @@ pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
                 SFieldType { tp, caps } => {
                   is_col = syn_type_is_collection(p, tp);
                   for cidx in caps {
-                    ctok = format_cap_link(p, cidx);
+                    ctok = syntax::cap_text(p, cidx);
                     // `@FR-Cap-Write`: an `#append` link needs a collection field; on any other it is refused.
                     if ctok.ends_with("#append") && !is_col {
                       el::diag_error(e, fat, "`{ctok}` on `{fname}`: an append grows a collection — a scalar field takes `#update`");
@@ -474,7 +468,7 @@ fn check_sandboxed_syn_body(
       _ => {}
     }
     // Enqueue child syntax indices:
-    for ch in syn_children(p, cur_idx) {
+    for ch in el_length::children_in(p, cur_idx) {
       work += [ch];
     }
   }
@@ -579,6 +573,19 @@ fn check_sandboxed_syn_body(
           check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, he!, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
+      // `sizeof(e.health)` reads as a type's own name until the name before the dot is known.
+      SSizeof { tp } => {
+        if tp != null {
+          held = match p.nodes[tp!]! { STy { name, assoc } => if assoc == "" { [] } else { [name, assoc] }, _ => [] };
+          if len(held) == 2 && !built_locals.contains(held[0]!) {
+            for tok in field_links_for(cap_info, struct_of_name(held[0]!, param_names, param_struct, local_struct), held[1]!, "#read") {
+              if !(has_prof && profile_allows(prof, tok)) {
+                errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reads a host field that needs capability `{tok}` — not granted."];
+              }
+            }
+          }
+        }
+      }
       SBin { op, l, r } => {
         if op == "==" || op == "!=" {
           check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, l, param_names, param_struct, local_struct, built_locals, errors);
@@ -631,7 +638,7 @@ fn check_sandboxed_syn_body(
       }
       _ => {}
     }
-    for ch in syn_children(p, cur_idx) {
+    for ch in el_length::children_in(p, cur_idx) {
       work2 += [ch];
     }
   }
@@ -692,18 +699,17 @@ fn expr_struct_name(b: ir::Bundle, p: syntax::Syntax, idx: integer, param_names:
       return s0;
     }
   }
-  rv = root_ident_of(p, idx);
-  if rv != "" {
-    for pn in param_names {
-      if pn == rv {
-        return param_struct[pn#index] ?? "";
-      }
-    }
-    for ls in local_struct {
-      if ls.selector == rv {
-        return ls.profile;
-      }
-    }
+  struct_of_name(root_ident_of(p, idx), param_names, param_struct, local_struct)
+}
+
+// The structure the parameter or local `name` holds, "" for any other name.
+fn struct_of_name(name: text, param_names: vector<text>, param_struct: vector<text>, local_struct: vector<SandboxDesig>) -> text {
+  if name == "" { return ""; }
+  for pn in param_names {
+    if pn == name { return param_struct[pn#index] ?? ""; }
+  }
+  for ls in local_struct {
+    if ls.selector == name { return ls.profile; }
   }
   ""
 }
@@ -829,93 +835,6 @@ fn check_expr_private_reads(
       }
     }
   }
-}
-
-fn syn_children(p: syntax::Syntax, idx: integer) -> vector<integer> {
-  out: vector<integer> = [];
-  nd = p.nodes[idx]!;
-  if nd is SBlock { stmts } { return stmts; }
-  if nd is SStmt { e, orelse } {
-    if e != null { out += [e!]; }
-    if orelse != null { out += [orelse!]; }
-    return out;
-  }
-  if nd is SFor { source, filter, body } {
-    out += [source];
-    if filter != null { out += [filter!]; }
-    if body != null { out += [body!]; }
-    return out;
-  }
-  if nd is SWhile { cond, body } {
-    out += [cond];
-    if body != null { out += [body!]; }
-    return out;
-  }
-  if nd is SJump { e } { if e != null { out += [e!]; } return out; }
-  if nd is SYield { e } { if e != null { out += [e!]; } return out; }
-  if nd is SParallel { items } { return items; }
-  if nd is SLet { e } { if e != null { out += [e!]; } return out; }
-  if nd is SAssign { target, e } {
-    out += [target];
-    if e != null { out += [e!]; }
-    return out;
-  }
-  if nd is SIf { cond, then, other } {
-    out += [cond, then];
-    if other != null { out += [other!]; }
-    return out;
-  }
-  if nd is SBin { l, r } { return [l, r]; }
-  if nd is SUnary { e } { if e != null { out += [e!]; } return out; }
-  if nd is SMember { e, args } {
-    if e != null { out += [e!]; }
-    out += args;
-    return out;
-  }
-  if nd is SIndex { e, keys, hi } {
-    if e != null { out += [e!]; }
-    out += keys;
-    out += hi;
-    return out;
-  }
-  if nd is SCall { f, args } {
-    if f != null { out += [f!]; }
-    out += args;
-    return out;
-  }
-  if nd is SArg { e } { if e != null { out += [e!]; } return out; }
-  if nd is SParen { e } { if e != null { out += [e!]; } return out; }
-  if nd is STupleLit { elems } { return elems; }
-  if nd is SStructLit { fields, base } {
-    out += fields;
-    if base != null { out += [base!]; }
-    return out;
-  }
-  if nd is SFieldInit { e } { if e != null { out += [e!]; } return out; }
-  if nd is SVecLit { items } { return items; }
-  if nd is SComprehension { source, filter, body } {
-    out += [source];
-    if filter != null { out += [filter!]; }
-    if body != null { out += [body!]; }
-    return out;
-  }
-  if nd is SLambda { body } {
-    if body != null { out += [body!]; }
-    return out;
-  }
-  if nd is SString { parts } { return parts; }
-  if nd is SHole { e } { if e != null { out += [e!]; } return out; }
-  if nd is SMatch { subject, arms } {
-    out += [subject];
-    out += arms;
-    return out;
-  }
-  if nd is SArm { guard, body } {
-    if guard != null { out += [guard!]; }
-    if body != null { out += [body!]; }
-    return out;
-  }
-  out
 }
 
 // `self_allow_list_violations`: a profile that allows the library its own judged code stands in
