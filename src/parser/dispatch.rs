@@ -1298,6 +1298,11 @@ impl Parser {
                     .iter()
                     .find(|(pos, _)| *pos == i)
                     .map(|(_, e)| Type::Enum(*e, true, Deps::none()));
+                if dynamic.is_none()
+                    && let Some(link) = self.link_a_leaf_declares(&leaves, null_leaf, i)
+                {
+                    return link;
+                }
                 match null_leaf {
                     Some(fb) if matches!(t, Type::Optional(_)) => {
                         let base = dynamic.unwrap_or_else(|| t.base().clone());
@@ -1525,6 +1530,32 @@ impl Parser {
         self.vars = saved_vars;
         self.expected = saved_expected;
         built
+    }
+
+    /// The `&T` a definition a dispatcher can choose declares at visible position `i`: the
+    /// dispatcher then takes the caller's place itself, as that definition does, and hands it on
+    /// (`@FR-Disp-Match-Equiv`).  Declared at the argument's own type, the place was lost at the
+    /// dispatcher and every `&` parameter was refused there (loft#3259).
+    fn link_a_leaf_declares(
+        &self,
+        leaves: &[(Vec<u32>, u32, Vec<Type>)],
+        null_leaf: Option<u32>,
+        i: usize,
+    ) -> Option<Type> {
+        leaves
+            .iter()
+            .map(|(_, d, _)| *d)
+            .chain(null_leaf)
+            .find_map(|d| {
+                self.data
+                    .def(d)
+                    .attributes
+                    .iter()
+                    .filter(|a| !a.hidden)
+                    .nth(i)
+                    .filter(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .map(|a| a.typedef.clone())
+            })
     }
 
     /// One leaf of a specialisation: a call of `d` with the dispatcher's own visible

@@ -3294,7 +3294,10 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   declared: vector<ir::TypeT> = [];
   for t in args {
     dynamic = positions.contains(t#index);
-    if null_leaf >= 0 && (t is TyOptional) {
+    link = if dynamic { null } else { link_a_leaf_declares(e, every, t#index) };
+    if link != null {
+      declared += [link!];
+    } else if null_leaf >= 0 && (t is TyOptional) {
       b = el_types::without_deps(el_types::base(t));
       fa = visible_attr(e, null_leaf, t#index);
       wants_null = fa != null && (fa!.typedef[0] ?? ir::TyVoid) is TyOptional;
@@ -3416,6 +3419,21 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   e.b.data.definitions[c].code = [el_ir::v_block(ls, ret, "dynamic_fn")];
   e.b.data.definitions[c].variables = el_vars::stored(vars);
   c
+}
+
+// The `&T` a definition the dispatcher can choose declares at visible position `i`: the dispatcher
+// takes the caller's place itself, and hands it on (`@FR-Disp-Match-Equiv`, loft#3259).
+fn link_a_leaf_declares(e: el::El, every: vector<integer>, i: integer) -> ir::TypeT? {
+  for m in every {
+    a = visible_attr(e, m, i);
+    if a != null {
+      t = a!.typedef[0] ?? ir::TyVoid;
+      if t is TyRefVar {
+        return t;
+      }
+    }
+  }
+  null
 }
 
 // The variant `chosen` holds for argument `i`, as that argument's type.

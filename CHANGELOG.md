@@ -931,6 +931,11 @@ twice.**  The `!` on the default kept the collection as well as the name it was 
 program stopped or read released data.  A default that hands back its own argument,
 `f(a) ?? same(d)`, leaves `d` its collection (#3252).
 
+**A free function chosen by variant can take a `&` parameter.**  With `fn put(a: A, p: &P)` and
+`fn put(b: B, p: &P)`, `put(w, p)` on a `w` whose variant is known only at run time was refused
+with an error about a parameter `d1` that is not in the program; it now changes `p` as the chosen
+function says (#3259).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).
