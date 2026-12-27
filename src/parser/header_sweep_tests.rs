@@ -366,3 +366,62 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
         found.join("\n")
     );
 }
+
+/// loft#3218 — an item whose text stops the lexer ends the walk of the file, on the body sweep
+/// as on the header sweep: each parse ends, and says why it stopped, once.
+#[test]
+fn an_item_the_lexer_stops_in_ends_both_sweeps() {
+    let bundle = stdlib_bundle();
+    let path = std::env::temp_dir().join(format!("loft_swept_stop_{}.loft", std::process::id()));
+    let hole = "Escape '\\n' is not allowed inside a {...} format expression";
+    let mut wrong = Vec::new();
+    for (item, says) in [
+        (r#"const P = "{\n}";"#, hole),
+        (r#"P: text = "a{\n}b";"#, hole),
+        (r#"pub const P = ["a", "{\n}"];"#, hole),
+        (r#"const P = fn() -> text { "{\n}" };"#, hole),
+        (r#"const P = "{\n}"; const Q = "{\n}";"#, hole),
+        (r#"struct S { a: text = "{\n}", b: integer }"#, hole),
+        (r#"struct S { a: integer assert(a > 0, "{\n}") }"#, hole),
+        (r#"enum E { A { t: text = "{\n}" }, B }"#, hole),
+        (
+            r#"interface I { fn g(self: Self, a: text = "{\n}") }"#,
+            hole,
+        ),
+        (r#"interface I { "{\n}" }"#, hole),
+        (r#"fn g(a: text = "{\n}") -> integer { 1 }"#, hole),
+        (r#"fn g() { x = "{\n}"; }"#, hole),
+        (r#"enum E { A, "b" }"#, "Expect name in type definition"),
+        (r#"use "{\n}";"#, "Syntax error: unexpected"),
+        (r#"const P = "abc"#, "Expect token ;"),
+        (r#"const P = "{"#, "a literal `{` in a format string"),
+        ("struct S { a: integer", "Expect token }"),
+        ("enum E { A, B", "Expect token }"),
+        ("interface I { fn g(self: Self", "Expect token )"),
+        ("fn g(a: integer", "Expect token )"),
+        ("fn g() { if true {", "Expect token }"),
+    ] {
+        // The item last, so that an open text or brace runs to the end of the file, and first.
+        for program in [
+            format!("fn main() {{ }}\n{item}"),
+            format!("{item}\nfn main() {{ }}\n"),
+        ] {
+            crate::file_access::write(&path, &program).expect("write the program");
+            let p = parsed_on(path.to_str().expect("a path"), &[], bundle.as_deref());
+            let lines = p.lexer.diagnostics().lines();
+            let said = lines.iter().filter(|l| l.contains(says)).count();
+            // Behind an open text `fn main` is part of it, and a `use` behind it is late: there
+            // the message is another one.
+            let elsewhere = program.ends_with("}\n") && !item.ends_with(['}', ';'])
+                || program.starts_with("fn main") && item.starts_with("use");
+            if lines.is_empty() || (said != 1 && !elsewhere) {
+                wrong.push(format!("{program}\n  {lines:?}"));
+            }
+        }
+    }
+    let _ = crate::file_access::remove_file(&path);
+    if let Some(bundle) = bundle {
+        let _ = crate::file_access::remove_file(std::path::Path::new(&bundle));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

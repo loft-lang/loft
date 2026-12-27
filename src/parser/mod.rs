@@ -4311,6 +4311,7 @@ impl Parser {
         self.apply_pending_imports();
         self.file += 1;
         self.line = 0;
+        let mut said = false;
         loop {
             if self.walk_ahead() {
                 continue;
@@ -4330,6 +4331,8 @@ impl Parser {
                 self.test_mark = false;
                 self.routine_marks.clear();
                 if !(self.read_forward_constant() || self.step_over_item()) {
+                    // The header sweep stopped at this item too, and said why.
+                    said = self.lexer.diagnostics().level() >= Level::Error;
                     break;
                 }
                 continue;
@@ -4389,7 +4392,7 @@ impl Parser {
             self.walk_back();
         }
         let res = self.lexer.peek().clone();
-        if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
+        if !said && res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
             self.lexer.note_stopped();
             if self.lexer.peek_token("use") {
                 diagnostic!(
