@@ -4215,7 +4215,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
       cel = el_vars::create_unique(vars, "elm", ir::TyReference { n: if struct_ref(e, inner) >= 0 { struct_ref(e, inner) } else { 0 }, dep: [cown] });
       el_vars::mark_inline(vars, cel, "unique_elm_var");
       el_ex_literal::vector_of(e, inner);
-      cmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>");
+      cmd = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner));
       if cmd >= 0 {
         cdb = el_vars::work_vec_db(vars, ir::TyReference { n: cmd, dep: [] });
         el_vars::depend(vars, cown, cdb);
