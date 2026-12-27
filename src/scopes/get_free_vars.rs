@@ -471,7 +471,7 @@ impl Scopes<'_> {
                 // nothing and the cascade never ran.  Same conditional release as the
                 // suppression site below, declining by store identity where the witness is
                 // about to release the store itself.
-                if adoption_build_is_conditional(&self.capture_build_backing, v)
+                if adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -838,7 +838,7 @@ impl Scopes<'_> {
                 } else if !emit
                     && captured_ref
                     && stands_in
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                    && adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -1508,7 +1508,7 @@ impl Scopes<'_> {
                 if may_free
                     && adopted
                     && crate::keys::captured_fn_conditional_release()
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                    && adoption_build_is_conditional(function, &self.capture_build_backing, v)
                 {
                     let records = owning_record_locals(
                         data,

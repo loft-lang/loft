@@ -27,7 +27,7 @@ use el_ex_base;
 // write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
-  kind: text, // "param" | "var" | "view_param"
+  kind: text, // "param" | "var"
   view_of: text,
   scalar: boolean,
 }
@@ -327,8 +327,6 @@ fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind, in_closure: bool
   }
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'; remove 'const' or use a local copy");
-  } else if cb.kind == "view_param" {
-    el::diag_error(e, at, "Cannot modify '{cb.name}': it is a view of const parameter '{cb.view_of}'");
   } else {
     el::diag_error(e, at, "Cannot modify const variable '{cb.name}'; remove 'const' or use a local copy");
   }
@@ -1040,13 +1038,11 @@ fn walk_fn_syn_diags(
     }
     SFor { at: fat, binds: fbinds, source, par, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
-      src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
       saved_loops = len(st.loop_vars);
       saved_consts = len(st.consts);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
-      src_ci = if src_root != "" { find_const_bind(st.consts, src_root) } else { -1 };
       for bn in fbinds {
         if bn != "_" {
           if st.loop_vars.contains(bn) {
@@ -1057,9 +1053,6 @@ fn walk_fn_syn_diags(
         }
         st.loop_vars += [bn];
         add_live_var(st, bn);
-        if src_ci >= 0 && st.consts[src_ci]!.kind == "param" {
-          st.consts += [ConstBind { name: bn, kind: "view_param", view_of: src_root, scalar: false }];
-        }
       }
       // A `par` clause binds its result for the body (`for x in v par(r = f(x), n)`), as the
       // loop binds its variables: a name an ended block bound before is live again here.

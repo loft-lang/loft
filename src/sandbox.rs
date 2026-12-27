@@ -170,13 +170,16 @@ pub struct SandboxConfig {
     /// (selector, profile-name) — which sources compile under which profile.
     /// A selector is a file glob (`"mods/**/*.loft"`) or `"fn:<name>"`.
     pub designations: Vec<(String, String)>,
+    /// The first line of the policy that this reader cannot read whole.  The program is refused
+    /// for it: the code the line means to guard would run unguarded.
+    pub unread: Option<u32>,
 }
 
 impl SandboxConfig {
     /// True when this config designates any sandboxed source at all.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        !self.designations.is_empty()
+        !self.designations.is_empty() || self.unread.is_some()
     }
 
     /// The profile a selector maps to, if designated.
@@ -289,8 +292,11 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
 pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     let mut config = SandboxConfig::default();
     let mut section = String::new();
-    for line in statements(content) {
-        let line = line.as_str();
+    for (nr, line) in (1..).zip(content.lines()) {
+        let line = strip_comment(line).trim();
+        if line.is_empty() {
+            continue;
+        }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name.trim().to_string();
             // A named profile section pre-registers the profile so an empty
@@ -300,11 +306,17 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
             }
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let policy = section == "sandbox" || section.starts_with("profile.");
+        let header = line.strip_prefix('[').map_or("", str::trim_start);
+        let (key, value) = line.split_once('=').unwrap_or_default();
         let key = key.trim();
         let value = value.trim();
+        if (policy && !read_whole(key, value))
+            || header.starts_with("sandbox")
+            || header.starts_with("profile.")
+        {
+            config.unread = config.unread.or(Some(nr));
+        }
         if section == "sandbox" {
             // `profile = ["selector", …]` — each selector designates that profile.
             for selector in parse_str_list(value) {
@@ -331,48 +343,27 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     config
 }
 
-/// What `content` says, one section or `key = value` each, without comments and empty lines.  A
-/// list may stand on several lines and is one of them here: read line by line, its first line
-/// designated nothing and the script ran unguarded (loft#3175).
-fn statements(content: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut open = String::new();
-    for line in content.lines() {
-        let line = strip_comment(line).trim();
-        if line.is_empty() {
-            continue;
+/// Does the line `key = value` of a policy hold its whole value, in a form [`parse_str_list`] and
+/// [`parse_u64`] read?  A list open to the next line, a quote left open and a text in single
+/// quotes do not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
+fn read_whole(key: &str, value: &str) -> bool {
+    let plain = |s: &str| !s.contains(['"', '\'', '[', ']', '{', '}']);
+    let quoted = |s: &str| s.len() > 1 && s.starts_with('"') && s.ends_with('"');
+    let text = |s: &str| {
+        let bare = plain(s) && !s.contains(char::is_whitespace);
+        bare || (quoted(s) && plain(&s[1..s.len() - 1]))
+    };
+    match key {
+        "native_ffi" => matches!(value, "true" | "false"),
+        "max_input_n" | "max_depth" | "max_string_len" | "data_budget" => {
+            let figure = value.trim_matches('"').replace(['_', ','], "");
+            text(value) && figure.parse::<u64>().is_ok()
         }
-        let whole = if open.is_empty() {
-            line.to_string()
-        } else {
-            format!("{open} {line}")
-        };
-        if (!open.is_empty() || !line.starts_with('[')) && open_brackets(&whole) > 0 {
-            open = whole;
-        } else {
-            open.clear();
-            out.push(whole);
-        }
+        _ => match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) => list.split(',').all(|item| text(item.trim())),
+            None => !value.is_empty() && text(value),
+        },
     }
-    // A list nothing closes still designates what it names.
-    if !open.is_empty() {
-        out.push(open);
-    }
-    out
-}
-
-/// How far the brackets of `text` that lie in no string stay open.
-fn open_brackets(text: &str) -> i32 {
-    let mut in_quotes = false;
-    text.chars().fold(0, |depth, c| match c {
-        '"' => {
-            in_quotes = !in_quotes;
-            depth
-        }
-        '[' | '{' if !in_quotes => depth + 1,
-        ']' | '}' if !in_quotes => depth - 1,
-        _ => depth,
-    })
 }
 
 /// Drop a trailing `# comment` (loft.toml line comments).  Quote-aware: a `#`
@@ -2320,27 +2311,6 @@ data_budget = "8_000_000"
         assert!(p.allow_libs.is_empty(), "{:?}", p.allow_libs);
         assert!(!p.allows("game#read")); // deny-all by default
         assert!(!p.native_ffi); // safe default
-    }
-
-    /// @falsified-at 7a55ad76c — each designated nothing, or `[`
-    #[test]
-    fn a_list_on_several_lines_designates_as_one_line_does() {
-        for list in [
-            "[\n  \"a.loft\",\n  \"b.loft\"\n]",
-            "[\"a.loft\", # the first\n\n  \"b.loft\" ] # both",
-            "['a.loft', 'b.loft']",
-            "[\"a.loft\",\n \"b.loft\",",
-        ] {
-            let c = parse_sandbox_config(&format!("[sandbox]\nmod = {list}\n"));
-            let named: Vec<&str> = c.designations.iter().map(|(s, _)| s.as_str()).collect();
-            assert_eq!(named, ["a.loft", "b.loft"], "{list}");
-        }
-        let c = parse_sandbox_config(
-            "[sandbox]\nmod = [\n\"a = [b\", # ]\n]\n[profile.mod]\nallow = [\n\"fs#read\"\n]\nmax_depth = 3\n",
-        );
-        assert_eq!(c.designations, [("a = [b".to_string(), "mod".to_string())]);
-        assert_eq!(c.profiles["mod"].allow, ["fs#read"]);
-        assert_eq!(c.profiles["mod"].max_depth, 3);
     }
 
     #[test]

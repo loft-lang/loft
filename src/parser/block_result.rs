@@ -393,9 +393,15 @@ impl Parser {
                         }
                         same_shape
                     } else {
-                        self.validate_tuple_members(context, t, result, tail_pos);
-                        self.convert_tuple_leaves(&mut l[last], t, result);
-                        self.rewrite_tail_tuple_to_synthetic_struct(synthetic_d_nr, &mut l[last]);
+                        if !self.returned_tuple_misfit(t, result, context, tail_pos) {
+                            self.lexer.to((tail_pos.line, tail_pos.pos));
+                            self.store_returned_members(&mut l[last], t, result);
+                            self.lexer.end_seek();
+                            self.rewrite_tail_tuple_to_synthetic_struct(
+                                synthetic_d_nr,
+                                &mut l[last],
+                            );
+                        }
                         true
                     }
                 };

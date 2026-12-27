@@ -2278,7 +2278,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
     }
     text_code = c!;
   }
-  ex(el::cl(e, "OpCastVectorFromText", [text_code, ir::NdInt { n: kt }]), rt)
+  ex(el::cl(e, "OpCastVectorFromText", [text_code, ir::NdInt { n: kt }, ir::NdInt { n: 0 }]), rt)
 }
 
 pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, name: text, args: vector<integer>) -> Ex {

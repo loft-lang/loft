@@ -13,6 +13,7 @@
 
 use crate::data::{Data, Type, Value, v_if};
 use crate::variables::Function;
+use std::cell::Cell;
 
 struct Delivery<'a> {
     data: &'a Data,
@@ -22,6 +23,10 @@ struct Delivery<'a> {
     cascade: u32,
     /// The locals bound, somewhere in the body, to a value that may be the buffer.
     may_be_buffer: Vec<u16>,
+    /// Can the function have written the buffer where the walk stands?  Before its first write the
+    /// buffer holds what the caller left in it, elements the caller handed on: the write that
+    /// empties it runs no hook over them, and neither does an exit ahead of it (loft#3133).
+    written: Cell<bool>,
 }
 
 /// Release what each delivery in `code` displaces from the promoted return buffer.
@@ -60,6 +65,7 @@ pub(super) fn release_displaced(d_nr: u32, code: &mut Value, function: &Function
         buffer,
         cascade,
         may_be_buffer,
+        written: Cell::new(false),
     };
     delivery.visit(code, true);
 }
@@ -85,6 +91,10 @@ fn answers_another_buffer(rhs: &Value, buffer: u16, data: &Data) -> bool {
 impl Delivery<'_> {
     /// `answers`: the value of `node` is the function's answer.
     fn visit(&self, node: &mut Value, answers: bool) {
+        // A pass of a loop stands after the passes before it.
+        if matches!(node, Value::Loop(_)) && self.names_buffer(node) {
+            self.written.set(true);
+        }
         match node {
             Value::Span(b) => self.visit(&mut b.1, answers),
             // Null leaves the elements behind in a buffer the caller is told is absent.
@@ -95,11 +105,25 @@ impl Delivery<'_> {
             Value::Insert(ops) => self.visit_list(ops, answers),
             Value::If(test, then, other) => {
                 self.visit(test, false);
+                let before = self.written.get();
                 self.visit(then, answers);
+                let after = self.written.replace(before);
                 self.visit(other, answers);
+                self.written.set(self.written.get() || after);
             }
-            other => other.for_each_child_mut(&mut |child| self.visit(child, false)),
+            other => {
+                other.for_each_child_mut(&mut |child| self.visit(child, false));
+                if other.var_named_here() == Some(self.buffer) {
+                    self.written.set(true);
+                }
+            }
         }
+    }
+
+    fn names_buffer(&self, node: &Value) -> bool {
+        let mut found = false;
+        node.walk(&mut |n| found |= n.var_named_here() == Some(self.buffer));
+        found
     }
 
     fn visit_list(&self, ops: &mut Vec<Value>, answers: bool) {
@@ -141,6 +165,9 @@ impl Delivery<'_> {
     }
 
     fn release_before(&self, node: &mut Value) {
+        if !self.written.get() {
+            return;
+        }
         let exit = std::mem::replace(node, Value::Null);
         *node = Value::Insert(vec![self.release(), exit]);
     }

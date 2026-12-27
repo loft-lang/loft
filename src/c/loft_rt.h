@@ -964,7 +964,8 @@ static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
 #define loft_locked_write() loft_locked_write_on(cx, LOFT_RO_LOCK)
 
 /* The call stack ran past `LOFT_MAX_CALL_DEPTH` (`RuntimeError::stack_overflow`): the program
- * stops as a failed assertion stops it, at `line` of `file`. */
+ * stops as a failed assertion stops it, at `line` of `file`.  A production run logs it and stops
+ * all the same: the call was never made, so its caller has no answer to go on with. */
 #ifdef LOFT_MAX_CALL_DEPTH
 static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
     char msg[96];

@@ -31,19 +31,22 @@ fn done(d: text) {
   _ = c.run();
 }
 
-// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
   own = "{program_directory()}/loft";
   if exists(own) { own } else { "{program_directory()}/../../release/loft" }
 }
 
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
 fn loft(words: vector<text>) -> Said {
   names = [for w in words if !w.starts_with("--") { w }];
   flags = [for w in words if w.starts_with("--") { w }];
   c: process::Command = if len(flags) == 0 {
-    "{process::path(beside())} {process::args(names)}"
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)}"
   } else {
-    "{process::path(beside())} {process::args(names)} {process::flag(flags[0]!)}"
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)} {process::flag(flags[0]!)}"
   };
   r = c.run(timeout: 60000);
   Said { out: "{r.stdout}{r.stderr}", printed: r.stdout, code: r.code }

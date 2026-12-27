@@ -1961,15 +1961,22 @@ impl Scopes<'_> {
     ///
     /// The result of a `??` block is a variable assigned EARLIER in the block
     /// (`__ncc_N = OpGetVectorNullable(OpGetField(tmp, …))`), so a var is resolved
-    /// through its in-block assignment before being reported.
+    /// through its in-block assignment before being reported.  Assigned a branch, it may point
+    /// into what any arm delivers (`__ncc_N = if … { __lift_N = e; __lift_N } else { null }`).
     fn result_borrow_roots(ops: &[Value], data: &Data) -> HashSet<u16> {
         // var -> what its assignment points into, for Sets seen in this block.
-        let mut from: HashMap<u16, u16> = HashMap::default();
+        let mut from: HashMap<u16, Vec<u16>> = HashMap::default();
         for op in ops {
-            if let Value::Set(v, rhs) = op.unspan()
-                && let Some(root) = Self::borrow_root(rhs, data)
-            {
-                from.insert(*v, root);
+            if let Value::Set(v, rhs) = op.unspan() {
+                let mut tails = Vec::new();
+                super::witness::value_tails(rhs, &mut tails);
+                let into: Vec<u16> = tails
+                    .into_iter()
+                    .filter_map(|t| Self::borrow_root(t, data))
+                    .collect();
+                if !into.is_empty() {
+                    from.insert(*v, into);
+                }
             }
         }
         // The result is the last op that is not a scope-exit release — a free, or the guarded
@@ -1998,14 +2005,14 @@ impl Scopes<'_> {
         let mut roots = HashSet::default();
         visit(result, data, &mut |n| {
             if let Some(r) = Self::borrow_root(n, data) {
-                let mut cur = r;
-                // Follow the in-block assignment chain, bounded by its own size so
+                // Follow the in-block assignments; a root met before is not followed again, so
                 // a cycle cannot spin.
-                for _ in 0..=from.len() {
-                    roots.insert(cur);
-                    match from.get(&cur) {
-                        Some(next) if *next != cur => cur = *next,
-                        _ => break,
+                let mut pending = vec![r];
+                while let Some(cur) = pending.pop() {
+                    if roots.insert(cur)
+                        && let Some(next) = from.get(&cur)
+                    {
+                        pending.extend(next);
                     }
                 }
             }

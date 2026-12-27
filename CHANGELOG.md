@@ -38,13 +38,42 @@ does not read as a size is now said, and the standard limit stays.
 **A value of the wrong type is refused in two places that took it.**  A `hash`, `index`, `sorted`,
 `trie` or `spatial` field in a struct literal took a number, a text or a record, and a returned tuple
 with a text, a record or a collection in it took any value there (`-> (integer, text) { (1, 2) }`).
-Such a program crashed or answered wrong; the compiler now names the two types.
+Such a program crashed or answered wrong; the compiler now names the two types (#3150, #3151).  A
+member that may not fit a narrow one, as in `-> (u8, text) { (300, "t") }`, gave 0 and is refused too,
+as in every other tuple; it needs a fallback or a mask: `(v & 255, "t")` (#3157).
 
 **A tuple is written and answered at its declared member types.**  `w = two()` through a
 `w: &(integer, integer)` wrote nothing at all, and `w = (1, 2.5)` wrote the bits of the float; the
 first is now written and the second refused.  An integer returned beside a text where a `float` is
 declared read as a number near zero, and a member of a named tuple read where a `boolean` is declared
-was false for 0, 256 and 2.5; both are converted, as a value of its own is.
+was false for 0, 256 and 2.5; both are converted, as a value of its own is (#3153, #3161, #3162).
+
+**A character written into a `text` variable is refused.**  `x: text = c`, with `c` a `character`,
+stored `null` when interpreted, or stopped the program, and did not compile.  Write `"{c}"` or
+`c as text`; `x += c` appends the character, as before (#3172).
+
+**`text as T?` is null when a value in the text does not fit.**  It answered a record with the
+type's defaults in the places that did not fit, so a text that was no JSON at all gave a record
+too.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers `d`.  A name the
+enum has no variant for and the text `null` count as well: neither was reported.  Without the
+`?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
+After a null, `json_errors()` says what did not fit.
+
+**A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
+the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
+`Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
+the value that holds the element ends (#3133).
+
+**A `??` over a member keeps its record no longer than its loop pass.**  With a list, a record or an
+enum in a nullable field, `len(b.v ?? [])` kept `b` until the function ended.  A loop that makes a
+new `b` each pass then ran the `operator drop` of the last one only.  Each now runs at the end of
+its own pass.  Two such locals are now released last declared first, as all others are: a `??`
+over a member of each released them in the opposite order (#3141).
+
+**A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
+function's last line left one text behind for each call, and so did a `??` answered by a block or
+an arm, and a call answered straight from a function of an imported module.  Every answer was
+right; a program that did this for long kept growing (#3144).
 
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
@@ -770,11 +799,6 @@ stopped the compiler. Each is an error now that names the type (loft#3187).
 server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
 it. Rebuild a page that loads one (loft#3191).
 
-**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
-the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
-Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
-hold until now may be refused.
-
 **A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
 `c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or
 cut in two, and the script was refused.  The interactive prompt waited for more after such a line.
@@ -785,6 +809,20 @@ and a compiled program writes the log record too.
 
 **An optional C library that is installed counts as available.**  Where a package names two optional
 libraries and one is missing, a compiled program answered `c_library_available` false for both.
+
+**A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
+stopped at the call and the loop got what it had computed so far, without a word.  Only the main
+program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
+
+**A closure and the frame share a part of a value that has no name, where the part is bound once.**
+In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
+a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
+a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
+
+**A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
+lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
+without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
+error, which says how to write it: each list on one line, `mods = ["a.loft", "b.loft"]`.
 
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
@@ -806,6 +844,31 @@ list bound that way on one branch stopped with "a store was freed twice".
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
 depending on what the memory had held before (#3155).
+
+**A tuple written through a link to a local leaves nothing behind.**  `l = m` and `l = mk(4)`, with
+`l` a link to a tuple in a variable, kept the memory of a list or a record in it until the program
+ended, on the interpreter (#3161).
+
+**The closures of a loop pass run their drop hooks in reverse declaration order.**  Where one
+function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
+followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
+
+**A parse error names the right column behind an accented letter.**  The column and the caret of
+`json_errors()`, and the column in a record's `#errors`, counted bytes, so each `é` or `中` before
+the fault moved them to the right.  They count characters; `(byte 10)` is still the byte (#3149).
+
+**A `&hash` parameter fills a keyed field of a struct literal.**  `H { items: h }` with `h` a
+`&hash` parameter stopped the program; it now copies the hash (#3150).
+
+**In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
+`k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
+the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`
+now lives as long as `k`, as it already did outside a loop (#3137).
+
+**In a loop, `??` on a value struct that is not there answers its default.**  With `w` a list
+that the loop also writes, `(w[i] ?? V { x: -1 }).x` past the end of `w` gave the value of the pass
+before, in this loop and with a field, a hash or a payload in place of the list.  It gives -1 now
+(#3197).
 
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
@@ -831,6 +894,10 @@ were not: they wrote into the record they came from, or read one that was alread
 - a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
   the program stopped, as a store was freed twice.
 
+**A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
+with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
+an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
+
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 
@@ -838,6 +905,18 @@ where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 `k = x.sub[0]!` and `x = o.sub[0]`, `k` read whatever was built next.  The same held for an entry of a
 hash (`x = q.h[1]`), and for the item of a loop over a part of `x`.  A `&` link into the old record is
 now refused there, as before a call's answer.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
 
 **A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
 `if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every

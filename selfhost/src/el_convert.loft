@@ -14,6 +14,7 @@ use el_types;
 use el_vars;
 use el_ex_base;
 use el_ex_call;
+use el_ex_tuple;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
@@ -611,60 +612,30 @@ pub fn changes_representation(e: el::El, from: ir::TypeT, to: ir::TypeT) -> bool
   numeric_widening(from, to)
 }
 
-// `Parser::member_changes_representation`: the same for a tuple's member, which is also asked as a flag
-// where a `boolean` is declared (loft#3162); a variable of its own refuses that (`b: boolean = 1`).
-fn member_changes(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
-  changes_representation(e, from, to) || flag_of(from, to)
+// `Parser::member_changes_representation`: the same for a tuple's member, which is converted where a
+// variable of its own is refused (`b: boolean = 1`).
+pub fn member_changes(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  changes_representation(e, from, to) || member_converts(from, to)
 }
 
-// Is a value of `from` asked as a flag where `to` is declared?
-pub fn flag_of(from: ir::TypeT, to: ir::TypeT) -> boolean {
-  if !(el_types::base(to) is TyBoolean) {
-    return false;
-  }
-  match el_types::base(from) {
-    TyInteger { spec: _ } => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyText { dep: _ } => true,
-    TyEnum { n: _ } => true,
+// A member declared `boolean` is asked as a flag (loft#3162); an integer and a character are each
+// other's.
+pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
+  fb = el_types::base(from);
+  match el_types::base(to) {
+    TyBoolean => match fb {
+      TyInteger { spec: _ } => true,
+      TyFloat => true,
+      TySingle => true,
+      TyCharacter => true,
+      TyText { dep: _ } => true,
+      TyEnum { n: _ } => true,
+      TyReference { n: _ } => true,
+      _ => false
+    },
+    TyCharacter => fb is TyInteger,
+    TyInteger { spec: _ } => fb is TyCharacter,
     _ => false
-  }
-}
-
-// The members of a tuple written in place change their representation (`integer` → `float`, `@FR-C-Num`)
-// before they are written into the stored record at its own types (loft#3153); a tuple in a variable is
-// converted where it is read, in `boxed_tail_into`.
-#long "inherited"
-pub fn convert_tuple_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, have: ir::TypeT, want: ir::TypeT) -> ir::Node {
-  if e.first_pass || !changes_representation(e, have, want) {
-    return n;
-  }
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: convert_tuple_leaves(e, vars, inner, have, want) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: convert_tuple_leaves(e, vars, t, have, want), f: convert_tuple_leaves(e, vars, f, have, want) },
-    NdBlock { block } => {
-      bl = block[0];
-      if len(bl.operators) == 0 {
-        return n;
-      }
-      bl.operators[len(bl.operators) - 1] = convert_tuple_leaves(e, vars, bl.operators[-1]!, have, want);
-      ir::NdBlock { block: [bl] }
-    },
-    NdInsert { items: ops } => if len(ops) == 0 { n } else { ir::NdInsert { items: ops[0..len(ops) - 1] + [convert_tuple_leaves(e, vars, ops[-1]!, have, want)] } },
-    NdTuple { items } => {
-      from = representation_members(e, have) ?? [];
-      to = representation_members(e, want) ?? [];
-      made: vector<ir::Node> = [];
-      for m in items {
-        mf = from[m#index] ?? ir::TyVoid;
-        mw = to[m#index] ?? ir::TyVoid;
-        made += [if member_changes(e, mf, mw) { convert(e, vars, m, mf, mw, false) ?? m } else { m }];
-      }
-      ir::NdTuple { items: made }
-    },
-    _ => n
   }
 }
 
@@ -1147,7 +1118,8 @@ fn null_leaves_count(e: el::El, code: ir::Node) -> integer {
   }
 }
 
-fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node {
+// `code` with each `null` that ends one of its paths spelled as `nl`, the null of `should`.
+pub fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node {
   match code {
     NdNull => nl,
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retype_null_leaves(inner, nl, should) },
@@ -1236,7 +1208,14 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => if el_types::is_unknown(inner) { "vector" } else { "vector<{source_type_name(e, inner)}>" },
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
-    TyFunction { args, result } => "fn({[for a in args { source_type_name(e, a) }].join(", ")}){if (result is TyVoid) { "" } else { " -> {source_type_name(e, result)}" }}",
+    TyFunction { args, result, consts } => {
+      pnames = [for a in args { "{if ((consts >> a#index) & 1) == 1 { "const " } else { "" }}{source_type_name(e, a)}" }];
+      // (`-> &T` and `-> const T` are other types than `-> T`, @FR-B-RefType-Return.)
+      placed = ((consts >> 32) & 1) == 1;
+      answer = if placed { el_types::peel_link(result) } else { result };
+      mark = "{if ((consts >> 33) & 1) == 1 { "const " } else { "" }}{if placed { "&" } else { "" }}";
+      "fn({pnames.join(", ")}){if (result is TyVoid) { "" } else { " -> {mark}{source_type_name(e, answer)}" }}"
+    },
     TyIterator { step, keeps } => {
       ks: vector<text> = [];
       if (keeps & 1) != 0 { ks += ["#count"]; }
@@ -1432,7 +1411,9 @@ fn converted_nowhere(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
 // where the value is `apart` from it.  Answers whether it was reported.
 pub fn refuse_link_apart(e: el::El, vars: el_vars::Vars, v: integer, have: ir::TypeT, rhs: integer) -> boolean {
   to = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => return false };
-  if e.first_pass || !(apart(e, have, to) || vectors_apart(have, to) || (!(e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SComprehension) && converted_nowhere(e, have, to))) {
+  // (A tuple is asked member by member, as a returned one is.)
+  misfit = if el_types::base(have) is TyTuple && el_ex_tuple::tuple_hint_type(e, to) is TyTuple { el_ex_tuple::tuple_misfit(e, vars, to, have) } else { apart(e, have, to) };
+  if e.first_pass || !(misfit || vectors_apart(have, to) || (!(e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SComprehension) && converted_nowhere(e, have, to))) {
     return false;
   }
   el::error_past(e, el::past_node(e, rhs), "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from &{source_type_name(e, to)} to {source_type_name(e, have)}; use a new variable name or cast with 'as'");
@@ -2077,6 +2058,12 @@ fn narrowing_cures(e: el::El, code: ir::Node, dst_tp: ir::TypeT, dst: text) -> t
   out
 }
 
+// Is a text or a record stored where a `boolean` is declared?  It is read as a flag there.
+pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hb = el_types::base(have);
+  el_types::base(want) is TyBoolean && (hb is TyText || hb is TyReference || struct_enum(hb))
+}
+
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
@@ -2274,6 +2261,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       return null;
     }
     return convert_cursor_keeps(e, code, src, should);
+  }
+  // (A flag is asked of a text or a record as it is of a scalar: `OpConvBoolFromText`, `…FromRef`.)
+  if asks_flag(src, should) {
+    return el::cl(e, if el_types::base(src) is TyText { "OpConvBoolFromText" } else { "OpConvBoolFromRef" }, [code]);
   }
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };

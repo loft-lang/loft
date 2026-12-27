@@ -207,7 +207,13 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if !el_ex_call::scalar(el_types::base(result)) && !el::def(e, e.context).returned_ref {
       _ = el_convert::n_store_violation(e, v.tp, result, "the return value", el_ex_null::node_start(e, x!));
     }
-    if el_convert::refuse_empty_vector(e, x!, result) || el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
+    if !el::def(e, e.context).returned_ref && el_ex_tuple::returned_tuple_misfit(e, vars, v.tp, result, "return", x!) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+    if !el::def(e, e.context).returned_ref && el_types::base(v.tp) is TyTuple && el_types::base(result) is TyReference {
+      v = ex(el_ex_tuple::store_returned_members(e, vars, v.code, v.tp, result), v.tp);
+    }
+    if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_ex_call::report_same_named_pair(e, result, v.tp, "return", el_ex_null::node_start(e, x!)) {
@@ -218,7 +224,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
-    if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {
+    if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(v.tp, result) {
       el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -1008,8 +1014,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: rv0.code }, ir::TyNever);
     }
     rbw = el_vars::work_ref(vars, ir::TyReference { n: rbtd, dep: [] });
-    rcode = if el_types::base(rv0.tp) is TyTuple { el_convert::convert_tuple_leaves(e, vars, el_ir::unspan(rv0.code), rv0.tp, result) } else { el_ir::unspan(rv0.code) };
-    rnt = el_expressions::boxed_tail_into(e, vars, rcode, rbw, rbtd);
+    rnt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(rv0.code), rbw, rbtd);
     if rnt != null {
       return ex(ir::NdReturn { inner: rnt! }, ir::TyNever);
     }
@@ -1553,9 +1558,10 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (…or what a call without a loft body reads out of a local, `return doc.field("p")`.)
   native_src = el_ex_base::native_view_of_local(e, vars, x, v.tp);
   // (…or a part of a temporary that a call with no loft body answered, `json_parse(raw).item(1)`:
-  // read as it stands, its temporary lifted by the scope pass.  A field or an element of an answer,
-  // `f(o).inner`, is a projection: its root call is bound and the copy tested, loft#2006.)
-  part_src = !el_ex_copy::record_read(e, x) && el_ex_tail_view::views_a_temporary(e, vars, x);
+  // read as it stands, its temporary lifted by the scope pass.  A field or an element read
+  // straight off an answer, `f(o).inner`, is a projection whose root call is bound and the copy
+  // tested, loft#2006; one off a discharged answer, `f(o)!.inner`, has no such root.)
+  part_src = !(el_ex_copy::record_read(e, x) && el_ex_assign::call_rooted(e, vars, x)) && el_ex_tail_view::views_a_temporary(e, vars, x);
   if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || native_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];

@@ -2246,12 +2246,6 @@ impl Parser {
 
     pub(crate) fn change_var(&mut self, code: &Value, tp: &Type) -> bool {
         if let Value::Var(v_nr) = code {
-            let mut is_text = matches!(self.vars.tp(*v_nr), Type::Text(_));
-            if let Type::RefVar(i) = self.vars.tp(*v_nr)
-                && matches!(**i, Type::Text(_))
-            {
-                is_text = true;
-            }
             // #328: `x = x.next` would give x a SELF-dep ("x borrows from
             // x") — a degenerate borrow that flips the var into the
             // dependent-view codegen class (InitCreateStack) and corrupts
@@ -2290,9 +2284,7 @@ impl Parser {
                     && !self.vars.is_declared(*v_nr);
                 self.vars.note_pass1_bind(*v_nr, untyped);
             }
-            if !is_text || *tp != Type::Character {
-                self.change_var_type(*v_nr, tp);
-            }
+            self.change_var_type(*v_nr, tp);
             true
         } else {
             false
@@ -5538,10 +5530,11 @@ use a separate collection or add after the loop"
         let Type::RefVar(inner) = self.vars.tp(p).base() else {
             return None;
         };
-        let (record, members) = match inner.base() {
+        let declared = inner.base().clone();
+        let (record, members) = match &declared {
             Type::Tuple(elems) => (None, elems.clone()),
             Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => {
-                (Some(*d), self.stored_tuple_elements(inner.base()))
+                (Some(*d), self.stored_tuple_elements(&declared))
             }
             _ => return None,
         };
@@ -5555,7 +5548,7 @@ use a separate collection or add after the loop"
             return Some(Value::Null);
         }
         if !self.first_pass {
-            if !given || self.tuple_members_mismatch(rhs_tp, &want) {
+            if !given || self.tuple_misfit(&declared, rhs_tp) {
                 self.vars
                     .reject_retype(p, rhs_tp, &self.data, &mut self.lexer);
                 return Some(Value::Null);
@@ -5578,7 +5571,6 @@ use a separate collection or add after the loop"
             let w = self.vars.work_refs(&rec, &mut self.lexer);
             let kt = self.data.def(d).known_type();
             let mut built = value;
-            self.hold_called_tuples(&mut built);
             self.rewrite_tail_tuple_with_work_ref(d, kt, w, &mut built);
             let copy = self.copy_ref(&Value::Var(p), &Value::Var(w), &rec);
             return Some(v_block(vec![built, copy], Type::Void, "ref_tuple_write"));
@@ -15372,10 +15364,20 @@ use a separate collection or add after the loop"
     /// Does `x = <a value of type src>` through parameter `v` write INTO its place?  As
     /// [`Self::param_written_into`], and for a `&R?` only a value that cannot be null: a
     /// nullable value may end the record, which the place's own release does (the swap).
+    ///
+    /// A link LOCAL to a tuple's `__tuple<…>` record the same: the linked local's release is that of
+    /// the record it was built as (`ref_linked_tuple_locals`), so another one in its place is
+    /// never released.
     pub(crate) fn param_writes_into(&self, v: u16, src: &Type) -> bool {
-        self.param_written_into(v)
+        (self.param_written_into(v) || self.links_tuple_record(v))
             && (!matches!(self.vars.tp(v), Type::RefVar(inner) if matches!(**inner, Type::Optional(_)))
                 || !matches!(src, Type::Optional(_) | Type::Null))
+    }
+
+    fn links_tuple_record(&self, v: u16) -> bool {
+        matches!(self.vars.tp(v).base(), Type::RefVar(inner)
+            if matches!(**inner, Type::Reference(d, _)
+                if self.data.def(d).name().starts_with("__tuple<")))
     }
 
     /// Is `var_nr` a keyed PLACE — a `&` link to a collection (`d = &x.h`) or a `&` keyed

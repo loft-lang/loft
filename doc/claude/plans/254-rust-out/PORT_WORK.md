@@ -4,59 +4,91 @@ One list for whoever works on the port, so a part can be taken at once.  A part 
 is pushed; take the parts in this order, and inside a part the rows in theirs.  Remove a row in
 the commit that ends it.  The goal behind all of it is [README § The switch](README.md).
 
-**Before you start:** merge `origin/integration-ready` (`python3 scripts/integration.py update`;
-never a rebase); it fetches loft and the check tools of that branch ready built
-([DEVELOPMENT.md § The integration branch](../../DEVELOPMENT.md#the-integration-branch)).  Where
-this file is newer on the branch `tuxedo-merger`, that one counts:
-`git fetch origin && git show origin/tuxedo-merger:doc/claude/plans/254-rust-out/PORT_WORK.md`.
-How to read the results of its checks:
-[LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
+**Before you start, and before each new part: move to the current base.**
 
-## Part 0 — Programs that Rust runs and loft in loft does not
+```bash
+git status --short                         # commit your own work first; nothing may be left open
+git fetch origin
+python3 scripts/integration.py update      # merges origin/integration-ready, moves the suite to its pin
+```
 
-Rust is right on both backends for each.  The first one answers wrong and says nothing, so it
-comes before everything else.  Each ends with a suite cell: the suite does not guard them yet.
+- It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
+  gives those other names.  A branch without commits of its own simply moves forward.
+- The base is `integration-ready` at `980a09f3b5` or later, with the suite at `1ff95ed966` or later.
+- The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
+  of them for the base; a tool is built only once you have changed what it is made of.
+- At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
+  branch is behind this one.
 
-| Order | Program | Loft in loft |
+Where this file is newer on the branch `tuxedo-merger`, that one counts:
+`git show origin/tuxedo-merger:doc/claude/plans/254-rust-out/PORT_WORK.md`.  How to read the results of
+the checks: [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
+
+## Who takes what
+
+Two hands work from this file, so each part has one name.  A part without your name is not yours, also
+when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and one that is claimed is left.
+
+| Order for `tuxedo-porter` | Part | Why here |
 |---|---|---|
-| 1 | in a loop, `v = if i == 2 { if c { break; } else { null } } else { mk(2) }` with `v: Res?` | drops the `break`: null where Rust answers 2 |
-| 2 | `q = &v; q = if c { q } else { mk(3) }` | refuses an `if` arm that is itself a link |
-| 3 | `a[0]! = <value>` | refuses the target |
+| 1 | [0](#part-0--the-check-says-pass-for-a-program-the-port-refuses) | the check says "pass" for programs the port refuses |
+| 2 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
+| 3 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
+| 4 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
+| 5 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
+
+`cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
+the ledger of the tests inside `src/`.  Parts 2, 4 and 9 are done but for what they name.
+
+## Part 0 — The check says "pass" for a program the port refuses
+
+`selfhost/bench/lil_check.py` treats a plain program of the older homes (`tests/scripts` and the suite's
+`attic/`: a `main`, no `fn test_…`) in another way than the rest: `_is_legacy_plain`.  Its compiled half
+starts from the image of the Rust front end, so its "pass" says nothing of `lil_elab` and `lil_middle`.
+1,394 programs go that way (S3 in [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it)).
+
+It hides a real fault.  Rust answers 12 on both backends; the port refuses the program with "Cannot modify
+'x': it is a view of const parameter 'v'", though `x` is a number and a copy:
+
+```loft
+fn tot(v: const vector<integer>) -> integer { s = 0; for x in v { x *= 2; s += x; } s }
+fn main() { println("{tot([1, 2, 3])}"); }
+```
+
+`attic/scripts/a-view-of-a-const-value-leaves-its-copies-writable.loft` holds it, and the check calls that
+file right.  Given the program above by its own name, the check does see it.
+
+| Order | What |
+|---|---|
+| 1 | Cure this refusal: a loop variable over a `const` list that holds a number, another scalar or a text is the reader's own (`x += "a"` is refused in the same way).  A record is a view, and stays refused, as in Rust |
+| 2 | Let the check run every plain program through the port's own front end in both halves, and compare what it prints with what Rust prints.  Run it once over all of them and write down here what else was hidden, wrong answers first |
+| 3 | Cure what that shows, one cause for one commit, each with a suite cell under its rule |
+
+A vector function whose whole body is a `panic(…)` is still refused ("a function returning a vector from
+this tail: block halt").  Take it with row 3.
+
+**Done when** the check compares the printed text and the messages of every program through the port's own
+front end, and says "pass" for none that `selfhost/bench/lil_loft.py` refuses.  Keep the time of the whole
+check within what it is: it is at its limit, so run the programs in the batches that are there.
 
 ## Part 1 — The same C as Rust, byte for byte
 
-[C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause with its smallest program.  In this order:
+[C_DIFFERENCES.md](C_DIFFERENCES.md) has each cause still open with its smallest program.  In this order:
 
-| Order | Item there | Why here |
+| Order | What | Smallest program |
 |---|---|---|
-| 1 | 14, "a reference expected, a Void found" | a correct program is refused |
-| 2 | 1, other hidden variables | the most programs |
-| 3 | 2, a default argument that calls a method | one missing lookup |
-| 4 | 3, dispatch on an enum with a text answer | one buffer more in Rust |
-| 5 | 5, a removal through a field | reads the element twice |
-| 6 | 6, `d += e + [len(d)]` on a return buffer | other statements, not only other names |
-| 7 | 4, an index or a field read written another way | |
-| 8 | 11, 12 and 13 | the same answer already, only the text differs |
+| 1 | Items 14, 13, 1 and 11 there | named there |
+| 2 | A value is held (`LOFT_HOLD`) in the one and has a hold of its own (`loft_vh`) in the other | `rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft` |
+| 3 | Rust makes one `__ncc`, `__vdb` and `_tupcopy` more | `rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft` |
+| 4 | The routines that show a record stand in another order, and with them every number | `rules/types/N-Store/2949-a-nullable-record-put-in-a-dense-place-or-a-keyed-collection-is-reported.loft` |
 
-One difference in the IR has no program with other C yet: the work variable of `param_install`
-names no source (`q`) in its deps here and is hoisted; Rust does neither.  Take it with row 2.
+Rows 2 to 4 come from a sample of 24 programs on `980a09f3b5`: of the 20 that both write, 14 are the same
+and 6 differ, in 15 of 694 functions.  Before row 2, run the comparison over the corpus in its shards
+(`--shard K/N`, then `--merge`), and order the causes by the programs that each makes the same alone.
 
 Not part of this: item 8 (the table of type names, with the type numbers of @PLN253), items 9
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
-
-The comparison of `a214a43c2b` had 237 of 3611 functions with other C.  The programs with the
-most of them, to see what a cause is worth:
-
-| Program | Functions that differ |
-|---|---|
-| `tests/scripts/164-view-field.loft` | 43 of 139 |
-| `tests/scripts/a-decoded-value-is-read-at-its-position.loft` | 41 of 125, and 40 that only loft in loft writes |
-| `tests/scripts/164-element-place.loft` | 33 of 97 |
-| `tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft` | 30 of 78 |
-| `rules/binding/B-Scope/1700c-a-later-bind-splits-where-pass-one-cannot-type-the-ended-binding.loft` | 11 of 43 |
-| `rules/ownership/O-Buffer/1618-a-returned-nullable-vector-local-is-delivered.loft` | 8 of 41 |
-| `rules/calls/F-Default/1758-a-text-tuple-default-answers-what-its-argument-would.loft` | 8 of 45 |
 
 ```bash
 scripts/emit_compare.py --out DIR PROG.loft               # emit-c; DIR/<nr>-<program>.diff
@@ -126,7 +158,7 @@ The reading found more of the same, cured with them:
   256 MB of it.
 - A closure answered by a call and stored in a struct field was accepted and crashed when it was called;
   one held in a variable was refused by another message:
-  `tests/scripts/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
+  `loft-suite/rules/closures/L-Escape/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
 
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
@@ -286,7 +318,43 @@ The 15 rows of `use_analysis.rs` have their tests in `selfhost/tests/lifetime_re
 **Done when** item 1 still reads so, the port has a test for each of the 15 rows of
 `use_analysis.rs`, and both compilers' inspectors show the lines.
 
-## Part 10 — Commands that answer without doing the work, and the host tools
+## Part 10 — Messages the port does not give
+
+A program answers the same, and the user is told less.  The words, the place, the code and the fix are the
+Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's own file are where they go.
+`probes/diag_compare.py` compares both compilers over a set of programs, `--fixes` with their edits.
+
+| Order | What is missing | Seen |
+|---|---|---|
+| 1 | `read-in-own-binding`: `x = x + 1` with no `x` before it is refused, without the code and without the way out ("compute the value from other variables, or bind `x` first") | run |
+| 2 | `h["a".."b"]` over a hash: Rust says that a range needs an ordered collection and what to use; the port says "refused: an index that is a range, a key list or a limit" | run |
+| 3 | `Sh.Dot { r: 1 }`: Rust names the two spellings that build it; the port says "Expect token ;" | run |
+| 4 | "Too many parameters for `go`" where Rust names the receiver too, `Th.go` | run |
+| 5 | Seven codes that no source file of the port holds: `view-copied`, `walk-or-write`, `avoidable-copy`, `link-of-a-copy`, `text-parse-may-fail`, `shadowed-by-method`, `lib-flag-override` | search |
+| 6 | An unknown function gets no hint that a published package exports one of that name (loft#789) | read |
+| 7 | `loft install` does not say that a package with a C shim needs a C compiler, or that one with a native library of its own cannot be used | read |
+| 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
+
+**Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
+compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
+the issue first, or say in the offer that you take them.
+
+## Part 11 — The register of known gaps is true
+
+`selfhost/citations/src/` has 130 lines whose reason starts with "the port owes it" (`owed.pin`).  Several
+are closed: in small programs the port now gives Rust's answer or Rust's words for the lines of @C114,
+@C213, `loft#663`, `loft#1094` and `omitted-field-zero`.
+
+Leave the lines of the build of a file alone (@PLN249, @PLN253) and of the store records: about 44.  For
+each of the others write the smallest program that shows the gap and run both compilers.  Same: remove the
+line and lower the pin (`python3 scripts/port_citations.py pin`), with the rule cited at the port's site.
+Different: cure it, wrong answers and refusals first, then a warning whose neglect gives a wrong result,
+then advice.  A line about a second operator table or another speed device of the interpreter stays, with
+the word "speed" in its reason.
+
+**Done when** each line left was run on both compilers, and says what a program shows.
+
+## Part 12 — Commands that answer without doing the work, and the host tools
 
 A command the port has by name only is worse than one it lacks: it ends well.  Found by reading each
 command beside its Rust (2026-12-27); "read" is that and no more.  The host tools are step 3d of
@@ -324,8 +392,22 @@ placed from a header is trusted as a native: all nine still go wrong on `61df71c
 `rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft` leaks on
 the port's interpreter.
 
+For whoever has the time of `lil_elab` in hand: `scope_call_writes::fill_hand_ons` fills a table over
+the whole program, and is asked once for each function (`def_reshape_hazards_on` → `own_copies_on` →
+`copy_rule_set` → `written_through_locals`), so its time grows with the square of the program.
+
 ## How to hand it over
 
+```bash
+python3 scripts/integration.py update      # the base may have moved
+python3 scripts/integration.py check       # what this branch changed, against the base
+git push origin HEAD:tuxedo-porter
+python3 scripts/integration.py offer --note "Part 0 row 1: …"     # names the loft and the suite commit
+```
+
+`offer` replaces the word "finished": the joins take only what is offered.  A suite commit goes to
+`loft-lang/loft-suite` under a ref of your own (`refs/keep/porter-<what>`), and a cell joins the suite when
+both compilers pass it.
+
 One push per row or per few rows, each with the C comparison of its programs in the commit text
-and `Contract: settled — …` or `strained — …`.  Say which commit is finished; only a commit
-named finished is joined.
+and `Contract: settled — …` or `strained — …`.

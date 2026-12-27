@@ -58,7 +58,7 @@ registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (Lo
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
 registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
-registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_pass_tree.loft
+registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_type_deps.loft
 registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
 registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
 registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft

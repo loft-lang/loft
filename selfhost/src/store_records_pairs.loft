@@ -273,6 +273,67 @@ pub fn rel_get(st: State, p: Place, q: Place) -> vector<Combo> {
   kept
 }
 
+// The capture slots of the record(s) `w` names.
+fn slot_offsets(st: State, w: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for sk in stores_of(state_pts(st, w)) {
+    sm = slot_map_get(st.slots, sk);
+    if sm != null {
+      for sv in sm! { out = iset_add(out, sv.off); }
+    }
+  }
+  out
+}
+
+// The fn-ref `x` was just bound to a build that fills the record `w`: what each capture slot holds
+// occurs with `x` naming that record.  A loop fills one record again in every pass, so where a
+// pass skips the build the slot still names an earlier pass's capture, beside an `x` that names
+// another closure; a join of the two keeps them apart.
+// `LOFT_RECORDS_NO_CALLED_SLOT=1` records nothing: a call then reads every value of a slot.
+pub fn pairs_fn_ref_bound(r: Run, st: State, x: integer) {
+  w: integer? = null;
+  for fe in r.fn_record {
+    if fe.fn_var == x { w = fe.rec_var; }
+  }
+  if w == null || pairs_off() || env_on("LOFT_RECORDS_NO_CALLED_SLOT") {
+    return;
+  }
+  for off in slot_offsets(st, w!) {
+    p = place_slot(w!, off);
+    q = place_var(x);
+    st.rel = rel_raw_put(st.rel, p, q, product(st, p, q));
+  }
+}
+
+// The captures a call through the fn-ref `g` reads, `w` being the record its builds fill: of a
+// slot with a kept pair, what it holds while `g` names that record, or may.
+pub fn held_by_called(st: State, g: integer, w: integer) -> vector<Pt> {
+  skipped: vector<Pt> = [];
+  read = vpts_get(st.field_captures, w) ?? [];
+  for off in slot_offsets(st, w) {
+    p = place_slot(w, off);
+    q = place_var(g);
+    kept = rel_raw_has(st.rel, p, q);
+    cs = if kept { rel_get(st, p, q) } else { [] };
+    for rv in place_values(st, p) {
+      seen = false;
+      with_g = false;
+      for c in cs {
+        if pt_eq(c.rec, rv.rec) && pt_eq(c.a, rv.val) {
+          seen = true;
+          if pt_eq(c.b, rv.rec) || c.b.kind == PT_UNKNOWN { with_g = true; }
+        }
+      }
+      if seen && !with_g { skipped = pts_add(skipped, rv.val); } else { read = pts_add(read, rv.val); }
+    }
+  }
+  out: vector<Pt> = [];
+  for h in held_by_record(st, w, null) {
+    if pts_has(read, h) || !pts_has(skipped, h) { out = pts_add(out, h); }
+  }
+  out
+}
+
 pub fn forget_var(st: State, v: integer) {
   if len(st.rel) == 0 {
     return;
@@ -591,7 +652,7 @@ fn pairs_bound_from_slot(r: Run, st: State, x: integer, slot: Place) -> integer?
 }
 
 pub fn pairs_slot_written(r: Run, st: State, r_var: integer, off: integer?, src: integer?, is_null: boolean) {
-  if len(r.pairs) == 0 {
+  if len(r.pairs) == 0 && len(st.rel) == 0 {
     return;
   }
   mine: vector<PlacePair> = [];

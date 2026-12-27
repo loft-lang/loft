@@ -7,8 +7,104 @@
 
 use super::{Parser, Type, Value, v_block, v_set};
 use crate::data::Deps;
+use crate::lexer::Position;
 
 impl Parser {
+    /// loft#3151 — a tuple returned through a record is written member by member, so each member is
+    /// a store into a declared field and is asked what a field's store is
+    /// ([`Parser::field_store_mismatch`]).  Reports a tuple with one that does not fit, or with
+    /// another number of members, and answers `true`.  Asked by both return sites.
+    pub(crate) fn returned_tuple_misfit(
+        &mut self,
+        t: &Type,
+        result: &Type,
+        context: &str,
+        pos: &Position,
+    ) -> bool {
+        if self.first_pass || !self.tuple_misfit(result, t) {
+            return false;
+        }
+        let declared = self
+            .tuple_hint_type(result)
+            .unwrap_or_else(|| result.clone());
+        self.refuse_convert(context, t, &declared, pos);
+        true
+    }
+
+    /// Has the tuple `have` a member that does not go into its member of `want`, or another number
+    /// of them?  Asked of a returned tuple and of one written whole through a `&` link.
+    pub(crate) fn tuple_misfit(&mut self, want: &Type, have: &Type) -> bool {
+        // The same key is the same tuple: a record shared by two modules' tuples keeps the members
+        // of the one that made it (`@FR-G-Key`), which are not this tuple's own.
+        let shared = matches!((have.base(), want), (Type::Tuple(elems), Type::Reference(d, _))
+            if self.data.tuple_key(elems) == self.data.def(*d).name());
+        !shared && self.tuple_members_fit(want, have) == Some(false)
+    }
+
+    /// The store each member of a returned tuple owes before the record is written from it, as a
+    /// tuple stored anywhere else does: a narrow member its fit (`@FR-I-Narrow`), a wider one its
+    /// conversion (`@FR-C-Tuple` over `@FR-C-Num`, loft#3153).
+    pub(crate) fn store_returned_members(&mut self, tail: &mut Value, have: &Type, want: &Type) {
+        if self.first_pass {
+            return;
+        }
+        let (Some(have), Some(want)) = (self.tuple_elems(have), self.tuple_elems(want)) else {
+            return;
+        };
+        self.narrow_tuple_members(tail, &want, &have);
+        self.widen_tail_members(tail, &have, &want);
+    }
+
+    /// Each literal the tail ends in, its members at the declared types.  A tuple in a variable is
+    /// converted where it is read, below.
+    fn widen_tail_members(&mut self, tail: &mut Value, have: &[Type], want: &[Type]) {
+        match tail {
+            Value::Span(b) => self.widen_tail_members(&mut b.1, have, want),
+            Value::If(_, then_branch, else_branch) => {
+                self.widen_tail_members(then_branch, have, want);
+                self.widen_tail_members(else_branch, have, want);
+            }
+            Value::Block(b) => {
+                if let Some(last) = b.operators.last_mut() {
+                    self.widen_tail_members(last, have, want);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.widen_tail_members(last, have, want);
+                }
+            }
+            Value::Tuple(members) => {
+                for (member, (h, w)) in members.iter_mut().zip(have.iter().zip(want)) {
+                    if !self.member_changes_representation(h, w) {
+                        continue;
+                    }
+                    if matches!(member.unspan(), Value::Tuple(_))
+                        && let (Some(h), Some(w)) = (self.tuple_elems(h), self.tuple_elems(w))
+                    {
+                        self.widen_tail_members(member, &h, &w);
+                    } else {
+                        self.convert(member, h, w);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Does each member of the tuple `have` go into its member of the tuple `want`?  `None` where
+    /// one of them is no tuple.
+    fn tuple_members_fit(&mut self, want: &Type, have: &Type) -> Option<bool> {
+        let (want, have) = (self.tuple_elems(want)?, self.tuple_elems(have)?);
+        Some(
+            want.len() == have.len()
+                && want.iter().zip(&have).all(|(w, h)| {
+                    self.tuple_members_fit(w, h)
+                        .unwrap_or_else(|| !self.field_store_mismatch("=", u16::MAX, w, h))
+                }),
+        )
+    }
+
     /// loft#1742 — a heap-carrying tuple returned straight from a CALL arrives in its stored
     /// spelling (`__tuple<text,integer>`), which the return's tuple rewrite does not take, so a
     /// member widening into the declared `__tuple<text,float>` (`@FR-C-Num`) failed `convert`.
@@ -75,116 +171,6 @@ impl Parser {
         self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, tail);
     }
 
-    /// loft#3151 — a returned tuple built straight into its stored record passes no `convert`, so
-    /// its members are held to the declared ones here, as the fields of a struct literal are.
-    pub(crate) fn validate_tuple_members(
-        &mut self,
-        context: &str,
-        have: &Type,
-        stored: &Type,
-        at: &crate::lexer::Position,
-    ) {
-        if self.tuple_members_mismatch(have, stored) {
-            let want = Type::Tuple(self.stored_tuple_elements(stored.base()));
-            self.validate_convert(context, have, &want, at);
-        }
-    }
-
-    /// loft#3153, `@FR-C-Num` — the members of a tuple written in place change their representation
-    /// (`integer` → `float`) before they are copied into the stored record at its own types.  A
-    /// tuple in a variable is converted where it is read, in `rewrite_tail_tuple_with_work_ref`.
-    pub(crate) fn convert_tuple_leaves(&mut self, tail: &mut Value, have: &Type, stored: &Type) {
-        if self.first_pass || !self.changes_representation(have, stored) {
-            return;
-        }
-        match tail {
-            Value::Span(b) => self.convert_tuple_leaves(&mut b.1, have, stored),
-            Value::If(_, yes, no) => {
-                self.convert_tuple_leaves(yes, have, stored);
-                self.convert_tuple_leaves(no, have, stored);
-            }
-            Value::Block(b) => {
-                if let Some(last) = b.operators.last_mut() {
-                    self.convert_tuple_leaves(last, have, stored);
-                }
-            }
-            Value::Insert(ops) => {
-                if let Some(last) = ops.last_mut() {
-                    self.convert_tuple_leaves(last, have, stored);
-                }
-            }
-            Value::Tuple(members) => {
-                let Type::Tuple(from) = have.base().clone() else {
-                    return;
-                };
-                let to = self.stored_tuple_elements(stored.base());
-                for ((m, f), t) in members.iter_mut().zip(&from).zip(&to) {
-                    if self.member_changes_representation(f, t) {
-                        self.convert(m, f, t);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// A call that answers a stack tuple is held in a local, so its members can be read one by
-    /// one into the record a `&(…)` link names.  Left bare, nothing was built and `w = g()` wrote
-    /// nothing.
-    pub(crate) fn hold_called_tuples(&mut self, value: &mut Value) {
-        if self.first_pass {
-            return;
-        }
-        match value {
-            Value::Span(b) => self.hold_called_tuples(&mut b.1),
-            Value::If(_, yes, no) => {
-                self.hold_called_tuples(yes);
-                self.hold_called_tuples(no);
-            }
-            Value::Block(b) => {
-                if let Some(last) = b.operators.last_mut() {
-                    self.hold_called_tuples(last);
-                }
-            }
-            Value::Insert(ops) => {
-                if let Some(last) = ops.last_mut() {
-                    self.hold_called_tuples(last);
-                }
-            }
-            Value::Call(d, _) => {
-                let answered = self.data.def(*d).returned().clone();
-                if matches!(answered.base(), Type::Tuple(_)) {
-                    let tp = answered.base().without_deps();
-                    let tmp = self.create_unique("_tcall", &tp);
-                    *value = v_block(
-                        vec![v_set(tmp, value.clone()), Value::Var(tmp)],
-                        tp,
-                        "ref_tuple_call",
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(crate) fn tuple_members_mismatch(&mut self, have: &Type, want: &Type) -> bool {
-        let Type::Tuple(from) = have.base() else {
-            return self.field_store_mismatch("=", u16::MAX, want, have);
-        };
-        let to = match want.base() {
-            Type::Tuple(m) => m.clone(),
-            Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => {
-                self.stored_tuple_elements(want.base())
-            }
-            _ => return self.field_store_mismatch("=", u16::MAX, want, have),
-        };
-        from.len() != to.len()
-            || from
-                .iter()
-                .zip(&to)
-                .any(|(f, t)| self.tuple_members_mismatch(f, t))
-    }
-
     /// `@FR-F-Ret`, @C155 — a tail leaf that is a CALL answering this same stored tuple
     /// (`if n == 0 { (p, n) } else { tp(n - 1, p) }`) arrives unboxed: `{tuple_unbox __ref_b =
     /// call(…, __ref_a); (__ref_b.0, …)}`, which the member copy below then writes into `w`.
@@ -235,6 +221,32 @@ impl Parser {
             "one_buffer_chain",
         );
         true
+    }
+
+    /// A tail that stays as it is where a tuple is built into its record: one that leaves, one that
+    /// answers a record already, or an absent one.  A tuple left standing would be dropped, and the
+    /// record read unfilled with nothing said, so any other form is a defect of the compiler.  (A
+    /// variable, a member or a call that answers a tuple is taken by `stack_tuple_leaf_in` first.)
+    fn expect_no_tuple_left(&self, tail: &Value) {
+        let known = matches!(
+            tail.unspan(),
+            Value::Null
+                | Value::Return(_)
+                | Value::Break(_)
+                | Value::Continue(_)
+                | Value::Call(..)
+                | Value::CallRef(..)
+                | Value::Var(_)
+                | Value::TupleGet(..)
+        );
+        assert!(
+            known
+                || self.first_pass
+                || self.lexer.diagnostics().level() >= crate::diagnostics::Level::Error,
+            "internal compiler error — `{}` builds a tuple as a record from a form the builder does \
+             not know: {tail:?}",
+            self.data.def(self.context).name()
+        );
     }
 
     #[expect(
@@ -313,7 +325,7 @@ impl Parser {
                 *tail = Value::Tuple(members);
             }
         }
-        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.vars) {
+        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
             let src = tail.clone();
             let mut ops = vec![
                 crate::data::v_set(w, Value::Null),
@@ -334,6 +346,7 @@ impl Parser {
         let elements = match std::mem::replace(tail, Value::Null) {
             Value::Tuple(elems) => elems,
             other => {
+                self.expect_no_tuple_left(&other);
                 *tail = other;
                 return;
             }

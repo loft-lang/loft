@@ -33,7 +33,7 @@ pub struct Manifest {
 }
 
 // `line` up to a `#` that is not inside a string.
-fn before_comment(line: text) -> integer {
+pub fn before_comment(line: text) -> integer {
   quoted = false;
   skip = false;
   for i in 0..size(line) {

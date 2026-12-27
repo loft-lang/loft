@@ -625,6 +625,7 @@ pub fn compile_bundle_with_placed(
       el::load_base(ne, base, upto, types_upto);
       ne
     };
+    if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry();
     for ln in active_src.split('\n') {
       e.lines += [ln];

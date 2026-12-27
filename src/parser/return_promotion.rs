@@ -2039,9 +2039,10 @@ impl Parser {
                     } else {
                         unreachable!()
                     };
-                    self.validate_tuple_members("return", &t, &r_type, &expr_start.position);
-                    self.convert_tuple_leaves(&mut v, &t, &r_type);
-                    self.rewrite_tail_tuple_to_synthetic_struct(synthetic_d_nr, &mut v);
+                    if !self.returned_tuple_misfit(&t, &r_type, "return", &expr_start.position) {
+                        self.store_returned_members(&mut v, &t, &r_type);
+                        self.rewrite_tail_tuple_to_synthetic_struct(synthetic_d_nr, &mut v);
+                    }
                     true
                 };
             // @FR-N-Store: an explicit `return` is a STORE into the caller's non-null return

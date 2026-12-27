@@ -868,8 +868,9 @@ pub fn write_tuple_link(e: el::El, vars: el_vars::Vars, v: integer, td: integer,
     return ex(ir::NdNull, ir::TyVoid);
   }
   want = ir::TyTuple { elems: [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }] };
-  narrowed = el_convert::narrow_tuple_store(e, vars, el_ir::unspan(x.code), x.tp, want);
-  code = el_convert::convert_tuple_leaves(e, vars, narrowed, x.tp, want);
+  // (An element read hands the place itself on: its members are read off the element.)
+  read = unbox_tuple_element(e, vars, x) ?? x;
+  code = store_returned_members(e, vars, el_ir::unspan(read.code), read.tp, want);
   built = el_expressions::boxed_tail_into(e, vars, code, w, td);
   if built == null {
     el::refuse(e, "a tuple written through a `&` link, of a form with no record");
@@ -2013,7 +2014,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[te!] is SIndex);
       is_tvtr = match el_ir::unspan(x.code) { NdBlock { block: tvb0 } => len(tvb0) > 0 && tvb0[0].name == "tvtupleread", _ => false };
       tcall_subj = !elem_read && !is_tvtr && !is_idx_p1;
-      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyTuple) || (el_types::base(mt) is TyVector) || keyed_kind(el_types::base(mt)) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, el_types::base(mt)) >= 0) || el_convert::struct_enum(el_types::base(mt))) {
+      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((el_types::base(mt) is TyText) || is_scalar(el_types::base(mt)) || (el_types::base(mt) is TyTuple) || (el_types::base(mt) is TyVector) || keyed_kind(el_types::base(mt)) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, el_types::base(mt)) >= 0) || el_convert::struct_enum(el_types::base(mt))) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {
           el_vars::set_var_type(vars, tw, x.tp);
@@ -2411,7 +2412,7 @@ pub fn has_tvnull(n: ir::Node) -> boolean {
 // synthetic struct?  A tuple LOCAL counts as a literal does: a `??` binds its subject to a
 // local, so `v[i] ?? (0, "none")` meets the join as a local on one arm and a literal on the
 // other, and both arms are boxed alike (loft#821).
-fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
+pub fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
   match el_ir::unspan(v) {
     NdReturn { inner } => {
       rr = yields_stack_tuple(e, inner, vars, true);
@@ -2419,6 +2420,7 @@ fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean
     },
     NdTuple { items: _ } => tail,
     NdVar { n } => tail && n >= 0 && n < len(vars.vars) && (el_types::base(el_vars::tp(vars, n)) is TyTuple),
+    NdTupleGet { var: gv, idx: gi } => tail && gv >= 0 && gv < len(vars.vars) && match el_types::base(el_vars::tp(vars, gv)) { TyTuple { elems: ge } => el_types::base(ge[gi] ?? ir::TyVoid) is TyTuple, _ => false },
     NdCallRef { var, args: _ } => tail && var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyTuple, _ => false },
     NdCall { def_nr, args } => tail && def_nr >= 0 && def_nr < len(e.b.data.definitions) && ((el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyTuple) || ((el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable") && len(args) == 3 && match el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(args[0]!))) { TyVector { inner: yvi } => el_types::base(yvi) is TyTuple, _ => false })),
     NdIf { cond: _, t, f } => {
@@ -2810,6 +2812,129 @@ pub fn tuple_hint_type(e: el::El, tp: ir::TypeT) -> ir::TypeT {
     _ => {}
   }
   ir::TyVoid
+}
+
+// `Parser::returned_tuple_misfit` (loft#3151): a tuple returned through a record is written member
+// by member, so each member is a store into a declared field.  Reports a tuple with one that does
+// not fit, or with another number of members, at node `n`, and answers true.
+pub fn returned_tuple_misfit(e: el::El, vars: el_vars::Vars, t: ir::TypeT, result: ir::TypeT, context: text, n: integer) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  if !(el_types::base(result) is TyReference) || !tuple_misfit(e, vars, result, t) {
+    return false;
+  }
+  declared = tuple_hint_type(e, result);
+  el::diag_error(e, el_ex_null::node_start(e, n), "expected {el_dispatch::source_type_name(e, declared)}, got {el_dispatch::source_type_name(e, el_types::without_deps(t))} on {context}");
+  true
+}
+
+// `Parser::tuple_misfit`: has the tuple `have` a member that does not go into its member of `want`,
+// or another number of them?  Asked of a returned tuple and of one written whole through a `&` link.
+pub fn tuple_misfit(e: el::El, vars: el_vars::Vars, want: ir::TypeT, have: ir::TypeT) -> boolean {
+  given = match el_types::base(have) { TyTuple { elems } => elems, _ => return false };
+  td = match el_types::base(want) { TyReference { n: rn } => rn, _ => -1 };
+  // The same key is the same tuple: a record shared by two modules' tuples keeps the members of
+  // the one that made it (`@FR-G-Key`), which are not this tuple's own.
+  if td >= 0 && el_types::tuple_def_of(e, [for m in given { el_types::without_deps(m) }]) == td {
+    return false;
+  }
+  !tuple_members_fit(e, vars, tuple_hint_type(e, want), have)
+}
+
+// `Parser::store_returned_members`: the store each member of a returned tuple owes before the
+// record is written from it, as a tuple stored anywhere else does — a narrow member its fit
+// (`@FR-I-Narrow`), a wider one its conversion (`@FR-C-Tuple` over `@FR-C-Num`, loft#3153).
+pub fn store_returned_members(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT, want: ir::TypeT) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  hs = match tuple_hint_type(e, have) { TyTuple { elems: he } => he, _ => return code };
+  ws = match tuple_hint_type(e, want) { TyTuple { elems: we } => we, _ => return code };
+  widen_tail_members(e, vars, el_convert::narrow_tuple_members(e, vars, code, ws, hs), hs, ws)
+}
+
+// `Parser::widen_tail_members`: each literal the tail ends in, its members at the declared types.
+// A tuple in a variable is converted where it is read (`boxed_tail_into`).
+fn widen_tail_members(e: el::El, vars: el_vars::Vars, code: ir::Node, hs: vector<ir::TypeT>, ws: vector<ir::TypeT>) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: widen_tail_members(e, vars, inner, hs, ws) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: widen_tail_members(e, vars, t, hs, ws), f: widen_tail_members(e, vars, f, hs, ws) },
+    NdBlock { block } => {
+      b0 = block[0];
+      if len(b0.operators) == 0 {
+        return code;
+      }
+      b0.operators[len(b0.operators) - 1] = widen_tail_members(e, vars, b0.operators[len(b0.operators) - 1]!, hs, ws);
+      ir::NdBlock { block: [b0] }
+    },
+    NdTuple { items } => {
+      out: vector<ir::Node> = [];
+      for it in items {
+        h = hs[it#index] ?? ir::TyVoid;
+        w = ws[it#index] ?? ir::TyVoid;
+        if !el_convert::member_changes(e, h, w) {
+          out += [it];
+        } else if el_ir::unspan(it) is NdTuple {
+          hn = match tuple_hint_type(e, h) { TyTuple { elems: hne } => hne, _ => [] };
+          wn = match tuple_hint_type(e, w) { TyTuple { elems: wne } => wne, _ => [] };
+          out += [widen_tail_members(e, vars, it, hn, wn)];
+        } else if tuple_hint_type(e, w) is TyTuple {
+          wd = match tuple_hint_type(e, w) { TyTuple { elems: wde } => wde, _ => [] };
+          out += [el_ex_closure::tuple_declared(e, vars, ex(it, tuple_hint_type(e, h)), wd) ?? it];
+        } else {
+          // A `τ?` member's null converts to the null of the type it is stored as.
+          out += [el_convert::convert(e, vars, it, el_types::base(h), el_types::base(w), false) ?? it];
+        }
+      }
+      ir::NdTuple { items: out }
+    },
+    _ => code
+  }
+}
+
+// `Parser::tuple_members_fit`: does each member of the tuple `have` go into its member of `want`?
+fn tuple_members_fit(e: el::El, vars: el_vars::Vars, want: ir::TypeT, have: ir::TypeT) -> boolean {
+  ws = match want { TyTuple { elems: we } => we, _ => return true };
+  hs = match tuple_hint_type(e, have) { TyTuple { elems: he } => he, _ => return true };
+  if len(ws) != len(hs) {
+    return false;
+  }
+  for w in ws {
+    h = hs[w#index] ?? ir::TyVoid;
+    if tuple_hint_type(e, w) is TyTuple && tuple_hint_type(e, h) is TyTuple {
+      if !tuple_members_fit(e, vars, tuple_hint_type(e, w), h) {
+        return false;
+      }
+    } else if !member_fits(e, vars, w, h) {
+      return false;
+    }
+  }
+  true
+}
+
+// `Parser::field_store_mismatch`, asked of one member.
+fn member_fits(e: el::El, vars: el_vars::Vars, want: ir::TypeT, have: ir::TypeT) -> boolean {
+  wb = el_types::base(want);
+  hb = el_types::base(have);
+  if el_types::is_unknown(want) || el_types::is_unknown(have) || wb is TyNever || have is TyNever {
+    return true;
+  }
+  if have is TyNull {
+    return !(wb is TyFunction);
+  }
+  if el_convert::narrowing_store(hb, wb) || el_types::is_equal(e, el_types::without_deps(hb), el_types::without_deps(wb)) {
+    return true;
+  }
+  // (Equal ones are answered above.)
+  if el_ex_base::keyed_kind(wb) {
+    he = match hb { TyVector { inner } => struct_ref(e, inner), _ => -1 };
+    return he >= 0 && he == el_types::keyed_elem(wb);
+  }
+  if el_types::type_var(e, wb) >= 0 || el_types::type_var(e, hb) >= 0 {
+    return false;
+  }
+  el_convert::convert_admitting(e, vars, ir::NdNull, have, want) != null
 }
 
 fn peel_leaf_tuple_lhs(e: el::El, node: ir::Node) -> ir::Node {

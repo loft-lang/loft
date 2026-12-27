@@ -926,7 +926,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   converted = false;
   // A function body's tail is a store into its result (`convert_store`): converted to it, and
   // the body typed as the result even where the two are equal (a `u8` tail of `-> integer`).
-  if context == "return from block" && len(l) > 0 && el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t)) {
+  if context == "return from block" && len(l) > 0 && el_convert::plain_scalar(el_types::base(result)) && (el_convert::plain_scalar(el_types::base(t)) || el_convert::asks_flag(t, result) || (el_types::base(result) is TyBoolean && el_convert::plain_enum(el_types::base(t)))) {
     if el_types::is_equal(e, result, t) {
       // `convert`'s discharge guard is asked of an equal store too (`range_guard_inside_discharge`).
       g: ir::Node? = null;
@@ -994,16 +994,18 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // `validate_convert` at a body's tail: a value no conversion brings to the declared result.
   if context == "return from block" && len(l) > 0 {
-    if el_convert::refuse_empty_vector(e, el_ex_literal::syntax_tail_lit(e, n), result) || el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    // (A tuple is asked by `returned_tuple_misfit`, below.)
+    if el_convert::refuse_empty_vector(e, el_ex_literal::syntax_tail_lit(e, n), result) || !(el_types::base(t) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
       t = result;
-    } else if el_types::base(t) is TyTuple && el_types::base(result) is TyReference {
-      l = l[..-1] + [el_convert::convert_tuple_leaves(e, vars, l[-1]!, t, result)];
     }
   }
   // `@FR-Op-EnumNum` (`validate_convert` at a body's tail): a plain enum is no integer — a
   // `Kind` tail of `-> integer` is refused with the cure, and the body typed as its result.
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(t is TyOptional) && el_convert::plain_enum(el_types::base(t)) && el_types::base(result) is TyInteger {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    t = result;
+  }
+  if context == "return from block" && len(l) > 0 && !keep_ref_ret && el_ex_tuple::returned_tuple_misfit(e, vars, t, result, context, stmts[-1] ?? n) {
     t = result;
   }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::report_same_named_pair(e, result, t, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
@@ -1015,7 +1017,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
-  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(t, result) {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
@@ -1033,6 +1035,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // (A tuple tail is a store into the result's members: `narrow_tuple_members`.)
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(result) is TyTuple {
     l = l[..-1] + [el_convert::narrow_tuple_store(e, vars, l[-1]!, t, result)];
+  } else if !e.first_pass && context == "return from block" && len(l) > 0 && !keep_ref_ret && el_types::base(t) is TyTuple {
+    l = l[..-1] + [el_ex_tuple::store_returned_members(e, vars, l[-1]!, t, result)];
   }
   // …and takes the declared result's range (`guard_declared_range`) where no conversion ran.
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
@@ -1686,7 +1690,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         vp_elem_kt = el::def(e, vpd).known_type;
         vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
-        vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }]);
+        vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }, ir::NdInt { n: 0 }]);
       }
       vpn = el_types::elem_name(e, vpt);
       if vpn != "" && el_schema::wants_vector_def(e, vpn) {
@@ -2978,6 +2982,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if wtd >= 0 && e.p.nodes[rhs!] is STupleLit {
       return el_ex_tuple::write_tuple_link(e, vars, wpv, wtd, el_ex_tuple::eval_expected_tuple(e, vars, wtd, rhs!), rhs!);
     }
+    // (Any other value through a link LOCAL: a tuple is built as the link's record the same way, a
+    // record copied.  A parameter's are written below.)
+    if wtd >= 0 && !vars.vars[wpv].argument && !match e.p.nodes[rhs!] { SUnary { op: wuo } => wuo == "&", _ => false } {
+      warl = el_ex_assign_link::assign_amp_record_link(e, vars, op, wpv, rhs!);
+      if warl != null {
+        return warl!;
+      }
+    }
   }
   // A local a closure writes lives in its cell (`@FR-L-CapWrite`), written through it.
   boxed = el_cell::assign(e, vars, op, target, rhs!);
@@ -3204,7 +3216,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return el_ex_tuple::assign_text_link_null(e, vars, v);
     }
     if !el_types::is_unknown(x.tp) && !(el_types::peel_link(el_types::base(x.tp)) is TyText) {
-      refuse_known(e, x.tp, "a text link given a value of this type: {type_kind(x.tp)}");
+      if !el_convert::refuse_link_apart(e, vars, v, x.tp, rhs!) {
+        refuse_known(e, x.tp, "a text link given a value of this type: {type_kind(x.tp)}");
+      }
       return ex(ir::NdNull, ir::TyVoid);
     }
     if el_ex_vector::store_text_link(vars, v) {
@@ -3335,8 +3349,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (The bind of a local link marks no slot as defined: the link it recorded, on the second pass, says
   // that a tuple written through it declares nothing.)
   bound_link = link && !re_point && ended_bind != v && (e.first_pass || el_vars::links_a_local(vars, v));
-  linked_tuple = bound_link && link_rd >= 0 && starts_with(el::def(e, link_rd).name, "__tuple<");
-  if link && link_rd >= 0 && (!declaring || linked_tuple) {
+  if link && link_rd >= 0 && !declaring {
     link_inner = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     is_senum = el_types::base(link_inner) is TyEnum;
     // (A record literal written through the link is built into it — `parse_object` with the link

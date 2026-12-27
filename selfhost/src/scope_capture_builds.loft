@@ -991,7 +991,7 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
   if !rebound {
     c = join_capture_witness(b, f, builds, v);
-    if c < 0 || !adoption_build_is_conditional(builds, c) {
+    if c < 0 || !adoption_build_is_conditional(f, builds, c) {
       return slots;
     }
   }
@@ -1065,11 +1065,22 @@ pub fn rebound_capture_slots(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
   slots
 }
 
+// Is `v` what capture `c` views, by its type?  A bind that names no root (`m = many(7)[0]!`)
+// records no backing, and `backs_an_adopted_capture` reads the type for it.
+pub fn viewed_without_a_backing(f: ir::Function, builds: CaptureBuilds, c: integer, v: integer) -> boolean {
+  scope_scan::get(builds.backing, c) < 0 && len(scope_scan::list_of(builds.join_arms_at_build, c)) == 0 && scope_fn::has(backing_chain(f, c), v)
+}
+
 // Does the build that adopted `v`'s
 // store sit in a branch (a struct capture naming `v`, or a collection capture backed by it)?
-pub fn adoption_build_is_conditional(builds: CaptureBuilds, v: integer) -> boolean {
+pub fn adoption_build_is_conditional(f: ir::Function, builds: CaptureBuilds, v: integer) -> boolean {
   if scope_fn::has(builds.built_conditionally, v) {
     return true;
+  }
+  for c in 0..scope_fn::count(f) {
+    if scope_fn::has(builds.built_conditionally, c) && viewed_without_a_backing(f, builds, c, v) {
+      return true;
+    }
   }
   for bk in builds.backing {
     if bk == v && scope_fn::has(builds.built_conditionally, bk#index) {

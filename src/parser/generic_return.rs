@@ -9,7 +9,7 @@ use super::control::view_return_copy_off;
 use super::return_delivery::RefDelivery;
 use super::text_return::{BorrowVia, OwnedVia, TextReturn};
 use super::{Parser, Type, Value};
-use crate::data::Deps;
+use crate::data::{Data, Deps};
 
 impl Parser {
     /// `parse_block`'s `do_if_acc` gate, asked about a MONOMORPH.
@@ -62,7 +62,7 @@ impl Parser {
             && bl
                 .operators
                 .iter()
-                .any(|op| Self::yields_stack_tuple(op, &self.vars, true))
+                .any(|op| Self::yields_stack_tuple(op, &self.data, &self.vars, true))
         {
             let synth_ref = Type::Reference(synth, Deps::none());
             let w = self.vars.work_refs(&synth_ref, &mut self.lexer);
@@ -88,43 +88,47 @@ impl Parser {
     /// bare leaf counts) rather than a statement (where only a `return` counts)?
     pub(crate) fn yields_stack_tuple(
         v: &Value,
+        data: &Data,
         vars: &crate::variables::Function,
         tail: bool,
     ) -> bool {
         match v.unspan() {
-            Value::Return(inner) => Self::yields_stack_tuple(inner, vars, true),
+            Value::Return(inner) => Self::yields_stack_tuple(inner, data, vars, true),
             Value::Tuple(_) => tail,
             // A local of tuple type, and a CALL answering a stack tuple — a callback
             // `f: fn(T) -> U` at a pure-value tuple keeps the bare tuple ABI, so `-> U { f(x) }`
             // hands one up where the instance returns the record.
-            Value::Var(_) | Value::CallRef(..) => {
-                tail && Self::stack_tuple_leaf_in(v, vars).is_some()
+            Value::Var(_) | Value::TupleGet(..) | Value::Call(..) | Value::CallRef(..) => {
+                tail && Self::stack_tuple_leaf_in(v, data, vars).is_some()
             }
             Value::If(_, t, e) => {
-                Self::yields_stack_tuple(t, vars, tail) || Self::yields_stack_tuple(e, vars, tail)
+                Self::yields_stack_tuple(t, data, vars, tail)
+                    || Self::yields_stack_tuple(e, data, vars, tail)
             }
             Value::Block(b) | Value::Loop(b) => {
                 let n = b.operators.len();
                 b.operators
                     .iter()
                     .enumerate()
-                    .any(|(i, op)| Self::yields_stack_tuple(op, vars, tail && i + 1 == n))
+                    .any(|(i, op)| Self::yields_stack_tuple(op, data, vars, tail && i + 1 == n))
             }
             Value::Insert(ops) => {
                 let n = ops.len();
                 ops.iter()
                     .enumerate()
-                    .any(|(i, op)| Self::yields_stack_tuple(op, vars, tail && i + 1 == n))
+                    .any(|(i, op)| Self::yields_stack_tuple(op, data, vars, tail && i + 1 == n))
             }
             _ => false,
         }
     }
 
     /// The member types of a LEAF that is a stack tuple without being written as one: a local
-    /// of tuple type, or a fn-ref call whose function type answers a stack tuple.  `None` for
+    /// of tuple type, a tuple member of one, or a call whose function answers a stack tuple, by
+    /// its name or through a function value.  `None` for
     /// anything else, a tuple literal included (the literal path writes it member by member).
     pub(super) fn stack_tuple_leaf_in(
         v: &Value,
+        data: &Data,
         vars: &crate::variables::Function,
     ) -> Option<Vec<Type>> {
         let tp = match v.unspan() {
@@ -132,6 +136,13 @@ impl Parser {
             Value::CallRef(f, _) if (*f as usize) < vars.count() as usize => {
                 match vars.tp(*f).base() {
                     Type::Function(_, ret, ..) => (**ret).clone(),
+                    _ => return None,
+                }
+            }
+            Value::Call(d, _) => data.def(*d).returned().clone(),
+            Value::TupleGet(x, i) if (*x as usize) < vars.count() as usize => {
+                match vars.tp(*x).base() {
+                    Type::Tuple(members) => members.get(*i as usize)?.clone(),
                     _ => return None,
                 }
             }

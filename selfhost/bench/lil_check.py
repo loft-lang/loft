@@ -58,6 +58,7 @@ elaborated once for both halves, where the `run_front` shim elaborates it once p
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
 import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, zlib
+import c_tables
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -689,22 +690,23 @@ def _harness_images(env):
 
 
 def _harness_kernels(env):
-    """`LOFT_SELFHOST_KERNELS` for the port's own tests: `<kernel>.c`, the C the Rust compiler
-    writes for each program of `selfhost/kernels/`, and `<kernel>.store`, its image, as
-    `tests/selfhost.rs` makes them.  Its other kinds (the slots, the C tables) are not made here: a
-    test that reads one of those needs it added to `one`."""
+    """`LOFT_SELFHOST_KERNELS` for the port's own tests: what the Rust compiler makes of each
+    program of `selfhost/kernels/`, as `tests/selfhost.rs` makes it — its image, its run image,
+    its slots, its C, and the C's type table and default images."""
     kernels = sorted(glob.glob(os.path.join(ROOT, "selfhost", "kernels", "*.loft")))
+    kinds = [("--emit-image", ".store"), ("--emit-run-image", ".run"),
+             ("introspect --show-slots --slots-out", ".slots"), ("--emit-c", ".c")]
 
     def one(tmp, kernel):
-        stem = os.path.splitext(os.path.basename(kernel))[0]
-        for flag, kind, more in (("--emit-c", "c", {"LOFT_NO_COMPLETE_WRITE": "1"}),
-                                 ("--emit-image", "store", {})):
-            r = subprocess.run([HARNESS_LOFT, flag, os.path.join(tmp, f"{stem}.{kind}"), kernel],
-                               cwd=ROOT, env={**env, "LOFT_NO_CACHE": "1", **more},
+        stem = os.path.join(tmp, os.path.splitext(os.path.basename(kernel))[0])
+        for flags, ext in kinds:
+            r = subprocess.run([HARNESS_LOFT, *flags.split(), stem + ext, kernel], cwd=ROOT,
+                               env={**env, "LOFT_NO_CACHE": "1", "LOFT_NO_COMPLETE_WRITE": "1"},
                                capture_output=True, text=True)
             if r.returncode != 0:
-                return (f"loft wrote no {stem}.{kind} of the kernel {stem} the port's tests read: "
-                        f"{r.stderr.strip()}")
+                return (f"loft made no {os.path.basename(stem)}{ext} of the kernel the port's tests "
+                        f"read: {r.stderr.strip()}")
+        c_tables.write_beside(stem + ".c")
         return ""
 
     def make(tmp):
@@ -713,8 +715,9 @@ def _harness_kernels(env):
 
     with _HARNESS_LOCK:
         if "kernels" not in _HARNESS_MEMO:
-            made_from = b"c, store\0"
-            for source in kernels + sorted(glob.glob(os.path.join(ROOT, "default", "*.loft"))):
+            made_from = b""
+            for source in [*kernels, *sorted(glob.glob(os.path.join(ROOT, "default", "*.loft"))),
+                           c_tables.__file__]:
                 with open(source, "rb") as fh:
                     made_from += source.encode("utf-8") + b"\0" + fh.read() + b"\0"
             _HARNESS_MEMO["kernels"] = {
@@ -731,6 +734,9 @@ def _base_cell_env_for(src, base_env):
         cenv.update(_harness_images(base_env))
     if "LOFT_SELFHOST_KERNELS" in src:
         cenv.update(_harness_kernels(base_env))
+    if "LOFT_SELFHOST_LOFT" in src:
+        # The program running such a test is a tool of the port, with no `loft` beside it.
+        cenv["LOFT_SELFHOST_LOFT"] = os.path.abspath(HARNESS_LOFT)
     m = STORE_LIMIT_RE.search(src)
     if m:
         cenv["LOFT_STORE_LIMIT"] = m.group(1)
@@ -2250,11 +2256,27 @@ def parse_shard(spec):
     return k, n
 
 
+# Programs that take minutes each, dealt over the shards in turn: a hash put three of them in one,
+# which spent its time on them and left other programs unreached.
+LONG_PROGRAMS = [
+    "selfhost/tests/lower_test.loft",
+    "selfhost/tests/types_test.loft",
+    "selfhost/tests/narrow_test.loft",
+    "selfhost/tests/run_test.loft",
+    "selfhost/tests/fill_test.loft",
+    "selfhost/tests/frame_test.loft",
+    "selfhost/tests/bodies.loft",
+]
+
+
 def in_shard(names, shard):
     """The programs of shard `(k, n)`, by a hash of the path: a new program joins one shard and moves
     no other program, so a shard is the same sample from one commit to the next."""
     k, n = shard
-    return [name for name in names if zlib.crc32(name.encode()) % n == k]
+    # A sample (a shard of many) keeps the hash: dealt, one long program would stand in every sample.
+    dealt = LONG_PROGRAMS if n <= len(LONG_PROGRAMS) else []
+    return [name for name in names
+            if (dealt.index(name) if name in dealt else zlib.crc32(name.encode())) % n == k]
 
 
 def _git(args, cwd):

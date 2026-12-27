@@ -443,7 +443,7 @@ fn manifest_state(
         next = lines.next();
     }
     // Optional `rlsd <line>` header (loft#3173): what decided the releases this program was made
-    // of ([`crate::resolution_scope::resolved_by`]), held against what decides them now.
+    // of ([`resolved_by`]), held against what decides them now.
     let mut decided = None;
     if let Some(rest) = next.and_then(|l| l.strip_prefix("rlsd ")) {
         decided = Some(rest);
@@ -460,9 +460,7 @@ fn manifest_state(
         }
         cur = lines.next();
     }
-    if decided.is_some_and(|was| {
-        was != crate::resolution_scope::resolved_by(script_abspath, read.iter().copied())
-    }) {
+    if decided.is_some_and(|was| was != resolved_by(script_abspath, read.iter().copied())) {
         return manifest_miss("another lock or another release decides now");
     }
     // An empty source list is not a valid hit.
@@ -931,7 +929,7 @@ fn manifest_body(
     let _ = writeln!(
         lines,
         "rlsd {}",
-        crate::resolution_scope::resolved_by(script_abspath, paths.iter().map(String::as_str))
+        resolved_by(script_abspath, paths.iter().map(String::as_str))
     );
     for path in &paths {
         let Some(h) = crate::cache::file_hash(path) else {
@@ -1399,4 +1397,65 @@ mod ncrate_manifest_tests {
         }
         let _ = crate::file_access::remove_dir_all(&dir);
     }
+}
+
+/// What decided which releases the program in `script_path` was made of, as one line: the lock
+/// that governs it with its content, and the releases on this machine of every registry
+/// package among `sources`.
+///
+/// A kept image of the program answers only while this is what it was (loft#3173).  Its sources
+/// cannot tell: another lock, or a newer release beside the one that was read, changes none of
+/// them.
+#[cfg(feature = "mmap")]
+fn resolved_by<'a>(script_path: &str, sources: impl Iterator<Item = &'a str>) -> String {
+    let lock = match crate::resolution_scope::resolution_scope(script_path).governing_lock() {
+        Some(path) => {
+            use std::fmt::Write as _;
+            let named = path.to_string_lossy();
+            let mut said = String::new();
+            for byte in crate::cache::file_hash(&named).unwrap_or_default() {
+                let _ = write!(said, "{byte:02x}");
+            }
+            format!("{said} {named}")
+        }
+        None => "-".to_string(),
+    };
+    format!("{}\t{lock}", releases_beside(sources))
+}
+
+/// Every release in the registry cache of the packages `sources` lie in, `name-version` each.
+#[cfg(all(feature = "mmap", feature = "registry"))]
+fn releases_beside<'a>(sources: impl Iterator<Item = &'a str>) -> String {
+    let cache = crate::file_access::plain_canonical(&crate::registry_index::cache_dir());
+    let read: std::collections::BTreeSet<String> = sources
+        .filter_map(|src| {
+            let inside = std::path::Path::new(src).strip_prefix(&cache).ok()?;
+            Some(
+                inside
+                    .components()
+                    .next()?
+                    .as_os_str()
+                    .to_str()?
+                    .to_string(),
+            )
+        })
+        .collect();
+    if read.is_empty() {
+        return String::new();
+    }
+    let here = crate::registry_index::installed_packages();
+    let beside: Vec<String> = here
+        .iter()
+        .filter(|(name, _, _)| {
+            here.iter()
+                .any(|(n, v, _)| n == name && read.contains(&format!("{n}-{v}")))
+        })
+        .map(|(name, version, _)| format!("{name}-{version}"))
+        .collect();
+    beside.join(" ")
+}
+
+#[cfg(all(feature = "mmap", not(feature = "registry")))]
+fn releases_beside<'a>(_sources: impl Iterator<Item = &'a str>) -> String {
+    String::new()
 }

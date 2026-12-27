@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src
 //
 // @I74 — the C libraries of a program's packages, by the loft this test runs on.  One written out with
 // `--out` carries those its packages ship: the port wrote the program alone, naming the library where it

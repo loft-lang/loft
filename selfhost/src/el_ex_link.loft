@@ -1020,17 +1020,6 @@ fn unbox_tuple_amp_reads(e: el::El, vars: el_vars::Vars, n: ir::Node, tvars: vec
   }
 }
 
-fn yields_stack_tuple_node(vars: el_vars::Vars, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdTuple => true,
-    NdVar { n: v } => el_types::base(el_vars::tp(vars, v)) is TyTuple,
-    NdBlock { block } => len(block[0].operators) > 0 && yields_stack_tuple_node(vars, block[0].operators[-1]!),
-    NdInsert { items } => len(items) > 0 && yields_stack_tuple_node(vars, items[-1]!),
-    NdIf { t, f } => yields_stack_tuple_node(vars, t) && yields_stack_tuple_node(vars, f),
-    _ => false
-  }
-}
-
 fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: vector<integer>, tvars: vector<integer>, tdefs: vector<integer>, dropped: &vector<integer>) -> ir::Node {
   u = match n {
     NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: settle_amp_link_sets(e, vars, inner, amp_vars, tvars, tdefs, dropped) }; },
@@ -1062,7 +1051,7 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
       }
       kt = el::def(e, synth).known_type;
       rec = ir::TyReference { n: synth, dep: [] };
-      if yields_stack_tuple_node(vars, rhs) {
+      if el_ex_tuple::yields_stack_tuple(e, rhs, vars, true) {
         w_tup = el_vars::work_ref(vars, rec);
         saved_fp = e.first_pass;
         e.first_pass = false;
@@ -2275,7 +2264,7 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
   } else {
     display_type_name(e, ret_base)
   };
-  why_sub = why.replace("{tau}", tau);
+  why_sub = why.replace("{{tau}}", tau);
   fn_name = el_dispatch::original_name(def.name);
   sp = match leaf { NdSpan { pos } => pos, _ => def.position };
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);

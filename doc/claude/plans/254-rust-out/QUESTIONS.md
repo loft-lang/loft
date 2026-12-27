@@ -46,6 +46,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 28 | The debugger steps back by keeping a copy of the process at each stop (`fork`); Windows has no such call. The Rust copies its own memory on every platform. | Not offered on Windows |
 | 29 | An editor starts `loft-lsp` and `loft-dap`; the port has `loft lsp` and `loft dap`. | Two small launchers installed beside `loft` |
 | 30 | An installed loft in loft needs the C runtime's sources and `index/features.json` beside `default/`. | `make install` puts both in `share/loft` |
+| 31 | A `[sandbox]` list over several lines is refused, by both compilers now, though every other list of a `loft.toml` may be written so (loft#3175). | Left as it is: it is safe and says how to write it. Reading such a list is a small change in both |
 | 18 | `delete`, `rmdir` and `move` still look for a second spelling, which a suite cell pins (R19). | Left as it is |
 | 19 | `scripts/claim.py` uses GraphQL, which a cloud session is refused. | The script uses REST |
 
