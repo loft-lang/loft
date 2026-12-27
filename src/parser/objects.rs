@@ -4153,7 +4153,7 @@ impl Parser {
                 let known_tp = self.data.def(d_nr).known_type();
                 *code = self.cl(
                     "OpCastVectorFromText",
-                    &[text_expr, Value::Int(i32::from(known_tp))],
+                    &[text_expr, Value::Int(i32::from(known_tp)), Value::Int(0)],
                 );
             }
         }
@@ -4193,7 +4193,7 @@ impl Parser {
             let vec_kt = self.database.vector(elem_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",
-                &[text_expr, Value::Int(i32::from(vec_kt))],
+                &[text_expr, Value::Int(i32::from(vec_kt)), Value::Int(0)],
             );
             // `@FR-H-View` — the parse answers the vector itself, the one field of the store
             // it minted, at that store's root: the call IS the value and whoever binds it

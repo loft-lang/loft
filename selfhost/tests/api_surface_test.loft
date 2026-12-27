@@ -34,8 +34,10 @@ fn hidden() -> Unseen {{ Unseen {{ z: 1 }} }}
 const POINT = "pub struct Point {{ pub x: integer, pub y: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
 const TURNED = "pub struct Point {{ pub y: integer, pub x: integer }}\npub fn make(a: integer) -> Point {{ Point {{ x: a, y: 0 }} }}\n";
 
-// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
   own = "{program_directory()}/loft";
   if exists(own) { own } else { "{program_directory()}/../../release/loft" }
 }

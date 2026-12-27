@@ -1505,8 +1505,10 @@ pub fn var_mentions_in(n: ir::Node) -> vector<integer> {
   out
 }
 
+// The variable `n` names, through its spans, or -1.
 fn named(n: ir::Node) -> integer {
   match n {
+    NdSpan { inner } => named(inner),
     NdVar { n: v } => v,
     NdSet { var } => var,
     NdTupleGet { var } => var,
@@ -1520,7 +1522,7 @@ fn named(n: ir::Node) -> integer {
 }
 
 fn mentions_into(n: ir::Node, out: vector<integer>) {
-  v = named(scope_fn::unspan(n));
+  v = named(n);
   if v >= 0 {
     #decreases v - len(out)
     while len(out) <= v {
@@ -1533,10 +1535,33 @@ fn mentions_into(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// `var_mentions_in`'s count for one variable.
+// `var_mentions_in`'s count for one variable.  (Asked per local at every `if`: it reads the tree
+// where it stands, as `scope_fn::children` hands out a copy of each subtree.)
 pub fn mentions_of(n: ir::Node, v: integer) -> integer {
-  k = if named(scope_fn::unspan(n)) == v { 1 } else { 0 };
-  for c in scope_fn::children(n) {
+  k = if named(n) == v { 1 } else { 0 };
+  k + match n {
+    NdSpan { inner } => mentions_of(inner, v),
+    NdSet { inner } => mentions_of(inner, v),
+    NdReturn { inner } => mentions_of(inner, v),
+    NdDrop { inner } => mentions_of(inner, v),
+    NdYield { inner } => mentions_of(inner, v),
+    NdTuplePut { inner } => mentions_of(inner, v),
+    NdIf { cond, t, f } => mentions_of(cond, v) + mentions_of(t, v) + mentions_of(f, v),
+    NdIter { create, next, init } => mentions_of(create, v) + mentions_of(next, v) + mentions_of(init, v),
+    NdCall { args } => mentions_among(args, v),
+    NdCallRef { args } => mentions_among(args, v),
+    NdInsert { items } => mentions_among(items, v),
+    NdTuple { items } => mentions_among(items, v),
+    NdParallel { arms } => mentions_among(arms, v),
+    NdBlock { block } => mentions_among(block[0]!.operators, v),
+    NdLoop { block } => mentions_among(block[0]!.operators, v),
+    _ => 0
+  }
+}
+
+fn mentions_among(items: vector<ir::Node>, v: integer) -> integer {
+  k = 0;
+  for c in items {
     k += mentions_of(c, v);
   }
   k

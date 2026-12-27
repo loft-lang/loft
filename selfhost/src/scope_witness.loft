@@ -505,7 +505,7 @@ fn view_local(b: ir::Bundle, f: ir::Function, v: integer, x: integer) -> boolean
 
 // The expressions a value can deliver: through a block's (or
 // insert's) last operator and both arms of a branch.
-fn value_tails(n: ir::Node, out: vector<ir::Node>) {
+pub fn value_tails(n: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => {

@@ -3833,6 +3833,9 @@ impl Stores {
                         self.write_absent_at(tp, rec_tp, field, to);
                         return Err(mismatch());
                     }
+                    if v == 0 && self.parse_checked {
+                        return Err(mismatch());
+                    }
                     v
                 };
                 self.store_mut(to).set_byte(to.rec, to.pos, 0, val);

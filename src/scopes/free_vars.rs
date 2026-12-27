@@ -1053,7 +1053,13 @@ impl Scopes<'_> {
             && matches!(tp.base(), Type::Text(_))
             && is_argument_text_view(expr, function, data)
             && any_text_return_buffer(function, data, self.d_nr).is_none();
-        if ls.is_empty()
+        // A text that lives in a `??` temp of this frame goes through the caller's buffer though
+        // nothing else is freed here: returned as it stands, nobody frees the temp (loft#3144).
+        let answers_ncc_text = is_return
+            && matches!(tp.base(), Type::Text(_))
+            && any_text_return_buffer(function, data, self.d_nr).is_some()
+            && super::convert::answers_ncc_text(expr, function);
+        if (ls.is_empty() && !answers_ncc_text)
             || ((matches!(expr, Value::Null | Value::Var(_) | Value::Text(_))
                 || expr_is_null_text_sentinel
                 || expr_is_argument_text_view)

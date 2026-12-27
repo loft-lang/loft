@@ -2621,8 +2621,8 @@ impl State {
         }
     }
 
-    pub fn db_from_text(&mut self, val: &str, db_tp: u16) -> DbRef {
-        self.database.record_from_text(val, db_tp)
+    pub fn db_from_text(&mut self, val: &str, db_tp: u16, checked: bool) -> DbRef {
+        self.database.record_from_text(val, db_tp, checked)
     }
 
     pub fn insert_vector(&mut self) {

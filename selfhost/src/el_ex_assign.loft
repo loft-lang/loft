@@ -1650,7 +1650,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         vp_elem_kt = el::def(e, vpd).known_type;
         vp_vec_kt = el_schema::vector_type(e, vp_elem_kt);
-        vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }]);
+        vpcode = el::cl(e, "OpCastVectorFromText", [vptxt, ir::NdInt { n: vp_vec_kt }, ir::NdInt { n: 0 }]);
       }
       vpn = el_types::elem_name(e, vpt);
       if vpn != "" && el_schema::wants_vector_def(e, vpn) {

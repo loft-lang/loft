@@ -2469,12 +2469,19 @@ impl Parser {
     }
 
     /// Cast a type to another type when possible
-    /// Returns false when impossible.
+    /// Returns false when impossible.  `checked` is the form that may miss, `as T?` or `as T ?? d`
+    /// (`@FR-N-Cast?`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per source and target type pair the cast admits"
     )]
-    pub(super) fn cast(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+    pub(super) fn cast(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+        checked: bool,
+    ) -> bool {
         if Self::cast_allocates(is_type, should) {
             self.cast_allocated(should);
         }
@@ -2518,11 +2525,16 @@ impl Parser {
             return true;
         }
         if matches!(is_type, Type::Text(_))
-            && matches!(should, Type::Enum(_, true, _) | Type::Reference(_, _))
+            && (matches!(should, Type::Enum(_, true, _) | Type::Reference(_, _))
+                || (matches!(should, Type::Vector(_, _)) && should_kt != u16::MAX))
         {
             *code = self.cl(
                 "OpCastVectorFromText",
-                &[code.clone(), Value::Int(i32::from(should_kt))],
+                &[
+                    code.clone(),
+                    Value::Int(i32::from(should_kt)),
+                    Value::Int(i32::from(checked)),
+                ],
             );
             return true;
         }

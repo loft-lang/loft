@@ -48,6 +48,29 @@ was false for 0, 256 and 2.5; both are converted, as a value of its own is (#315
 stored `null` when interpreted, or stopped the program, and did not compile.  Write `"{c}"` or
 `c as text`; `x += c` appends the character, as before (#3172).
 
+**`text as T?` is null when a value in the text does not fit.**  It answered a record with the
+type's defaults in the places that did not fit, so a text that was no JSON at all gave a record
+too.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers `d`.  A name the
+enum has no variant for and the text `null` count as well: neither was reported.  Without the
+`?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
+After a null, `json_errors()` says what did not fit.
+
+**A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
+the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
+`Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
+the value that holds the element ends (#3133).
+
+**A `??` over a member keeps its record no longer than its loop pass.**  With a list, a record or an
+enum in a nullable field, `len(b.v ?? [])` kept `b` until the function ended.  A loop that makes a
+new `b` each pass then ran the `operator drop` of the last one only.  Each now runs at the end of
+its own pass.  Two such locals are now released last declared first, as all others are: a `??`
+over a member of each released them in the opposite order (#3141).
+
+**A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
+function's last line left one text behind for each call, and so did a `??` answered by a block or
+an arm, and a call answered straight from a function of an imported module.  Every answer was
+right; a program that did this for long kept growing (#3144).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

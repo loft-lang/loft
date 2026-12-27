@@ -148,6 +148,8 @@ static void loft_walk_err_text(loft_cx *cx, loft_text *out, const uint8_t *text,
 typedef struct {
     const loft_ptype *P;
     const char *unfilled;
+    /* `parse_checked`: `text as T?`, where a name no variant has is a misfit wherever it stands. */
+    int checked;
 } loft_pw;
 
 /* `@FR-D-Json`: `JsonValue`, the one enum whose default is a variant (`JNull`, tag 1). */
@@ -686,6 +688,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
                 loft_pw_absent_at(cx, w, tp, rec_tp, field, to);
                 return LOFT_PW_MISFIT(errs, at);
             }
+            if (val == 0 && w->checked) return LOFT_PW_MISFIT(errs, at);
         }
         *loft_at(cx, loft_store_of(cx, to), to.rec, to.pos) = val;
         if (enum_tp != 0xFFFF && w->P[enum_tp].size > 1) {
@@ -1293,6 +1296,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                         /* No chain to follow: an unknown tag is the null code (`walk_parsed_into`
                          * on an element), a payload that is no record reads through the walk. */
                         *loft_at(cx, loft_store_of(cx, ch), ch.rec, ch.pos) = val;
+                        if (val == 0 && w->checked) loft_werrs_push(cx, errs, wat);
                         loft_jv pv;
                         memset(&pv, 0, sizeof pv);
                         int r = loft_jp_value(cx, p, wat, &pv, f);
@@ -1408,6 +1412,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
             ok = loft_jp_value(cx, p, wat, &skip, f);
             loft_jv_free(cx, &skip);
         } else {
+            if (!known && w->checked) loft_werrs_push(cx, errs, at);
             *loft_at(cx, loft_store_of(cx, to), to.rec, to.pos) = val;
             if (vt != 0xFFFF && w->P[vt].size > 1) {
                 loft_pw_absent_fields(cx, w, vt, to, 0);
@@ -1595,14 +1600,23 @@ static loft_ref loft_text_target(loft_cx *cx, loft_pw *w, uint16_t tp) {
 
 /* `record_from_text`: a new store holding the `tp` the text describes, its errors filed under
  * the record's `#errors` and `json_errors()`; the null reference for a non-null enum field the
- * text left without a value. */
-static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str text, uint16_t tp) {
+ * text left without a value, and for a text that is no `tp` as it stands where `checked`
+ * (`text as T?`, `@FR-N-Cast?`): then only `json_errors()` says why. */
+static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str text, uint16_t tp, int checked) {
     loft_pw w;
     w.P = P;
     w.unfilled = 0;
+    w.checked = checked;
     loft_ptab = P;
     loft_jerr_clear(cx);
     const uint8_t *b = (const uint8_t *) text.p;
+    if (checked) {
+        /* The text `null` is no `T`, and no fault to name either. */
+        size_t lo = 0, hi = text.len;
+        while (lo < hi && (b[lo] == ' ' || (b[lo] >= '\t' && b[lo] <= '\r' && b[lo] != '\v'))) lo++;
+        while (hi > lo && (b[hi - 1] == ' ' || (b[hi - 1] >= '\t' && b[hi - 1] <= '\r' && b[hi - 1] != '\v'))) hi--;
+        if (hi - lo == 4 && memcmp(b + lo, "null", 4) == 0) return loft_ref_null(cx);
+    }
     loft_ref into = loft_text_target(cx, &w, tp);
     loft_werrs errs = { 0, 0, 0 };
     loft_jfault f;
@@ -1653,6 +1667,12 @@ static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str
         return loft_ref_null(cx);
     }
     for (size_t i = 0; i < nmsg; i++) loft_jerr_push(cx, loft_view(cx, &msgs[i]));
+    if (checked && nmsg) {
+        loft_free_ref(cx, into);
+        for (size_t i = 0; i < nmsg; i++) loft_text_free(cx, &msgs[i]);
+        free(msgs);
+        return loft_ref_null(cx);
+    }
     loft_perrs *pe = loft_perrs_of(cx, into.store_nr);
     loft_perrs_clear(cx, pe);
     pe->e = msgs;
@@ -1917,6 +1937,7 @@ static loft_ref loft_struct_from_jsonvalue(loft_cx *cx, const loft_ptype *P, lof
     loft_pw w;
     w.P = P;
     w.unfilled = 0;
+    w.checked = 0;
     loft_ptab = P;
     uint32_t words = ((uint32_t) P[kt].size + 7) / 8 + 1;
     if (words < 2) words = 2;

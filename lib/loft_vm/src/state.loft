@@ -3416,12 +3416,12 @@ pub fn cursor_peek(self: State, value_size: integer) {
 // ── Casts between a text and a value; narrow locals. ──────────────────────────────────────
 
 // `State::db_from_text` (`t as vector<T>`): the C runtime's parser over the parse table the
-// schema gives, a new store holding the value.
-pub fn db_from_text(self: State, val: text?, tp: integer) -> DbRef {
+// schema gives, a new store holding the value; null where `checked` and the text does not fit.
+pub fn db_from_text(self: State, val: text?, tp: integer, checked: boolean) -> DbRef {
   self.load_table();
   ptypes::prepare(self.types, tp, self.ptold);
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::record_from_text(io, val ?? "", tp);
+  crt::record_from_text(io, val ?? "", tp, checked);
   DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 }
 }
 
