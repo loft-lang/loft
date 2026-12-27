@@ -947,13 +947,22 @@ fn walk_leading_values_id(w: VW, cache: VWCache, b: ir::Bundle, v: ir::Node, vid
   }
   match vu {
     NdCall { def_nr: cd, args: cargs } => {
+      quiet = true;
       for a in cargs {
         akid = if a#index < len(uid.kids) { uid.kids[a#index]! } else { scope_link_reaim::empty_id_tree() };
-        if !walk_leading_values_id(w, cache, b, a, akid) {
+        if walk_leading_values_id(w, cache, b, a, akid) {
+          continue;
+        }
+        // `@FR-P-Cap-View` — an operand with an effect in front of a match: what it ends is
+        // noted first, and the match is then walked in its order, so a capture its arm ends and
+        // reads is seen (`LOFT_NO_VALUE_AFTER_EFFECT=1`).
+        if !w.keeps.on || !carrier_after(cargs, a#index) || env_variable("LOFT_NO_VALUE_AFTER_EFFECT") != null {
           return false;
         }
+        leaf_id(w, cache, b, a, akid.id);
+        quiet = false;
       }
-      ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
+      quiet && ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
     },
     NdSet { inner: si } => {
       skid = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
@@ -974,6 +983,16 @@ fn walk_leading_values_id(w: VW, cache: VWCache, b: ir::Bundle, v: ir::Node, vid
     NdEnum => true,
     _ => ir_same_read::pure(b, vu)
   }
+}
+
+// Does an operand behind number `at` hold a value with statements of its own?
+fn carrier_after(args: vector<ir::Node>, at: integer) -> boolean {
+  for i in at + 1..len(args) {
+    if holds_carrier(args[i]!) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does evaluating `n` run statements of its own — a value `if` or `match`, a block, a spliced
@@ -3595,7 +3614,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
   for v in used {
     if in_range(w, v) && w.shaken[v]! >= 0 {
-      if w.keeps.on {
+      if w.keeps.on && !scope_capture_keep::bound_within(w.f, stmt, v) {
         if scope_capture_keep::holds_text(w.f, v) {
           scope_capture_keep::read_text(w.keeps, v);
         } else {
@@ -4470,7 +4489,7 @@ fn note_captures_built(w: VW, stmt: ir::Node) {
   }
   if builds {
     for v in used {
-      if in_range(w, v) && scope_fn::is_captured(w.f, v) && scope_capture_keep::views_a_place(w.f, v) {
+      if in_range(w, v) && scope_fn::is_captured(w.f, v) && scope_capture_keep::views_a_place(w.f, v) && !scope_capture_keep::bound_within(w.f, stmt, v) {
         scope_capture_keep::build(w.keeps, v);
       }
     }

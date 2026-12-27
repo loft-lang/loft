@@ -839,6 +839,11 @@ built in a block that gives an answer (`r = { c = w[i] ?? spare; f = fn() { c.x 
 or kept beside a field, a hash entry or a tuple's member read that way.  2026.12.0 ran most of these
 right.  The closure now has a copy of its own, and the list keeps its element (#3198).
 
+**A match inside a larger value keeps what it matched.**  In `add(log(1), match e { B { k } => { e =
+other(); k.n }, … })` the arm read `k` out of the new `e`; it reads the value it matched.  In a loop,
+`x = if c { e = next(); P { n: match e { … } } } else { … }` could stop the interpreter with an
+internal error, depending on what ran before it.
+
 **A closure and the frame share a part of a value that has no name, where the part is bound once.**
 In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
