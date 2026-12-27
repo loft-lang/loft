@@ -707,6 +707,10 @@ release refuses it and says so, rather than reading it wrong.
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
 
+**A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
+value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
+depending on what the memory had held before (#3155).
+
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
 error frame".  The message now carries the reason, with the file and the line.
