@@ -2,7 +2,7 @@
 # Regenerate: make examples-index    Verified in CI: check_doc_drift.sh examples-index
 # Every worked-example tag defined in this repo: where it lives + its git blob link.
 # tag	file:line	fn	blob_url
-@AAA-123	selfhost/src/doc_page.loft:43	is_example_tag	-
+@AAA-123	selfhost/src/doc_page.loft:42	is_example_tag	-
 @ACR-001	lib/audience_crystal/tests/01-editor-helpers.loft:12	test_pick_roundtrip	https://github.com/loft-lang/loft/blob/main/lib/audience_crystal/tests/01-editor-helpers.loft#L12
 @ACR-002	lib/audience_crystal/tests/01-editor-helpers.loft:31	test_mesh_to_lines	https://github.com/loft-lang/loft/blob/main/lib/audience_crystal/tests/01-editor-helpers.loft#L31
 @ACR-003	lib/audience_crystal/tests/01-editor-helpers.loft:51	test_erase_shrinks	https://github.com/loft-lang/loft/blob/main/lib/audience_crystal/tests/01-editor-helpers.loft#L51

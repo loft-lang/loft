@@ -404,10 +404,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   reads the new value (`scopes::capture_keep`).
 - **`LOFT_NO_CAPTURE_BOUND_WITHIN=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends)
   counts a read of a capture its own statement binds first as a read of what the last turn of a
-  loop ended: the copy is written in front of the bind and reads an unwritten slot (loft#3217).
+  loop ended: the copy is written in front of the bind and reads an unwritten slot.
 - **`LOFT_NO_VALUE_AFTER_EFFECT=1`** (`@FR-P-Cap-View`, same walk, BOTH backends) stops the walk of
   a call's operands at the first one with an effect: in `add(eff(1), match e { B { k } => { e =
-  mk(1); k.n }, … })` the arm's change of `e` is not ordered before the read (loft#3217).
+  mk(1); k.n }, … })` the arm's change of `e` is not ordered before the read.
 - **`LOFT_NO_INNER_STORE_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) keeps a plain bind of a
   place in a store that ends before the name does (a call's answer, a local of an inner block, the
   item of a loop over a call) a view: `for i in 0..2 { r = mk(i); x = r.sub[0]; } x` reads a

@@ -1095,8 +1095,8 @@ impl ViewWalk<'_> {
     }
 
     /// `@FR-P-Cap-View` — does `stmt` bind the capture `v` before every read it makes of it?
-    /// What ended `v` on an earlier turn of a loop is then no longer what `v` views, and in
-    /// front of `stmt` there is nothing to copy yet (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
+    /// Then `v` views nothing that an earlier turn of a loop ended, and in front of `stmt` there
+    /// is nothing to copy (`LOFT_NO_CAPTURE_BOUND_WITHIN=1`).
     fn capture_bound_within(&self, stmt: &Value, v: u16) -> bool {
         !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_BOUND_WITHIN").is_some())
             && super::capture_keep::ends_with_its_place(self.function, v)

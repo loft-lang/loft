@@ -8,6 +8,7 @@
 #
 # Requires: a built loft, python3, a headless-capable chromium.  Exits 0 on pass, 1 on fail.
 set -u
+case "${1:-}" in --help) sed -n "5,9p" "$0"; exit 0 ;; esac
 cd "$(dirname "$0")/../.."
 LOFT="${LOFT:-$PWD/target/release/loft}"
 WORK="$(mktemp -d)"

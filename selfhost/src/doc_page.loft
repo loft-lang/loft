@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I79 — a documentation page from a loft source: which comment lines are prose for its reader and which
-// are bookkeeping, the prose and the code as HTML, and the frame around them.  The Rust's
-// `documentation.rs`; what a guide is written in is described in `doc/claude/DOC.md`.
+// are bookkeeping, the prose and the code as HTML, and the frame around them.  What a guide is written in is described in `doc/claude/DOC.md`.
 
 const TAGLINE = "Loft, a programming language for small browser games";
 const SITE = "https://loft-lang.org/loft/";

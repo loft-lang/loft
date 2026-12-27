@@ -193,7 +193,7 @@ impl Parser {
     /// In a lambda it is numbered apart from the `__ref_N` that hold values: pass 1 reads a
     /// captured record as a local and pass 2 as a place in the closure record, so one pass takes
     /// a carrier where the other links directly.  Counted together, the return buffer behind it
-    /// was `__ref_1` on one pass and `__ref_3` on the other (loft#3179).
+    /// was `__ref_1` on one pass and `__ref_3` on the other.
     fn link_carrier(&mut self, tp: &Type) -> u16 {
         if self
             .data

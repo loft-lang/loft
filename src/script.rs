@@ -352,7 +352,8 @@ fn opaque_end(b: &[u8], i: usize) -> Option<(usize, bool)> {
 /// `true` when a bracket, a string, a backtick text or a block comment is still open, or the last
 /// token is a binary or continuation operator (`1 +`, `x.`).  What holds no code is passed whole.
 /// Deliberately conservative: a missed "incomplete" gives the ordinary parse error, never a crash.
-pub(crate) fn statement_incomplete(input: &str) -> bool {
+#[must_use]
+pub fn statement_incomplete(input: &str) -> bool {
     let b = input.as_bytes();
     let mut depth: i32 = 0;
     let mut last = b' ';

@@ -3014,15 +3014,6 @@ impl Parser {
         self.diagnostics.fill(self.lexer.diagnostics());
     }
 
-    /// @PLN12 phase 02 — does `input` end mid-construct, so a REPL should read
-    /// more lines before trying to parse it?
-    ///
-    /// The question a script asks at the end of each of its lines ([`crate::script`]).
-    #[must_use]
-    pub fn statement_incomplete(input: &str) -> bool {
-        crate::script::statement_incomplete(input)
-    }
-
     /// @PLN12 phase 02 — parse one REPL input against the live session.
     ///
     /// Reuses the parser's accumulated `data` + `database`, so a definition

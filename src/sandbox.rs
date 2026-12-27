@@ -416,9 +416,8 @@ fn read_whole(key: &str, value: &str) -> bool {
 }
 
 /// What `content` says, one section or `key = value` each, with the line it starts on and without
-/// comments and empty lines.  A
-/// list may stand on several lines and is one of them here: read line by line, its first line
-/// designated nothing and the script ran unguarded (loft#3175).
+/// comments and empty lines.  A list may stand on several lines and is one of them here, so a
+/// policy written that way guards every name in it (`@FR-Cap-Deny`).
 fn statements(content: &str) -> Vec<(u32, String)> {
     let mut out: Vec<(u32, String)> = Vec::new();
     let mut open = String::new();

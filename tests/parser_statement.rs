@@ -3,7 +3,7 @@
 
 //! @PLN12 phase 02 — statement-level parser entry.
 //!
-//! Increment 1: `Parser::statement_incomplete` (the REPL "read more lines?"
+//! Increment 1: `script::statement_incomplete` (the REPL "read more lines?"
 //! detector).  Increment 2: `parse_statement` for top-level definitions —
 //! incremental append against the live session + transactional rollback.
 //! The `__repl_session` local-persistence path (bare expressions) lands in a
@@ -31,7 +31,7 @@ fn complete_statements_are_complete() {
         "if a > b { 1 } else { 2 }",
     ] {
         assert!(
-            !Parser::statement_incomplete(s),
+            !loft::script::statement_incomplete(s),
             "expected COMPLETE, got incomplete: {s:?}"
         );
     }
@@ -46,7 +46,7 @@ fn open_constructs_need_more() {
         "struct Pair {",                   // open struct body
     ] {
         assert!(
-            Parser::statement_incomplete(s),
+            loft::script::statement_incomplete(s),
             "expected NeedMore (open bracket): {s:?}"
         );
     }
@@ -56,7 +56,7 @@ fn open_constructs_need_more() {
 fn trailing_operator_needs_more() {
     for s in ["x = 1 +", "a *", "x.", "1 <", "[1,"] {
         assert!(
-            Parser::statement_incomplete(s),
+            loft::script::statement_incomplete(s),
             "expected NeedMore (trailing operator): {s:?}"
         );
     }
@@ -64,19 +64,19 @@ fn trailing_operator_needs_more() {
 
 #[test]
 fn unterminated_string_needs_more() {
-    assert!(Parser::statement_incomplete("x = \"unterminated"));
+    assert!(loft::script::statement_incomplete("x = \"unterminated"));
     // An escaped quote inside the string does NOT close it.
-    assert!(Parser::statement_incomplete("\"a\\\"b"));
+    assert!(loft::script::statement_incomplete("\"a\\\"b"));
     // A balanced string is complete.
-    assert!(!Parser::statement_incomplete("\"a\\\"b\""));
+    assert!(!loft::script::statement_incomplete("\"a\\\"b\""));
 }
 
 #[test]
 fn line_comment_does_not_confuse_brackets() {
     // The `}` is inside a comment, so the brace is still open.
-    assert!(Parser::statement_incomplete("fn f() { // }"));
+    assert!(loft::script::statement_incomplete("fn f() { // }"));
     // A complete line with a trailing comment is complete.
-    assert!(!Parser::statement_incomplete("x = 1 // a note"));
+    assert!(!loft::script::statement_incomplete("x = 1 // a note"));
 }
 
 // ── parse_statement (increment 2): top-level definitions ──────────────────
@@ -202,9 +202,9 @@ fn what_holds_no_code_keeps_no_statement_open() {
         "x = \"got: {shout(\"a\\\"b\")}\"",
         "x = \"a { b\"",
     ] {
-        assert!(!Parser::statement_incomplete(whole), "{whole} is whole");
+        assert!(!loft::script::statement_incomplete(whole), "{whole} is whole");
     }
     for open in ["x = `a", "x = 1 /* a", "x = '(' +"] {
-        assert!(Parser::statement_incomplete(open), "{open} goes on");
+        assert!(loft::script::statement_incomplete(open), "{open} goes on");
     }
 }
