@@ -1891,6 +1891,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         _ => {}
       }
     }
+    el_ex_return::settle_vector_borrows(e, vars);
     // (`Parser::block_result`: a body's block is typed as the result stood when the pass began,
     // whatever its tail delivers.)
     if !e.first_pass && !ret_amp && env_variable("LOFT_OLD_BODY_TYPE") == null {
