@@ -1166,7 +1166,7 @@ def _check_defined_non_plain_legacy(f, loft, runner, cgen, std, tmp, env, timeou
             rc_g, out_g, err_g = _proc([runner, "--pure", *lib_flags, std, f, *user_args], vm_env, cell_timeout, cwd=run_cwd)
             front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, pure_prog=True)
         else:
-            rc_w, out_w, _ = _proc([loft, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
+            rc_w, out_w, _ = _proc([loft, *lib_flags, "--tests", f], cenv, cell_timeout, cwd=run_cwd)
             rc_g, out_g, err_g = _proc([runner, "--tests", std, f], vm_env, cell_timeout, cwd=run_cwd)
             front, discovered_fns = _eval_vm_output(
                 is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, compare_stdout=compare_stdout,
@@ -1390,7 +1390,7 @@ def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
                 run = lambda n: verdict_cache.tests_oracle(ROOT, of, f, libs, is_script, run_cwd, cenv, timeout,
                                                            job_tmp=job_tmp, native=n, user_args=user_args)
             else:
-                flags = lambda n: [*lib_flags, "--native" if n else "--interpret"] if is_script else ["--tests", *(["--native"] if n else [])]
+                flags = lambda n: [*lib_flags, "--native" if n else "--interpret"] if is_script else [*lib_flags, "--tests", *(["--native"] if n else [])]
                 tail = user_args if is_script else ()
                 run = lambda n: _proc([of, *flags(n), f, *tail], cenv, timeout, cwd=run_cwd)
             (rc, out, err), (rc_n, out_n, err_n) = run(False), run(native)
@@ -1486,7 +1486,7 @@ def _run_armed_fail_one(f, src, libs, loft, cgen, std, stages, job_tmp, base_cen
     lib_flags = [a for d in libs for a in ("--lib", d)]
     front_err = ""
     if rc_g == 0 or (exp and exp not in all_vm):
-        oracle_cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_prog else [loft, "--tests", f]
+        oracle_cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_prog else [loft, *lib_flags, "--tests", f]
         rc_w, out_w, err_w = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
         all_w = out_w + "\n" + err_w
         if rc_w != 0 and (not exp or exp in all_w):
@@ -1757,7 +1757,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 return verdict_cache.tests_oracle(
                     ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp, user_args=user_args,
                 )
-            cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_script else [loft, "--tests", f]
+            cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_script else [loft, *lib_flags, "--tests", f]
             return _proc(cmd, cenv, cell_timeout, cwd=run_cwd)
 
         # ── Stage 1 (`lil_elab`, executed at most once per file) ──
