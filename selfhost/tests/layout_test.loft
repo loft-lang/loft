@@ -39,13 +39,14 @@ fn beside() -> text {
   if exists(own) { own } else { "{program_directory()}/../../release/loft" }
 }
 
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
 fn loft(words: vector<text>) -> Said {
   names = [for w in words if !w.starts_with("--") { w }];
   flags = [for w in words if w.starts_with("--") { w }];
   c: process::Command = if len(flags) == 0 {
-    "{process::path(beside())} {process::args(names)}"
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)}"
   } else {
-    "{process::path(beside())} {process::args(names)} {process::flag(flags[0]!)}"
+    "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::args(names)} {process::flag(flags[0]!)}"
   };
   r = c.run(timeout: 60000);
   Said { out: "{r.stdout}{r.stderr}", printed: r.stdout, code: r.code }
