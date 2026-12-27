@@ -643,6 +643,10 @@ pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
       return ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } };
     }
   }
+  // (A type a template builds, `@FR-F-Target-Pos`: a template in an arm of the value builds it.)
+  if el_ex_format::interpolation_target(e, tp) >= 0 {
+    return tp;
+  }
   match el_types::base(tp) {
     TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },
     TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },

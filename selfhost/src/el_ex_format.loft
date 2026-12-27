@@ -45,9 +45,10 @@ use el_ex_call;
 use el_ex_instance;
 use el_ex_substitute;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
-// builds — one with a method `lit` — or -1, the template then text.
+// builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
+// `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
-  d = match el_types::base(t) { TyReference { n: rn } => rn, _ => -1 };
+  d = match t { TyReference { n: rn } => rn, _ => -1 };
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
     return -1;
   }

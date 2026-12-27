@@ -1902,7 +1902,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         saved_lr = vars.lit_root;
         outer_en_f = vars.expect_node;
         outer_ex_f = ex(ir::NdNull, vars.expect);
-        flc = if e.p.nodes[fe!] is SString && el_ex_format::interpolation_target(e, at) >= 0 { el_types::without_deps(el_types::base(at)) } else { el_ex_object::literal_context(e, at) };
+        flc = if (e.p.nodes[fe!] is SString || e.p.nodes[fe!] is SIf || e.p.nodes[fe!] is SMatch) && el_ex_format::interpolation_target(e, at) >= 0 { el_types::without_deps(el_types::base(at)) } else { el_ex_object::literal_context(e, at) };
         if !(flc is TyVoid) {
           vars.expect_node = fe!;
           vars.expect = flc;

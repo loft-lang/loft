@@ -77,6 +77,12 @@ pub fn int_arm_union(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   }
 }
 
+// Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
+// type a template builds (`interpolation_target`).
+pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_ex_format::interpolation_target(e, expected) >= 0
+}
+
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
 // literal is read against it (Rust's `parse_vector` handed the expected type as `var_tp`, its
 // element temp typed by its content).  The caller restores `expect_node` / `expect`.
@@ -87,8 +93,8 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (`@FR-F-Target-Pos`: an arm whose value is a template, under an expected type that takes one
   // — `-> Q { if c { "b{n}" } else { "s{n}" } }` — builds that type.)
   if el_ex_format::interpolation_target(e, expected) >= 0 {
-    tst = if (e.p.nodes[arm] is SString) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
-    if tst >= 0 && e.p.nodes[tst] is SString {
+    tst = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if tst >= 0 && (e.p.nodes[tst] is SString || e.p.nodes[tst] is SIf || e.p.nodes[tst] is SMatch) {
       vars.expect_node = tst;
       vars.expect = el_types::without_deps(el_types::base(expected));
       return;

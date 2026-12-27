@@ -143,7 +143,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // a keyed result is built in place the same way (loft#703).
     th_ret = if el::def(e, e.context).returned_ref { ir::TyVoid } else { el_ex_tuple::tuple_hint_type(e, result) };
     tup_ret_hint = !(th_ret is TyVoid) && (e.p.nodes[x!] is STupleLit || e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch);
-    hinted = tup_ret_hint || (el_types::base(result) is TyFunction) || (el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension)) || (e.p.nodes[x!] is SString && el_ex_format::interpolation_target(e, result) >= 0);
+    hinted = tup_ret_hint || (el_types::base(result) is TyFunction) || (el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension)) || ((e.p.nodes[x!] is SString || e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_format::interpolation_target(e, result) >= 0);
     // `parent_tp` is `Null` there: the literal's element temp takes no context's type.
     outer_expect_node = vars.expect_node;
     outer_expect = ex(ir::NdNull, vars.expect);
