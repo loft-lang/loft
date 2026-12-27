@@ -356,7 +356,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
           // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
           // ordinary argument gets (`can_convert`).
           el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
-          return void;
+          worker_invalid = true;
         }
       }
       for k in 1..len(vis) {
