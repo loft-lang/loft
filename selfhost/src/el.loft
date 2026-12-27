@@ -259,6 +259,43 @@ pub struct GuardCheck {
   pub at: integer
 }
 
+// An assignment whose right side is being elaborated (`@FR-E-Asgn-Compound`): the place it
+// writes as its root variable and steps (`root` -1 while that is not known), whether it is
+// `op=` or that written out, and whether its right side was seen to change the place.
+pub struct OpenAssign {
+  pub context: integer,
+  pub root: integer,
+  pub steps: vector<integer>,
+  pub compound: boolean,
+  pub written: boolean
+}
+
+// A call handed what holds an assignment's place: the parameter, and the steps from it.
+pub struct HandedPlace {
+  pub callee: integer,
+  pub param: integer,
+  pub rest: vector<integer>
+}
+
+// `@FR-E-Asgn-Compound`: a compound assignment to be judged once every body is final
+// (`check_compound_writes`).
+pub struct CompoundCheck {
+  pub def_nr: integer,
+  pub root: integer,
+  pub op: text,
+  pub at: integer,
+  pub handed: vector<HandedPlace>
+}
+
+// `@FR-B-Disturb` — a write into what a call answers by `&`: the record written, the byte in it,
+// where, and the function the write is in.  Whether the record was looked up by its key is asked once every body is final.
+pub struct KeyWriteCheck {
+  pub host: ir::Node,
+  pub offset: integer,
+  pub at: integer,
+  pub def_nr: integer
+}
+
 pub struct FnLinkEdge {
   pub def_nr: integer,
   pub link: integer,
@@ -672,6 +709,9 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub open_assigns: vector<OpenAssign> = [],
+  pub compound_checks: vector<CompoundCheck> = [],
+  pub key_write_checks: vector<KeyWriteCheck> = [],
   pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
   // Each `while` no proof ends, with the function it stands in: a sandbox refuses them.
@@ -842,6 +882,9 @@ pub struct El {
   // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
   pub pass1_unresolved: integer = 0,
   pub pass1_unresolved_binds: vector<text> = [],
+  // The loops' own names for what they walk that a closure captured in pass 1
+  // ("<context>:<name>"): pass 2 names those sources again (`el_ex_loop::name_loop_source`).
+  pub captured_sources: vector<text> = [],
   // `Parser::collection_binds`: how many `=` pass 1 read into each local ("<context>:<var>").
   pub bind_sites: vector<text> = [],
   pub bind_counts: vector<integer> = [],
@@ -2622,7 +2665,9 @@ pub fn site_file(el: El, file: text) -> text {
 
 // `source_name::name` of the absolute `file`, against the standard library's directory and the
 // program's (`program_dir` of its `entry`).
-fn name_site(file: text, std_dir: text, entry: text) -> text {
+fn name_site(site: text, std_dir: text, entry: text) -> text {
+  // One name by whatever path the file was reached (`source_name::resolved`).
+  file = absolute(site);
   sr = beneath(file, std_dir);
   if sr != "" {
     return "default/{sr}";

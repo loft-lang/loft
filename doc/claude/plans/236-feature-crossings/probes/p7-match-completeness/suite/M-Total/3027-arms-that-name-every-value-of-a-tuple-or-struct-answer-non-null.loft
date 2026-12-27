@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-M-Total — arms that together name every value of a tuple's or a struct's finite positions
+// (an enum, a boolean) leave nothing out, with no `_` arm: the match is not nullable and nothing
+// is said of it.  The other half of loft#3027, whose first reading, "no `_` arm, so nullable",
+// would have warned on every match here.
+//
+// HOLDS: the whole file on a build that never typed such a match nullable.
+
+enum E { A, B, C }
+enum V { P { n: integer }, Q { n: integer, b: boolean } }
+struct S { e: E, k: integer, b: boolean }
+struct W { s: S, v: V }
+fn t1(x: E, b: boolean) -> integer { match (x, b) { (A, true) => 1, (A, false) => 2, (B, _) => 3, (C, q) => if q { 4 } else { 5 } } }
+fn t2(x: E, n: integer) -> integer { match (x, n) { (A, 0) => 1, (A, m) => m, (B, _) => 2, (C, _) => 3 } }
+fn t3(x: E, y: E) -> integer { match (x, y) { (A | B, _) => 1, (C, (A | B)) => 2, (C, C) => 3 } }
+fn t4(v: V, b: boolean) -> integer { match (v, b) { (P { n }, _) => n, (Q { n: m, b: _ }, true) => m + 1, (Q { b }, false) => if b { 7 } else { 8 } } }
+fn t6(x: E, b: boolean) -> integer { match (x, b) { (A, _) | (B, true) => 1, (B, false) => 2, (C, _) => 3 } }
+fn t7(x: E, b: boolean) -> integer { match (x, b) { (A, _) if b => 9, (A, _) => 1, (w: B, _) => if w == B { 2 } else { 0 }, (C, _) => 3 } }
+fn t8(s: S, b: boolean) -> integer { match (s, b) { (S { k }, true) => k, (_, false) => 2 } }
+fn r1(s: S) -> integer { match s { S { b: true } => 1, S { b: false } => 2 } }
+fn r2(s: S) -> integer { match s { S { e: A, k } => k, S { e: B | C, b: true } => 2, S { e: B } => 3, S { e: C, b: false } => 4 } }
+fn r3(s: S) -> text { match s { S { e: A } | S { e: B } => "ab", S { e: C, k: _ } => "c" } }
+fn r5(w: W) -> integer { match w { W { v: P { n } } => n, W { v: Q { n } } => n + 100 } }
+fn main() {
+  s = S { e: B, k: 5, b: false };
+  assert("{t1(A,true)} {t1(A,false)} {t1(B,true)} {t1(C,true)} {t1(C,false)}" == "1 2 3 4 5", "t1: {t1(A,true)} {t1(A,false)} {t1(B,true)} {t1(C,true)} {t1(C,false)}");
+  assert("{t2(A,0)} {t2(A,6)} {t2(B,1)} {t2(C,1)}" == "1 6 2 3", "t2: {t2(A,0)} {t2(A,6)} {t2(B,1)} {t2(C,1)}");
+  assert("{t3(A,C)} {t3(B,A)} {t3(C,B)} {t3(C,C)}" == "1 1 2 3", "t3: {t3(A,C)} {t3(B,A)} {t3(C,B)} {t3(C,C)}");
+  assert("{t4(P{n:4},true)} {t4(Q{n:4,b:true},true)} {t4(Q{n:4,b:true},false)} {t4(Q{n:4,b:false},false)}" == "4 5 7 8", "t4: {t4(P{n:4},true)} {t4(Q{n:4,b:true},true)} {t4(Q{n:4,b:true},false)} {t4(Q{n:4,b:false},false)}");
+  assert("{t6(A,true)} {t6(B,true)} {t6(B,false)} {t6(C,false)}" == "1 1 2 3", "t6: {t6(A,true)} {t6(B,true)} {t6(B,false)} {t6(C,false)}");
+  assert("{t7(A,true)} {t7(A,false)} {t7(B,true)} {t7(C,false)}" == "9 1 2 3", "t7: {t7(A,true)} {t7(A,false)} {t7(B,true)} {t7(C,false)}");
+  assert("{t8(s,true)} {t8(s,false)}" == "5 2", "t8: {t8(s,true)} {t8(s,false)}");
+  assert("{r1(s)} {r1(S{e:A,k:1,b:true})}" == "2 1", "r1: {r1(s)} {r1(S{e:A,k:1,b:true})}");
+  assert("{r2(S{e:A,k:8,b:true})} {r2(S{e:C,k:8,b:true})} {r2(s)} {r2(S{e:C,k:8,b:false})}" == "8 2 3 4", "r2: {r2(S{e:A,k:8,b:true})} {r2(S{e:C,k:8,b:true})} {r2(s)} {r2(S{e:C,k:8,b:false})}");
+  assert("{r3(s)} {r3(S{e:C,k:8,b:true})}" == "ab c", "r3: {r3(s)} {r3(S{e:C,k:8,b:true})}");
+  assert("{r5(W{s:s,v:P{n:1}})} {r5(W{s:s,v:Q{n:1,b:true}})}" == "1 101", "r5: {r5(W{s:s,v:P{n:1}})} {r5(W{s:s,v:Q{n:1,b:true}})}");
+}

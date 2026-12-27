@@ -3,8 +3,9 @@
 
 // @I77 — `registry_list.loft` answers what the registry module of the Rust compiler answers:
 // that module's own unit tests, cell for cell, with their expected texts.
+// @ARGS: --lib lib/loft_syntax/src
 
-// The module alone, found by the harness's `--lib selfhost/src`.
+// The module alone, not the package.
 use registry_list;
 
 RUNNING = "2026.12.0";

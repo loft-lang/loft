@@ -2304,10 +2304,22 @@ fn unary(p: Syntax) -> integer? {
   }
 }
 
-// Postfix <- Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// Postfix <- Literal ('.' (Int / Ident Args?) / '[' Index ']' / '?' / '!')*
+//          / Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// A literal is no function, so a `(` after one opens the next expression: `11` with `(1, 2) => 12`
+// on the line below it is a match arm without its comma (`@FR-M-Sep`), never a call of `11`.
 pub fn postfix_expr(p: Syntax) -> integer? {
   match p {
+    [e: literal, (ps: literal_step)*] => fold_postfix(p, e, ps),
     [e: primary, (ps: postfix_step)*] => fold_postfix(p, e, ps),
+    _ => null
+  }
+}
+
+fn literal_step(p: Syntax) -> integer? {
+  match p {
+    [s: member_step] => s,
+    [s: index_step] => s,
     _ => null
   }
 }
@@ -3072,10 +3084,12 @@ fn bound_pat(p: Syntax) -> integer? {
   }
 }
 
-// Literal <- '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated constant,)
+// Literal <- 'null' / '-'? (Int / Float) / Str / Char / 'true' / 'false' / '-' Path   (a negated
+// constant).  `null` is a pattern of its own at every position (`@FR-M-Absent`), never a literal.
 fn literal_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [KwNull] => add(p, PNull { at: at }),
     [Minus, l: literal] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: l }) }),
     [Minus, n: path] => add(p, PLit { at: at, e: add(p, SUnary { at: at, op: "-", e: n }) }),
     [l: literal] => add(p, PLit { at: at, e: l }),

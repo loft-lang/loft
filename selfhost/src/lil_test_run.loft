@@ -43,6 +43,7 @@ use front_bundle;
 use el_headers;
 use link_types;
 use header_write;
+use scope_placed_facts;
 use scope;
 use scope_check;
 use scope_by_index;
@@ -663,7 +664,7 @@ pub fn compile_bundle_with_placed(
         if with_headers {
           header_write::write_or_check_headers(b, bodies, e.placed);
         }
-        pr = ir_passes::close_program(b);
+        pr = ir_passes::close_program(b, filled: scope_placed_facts::filled_elsewhere(e.placed));
         if len(pr) > 0 {
           rep.stop_code = 6;
           rep.stop_reason = "unpassed: {pr[0] ?? ""}";

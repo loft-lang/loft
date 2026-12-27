@@ -268,7 +268,7 @@ pub struct Rules {
 }
 
 // The place in `pkg.releases` of the newest release `range` admits, or -1.  A yanked or deprecated
-// release, one this loft cannot load, and a prerelease nobody asked for are passed over, except
+// release, one this loft cannot load (loft#1890), and a prerelease nobody asked for are passed over, except
 // that an exact pin names its release whatever became of it (but not a prerelease).
 pub fn newest(pkg: const Package, range: text, rules: const Rules) -> integer {
   exact = is_exact(range);
@@ -319,7 +319,8 @@ fn newest_first(pkg: const Package, a: integer, b: integer) -> boolean {
 // The newest release that `range` admits and that still replaces `held`: a release that says it is
 // compatible from a later one on would break the project.  Without a held release, with one the
 // range itself leaves behind, and for an exact pin there is nothing to protect.  `kept` names the
-// release the whole set keeps for a package: a candidate that needs another is passed over too.
+// release the whole set keeps for a package: a candidate that needs another is passed over too
+// (loft#2836).
 pub fn drop_in(pkg: const Package, range: text, rules: const Rules, held: text, kept: const vector<Pin>) -> Choice {
   if held == "" || is_exact(range) || !satisfies(held, range) {
     return Choice { best: newest(pkg, range, rules), withheld: [], dragging: [], needs: [] };
@@ -364,7 +365,7 @@ pub fn drop_in(pkg: const Package, range: text, rules: const Rules, held: text, 
 // `registry_index::find_beside_kept`: the release a program's `use` takes of a package the project does not
 // hold.  The newest that accepts what the project does hold, or a second copy of that would stand beside
 // the one the program loads; the newest of all where none does.  A pin the project's own declaration
-// leaves behind binds nothing.
+// leaves behind binds nothing (loft#3022).
 fn joining(pkg: const Package, range: text, project: const Project) -> Choice {
   out = Choice { best: newest(pkg, range, project.rules), withheld: [], dragging: [], needs: [] };
   if out.best < 0 || is_exact(range) {
@@ -566,7 +567,7 @@ fn take_one(index: const JsonValue, ask: const Ask, line: text, project: const P
   if project.keep_locked && ask.by != "" && held != "" && satisfies(held, range) {
     for r in pkg.releases { if r.version == held { range = "={held}"; } }
   }
-  // A range a PUBLISHED library gives stays in the line of the release it was built against; the
+  // @C166 — a range a PUBLISHED library gives stays in the line of the release it was built against; the
   // project's own declarations are its author's choice.
   stay = if held != "" {
     ""

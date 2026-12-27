@@ -607,14 +607,28 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   idx = el_ex_for::loop_index(e, vars, id);
   // A record element walked is a view of the vector's local, and so is a vector element: freed
   // as its own each step, a walk of two or more frees the subject's store twice.
-  match elem {
-    TyReference { n: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
-    TyVector { inner: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } },
+  // (A captured vector's elements are views too, of the closure's record it is read out of:
+  // `@FR-L-CapHeap`.)
+  root = match el_ir::unspan(subj) {
+    NdVar { n: sv } => sv,
+    _ => {
+      cr = amp_place_root(e, subj);
+      if cr >= 0 && cr == e.closure_var { cr } else { -1 }
+    }
+  };
+  if root >= 0 {
     // (…as is a struct enum's and a local's text.)
-    TyEnum { is_ref: er } => { if er { match el_ir::unspan(subj) { NdVar { n: sv } => { elem = el_types::with_deps(elem, [sv]); }, _ => {} } } },
-    TyText { dep: _ } => { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::label(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } },
-    TyOptional { inner: oi } => { if oi is TyText { match el_ir::unspan(subj) { NdVar { n: sv } => { if !starts_with(el_vars::label(vars, sv), "__ref_") { elem = el_types::with_deps(elem, [sv]); } }, _ => {} } } },
-    _ => {}
+    views = match elem {
+      TyReference { n: _ } => true,
+      TyVector { inner: _ } => true,
+      TyEnum { is_ref } => is_ref,
+      TyText { dep: _ } => !starts_with(el_vars::label(vars, root), "__ref_"),
+      TyOptional { inner: oi } => oi is TyText && !starts_with(el_vars::label(vars, root), "__ref_"),
+      _ => false
+    };
+    if views {
+      elem = el_types::with_deps(elem, [root]);
+    }
   }
   SliceStart { init: rename_var(init, walk, idx), subj: subj, idx: idx, elem: elem }
 }
@@ -980,7 +994,8 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       },
       _ => {}
     }
-    root = place_root(e, subj);
+    // (A captured vector is read out of the closure's record, which its elements then borrow.)
+    root = amp_place_root(e, subj);
     read = slice_read(e, vars, SliceStart { init: init, subj: subj, idx: idx, elem: elem });
     if idx < 0 || root < 0 || read == null {
       el::refuse(e, "a vector slice of this element type: {type_kind(elem)}");

@@ -817,6 +817,13 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
             }
           }
         },
+        // (And a member of a record held in a work ref, `boxed(i)!.w`.)
+        NdCall { def_nr: _ } if el_ex_base::held_record_root(e, potail) >= 0 => {
+          if !el_types::deps(oret).contains(ba) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
+          }
+          _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [el_ex_base::held_record_root(e, potail)] });
+        },
         // (And an element or a field of a local, `vv[0]`.)
         NdCall { def_nr: ord } => if projection_op(el::def(e, ord).name) && place_root(e, potail) >= 0 && !vars.vars[place_root(e, potail)]!.argument {
           if !el_types::deps(oret).contains(ba) {
@@ -1015,10 +1022,17 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         // `vector_view_tail_root` (loft#2644): an `OpGetField` tail viewing one local's store is
         // bound first, `__vtail = <tail>`, and copied into the buffer where present — left raw the
         // answer was a view into a store the frame frees.
-        vroot = match ptl { NdCall { def_nr: vpd } => if el::def(e, vpd).name == "OpGetField" { place_root(e, ptl) } else { -1 }, _ => -1 };
-        if vroot >= 0 && !vars.vars[vroot]!.argument && nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == 0 {
+        // (…or the work ref that holds a temporary's record, `boxed(i)!.w`.)
+        vheld = el_ex_base::held_record_root(e, ptl);
+        vroot = if vheld >= 0 { vheld } else { match ptl { NdCall { def_nr: vpd } => if el::def(e, vpd).name == "OpGetField" { place_root(e, ptl) } else { -1 }, _ => -1 } };
+        if vroot >= 0 && !vars.vars[vroot]!.argument && nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           vtmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [vroot] });
           el_vars::set_defined(vars, vtmp);
+          if vheld >= 0 {
+            // (The work ref may name a call's buffer: the scope pass releases the two, once,
+            // `@FR-H-FreeTwice`.)
+            el_vars::set_skip_free(vars, vtmp, "vtail_held");
+          }
           vb = ir::NdVar { n: rb };
           vcopy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [vb]), el::cl(e, "OpAppendVector", [vb, ir::NdVar { n: vtmp }, ir::NdInt { n: nrow }]), vb] };
           ob.operators[-1] = el_ir::respan(ob.operators[-1], ir::NdInsert { items: [el_ir::v_set(vtmp, ptl), el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: vtmp }]), el::cl(e, "OpNullRefSentinel", []), vcopy)] });
@@ -1101,10 +1115,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // call leg, Rust's CopyBorrow — and a `reduce` block's accumulator, a fresh build
   // (`var_bound_from_fresh_call`): copied in on the second pass, `Bind`.)
   // (A held discharge's member, `made(2)!.w`, is `Bind` on its work ref from the first pass on.)
-  held_root = match ptail_blk { NdCall { args: hta } => if len(hta) > 0 && calls(e, ptail_blk, "OpGetField") && el_ex_base::held_discharge(hta[0]!) { el_types::deps(match el_ir::unspan(hta[0]!) { NdBlock { block: htb } => htb[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid })[0] ?? -1 } else { -1 }, _ => -1 };
+  held_root = el_ex_base::held_record_root(e, ptail_blk);
   call_field = (!e.first_pass || held_root >= 0) && call_field_tail(e, tail);
   reduce_tail = !e.first_pass && match tail { NdBlock { block: rdb } => rdb[0].name == "reduce", _ => false };
-  field_tail = field_tail || call_field;
+  field_tail = field_tail || call_field || held_root >= 0;
   // (So is a vector member of a local tuple shadow, `__tp_p.0`, `@FR-F-ParamTuple`.)
   tuple_tail = match tail { NdTupleGet { var: tgv } => if tgv >= 0 && !vars.vars[tgv]!.argument { tgv } else { -1 }, _ => -1 };
   // (So is an element of a local vector, `vv[0]`: `Bind` on the first pass, the buffer named.)
@@ -1480,7 +1494,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         el_trace::retpromo(e, vars, rbv, "Bind");
       }
     } else if !cview && !call_field {
-      rroot = if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else if blk_val_v >= 0 { blk_val_v } else { place_root(e, ptail_blk) };
+      rroot = if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else if blk_val_v >= 0 { blk_val_v } else if held_root >= 0 { held_root } else { place_root(e, ptail_blk) };
       if rroot >= 0 {
         el_trace::retpromo(e, vars, rroot, "Bind");
       }

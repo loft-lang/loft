@@ -368,8 +368,33 @@ impl Scopes<'_> {
         // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
         // copied, and the write landed in the copy.
         !function.is_place_temp(v)
-            && (Self::is_value_branch(value) || local_tail)
+            && (Self::is_value_branch(value)
+                || local_tail
+                || self.witnessed_copy(value, v, function, data))
             && self.arm_tails_need_binding(value, v, data, function)
+    }
+
+    /// `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose
+    /// stores a witness releases (one that another bind gives a value branch).  Such a local
+    /// never owns by itself, so the emitters store the read as the view it is: the copy is made
+    /// in a temp, as an arm's is.  Only a read the emitters copy into it: any other the temp would
+    /// name as a view, and release.  Not into a captured local the emitters copy into already:
+    /// its store goes with the closure.
+    pub(super) fn witnessed_copy(
+        &self,
+        value: &Value,
+        v: u16,
+        function: &Function,
+        data: &Data,
+    ) -> bool {
+        self.views_to_materialise.contains_key(&v)
+            && function.owner_witness(v).is_some()
+            && !function.copies_captured_projection(v)
+            && function.tp(v).base().heap_def_nr().is_some()
+            && matches!(value.unspan(), Value::Call(d, _)
+                if crate::use_analysis::is_projection_op(data, *d))
+            && crate::use_analysis::is_copyable_projection(data, value)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_COPY").is_some())
     }
 
     /// `@FR-O-Complete`, `@FR-H-Free` — the arm lifts of each rebind in loop `lp` of a binding
@@ -483,7 +508,7 @@ impl Scopes<'_> {
             node.for_each_child(&mut |child| called(child, function, data, out));
         }
         let mut homed = Vec::new();
-        if !is_heap(bl.result.base())
+        if !is_heap(&bl.result)
             || crate::env_once!(std::env::var_os("LOFT_NO_MATCH_SUBJECT_HOME").is_some())
         {
             return homed;
@@ -504,7 +529,7 @@ impl Scopes<'_> {
             }
             seen.push(v);
             if subjects.contains(&d)
-                && is_heap(function.tp(v).base())
+                && is_heap(function.tp(v))
                 && !self.var_scope.contains_key(&v)
                 && !function.is_skip_free(v)
             {
@@ -1569,10 +1594,10 @@ fn holds_return(node: &Value) -> bool {
     found
 }
 
-/// A record, a payload enum or a plain vector: what a value block hands out as a view.
+/// A record, a payload enum or a plain vector: what a value block hands out as a view.  Null or not is no matter.
 fn is_heap(tp: &Type) -> bool {
     matches!(
-        tp,
+        tp.base(),
         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
     )
 }

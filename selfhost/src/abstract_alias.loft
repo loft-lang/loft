@@ -1,0 +1,1827 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I59 — Type resolver: abstract non-`pub` `type` aliases outside their declaring file.
+// @C140 (@FR-F-Visible) — outside its own file, a non-`pub` `type` alias can be
+// bound, passed back to a parameter declared with it, stored in a place declared with it,
+// compared with `==` / `!=` and printed, while anything that reads its representation or
+// builds one from a plain value is refused.
+
+use ir;
+use syntax;
+use el;
+use el_types;
+use el_vars;
+
+pub fn alias_fact(e: el::El, tn: integer) -> text {
+  f = fact_put(e, tn);
+  if f == "_" { "" } else { f }
+}
+
+fn fact_put(e: el::El, tn: integer) -> text {
+  match e.p.nodes[tn] {
+    STy { name, member, args } => {
+      if member == "" && name == "vector" && len(args) == 1 {
+        inner = fact_put(e, args[0]!);
+        return if inner == "_" { "_" } else { "v{inner}" };
+      }
+      d = el::qualified_def(e, name, member);
+      if d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_TYPE && el::def(e, d).source != el::STD_SOURCE {
+        "a{d}"
+      } else {
+        "_"
+      }
+    },
+    STyTuple { elems } => {
+      ms = "";
+      plain = true;
+      for m in elems {
+        f = fact_put(e, m);
+        if f != "_" {
+          plain = false;
+        }
+        ms += if ms == "" { f } else { ",{f}" };
+      }
+      if plain { "_" } else { "t({ms})" }
+    },
+    STyArg { tp } => if tp != null { fact_put(e, tp!) } else { "_" },
+    _ => "_"
+  }
+}
+
+fn library_of(file: text) -> text {
+  slash = file.rfind("/");
+  base = if slash != null { file[slash! + 1..] } else { file };
+  if base.ends_with(".loft") { base[..len(base) - 5] } else { base }
+}
+
+struct BoundVar {
+  pub v: integer,
+  pub fact: text,
+}
+
+struct BoundSet {
+  pub items: vector<BoundVar>,
+}
+
+struct VarBinding {
+  pub name: text,
+  pub fact: text,
+  pub plain_declared: boolean,
+  pub tp: ir::TypeT,
+  pub has_fn_sig: boolean,
+  pub fn_params: vector<text>,
+  pub fn_ret: text,
+}
+
+struct Checker {
+  pub fn_d: integer,
+  pub fn_floor: integer,
+  pub bindings: vector<VarBinding>,
+}
+
+struct ExprInfo {
+  pub fact: text,
+  pub tp: ir::TypeT,
+}
+
+fn plain_info(tp: ir::TypeT) -> ExprInfo {
+  ExprInfo { fact: "", tp: tp }
+}
+
+pub fn norm(f: text) -> text {
+  if f == "_" { "" } else { f }
+}
+
+fn is_tuple_fact(f: text) -> boolean {
+  n = norm(f);
+  len(n) >= 3 && n.starts_with("t(") && n.ends_with(")")
+}
+
+fn is_lambda_fact(f: text) -> boolean {
+  n = norm(f);
+  len(n) >= 3 && n.starts_with("l(") && n.ends_with(")")
+}
+
+fn lambda_inner(f: text) -> text {
+  n = norm(f);
+  if is_lambda_fact(n) { norm(n[2..len(n) - 1]) } else { "" }
+}
+
+fn make_lambda(inner: text) -> text {
+  r = norm(inner);
+  "l({if r == "" { "_" } else { r }})"
+}
+
+fn make_vec(inner: text) -> text {
+  n = norm(inner);
+  if n == "" || n == "e" { "" } else { "v{n}" }
+}
+
+fn make_tuple(members: vector<text>) -> text {
+  out = "";
+  all_plain = true;
+  for m in members {
+    nm = norm(m);
+    cell = if nm == "" || nm == "e" { "_" } else { nm };
+    if cell != "_" {
+      all_plain = false;
+    }
+    out += if out == "" { cell } else { ",{cell}" };
+  }
+  if all_plain { "" } else { "t({out})" }
+}
+
+fn split_tuple(f: text) -> vector<text> {
+  n = norm(f);
+  if !is_tuple_fact(n) {
+    return [];
+  }
+  body = n[2..len(n) - 1];
+  res: vector<text> = [];
+  depth = 0;
+  start = 0;
+  for ch in body {
+    i = ch#index;
+    if ch == '(' {
+      depth += 1;
+    } else if ch == ')' {
+      depth -= 1;
+    } else if ch == ',' && depth == 0 {
+      res += [norm(body[start..i])];
+      start = i + 1;
+    }
+  }
+  res += [norm(body[start..len(body)])];
+  res
+}
+
+pub fn is_plainish(f: text) -> boolean {
+  n = norm(f);
+  if n == "" || n == "e" {
+    return true;
+  }
+  if is_lambda_fact(n) {
+    return is_plainish(lambda_inner(n));
+  }
+  false
+}
+
+pub fn fits(want: text, got: text) -> boolean {
+  w = norm(want);
+  g = norm(got);
+  if w == g {
+    return true;
+  }
+  if (w == "" || w.starts_with("v")) && g == "e" {
+    return true;
+  }
+  if w.starts_with("v") && g.starts_with("v") {
+    return fits(w[1..], g[1..]);
+  }
+  if is_tuple_fact(w) && is_tuple_fact(g) {
+    ws = split_tuple(w);
+    gs = split_tuple(g);
+    if len(ws) != len(gs) {
+      return false;
+    }
+    for wm in ws {
+      if !fits(wm, gs[wm#index]!) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if w == "" && is_lambda_fact(g) {
+    return is_plainish(lambda_inner(g));
+  }
+  false
+}
+
+fn first_alias(f: text) -> integer {
+  n = norm(f);
+  if n.starts_with("a") {
+    return (n[1..] as integer?) ?? 0;
+  }
+  if n.starts_with("v") {
+    return first_alias(n[1..]);
+  }
+  if is_tuple_fact(n) {
+    for m in split_tuple(n) {
+      a = first_alias(m);
+      if a > 0 {
+        return a;
+      }
+    }
+    return 0;
+  }
+  if is_lambda_fact(n) {
+    return first_alias(lambda_inner(n));
+  }
+  0
+}
+
+pub fn is_abstract(e: el::El, alias: integer) -> boolean {
+  if alias <= 0 || alias >= len(e.b.data.definitions) {
+    return false;
+  }
+  def = el::def(e, alias);
+  def.def_type == el::DT_TYPE
+    && !def.pub_visible
+    && def.source != el::STD_SOURCE
+    && def.source != e.source
+    && def.position.file != e.file
+}
+
+fn has_any_abstract_alias(e: el::El) -> boolean {
+  for d in e.b.data.definitions {
+    if is_abstract(e, d#index) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn resolve(e: el::El, f: text) -> text {
+  resolve_at(e, f, 0)
+}
+
+fn resolve_at(e: el::El, f: text, depth: integer) -> text {
+  n = norm(f);
+  if n.starts_with("a") {
+    a = (n[1..] as integer?) ?? 0;
+    if is_abstract(e, a) {
+      return n;
+    }
+    if depth < 16 && a > 0 && a < len(e.b.data.definitions) {
+      return resolve_at(e, el::def(e, a).returned_fact, depth + 1);
+    }
+    return "";
+  }
+  if n.starts_with("v") {
+    return make_vec(resolve_at(e, n[1..], depth + 1));
+  }
+  if is_tuple_fact(n) {
+    return make_tuple([for m in split_tuple(n) { resolve_at(e, m, depth + 1) }]);
+  }
+  if n == "e" {
+    return "e";
+  }
+  if is_lambda_fact(n) {
+    return make_lambda(resolve_at(e, lambda_inner(n), depth + 1));
+  }
+  ""
+}
+
+pub fn result_fact_of(e: el::El, d_nr: integer) -> text {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return "";
+  }
+  resolve(e, el::def(e, d_nr).returned_fact)
+}
+
+pub fn attr_fact_of(e: el::El, d_nr: integer, f_nr: integer) -> text {
+  if d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return "";
+  }
+  attrs = el::def(e, d_nr).attributes;
+  if f_nr < 0 || f_nr >= len(attrs) {
+    return "";
+  }
+  resolve(e, attrs[f_nr]!.fact)
+}
+
+fn spelling(e: el::El, f: text) -> text {
+  n = norm(f);
+  if n.starts_with("a") {
+    a = (n[1..] as integer?) ?? 0;
+    if a > 0 && a < len(e.b.data.definitions) {
+      return el::def(e, a).name;
+    }
+    return "_";
+  }
+  if n.starts_with("v") {
+    return "vector<{spelling(e, n[1..])}>";
+  }
+  if is_tuple_fact(n) {
+    return "({join([for m in split_tuple(n) { spelling(e, m) }], ", ")})";
+  }
+  if is_lambda_fact(n) {
+    return "fn(…) -> {spelling(e, lambda_inner(n))}";
+  }
+  "_"
+}
+
+fn strip_len_prefix(rest: text) -> text {
+  digits = 0;
+  for ch in rest {
+    if ch >= '0' && ch <= '9' {
+      digits += 1;
+    } else {
+      break;
+    }
+  }
+  if digits == 0 {
+    return "";
+  }
+  tlen = (rest[0..digits] as integer?) ?? -1;
+  if tlen >= 0 && digits + tlen + 1 <= len(rest) {
+    return rest[digits + tlen + 1..];
+  }
+  ""
+}
+
+pub fn callable_name(name: text) -> text {
+  if name.starts_with("i_") {
+    inner = strip_len_prefix(name[2..]);
+    if inner != "" {
+      return callable_name(inner);
+    }
+  }
+  if name.starts_with("n_") {
+    return name[2..];
+  }
+  if name.starts_with("t_") {
+    method = strip_len_prefix(name[2..]);
+    if method != "" {
+      return method;
+    }
+  }
+  name
+}
+
+fn refuse_reveal(e: el::El, at: integer, alias: integer, what: text) {
+  if alias <= 0 || alias >= len(e.b.data.definitions) {
+    return;
+  }
+  def = el::def(e, alias);
+  if env_variable("LOFT_TRACE_VISIBILITY") != null {
+    here = el::pos_at(e, at);
+    eprintln("[visibility] {here.file}:{here.line} abstract {def.name} — declared in {def.position.file}:{def.position.line}");
+  }
+  name = def.name;
+  lib = library_of(def.position.file);
+  el::diag_error(
+    e,
+    at,
+    "`{name}` is abstract outside `{lib}`: {what}.\n  fix: go through `{lib}`'s functions, or declare `pub type {name}` in `{lib}`"
+  );
+}
+
+fn check_handover(e: el::El, at: integer, want: text, got: text, place: text) {
+  if fits(want, got) {
+    return;
+  }
+  wa = first_alias(want);
+  ga = first_alias(got);
+  if wa > 0 && ga == 0 {
+    spelled = spelling(e, want);
+    refuse_reveal(e, at, wa, "{place} takes a `{spelled}`, and a plain value is not one — only its own file builds it");
+  } else if wa == 0 && ga > 0 {
+    refuse_reveal(e, at, ga, "{place} takes its underlying type, which reads its representation");
+  } else {
+    ws = spelling(e, want);
+    gs = spelling(e, got);
+    refuse_reveal(e, at, if ga > 0 { ga } else { wa }, "{place} takes a `{ws}`, not a `{gs}`");
+  }
+}
+
+fn check_binary(e: el::El, at: integer, op: text, left: text, right: text) -> text {
+  l = norm(left);
+  r = norm(right);
+  if is_plainish(l) && is_plainish(r) {
+    return "";
+  }
+  if (op == "==" || op == "!=" || op == "??") && (fits(l, r) || fits(r, l)) {
+    return if op == "??" { l } else { "" };
+  }
+  if (op == "+" || op == "+=")
+    && (l.starts_with("v") || r.starts_with("v"))
+    && (fits(l, r) || fits(r, l)) {
+    return if l == "e" { r } else { l };
+  }
+  side = if is_plainish(l) { r } else { l };
+  refuse_reveal(e, at, first_alias(side), "`{op}` reads its representation");
+  ""
+}
+
+fn check_subject(e: el::El, at: integer, fact: text, what: text) {
+  if is_plainish(fact) {
+    return;
+  }
+  refuse_reveal(e, at, first_alias(fact), "{what} reads its representation");
+}
+
+fn bound_of(bs: BoundSet, v: integer) -> text {
+  for b in bs.items {
+    if b.v == v {
+      return b.fact;
+    }
+  }
+  ""
+}
+
+fn has_bound(bs: BoundSet, v: integer) -> boolean {
+  for b in bs.items {
+    if b.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+fn template_of(e: el::El, d: integer) -> integer {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return d;
+  }
+  def = el::def(e, d);
+  if def.instance_of >= 0 {
+    return def.instance_of;
+  }
+  if def.name.starts_with("i_") {
+    rest = strip_len_prefix(def.name[2..]);
+    if rest != "" {
+      sd = el::source_nr(e, def.source, rest);
+      if sd >= 0 {
+        return sd;
+      }
+      gd = el::def_nr(e, rest);
+      if gd >= 0 {
+        return gd;
+      }
+    }
+  }
+  d
+}
+
+fn type_var_nr(e: el::El, tp: ir::TypeT) -> integer {
+  match el_types::base(el_types::unlink(tp)) {
+    TyReference { n } => if el_types::is_type_var_placeholder(e, n) { n } else { -1 },
+    _ => -1
+  }
+}
+
+fn find_first_type_var(e: el::El, tp: ir::TypeT) -> integer {
+  v = type_var_nr(e, tp);
+  if v >= 0 {
+    return v;
+  }
+  match el_types::base(el_types::unlink(tp)) {
+    TyVector { inner } => find_first_type_var(e, inner),
+    TyIterator { step, inner } => {
+      sv = find_first_type_var(e, step);
+      if sv >= 0 { sv } else { find_first_type_var(e, inner) }
+    },
+    TyTuple { elems } => {
+      for m in elems {
+        mv = find_first_type_var(e, m);
+        if mv >= 0 {
+          return mv;
+        }
+      }
+      -1
+    },
+    TyFunction { args, result } => {
+      for a in args {
+        av = find_first_type_var(e, a);
+        if av >= 0 {
+          return av;
+        }
+      }
+      find_first_type_var(e, result)
+    },
+    _ => -1
+  }
+}
+
+fn template_first_bounded(e: el::El, tmpl_nr: integer) -> boolean {
+  if tmpl_nr < 0 || tmpl_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  tmpl = el::def(e, tmpl_nr);
+  if len(tmpl.bounds) > 0 {
+    return true;
+  }
+  for a in tmpl.attributes {
+    if !a.hidden {
+      fv = find_first_type_var(e, a.typedef[0] ?? ir::TyVoid);
+      if fv >= 0 {
+        return len(el::def(e, fv).bounds) > 0;
+      }
+    }
+  }
+  false
+}
+
+fn binds_opaque(e: el::El, tp: ir::TypeT, got: text, first_bounded: boolean, bs: BoundSet) -> boolean {
+  g = norm(got);
+  v = type_var_nr(e, tp);
+  if v >= 0 {
+    if has_bound(bs, v) {
+      return fits(bound_of(bs, v), g);
+    }
+    if is_plainish(g) {
+      return true;
+    }
+    if first_bounded && len(el::def(e, v).bounds) > 0 {
+      return false;
+    }
+    bs.items += [BoundVar { v: v, fact: g }];
+    return true;
+  }
+  bt = el_types::base(el_types::unlink(tp));
+  if (bt is TyVector) && g.starts_with("v") {
+    elem = match bt { TyVector { inner } => inner, _ => ir::TyVoid };
+    eb = el_types::base(elem);
+    return el_types::is_unknown(eb) || (eb is TyVoid) || binds_opaque(e, elem, g[1..], first_bounded, bs);
+  }
+  if (bt is TyIterator) && g.starts_with("v") {
+    ie = iter_elem_type(bt);
+    return binds_opaque(e, ie, g[1..], first_bounded, bs);
+  }
+  if (bt is TyFunction) && is_lambda_fact(g) {
+    ret = match bt { TyFunction { result } => result, _ => ir::TyVoid };
+    return binds_opaque(e, ret, lambda_inner(g), first_bounded, bs);
+  }
+  is_plainish(g)
+}
+
+fn iter_elem_type(bt: ir::TypeT) -> ir::TypeT {
+  match bt {
+    TyIterator { step, inner } => if !(step is TyVoid) && !el_types::is_unknown(step) { step } else { inner },
+    _ => ir::TyVoid
+  }
+}
+
+fn bound_fact(e: el::El, tp: ir::TypeT, bs: BoundSet) -> text {
+  v = type_var_nr(e, tp);
+  if v >= 0 {
+    return bound_of(bs, v);
+  }
+  bt = el_types::base(el_types::unlink(tp));
+  match bt {
+    TyVector { inner } => make_vec(bound_fact(e, inner, bs)),
+    TyIterator { step: _, inner: _ } => make_vec(bound_fact(e, iter_elem_type(bt), bs)),
+    _ => ""
+  }
+}
+
+fn param_want(e: el::El, callee: integer, param: integer, bs: BoundSet) -> text {
+  declared = attr_fact_of(e, callee, param);
+  if declared != "" {
+    return declared;
+  }
+  tmpl = template_of(e, callee);
+  if tmpl < 0 || tmpl >= len(e.b.data.definitions) {
+    return "";
+  }
+  attrs = el::def(e, tmpl).attributes;
+  if param < 0 || param >= len(attrs) {
+    return "";
+  }
+  bound_fact(e, attrs[param]!.typedef[0] ?? ir::TyVoid, bs)
+}
+
+fn param_takes(e: el::El, callee: integer, param: integer, got: text, bs: BoundSet) -> boolean {
+  g = norm(got);
+  if fits(param_want(e, callee, param, bs), g) {
+    return true;
+  }
+  if is_plainish(g) || attr_fact_of(e, callee, param) != "" {
+    return false;
+  }
+  tmpl = template_of(e, callee);
+  if tmpl < 0 || tmpl >= len(e.b.data.definitions) {
+    return false;
+  }
+  attrs = el::def(e, tmpl).attributes;
+  if param < 0 || param >= len(attrs) {
+    return false;
+  }
+  fb = template_first_bounded(e, tmpl);
+  binds_opaque(e, attrs[param]!.typedef[0] ?? ir::TyVoid, g, fb, bs)
+}
+
+fn call_result(e: el::El, d: integer, bs: BoundSet) -> text {
+  declared = result_fact_of(e, d);
+  if declared != "" || len(bs.items) == 0 {
+    return declared;
+  }
+  tmpl = template_of(e, d);
+  if tmpl < 0 || tmpl >= len(e.b.data.definitions) {
+    return declared;
+  }
+  tdef = el::def(e, tmpl);
+  rt = tdef.returned[0] ?? ir::TyVoid;
+  if el_types::base(rt) is TyIterator {
+    takes_iter = false;
+    for a in tdef.attributes {
+      if el_types::base(el_types::unlink(a.typedef[0] ?? ir::TyVoid)) is TyIterator {
+        takes_iter = true;
+      }
+    }
+    if !takes_iter {
+      return declared;
+    }
+  }
+  bound_fact(e, rt, bs)
+}
+
+fn lambda_param_facts(e: el::El, callee: integer, param: integer, bs: BoundSet) -> vector<text> {
+  if len(bs.items) == 0 || callee < 0 || callee >= len(e.b.data.definitions) {
+    return [];
+  }
+  tmpl = template_of(e, callee);
+  attrs = el::def(e, tmpl).attributes;
+  if param < 0 || param >= len(attrs) {
+    return [];
+  }
+  match el_types::base(el_types::unlink(attrs[param]!.typedef[0] ?? ir::TyVoid)) {
+    TyFunction { args } => [for p in args {
+      v = type_var_nr(e, p);
+      if v >= 0 { bound_of(bs, v) } else { "" }
+    }],
+    _ => []
+  }
+}
+
+fn predicate_builtin(name: text) -> boolean {
+  name == "any" || name == "all" || name == "count_if"
+}
+
+fn node_at(p: syntax::Syntax, n: integer) -> integer {
+  if n < 0 || n >= len(p.nodes) {
+    return 0;
+  }
+  match p.nodes[n] {
+    SBlock { at } => at,
+    SStmt { at } => at,
+    SFor { at } => at,
+    SWhile { at } => at,
+    SJump { at } => at,
+    SLet { at } => at,
+    SAssign { at } => at,
+    SDestructure { at } => at,
+    SIf { at } => at,
+    SBin { at } => at,
+    SIs { at } => at,
+    SAs { at } => at,
+    SUnary { at } => at,
+    SMember { at } => at,
+    STupleGet { at } => at,
+    SIndex { at } => at,
+    SCall { at } => at,
+    SArg { at } => at,
+    SPostfix { at } => at,
+    SParen { at } => at,
+    STupleLit { at } => at,
+    SStructLit { at } => at,
+    SFieldInit { at } => at,
+    SVecLit { at } => at,
+    SRepeat { at } => at,
+    SComprehension { at } => at,
+    SLambda { at } => at,
+    SName { at } => at,
+    SMatch { at } => at,
+    SArm { at } => at,
+    SString { at } => at,
+    SHole { at } => at,
+    PTuple { at } => at,
+    PName { at } => at,
+    PCap { at } => at,
+    PLit { at } => at,
+    _ => 0
+  }
+}
+
+fn find_binding_idx(chk: Checker, name: text, from_floor: boolean) -> integer {
+  lo = if from_floor { chk.fn_floor } else { 0 };
+  n = len(chk.bindings);
+  for step in 0..n {
+    idx = n - 1 - step;
+    if idx < lo {
+      break;
+    }
+    if chk.bindings[idx]!.name == name {
+      return idx;
+    }
+  }
+  -1
+}
+
+fn lookup_var_tp(vars: el_vars::Vars, chk: Checker, name: text) -> ir::TypeT {
+  bi = find_binding_idx(chk, name, false);
+  if bi >= 0 && !(chk.bindings[bi]!.tp is TyVoid) {
+    return chk.bindings[bi]!.tp;
+  }
+  vi = el_vars::var(vars, name);
+  if vi >= 0 && vi < len(vars.vars) {
+    return el_vars::tp(vars, vi);
+  }
+  ir::TyVoid
+}
+
+fn set_local(chk: Checker, name: text, fact: text, plain_declared: boolean, tp: ir::TypeT) {
+  bi = find_binding_idx(chk, name, true);
+  nf = norm(fact);
+  if bi >= 0 {
+    chk.bindings[bi].fact = nf;
+    chk.bindings[bi].plain_declared = plain_declared;
+    if !(tp is TyVoid) {
+      chk.bindings[bi].tp = tp;
+    }
+  } else {
+    chk.bindings += [VarBinding {
+      name: name,
+      fact: nf,
+      plain_declared: plain_declared,
+      tp: tp,
+      has_fn_sig: false,
+      fn_params: [],
+      fn_ret: ""
+    }];
+  }
+}
+
+fn push_scoped(chk: Checker, name: text, fact: text, plain_declared: boolean, tp: ir::TypeT) {
+  chk.bindings += [VarBinding {
+    name: name,
+    fact: norm(fact),
+    plain_declared: plain_declared,
+    tp: tp,
+    has_fn_sig: false,
+    fn_params: [],
+    fn_ret: ""
+  }];
+}
+
+fn set_local_fn_sig(chk: Checker, name: text, params: vector<text>, ret: text) {
+  bi = find_binding_idx(chk, name, true);
+  if bi >= 0 {
+    chk.bindings[bi].has_fn_sig = true;
+    chk.bindings[bi].fn_params = params;
+    chk.bindings[bi].fn_ret = norm(ret);
+  }
+}
+
+fn elem_type_of(tp: ir::TypeT) -> ir::TypeT {
+  bt = el_types::base(el_types::unlink(tp));
+  match bt {
+    TyVector { inner } => inner,
+    TyIterator { step: _, inner: _ } => iter_elem_type(bt),
+    TyHash { n } => ir::TyReference { n: n, dep: [] },
+    TySorted { n } => ir::TyReference { n: n, dep: [] },
+    TyIndex { n } => ir::TyReference { n: n, dep: [] },
+    TyRadix { n } => ir::TyReference { n: n, dep: [] },
+    TyTrie { n } => ir::TyReference { n: n, dep: [] },
+    _ => ir::TyVoid
+  }
+}
+
+fn is_keyed_or_iter(tp: ir::TypeT) -> boolean {
+  bt = el_types::base(el_types::unlink(tp));
+  (bt is TyHash) || (bt is TySorted) || (bt is TyIndex) || (bt is TyRadix) || (bt is TyTrie) || (bt is TyIterator)
+}
+
+fn receiver_method_def(e: el::El, t0: ir::TypeT, name: text) -> integer {
+  bt = el_types::base(el_types::unlink(t0));
+  rname = match bt {
+    TyInteger { spec: _ } => "integer",
+    TyFloat => "f64",
+    TySingle => "single",
+    TyBoolean => "boolean",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyVector { inner: _ } => "vector",
+    TyIterator { step: _, inner: _ } => "iterator",
+    TyHash { n: _ } => "hash",
+    TySorted { n: _ } => "sorted",
+    TyIndex { n: _ } => "index",
+    TyRadix { n: _ } => "spatial",
+    TyTrie { n: _ } => "trie",
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "" },
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "" },
+    _ => ""
+  };
+  if rname == "" {
+    return -1;
+  }
+  key = "t_{len(rname)}{rname}_{name}";
+  owner_d = match bt {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if owner_d >= 0 && owner_d < len(e.b.data.definitions) {
+    sd = el::source_nr(e, el::def(e, owner_d).source, key);
+    if sd >= 0 {
+      return sd;
+    }
+  }
+  d = el::def_nr(e, key);
+  if d >= 0 {
+    return d;
+  }
+  if bt is TyFloat {
+    return el::def_nr(e, "t_5float_{name}");
+  }
+  -1
+}
+
+fn visible_attr_count(def: ir::Definition) -> integer {
+  n = 0;
+  for a in def.attributes {
+    if !a.hidden {
+      n += 1;
+    }
+  }
+  n
+}
+
+fn pick_from_dynamic_set(e: el::El, set_nr: integer, arg_tps: vector<ir::TypeT>, only_src: integer) -> integer {
+  if set_nr < 0 || set_nr >= len(e.b.data.definitions) {
+    return -1;
+  }
+  fallback = -1;
+  for a in el::def(e, set_nr).attributes {
+    r = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
+    if r < 0 || (only_src >= 0 && el::def(e, r).source != only_src) {
+      continue;
+    }
+    rdef = el::def(e, r);
+    vc = visible_attr_count(rdef);
+    if len(arg_tps) <= vc {
+      if fallback < 0 {
+        fallback = r;
+      }
+      if len(arg_tps) > 0 && len(rdef.attributes) > 0 {
+        p0 = el_types::base(el_types::unlink(rdef.attributes[0]!.typedef[0] ?? ir::TyVoid));
+        g0 = el_types::base(el_types::unlink(arg_tps[0]!));
+        if !(g0 is TyVoid) && el_types::is_equal(e, p0, g0) {
+          return r;
+        }
+      } else if vc == 0 && len(arg_tps) == 0 {
+        return r;
+      }
+    }
+  }
+  fallback
+}
+
+fn resolve_callee(e: el::El, lib: text, name: text, is_method: boolean, first_fact: text, arg_tps: vector<ir::TypeT>) -> integer {
+  if lib != "" {
+    if !el::use_exists(e, lib) {
+      return -1;
+    }
+    src = el::get_source(e, lib);
+    d = el::source_nr(e, src, "n_{name}");
+    if d >= 0 && el::def(e, d).def_type != el::DT_DYNAMIC {
+      return d;
+    }
+    set = el::source_nr(e, src, name);
+    if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
+      return pick_from_dynamic_set(e, set, arg_tps, src);
+    }
+    return -1;
+  }
+  if !is_method {
+    own_fn = el::written_nr(e, "n_{name}");
+    if own_fn >= 0 && el::def(e, own_fn).source != el::STD_SOURCE && el::def(e, own_fn).def_type != el::DT_DYNAMIC {
+      return own_fn;
+    }
+  }
+  f0 = norm(first_fact);
+  t0 = if len(arg_tps) > 0 { arg_tps[0]! } else { ir::TyVoid };
+  bt0 = el_types::base(el_types::unlink(t0));
+  if f0.starts_with("v") || (bt0 is TyVector) {
+    vm = el::def_nr(e, "t_6vector_{name}");
+    if vm >= 0 {
+      return vm;
+    }
+  }
+  if is_keyed_or_iter(bt0) && (name == "map" || name == "filter") {
+    im = el::def_nr(e, "t_8iterator_{name}");
+    if im >= 0 {
+      return im;
+    }
+  }
+  if len(arg_tps) > 0 {
+    rm = receiver_method_def(e, bt0, name);
+    if rm >= 0 {
+      return rm;
+    }
+  }
+  fn_d = el::def_nr(e, "n_{name}");
+  if fn_d >= 0 && el::def(e, fn_d).def_type != el::DT_DYNAMIC {
+    return fn_d;
+  }
+  set = el::def_nr(e, name);
+  if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
+    return pick_from_dynamic_set(e, set, arg_tps, -1);
+  }
+  -1
+}
+
+fn call_return_type(e: el::El, callee: integer, name: text, arg_tps: vector<ir::TypeT>, lambda_ret_tp: ir::TypeT) -> ir::TypeT {
+  if predicate_builtin(name) {
+    return if name == "count_if" {
+      ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }
+    } else {
+      ir::TyBoolean
+    };
+  }
+  if callee < 0 || callee >= len(e.b.data.definitions) {
+    return ir::TyVoid;
+  }
+  rt = el::def(e, callee).returned[0] ?? ir::TyVoid;
+  if (name == "map" || name == "over") && !(lambda_ret_tp is TyVoid) {
+    return ir::TyVector { inner: lambda_ret_tp, dep: [] };
+  }
+  if (name == "filter" || name == "pass" || name == "mixed") && len(arg_tps) > 0 {
+    et = elem_type_of(arg_tps[0]!);
+    if !(et is TyVoid) {
+      return ir::TyVector { inner: et, dep: [] };
+    }
+  }
+  if type_var_nr(e, rt) >= 0 && len(arg_tps) > 0 {
+    et = elem_type_of(arg_tps[0]!);
+    if !(et is TyVoid) {
+      return et;
+    }
+  }
+  rt
+}
+
+fn settle_join(e: el::El, at: integer, arms: vector<text>) -> text {
+  first = "";
+  found = false;
+  for a in arms {
+    na = norm(a);
+    if na != "e" {
+      first = na;
+      found = true;
+      break;
+    }
+  }
+  if !found {
+    return if len(arms) == 0 { "" } else { "e" };
+  }
+  for a in arms {
+    na = norm(a);
+    if !fits(first, na) {
+      check_handover(e, at, first, na, "another branch of this value");
+      return "";
+    }
+  }
+  first
+}
+
+fn is_lower_binder(name: text) -> boolean {
+  if name == "" || name == "_" {
+    return false;
+  }
+  for ch in name {
+    return (ch >= 'a' && ch <= 'z') || ch == '_';
+  }
+  false
+}
+
+fn check_tuple_pat_elem(e: el::El, chk: Checker, pe: integer, m_fact: text, m_tp: ir::TypeT) {
+  pat_at = node_at(e.p, pe);
+  match e.p.nodes[pe] {
+    PWild { at: _ } => {},
+    PCap { name, pat } => {
+      if is_lower_binder(name) {
+        push_scoped(chk, name, m_fact, false, m_tp);
+      }
+      if pat != null {
+        check_tuple_pat_elem(e, chk, pat!, m_fact, m_tp);
+      }
+    },
+    PName { name, member, fields, braces } => {
+      if member == "" && !braces && len(fields) == 0 && is_lower_binder(name) {
+        push_scoped(chk, name, m_fact, false, m_tp);
+      } else {
+        check_subject(e, pat_at, m_fact, "matching a pattern against it");
+      }
+    },
+    _ => {
+      check_subject(e, pat_at, m_fact, "matching a pattern against it");
+    }
+  }
+}
+
+fn keyed_field_name(bt: ir::TypeT, idx: integer) -> text {
+  match bt {
+    TyHash { names } => if idx < len(names) { names[idx]!.name } else { "" },
+    TyRadix { names } => if idx < len(names) { names[idx]!.name } else { "" },
+    TySorted { keys } => if idx < len(keys) { keys[idx]!.name } else { "" },
+    TyIndex { keys } => if idx < len(keys) { keys[idx]!.name } else { "" },
+    TyTrie { key } => if idx == 0 { key } else { "" },
+    _ => ""
+  }
+}
+
+fn keyed_struct_nr(bt: ir::TypeT) -> integer {
+  match bt {
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  }
+}
+
+fn check_index_expr(e: el::El, vars: el_vars::Vars, chk: Checker, at: integer, recv_node: integer, keys: vector<integer>, is_range: boolean) -> ExprInfo {
+  recv = check_expr(e, vars, chk, recv_node, false);
+  rf = norm(recv.fact);
+  if rf.starts_with("v") {
+    for k in keys {
+      ki = check_expr(e, vars, chk, k, false);
+      if !is_plainish(ki.fact) {
+        check_handover(e, node_at(e.p, k), "", ki.fact, "this index");
+      }
+    }
+    et = elem_type_of(recv.tp);
+    return if is_range { ExprInfo { fact: rf, tp: recv.tp } } else { ExprInfo { fact: rf[1..], tp: et } };
+  }
+  if !is_plainish(rf) {
+    for k in keys {
+      _ = check_expr(e, vars, chk, k, false);
+    }
+    refuse_reveal(e, at, first_alias(rf), "reading a member, an element or a method of the underlying type reads its representation");
+    return plain_info(ir::TyVoid);
+  }
+  bt = el_types::base(el_types::unlink(recv.tp));
+  sn = keyed_struct_nr(bt);
+  if sn >= 0 && sn < len(e.b.data.definitions) {
+    sdef = el::def(e, sn);
+    for k in keys {
+      ki = check_expr(e, vars, chk, k, false);
+      kfname = keyed_field_name(bt, k#index);
+      want = "";
+      if kfname != "" {
+        for a in sdef.attributes {
+          if a.name == kfname {
+            want = attr_fact_of(e, sn, a#index);
+          }
+        }
+      }
+      check_handover(e, node_at(e.p, k), want, ki.fact, "this key");
+    }
+    return plain_info(ir::TyReference { n: sn, dep: [] });
+  }
+  for k in keys {
+    ki = check_expr(e, vars, chk, k, false);
+    if !is_plainish(ki.fact) {
+      check_handover(e, node_at(e.p, k), "", ki.fact, "this index");
+    }
+  }
+  plain_info(elem_type_of(recv.tp))
+}
+
+fn check_member_read(e: el::El, vars: el_vars::Vars, chk: Checker, at: integer, recv_node: integer, mname: text) -> ExprInfo {
+  recv = check_expr(e, vars, chk, recv_node, false);
+  rf = norm(recv.fact);
+  if is_tuple_fact(rf) {
+    idx = mname as integer?;
+    if idx != null {
+      ms = split_tuple(rf);
+      if idx! >= 0 && idx! < len(ms) {
+        et = match el_types::base(recv.tp) {
+          TyTuple { elems } => if idx! < len(elems) { elems[idx!]! } else { ir::TyVoid },
+          _ => ir::TyVoid
+        };
+        return ExprInfo { fact: ms[idx!]!, tp: et };
+      }
+    }
+  }
+  if !is_plainish(rf) {
+    refuse_reveal(e, at, first_alias(rf), "reading a member, an element or a method of the underlying type reads its representation");
+    return plain_info(ir::TyVoid);
+  }
+  bt = el_types::base(el_types::unlink(recv.tp));
+  sd = match bt {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if sd >= 0 && sd < len(e.b.data.definitions) {
+    for a in el::def(e, sd).attributes {
+      if a.name == mname {
+        return ExprInfo { fact: attr_fact_of(e, sd, a#index), tp: a.typedef[0] ?? ir::TyVoid };
+      }
+    }
+  }
+  plain_info(ir::TyVoid)
+}
+
+fn check_lambda_expr(
+  e: el::El,
+  vars: el_vars::Vars,
+  chk: Checker,
+  params: vector<integer>,
+  names: vector<text>,
+  ret: integer?,
+  body: integer?,
+  inferred_facts: vector<text>,
+  inferred_tps: vector<ir::TypeT>
+) -> ExprInfo {
+  mark = len(chk.bindings);
+  prev_floor = chk.fn_floor;
+  chk.fn_floor = mark;
+  param_facts: vector<text> = [];
+  if len(params) > 0 {
+    for pn in params {
+      pi = pn#index;
+      match e.p.nodes[pn] {
+        SParam { name: pnm, tp: ptp } => {
+          pf = if ptp != null { resolve(e, alias_fact(e, ptp!)) } else { "" };
+          if pf == "" && pi < len(inferred_facts) {
+            pf = inferred_facts[pi]!;
+          }
+          pt = if pi < len(inferred_tps) { inferred_tps[pi]! } else { ir::TyVoid };
+          push_scoped(chk, pnm, pf, ptp != null && pf == "", pt);
+          param_facts += [pf];
+        },
+        _ => {}
+      }
+    }
+  } else {
+    for nm in names {
+      ni = nm#index;
+      pf = if ni < len(inferred_facts) { inferred_facts[ni]! } else { "" };
+      pt = if ni < len(inferred_tps) { inferred_tps[ni]! } else { ir::TyVoid };
+      push_scoped(chk, nm, pf, false, pt);
+      param_facts += [pf];
+    }
+  }
+  ret_fact = if ret != null { resolve(e, alias_fact(e, ret!)) } else { "" };
+  body_info = if body != null { check_expr(e, vars, chk, body!, false) } else { plain_info(ir::TyVoid) };
+  if ret != null && body != null && !(body_info.tp is TyNever) && !(body_info.tp is TyVoid) {
+    check_handover(e, node_at(e.p, body!), ret_fact, body_info.fact, "the result of `lambda`");
+  }
+  chk.bindings = chk.bindings[0..mark];
+  chk.fn_floor = prev_floor;
+  out_fact = if ret != null && ret_fact != "" { ret_fact } else { body_info.fact };
+  ExprInfo { fact: make_lambda(out_fact), tp: body_info.tp }
+}
+
+fn check_call_common(
+  e: el::El,
+  vars: el_vars::Vars,
+  chk: Checker,
+  at: integer,
+  lib: text,
+  name: text,
+  is_method: boolean,
+  has_recv: boolean,
+  recv_info: ExprInfo,
+  arg_nodes: vector<integer>
+) -> ExprInfo {
+  if lib == "" && !is_method && !has_recv {
+    bi = find_binding_idx(chk, name, false);
+    if bi >= 0 && chk.bindings[bi]!.has_fn_sig {
+      sig_params = chk.bindings[bi]!.fn_params;
+      sig_ret = chk.bindings[bi]!.fn_ret;
+      for an in arg_nodes {
+        ai = an#index;
+        ae = match e.p.nodes[an] { SArg { e: inner } => inner ?? an, _ => an };
+        got = check_expr(e, vars, chk, ae, false);
+        want = if ai < len(sig_params) { sig_params[ai]! } else { "" };
+        check_handover(e, node_at(e.p, ae), want, got.fact, "this call");
+      }
+      return ExprInfo { fact: sig_ret, tp: ir::TyVoid };
+    }
+  }
+  pos_facts: vector<text> = [];
+  pos_tps: vector<ir::TypeT> = [];
+  pos_ats: vector<integer> = [];
+  named_names: vector<text> = [];
+  named_facts: vector<text> = [];
+  named_ats: vector<integer> = [];
+  if has_recv {
+    pos_facts += [norm(recv_info.fact)];
+    pos_tps += [recv_info.tp];
+    pos_ats += [at];
+  }
+  lambda_ret_tp = ir::TyVoid;
+  for an in arg_nodes {
+    arg_name = "";
+    ae = an;
+    match e.p.nodes[an] {
+      SArg { name: nm, e: inner } => {
+        arg_name = nm;
+        if inner != null {
+          ae = inner!;
+        }
+      },
+      _ => {}
+    }
+    is_lam = e.p.nodes[ae] is SLambda;
+    ai_info = if is_lam && arg_name == "" {
+      arg_idx = len(pos_facts);
+      inferred_facts: vector<text> = [];
+      inferred_tps: vector<ir::TypeT> = [];
+      if len(pos_tps) > 0 {
+        et = elem_type_of(pos_tps[0]!);
+        if !(et is TyVoid) {
+          inferred_tps = [et];
+        }
+      }
+      if arg_idx == 1 && lib == "" && predicate_builtin(name) && len(pos_facts) > 0 && pos_facts[0]!.starts_with("v") {
+        inferred_facts = [pos_facts[0]![1..]];
+      } else {
+        pre_callee = resolve_callee(e, lib, name, is_method, if len(pos_facts) > 0 { pos_facts[0]! } else { "" }, pos_tps);
+        if pre_callee >= 0 {
+          pre_bs = BoundSet { items: [] };
+          for pf in pos_facts {
+            _ = param_takes(e, pre_callee, pf#index, pf, pre_bs);
+          }
+          inferred_facts = lambda_param_facts(e, pre_callee, arg_idx, pre_bs);
+        }
+      }
+      match e.p.nodes[ae] {
+        SLambda { params, names, ret, body } => {
+          li = check_lambda_expr(e, vars, chk, params, names, ret, body, inferred_facts, inferred_tps);
+          lambda_ret_tp = li.tp;
+          li
+        },
+        _ => plain_info(ir::TyVoid)
+      }
+    } else {
+      check_expr(e, vars, chk, ae, false)
+    };
+    if arg_name == "" {
+      pos_facts += [norm(ai_info.fact)];
+      pos_tps += [ai_info.tp];
+      pos_ats += [node_at(e.p, ae)];
+    } else {
+      named_names += [arg_name];
+      named_facts += [norm(ai_info.fact)];
+      named_ats += [node_at(e.p, ae)];
+    }
+  }
+  if lib == "" && predicate_builtin(name) && len(pos_facts) == 2 && pos_facts[0]!.starts_with("v") && is_lambda_fact(pos_facts[1]!) && is_plainish(lambda_inner(pos_facts[1]!)) {
+    return ExprInfo { fact: "", tp: call_return_type(e, -1, name, pos_tps, lambda_ret_tp) };
+  }
+  callee = resolve_callee(e, lib, name, is_method, if len(pos_facts) > 0 { pos_facts[0]! } else { "" }, pos_tps);
+  if is_method && callee < 0 && has_recv && !is_plainish(recv_info.fact) {
+    refuse_reveal(e, at, first_alias(recv_info.fact), "reading a member, an element or a method of the underlying type reads its representation");
+    return plain_info(ir::TyVoid);
+  }
+  bs = BoundSet { items: [] };
+  for pf in pos_facts {
+    pi = pf#index;
+    takes = callee >= 0 && param_takes(e, callee, pi, pf, bs);
+    if takes || (callee < 0 && is_plainish(pf)) {
+      continue;
+    }
+    want = if callee >= 0 { param_want(e, callee, pi, bs) } else { "" };
+    place = if callee >= 0 {
+      cdef = el::def(e, callee);
+      pname = if pi < len(cdef.attributes) { cdef.attributes[pi]!.name } else { "" };
+      "parameter `{pname}` of `{callable_name(cdef.name)}`"
+    } else {
+      "this call"
+    };
+    check_handover(e, pos_ats[pi]!, want, pf, place);
+  }
+  if callee >= 0 {
+    cdef = el::def(e, callee);
+    for nm in named_names {
+      ni = nm#index;
+      nf = named_facts[ni]!;
+      ai = -1;
+      for a in cdef.attributes {
+        if a.name == nm {
+          ai = a#index;
+        }
+      }
+      if ai >= 0 && !param_takes(e, callee, ai, nf, bs) {
+        want = param_want(e, callee, ai, bs);
+        place = "parameter `{nm}` of `{callable_name(cdef.name)}`";
+        check_handover(e, named_ats[ni]!, want, nf, place);
+      }
+    }
+  }
+  res_fact = if callee >= 0 { call_result(e, callee, bs) } else { "" };
+  res_tp = call_return_type(e, callee, name, pos_tps, lambda_ret_tp);
+  ExprInfo { fact: res_fact, tp: res_tp }
+}
+
+fn check_block_expr(e: el::El, vars: el_vars::Vars, chk: Checker, stmts: vector<integer>, in_stmt: boolean) -> ExprInfo {
+  last = plain_info(ir::TyVoid);
+  for sn in stmts {
+    is_last = sn#index + 1 == len(stmts);
+    match e.p.nodes[sn] {
+      SStmt { e: inner, semi, orelse } => {
+        if orelse != null {
+          _ = check_expr(e, vars, chk, orelse!, true);
+        }
+        if inner != null {
+          val = check_expr(e, vars, chk, inner!, semi || (in_stmt && is_last) || !is_last);
+          last = if semi { plain_info(if val.tp is TyNever { ir::TyNever } else { ir::TyVoid }) } else { val };
+        } else {
+          last = plain_info(ir::TyVoid);
+        }
+      },
+      _ => {
+        last = check_expr(e, vars, chk, sn, in_stmt || !is_last);
+      }
+    }
+  }
+  last
+}
+
+fn check_assign_stmt(e: el::El, vars: el_vars::Vars, chk: Checker, at: integer, op: text, target: integer, rhs_node: integer?) -> ExprInfo {
+  val = if rhs_node != null { check_expr(e, vars, chk, rhs_node!, false) } else { plain_info(ir::TyVoid) };
+  match e.p.nodes[target] {
+    SName { name, member } => {
+      if member == "" {
+        bi = find_binding_idx(chk, name, false);
+        place_fact = if bi >= 0 { chk.bindings[bi]!.fact } else { "" };
+        plain_decl = bi >= 0 && chk.bindings[bi]!.plain_declared;
+        if op != "=" {
+          _ = check_binary(e, at, op, place_fact, val.fact);
+          return plain_info(ir::TyVoid);
+        }
+        if place_fact == "" && !is_plainish(val.fact) && !plain_decl {
+          vtp = if !(val.tp is TyVoid) { val.tp } else { lookup_var_tp(vars, chk, name) };
+          set_local(chk, name, val.fact, false, vtp);
+        } else {
+          check_handover(e, at, place_fact, val.fact, "this place");
+          if bi < 0 {
+            vtp = if !(val.tp is TyVoid) { val.tp } else { lookup_var_tp(vars, chk, name) };
+            set_local(chk, name, "", false, vtp);
+          }
+        }
+        if rhs_node != null && (e.p.nodes[rhs_node!] is SLambda) {
+          record_lambda_sig_on_local(e, chk, name, rhs_node!, val.fact);
+        }
+        return plain_info(ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  place = check_expr(e, vars, chk, target, false);
+  if op != "=" {
+    _ = check_binary(e, at, op, place.fact, val.fact);
+  } else {
+    check_handover(e, at, place.fact, val.fact, "this place");
+  }
+  plain_info(ir::TyVoid)
+}
+
+fn record_lambda_sig_on_local(e: el::El, chk: Checker, name: text, lam_node: integer, lam_fact: text) {
+  match e.p.nodes[lam_node] {
+    SLambda { params, ret } => {
+      ps: vector<text> = [];
+      for pn in params {
+        match e.p.nodes[pn] {
+          SParam { tp } => {
+            ps += [if tp != null { resolve(e, alias_fact(e, tp!)) } else { "" }];
+          },
+          _ => {}
+        }
+      }
+      rf = if ret != null { resolve(e, alias_fact(e, ret!)) } else { lambda_inner(lam_fact) };
+      set_local_fn_sig(chk, name, ps, rf);
+    },
+    _ => {}
+  }
+}
+
+fn check_expr(e: el::El, vars: el_vars::Vars, chk: Checker, node: integer, in_stmt: boolean) -> ExprInfo {
+  if node < 0 || node >= len(e.p.nodes) {
+    return plain_info(ir::TyVoid);
+  }
+  match e.p.nodes[node] {
+    SBlock { stmts } => check_block_expr(e, vars, chk, stmts, in_stmt),
+    SLet { at, name, tp, e: rhs } => {
+      want = if tp != null { resolve(e, alias_fact(e, tp!)) } else { "" };
+      val = if rhs != null { check_expr(e, vars, chk, rhs!, false) } else { plain_info(ir::TyVoid) };
+      vtp = if !(val.tp is TyVoid) { val.tp } else { lookup_var_tp(vars, chk, name) };
+      if tp != null {
+        set_local(chk, name, want, want == "", vtp);
+        if rhs != null {
+          check_handover(e, at, want, val.fact, "this place");
+        }
+      } else {
+        set_local(chk, name, val.fact, false, vtp);
+      }
+      if rhs != null && (e.p.nodes[rhs!] is SLambda) {
+        record_lambda_sig_on_local(e, chk, name, rhs!, val.fact);
+      }
+      plain_info(ir::TyVoid)
+    },
+    SAssign { at, op, target, e: rhs } => check_assign_stmt(e, vars, chk, at, op, target, rhs),
+    SDestructure { at, places, e: rhs } => {
+      val = if rhs != null { check_expr(e, vars, chk, rhs!, false) } else { plain_info(ir::TyVoid) };
+      vf = norm(val.fact);
+      elem_tps = match el_types::base(val.tp) { TyTuple { elems } => elems, _ => [] };
+      if is_tuple_fact(vf) {
+        ms = split_tuple(vf);
+        for pl in places {
+          pi = pl#index;
+          mf = if pi < len(ms) { ms[pi]! } else { "" };
+          mt = if pi < len(elem_tps) { elem_tps[pi]! } else { ir::TyVoid };
+          match e.p.nodes[pl] {
+            SName { name, member } => {
+              if member == "" && name != "_" {
+                rtp = if !(mt is TyVoid) { mt } else { lookup_var_tp(vars, chk, name) };
+                set_local(chk, name, mf, false, rtp);
+              }
+            },
+            _ => {}
+          }
+        }
+      } else if !is_plainish(vf) {
+        refuse_reveal(e, at, first_alias(vf), "destructuring it reads its representation");
+      } else {
+        for pl in places {
+          pi = pl#index;
+          mt = if pi < len(elem_tps) { elem_tps[pi]! } else { ir::TyVoid };
+          match e.p.nodes[pl] {
+            SName { name, member } => {
+              if member == "" && name != "_" {
+                rtp = if !(mt is TyVoid) { mt } else { lookup_var_tp(vars, chk, name) };
+                set_local(chk, name, "", false, rtp);
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      plain_info(ir::TyVoid)
+    },
+    SFor { at, binds, source, filter, body } => {
+      src = check_expr(e, vars, chk, source, false);
+      sf = norm(src.fact);
+      et = elem_type_of(src.tp);
+      mark = len(chk.bindings);
+      if sf.starts_with("v") {
+        if len(binds) > 0 {
+          push_scoped(chk, binds[0]!, sf[1..], false, et);
+        }
+      } else if !is_plainish(sf) {
+        refuse_reveal(e, at, first_alias(sf), "iterating it reads its representation");
+        if len(binds) > 0 {
+          push_scoped(chk, binds[0]!, "", false, et);
+        }
+      } else if len(binds) > 0 {
+        push_scoped(chk, binds[0]!, "", false, et);
+      }
+      if filter != null {
+        fi = check_expr(e, vars, chk, filter!, false);
+        check_subject(e, node_at(e.p, filter!), fi.fact, "branching on it");
+      }
+      if body != null {
+        _ = check_expr(e, vars, chk, body!, true);
+      }
+      chk.bindings = chk.bindings[0..mark];
+      plain_info(ir::TyVoid)
+    },
+    SComprehension { at, binds, source, filter, body } => {
+      src = check_expr(e, vars, chk, source, false);
+      sf = norm(src.fact);
+      et = elem_type_of(src.tp);
+      mark = len(chk.bindings);
+      if sf.starts_with("v") {
+        if len(binds) > 0 {
+          push_scoped(chk, binds[0]!, sf[1..], false, et);
+        }
+      } else if !is_plainish(sf) {
+        refuse_reveal(e, at, first_alias(sf), "iterating it reads its representation");
+        if len(binds) > 0 {
+          push_scoped(chk, binds[0]!, "", false, et);
+        }
+      } else if len(binds) > 0 {
+        push_scoped(chk, binds[0]!, "", false, et);
+      }
+      if filter != null {
+        fi = check_expr(e, vars, chk, filter!, false);
+        check_subject(e, node_at(e.p, filter!), fi.fact, "branching on it");
+      }
+      bi = if body != null { check_expr(e, vars, chk, body!, false) } else { plain_info(ir::TyVoid) };
+      chk.bindings = chk.bindings[0..mark];
+      ExprInfo { fact: make_vec(bi.fact), tp: ir::TyVector { inner: bi.tp, dep: [] } }
+    },
+    SWhile { cond, body } => {
+      ci = check_expr(e, vars, chk, cond, false);
+      check_subject(e, node_at(e.p, cond), ci.fact, "branching on it");
+      if body != null {
+        _ = check_expr(e, vars, chk, body!, true);
+      }
+      plain_info(ir::TyVoid)
+    },
+    SIf { at, cond, then, other } => {
+      ci = check_expr(e, vars, chk, cond, false);
+      check_subject(e, node_at(e.p, cond), ci.fact, "branching on it");
+      ti = check_expr(e, vars, chk, then, in_stmt || other == null);
+      if other == null {
+        return plain_info(ir::TyVoid);
+      }
+      oi = check_expr(e, vars, chk, other!, in_stmt);
+      if in_stmt {
+        return plain_info(ir::TyVoid);
+      }
+      arms: vector<text> = [];
+      if !(ti.tp is TyNever) {
+        arms += [ti.fact];
+      }
+      if !(oi.tp is TyNever) {
+        arms += [oi.fact];
+      }
+      jf = settle_join(e, at, arms);
+      jtp = if !(ti.tp is TyNever) { ti.tp } else { oi.tp };
+      ExprInfo { fact: jf, tp: jtp }
+    },
+    SMatch { at, subject, arms } => {
+      subj = check_expr(e, vars, chk, subject, false);
+      sf = norm(subj.fact);
+      is_tup = is_tuple_fact(sf);
+      if !is_tup && !is_plainish(sf) {
+        check_subject(e, node_at(e.p, subject), sf, "matching on it");
+      }
+      ms = if is_tup { split_tuple(sf) } else { [] };
+      elem_tps = match el_types::base(subj.tp) { TyTuple { elems } => elems, _ => [] };
+      arm_facts: vector<text> = [];
+      res_tp = ir::TyVoid;
+      for an in arms {
+        match e.p.nodes[an] {
+          SArm { pats, guard, body } => {
+            mark = len(chk.bindings);
+            if is_tup {
+              for pat in pats {
+                match e.p.nodes[pat] {
+                  PTuple { elems: pelems } => {
+                    for pe in pelems {
+                      pi = pe#index;
+                      mf = if pi < len(ms) { ms[pi]! } else { "" };
+                      mt = if pi < len(elem_tps) { elem_tps[pi]! } else { ir::TyVoid };
+                      check_tuple_pat_elem(e, chk, pe, mf, mt);
+                    }
+                  },
+                  _ => {}
+                }
+              }
+            }
+            if guard != null {
+              gi = check_expr(e, vars, chk, guard!, false);
+              check_subject(e, node_at(e.p, guard!), gi.fact, "branching on it");
+            }
+            bi = if body != null { check_expr(e, vars, chk, body!, in_stmt) } else { plain_info(ir::TyVoid) };
+            chk.bindings = chk.bindings[0..mark];
+            if !(bi.tp is TyNever) {
+              arm_facts += [bi.fact];
+              if res_tp is TyVoid {
+                res_tp = bi.tp;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      if in_stmt {
+        return plain_info(ir::TyVoid);
+      }
+      ExprInfo { fact: settle_join(e, at, arm_facts), tp: res_tp }
+    },
+    SJump { at, kind, e: rv } => {
+      if kind == "return" {
+        got = if rv != null { check_expr(e, vars, chk, rv!, false).fact } else { "" };
+        want = result_fact_of(e, chk.fn_d);
+        fname = callable_name(el::def(e, chk.fn_d).name);
+        check_handover(e, if rv != null { node_at(e.p, rv!) } else { at }, want, got, "the return of `{fname}`");
+      } else if rv != null {
+        _ = check_expr(e, vars, chk, rv!, false);
+      }
+      plain_info(ir::TyNever)
+    },
+    SBin { at, op, l, r } => {
+      li = check_expr(e, vars, chk, l, false);
+      ri = check_expr(e, vars, chk, r, false);
+      bf = check_binary(e, at, op, li.fact, ri.fact);
+      btp = if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+        ir::TyBoolean
+      } else if op == "??" {
+        ri.tp
+      } else {
+        li.tp
+      };
+      ExprInfo { fact: bf, tp: btp }
+    },
+    SUnary { at, op, e: inner } => {
+      ii = if inner != null { check_expr(e, vars, chk, inner!, false) } else { plain_info(ir::TyVoid) };
+      if op == "!" || op == "~" || op == "-" {
+        _ = check_binary(e, at, op, ii.fact, "");
+        return plain_info(ii.tp);
+      }
+      ii
+    },
+    SPostfix { op: _, e: inner } => {
+      if inner == null {
+        return plain_info(ir::TyVoid);
+      }
+      ii = check_expr(e, vars, chk, inner!, false);
+      ExprInfo { fact: ii.fact, tp: el_types::base(ii.tp) }
+    },
+    SParen { e: inner } => if inner != null { check_expr(e, vars, chk, inner!, in_stmt) } else { plain_info(ir::TyVoid) },
+    SAs { at, e: inner, tp: _ } => {
+      if inner != null {
+        ii = check_expr(e, vars, chk, inner!, false);
+        check_subject(e, at, ii.fact, "`as`");
+      }
+      plain_info(ir::TyVoid)
+    },
+    SIs { at, e: inner } => {
+      if inner != null {
+        ii = check_expr(e, vars, chk, inner!, false);
+        check_subject(e, at, ii.fact, "`is`");
+      }
+      plain_info(ir::TyBoolean)
+    },
+    STupleLit { elems } => {
+      facts: vector<text> = [];
+      tps: vector<ir::TypeT> = [];
+      for m in elems {
+        mi = check_expr(e, vars, chk, m, false);
+        facts += [mi.fact];
+        tps += [mi.tp];
+      }
+      ExprInfo { fact: make_tuple(facts), tp: ir::TyTuple { elems: tps } }
+    },
+    SVecLit { items } => {
+      if len(items) == 0 {
+        return ExprInfo { fact: "e", tp: ir::TyVector { inner: ir::TyVoid, dep: [] } };
+      }
+      first = check_expr(e, vars, chk, items[0]!, false);
+      f0 = norm(first.fact);
+      for it in items {
+        if it#index == 0 {
+          continue;
+        }
+        ei = check_expr(e, vars, chk, it, false);
+        if !fits(f0, ei.fact) {
+          check_handover(e, node_at(e.p, it), f0, ei.fact, "an element of this vector");
+        }
+      }
+      ExprInfo { fact: make_vec(f0), tp: ir::TyVector { inner: first.tp, dep: [] } }
+    },
+    SRepeat { e: elem, n: cnt } => {
+      ei = if elem != null { check_expr(e, vars, chk, elem!, false) } else { plain_info(ir::TyVoid) };
+      ci = check_expr(e, vars, chk, cnt, false);
+      if !is_plainish(ci.fact) {
+        check_handover(e, node_at(e.p, cnt), "", ci.fact, "this count");
+      }
+      ExprInfo { fact: make_vec(ei.fact), tp: ir::TyVector { inner: ei.tp, dep: [] } }
+    },
+    SStructLit { name, member, fields, base } => {
+      if base != null {
+        _ = check_expr(e, vars, chk, base!, false);
+      }
+      sd = el::literal_named_def(e, name, member);
+      for fn_node in fields {
+        match e.p.nodes[fn_node] {
+          SFieldInit { at: fat, name: fnm, e: fe } => {
+            fi = if fe != null { check_expr(e, vars, chk, fe!, false) } else { plain_info(ir::TyVoid) };
+            if sd >= 0 && sd < len(e.b.data.definitions) {
+              for a in el::def(e, sd).attributes {
+                if a.name == fnm {
+                  want = attr_fact_of(e, sd, a#index);
+                  check_handover(e, fat, want, fi.fact, "parameter `{fnm}` of `{callable_name(el::def(e, sd).name)}`");
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      stp = if sd >= 0 { ir::TyReference { n: sd, dep: [] } } else { ir::TyVoid };
+      plain_info(stp)
+    },
+    STupleGet { at, e: recv_opt, index } => {
+      if recv_opt == null {
+        return plain_info(ir::TyVoid);
+      }
+      recv = check_expr(e, vars, chk, recv_opt!, false);
+      rf = norm(recv.fact);
+      if is_tuple_fact(rf) {
+        ms = split_tuple(rf);
+        mf = if index >= 0 && index < len(ms) { ms[index]! } else { "" };
+        et = match el_types::base(recv.tp) {
+          TyTuple { elems } => if index >= 0 && index < len(elems) { elems[index]! } else { ir::TyVoid },
+          _ => ir::TyVoid
+        };
+        return ExprInfo { fact: mf, tp: et };
+      }
+      if !is_plainish(rf) {
+        refuse_reveal(e, at, first_alias(rf), "reading a member, an element or a method of the underlying type reads its representation");
+        return plain_info(ir::TyVoid);
+      }
+      et = match el_types::base(recv.tp) {
+        TyTuple { elems } => if index >= 0 && index < len(elems) { elems[index]! } else { ir::TyVoid },
+        _ => ir::TyVoid
+      };
+      plain_info(et)
+    },
+    SMember { at, e: recv_opt, name: mname, args, call } => {
+      if recv_opt == null {
+        return plain_info(ir::TyVoid);
+      }
+      if !call {
+        return check_member_read(e, vars, chk, at, recv_opt!, mname);
+      }
+      recv = check_expr(e, vars, chk, recv_opt!, false);
+      check_call_common(e, vars, chk, at, "", mname, true, true, recv, args)
+    },
+    SIndex { at, e: recv_opt, keys, range } => {
+      if recv_opt == null {
+        return plain_info(ir::TyVoid);
+      }
+      check_index_expr(e, vars, chk, at, recv_opt!, keys, range)
+    },
+    SCall { at, f, args } => {
+      if f == null {
+        return plain_info(ir::TyVoid);
+      }
+      match e.p.nodes[f!] {
+        SName { name, member } => {
+          if member == "" {
+            return check_call_common(e, vars, chk, at, "", name, false, false, plain_info(ir::TyVoid), args);
+          }
+          return check_call_common(e, vars, chk, at, name, member, false, false, plain_info(ir::TyVoid), args);
+        },
+        _ => {
+          fi = check_expr(e, vars, chk, f!, false);
+          for an in args {
+            ae = match e.p.nodes[an] { SArg { e: inner } => inner ?? an, _ => an };
+            ai = check_expr(e, vars, chk, ae, false);
+            if !is_plainish(ai.fact) {
+              check_handover(e, node_at(e.p, ae), "", ai.fact, "this call");
+            }
+          }
+          return plain_info(fi.tp);
+        }
+      }
+    },
+    SLambda { params, names, ret, body } => {
+      check_lambda_expr(e, vars, chk, params, names, ret, body, [], [])
+    },
+    SName { name, member } => {
+      if member == "" {
+        bi = find_binding_idx(chk, name, false);
+        f = if bi >= 0 { chk.bindings[bi]!.fact } else { "" };
+        return ExprInfo { fact: f, tp: lookup_var_tp(vars, chk, name) };
+      }
+      plain_info(ir::TyVoid)
+    },
+    SString { parts } => {
+      for p in parts {
+        match e.p.nodes[p] {
+          SHole { e: he } => {
+            if he != null {
+              _ = check_expr(e, vars, chk, he!, false);
+            }
+          },
+          _ => {}
+        }
+      }
+      plain_info(ir::TyText { dep: [] })
+    },
+    SInt { v: _ } => plain_info(ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }),
+    SLong { v: _ } => plain_info(ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 8 } }),
+    SFloat { v: _ } => plain_info(ir::TyFloat),
+    SDouble { v: _ } => plain_info(ir::TyFloat),
+    SSingle { v: _ } => plain_info(ir::TySingle),
+    SChar { c: _ } => plain_info(ir::TyCharacter),
+    SBool { b: _ } => plain_info(ir::TyBoolean),
+    SText { s: _ } => plain_info(ir::TyText { dep: [] }),
+    _ => plain_info(ir::TyVoid)
+  }
+}
+
+pub fn check_function(e: el::El, vars: el_vars::Vars, fn_d: integer, body_node: integer) {
+  if e.first_pass || fn_d < 0 || fn_d >= len(e.b.data.definitions) || !has_any_abstract_alias(e) {
+    return;
+  }
+  def = el::def(e, fn_d);
+  chk = Checker { fn_d: fn_d, fn_floor: 0, bindings: [] };
+  for a in def.attributes {
+    if !a.hidden {
+      af = attr_fact_of(e, fn_d, a#index);
+      push_scoped(chk, a.name, af, af == "", a.typedef[0] ?? ir::TyVoid);
+    }
+  }
+  rt = el_types::base(def.returned[0] ?? ir::TyVoid);
+  has_ret = !(rt is TyVoid);
+  tail = check_expr(e, vars, chk, body_node, !has_ret);
+  if has_ret && !(tail.tp is TyNever) && !(tail.tp is TyVoid) {
+    want = result_fact_of(e, fn_d);
+    fname = callable_name(def.name);
+    check_handover(e, node_at(e.p, body_node), want, tail.fact, "the result of `{fname}`");
+  }
+}

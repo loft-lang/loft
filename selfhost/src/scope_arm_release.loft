@@ -102,7 +102,8 @@ fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_ca
   others: vector<integer> = [for l in g.locals if l != v { l }];
   is_fn = c >= 0 && scope_fn::base(scope_fn::tp(f, c)) is TyFunction;
   keeps = true;
-  if c >= 0 && !is_fn && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, c) {
+  if c >= 0 && !is_fn && (scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, c)
+      || scope_capture_builds::rebound_join_capture(s.capture_build_backing, c)) {
     // The frame releases this store itself on the runs no record is there to, and the arm
     // leaves none there.
     keeps = false;

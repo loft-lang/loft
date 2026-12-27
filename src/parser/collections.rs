@@ -5178,11 +5178,19 @@ use #count instead"
         if !crate::keys::viewed_value_capture()
             || !matches!(in_type.base(), Type::Vector(..))
             || Self::is_source_place(expr, &self.data)
-            || !self.data.type_owns_droppable_anywhere(in_type)
         {
             return None;
         }
         let name = format!("{id}#source");
+        if !self.data.type_owns_droppable_anywhere(in_type) {
+            // The first pass meets the loop before its body, so it names the vector; the second
+            // keeps the name where a closure of the body captured it (loft#3125).
+            let records = matches!(in_type.base(), Type::Vector(e, _) if matches!(e.base(), Type::Reference(..)));
+            let named = self.vars.var(crate::variables::VarName::written(&name));
+            if !records || !self.first_pass && !self.vars.is_captured(named) {
+                return None;
+            }
+        }
         let var = self.create_var(crate::variables::VarName::written(&name), in_type);
         if !self.first_pass {
             self.vars.set_type(var, in_type.clone());
@@ -7066,6 +7074,26 @@ use #count instead"
             } else {
                 self.parse_parallel_worker(src_elem_var, elem_var_nr, &elem_tp)
             };
+        // `@FR-C-ParInput` — a context argument is evaluated once, before the workers run, so it
+        // names no element: there is one for every row.
+        if !self.first_pass {
+            let bound: Vec<u16> = match destructure_var_nrs.as_ref() {
+                Some(vars) => vars.clone(),
+                None => vec![elem_var_nr],
+            };
+            for v in bound {
+                if extra_vals.iter().any(|x| x.reads_var(v)) {
+                    let name = self.vars.written_name(v).to_string();
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a context argument of a `par` worker is evaluated once, before the loop, \
+                         so it cannot name `{name}`, which is another element for every row — read \
+                         what it needs of `{name}` inside the worker"
+                    );
+                }
+            }
+        }
         // Keep temporary heap / store-carrying tuple context arguments (`Cfg { … }`,
         // `make_pool()`, `(cfg, "p")`) live in a frame slot across the entire `par` block so:
         // (1) a worker return borrowing `extra_vals[j]` (`par_result_borrows`) views a frame

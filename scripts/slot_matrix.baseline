@@ -7,6 +7,8 @@
 # Columns, tab-separated: cell, backend, channel (count | order | value | leak | crash |
 # refused).  A line starting with `~` is UNSTABLE — the cell ends in a crash, which need not
 # repeat on another machine — and is allowed to pass.
+ca-lambda-body.int-match-leaving.vector	-	refused
+ca-nested-fn-body.int-match-leaving.vector	-	refused
 ct-parallel.int-alias-field.vector	-	refused
 ct-parallel.int-alias.vector	-	refused
 ct-parallel.int-block-one.vector	-	refused
@@ -22,6 +24,18 @@ ct-parallel.int-fnval.vector	-	refused
 ct-parallel.int-if.vector	-	refused
 ct-parallel.int-int4.vector	-	refused
 ct-parallel.int-literal-method.vector	-	refused
+ct-parallel.int-match-leaving.vector	-	refused
 ct-parallel.int-match.vector	-	refused
 ct-parallel.int-method.vector	-	refused
 ct-parallel.int-short.vector	-	refused
+ct-return.int-match-leaving.hash	-	refused
+ct-return.int-match-leaving.index	-	refused
+ct-return.int-match-leaving.sorted	-	refused
+ct-return.int-match-leaving.vector	-	refused
+ct-tail.int-match-leaving.hash	-	refused
+ct-tail.int-match-leaving.index	-	refused
+ct-tail.int-match-leaving.sorted	-	refused
+ct-tail.int-match-leaving.vector	-	refused
+ct-yield.int-match-leaving.vector	-	refused
+op-div.int-default.vector	-	refused
+op-div.int-default.vector.order	-	refused

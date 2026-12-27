@@ -1,7 +1,7 @@
-LOFT-DSCHEMA v2
-hash=4740082068617717196
+LOFT-DSCHEMA v3
+hash=6051256054437579048
 root=Pack
-slot=9
+slot=8
 version=0.0.0
 --
 @endian	little
@@ -17,12 +17,12 @@ Seq	size=56	struct{sq_key@48:text, sq_page@52:text, sq_first@0:integer, sq_count
 assets::Scene	size=24	struct{sc_name@16:text, sc_w@0:integer, sc_h@8:integer}
 boolean	size=1	base
 float	size=8	base
-hash<Anim[an_key]>	size=4	hash<Anim>(keys=[0],elem_size=24,placement=3)
-hash<Cell[ce_key]>	size=4	hash<Cell>(keys=[0],elem_size=64,placement=3)
-hash<Def[df_name]>	size=4	hash<Def>(keys=[0],elem_size=80,placement=3)
-hash<PageInfo[pi_name]>	size=4	hash<PageInfo>(keys=[0],elem_size=24,placement=3)
-hash<Seq[sq_key]>	size=4	hash<Seq>(keys=[0],elem_size=56,placement=3)
-hash<assets::Scene[sc_name]>	size=4	hash<assets::Scene>(keys=[0],elem_size=24,placement=3)
+hash<Anim[an_key]>	size=4	hash<Anim>(keys=[0],elem_size=24,placement=5)
+hash<Cell[ce_key]>	size=4	hash<Cell>(keys=[0],elem_size=64,placement=5)
+hash<Def[df_name]>	size=4	hash<Def>(keys=[0],elem_size=80,placement=5)
+hash<PageInfo[pi_name]>	size=4	hash<PageInfo>(keys=[0],elem_size=24,placement=5)
+hash<Seq[sq_key]>	size=4	hash<Seq>(keys=[0],elem_size=56,placement=5)
+hash<assets::Scene[sc_name]>	size=4	hash<assets::Scene>(keys=[0],elem_size=24,placement=5)
 index<Placed[pd_scene,pd_order]>	size=4	index<Placed>(keys=[(0, true), (1, true)],elem_size=96,placement=2,order=1)
 integer	size=8	base
 text	size=4	base

@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_advisory.loft
+port	selfhost/src/lil_registry_cache.loft
+registered	README.md	The design file of the distribution work; the port cites the doc that states the trust rules.

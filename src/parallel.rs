@@ -491,6 +491,37 @@ fn worker_dest(db: &mut Stores) -> DbRef {
     d
 }
 
+/// What a worker of a record queue hands back: each row's index and its result, and the store
+/// its rows are packed in (null where they are not, or where every row was null).
+type WorkerRows = (Vec<(usize, DbRef)>, DbRef);
+
+/// The worker's result `row`, a record of type `tp` in a store the worker made for it, copied
+/// into `pack`, the one store its rows are handed over in (made at the first of them), and its
+/// own store given back.  A null row stays null.
+///
+/// Why this copy is there: the worker's function builds its answer in a store of its own, and a
+/// store per row bounds the rows of a loop by the numbers of the store table.  A function that
+/// could build its answer at a given place would need no copy.
+fn pack_row(db: &mut Stores, row: &DbRef, tp: u16, pack: &mut DbRef) -> DbRef {
+    if row.is_null() {
+        return DbRef::NULL;
+    }
+    if row.rec == 0 {
+        db.free(row);
+        return DbRef::NULL;
+    }
+    let size = u32::from(db.enum_parent_size(tp));
+    if pack.is_null() {
+        *pack = db.database(size.div_ceil(8).max(1));
+    }
+    let to = db.claim(pack, 1 + size.div_ceil(8));
+    db.deliver_parse_errors(row, &to, tp);
+    db.copy_block(row, &to, size);
+    db.copy_claims(row, &to, tp);
+    db.free(row);
+    to
+}
+
 /// Plan-06 PRIORITY.md spine step 8d.0 — `Stitch::Queue` runtime for
 /// reference / struct-enum-payload / vector return shapes.
 ///
@@ -514,9 +545,13 @@ fn worker_dest(db: &mut Stores) -> DbRef {
 /// fields inside each adopted record.  Pass through unchanged from
 /// the parser-side gate.
 ///
-/// Currently `#[allow(dead_code)]` — 8d.1 is the first call-site
-/// consumer (`n_parallel_queue_ref` native fn).
-#[allow(dead_code, clippy::too_many_arguments)]
+/// `packed` is the type the rows of a worker are packed as (`variants::par_packed_type`): each
+/// worker then hands over one store that holds its rows, not a store per row.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the dispatch's parts, computed once by its one caller, and the two ways a worker hands its rows over"
+)]
 #[must_use]
 pub fn run_parallel_queue_ref(
     stores: &mut Stores,
@@ -532,6 +567,7 @@ pub fn run_parallel_queue_ref(
     n_hidden_dests: usize,
     primitive_input_size: u32,
     tuple_input_types: Option<Vec<crate::data::Type>>,
+    packed: Option<u16>,
 ) -> (Vec<DbRef>, Vec<u16>) {
     if n_rows == 0 {
         return (Vec::new(), Vec::new());
@@ -585,7 +621,9 @@ pub fn run_parallel_queue_ref(
         // dispenser math is unchanged.
         let mut ws = unsafe { stores_immut.clone_for_light_worker_with_scratch(0) };
         ws.stores.free_bits.clear();
-        ws.stores.disable_slot_reuse = true;
+        // A worker that packs its rows hands over one store of its own, so the stores it makes
+        // on the way are numbered and used again as any program's.
+        ws.stores.disable_slot_reuse = packed.is_none();
         // The worker's stack store (allocated by
         // `prog.new_state(ws)` via `db.database(1000)`) MUST
         // land at `allocations.len()` (push-at-end), NOT
@@ -598,9 +636,12 @@ pub fn run_parallel_queue_ref(
         // worker's user-code allocations.
         let tuple_types_arc = tuple_types_arc.as_ref().map(Arc::clone);
         let mut state = prog_ref.new_state(ws);
-        state.database.worker_slot_dispenser = Some(Arc::clone(dispenser_ref));
+        if packed.is_none() {
+            state.database.worker_slot_dispenser = Some(Arc::clone(dispenser_ref));
+        }
         state.database.worker_allocated_indices.clear();
         let mut batch = Vec::with_capacity(end - start);
+        let mut pack = DbRef::NULL;
         for row_idx in start..end {
             if state.database.runtime_error.is_some() {
                 break;
@@ -661,16 +702,39 @@ pub fn run_parallel_queue_ref(
                     state.database.free(d);
                 }
             }
+            let r = match packed {
+                Some(tp) => pack_row(&mut state.database, &r, tp, &mut pack),
+                None => r,
+            };
             batch.push((row_idx, r));
         }
-        state.finish_with_stores(batch)
+        state.finish_with_stores((batch, pack))
     });
-    let batches: Vec<(Vec<(usize, DbRef)>, Stores)> =
-        ended.into_iter().map(|e| e.join(stores)).collect();
+    let batches: Vec<(WorkerRows, Stores)> = ended.into_iter().map(|e| e.join(stores)).collect();
     trace.report(stores, "run_parallel_queue_ref", n_rows, n_workers);
     let null_db = DbRef::NULL;
     let mut refs: Vec<DbRef> = vec![null_db; n_rows];
     let mut adopted: Vec<u16> = Vec::new();
+    if packed.is_some() {
+        // `@FR-C-Adopt` — each worker's rows come over in the one store that holds them.
+        for ((batch, pack), mut worker_stores) in batches {
+            if pack.is_null() {
+                continue;
+            }
+            let store = std::mem::replace(
+                &mut worker_stores.allocations[pack.store_nr as usize],
+                crate::store::Store::new_freed_sentinel(),
+            );
+            let store_nr = stores.adopt_store(store);
+            adopted.push(store_nr);
+            for (i, row) in batch {
+                if !row.is_null() {
+                    refs[i] = DbRef { store_nr, ..row };
+                }
+            }
+        }
+        return (refs, adopted);
+    }
     // Grow parent's allocations to fit the dispenser's high-water
     // mark, then iterate each worker's allocated-indices list and
     // swap the worker's slot at that index into parent.  The
@@ -678,7 +742,7 @@ pub fn run_parallel_queue_ref(
     // parent's allocations vec must reach that length.
     let high_water = dispenser.load(std::sync::atomic::Ordering::Relaxed) as usize;
     stores.grow_allocations_to(high_water);
-    for (batch, mut worker_stores) in batches {
+    for ((batch, _), mut worker_stores) in batches {
         // Swap each slot this worker allocated back into the parent.  A worker
         // may have allocated then freed a slot mid-call (e.g. FreeRef on an
         // intermediate temp); the swap is unconditional and `revive_record_chain`

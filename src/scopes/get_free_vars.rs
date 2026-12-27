@@ -16,7 +16,7 @@ use super::capture_builds::{
     free_unless_record_built, join_capture_witness, reassigned_join_capture_slot,
     rebound_capture_slots, record_lets_go,
 };
-use super::drops::emptied_backing;
+use super::drops::{delivered_elsewhere, emptied_backing};
 use super::free_vars::Delivered;
 use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
 use super::witness::release_witness;
@@ -394,8 +394,11 @@ impl Scopes<'_> {
             // (`scope_end_drop`), so a hand-off that stopped it still stops it.
             // A CAPTURED local's store is the closure record's to release (`@FR-L-CapOwn`,
             // `capture_adoption_owns_free`), at every scope's end as at the function's: released
-            // here as well, its hooks ran twice.
-            if !capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
+            // here as well, its hooks ran twice.  Where the build sits on a path, the run that
+            // skips it leaves the elements with the frame (loft#3055).
+            if capture_adoption_owns_free(data, function, &self.capture_build_backing, v) {
+                guarded.extend(self.unbuilt_capture_release(function, data, v, &exited));
+            } else {
                 // The paths bound it through different backings: the local names one of them here,
                 // so each is emptied by its own name.
                 let by_name = !self.bind_backing.contains_key(&v) && crate::keys::emptied_by_name();
@@ -565,7 +568,13 @@ impl Scopes<'_> {
                             (a as usize) < def.attributes.len()
                                 && function.var(def.attributes[a as usize].var_name()) == v
                         }
-                        crate::data::DepEntry::CalleeFrame(w) => w == v,
+                        // The note names the LAST closure built, delivered or not: which record
+                        // leaves is read off the returned values (`closure_record_leaves_frame`).
+                        crate::data::DepEntry::CalleeFrame(w) => {
+                            w == v
+                                && !(crate::keys::delivered_record_by_value()
+                                    && function.label(v).starts_with("___clos_"))
+                        }
                     })
                 });
                 // `v` is the dep BUFFER of a borrowing
@@ -816,6 +825,7 @@ impl Scopes<'_> {
                         _ => None,
                     };
                     let hook = owner
+                        .filter(|o| !delivered_elsewhere(function, *o, &exited))
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
                     let captors: Vec<_> = owners
@@ -849,6 +859,7 @@ impl Scopes<'_> {
                         _ => None,
                     };
                     let hook = owner
+                        .filter(|o| !delivered_elsewhere(function, *o, &exited))
                         .filter(|o| guarded_hooks.insert(*o))
                         .and_then(|o| self.scope_end_drop(function, o, data));
                     // loft#2835, `@FR-L-CapOwn` — a local the loop binds again holds a store of
@@ -1225,6 +1236,24 @@ impl Scopes<'_> {
                             ls.push(hook);
                         }
                         ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
+                    } else if let slots = super::capture_builds::join_capture_slots(
+                        data,
+                        self.database,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        v,
+                    )
+                        && !slots.is_empty()
+                    {
+                        // loft#3118, `@FR-L-CapOwn` — one arm of a join whose captured local
+                        // cannot say who releases it: bound again behind the build, or built on
+                        // some runs only.  The records' slots say it, read ahead of their own
+                        // releases.
+                        let hook = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped));
+                        guarded.push(super::capture_builds::free_unless_slot_holds(
+                            v, &slots, hook, data,
+                        ));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {

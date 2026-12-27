@@ -28,6 +28,7 @@ fn n_probe_ctx(stores: &mut Stores, _stack: &mut DbRef) {
 
 const SRC: &str = r#"
 fn probe_ctx();
+#native
 
 fn main() {
   probe_ctx();

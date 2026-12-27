@@ -73,8 +73,9 @@ lift of an inline keyed `??` whose borrowed arm is one variable or a projection 
 nothing (`heap/H-Free/2643-…`).
 
 **`LOFT_NO_VIEW_TAIL_BIND=1`** (`@FR-F-Ret`, parse time, BOTH backends) answers an element read
-of a local vector (`vv[k]`) at the tail of a `vector<T>?` function raw again: a view into a store
-the frame frees before the caller reads it (`calls/F-Ret/2644-…`).
+of a local vector (`vv[k]`), or a vector member of a record no variable names (`f(i)!.w`), out of
+a `vector<T>?` function raw again: a view into a store the frame frees before the caller reads it
+(`calls/F-Ret/2644-…`, `…/3077-…`).
 
 **`LOFT_NO_RECORD_TAIL_DELIVERY=1`** (`@FR-F-Ret`, parse time, BOTH backends) answers a record local
 at the tail, with two or more child records, in its own store again where an earlier `return`

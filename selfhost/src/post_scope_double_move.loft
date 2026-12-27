@@ -16,7 +16,6 @@ use diagnostics;
 use scope_fn;
 use scope_handoff;
 use scope_join_rewrite;
-use scope_lease_calls;
 use opt_names;
 use opt_lease;
 use opt_vr_layout;
@@ -135,7 +134,7 @@ fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
     return false;
   }
   for d in b.data.definitions {
-    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || scope_lease_calls::copy_cascade_nr(b, d#index) != opt_names::NONE) {
+    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || opt_lease::copy_cascade_nr(b, d#index) != opt_names::NONE) {
       return true;
     }
   }

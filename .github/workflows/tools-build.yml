@@ -203,12 +203,16 @@ jobs:
 
   programs:
     # @windows-exempt: the loft-written toolchain's own check; the tools offered are Linux builds
-    name: loft-in-loft programs with the offered tools
+    name: loft-in-loft programs with the offered tools (${{ matrix.part }}/4)
     needs: [loft, tools]
     runs-on: ubuntu-latest
     # The Ubuntu of the machines that use the offered tools most.
     container: ubuntu:26.10
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     env:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
@@ -244,16 +248,19 @@ jobs:
           pin=$(git show "$(git merge-base "$base" HEAD):tests/loft-suite.pin")
           git -C loft-suite fetch -q --depth 1 origin "$pin"
           python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --changed "$base" \
-            --timings-tsv times/changed.tsv
+            --shard ${{ matrix.part }}/4 --timings-tsv times/changed.tsv
+      # A program's part is a hash of its path, so a new cell moves no other program in or out.
+      # The sample is shard 1/40 of the corpus; each part takes a quarter of it, shard 1+40K of 160.
       - name: A fixed sample of the corpus
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --shard 0/40 \
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 \
+            --shard "$((1 + 40 * ${{ matrix.part }}))/160" \
             --timings-tsv times/sample.tsv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: times-programs
+          name: times-programs-${{ matrix.part }}
           path: times
           if-no-files-found: ignore
 

@@ -312,6 +312,31 @@ pub(super) fn escaping_record_holds_buffer(
     })
 }
 
+/// Add the arms a build saw `c` bound from: two closures over a local bound again in between hold
+/// the arms of two choices, and the frame owes the release of all of them (loft#3120).
+fn note_join_arms(builds: &mut CaptureBuilds, c: u16, arms: &[u16]) {
+    let all = builds.join_arms_at_build.entry(c).or_default();
+    for &a in arms {
+        if !all.contains(&a) {
+            all.push(a);
+        }
+    }
+}
+
+/// Can closure record `record` hold capture `c` in buffer `v`: its own build's, else the last
+/// build's?  A build over a choice took no single buffer, whatever a later build of `c` took.
+/// Where a loop holds the build and binds `c` again, the build a later pass runs finds the buffer
+/// the loop bound, which is the last build's as well (loft#3079).
+pub(super) fn may_take_backing(builds: &CaptureBuilds, record: u16, c: u16, v: u16) -> bool {
+    if builds.join_bound_builds.contains(&(record, c)) {
+        return false;
+    }
+    let own = builds.built_backing.get(&(record, c));
+    let again =
+        builds.records_built_in_loop.contains(&record) && builds.rebound_in_loop.contains(&c);
+    own == Some(&v) || (own.is_none() || again) && builds.backing.get(&c) == Some(&v)
+}
+
 /// The backing local a capture named AT THE CLOSURE BUILD — the store the record actually
 /// holds — or `None` when the code does not settle it.
 ///
@@ -409,7 +434,7 @@ pub(crate) fn capture_build_backings(
         data.def_nr("OpFnRefClosure")
     };
     let builds_records = (0..function.next_var()).any(|w| is_record_local(function, w));
-    captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
+    captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out);
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
     out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
@@ -445,6 +470,7 @@ pub(crate) fn capture_build_backings(
                 built.insert(c);
                 if let Some(b) = backing {
                     out.backing.insert(c, b);
+                    out.built_backing.insert((record, c), b);
                     let all = out.backings_at_builds.entry(c).or_default();
                     if !all.contains(&b) {
                         all.push(b);
@@ -462,7 +488,7 @@ pub(crate) fn capture_build_backings(
                     out.buffer_adopted.entry(b).or_default().push((record, c));
                 }
                 if let Some(arms) = join_arms.get(&c) {
-                    out.join_arms_at_build.insert(c, arms.clone());
+                    note_join_arms(&mut out, c, arms);
                     out.join_bound_builds.insert((record, c));
                 }
                 resolved_in_rhs.insert(c);
@@ -492,13 +518,15 @@ pub(crate) fn capture_build_backings(
                     );
                 }
                 // A call that delivers into a hidden return buffer (`c = mk(5)` lowers to
-                // `c = n_mk(5, __ref_1)`) is backed by that buffer: it is the store a build
+                // `c = n_mk(5, __ref_1)`, and `c = mk(5) ?? return` to a block around that call)
+                // is backed by that buffer: it is the store a build
                 // over `c` holds.  Left unrecorded, the type dep answered instead — the buffer
                 // of the LAST such call — so a rebind after the build had the frame keep the
                 // build-time buffer's free and give up the new one's, which nobody adopted
                 // (loft#1862, one vector store per rebind).
-                _ if let Some(b) = super::backings::call_buffer_of(rhs, function)
-                    .or_else(|| super::backings::materialised_buffer_of(rhs, function)) =>
+                _ if let Some(b) = super::backings::delivered_buffer_of(rhs, function)
+                    .or_else(|| super::backings::materialised_buffer_of(rhs, function))
+                    .or_else(|| super::backings::delivered_literal_of(rhs, function, data)) =>
                 {
                     latest.insert(*v, b);
                 }
@@ -614,6 +642,9 @@ pub(crate) fn capture_build_backings(
                 built.insert(*c);
                 if !fn_half && let Some(&backing) = latest.get(c) {
                     out.backing.insert(*c, backing);
+                    if let Some(Value::Var(record)) = args.first().map(Value::unspan) {
+                        out.built_backing.insert((*record, *c), backing);
+                    }
                     let all = out.backings_at_builds.entry(*c).or_default();
                     if !all.contains(&backing) {
                         all.push(backing);
@@ -632,7 +663,7 @@ pub(crate) fn capture_build_backings(
                         out.buffer_adopted.entry(b).or_default().push((*record, *c));
                     }
                     if let Some(arms) = join_arms.get(c) {
-                        out.join_arms_at_build.insert(*c, arms.clone());
+                        note_join_arms(&mut out, *c, arms);
                         out.join_bound_builds.insert((*record, *c));
                     }
                 }
@@ -1376,12 +1407,8 @@ pub(super) fn reassigned_join_capture_slot(
     let c = (0..function.next_var()).find(|&c| {
         c != v
             && function.is_captured(c)
-            && built_with.reassigned_after_build.contains(&c)
-            && !built_with.rebuilt_in_loop.contains(&c)
-            && built_with
-                .join_arms_at_build
-                .get(&c)
-                .is_some_and(|arms| arms.contains(&v))
+            && rebound_join_capture(built_with, c)
+            && built_with.join_arms_at_build[&c].contains(&v)
             && capture_is_adopted(data, function, built_with, c)
     })?;
     let name = function.name(c);
@@ -1408,6 +1435,77 @@ pub(super) fn reassigned_join_capture_slot(
         }
     }
     slot
+}
+
+/// Is `c` a join-bound capture assigned again behind its build, or captured inside a loop?  The
+/// frame releases each arm of the join itself, by asking the records' slots
+/// ([`join_capture_slots`], [`reassigned_join_capture_slot`]), so a record released ahead of
+/// those releases lets go of the capture first (`ArmLetsGo`, loft#3118).
+pub(super) fn rebound_join_capture(builds: &CaptureBuilds, c: u16) -> bool {
+    (builds.reassigned_after_build.contains(&c) || builds.rebuilt_in_loop.contains(&c))
+        && builds
+            .join_arms_at_build
+            .get(&c)
+            .is_some_and(|arms| !arms.is_empty())
+}
+
+/// The capture slots `(record local, slot position)` that say per run whether `v`, one arm of a
+/// join a closure captured, is a record's to release — for [`free_unless_slot_holds`].  Two
+/// captures ask it, and the captured local cannot answer for either: one assigned again behind
+/// its build or built in a loop ([`rebound_join_capture`]), whose local names another store or
+/// null by then, and one whose build may not run, whose
+/// local names the arm that ran though no record holds it (loft#3118).  Every record that owns
+/// the capture is listed: each holds the store the local named at its own build.  One that stays
+/// in the frame only borrows a capture bound again behind it (`mark_borrowed_captures`), so there
+/// the frame's plain release stands.
+///
+/// Empty where [`reassigned_join_capture_slot`] answers (one record that leaves the frame).
+pub(super) fn join_capture_slots(
+    data: &Data,
+    database: &crate::database::Stores,
+    function: &Function,
+    d_nr: u32,
+    built_with: &CaptureBuilds,
+    v: u16,
+) -> Vec<(u16, u16)> {
+    let rebound = (0..function.next_var()).find(|&c| {
+        c != v
+            && function.is_captured(c)
+            && rebound_join_capture(built_with, c)
+            && built_with.join_arms_at_build[&c].contains(&v)
+            && capture_is_adopted(data, function, built_with, c)
+    });
+    if rebound.is_some()
+        && reassigned_join_capture_slot(data, database, function, d_nr, built_with, v).is_some()
+    {
+        return Vec::new();
+    }
+    let Some(c) = rebound.or_else(|| {
+        join_capture_witness(data, function, built_with, v)
+            .filter(|&c| adoption_build_is_conditional(built_with, c))
+    }) else {
+        return Vec::new();
+    };
+    let name = function.name(c);
+    let mut slots = Vec::new();
+    for w in (0..function.next_var()).filter(|&w| is_record_local(function, w)) {
+        let Type::Reference(record, _) = function.tp(w).base() else {
+            continue;
+        };
+        let a = capture_slot(data, function, *record, name);
+        if rebound.is_some()
+            && !super::capture_adoption::record_leaves_frame(data, function, d_nr, w)
+        {
+            continue;
+        }
+        if data.def(*record).label().starts_with("__closure_") && a != usize::MAX {
+            slots.push((
+                w,
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a)),
+            ));
+        }
+    }
+    slots
 }
 
 /// `@FR-L-CapRebind` (loft#1862) — the capture slots of the PASS-CONFINED records built over
@@ -1517,6 +1615,30 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
                 out.push(*x);
             }
         }
+        // A literal default behind `??` whose `_vec_N` view does the releasing: the parser
+        // silences the `__vdb_N` record it is read out of there (loft#1322), so the view is the
+        // name the frame frees the store by (loft#3118).
+        // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it.
+        Value::Var(x)
+            if function.label(*x).starts_with("_vec_")
+                && !function.is_argument(*x)
+                && !function.is_skip_free(*x)
+                && function.tp(*x).depend().is_empty()
+                && matches!(function.tp(*x).base(), Type::Vector(..)) =>
+        {
+            if !out.contains(x) {
+                out.push(*x);
+            }
+        }
+        // An arm that is a call by itself (`3 => plain(3)`) delivers in the buffer it hands its
+        // callee; the same arm in braces is a block whose deps name that buffer.
+        Value::Call(..) => {
+            if let Some(buffer) = super::backings::call_buffer_of(v, function)
+                && !out.contains(&buffer)
+            {
+                out.push(buffer);
+            }
+        }
         // An arm's block whose tail is a block or a branch answers what that tail answers: a
         // `??` inside an arm (`if p { f() ?? g() } else { h() }`) is a block ending in a branch
         // whose default arm ends in its owner, and that owner is a store the local may hold
@@ -1609,8 +1731,12 @@ pub(crate) fn backs_an_adopted_capture(
             // assigned once before it hands every pass's record the same store, the last
             // record holds it, and the frame's release of it is made conditional on that
             // record (`adoption_build_is_conditional`, a loop build being conditional).
-            && !built_with.rebound_in_loop.contains(&c)
+            // loft#3079 — a record built outside every loop is built once: it holds the backing of
+            // that build whatever a loop does with the capture ([`built_once_over`]).
+            && (!built_with.rebound_in_loop.contains(&c)
+                || built_once_over(data, function, built_with, c, v))
             && capture_is_adopted(data, function, built_with, c)
+            && !only_borrowed(data, function, built_with, c, v)
             && match built_with.backing.get(&c) {
                 // @FR-O-Latest — the record holds the store this capture named AT THE BUILD, so
                 // that is the one local whose free it takes over.  Reading the type dep instead
@@ -1646,6 +1772,39 @@ pub(crate) fn backs_an_adopted_capture(
     })
 }
 
+/// The record locals whose build took capture `c` in backing `v`.
+fn builds_over(builds: &CaptureBuilds, c: u16, v: u16) -> impl Iterator<Item = u16> {
+    builds
+        .built_backing
+        .iter()
+        .filter(move |&(&(_, x), &b)| x == c && b == v)
+        .map(|(&(record, _), _)| record)
+}
+
+/// loft#3079, `@FR-O-Latest` — does a record built outside every loop adopt capture `c` in backing
+/// `v`?  `LOFT_NO_BACKING_PER_RECORD=1` answers no.
+fn built_once_over(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    c: u16,
+    v: u16,
+) -> bool {
+    crate::keys::backing_per_record()
+        && builds_over(builds, c, v).any(|w| {
+            !builds.records_built_in_loop.contains(&w)
+                && record_takes_over(data, function, builds, w, c)
+        })
+}
+
+/// loft#3079, `@FR-L-CapOwn` — does every record built over backing `v` of capture `c` borrow it?
+/// Another record may adopt `c` in another backing; this one the frame releases.
+fn only_borrowed(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16, v: u16) -> bool {
+    crate::keys::backing_per_record()
+        && builds_over(builds, c, v).next().is_some()
+        && !builds_over(builds, c, v).any(|w| record_takes_over(data, function, builds, w, c))
+}
+
 /// Would [`mark_borrowed_captures`] ADOPT the capture named by local `c`?
 ///
 /// Asked through the record rather than off `c` alone, because that pass declines captures
@@ -1660,34 +1819,32 @@ pub(crate) fn backs_an_adopted_capture(
 /// that takes it over: any that does is the store's owner, whichever was built first
 /// (`@FR-L-CapOne`).
 fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
-    let name = function.name(c);
-    for w in 0..function.next_var() {
-        if !is_record_local(function, w) {
-            continue;
-        }
-        let Type::Reference(record, _) = function.tp(w) else {
-            continue;
-        };
-        let record = *record;
-        if !data.def(record).label().starts_with("__closure_") {
-            continue;
-        }
-        for a in 0..data.attributes(record) {
-            if capture_name(data, function, record, a) != name {
-                continue;
-            }
-            // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
-            if matches!(data.attr_type(record, a).base(), Type::Function(..)) {
-                continue;
-            }
-            if capture_attr_is_cascade_relevant(data, record, a)
-                && record_adopts_capture(data, function, builds, record, a)
-            {
-                return true;
-            }
-        }
+    (0..function.next_var()).any(|w| record_takes_over(data, function, builds, w, c))
+}
+
+/// [`capture_is_adopted`] for the record local `w` alone.
+fn record_takes_over(
+    data: &Data,
+    function: &Function,
+    builds: &CaptureBuilds,
+    w: u16,
+    c: u16,
+) -> bool {
+    if !is_record_local(function, w) {
+        return false;
     }
-    false
+    let Type::Reference(record, _) = function.tp(w) else {
+        return false;
+    };
+    let record = *record;
+    data.def(record).label().starts_with("__closure_")
+        && (0..data.attributes(record)).any(|a| {
+            capture_name(data, function, record, a) == function.name(c)
+                // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
+                && !matches!(data.attr_type(record, a).base(), Type::Function(..))
+                && capture_attr_is_cascade_relevant(data, record, a)
+                && record_adopts_capture(data, function, builds, record, a)
+        })
 }
 
 /// The locals that BACK `start`, nearest first — the chain `frame_owns_capture_store` walks
@@ -1927,7 +2084,7 @@ fn captures_built_in_a_loop(
     set_dbref: u32,
     fn_closure: u32,
     in_loop: bool,
-    out: &mut HashSet<u16>,
+    out: &mut CaptureBuilds,
 ) {
     let inner = in_loop || matches!(node.unspan(), Value::Loop(_));
     if in_loop
@@ -1935,7 +2092,10 @@ fn captures_built_in_a_loop(
         && *d == set_dbref
         && let Some(c) = capture_arg_var(args.get(2), fn_closure)
     {
-        out.insert(c);
+        out.rebuilt_in_loop.insert(c);
+        if let Some(Value::Var(record)) = args.first().map(Value::unspan) {
+            out.records_built_in_loop.insert(*record);
+        }
     }
     node.unspan().for_each_child(&mut |ch| {
         captures_built_in_a_loop(ch, set_dbref, fn_closure, inner, out);
@@ -2015,13 +2175,19 @@ pub(super) fn captures_rebound_in_a_loop(
 ///
 /// Both spellings of "the record took this local's store", the pair [`CaptureBuilds`] carries:
 /// a STRUCT capture names the local outright, a COLLECTION capture names a view whose backing
-/// local is this one and which no closure captured by name.
+/// local is this one and which no closure captured by name.  A backing of ANY of the capture's
+/// builds: a record let go of in an arm asks by the capture's name (`ArmLetsGo`), so the frame
+/// must answer for the store of each of them (loft#3120).
 pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> bool {
     builds.built_conditionally.contains(&v)
         || builds
             .backing
             .iter()
             .any(|(c, b)| *b == v && builds.built_conditionally.contains(c))
+        || builds
+            .backings_at_builds
+            .iter()
+            .any(|(c, all)| all.contains(&v) && builds.built_conditionally.contains(c))
 }
 
 /// Release `v`'s store unless the closure record in `record` was built.
@@ -2052,22 +2218,7 @@ pub(super) fn free_unless_record_built(
     hook: Option<Value>,
     data: &Data,
 ) -> Value {
-    // ANY of them being there is the fact: where several records can hold this store they are
-    // mutually exclusive builds, so on a given run at most one exists — and that one's cascade
-    // is the release this free stands down for.  Folded right so the last record is the base
-    // case and each earlier one short-circuits to `true`, which is how `||` lowers.
-    let present = records
-        .iter()
-        .rev()
-        .map(|&record| {
-            v_if(
-                call("OpRefIsNull", record, data),
-                Value::Boolean(false),
-                call("OpConvBoolFromRef", record, data),
-            )
-        })
-        .reduce(|acc, one| v_if(one, Value::Boolean(true), acc))
-        .unwrap_or(Value::Boolean(false));
+    let present = any_record_built(records, data);
     let release = match witness {
         Some(w) => Value::Call(
             data.def_nr("OpFreeRefIfDistinct"),
@@ -2080,6 +2231,69 @@ pub(super) fn free_unless_record_built(
         None => release,
     };
     v_if(present, Value::Null, release)
+}
+
+/// "One of these closure records was built, and is there": the test [`free_unless_record_built`]
+/// makes, both spellings of absent refused.
+fn any_record_built(records: &[u16], data: &Data) -> Value {
+    // ANY of them being there is the fact: where several records can hold this store they are
+    // mutually exclusive builds, so on a given run at most one exists — and that one's cascade
+    // is the release this free stands down for.  Folded right so the last record is the base
+    // case and each earlier one short-circuits to `true`, which is how `||` lowers.
+    records
+        .iter()
+        .rev()
+        .map(|&record| {
+            v_if(
+                call("OpRefIsNull", record, data),
+                Value::Boolean(false),
+                call("OpConvBoolFromRef", record, data),
+            )
+        })
+        .reduce(|acc, one| v_if(one, Value::Boolean(true), acc))
+        .unwrap_or(Value::Boolean(false))
+}
+
+/// Release `v`, one arm of a join a closure record adopted, unless a record built over the join
+/// holds its store — `(record local, slot position)` for each record that captures it
+/// ([`join_capture_slots`]).  A record never built holds nothing, so on a run that skips its
+/// build the arm is the frame's outright (`@FR-L-CapOwn`).  Placed ahead of the records' own
+/// releases, whose cascade ends the slots it reads.
+pub(super) fn free_unless_slot_holds(
+    v: u16,
+    slots: &[(u16, u16)],
+    hook: Option<Value>,
+    data: &Data,
+) -> Value {
+    let free = call("OpFreeRef", v, data);
+    let free = match hook {
+        Some(hook) => Value::Insert(vec![hook, free]),
+        None => free,
+    };
+    let slots: Vec<(u16, i32)> = slots.iter().map(|&(w, pos)| (w, i32::from(pos))).collect();
+    unless_slot_holds(v, &slots, free, data)
+}
+
+/// `release`, on the runs where none of the closure records in `slots` — `(record local, slot
+/// position)` — was built holding `v`'s store (`@FR-L-CapOwn`).
+pub(super) fn unless_slot_holds(
+    v: u16,
+    slots: &[(u16, i32)],
+    release: Value,
+    data: &Data,
+) -> Value {
+    slots.iter().rev().fold(release, |release, &(w, pos)| {
+        let held = Value::Call(
+            data.def_nr("OpGetDbRef"),
+            vec![Value::Var(w), Value::Int(pos)],
+        );
+        let elsewhere = v_if(
+            any_record_built(&[w], data),
+            Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(v), held]),
+            Value::Boolean(true),
+        );
+        v_if(elsewhere, release, Value::Null)
+    })
 }
 
 /// `@FR-L-CapOwn` — the closure record in `record`, where one was built, lets go of the
@@ -2370,7 +2584,7 @@ fn arm_written_joins(
             if let Value::Set(x, rhs) = n.unspan()
                 && *x == v
             {
-                let owner = super::backings::call_buffer_of(rhs, function)
+                let owner = super::backings::delivered_buffer_of(rhs, function)
                     .or_else(|| super::backings::materialised_buffer_of(rhs, function))
                     .or_else(|| super::backings::literal_backing_of(rhs, function, data));
                 last = Some((std::ptr::from_ref(n), owner));

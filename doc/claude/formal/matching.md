@@ -87,7 +87,9 @@ question now).
                literal (`false` included), no variant, no struct pattern and no slice pattern
                (`[]` included: an absent vector is no empty one).  Where neither arm is written
                the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
-               it reaches.  A `null` arm tests absence and nothing else.
+               it reaches.  A `null` arm tests absence and nothing else.  Below the arm `null`
+               says the same of the value at its position (a field, a tuple element, a slice
+               element), alone or as one alternative.
 ```
 
 **In words.**  Absence is a value of its own, as `==` already says (`null == false` is
@@ -214,10 +216,14 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              in that range (P-Range), `( … )` groups (G-Pat-Group), `name: p` captures (P-Cap).
              A NAME alone is read by its case, as everywhere in the language: a lower_case name
              binds the value, a CamelCase name is a variant or a struct, an UPPER_CASE name is
-             the constant and the value is compared with it.  A slice pattern's rest is `..`
+             the constant and the value is compared with it; a capitalised name that is none of
+             these is refused, it never binds.  A slice pattern's rest is `..`
              after a comma or first in the brackets, so a range is never two elements around a
-             rest.  A form a position cannot take yet is REFUSED there by name; it is never
-             given another meaning.
+             rest.  A sequence pattern, `[ … ]` over a vector or `(p, q)` over a tuple, stands
+             below the arm as any other.  What a position cannot take is REFUSED there by name,
+             never given another meaning: a name before one of an arm's LATER alternatives (it
+             belongs before the first), and a name bound inside a pattern that is itself one of
+             several alternatives below the arm.
   (P-Range)  a RANGE pattern over a SCALAR value v (a non-enum subject — integer / character):
              `a..=b` (inclusive) matches iff a ≤ v ≤ b; `a..b` (half-open) matches iff a ≤ v < b —
              the upper bound is EXCLUSIVE.  A POINT pattern (one value, no extra cursor advance);
@@ -237,6 +243,9 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              `(a)+` = a then (a)*.  A separator `*(s)` is consumed between iterations, not captured.
              BOUNDED by len(src) for slices ⟹ terminates; for iterators, by `max_lookahead` (P-IterBound).
   (P-Cap)    ⟨name:p, κ⟩: run p; on Match(bs,κ') ⟹ Match(bs ∪ {name ↦ p's result}, κ').
+             `name: a | b` names the value whichever alternative took it, at every position; where
+             a later alternative has a name of its own, each names its own (`a: V | b: W`, both
+             `τ?` by P-Alt-Diff).  A name over several variants is proof of none of them.
              A POINT pattern's result is the element it matched.  A GROUP's result is the
              sub-slice it consumed, src[i .. i'] for κ = ⟨i,src⟩ and κ' = ⟨i',src⟩, a FRESH
              vector exactly as (P-Rest) gives one (@C161): `g:(a b | c)` binds the branch
@@ -289,6 +298,12 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              arm, a tuple element, a field sub-pattern, a slice element.  Where the arm carries a
              guard, (P-Guard) decides which listed pattern commits: the first whose bindings
              also pass the guard (@C162).
+  (P-Linear) ONE PATTERN BINDS A NAME ONCE.  A second binding of a name in the same pattern, at
+             any depth and by any form — a field, a tuple or slice element, `n: pat`, `..rest`,
+             the arm's own `w:` — is refused; two values are compared in a guard,
+             `(a, b) if a == b`.  Each alternative of a `|` binds its names afresh, beside those
+             bound before the alternation (P-Alt-Same); a guard is no part of the pattern, so a
+             `match` in it binds its own.
   (P-Guard)  a GUARDED arm `pat if cond => body`: run `pat` from κ; on Match(binds,κ') evaluate
              `cond` under σ extended with `binds`.  cond true ⟹ the arm commits (Match(binds,κ'));
              cond false ⟹ the arm ⇓ Fail — exactly as if `pat` had not matched (P-Atomic keeps the
@@ -352,8 +367,14 @@ backtracking safe.
                  the @C80 spreadsheet model ([DESIGN_DECISIONS.md @C80](../DESIGN_DECISIONS.md)) it then
                  yields **null**, so the match's result type is **nullable** (`τ?`) — no error, the null
                  surfaces at the use site (the null-flow discipline), and the match itself carries the
-                 `match-scalar-hole` advice.  This is the one place a `match` "falls through", and it
-                 falls through to null, never to a fault.
+                 `match-scalar-hole` advice.  Here and in the next clause a `match` "falls through",
+                 and it falls through to null, never to a fault.
+               • TUPLE or plain STRUCT subject — each unguarded pattern is a row and each position
+                 (an element, a named field) a column.  A position over an enum or a boolean has a
+                 finite domain (with `null`, where it is nullable), so arms that together name all of
+                 it leave nothing out: `(A, _)` with `(B, _)` covers an `(E, integer)`.  A literal, a
+                 range and a variant whose own field is tested secure nothing.  Where a value is left
+                 out the match is `τ?` and carries the same advice, which names the value.
                • VECTOR subject — one slice arm is length-constrained, so it never covers every length
                  on its own; the ARMS do when, each with total element patterns and no guard, an exact
                  arm covers its length and a rest arm every length from its minimum, and no length is
@@ -416,33 +437,11 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **3** — the closed entries, `D-match-1` to `-27`, are in
-[matching-history.md](matching-history.md).
+OPEN: **0** — the closed entries, `D-match-1` to `-31`, are in
+[matching-history.md](matching-history.md).  `scripts/pattern_matrix.py` is the instrument for
+`(P-Position)`: every pattern form at every position, each cell held to what the form fixes.
 
-- **D-match-28 (OPEN, loft#3027)** — violates `(M-Total)` and `(M-Absent)`'s typing.  A match <!-- doc-lint: ok -->
-  over a TUPLE or a plain STRUCT subject whose arms leave a value out — `match (x, y) { (A, A)
-  => 1, (B, B) => 2 }`, `match s { S { e: A } => "a" }` — is typed non-null and gets neither the
-  enum refusal nor the scalar hole's advice and `(N-Store)` report: it answers null from a
-  `-> integer` function on both backends, with no diagnostic.  The rule's SCALAR clause is the
-  least that holds (the match is `τ?` and reported); a tuple of enums and booleans is a finite
-  domain, which the ENUM clause's refusal fits.
-- **D-match-29 (OPEN, loft#3030)** — violates `(P-Position)`'s last clause only where a <!-- doc-lint: ok -->
-  refusal names the wrong thing; the forms below are refused, none is misread.  A capture of
-  a tested value is refused in a field and after a slice's rest; a parenthesised group is
-  refused in a slice element; a slice pattern is refused in a field, a tuple element and a
-  slice element, and a tuple pattern in a tuple element.  `scripts/pattern_matrix.py` is the
-  instrument: 121 of its 176 cells answer as the pattern fixes, 52 are refused.
-- **D-match-30 (OPEN, loft#3025)** — violates `(P-Position)`'s NAME clause.  An UPPER_CASE <!-- doc-lint: ok -->
-  constant is compared in a field, after `|`, as a range bound and behind a `-`; alone in an
-  arm and in a slice element it BINDS, so the arm matches every value, and in a tuple element
-  it is refused as "not a variant".  The matrix's three wrong cells are this entry.
-
-One question the rules above do not answer: whether one pattern may bind a name TWICE (it may
-today, the last binding winning: loft#3026).  It wants a rule here before its fix. <!-- doc-lint: ok -->
-
-P-Alt holds at every position, over literals and variants alike; P-Cap holds where D-match-29
-does not name it: the arm root's `name: pattern`, a tuple element and a slice element before
-the rest.  A capture of a whole tuple views its place
+P-Alt and P-Cap hold at every position, over literals and variants alike.  A capture of a whole tuple views its place
 (P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's
 own copy of a call's answer, and a tuple variable held on the stack, which the capture is a
 second name for.
@@ -498,6 +497,9 @@ A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-f
 - **Scalar fall-through is null (`M-Total`)** — `match n { 1 => 10, 2 => 20 }` with `n = 9` is
   `null`, and the match's type is nullable; no error, no fault — and the `match-scalar-hole`
   advice at the match (`LOFT_NO_SCALAR_HOLE` keeps a deliberate hole quiet).
+- **A tuple's or a struct's hole is null, and named (`M-Total`)** — `match (x, y) { (A, A) => 1,
+  (B, B) => 2 }` is an `integer?` and its advice names `(A, B)`; `(A, _)`, `(B, true)` and
+  `(B, false)` name every value and answer an `integer`.
 - **Slice arms covering every length (`M-Total`)** — `match v { [] => 0, [x, ..rest] => x +
   total(rest) }` compiles with no `_`; `[x, ..rest]` alone, `[]` with `[x, y, ..rest]`, a guard on
   the rest arm or a variant element pattern does not ("a slice pattern can fail").

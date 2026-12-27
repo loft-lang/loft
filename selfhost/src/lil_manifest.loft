@@ -159,7 +159,8 @@ fn lines_of(content: text) -> vector<text> {
 }
 
 // `content` with `name = "<range>"` declared at the end of `[dependencies]`, which is opened where
-// there is none; every other line stays as it is.  "" when `name` is declared already, in any shape.
+// there is none; every other line stays as it is.  "" when `name` is declared already, in any
+// shape (loft#968).
 pub fn declared(content: text, name: text, range: text) -> text {
   lines = lines_of(content);
   inside = false;

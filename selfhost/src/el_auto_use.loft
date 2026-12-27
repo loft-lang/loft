@@ -49,7 +49,8 @@ fn first_package(dirs: vector<text>, dep: text) -> text {
 }
 
 // The copy of `dep` that a `use` in the package at `own` loads, found by path alone: nothing is
-// loaded, queued or fetched.  "" where none is here yet.
+// loaded, queued or fetched.  "" where none is here yet.  A registry dependency is read from its
+// copy as a `path =` one is: the catalogue lists no types (@PLN179).
 fn dependency_root(e: el::El, own: text, dep: text) -> text {
   hit = first_package(e.flag_lib_dirs, dep);
   if hit != "" {
@@ -86,7 +87,7 @@ fn library_dirs(e: el::El) -> vector<text> {
 }
 
 // Every package the directories hold: one itself, or each of its own that has a manifest.  A
-// hidden entry is a cache or a history, never a package.
+// hidden entry is a cache or a history, never a package (loft#1761).
 fn packages_in(dirs: vector<text>) -> vector<text> {
   out: vector<text> = [];
   for l in dirs {

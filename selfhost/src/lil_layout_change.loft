@@ -4,7 +4,7 @@
 //
 // @I70 — what a store goes through that was written under one layout and is read under another: each
 // change the load makes, and each it cannot make (`@FR-L-Upgrade-Routine`).  The words are those of
-// the runtime that does it (`loft_upgrade.h`).
+// the runtime that does it (`loft_upgrade.h`, `@FR-L-Sound`, @PLN196).
 use lil_layout_text;
 
 pub struct Refusal {
@@ -34,7 +34,8 @@ struct Walk {
   projected: vector<text>,
 }
 
-// A value and how it is held: in place, in a record of its own, or in the payload of a nullable.
+// A value and how it is held: in place, in a record of its own (`@FR-L-OutOfLine`), or in the payload
+// of a nullable.
 struct Held {
   tp: integer,
   how: text,
@@ -152,7 +153,7 @@ fn all_of(l: const lil_layout_text::Layout, side: text, tp: integer) -> text {
     k = l.kinds[t]!;
     lines += [k.line];
     // A reference names a record by a number that the load gives anew, and a file is a handle of the
-    // program that wrote it.
+    // program that wrote it (`@FR-L-Ref-Slot`, `@FR-H-Handle`).
     if k.form == "dbref12" || k.name == "File" { lines += ["@{side}"]; }
     for p in k.parts {
       todo += [p.tp];
@@ -174,6 +175,8 @@ fn is_leaf(k: const lil_layout_text::Kind) -> boolean {
   ["base", "byte", "short", "int4", "shortraw", "int4raw"].contains(k.form)
 }
 
+// Whether this build can walk a keyed collection as its own build laid it out: a hash under any
+// placement it still reads (@C152), a trie under an older one, to file it again (loft#2241).
 fn readable(k: const lil_layout_text::Kind) -> boolean {
   match k.form {
     "hash" => ["2", "3", "4", "5"].contains(k.placement),
@@ -351,7 +354,7 @@ fn routine_of(w: const Walk, item: text) -> text {
 }
 
 // What the struct that a routine reads takes from the old record: a field of it that the store has not
-// is given its default.
+// is given its default (`@FR-L-Upgrade-Old`).
 fn finished_by_routine(w: Walk, o: integer, n: integer, at: text) -> boolean {
   item = w.new.kinds[n]!.name;
   old = routine_of(w, item);
@@ -385,7 +388,7 @@ fn data_part(parts: const vector<lil_layout_text::Part>, name: text) -> integer 
 }
 
 // The first field that holds the records of field `at` and that the store has; -1 when that is itself,
-// or none.
+// or none: a record filed in one collection of a group is in all of them (`@FR-Col-Group`).
 fn filed_through(old: const vector<lil_layout_text::Part>, new: const vector<lil_layout_text::Part>, at: integer) -> integer {
   first = -1;
   all = [at];

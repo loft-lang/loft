@@ -232,100 +232,6 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   }
 }
 
-// which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
-// hands to a callee that does.  The caller needs the answer at the call site: the write-back
-// lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
-// cycle of calls, the least fixpoint `param_walk` settles.
-pub fn param_rebinds_owned(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  if param_walk::known(w, f) {
-    return param_walk::answer(w, f);
-  }
-  df = el::def(e, f);
-  n = len(df.attributes);
-  if len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
-    return param_walk::leaf(w, f, n);
-  }
-  param_walk::enter(w, f, n);
-  members = param_walk::leave(w, f, rebinds_owned_here(e, f, w));
-  if len(members) > 0 {
-    grew = true;
-    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
-    while grew {
-      grew = false;
-      for m in members {
-        if param_walk::grow(w, m, rebinds_owned_here(e, m, w)) {
-          grew = true;
-        }
-      }
-    }
-    param_walk::settled(w, members);
-  }
-  param_walk::answer(w, f)
-}
-
-// What `f`'s own body rebinds with a store it owns, its callees asked through `w`: one step of
-// the walk's fixpoint.
-fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
-  df = el::def(e, f);
-  n = len(df.attributes);
-  out: vector<boolean> = [for _ in 0..n { false }];
-  collect_rebinds_owned(e, f, df.code[0]!, n, out, w);
-  out
-}
-
-// `param_attr`: the VISIBLE parameter — its attribute index — that
-// variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
-// text work buffer).  A parameter's variable is numbered by its attribute index
-// only while every attribute exists before the body's first local: a hidden one added later (a
-// text work buffer, `__work_N`) is numbered after the locals.
-fn param_attr(e: el::El, f: integer, v: integer, n: integer) -> integer {
-  df = el::def(e, f);
-  vs = df.variables.variables;
-  if v < 0 || v >= len(vs) || !vs[v]!.argument {
-    return -1;
-  }
-  name = vs[v]!.name;
-  for at in df.attributes {
-    if at#index < n && at.name == name {
-      return if at.hidden { -1 } else { at#index };
-    }
-  }
-  -1
-}
-
-pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
-  c = el_ir::unspan(code);
-  match c {
-    NdSet { var, inner } => {
-      a = param_attr(e, f, var, n);
-      if a >= 0 && !el_ir::is_null(el_ir::unspan(inner)) && own::ownership_of(e.b, own::ops_of(e.b), f, inner) is Owned {
-        out[a] = true;
-      }
-    },
-    NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
-      if len(cd.code) > 0 && !el_ir::is_null(cd.code[0]!) {
-        inner = param_rebinds_owned(e, def_nr, w);
-        for ar in args {
-          match el_ir::unspan(ar) {
-            NdVar { n: v } => {
-              a = param_attr(e, f, v, n);
-              if (inner[ar#index] ?? false) && a >= 0 {
-                out[a] = true;
-              }
-            },
-            _ => {}
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  for ch in el_ir::children(c) {
-    collect_rebinds_owned(e, f, ch, n, out, w);
-  }
-}
-
 // `Parser::constant_arg_needs_copy` (loft#1729): argument `nr` of a call to `callee` is a
 // top-level vector constant's view handed to a by-value vector parameter of a loft function that
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.
@@ -940,28 +846,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
-    // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
-    // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
-    // arrives as the reference null.
-    if !e.first_pass && !(pt is TyRefVar) && (at is TyOptional) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
-      fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
-      if len(fa) == 3 {
-        if !(at is TyOptional) && !(pt is TyOptional) {
-          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
-        } else if at is TyOptional && !(pt is TyOptional) {
-          _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
-        }
-        word = el::cl(e, "OpGetInt4", [fa[0]!, fa[1]!]);
-        conv += [el_ir::v_if(el::cl(e, "OpEqInt", [word, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), arg)];
-        continue;
-      }
-    }
-    // (…and so is a variable viewing a `vector<E>` / `vector<E?>` element slot, a `for e in v` loop
-    // variable: `enum_slot_view`'s variable branch, the slot's null test then the pointer.)
-    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
+    // loft#1071, `enum_slot_view`: an `E?` slot — a struct-enum field, or a variable viewing a
+    // `vector<E?>` element — handed to an `E` or `E?` parameter is a record pointer that cannot
+    // hold the handle's null, so absence arrives as the reference null.  Read through
+    // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
+    // (`@FR-E-Once`).
+    if !e.first_pass && at is TyOptional && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
-        if at is TyOptional && !(pt is TyOptional) {
+        if !(pt is TyOptional) {
           _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
         }
         conv += [sr];

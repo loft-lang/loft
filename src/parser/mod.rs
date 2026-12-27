@@ -685,6 +685,15 @@ pub struct Parser {
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
     pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<match_arms::GuardCheck>,
+    /// `@FR-E-Asgn-Compound` — the assignments whose right side is being parsed, innermost last.
+    pub(crate) open_assigns: Vec<compound_writes::OpenAssign>,
+    /// `@FR-E-Asgn-Compound` — the compound assignments whose right side hands their place to a
+    /// call, to be judged once every body is final (`check_compound_writes`).
+    pub(crate) compound_checks: Vec<compound_writes::CompoundCheck>,
+    /// `@FR-B-Disturb` — every write into what a call answers by `&`: the record written, the
+    /// byte in it, where, and the function the write is in.  Whether the record was looked up by its
+    /// key is asked of the callee's body once every body is final (`check_key_writes`).
+    pub(crate) key_write_checks: Vec<(Value, i64, crate::lexer::Position, u32)>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
@@ -1136,7 +1145,8 @@ pub struct Parser {
     /// The manifest errors already reported by [`report_manifest_errors`]: each file's parse
     /// reads the manifests again, and an error is the author's to fix once.
     reported_manifest_errors: Vec<crate::manifest::ManifestError>,
-    /// The program's own manifest was held against the list ([`Self::judge_own_manifest`]).
+    /// The program's own manifest was held against the list ([`Self::judge_own_manifest`]), or
+    /// is not to be ([`Self::load_for_a_consumer`]).
     judged_own_manifest: bool,
     /// The errors of the manifests this parse read since the last report
     /// ([`Parser::read_manifest`]), each once — the parse's own (`@FR-C-Own`).  A cell, because
@@ -1455,6 +1465,9 @@ pub struct Parser {
     /// seals them into a frame of `pattern_bind_frames`; the end of the arm's body restores
     /// that frame, so an arm's names end with the arm.
     pattern_binds_pending: Vec<(String, Option<u16>)>,
+    /// `@FR-P-Linear` — the names the pattern being read has bound so far, one alternative's at
+    /// a time: a second binding of one of them is refused (`note_pattern_name`).
+    pattern_names: Vec<String>,
     pattern_bind_frames: Vec<Vec<(String, Option<u16>)>>,
     /// @PLN167 C1 — the kind of each `&text` link bound so far on pass 2, keyed by
     /// `(function, variable)`: `true` for a text field or element (the store kind), `false` for
@@ -2575,6 +2588,7 @@ mod block_result;
 mod call_forms;
 mod compare;
 mod compound_place;
+mod compound_writes;
 mod condition_facts;
 mod contract;
 mod convert;
@@ -2593,6 +2607,7 @@ mod link_write;
 mod list_unlink;
 mod match_arms;
 mod match_captures;
+mod match_cover;
 mod match_expr;
 mod match_fields;
 mod match_repetition;
@@ -2815,6 +2830,9 @@ impl Parser {
             match_subject_root: u16::MAX,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
+            open_assigns: Vec::new(),
+            compound_checks: Vec::new(),
+            key_write_checks: Vec::new(),
             closure_arguments: Vec::new(),
             carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
@@ -2936,6 +2954,7 @@ impl Parser {
             alias_spelled: Vec::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
+            pattern_names: Vec::new(),
             pattern_bind_frames: Vec::new(),
             text_link_kinds: std::collections::HashMap::new(),
             bind_spellings: std::collections::HashMap::new(),

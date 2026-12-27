@@ -307,6 +307,10 @@ A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple
 the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
 `B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
 member, and the records report its read after the member's release (`use-after-end`).
+The copy of a tuple a destructure or a tuple pattern reads (`(a, c) = t`) names, in each member
+that borrows from `t`, the store `t`'s member names, so a read of `a` after `t.0` was replaced is
+reported too (`LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed; cell
+`B-Copy/3090-…` with `LOFT_NO_TUPLE_NAME_PLACE=1`).
 The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
 and writes it back only where the member was absent; that put fills, so it ends no view and the
 accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
@@ -346,7 +350,7 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end, except where the backing is the store a closure record's slot holds, whose cascade runs them (`LOFT_RECORDS_NO_SLOT_OWES_HOOK=1`); the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -462,8 +466,9 @@ reads the witness as naming nothing).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where it
 still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
-(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  A call that may answer a view of its
-argument claims no member (`may_return_a_borrow`; `LOFT_NO_VIEW_MEMBER_UNCLAIMED=1` claims it).
+(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  What a call answers in a tuple INSIDE a
+tuple, and what it may only hand back in any tuple, belongs to the work ref that holds it, never
+to the tuple (`LOFT_NO_TUPLE_MEMBER_HOLD=1` leaves it without an owner).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
@@ -849,6 +854,12 @@ and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that
 (`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
 `tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
+
+A `@caught-by: LOFT_NO_<CURE> — <what fails>` line beside the `@catches` is allowed only where the
+switch changes an answer and no store: every store is made and freed as before, so the records have
+nothing to report (a loop that halts at the end of the store table).  The script then holds the run
+instead: with the cure off it must fail, and the records must stay silent; either one untrue is red.
+A lost hook, a leak or a read of a freed store never carries the line: the records learn those.
 
 A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of
 `own_sweep.py --wrong` empty) means a second rewrite now prevents the same defect.  The

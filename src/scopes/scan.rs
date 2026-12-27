@@ -21,7 +21,7 @@ use crate::variables::Function;
 
 /// The binding a `text_mirror` block writes back: its one statement is
 /// `OpSetText(subject, offset, Var(binding))`.
-fn mirrored_binding(b: &Block) -> Option<u16> {
+pub(super) fn mirrored_binding(b: &Block) -> Option<u16> {
     let [Value::Call(_, args)] = b.operators.as_slice() else {
         return None;
     };
@@ -391,9 +391,12 @@ impl Scopes<'_> {
             // @FR-B-View — a `text` payload view MATERIALISES where its subject is disturbed
             // while it is still used: its value is the copy taken at the bind already, so what
             // ends is the write-through, which is the #673 mirror.  Dropped for that binding, at
-            // every write, and reported as a record view's materialise is (loft#1665).
+            // every write, and reported as a record view's materialise is (loft#1665).  Where the
+            // captures keep what they matched, `capture_keep` dropped the ones past the new value
+            // and these stay.
             Value::Block(b)
                 if b.name == "text_mirror"
+                    && !super::capture_keep::enabled()
                     && let Some(v) = mirrored_binding(b)
                     && function.text_payload_views.contains(&v)
                     && let Some(cause) = self.views_to_materialise.get(&v).copied() =>
@@ -710,6 +713,56 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                // `@FR-H-FreeTwice` — a `match` arm that answers `mk(i)!` hands out the record its
+                // discharge temp owns.  The temps of all arms are homed in front of the block, as
+                // those of an `if` statement's arms are: an arm not taken leaves a null, the
+                // buffer the callee answers in is paired with the temp where both live, and the
+                // release stands behind the value's last read.
+                // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves them in the block, released before the
+                // value is read.
+                let mut arm_temps: Vec<u16> = Vec::new();
+                if hoisted_ref.is_none()
+                    && self.scope >= 1
+                    && matches!(
+                        bl.result.base(),
+                        Type::Reference(_, _) | Type::Enum(_, true, _)
+                    )
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_DISCHARGE_HOIST").is_some())
+                    && let Some(last) = bl.operators.last()
+                {
+                    let mut found = Vec::new();
+                    arm_discharges(last, false, &mut found);
+                    for (orig, value) in found {
+                        let t = *self.var_mapping.get(&orig).unwrap_or(&orig);
+                        let adopts = crate::use_analysis::binds_the_callees_minted_store(
+                            data, function, t, value,
+                        );
+                        // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it:
+                        // a temp that owns the store its call answers is released where it is homed.
+                        if self.var_scope.contains_key(&t)
+                            || function.is_skip_free(t)
+                            || !matches!(
+                                function.tp(t).base(),
+                                Type::Reference(_, _) | Type::Enum(_, true, _)
+                            )
+                            || !(function.tp(t).depend().is_empty() || adopts)
+                        {
+                            continue;
+                        }
+                        if adopts
+                            && crate::keys::adopt_first_bind_enabled()
+                            && !self.multi_assigned.contains(&orig)
+                        {
+                            function.mark_deferred_first_bind(t);
+                        }
+                        self.var_scope.insert(t, self.scope);
+                        self.var_order.push(t);
+                        if self.cond_in_scope && crate::keys::cond_hoist_entry_init() {
+                            self.entry_inits.push(t);
+                        }
+                        arm_temps.push(t);
+                    }
+                }
                 // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.  A text value
                 // block whose tail is a local first bound INSIDE it (`len({ s = "x{k}"; s })`,
                 // and every `e ?? return|break|continue` over a text, whose `_ncr_N` temp is
@@ -841,46 +894,14 @@ impl Scopes<'_> {
                 // the outer scope frees the temp instead — is one control never reaches past the
                 // jump.  A `return` binds its value before its frees (`bind_return_temp`), so the
                 // jump's own free of the temp is the one that is owed (loft#2382).
-                // `@FR-H-FreeTwice`: a `match` arm that answers `mk(i)!` hands out the record its
-                // discharge temp owns, and that temp is the match block's own: null-inited at
-                // the block's head, so an arm not taken leaves nothing to release.  It goes to
-                // the enclosing scope as a lift does.  Not from the discharge's OWN block
-                // (`x = mk(i)!`): nothing reads the temp behind it, the bind takes the record
-                // over and releases it, and a lift of it has its own release.
-                // `LOFT_NO_ARM_DISCHARGE_HOIST=1` leaves its release at the block's end, before
-                // the value is read.
-                let discharged: Vec<u16> = if bl.name != "ncr"
-                    && matches!(
-                        bl.result.base(),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    )
-                    && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_DISCHARGE_HOIST").is_some())
-                {
-                    // @FR-O-Proxy asks free, with @FR-O-Override's veto (`is_skip_free`) beside it: a
-                    // temp that owns the store its call answered is released by the outer scope.
-                    self.var_order
-                        .iter()
-                        .copied()
-                        .filter(|v| {
-                            self.var_scope.get(v) == Some(&scope)
-                                && function.label(*v).starts_with("_ncr_")
-                                && function.tp(*v).depend().is_empty()
-                                && !function.is_skip_free(*v)
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
                 if !matches!(bl.result, Type::Void | Type::Never)
                     && !is_body_return
                     && (self.lift_vars.len() > lift_watermark
-                        || self.ncc_lifts.len() > ncc_watermark
-                        || !discharged.is_empty())
+                        || self.ncc_lifts.len() > ncc_watermark)
                 {
                     let fresh: Vec<u16> = self.lift_vars[lift_watermark..]
                         .iter()
                         .chain(&self.ncc_lifts[ncc_watermark..])
-                        .chain(&discharged)
                         .copied()
                         .filter(|v| self.var_scope.get(v) == Some(&scope))
                         .collect();
@@ -920,7 +941,12 @@ impl Scopes<'_> {
                     scope,
                     var_size: 0,
                 }));
-                if let Some(w) = hoisted_ref {
+                if !arm_temps.is_empty() {
+                    let mut ops: Vec<Value> =
+                        arm_temps.iter().map(|t| v_set(*t, Value::Null)).collect();
+                    ops.push(block);
+                    Value::Insert(ops)
+                } else if let Some(w) = hoisted_ref {
                     // Return Insert([Set(w, Null), Block]) so that:
                     // 1. Zone-2 slot assignment sees Set(w, Null) at the outer scope level.
                     // 2. get_free_vars at the outer scope emits OpFreeRef(w) on block exit.
@@ -1951,7 +1977,9 @@ impl Scopes<'_> {
         // result and the temps it borrows stayed behind); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
-            scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+            scope_free_op_var(o, data).is_none()
+                && super::drops::scope_hook_var(o, data).is_none()
+                && !super::insert_free::is_emptying(o, data)
         }) else {
             return HashSet::default();
         };
@@ -2043,10 +2071,35 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
                 && super::drops::scope_hook_var(op, data).is_some_and(|v| hoisted.contains(&v)))
     });
     let tail = ops.iter_mut().rev().find(|o| {
-        scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
+        scope_free_op_var(o, data).is_none()
+            && super::drops::scope_hook_var(o, data).is_none()
+            && !super::insert_free::is_emptying(o, data)
     });
     if let Some(Value::Block(bl)) = tail {
         drop_tail_frees(&mut bl.operators, hoisted, data);
+    }
+}
+
+/// The discharge temps (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`) the arms of the `if` that `v`
+/// ends in hand out, each with the value it is bound to.  Empty where `v` ends in no `if`: a
+/// discharge bound by itself has no arm.
+fn arm_discharges<'v>(v: &'v Value, in_arm: bool, out: &mut Vec<(u16, &'v Value)>) {
+    match v.unspan() {
+        Value::Block(bl) if bl.name == "ncr" => {
+            if in_arm && let Some(Value::Set(t, value)) = bl.operators.first().map(Value::unspan) {
+                out.push((*t, value));
+            }
+        }
+        Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Never) => {
+            if let Some(last) = bl.operators.last() {
+                arm_discharges(last, in_arm, out);
+            }
+        }
+        Value::If(_, t, f) => {
+            arm_discharges(t, true, out);
+            arm_discharges(f, true, out);
+        }
+        _ => {}
     }
 }
 

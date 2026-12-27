@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Position, the NAME clause — a capitalised name never binds.  A misspelt variant in a
+// slice element, before and after the rest, bound and took every element; so did a CamelCase
+// name over a number.  Each is refused by name, and an UPPER_CASE name that no constant
+// declares is an unknown variable, as in an expression.
+//
+// @EXPECT_ERROR: 'Green' is not a variant of Co
+// @EXPECT_ERROR: 'Green' is not a variant of Co
+// @EXPECT_ERROR: 'Foo' is not a variant — this value is integer, which has no variants
+// @EXPECT_ERROR: 'Foo' is not a variant — this slice element is integer, which has no variants
+// @EXPECT_ERROR: Unknown variable 'NOPE'
+//
+// @falsified-at: f5688e67f — interpret exit 3 -> 0, native exit 3 -> 0
+//   CHANNEL: the expected errors, on both backends — the control binds every one of the names
+//     and gives none of the five.
+//   ARMED: LOFT_LEAK_CHECK=1.
+
+enum Co { Red, Blue }
+
+fn head(v: vector<Co>) -> text { match v { [Green] => "y", _ => "-" } }
+fn tail(v: vector<Co>) -> text { match v { [.., Green] => "y", _ => "-" } }
+fn arm(n: integer) -> text { match n { Foo => "y", _ => "-" } }
+fn element(v: vector<integer>) -> text { match v { [Foo] => "y", _ => "-" } }
+fn undeclared(n: integer) -> text { match n { NOPE => "y", _ => "-" } }
+
+fn main() {
+  println("{head([Red])} {tail([Blue])} {arm(1)} {element([1])} {undeclared(1)}");
+}

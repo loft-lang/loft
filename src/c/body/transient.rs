@@ -490,8 +490,9 @@ impl Cx<'_> {
     }
 }
 
-/// Hidden buffers `code` hands to a function answering a record of `groups`: such a call
-/// goes to its producer twin, so the buffer is never minted or read.
+/// Hidden buffers `code` hands to a function answering a record of `groups`, and does nothing
+/// else with ([`holds_a_value`]): such a call goes to its producer twin, so the buffer is never
+/// minted or read.
 fn dead_buffers(cx: &Cx, caller: u32, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
     let mut dead = HashSet::new();
     code.walk(&mut |n| {
@@ -504,7 +505,43 @@ fn dead_buffers(cx: &Cx, caller: u32, code: &Value, groups: &BTreeSet<u16>) -> H
             dead.insert(b);
         }
     });
+    dead.retain(|b| !holds_a_value(cx, caller, code, *b));
     dead
+}
+
+/// Is the hidden buffer `b` built in or read in `n`, beside being handed to a producer, released,
+/// minted or asked whether it is there?  `if c { return P { … }; } made(n)` builds its early
+/// exit's record in the buffer it hands to `made` (`@FR-R-Place`'s callee clause), so the buffer
+/// is a value there and no dead one.
+fn holds_a_value(cx: &Cx, caller: u32, n: &Value, b: u16) -> bool {
+    match n.unspan() {
+        Value::Var(v) => *v == b,
+        Value::Call(d, args) if (*d as usize) < cx.data.definitions.len() => {
+            let quiet = matches!(
+                cx.data.def(*d).name(),
+                "OpFreeRef"
+                    | "OpFreeRefIfDistinct"
+                    | "OpFreeRecordIn"
+                    | "OpClear"
+                    | "OpDistinctStore"
+                    | "OpRefIsNull"
+                    | "OpConvBoolFromRef"
+                    | "OpDatabase"
+                    | "OpDatabaseNP"
+                    | "OpPutRef"
+                    | "OpRefAlias"
+            ) || producer_buffer(cx, caller, *d, args) == Some(b);
+            args.iter().any(|a| {
+                !(quiet && matches!(a.unspan(), Value::Var(v) if *v == b))
+                    && holds_a_value(cx, caller, a, b)
+            })
+        }
+        other => {
+            let mut found = false;
+            other.for_each_child(&mut |c| found = found || holds_a_value(cx, caller, c, b));
+            found
+        }
+    }
 }
 
 /// The locals that only witness a dead buffer: `w` whose every mention is a save of a dead
@@ -832,7 +869,11 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
         tf.vars.insert(root, cx.tr_var(vars.tp(root))?);
         tf.roots.insert(root, "loft_tmf".to_string());
     }
-    tf.dead = roots.iter().map(|(_, b)| *b).collect();
+    tf.dead = roots
+        .iter()
+        .map(|(_, b)| *b)
+        .filter(|b| !holds_a_value(cx, d, code, *b))
+        .collect();
     let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
     tf.dead.extend(witnesses);
     // The locals bound from a projection, an element or an alias of a transient local, each
@@ -2307,6 +2348,14 @@ impl FnWriter<'_> {
         }
         if params == 0 && !result {
             return Ok((None, values, None));
+        }
+        // A twin is written from its function's body, which a unit has for its own file's
+        // functions alone (`Cx::body_seen`).
+        if !self.cx.body_seen(self.d, d) {
+            return Err(format!(
+                "a transient twin of {}, in another file's unit",
+                self.cx.data.def(d).name()
+            ));
         }
         let key = TrKey { d, params, result };
         if trace() {

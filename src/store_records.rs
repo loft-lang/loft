@@ -2135,6 +2135,7 @@ fn run_fn<'a>(
         st.entry_buffer.insert(unbuilt::Unbuilt::Nothing);
     }
     let body = def.code.clone();
+    run.par_rows_unhooked(&body);
     run.pairs = run.pair_places(&body);
     run.elem_hosts = run.element_hosts(&body);
     // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls

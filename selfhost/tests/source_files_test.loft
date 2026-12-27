@@ -7,6 +7,7 @@
 // tests, and by no other; and `#superseded` names a function that exists and is called.
 //
 // CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
 use process;
 
 struct Said { out: text, code: integer }

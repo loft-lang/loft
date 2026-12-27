@@ -11,6 +11,24 @@ use crate::logger::Severity;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 use std::time::SystemTime;
 
+/// What the name of every `par` native starts with.  Their code is in `parallel_natives`, above
+/// this module; the test there holds each name to it.
+pub(crate) const PARALLEL_PREFIX: &str = "n_parallel_";
+
+/// Does the interpreter carry code of its own for the function stored as `name` (`n_now`,
+/// `t_9JsonValue_field`)?  What `compile::register_natives` registers, asked by name; one that
+/// answers a text may be there only as the form writing into the caller's buffer, `<name>_dest`.
+pub(crate) fn has_builtin(name: &str) -> bool {
+    let natives = FUNCTIONS.iter();
+    #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+    let natives = natives
+        .chain(WEB_FUNCTIONS_WASM)
+        .chain(KERNEL_FUNCTIONS_WASM);
+    let mut natives = natives;
+    name.starts_with(PARALLEL_PREFIX)
+        || natives.any(|(n, _)| *n == name || n.strip_suffix("_dest") == Some(name))
+}
+
 pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_assert", n_assert),
     ("n_panic", n_panic),

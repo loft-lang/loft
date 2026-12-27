@@ -739,6 +739,9 @@ pub struct Header {
     /// is read (`Data::declared_attrs`): a lone job's caller read before the whole program
     /// reads the body hands only those.
     pub declared: Vec<(u32, u16)>,
+    /// @PLN253 — each loft function whose return borrows other parameters after the body sweep
+    /// than in the end, with those of the sweep (`Data::swept_borrows`).
+    pub swept: Vec<(u32, Vec<u16>)>,
     /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
     /// `(place, kind, parameters)`, where it has any.
     pub params: Vec<(u32, u8, Vec<u16>)>,
@@ -949,6 +952,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         mentions: mentions_of(data, &own),
         returns: return_classes(data, &own),
         declared: declared_of(data, &own),
+        swept: swept_of(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
         never_mints: never_mints_of(data, &own),
@@ -1180,6 +1184,10 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for &(i, n) in &header.declared {
         data.declared_attrs.insert(placed[i as usize], n);
     }
+    for (i, borrows) in &header.swept {
+        data.swept_borrows
+            .insert(placed[*i as usize], borrows.clone());
+    }
     for (i, kind, ps) in &header.params {
         data.params_elsewhere
             .insert((placed[*i as usize], *kind), ps.iter().copied().collect());
@@ -1187,20 +1195,8 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     data.never_mints_elsewhere
         .extend(header.never_mints.iter().map(|&i| placed[i as usize]));
     for (i, name, answer) in &header.facts {
-        let (base, parsed) = match name.strip_suffix(crate::scopes::PARSED) {
-            Some(base) => (base, true),
-            None => (name.as_str(), false),
-        };
-        if let Some(fact) = crate::scopes::fact_name(base)
-            && let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied())
-        {
-            let at = (placed[*i as usize], fact);
-            if parsed {
-                let answer = answer.strip_prefix('=').map(str::to_string);
-                data.parsed_facts_elsewhere.insert(at, answer);
-            } else {
-                data.facts_elsewhere.insert(at, answer);
-            }
+        if let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied()) {
+            put_fact(data, placed[*i as usize], name, answer);
         }
     }
     for &(i, p, bits) in &header.closure_params {
@@ -1217,6 +1213,121 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
 pub const BUFFER_LIVE: u8 = 1;
 /// [`Header::buffers`]: the function answers its live buffer or null on every exit.
 pub const BUFFER_LIVE_OR_NULL: u8 = 2;
+
+/// What function `d`, placed from its header, answers its caller, as the one number the IR image
+/// holds for it (`own::pack_answer` of `lib/loft_ir`): [`Header::returns`],
+/// [`Header::never_mints`] and [`Header::buffers`].  0 for a function that is not placed.
+#[must_use]
+pub fn pack_answer(data: &Data, d: u32) -> i64 {
+    let Some(&(kind, base, delivery)) = data.returns_elsewhere.get(&d) else {
+        return 0;
+    };
+    let mints = i64::from(data.never_mints_elsewhere.contains(&d));
+    let buffers = data.buffers_elsewhere.get(&d).copied().unwrap_or(0);
+    1 + i64::from(kind)
+        + 4 * i64::from(delivery)
+        + 16 * mints
+        + 32 * i64::from(buffers)
+        + 128 * i64::from(base)
+}
+
+/// Every [`Header::params`] fact of the functions placed from a header as the IR image holds
+/// them (`param_walk::pack_param` of the port): one number per parameter and kind, sorted.
+#[must_use]
+pub fn pack_params(data: &Data) -> Vec<i64> {
+    let mut out: Vec<i64> = data
+        .params_elsewhere
+        .iter()
+        .flat_map(|(&(d, kind), ps)| {
+            ps.iter()
+                .map(move |&p| (i64::from(d) * 4 + i64::from(kind)) * 65536 + i64::from(p))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Every [`Header::facts`] answer of the functions placed from a header as the IR image holds
+/// them (`own::placed_fact` of the port): by definition number, one `<name> <answer>` line per
+/// fact in the order of the names, an answer of the body as parsed under its `@p` name.
+#[must_use]
+pub fn pack_facts(data: &Data) -> Vec<String> {
+    let mut lines: Vec<(u32, String)> = data
+        .facts_elsewhere
+        .iter()
+        .map(|((d, name), answer)| (*d, format!("{name} {answer}\n")))
+        .chain(
+            data.parsed_facts_elsewhere
+                .iter()
+                .map(|((d, name), answer)| {
+                    let answer = answer
+                        .as_ref()
+                        .map_or_else(|| "-".to_string(), |a| format!("={a}"));
+                    (*d, format!("{name}{} {answer}\n", crate::scopes::PARSED))
+                }),
+        )
+        .collect();
+    lines.sort_unstable();
+    let mut out: Vec<String> = Vec::new();
+    for (d, line) in lines {
+        out.resize(out.len().max(d as usize + 1), String::new());
+        out[d as usize].push_str(&line);
+    }
+    out
+}
+
+/// Record in `data` the facts of function `d` as [`pack_facts`] wrote them.
+pub fn unpack_facts(data: &mut Data, d: u32, lines: &str) {
+    for line in lines.lines() {
+        let (name, answer) = line.split_once(' ').unwrap_or((line, ""));
+        put_fact(data, d, name, answer.to_string());
+    }
+}
+
+/// Record that placed function `d` answers `answer` for the fact `name` writes.
+fn put_fact(data: &mut Data, d: u32, name: &str, answer: String) {
+    let (base, parsed) = match name.strip_suffix(crate::scopes::PARSED) {
+        Some(base) => (base, true),
+        None => (name, false),
+    };
+    let Some(fact) = crate::scopes::fact_name(base) else {
+        return;
+    };
+    if parsed {
+        let answer = answer.strip_prefix('=').map(str::to_string);
+        data.parsed_facts_elsewhere.insert((d, fact), answer);
+    } else {
+        data.facts_elsewhere.insert((d, fact), answer);
+    }
+}
+
+/// Record in `data` one fact [`pack_params`] packed.
+pub fn unpack_param(data: &mut Data, packed: i64) {
+    let place = packed / 65536;
+    let (Ok(d), kind) = (u32::try_from(place / 4), (place % 4) as u8) else {
+        return;
+    };
+    data.params_elsewhere
+        .entry((d, kind))
+        .or_default()
+        .insert((packed % 65536) as u16);
+}
+
+/// Record in `data` what [`pack_answer`] packed for `d`; 0 records nothing.
+pub fn unpack_answer(data: &mut Data, d: u32, packed: u32) {
+    let Some(v) = packed.checked_sub(1) else {
+        return;
+    };
+    data.returns_elsewhere
+        .insert(d, ((v % 4) as u8, (v / 128) as u16, (v / 4 % 4) as u8));
+    if v / 16 % 2 == 1 {
+        data.never_mints_elsewhere.insert(d);
+    }
+    let buffers = (v / 32 % 4) as u8;
+    if buffers != 0 {
+        data.buffers_elsewhere.insert(d, buffers);
+    }
+}
 
 /// [`Header::buffers`]: by place among the file's declarations, what each loft function with a
 /// hidden return buffer answers.
@@ -1389,6 +1500,18 @@ fn declared_of(data: &Data, own: &[u32]) -> Vec<(u32, u16)> {
         .collect()
 }
 
+/// [`Header::swept`]: by place among the file's declarations.
+fn swept_of(data: &Data, own: &[u32]) -> Vec<(u32, Vec<u16>)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let swept = data.swept_borrows.get(d)?;
+            (*swept != data.def(*d).returned().depend())
+                .then(|| Some((u32::try_from(i).ok()?, swept.clone())))?
+        })
+        .collect()
+}
+
 /// @PLN249 B18 — the walk marks of a file's own functions ([`Header::mentions`]), by their
 /// place among them.
 fn mentions_of(data: &Data, own: &[u32]) -> Vec<(u32, u32, u32, Vec<String>)> {
@@ -1412,13 +1535,7 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
             continue;
         }
         let mut callees: Vec<u32> = Vec::new();
-        data.def(d).code().walk(&mut |v| {
-            if let Value::Call(c, _) = v
-                && !callees.contains(c)
-            {
-                callees.push(*c);
-            }
-        });
+        written_callees(data, d, data.def(d).code(), &mut Vec::new(), &mut callees);
         // An operator has no body, so no edges past it: it is left out.
         let named: Vec<String> = callees
             .iter()
@@ -1436,6 +1553,24 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
         }
     }
     out
+}
+
+/// The functions `code`, a body of `d` or of a twin of it, calls as `d` was written: a twin
+/// `d`'s body was moved into (`f@hs`, `R-HostStore`'s split) is read in place, and a call of a
+/// twin of another function, or back to `d`'s own, is one of the function it is a twin of.  A
+/// twin is no declaration of the file and has no line of its own, so an edge to it would end
+/// there and hide the call cycle through it.
+fn written_callees(data: &Data, d: u32, code: &Value, twins: &mut Vec<u32>, out: &mut Vec<u32>) {
+    code.walk(&mut |v| {
+        let Value::Call(c, _) = v else { return };
+        let origin = data.twins.origin_of(*c);
+        if origin == d && *c != d && !twins.contains(c) {
+            twins.push(*c);
+            written_callees(data, d, data.def(*c).code(), twins, out);
+        } else if !out.contains(&origin) {
+            out.push(origin);
+        }
+    });
 }
 
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
@@ -2074,6 +2209,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, n) in &header.declared {
         let _ = writeln!(keys, "@declared {i} {n}");
     }
+    for (i, borrows) in &header.swept {
+        let list: Vec<String> = borrows.iter().map(u16::to_string).collect();
+        let _ = writeln!(keys, "@swept {i} {}", list.join(" "));
+    }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@params {i} {kind} {}", list.join(" "));
@@ -2201,6 +2340,7 @@ fn load_as_stored(path: &str) -> std::io::Result<Header> {
         mentions: Vec::new(),
         returns: Vec::new(),
         declared: Vec::new(),
+        swept: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
         facts: Vec::new(),
@@ -2259,8 +2399,8 @@ fn load_as_stored(path: &str) -> std::io::Result<Header> {
 }
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
-/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@writes`,
-/// `@shared`, `@vector`), read into `header`; false for any other line.
+/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@swept`,
+/// `@writes`, `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
     if let Some(list) = line.strip_prefix("@closure_params ") {
@@ -2306,6 +2446,12 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
             header
                 .declared
                 .push((i, u16::try_from(c).unwrap_or(u16::MAX)));
+        }
+    } else if let Some(r) = line.strip_prefix("@swept ") {
+        let mut n = r.split(' ').filter_map(|n| n.parse::<u32>().ok());
+        if let Some(i) = n.next() {
+            let borrows = n.filter_map(|b| u16::try_from(b).ok()).collect();
+            header.swept.push((i, borrows));
         }
     } else if let Some(r) = line.strip_prefix("@returns ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();

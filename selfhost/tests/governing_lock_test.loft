@@ -6,6 +6,7 @@
 // loft is started from.
 //
 // CHANNEL: the release the program names itself.
+// @ARGS: --lib lib/process/src
 use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.

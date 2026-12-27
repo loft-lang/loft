@@ -635,6 +635,9 @@ pub(crate) struct CaptureBuilds {
     /// Every backing a capture named at ANY of its builds: `backing` keeps the last, while a
     /// record built before a reassignment still holds the earlier one (`@FR-O-Latest`).
     pub(crate) backings_at_builds: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// `(record local, capture)` → the backing that record's own build took: a second closure over
+    /// a local bound again in between holds another buffer than the first (loft#3120).
+    pub(crate) built_backing: crate::fxhash::FxHashMap<(u16, u16), u16>,
     /// `(record local, capture)` → the ROOT local whose store the capture named at that build,
     /// and the root's assignment count when the capture was bound to it: a capture bound as a
     /// view of another local (`p = s.inner`) or as a fn alias (`pick = fwd`) names that local's
@@ -650,6 +653,9 @@ pub(crate) struct CaptureBuilds {
     /// Captures whose closure BUILD sits inside a loop, so the record's slot is rewritten on
     /// every pass and only the LAST adoption is the one it still holds.
     pub(crate) rebuilt_in_loop: crate::fxhash::FxHashSet<u16>,
+    /// loft#3079 — the closure record LOCALS a build inside a loop fills.  Any other is built
+    /// once, and holds the store its captures had then however often a loop binds them again.
+    pub(crate) records_built_in_loop: crate::fxhash::FxHashSet<u16>,
     /// loft#2352 — the captures among `rebuilt_in_loop` that are also ASSIGNED inside a loop
     /// holding their build, so each pass's record may adopt a different store.  A capture
     /// assigned only outside the loop hands every pass's record the same store.
@@ -757,6 +763,15 @@ pub struct FnSources {
     pub plain: bool,
     /// A value with a closure and no name of its own: a capturing lambda, a call's answer.
     pub unnamed: bool,
+}
+
+/// One place of `Function::place_literals`: the byte offset the place starts at (`ANY_FIELD`
+/// for the whole parameter), the element reads on the way, and the type row of what it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceLiteral {
+    pub field: u32,
+    pub depth: u8,
+    pub row: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -927,6 +942,11 @@ pub struct Function {
     /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
     /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
     pub is_captures: std::collections::HashSet<u16>,
+    /// Per parameter, the places reached through it that a record literal is written into field
+    /// by field (`@FR-R-InPlaceLiteral`): a whole new value no single statement gives, which ends
+    /// a caller's captures there (`@FR-P-Cap-View`, `scopes::disturbance`).  Stored with the
+    /// variable, so a function read back keeps it.
+    pub place_literals: HashMap<u16, Vec<PlaceLiteral>>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -1312,6 +1332,7 @@ impl Function {
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
             is_captures: std::collections::HashSet::new(),
+            place_literals: HashMap::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1620,6 +1641,7 @@ impl Function {
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
         self.is_captures.clone_from(&other.is_captures);
+        self.place_literals.clone_from(&other.place_literals);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1771,6 +1793,7 @@ impl Function {
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
             is_captures: other.is_captures.clone(),
+            place_literals: other.place_literals.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -2303,7 +2326,7 @@ impl Function {
         while c != u16::MAX {
             let v = self.loops[c as usize].variable;
             if v != u16::MAX {
-                let n = self.written_name(v);
+                let n = self.shown_name(v);
                 if !n.is_empty() && !out.iter().any(|s: &String| s == n) {
                     out.push(n.to_string());
                 }
@@ -2534,6 +2557,14 @@ impl Function {
             text: &v.name,
             kind: v.kind,
         }
+    }
+
+    /// `@FR-P-Cap-View` — the captures of a pattern a name in scope stands for.
+    pub fn captures_in_scope(&self) -> impl std::iter::Iterator<Item = u16> + '_ {
+        self.names
+            .values()
+            .copied()
+            .filter(|&v| self.pattern_captures.contains(&v) || self.label(v).starts_with("_mv_"))
     }
 
     /// C23-R7 — whose name variable `var_nr` has.
@@ -7277,14 +7308,15 @@ impl Function {
     /// why `vector` was the control in that issue's own measurements.
     ///
     /// Both facts are required: the PREFIX says which kind of temp this is, and `skip_free`
-    /// confirms the parser marked it as a view rather than an owner.
+    /// confirms the parser marked it as a view rather than an owner.  A capture that has the
+    /// name the program wrote (`Box { h } =>` over a plain struct) is the same binding.
     #[must_use]
     pub fn is_overwritten_view(&self, v: u16) -> bool {
         if !self.is_skip_free(v) {
             return false;
         }
         let n = self.label(v);
-        n.starts_with("_mv_") || n.starts_with("__ncc_")
+        n.starts_with("_mv_") || n.starts_with("__ncc_") || self.pattern_captures.contains(&v)
     }
 
     pub fn is_skip_free(&self, v: u16) -> bool {
@@ -7930,7 +7962,13 @@ impl Function {
     /// the one that name holds (loft#3055, `Parser::name_loop_source`).
     pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
         let named = |v: u16| -> Vec<u16> {
-            if !self.is_amp_link(v) && !self.is_amp_container_link(v) && !droppable(self.tp(v)) {
+            // A loop variable over records is a place in the walked vector whatever it holds.
+            let walks = self.was_loop_var(v) && matches!(self.tp(v).base(), Type::Reference(..));
+            if !self.is_amp_link(v)
+                && !self.is_amp_container_link(v)
+                && !walks
+                && !droppable(self.tp(v))
+            {
                 return Vec::new();
             }
             let mut deps = Vec::new();

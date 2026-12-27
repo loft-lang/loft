@@ -278,6 +278,7 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         ),
         None => common::timing::Suite::unbounded("loft_suite_whole_corpus"),
     };
+    let mut failed: Vec<String> = Vec::new();
     for entry in files {
         let name = fa::file_name(&entry).unwrap_or_default();
         if skip.contains(name.as_str()) {
@@ -287,9 +288,20 @@ fn loft_suite_run(chunk: Option<usize>) -> std::io::Result<()> {
         let unit = suite.begin(&name);
         let outcome = run_test(entry, false, false);
         suite.end(&name, unit);
-        outcome?;
+        // Every program is run before the verdict, so one red does not hide the next.
+        if let Err(e) = outcome {
+            failed.push(format!("{name}: {e}"));
+        }
     }
-    suite.finish()
+    suite.finish()?;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "{} program(s) failed:\n  {}",
+        failed.len(),
+        failed.join("\n  ")
+    )))
 }
 
 /// The limit guards at the real limits (`tests/limits_full/`) on the interpreter.  The
@@ -1755,7 +1767,7 @@ fn run_test_inner(
         // (`post_scope_lints`): AFTER the scope pass, whose verdicts and materialised copies
         // they read — a value-struct copy is made by that pass, so a lint run before it could
         // not see one (loft#1840).  Here so this suite can confirm their warnings and catch a
-        // false positive from one, which only a corpus this size reads (loft#929, loft#1397).
+        // false positive from one, which only a corpus this size reads (loft#929).
         // Same precondition as the CLI: an aborting error means resolution did not finish,
         // so every ownership verdict derived from it is known-bad.
         // One list with `loft --tests` (`test_runner`): the write-backs the scope pass noted,

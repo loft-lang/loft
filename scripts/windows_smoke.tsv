@@ -317,6 +317,7 @@ selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
 selfhost/bench/holdout_worklist.py	--help
 selfhost/bench/lil_check.py	--help
+selfhost/bench/lil_check_test.py	--help
 selfhost/bench/lil_diff.py	--help
 selfhost/bench/lil_front_driver.py	--help
 selfhost/bench/lil_loft.py	--help
@@ -354,3 +355,8 @@ tools/indexer/migrate.py	--help
 tools/indexer/rewrite_links.py	--help
 doc/claude/plans/254-rust-out/probes/diag_compare.py	--help
 src/c/tests/run.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_member/cycle_pairs.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/lil/header_lines.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/lil/library_bodies.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/lil/placed_answers.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help

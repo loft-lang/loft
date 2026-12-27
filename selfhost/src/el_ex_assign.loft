@@ -26,6 +26,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
+use el_ex_compound;
 use el_ex_place;
 use el_ex_place_write;
 use el_ex_object;
@@ -1956,9 +1957,12 @@ fn refuse_taken_fn_name(e: el::El, vars: el_vars::Vars, target: integer, rhs: in
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   outer_past = vars.past;
   vars.past = el::past_node(e, rhs ?? target);
+  el_ex_compound::open_assign(e, op, target, rhs);
   r = assignment_at(e, vars, at, fixed, op, target, rhs);
+  el_ex_compound::close_assign(e, vars, op, rhs, r.code);
   vars.past = outer_past;
   el_ex_bind::note_place_read(e, vars, op, target);
+  el_ex_copy::note_temp_view(e, vars, r.code);
   r
 }
 
@@ -1976,6 +1980,9 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // name — `@C112`.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
+  if !e.first_pass && fb_known >= 0 {
+    el_ex_compound::assigned_place(e, ir::NdVar { n: fb_known });
+  }
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     el_ex_loop::check_loop_source_write(e, vars, vars.past, ir::NdVar { n: fb_known }, op, lsw_tp);
@@ -2007,11 +2014,15 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
       _ => {}
     }
   }
+  // (The value of an append: a branch arm answering a vector takes the append itself.)
+  was_appended = vars.appended_value;
+  vars.appended_value = op == "+=";
   counts = e.first_pass && op == "=";
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }
   r = el_ex_member::with_held_record(e, assignment_inner(e, vars, at, fixed, op, target, rhs));
+  vars.appended_value = was_appended;
   if counts && fb_known == -1 {
     minted = match e.p.nodes[target] { SName { name: mn, made: mmade } => el_vars::var(vars, mn, el_vars::node_kind(mmade)), _ => -1 };
     if minted >= 0 {
@@ -3660,6 +3671,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   outer_into = vars.read_into;
   vars.read_into = leftmost(e, rhs!);
+  outer_part = vars.reads_part;
+  vars.reads_part = steps_out_of_paren(e, rhs!);
   // (The expectation a statement around this bind set — a function tail's — comes back after
   // it.)
   outer_expect_node = vars.expect_node;
@@ -3679,7 +3692,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
-  if op == "=" && v >= 0 && !vars.vars[v].argument {
+  if op == "=" && v >= 0 && (!vars.vars[v].argument || el_ex_member::is_renamed_return_buffer(e, vars, v)) {
     x = el_ex_member::name_rebound_record(e, vars, v, x);
   }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
@@ -3885,6 +3898,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.expect_node = outer_expect_node;
   vars.expect = outer_expect.tp;
   vars.read_into = outer_into;
+  vars.reads_part = outer_part;
   vars.concat_dest = -1;
   vars.slice_node = outer_slice;
   // A vector match that sank this bind into its arms (`sink_bind_arms`) wrote the local in each:
@@ -4653,7 +4667,9 @@ fn assign_tuple_keyed_or_inner(e: el::El, vars: el_vars::Vars, tvar: integer, ti
   if wc == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  put_w = ir::NdTuplePut { var: tvar, idx: tix, inner: wc! };
+  written = ex(wc!, tx.tp);
+  written = el_ex_tuple::hold_unowned_members(e, vars, written, false) ?? written;
+  put_w = ir::NdTuplePut { var: tvar, idx: tix, inner: written.code };
   ex(if len(pre_ops) == 0 { put_w } else { ir::NdInsert { items: pre_ops + [put_w] } }, ir::TyVoid)
 }
 
@@ -4678,6 +4694,10 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
     if rc != null {
       val = rc!.code;
     }
+  }
+  kept = el_ex_tuple::hold_unowned_members(e, vars, ex(val, tx.tp), false);
+  if kept != null {
+    val = kept!.code;
   }
   put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: val };
   ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid)

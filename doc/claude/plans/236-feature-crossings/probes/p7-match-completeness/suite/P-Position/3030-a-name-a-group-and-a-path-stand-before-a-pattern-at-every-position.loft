@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Position — a name before a pattern, a parenthesised group and a qualified variant name are
+// read the same in an arm, a field, a tuple element and a slice element, before the rest or after.
+// @FR-P-Cap: `w: A | B` names the value whichever alternative takes it.  In a field and in a slice
+// group it was null for every alternative but the first.
+// @FR-P-Alt: an alternative of a struct enum tests its own fields (`A { x: 1 } | B`).
+
+enum E { A { x: integer }, B { y: integer }, C }
+enum K { Red, Green, Blue }
+
+struct S { e: E, k: K, n: integer, t: text }
+
+enum H { Hold { e: E, k: K, n: integer }, Empty }
+
+fn val(e: E?) -> text { match e { A { x } => "A{x}", B { y } => "B{y}", C => "C", null => "none" } }
+
+fn arm(e: E) -> text { match e { w: A | B => val(w), C => "-" } }
+
+fn arm_group(e: E) -> text { match e { (A | B) => "ab", C => "c" } }
+
+fn field(s: S) -> text { match s { S { e: w: A | B } => val(w), _ => "-" } }
+
+fn field_group(s: S) -> text { match s { S { e: (w: A | B), k: q: (Red | Blue) } => "{val(w)}{q}", _ => "-" } }
+
+fn payload(h: H) -> text {
+  match h {
+    Hold { e: w: B { y: 1 | 2 }, n: m: 5..=9 } => "one{val(w)}{m}",
+    Hold { e: w: A | B, k: K::Green } => "two{val(w)}",
+    Hold { k: _, n } => "three{n}",
+    Empty => "empty"
+  }
+}
+
+fn tuple(e: E, k: K, n: integer) -> text {
+  match (e, k, n) {
+    (w: A | B, q: Red | Green, m: (7 | 8)) => "{val(w)}{q}{m}",
+    (E::C, K::Blue, _) => "cb",
+    (w: A { x: 3 }, _, _) => "x3{val(w)}",
+    _ => "-"
+  }
+}
+
+fn slice(v: vector<E>) -> text {
+  match v {
+    [w: A | B] => "one{val(w)}",
+    [(w: A | B), ..] => "first{val(w)}",
+    [.., w: A { x: 1 } | B { y: 2 }] => "last{val(w)}",
+    [.., E::C] => "endc",
+    _ => "-"
+  }
+}
+
+fn numbers(v: vector<integer>) -> text {
+  match v {
+    [n: (7 | 8), ..] => "head{n}",
+    [.., n: 4 | 5] => "tail{n}",
+    [.., (1 | 2), m: 9] => "mid{m}",
+    _ => "-"
+  }
+}
+
+fn kinds(v: vector<K>) -> text { match v { [q: (Red | Blue), ..] => "h{q}", [.., q: K::Green] => "t{q}", _ => "-" } }
+
+#test
+fn test_a_name_before_alternatives_holds_whichever_matched() {
+  a = "{arm(A { x: 3 })} {arm(B { y: 4 })} {arm(C)}";
+  assert(a == "A3 B4 -", "an arm: {a}");
+  s = S { e: B { y: 6 }, k: Blue, n: 1, t: "" };
+  b = "{field(S { e: A { x: 5 }, ..s })} {field(s)} {field(S { e: C, ..s })}";
+  assert(b == "A5 B6 -", "a field: {b}");
+  c = "{field_group(s)} {field_group(S { k: Red, ..s })} {field_group(S { k: Green, ..s })}";
+  assert(c == "B6Blue B6Red -", "a field's group: {c}");
+}
+
+#test
+fn test_an_arm_is_grouped_by_parentheses() {
+  a = "{arm_group(A { x: 1 })} {arm_group(B { y: 1 })} {arm_group(C)}";
+  assert(a == "ab ab c", "a grouped arm: {a}");
+}
+
+#test
+fn test_a_payload_field_is_named_and_tested() {
+  a = "{payload(Hold { e: B { y: 2 }, k: Red, n: 9 })} {payload(Hold { e: B { y: 3 }, k: Green, n: 9 })}";
+  assert(a == "oneB29 twoB3", "named and tested: {a}");
+  b = "{payload(Hold { e: A { x: 1 }, k: Green, n: 5 })} {payload(Empty)}";
+  assert(b == "twoA1 empty", "the first alternative and none: {b}");
+}
+
+#test
+fn test_a_tuple_element_takes_the_same_patterns() {
+  a = "{tuple(A { x: 1 }, Red, 7)} {tuple(B { y: 2 }, Green, 8)} {tuple(C, Blue, 0)}";
+  assert(a == "A1Red7 B2Green8 cb", "named groups and paths: {a}");
+  b = "{tuple(A { x: 3 }, Blue, 7)} {tuple(A { x: 4 }, Blue, 7)} {tuple(C, Red, 7)}";
+  assert(b == "x3A3 - -", "a named variant that tests its field: {b}");
+}
+
+#test
+fn test_a_slice_element_takes_the_same_patterns_on_both_sides_of_the_rest() {
+  a = "{slice([A { x: 9 }])} {slice([B { y: 8 }])} {slice([B { y: 7 }, C])} {slice([A { x: 6 }, C])}";
+  assert(a == "oneA9 oneB8 firstB7 firstA6", "alone and before the rest: {a}");
+  b = "{slice([C, A { x: 1 }])} {slice([C, B { y: 2 }])} {slice([C, A { x: 2 }])} {slice([C, C])} {slice([])}";
+  assert(b == "lastA1 lastB2 - endc -", "after the rest, each alternative asking its field: {b}");
+  c = "{numbers([7, 1])} {numbers([8])} {numbers([0, 5])} {numbers([0, 2, 9])} {numbers([0, 3, 9])}";
+  assert(c == "head7 head8 tail5 mid9 -", "numbers: {c}");
+  d = "{kinds([Blue, Red])} {kinds([Green])} {kinds([Green, Red])}";
+  assert(d == "hBlue tGreen -", "a plain enum: {d}");
+}

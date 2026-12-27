@@ -10,6 +10,9 @@ use load;
 use lib_ids;
 use per_file;
 use opt_names;
+use own;
+use param_walk;
+use binds;
 use call_groups;
 use scope_placed_facts;
 use scope_call_writes;
@@ -674,6 +677,9 @@ pub fn write_header_for_source(
 
   bodied_ix: vector<text> = [];
   fact_lines: vector<text> = [];
+  param_walks = [for kind in 0..3 { param_walk::new(kind) }];
+  mint_nothing: vector<text> = [];
+  answers = own::new_state(own::ops_of(b));
   from_defs: vector<integer> = own_defs + stub_defs;
   to_defs: vector<integer> = [for idx2 in 0..len(from_defs) { idx2 }];
 
@@ -703,14 +709,36 @@ pub fn write_header_for_source(
           }
         }
       }
+      an = own::answer_of(b, answers, d_nr);
+      fact_lines += ["@returns {i} {an.kind} {an.base} {an.delivery}"];
+      for kind in 0..3 {
+        ps = [for hit in param_walk::query(b, d_nr, param_walks[kind]) if hit { "{hit#index}" }];
+        if len(ps) > 0 {
+          fact_lines += ["@params {i} {kind} {ps.join(" ")}"];
+        }
+      }
+      if binds::never_mints(b, answers.ops, d_nr) {
+        mint_nothing += ["{i}"];
+      }
+      if binds::hidden_return_buffer_attr(def) != null {
+        live = if binds::answers_live_buffer(b, d_nr, []) { own::BUFFER_LIVE } else { 0 };
+        bits = live + if binds::answers_live_buffer(b, d_nr, [], true) { own::BUFFER_LIVE_OR_NULL } else { 0 };
+        if bits != 0 {
+          fact_lines += ["@buffer {i} {bits}"];
+        }
+      }
       tail_c = if len(callees) > 0 { " {callees.join(" ")}" } else { "" };
       fact_lines += ["@calls {i} {own_fk}{tail_c}"];
 
-      for fp in scope_placed_facts::facts_of_fn(b, st, c_refuses, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
+      for fp in scope_placed_facts::facts_of_fn(b, c_refuses, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
       }
     }
+  }
+
+  if len(mint_nothing) > 0 {
+    fact_lines += ["@never_mints {mint_nothing.join(" ")}"];
   }
 
   stamp = compute_api_stamp(hdr_defs, own_count, fact_lines, type_keys);

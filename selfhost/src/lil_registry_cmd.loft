@@ -170,6 +170,7 @@ fn declare(name: text, range: text, moved: boolean, o: const lil_install::Option
   }
   old = file(toml).content() ?? "";
   new = lil_manifest::declared(old, name, range);
+  // (Left standing, a declaration would overrule the lock this install wrote: loft#1751.)
   if new == "" && moved { new = lil_manifest::redeclared(old, name, range); }
   if new != "" && lil_registry_cache::replace_file(toml, lil_registry_cache::bytes_of(new)) {
     println("  declared in loft.toml: {name} = \"{range}\"");

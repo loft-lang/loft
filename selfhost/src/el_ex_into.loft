@@ -2618,7 +2618,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
 
 // `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
 // (`o.d += rows()`): `OpAppendVector` moves the records in bulk and reaches no `record_finish`, so
-// the statement is wrapped — every OTHER view's spine reset first (`keyed_sibling_view_resets`:
+// the statement is wrapped — every OTHER member's spine reset first (`keyed_sibling_view_resets`:
 // a `+=` cleared none, and the re-index walks the whole primary), then the append, then one
 // `OpIndexGroup` per other member.  Ungrouped, the append alone.
 pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
@@ -2647,7 +2647,7 @@ pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, a
   resets: vector<ir::Node> = [];
   for nr in nrs {
     mf = fields[nr]!;
-    if mf.position != off && (mf.other_indexes[0] ?? -1) == 65535 {
+    if mf.position != off {
       resets += [el::cl(e, "OpClearKeyed", [field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content + 32768 }])];
     }
   }

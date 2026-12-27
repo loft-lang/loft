@@ -22,6 +22,9 @@
 //! A closure built in a block the vector outlives, and only called there, never owns (loft#2994):
 //! `if … { q = f(2); c = fn() { len(q) }; c() } len(q)` captures a view, and the vector is a local
 //! no closure captures.  So does one of two arms that each capture a `q` of their own.
+//!
+//! Closures like that ahead of one that leaves (loft#3079) are no place to cut: the vector's life is
+//! cut at the first that leaves, and they capture views of the local it had until then.
 
 use super::closure_keep::OnlyCalled;
 use super::loop_names::{mentioned, rename_all};
@@ -169,12 +172,28 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     let Some(k) = ops.iter().position(|op| captures(op, q, data)) else {
         return;
     };
-    if binds_in(&ops[k], q) {
+    let only = OnlyCalled::new(data, vars);
+    let leaves =
+        (k..ops.len()).find(|&i| captures(&ops[i], q, data) && !stays_at(ops, i, q, data, &only));
+    // A bind while only closures that stay were built: the vector is lent to each of them.
+    if ops[k..leaves.unwrap_or(ops.len())]
+        .iter()
+        .any(|op| binds_in(op, q))
+    {
+        if let Some(l) = leaves {
+            if binds_in(&ops[l], q) || !lent_until(ops, l, q, vars, data, minted) {
+                return;
+            }
+            return cut(ops, q, vars, data, minted);
+        }
         // Named by one statement alone, the vector does not outlive it.
         let outlives = ops.iter().filter(|op| names(op, q)).count() > 1;
-        if outlives && stays(ops, q, data, &OnlyCalled::new(data, vars)) {
+        if outlives {
             viewed(ops, q, vars, data);
         }
+        return;
+    }
+    if binds_in(&ops[k], q) {
         return;
     }
     let mut k = k;
@@ -182,7 +201,7 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     if !bound_once(&ops[..k], q)
         && let Some(at) = behind_last_bind(&ops[..k], q, vars, data)
         && !viewed_across(ops, at, q, vars)
-        && let Some((taken, w)) = moved_into(&mut ops[..at], q, vars, data)
+        && let Some((taken, w, _)) = moved_into(&mut ops[..at], q, vars, data)
     {
         minted.push(w);
         ops.insert(at, taken);
@@ -208,16 +227,125 @@ fn cut(ops: &mut Vec<Value>, q: u16, vars: &mut Function, data: &Data, minted: &
     }
 }
 
+/// Up to its last bind ahead of statement `leaves`, where a closure that outlives the list is built,
+/// `q` is a local no closure captures, lent to those built there; behind that bind its elements move
+/// into `q`.  `false`, and nothing changed, where they cannot.
+fn lent_until(
+    ops: &mut Vec<Value>,
+    leaves: usize,
+    q: u16,
+    vars: &mut Function,
+    data: &Data,
+    minted: &mut Vec<u16>,
+) -> bool {
+    let Some(at) = behind_last_bind(&ops[..leaves], q, vars, data) else {
+        return false;
+    };
+    if viewed_across(ops, at, q, vars) {
+        return false;
+    }
+    let Some((taken, w, p)) = moved_into(&mut ops[..at], q, vars, data) else {
+        return false;
+    };
+    // A name of its own: the record that leaves finds its capture by the name `q` has.
+    let tp = vars.tp(q).clone();
+    let lent = vars.add_temp_var(&format!("{LENT}{}", vars.count()), &tp);
+    vars.set_captured(lent);
+    lend(&mut ops[..at], p, lent, vars, data);
+    minted.push(w);
+    ops.insert(at, taken);
+    vars.depend(q, w);
+    true
+}
+
 /// Does every closure over `q` in `ops` end no later than the statement list it is built in, with
 /// no bind of `q` while it lives?  It is held by a local of that list which is only called, or
 /// written as an argument of a function that only calls it.
 fn stays(ops: &[Value], q: u16, data: &Data, only: &OnlyCalled) -> bool {
-    ops.iter().enumerate().all(|(k, op)| match op.unspan() {
+    (0..ops.len()).all(|k| stays_at(ops, k, q, data, only))
+}
+
+/// [`stays`] of the closures in statement `k` of `ops`.
+fn stays_at(ops: &[Value], k: usize, q: u16, data: &Data, only: &OnlyCalled) -> bool {
+    // A record built in the slot of another value lives as long as that value.  A holder a deeper
+    // list gives the closure to, and this one names, outlives that list: a pass of a loop ends the
+    // vector ahead of it, and past any other list the closure is held as if it were built here.
+    if captures(&ops[k], q, data)
+        && (built_in_place(&ops[k], data)
+            || holders_within(&ops[k], q, data)
+                .into_iter()
+                .any(|(held, looped)| {
+                    ops.iter()
+                        .enumerate()
+                        .any(|(i, op)| i != k && names(op, held) && !declares(op, held))
+                        && (looped
+                            || !ops[k + 1..]
+                                .iter()
+                                .all(|o| !binds_in(o, q) && only.local(data, o, held)))
+                }))
+    {
+        return false;
+    }
+    match ops[k].unspan() {
         Value::Set(held, value) if is_closure(value) && captures(value, q, data) => ops[k + 1..]
             .iter()
             .all(|o| !binds_in(o, q) && only.local(data, o, *held)),
-        _ => placed(op, q, data, only),
+        // A generator local of this list, only stepped in it (`map`), ends with the list.
+        Value::Set(held, value) if let Some((d, args)) = generator_over(value, q, data) => {
+            closures_only_called(d, args, q, data, only)
+                && ops[k + 1..]
+                    .iter()
+                    .all(|o| !binds_in(o, q) && only_stepped(o, *held, data))
+        }
+        _ => placed(&ops[k], q, data, only),
+    }
+}
+
+/// The call `value` makes where it answers a generator that takes a closure over `q`.
+fn generator_over<'a>(value: &'a Value, q: u16, data: &Data) -> Option<(u32, &'a [Value])> {
+    match value.unspan() {
+        Value::Call(d, args)
+            if matches!(data.def(*d).returned().base(), Type::Iterator(..))
+                && args.iter().any(|a| is_closure(a) && captures(a, q, data)) =>
+        {
+            Some((*d, args))
+        }
+        _ => None,
+    }
+}
+
+/// Is each closure over `q` in the arguments of a call to `d` only called by it, and `q` bound by
+/// none of them?  Another argument may give `q` a value the call then finds in the closure's place.
+fn closures_only_called(d: u32, args: &[Value], q: u16, data: &Data, only: &OnlyCalled) -> bool {
+    args.iter().enumerate().all(|(i, a)| {
+        if is_closure(a) && captures(a, q, data) {
+            only.argument(data, d, i) && !args.iter().any(|other| binds_in(other, q))
+        } else {
+            placed(a, q, data, only)
+        }
     })
+}
+
+/// Is generator local `held` named in `n` only where it is stepped?
+fn only_stepped(n: &Value, held: u16, data: &Data) -> bool {
+    match n.unspan() {
+        Value::Var(v) => *v != held,
+        Value::Set(v, _) if *v == held => false,
+        Value::Call(d, args)
+            if [
+                data.def_nr("OpCoroutineNext"),
+                data.def_nr("OpCoroutineExhausted"),
+            ]
+            .contains(d) =>
+        {
+            args.iter().skip(1).all(|a| only_stepped(a, held, data))
+        }
+        other => {
+            let mut all = true;
+            other.for_each_child(&mut |c| all &= only_stepped(c, held, data));
+            all
+        }
+    }
 }
 
 /// [`stays`] of the closures anywhere in `n`, a statement or a value.
@@ -231,13 +359,9 @@ fn placed(n: &Value, q: u16, data: &Data, only: &OnlyCalled) -> bool {
         _ if is_closure(n) => false,
         Value::Block(bl) | Value::Loop(bl) => stays(&bl.operators, q, data, only),
         Value::Insert(ops) => stays(ops, q, data, only),
-        Value::Call(d, args) => args.iter().enumerate().all(|(i, a)| {
-            if is_closure(a) && captures(a, q, data) {
-                only.argument(data, *d, i)
-            } else {
-                placed(a, q, data, only)
-            }
-        }),
+        // A generator calls it at each step, after the statement.
+        Value::Call(..) if generator_over(n, q, data).is_some() => false,
+        Value::Call(d, args) => closures_only_called(*d, args, q, data, only),
         Value::Return(_) | Value::Yield(_) => false,
         other => {
             let mut all = true;
@@ -247,52 +371,94 @@ fn placed(n: &Value, q: u16, data: &Data, only: &OnlyCalled) -> bool {
     }
 }
 
+/// The locals a list inside statement `n` binds to a closure over `q`, each with whether nothing may
+/// name it past that list: a loop in `n` binds it, or it is a generator that takes the closure.
+fn holders_within(n: &Value, q: u16, data: &Data) -> Vec<(u16, bool)> {
+    fn below(n: &Value, q: u16, looped: bool, data: &Data, out: &mut Vec<(u16, bool)>) {
+        let n = n.unspan();
+        let looped = looped || matches!(n, Value::Loop(_));
+        n.for_each_child(&mut |c| {
+            if let Value::Set(held, value) = c.unspan()
+                && captures(value, q, data)
+            {
+                let stepped = generator_over(value, q, data).is_some();
+                if stepped || is_closure(value) {
+                    out.push((*held, looped || stepped));
+                }
+            }
+            below(c, q, looped, data, out);
+        });
+    }
+    let mut out = Vec::new();
+    below(n, q, false, data, &mut out);
+    out
+}
+
+/// Is `op` the `null` that declares `x`?
+fn declares(op: &Value, x: u16) -> bool {
+    matches!(op.unspan(), Value::Set(v, value) if *v == x && matches!(value.unspan(), Value::Null))
+}
+
+/// Does `n` build a closure's record in the slot of another value (`h = H { f: fn() { … } }`)?
+fn built_in_place(n: &Value, data: &Data) -> bool {
+    let child = data.def_nr("OpChildRec");
+    let mut hit = false;
+    n.walk(&mut |c| {
+        hit |= matches!(c.unspan(), Value::Set(_, value)
+            if matches!(value.unspan(), Value::Call(d, _) if *d == child));
+    });
+    hit
+}
+
 fn is_closure(n: &Value) -> bool {
     matches!(n.unspan(), Value::Block(bl) if bl.name == "fn_ref_with_closure")
 }
 
-/// The closure records that capture a view [`viewed`] made: they end no later than the vector, so
+/// The closure records that capture a view [`lend`] made: they end no later than the vector, so
 /// they borrow, and the frame's own release stands.
-pub(super) fn lending_records(data: &Data, function: &Function) -> Vec<u32> {
-    let lent: Vec<u16> = (0..function.count())
-        .filter(|&q| is_lent(function, q))
-        .collect();
-    if lent.is_empty() {
-        return Vec::new();
-    }
-    (0..function.count())
-        .filter(|&w| super::capture_builds::is_record_local(function, w))
-        .filter_map(|w| match function.tp(w).base() {
-            Type::Reference(record, _) => Some(*record),
-            _ => None,
-        })
-        .filter(|&record| {
-            data.def(record).label().starts_with("__closure_")
-                && lent.iter().any(|&q| {
-                    super::capture_builds::capture_slot(
-                        data,
-                        function,
-                        record,
-                        function.written_name(q),
-                    ) != usize::MAX
-                })
-        })
-        .collect()
+pub(super) fn lending_records(data: &Data, function: &Function, code: &Value) -> Vec<u32> {
+    // Read off the builds: the vector, its view and the local a closure that leaves took the
+    // elements to all have one name.
+    let into = data.def_nr("OpSetDbRef");
+    let mut out = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::Call(d, args) = n.unspan()
+            && *d == into
+            && let [w, _, q, ..] = args.as_slice()
+            && let (Value::Var(w), Value::Var(q)) = (w.unspan(), q.unspan())
+            && is_lent(function, *q)
+            && super::capture_builds::is_record_local(function, *w)
+            && let Type::Reference(record, _) = function.tp(*w).base()
+            && data.def(*record).label().starts_with("__closure_")
+        {
+            out.push(*record);
+        }
+    });
+    out
 }
 
-/// Is `q` a view [`viewed`] made: captured, and depending on nothing but the vector's own local,
-/// which has the same name and which no closure captures?
+/// Is `q`, which a record captures, a view [`lend`] made: does it depend on nothing but the vector's
+/// own local, which no closure captures and which has the same name, or lent it under [`LENT`]?
+/// The scan gives a view a variable per scope, so its own `captured` mark is not asked.
 fn is_lent(function: &Function, q: u16) -> bool {
-    function.is_captured(q)
-        && matches!(function.tp(q).depend()[..], [p] if p != q
-            && !function.is_captured(p)
-            && function.name(p) == function.name(q))
+    matches!(function.tp(q).depend()[..], [p] if p != q
+        && !function.is_captured(p)
+        && (function.name(p) == function.name(q) || function.label(q).starts_with(LENT)))
 }
+
+/// What the views of [`lent_until`] are called.
+const LENT: &str = "__lent_";
 
 /// Give the vector a local of its own in `ops`, which no closure captures, and make `q` a view of
 /// it taken where each closure is built.  Answers the vector's local.
 fn viewed(ops: &mut [Value], q: u16, vars: &mut Function, data: &Data) -> u16 {
     let p = apart(ops, q, vars, data);
+    lend(ops, p, q, vars, data);
+    p
+}
+
+/// No closure captures `p` in `ops`: each takes `q`, a view of it, where it is built.
+fn lend(ops: &mut [Value], p: u16, q: u16, vars: &mut Function, data: &Data) {
     vars.clear_captured(p);
     let tp = vars.tp(q).with_deps(&Deps::frame1(p));
     vars.set_type(q, tp);
@@ -300,7 +466,6 @@ fn viewed(ops: &mut [Value], q: u16, vars: &mut Function, data: &Data) -> u16 {
     for op in ops {
         views_at(op, p, q, into);
     }
-    p
 }
 
 /// Each closure's record in `n` takes the view `q` of `p`, bound just ahead of it.
@@ -474,13 +639,13 @@ fn apart(ops: &mut [Value], q: u16, vars: &mut Function, data: &Data) -> u16 {
 /// Takes `head`'s part of `q`'s life [`apart`] to a local `p`, and answers the statement that
 /// builds `q` a store of its own and moves `p`'s elements in, as `q = p` is written, with the
 /// backing it makes.  `None`, and nothing changed, where the program has no store type for the
-/// vector.
+/// vector.  The third answer is `p`.
 fn moved_into(
     head: &mut [Value],
     q: u16,
     vars: &mut Function,
     data: &Data,
-) -> Option<(Value, u16)> {
+) -> Option<(Value, u16, u16)> {
     let nullable = matches!(vars.tp(q), Type::Optional(_));
     let Type::Vector(elem, _) = vars.tp(q).base().without_deps() else {
         return None;
@@ -514,5 +679,5 @@ fn moved_into(
         ),
         call(copy, vec![Value::Var(q), Value::Var(p), known(row)]),
     ];
-    Some((Value::Insert(ops), w))
+    Some((Value::Insert(ops), w, p))
 }

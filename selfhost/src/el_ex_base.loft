@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_ex_copy;
 use el_length;
 use fold;
 use el_vars;
@@ -635,7 +636,7 @@ pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, bo
         views_another = true;
       }
     }
-    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) {
+    if views_another || syn_binds_from_coalesce(e, body, el_vars::name_of(vars, r.local)) || el_ex_copy::nullable_record_views_a_temp(e, vars, code, r.local) {
       take_back_rename(e, vars, r);
     } else if dies_in_an_inner_block(code, r.local) {
       // Whether such a local's type runs a hook is known once every declaration is read
@@ -1299,6 +1300,27 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
+// Does `n` take a step (`.f`, `[i]`) into parentheses around the operand read first?
+pub fn steps_out_of_paren(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SBin { l } => steps_out_of_paren(e, l),
+    SMember { e: re } => re != null && steps_into(e, re!),
+    SIndex { e: ie } => ie != null && steps_into(e, ie!),
+    SPostfix { e: pe } => pe != null && steps_out_of_paren(e, pe!),
+    SParen { e: pe } => pe != null && steps_out_of_paren(e, pe!),
+    _ => false
+  }
+}
+
+// `n` is what a step reads a part of: parentheses, with a discharge behind them or without.
+fn steps_into(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SParen => true,
+    SPostfix { e: pe } => pe != null && steps_into(e, pe!),
+    _ => steps_out_of_paren(e, n)
+  }
+}
+
 // `n` without the parentheses around it.
 pub fn unparen(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
@@ -1320,6 +1342,19 @@ pub fn paren_value(e: el::El, n: integer, inside: boolean = false) -> integer {
   }
 }
 
+// The local a step reads a part of: `x` of `x.f`, and of `x?.f` and `x!.f`, where the discharge
+// only stands before the step (`Parser::at_projection_step`).
+fn stepped_name(e: el::El, n0: integer) -> boolean {
+  n = n0;
+  while env_variable("LOFT_NO_DISCHARGED_STEP") == null {
+    match e.p.nodes[n] {
+      SPostfix { e: pe } => { if pe == null { return false; } n = pe!; },
+      _ => break
+    }
+  }
+  e.p.nodes[n] is SName
+}
+
 // `Value::Var(into)` without `.` / `[` / `#` / `as`.
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
@@ -1327,8 +1362,8 @@ pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
     match e.p.nodes[n] {
       SBin { l } => { n = l; },
       SPostfix { e: pe } => { if pe == null { return n; } n = pe!; },
-      SMember { e: me, call } => { if !call && me != null && !(e.p.nodes[me!] is SName) { n = me!; } else { return n; } },
-      SIndex { e: ie } => { if ie != null && !(e.p.nodes[ie!] is SName) { n = ie!; } else { return n; } },
+      SMember { e: me, call } => { if !call && me != null && !stepped_name(e, me!) { n = me!; } else { return n; } },
+      SIndex { e: ie } => { if ie != null && !stepped_name(e, ie!) { n = ie!; } else { return n; } },
       _ => { return n; }
     }
   }
@@ -1554,6 +1589,20 @@ pub fn held_discharge(n: ir::Node) -> boolean {
       }
     },
     _ => false
+  }
+}
+
+// The work ref that holds the record a member is read out of (`boxed(i)!.w`, or a member of such a
+// member, `boxed(i)!.d.v`), or -1.
+pub fn held_record_root(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 { -1 } else {
+      match el_ir::unspan(args[0]!) {
+        NdBlock { block } => if held_discharge(args[0]!) { el_types::deps(block[0]!.result[0] ?? ir::TyVoid)[0] ?? -1 } else { -1 },
+        _ => held_record_root(e, args[0]!)
+      }
+    },
+    _ => -1
   }
 }
 

@@ -6249,7 +6249,7 @@ impl Definition {
     #[must_use]
     pub fn reader_name_of_key(key: &str) -> String {
         let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
-            return Self::source_name_of_key(key);
+            return Self::source_name_of_key(key).to_string();
         };
         let mut ty = String::with_capacity(k.spelling.len());
         let mut marks = false;
@@ -6267,17 +6267,17 @@ impl Definition {
 
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
-    fn source_name_of_key(key: &str) -> String {
+    fn source_name_of_key(key: &str) -> &str {
         // A store instance (`n_grow@st1`, `t_4text_shout@st1`, @PLN167 C3) is the author's
         // function; `@` occurs in no non-instance method/free key (and after `rest` in an `i_` key).
         let key = key.split('@').next().unwrap_or(key);
         if let Some(rest) = key.strip_prefix("n_") {
-            return rest.to_string();
+            return rest;
         }
         match Data::split_key(key) {
             Some(parts) if parts.kind == KeyKind::Instance => Self::source_name_of_key(parts.rest),
-            Some(parts) => parts.rest.to_string(),
-            None => key.get(2..).unwrap_or(key).to_string(),
+            Some(parts) => parts.rest,
+            None => key.get(2..).unwrap_or(key),
         }
     }
 
@@ -6325,6 +6325,12 @@ impl Definition {
 
     #[must_use]
     pub fn original_name(&self) -> String {
+        self.source_name().to_string()
+    }
+
+    /// [`Self::original_name`], read in place.
+    #[must_use]
+    pub fn source_name(&self) -> &str {
         // A GENERIC is keyed as a function is (`n_<name>`, `t_<LEN><type>_<name>`), and the
         // name its author wrote is decoded the same way.  Answered raw, `n_type_name` never
         // equalled `type_name`: a program's generic of a special form's name was not counted
@@ -6333,7 +6339,7 @@ impl Definition {
         if matches!(self.def_type, DefType::Function | DefType::Generic) {
             Self::source_name_of_key(&self.name)
         } else {
-            self.name.clone()
+            &self.name
         }
     }
 
@@ -6707,6 +6713,10 @@ pub struct Data {
     /// only these while the whole program's walk would not have read the callee yet
     /// (`headers::Header::declared`, `Parser::walks_later`).
     pub declared_attrs: HashMap<u32, u16>,
+    /// @PLN253 — the borrows of each function's return as the body sweep left them
+    /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
+    /// final return has others (`headers::Header::swept`).
+    pub swept_borrows: HashMap<u32, Vec<u16>>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -6745,6 +6755,9 @@ pub struct Data {
     /// every ask about a function from it (`use_analysis::pin_return_classes`).
     pub pinned_classes: HashMap<u32, (u8, u16)>,
     pub class_pinned: bool,
+    /// Each function's return class as the scope pass left its body, encoded alike: what every
+    /// ask after the pass answers (`use_analysis::unpin_return_classes`).
+    pub settled_classes: HashMap<u32, (u8, u16)>,
     pub parse_facts_taken: bool,
     /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
@@ -7970,6 +7983,7 @@ impl Data {
             walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
+            swept_borrows: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -7981,6 +7995,7 @@ impl Data {
             parse_facts: HashMap::new(),
             pinned_classes: HashMap::new(),
             class_pinned: false,
+            settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
@@ -10824,12 +10839,14 @@ impl Data {
     }
 
     /// The store instance of function `d` for `mask`, or `u32::MAX` when none was minted.  An
-    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`).
+    /// instance is keyed `<key>@st<mask>` under `d`'s own source (`parser/store_text.rs`), and a
+    /// lambda's as the made name it is, which is what [`Self::rebuild_indices`] files it under.
     #[must_use]
     pub fn store_text_instance(&self, d: u32, mask: u64) -> u32 {
         let def = self.def(d);
+        let name = format!("{}@st{mask}", def.name);
         self.def_names
-            .get(&format!("{}@st{mask}", def.name), def.source)
+            .get(&made_key(&name, def.made), def.source)
             .unwrap_or(u32::MAX)
     }
 
@@ -16451,6 +16468,18 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's
+    /// return borrows now is what a caller on the sweep read, and what one on the final walk
+    /// reads of a function walked after it.
+    pub fn note_swept_borrows(&mut self) {
+        for d in 0..self.definitions() {
+            if self.def(d).def_type() == DefType::Function && !self.bodied_elsewhere.contains(&d) {
+                let borrows = self.def(d).returned().depend();
+                self.swept_borrows.insert(d, borrows);
+            }
+        }
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

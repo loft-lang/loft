@@ -374,11 +374,7 @@ fn wrap(cx: RetainCx, v: ir::Node) -> ir::Node {
 }
 
 fn is_generator(b: ir::Bundle, d: integer) -> boolean {
-  def = b.data.definitions[d];
-  if d < 0 || def == null {
-    return false;
-  }
-  binds::is_loft_defined(def!) && len(def!.code) > 0 && !(def!.code[0]! is NdNull) && scope_fn::base(def!.returned[0] ?? ir::TyVoid) is TyIterator
+  binds::answers_generator(b, d)
 }
 
 // The tail tuple of `v` with each kept generator-handle member wrapped.

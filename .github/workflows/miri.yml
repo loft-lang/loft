@@ -1023,10 +1023,14 @@ jobs:
   c-sweep-macos:
     # @windows-exempt: the same sweep on macOS; Windows is c-sweep-platforms' question
     # @nightly-class: unsound — the C backend answering other than the interpreter on macOS
-    # @PLN203 C8 — the C sweep under Apple clang, in all three macro modes.
-    name: C backend sweep, macos (${{ matrix.shard }}/6)
+    # @PLN203 C8 — the C sweep under Apple clang, in all three macro modes.  Few jobs that each do
+    # more: the whole sweep is 2.5 hours of one machine, a job's own start is 20 seconds, and it is
+    # the wait for a machine that ends jobs here.
+    name: C backend sweep, macos (${{ matrix.shard }}/4)
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    needs: [pr-ci-started, loft-for-sweeps]
+    # After the two ASan jobs that also want a macOS machine, so this run does not queue
+    # against itself.
+    needs: [pr-ci-started, loft-for-sweeps, asan, asan-leak-gate]
     runs-on: macos-latest
     timeout-minutes: 60
     strategy:
@@ -1036,18 +1040,28 @@ jobs:
       # here does not wait there.
       max-parallel: 2
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/checkout-suite
       - uses: actions/download-artifact@v4
+        id: loft
+        continue-on-error: true
         with:
           name: loft-for-sweeps-macos-latest
           path: target/release
+      # The one build waits for a macOS machine like any job, and may get none: a shard that has a
+      # machine then builds its own loft instead of failing for want of one.
+      - name: Install Rust stable (no shared build)
+        if: steps.loft.outcome == 'failure'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build the release loft binary (no shared build)
+        if: steps.loft.outcome == 'failure'
+        run: cargo build --release --bin loft
       - name: Sweep this shard (Apple clang)
         run: |
           chmod +x target/release/loft
-          python3 scripts/c_sweep.py --verbose --shard ${{ matrix.shard }}/6
+          python3 scripts/c_sweep.py --verbose --shard ${{ matrix.shard }}/4
 
   c-sweep-android:
     # @windows-exempt: an Android emulator run — the device is Linux whatever the host, and the Android build itself is the host-independent C driver the windows-latest CI legs build

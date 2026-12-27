@@ -976,6 +976,10 @@ pub enum ViewCause {
 /// The cause decides the advice line; `line` and `via` exist only so the F9 refusal can point
 /// its caret at the statement responsible instead of at the whole function.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts of one event, any of which holds without the others"
+)]
 pub(super) struct Disturbance {
     pub(super) cause: ViewCause,
     /// Source line of the statement that disturbed the container.
@@ -1000,6 +1004,9 @@ pub(super) struct Disturbance {
     /// it cannot see into: the cause stays `Reshaped`, which decides what ends; this only picks
     /// the SENTENCE, since the callee itself removes nothing.
     pub(super) opaque: bool,
+    /// A new value written over the place of a pattern's capture: the capture keeps the value it
+    /// matched because that is what it means (`@FR-P-Cap-View`), so the author is not told.
+    pub(super) covers: bool,
     /// Non-zero when recorded by a LOOP's whole-body shake: the nesting level of that loop
     /// (1 = outermost).  The shake runs at the loop's head, before the body is walked, so it
     /// stands for a disturbance somewhere INSIDE the body and carries the loop's line.  The
@@ -1038,11 +1045,21 @@ pub type DisturbedParams = HashMap<u32, HashMap<ParamPlace, ParamDisturbance>>;
 /// rather than a visible argument index (`< CAPTURE_SLOT_BIT`).
 pub(crate) const CAPTURE_SLOT_BIT: u16 = 0x8000;
 
+/// Bit tagging a [`ParamPlace`]'s slot as a null written into a slot that may be null
+/// (`p.q = null`), in the map [`nulled_params_map`] answers alone.  It ends a pattern's capture
+/// of the slot (`@FR-P-Cap-View`); a view that is no capture reads the slot (`@FR-L-Null-Which`),
+/// so the readers of [`disturbed_params_map`] never meet one.
+pub(super) const NULLED_SLOT_BIT: u16 = 0x4000;
+
 /// What a definition does to one place of a parameter: the cause, and where the container
 /// sits inside the parameter ([`ContainerAt`]) — `p[0].remove(0)` is a container one element
 /// read deep, which ends the caller's views INTO that element and not its view of the element
 /// slot, exactly as the same statement written in the caller does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts of one event, any of which holds without the others"
+)]
 pub struct ParamDisturbance {
     pub cause: ViewCause,
     pub at: ContainerAt,
@@ -1063,11 +1080,14 @@ pub struct ParamDisturbance {
     /// names anything of its after the call, and the refusal's cure is not the index
     /// (`@FR-B-Disturb`).
     pub cleared: bool,
+    /// The place is a collection FIELD the body builds again (`p.items = [..]`), which a capture
+    /// of the field does not follow (`@FR-P-Cap-View`); `p.items.clear()` empties it in place.
+    pub replaced: bool,
 }
 
 impl ParamDisturbance {
     /// An event the callee's own body makes: a growth, a removal, a write.
-    fn event(cause: ViewCause, at: ContainerAt, span: Option<u32>) -> Self {
+    pub(super) fn event(cause: ViewCause, at: ContainerAt, span: Option<u32>) -> Self {
         ParamDisturbance {
             cause,
             at,
@@ -1075,6 +1095,7 @@ impl ParamDisturbance {
             opaque: false,
             grows: cause == ViewCause::Grown,
             cleared: false,
+            replaced: false,
         }
     }
 
@@ -1095,6 +1116,7 @@ impl ParamDisturbance {
         self.opaque |= other.opaque;
         self.grows |= other.grows;
         self.cleared |= other.cleared;
+        self.replaced |= other.replaced;
         *self != before
     }
 }
@@ -1147,29 +1169,7 @@ fn disturbed_param_places(
     // depth rule the caller's walk applies to every event read off this map — so the clear is
     // reported as what it does to those elements, a removal of all of them.  Subtracted as an
     // overwrite before, which spared the views into the elements too (loft#2161).
-    let mut cleared: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
-    def.code.walk(&mut |v| {
-        let Value::Call(d, args) = v else { return };
-        if data.def(*d).name() != "OpClearVector" {
-            return;
-        }
-        let Some(arg) = args.first() else { return };
-        if let Some((place, depth)) = named_place_depth(arg, data) {
-            let index = crate::use_analysis::root_element_index(data, arg);
-            record_param(
-                &mut cleared,
-                place,
-                ParamDisturbance {
-                    cause: ViewCause::Reshaped,
-                    at: ContainerAt::at(depth, index),
-                    span: None,
-                    opaque: false,
-                    grows: false,
-                    cleared: true,
-                },
-            );
-        }
-    });
+    let cleared = cleared_collections(&def.code, data, database);
     // A hidden attribute is COMPILER-GENERATED, which is the one test that covers the return
     // buffer and every other `__`-named slot alike; a user parameter is never one.  A promoted
     // result buffer keeps its author's name (`result` in `File.files`), so the name alone does
@@ -1201,6 +1201,7 @@ fn disturbed_param_places(
                     opaque: false,
                     grows: true,
                     cleared: false,
+                    replaced: false,
                 },
             );
         }
@@ -1220,6 +1221,7 @@ fn disturbed_param_places(
                     opaque: false,
                     grows: false,
                     cleared: false,
+                    replaced: false,
                 },
             );
         }
@@ -1235,6 +1237,20 @@ fn disturbed_param_places(
         if visible(w.place.0) {
             let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
             record_param(&mut out, w.place, d);
+        }
+    }
+    if super::capture_keep::enabled() {
+        for (place, d) in values_in_place(data, d_nr, database) {
+            if visible(place.0) {
+                record_param(&mut out, place, d);
+            }
+        }
+        for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default())
+        {
+            if !value_write && visible(w.place.0) {
+                let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
+                record_param(&mut out, (w.place.0 | NULLED_SLOT_BIT, w.place.1), d);
+            }
         }
     }
     // `@FR-H-Removed`, `@FR-B-OutOfLine` — a null written into a tagged slot of a parameter
@@ -1257,6 +1273,110 @@ fn disturbed_param_places(
         }
     }
     out
+}
+
+/// The new values `d_nr` writes into a place of a parameter where the code holds no copy: a record
+/// literal written field by field, and a text of an enum's payload.
+fn values_in_place(
+    data: &Data,
+    d_nr: u32,
+    database: Option<&crate::database::Stores>,
+) -> Vec<(ParamPlace, ParamDisturbance)> {
+    let def = data.def(d_nr);
+    let mut out = Vec::new();
+    let Some(db) = database else { return out };
+    for (&root, noted) in &def.variables.place_literals {
+        for p in noted {
+            let at = ContainerAt::at(p.depth, None);
+            let size = Some(u32::from(db.size(p.row)));
+            let d = ParamDisturbance::event(ViewCause::Overwritten, at, size);
+            out.push(((root, p.field), d));
+        }
+    }
+    def.code.walk(&mut |v| {
+        if let Value::Call(d, args) = v
+            && data.def(*d).name() == "OpSetTextReplace"
+            && let [holder, off, _] = &args[..]
+            && holds_a_variant(holder, data, &def.variables, db)
+            && let Some(((var, field), depth)) = named_place_depth(holder, data)
+        {
+            let field = super::places::text_field(field, depth, off);
+            let index = crate::use_analysis::root_element_index(data, holder);
+            let at = ContainerAt::at(depth, index);
+            let d = ParamDisturbance::event(ViewCause::Overwritten, at, Some(4));
+            out.push(((var, field), d));
+        }
+    });
+    out
+}
+
+/// Does `holder` name a struct-enum's record?
+fn holds_a_variant(
+    holder: &Value,
+    data: &Data,
+    function: &Function,
+    db: &crate::database::Stores,
+) -> bool {
+    match holder.unspan() {
+        Value::Var(v) => matches!(function.tp(*v).peel_link().base(), Type::Enum(_, true, _)),
+        Value::Call(d, args) if data.def(*d).name() == "OpGetField" => {
+            matches!(args.get(2).map(Value::unspan), Some(Value::Int(row))
+                if u16::try_from(*row).is_ok_and(|row| db.is_struct_enum(row)))
+        }
+        _ => false,
+    }
+}
+
+/// The collections `code` empties, each a place of it: `xs.clear()`, and the clear a collection
+/// built again starts with.
+fn cleared_collections(
+    code: &Value,
+    data: &Data,
+    database: Option<&crate::database::Stores>,
+) -> HashMap<ParamPlace, ParamDisturbance> {
+    let mut cleared: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
+    code.walk(&mut |v| {
+        let Value::Call(d, args) = v else { return };
+        let keyed = data.def(*d).name() == "OpClearKeyed";
+        if data.def(*d).name() != "OpClearVector" && !(keyed && clears_collection(args, database)) {
+            return;
+        }
+        let Some(arg) = args.first() else { return };
+        if let Some((place, depth)) = named_place_depth(arg, data) {
+            let index = crate::use_analysis::root_element_index(data, arg);
+            record_param(
+                &mut cleared,
+                place,
+                ParamDisturbance {
+                    // What the views into a keyed collection meet is the entries that follow.
+                    cause: if keyed {
+                        ViewCause::Grown
+                    } else {
+                        ViewCause::Reshaped
+                    },
+                    at: ContainerAt::at(depth, index),
+                    span: None,
+                    opaque: false,
+                    grows: false,
+                    cleared: !keyed,
+                    replaced: matches!(arg.unspan(), Value::Call(..)),
+                },
+            );
+        }
+    });
+    cleared
+}
+
+/// Does this `OpClearKeyed` empty a keyed collection, not a slot that may be null
+/// ([`cleared_tagged_slots`])?
+fn clears_collection(args: &[Value], database: Option<&crate::database::Stores>) -> bool {
+    let (Some(db), Some(Value::Int(kt))) = (database, args.get(1).map(Value::unspan)) else {
+        return false;
+    };
+    usize::try_from(*kt)
+        .ok()
+        .and_then(|kt| db.types.get(kt))
+        .is_some_and(|t| !t.name.starts_with("__nullable<"))
 }
 
 /// A closure's body with each capture read `OpGetDbRef(__closure, off)` turned into a variable
@@ -1344,28 +1464,11 @@ fn closure_capture_places(
             );
         }
     }
-    code.walk(&mut |v| {
-        let Value::Call(cd, args) = v else { return };
-        if data.def(*cd).name() == "OpClearVector"
-            && let Some(arg) = args.first()
-            && let Some((place, depth)) = named_place_depth(arg, data)
-            && let Some(&slot) = slot_of_var.get(&place.0)
-        {
-            let index = crate::use_analysis::root_element_index(data, arg);
-            record_param(
-                &mut out,
-                (slot, place.1),
-                ParamDisturbance {
-                    cause: ViewCause::Reshaped,
-                    at: ContainerAt::at(depth, index),
-                    span: None,
-                    opaque: false,
-                    grows: false,
-                    cleared: true,
-                },
-            );
+    for (place, d) in cleared_collections(&code, data, database) {
+        if let Some(&slot) = slot_of_var.get(&place.0) {
+            record_param(&mut out, (slot, place.1), d);
         }
-    });
+    }
     for w in overwritten_records(&code, data, database) {
         if let Some(&slot) = slot_of_var.get(&w.place.0) {
             record_param(
@@ -1504,6 +1607,7 @@ fn through_fn_values(
                     opaque: true,
                     grows: false,
                     cleared: false,
+                    replaced: false,
                 };
                 opaque.push((place, d));
             }
@@ -1531,7 +1635,7 @@ fn trace_disturbance(
     let pname = if slot & CAPTURE_SLOT_BIT != 0 {
         format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
     } else {
-        def.variables.name(slot).to_string()
+        def.variables.name(slot & !NULLED_SLOT_BIT).to_string()
     };
     eprintln!(
         "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
@@ -1541,7 +1645,22 @@ fn trace_disturbance(
     );
 }
 
+/// The places of its parameters each function disturbs, closed over the call graph.
 pub fn disturbed_params_map(
+    data: &Data,
+    database: Option<&crate::database::Stores>,
+) -> DisturbedParams {
+    let mut out = nulled_params_map(data, database);
+    out.retain(|_, places| {
+        places.retain(|(slot, _), _| slot & CAPTURE_SLOT_BIT != 0 || slot & NULLED_SLOT_BIT == 0);
+        !places.is_empty()
+    });
+    out
+}
+
+/// [`disturbed_params_map`] with the slots a null is written into beside it, each under its
+/// parameter's number with [`NULLED_SLOT_BIT`].
+pub(super) fn nulled_params_map(
     data: &Data,
     database: Option<&crate::database::Stores>,
 ) -> DisturbedParams {
@@ -1617,14 +1736,20 @@ pub fn disturbed_params_map(
         }
     }
     while let Some((callee, (slot, inner))) = work.pop() {
-        let Some(ups) = forwards.get(&(callee, slot)) else {
+        let nulled = if slot & CAPTURE_SLOT_BIT == 0 {
+            slot & NULLED_SLOT_BIT
+        } else {
+            0
+        };
+        let Some(ups) = forwards.get(&(callee, slot ^ nulled)) else {
             continue;
         };
         let Some(&d) = out.get(&callee).and_then(|m| m.get(&(slot, inner))) else {
             continue;
         };
         for &(caller, base, base_at) in ups {
-            let (place, at) = compose_param_at(base, base_at, inner, d.at);
+            let ((base_slot, field), at) = compose_param_at(base, base_at, inner, d.at);
+            let place = (base_slot | nulled, field);
             let up = ParamDisturbance {
                 cause: d.cause,
                 at,
@@ -1632,6 +1757,7 @@ pub fn disturbed_params_map(
                 opaque: d.opaque,
                 grows: d.grows,
                 cleared: d.cleared,
+                replaced: d.replaced,
             };
             if record_param(out.entry(caller).or_default(), place, up) {
                 if trace {
@@ -1670,14 +1796,15 @@ const CAUSES: [ViewCause; 7] = [
 ];
 
 /// [`disturbed_params_map`] as a header carries it, per function: one entry per place,
-/// `slot,offset,cause,depth,deepest,index,span,opaque,grows,cleared`, a `-` for an absent index or
-/// span, entries apart by a space.
+/// `slot,offset,cause,depth,deepest,index,span,opaque,grows,cleared` (`cleared`: 1, with 2 added
+/// for a place built again), a `-` for an absent index or
+/// span, entries apart by a space.  A slot a null is written into has [`NULLED_SLOT_BIT`].
 pub(super) fn disturbs_facts(
     data: &Data,
     stores: &crate::database::Stores,
 ) -> std::collections::HashMap<u32, String> {
     let opt = |v: Option<String>| v.unwrap_or_else(|| "-".to_string());
-    disturbed_params_map(data, Some(stores))
+    nulled_params_map(data, Some(stores))
         .into_iter()
         .filter(|(d, m)| !m.is_empty() && data.has_loft_body(*d))
         .map(|(d, m)| {
@@ -1695,7 +1822,7 @@ pub(super) fn disturbs_facts(
                         opt(x.span.map(|s| s.to_string())),
                         u8::from(x.opaque),
                         u8::from(x.grows),
-                        u8::from(x.cleared)
+                        u8::from(x.cleared) + 2 * u8::from(x.replaced)
                     )
                 })
                 .collect();
@@ -1746,7 +1873,8 @@ fn decode_disturbs(text: &str) -> Vec<(ParamPlace, ParamDisturbance)> {
                     },
                     opaque: opaque == "1",
                     grows: grows == "1",
-                    cleared: cleared == "1",
+                    cleared: matches!(cleared, "1" | "3"),
+                    replaced: matches!(cleared, "2" | "3"),
                 },
             ))
         })

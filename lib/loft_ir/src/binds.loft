@@ -773,6 +773,21 @@ pub fn is_loft_defined(d: ir::Definition) -> boolean {
     && has_code(d)
 }
 
+// `is_loft_defined` asked by a CALLER (`Data::loft_defined`): a function placed from its file's
+// header answers as it does parsed.  Its code is not here, so a pass that walks the callee's
+// body asks `is_loft_defined`.
+pub fn loft_defined(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  (b.data.answers_elsewhere[d] ?? 0) > 0 || is_loft_defined(b.data.definitions[d]!)
+}
+
+// Does a call of `d` answer a generator's handle: a loft function answering an iterator?
+pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
+  loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
+}
+
 // `.is_some()`: `Optional(Reference(S))`, or the
 // synthetic `__nullable<S>` enum whose `S` the definition index binds in the enum's own source.
 //
@@ -1022,7 +1037,22 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // A part of what a choice answers (`(v[0] ?? d).inner`) is a place on whichever arm ran
 // (`projects_from_choice`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
-  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_choice(b, value)
+  projection_container_var(b, value) != null || projection_of_constant(b, value) || projects_from_call(b, value) || projects_from_choice(b, value)
+}
+
+// `@FR-B-Copy`, `@FR-O-Complete` — a projection out of a CALL's answer, held in a temporary of the
+// frame's (`def(e, 0).list[0]`).  A local with this bind alone views the temporary; one that owns,
+// because another bind of it is a copy, takes a copy here too, or it and the temporary release one
+// store.  `LOFT_NO_CALL_PART_COPY=1` answers false.
+pub fn projects_from_call(b: ir::Bundle, value: ir::Node) -> boolean {
+  root = projected_source(b, value, false);
+  if root == null {
+    return false;
+  }
+  match root! {
+    NdBlock { block } => block[0]!.name == "inline_container" && env_variable("LOFT_NO_CALL_PART_COPY") == null,
+    _ => false
+  }
 }
 
 // `@FR-B-View`, `@FR-B-Copy` — a projection out of a value CHOICE: `(v[0] ?? d).inner`,
@@ -1038,6 +1068,13 @@ pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
 // when `nullable_reads`: for the walk that only names a place.  Below a `!` unwrap the read is
 // checked and counts either way.
 pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
+  root = projected_source(b, value, nullable_reads);
+  root != null && is_value_choice(root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+}
+
+// What the projections of `value` are read out of: the first node below them that is none.  Null
+// when `value` itself is no projection.
+pub fn projected_source(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> ir::Node? {
   cur = unspan_node(value);
   projected = false;
   discharged = false;
@@ -1054,13 +1091,13 @@ pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean
       _ => null
     };
     if next == null {
-      return projected && is_value_choice(cur) && env_variable("LOFT_NO_CHOICE_PLACE") == null;
+      return if projected { cur } else { null };
     }
     projected = true;
     discharged = false;
     cur = unspan_node(next!);
   }
-  false
+  null
 }
 
 fn is_nullable_read(b: ir::Bundle, node: ir::Node) -> boolean {
@@ -1679,7 +1716,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if opaque_callref_bind(b, defs, t, value) != null {
     return true;
   }
-  if shape_rec && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+  if shape_rec && callee != null && loft_defined(b, callee!) {
     return true;
   }
   // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
@@ -2109,6 +2146,11 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   if sw != "" && sw != "0" {
     return false;
   }
+  // The exits of a function placed from its header are not here to read: its header says.
+  placed = own::placed_answer(b, fn_nr);
+  if placed != null {
+    return placed!.never_mints;
+  }
   base = own::borrowed_base(own::return_ownership_of(b, ops, fn_nr));
   if base == null {
     return false;
@@ -2515,6 +2557,12 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
 // Does every exit of `d` answer the store its
 // caller handed it as its hidden buffer (or null when `nullable`), whenever that store is live at the call?
 pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>, nullable: boolean = false) -> boolean {
+  // A function placed from its header answers from it.
+  placed = own::placed_answer(b, d);
+  if placed != null {
+    asked = if nullable { own::BUFFER_LIVE_OR_NULL } else { own::BUFFER_LIVE };
+    return (placed!.buffers & asked) != 0;
+  }
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
     return false;
   }
@@ -2641,7 +2689,7 @@ fn binds_the_minted_store_of_call(b: ir::Bundle, ops: own::Ops, f: ir::Function,
   if (is_optional(ret) && !ret_promo_peels(ret)) || !shape_ok {
     return false;
   }
-  if !is_loft_defined(dd) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
+  if !loft_defined(b, def_nr) || return_adopts_fresh_store(dd) || own::returns_borrowed_view(dd) {
     return false;
   }
   buf = hidden_return_buffer_attr(dd);
@@ -2812,11 +2860,11 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
 }
 
-// A skip-free `_mv_` capture or `__ncc_` hold: a view the parser overwrites before any read, so a
+// A skip-free capture (`_mv_`, or the program's own name for one) or `__ncc_` hold: a view the parser overwrites before any read, so a
 // keyed null init mints no store for it — one orphaned store per call otherwise (loft#1155).
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
-  x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
+  x.skip_free && (x.pattern_capture || own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
 }
 
 // Is every value function `d` binds to `v` a
@@ -3984,7 +4032,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     _ => -1,
   };
   if record >= 0 && (!var.argument || (promoted && (!reads_v || fresh))) && is_call_node(value, true)
-      && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+      && callee != null && loft_defined(b, callee!) {
     // The call's record copied (`R2b`) — except a borrowed view of an argument the call reads
     // `v` through, kept as the plain pointer, unless `v` is witnessed (`@FR-O-Witness`: its
     // witness would adopt a view) or the view may be one of several arguments (loft#1550);

@@ -1606,7 +1606,10 @@ static void loft_index_group(loft_cx *cx, loft_ref primary, uint32_t prim, int n
     loft_ref c = loft_field(cx, parent, v->pos);
     for (int64_t i = 0; i < len; i++) {
         loft_ref r = { primary.store_nr, loft_u32(cx, loft_store_of(cx, primary), arr, 8 + 4 * (uint32_t) i), 8, 0 };
-        if (r.rec == 0 || (nullable && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2)) continue;
+        if (r.rec == 0) continue;
+        /* A second vector lists every record, a null element too; only a key can be missing. */
+        if (v->kind == LOFT_M_ARRAY) { loft_array_append(cx, c, r); continue; }
+        if (nullable && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
         if (v->kind == LOFT_M_HASH) (void) loft_hash_insert(cx, 0, 0, c, r, v->keys, v->nk, 1);
         else if (v->kind == LOFT_M_INDEX) (void) loft_ix_insert(cx, 0, 0, c, r, v->keys, v->nk, 1);
         else if (v->kind >= LOFT_M_SPATIAL)
@@ -1631,8 +1634,9 @@ static void loft_relink_record(loft_cx *cx, const loft_tdesc *T, const loft_tdes
         const loft_fld *vf = &d->fields[v];
         if (!vf->view || vf->group != o + 1u) continue;
         const loft_tdesc *vt = &T[vf->type];
-        /* A null element of a `vector<S?>` owner has no key (view 2). */
-        if (vf->view == 2 && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
+        /* A null element of a `vector<S?>` owner has no key (view 2), and a place in a vector. */
+        int listed = vt->kind == LOFT_T_ORDERED && !vt->nk;
+        if (vf->view == 2 && !listed && *loft_at(cx, loft_store_of(cx, r), r.rec, 8) != 2) continue;
         loft_ref c = loft_field(cx, to, vf->pos);
         if (vt->kind == LOFT_T_HASH) (void) loft_hash_insert(cx, 0, 0, c, r, vt->keys, vt->nk, 1);
         else if (vt->kind == LOFT_T_INDEX) (void) loft_ix_insert(cx, 0, 0, c, r, vt->keys, vt->nk, 1);
@@ -1850,6 +1854,33 @@ static float loft_par_get_single(loft_cx *cx, int64_t i) {
     loft_par_slot *s = loft_par_row(cx, i);
     return s ? s->g : (float) NAN;
 }
+/* `@FR-C-Adopt`, loft#3048 — the worker's result `src`, a record of type `kt` and `size` bytes in a
+ * store the worker made for it, copied into `*pack`, the one store its rows are handed over in
+ * (made at the first of them), and its own store given back.  Row `b` names the copy; the row that
+ * made the store owns it.  A null result stays null.
+ *
+ * Why this copy is there: the worker's function builds its answer in a store of its own, and a
+ * store per row bounds the rows of a loop by the numbers of the store table.  A function that could
+ * build its answer at a given place would need no copy.  A type that can hold a stored reference
+ * is not packed: the store that names must come over too (`loft_par_move_rows`). */
+static void loft_par_pack(loft_cx *cx, const loft_tdesc *T, uint16_t kt, uint32_t size, loft_ref src, loft_ref *pack,
+                          loft_par_slot *b) {
+    b->adopted = 0;
+    b->r = loft_ref_null(cx);
+    if (src.store_nr == 0xFFFF) return;
+    if (src.rec == 0) { loft_free_ref(cx, src); return; }
+    if (pack->store_nr == 0xFFFF) {
+        loft_database(cx, pack, 8);
+        b->adopted = 1;
+    }
+    loft_ref to = *pack;
+    to.rec = loft_claim(cx, loft_store_of(cx, *pack), 1 + (size + 7) / 8);
+    to.pos = 8;
+    /* The source goes, and the destination holds nothing yet. */
+    loft_copy_record(cx, T, kt, src, to, 1 | 4);
+    b->r = to;
+}
+
 static loft_ref loft_par_get_ref(loft_cx *cx, int64_t i) { loft_par_slot *s = loft_par_row(cx, i); return s ? s->r : loft_ref_null(cx); }
 static loft_fn loft_par_get_fn(loft_cx *cx, int64_t i) { loft_par_slot *s = loft_par_row(cx, i); return s ? s->fn : loft_fn_of(cx, LOFT_NULL); }
 static loft_text loft_par_get_text(loft_cx *cx, int64_t i) {

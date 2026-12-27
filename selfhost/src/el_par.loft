@@ -29,6 +29,7 @@ use el_ex_walk;
 use el_ex_substitute;
 use el_ex_literal;
 use el_ex_vector;
+use ir_vr_shape;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -435,6 +436,17 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     if chain != "" {
       el::diag_error(e, w_at, "par() worker {chain} — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.");
       worker_invalid = true;
+    }
+  }
+  // `@FR-C-ParInput`: a context argument is evaluated once, before the workers run, so it names no
+  // element: there is one for every row.
+  if !e.first_pass {
+    for ev in if destr { destr_vars } else { [lv] } {
+      if len([for xa in extras if ir_vr_shape::mentions(xa, ev) { 1 }]) > 0 {
+        name = el_vars::name_of(vars, ev).split('#')[0] ?? "";
+        el::diag_error(e, w_at, "a context argument of a `par` worker is evaluated once, before the loop, so it cannot name `{name}`, which is another element for every row — read what it needs of `{name}` inside the worker");
+        worker_invalid = true;
+      }
     }
   }
   ex_inits: vector<ir::Node> = [];

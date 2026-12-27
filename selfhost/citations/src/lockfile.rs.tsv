@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_lock.loft
+port	selfhost/src/lil_registry_cache.loft
+registered	loft#830	`loft update` adds a declared package the lock does not hold; the port does so in the command.	selfhost/src/lil_registry_cmd.loft

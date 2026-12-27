@@ -39,13 +39,13 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C9 literals at the arm | **PASS** | integer, negative, text, float and boolean literals; `true` with `false` covers a boolean | `floor` | `(P-Point)`, `(M-Bool)` |
 | C10 ranges | **PASS** | `1..=9`, `10..100`, character ranges, two ranges in one arm | `floor` | `(P-Range)` |
 | C10b open-ended range | FAIL | refused, naming the cure: *"open-ended range pattern `lo..` is not supported in match arms — write the two-sided form … or use a guard like `n if n >= lo`"*; the guard works | `low` | — |
-| C11 constant as a pattern | FAIL | alone in an arm and as a slice element the constant BINDS and takes every value, with no diagnostic; in a field, after `\|`, after `-` and as a range bound it is compared; as a tuple element it is refused | `open` | loft#3025 <!-- doc-lint: ok --> |
-| C12 bind and test | **PASS** | `d: 1..=9`, `low: -1 \| 0`, `other: _` at the arm and at a slice element before `..`; the other positions are § The position matrix | `floor` | `(P-Cap)` |
+| C11 constant as a pattern | **PASS** | an UPPER_CASE constant is compared at every position; a capitalised name that is no variant or constant is refused | `shipped` | `(P-Position)` |
+| C12 bind and test | **PASS** | `d: 1..=9`, `low: -1 \| 0`, `other: _` at every position; before alternatives the name holds whichever one matched | `floor` | `(P-Cap)` |
 | C13 alternation inside a pattern | **PASS** | `1 \| 2` lists two alternatives in a field, a tuple element and a slice element | `shipped` | `(P-Position)`, `(P-Alt)` |
-| C14 a name bound twice | FAIL | accepted: both bindings are made and the last wins, so `(x, x)` over `(1, 2)` answers `same 2`; `Rect { w: k, h: k }` gets no diagnostic at all | `open` | loft#3026 <!-- doc-lint: ok --> |
+| C14 a name bound twice | **PASS** | refused, naming the name and the cure (a guard `if a == b`), at every depth and in every form of binding, `(P-Linear)` | — | — |
 | C15 an arm no value reaches | PARTIAL | a repeated enum variant is `warning[unreachable-match-arm]`, and an arm after a catch-all is refused; a repeated scalar literal (`1 => …, 1 => …`) and a literal inside an earlier range (`0..10 => …, 5 => …`) are not reported | `low` | `(M-Wild)` |
-| C16 exhaustive over a tuple | FAIL | compiles with no diagnostic and answers null from a function declared `-> integer`; a plain struct subject with a tested field does the same | `open` | loft#3027 <!-- doc-lint: ok --> |
-| C16b a tuple covered by its arms | pass, unchecked | runs, because no match over a tuple is checked for coverage (C16) | `open` | loft#3027 <!-- doc-lint: ok --> |
+| C16 exhaustive over a tuple | **PASS** | the missing value is named, as OCaml names it (*"no arm of this `match` is sure to take `(A, B)`"*), the match is `integer?`, and a store into an `integer` is reported; a plain struct with a tested field the same. Rust refuses it | `shipped` | `(M-Total)` |
+| C16b a tuple covered by its arms | **PASS** | arms that together name every enum and boolean value need no `_`, and the match is not nullable | `shipped` | `(M-Total)` |
 | C17 nested option | PARTIAL | the three arms are refused (*"missing: Val"*): coverage spread over arms is not counted, which is C6. With `_` as the last arm it answers `two 7`, `one`, `zero` | `low` | `(M-Total)` |
 | C18 some fields of a record | **PASS** | a field the pattern does not name is not tested, in a variant and in a plain struct. Rust's marker, `Rect { h, .. }`, is a parse error (*"Expect token }"*) | `floor` | `(M-Variant)`, `(P-Point)` |
 | C19 a capture shadows inside its arm | **PASS** | the outer `r` is 5 after the match | `floor` | `(B-Scope)` |
@@ -58,43 +58,36 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 | C24 arms that leave | **PASS** | `continue`, `break` and `return` beside arms that answer a value | `floor` | `(C-Never)` |
 | C25 an absent subject | **PASS** | `null` is an arm of its own over an `E?` and an `integer?` | `floor` | `(M-Absent)` |
 | C26 a guard on an or-pattern | **PASS** | the guard is asked of each alternative that matches, which is Rust's answer and not OCaml's | `floor` | `(P-Guard)`, @C162 |
-| C27 patterns inside a slice | PARTIAL | a tuple pattern as an element passes; a slice pattern as an element is *"Expect token }"* | `open` | loft#3030 <!-- doc-lint: ok --> |
-| C28 a tuple of three, a tuple inside | PARTIAL | three elements pass; a tuple pattern as a tuple element is *"Unknown variable 'b'"* | `open` | loft#3030 <!-- doc-lint: ok --> |
+| C27 patterns inside a slice | **PASS** | a tuple pattern and a slice pattern as an element | `shipped` | `(P-Position)` |
+| C28 a tuple of three, a tuple inside | **PASS** | three elements, and a tuple pattern as a tuple element | `shipped` | `(P-Position)` |
 | C29 a pattern in a parameter | FAIL | `fn add((a, b): (integer, integer))` is *"Expect attribute"* and a lambda's `\|(a, b)\|` is *"Expect token \|"*; the tuple is taken apart in the body | `low` | — |
 | C30 loop while a pattern matches | **PASS** | `while cur is Cell { v, rest } { … }` | `floor` | [LOFT_CONTROL.md § `is`](../LOFT_CONTROL.md#is-variant-check) |
 | C31 a binding test in a guard | FAIL | refused: *"`{ v }` after `is Val` is the field-capture list, not the body — a block has to follow it"*; a guard takes a test that binds nothing | `low` | — |
 | C32 an integer range covered | FAIL | runs and answers right, with `advice[match-scalar-hole]` and a `text?` type: two ranges that are every `u8` are not seen to be | `low` | `(M-Total)` |
 | C33 a literal test in `is` | FAIL | `if a is Val { v: 3 }` is *"Expect token ;"*; `is` takes names to bind and no test | `low` | — |
 
-**Score (C9–C33, capability, both backends):** 13 pass · 1 pass unchecked · 4 partial ·
-11 fail, of 29 probes.
+**Score (C9–C33, capability, both backends):** 19 pass · 2 partial · 8 fail, of
+29 probes.
 
 ### Open defects
 
-| entry | issue | what it is |
-|---|---|---|
-| C11 | [loft#3025](https://github.com/loft-lang/loft/issues/3025) | a constant named alone in an arm or as a slice element binds and takes every value — `silent-wrong` <!-- doc-lint: ok --> |
-| C14 | [loft#3026](https://github.com/loft-lang/loft/issues/3026) | a name bound twice in one pattern is accepted and the last binding wins <!-- doc-lint: ok --> |
-| C16 | [loft#3027](https://github.com/loft-lang/loft/issues/3027) | a match over a tuple or a struct that leaves a value out answers null from a non-null type — `silent-wrong` <!-- doc-lint: ok --> |
-| matrix, C27, C28 | [loft#3030](https://github.com/loft-lang/loft/issues/3030) | a pattern is not read the same at every position: 70 of the matrix's 176 cells are refused <!-- doc-lint: ok --> |
+None: every defect these probes found is closed, and what is left is a missing feature.
 
 ### What the findings come to
 
-- **One cause under most of them: a sub-pattern is not a pattern.** Rust and OCaml have one
-  pattern grammar, read the same at every depth. loft reads the arm, a field, a tuple element
-  and a slice element each in its own way, so a form that works in one is refused, or means
-  something else, in the next. § The position matrix is that statement as a table, and
-  loft#3025 and loft#3030 are its cells; the rule is `(P-Position)` in <!-- doc-lint: ok -->
-  [formal/matching.md](../formal/matching.md): one reading at every position.
-- **Coverage is checked for an enum subject and for nothing built from one.** A tuple of
-  enums and a struct holding one are finite, and a hole in them is silent (C16).
-- **Two mistakes Rust and OCaml refuse are accepted**: a name bound twice (C14) and a scalar
-  arm no value reaches (C15).
+- **A sub-pattern is a pattern.** Rust and OCaml have one pattern grammar, read the same at
+  every depth, and so has loft: the arm, a field, a tuple element and a slice element read a
+  pattern alike, `(P-Position)` in [formal/matching.md](../formal/matching.md).
+  § The position matrix is that statement as a table, and most of what these probes found came
+  from its cells.
+- **A hole is refused over an enum and advised over a tuple or a struct**, where Rust refuses
+  both and OCaml warns of both (C16).
+- **One mistake Rust and OCaml report is accepted**: a scalar arm no value reaches (C15).
 - **Writable today, each with a guard, a nested test or a line in the body**: an open-ended
   range (C10b), two tests in one condition (C21b, C31), a literal test in `is` (C33), a record
   or a nested tuple taken apart in a bind or a parameter (C22b, C29).
 - **Coverage is not counted over a scalar's ranges** (C32), nor over arms that cover a nested
-  value together (C17, C6).
+  value or a vector's lengths together (C17, C6): `([], _)` and `([a, ..], _)` are advised of a hole.
 - **A write to a scalar capture is lost in silence** (C20). The view-or-copy split by payload
   type is the documented rule; what is missing is the report of a write nothing reads.
 
@@ -104,8 +97,7 @@ directory; the open defects were measured again on main at `f5688e67f`. <!-- doc
 - **A catch-all that binds is `other: _`**; over a scalar subject a bare name binds too
   (`k if k >= 100 => …`).
 - **A struct pattern names the fields it wants and no `..`.**
-- **A qualified variant is `E::A`** in a pattern and `E.A` in an expression; at the arm only
-  (loft#3030). <!-- doc-lint: ok -->
+- **A qualified variant is `E::A`** in a pattern and `E.A` in an expression.
 
 ---
 
@@ -122,37 +114,43 @@ scripts/pattern_matrix.py --list     # each cell that is not `ok`, with its firs
 ```
 
 `ok` prints the expected line on both backends; `WRONG` compiles and prints another line;
-`refused` does not compile. 121 ok, 52 refused, 3 WRONG of 176 cells. `K` is a file-scope
+`refused` does not compile. 329 ok, 1 refused, 0 WRONG of 330 cells: a
+name stands before the first of an arm's alternatives, and `A \| w: B =>` is refused with that
+cure. `K` is a file-scope
 constant, `K = 7`; `n:` and `w:` are captures.
 
 **integer**
 
-| pattern | arm | variant field | struct field | tuple element | slice `[p]` | slice `[p, ..]` | slice `[.., p]` | slice in a field |
-|---|---|---|---|---|---|---|---|---|
-| `7` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `-7` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `7..=8` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `7..8` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `7 \| 8` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `(7 \| 8)` | ok | ok | ok | ok | refused | refused | refused | refused |
-| `4 \| 7..=8` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `n: 7..=8` | ok | refused | refused | ok | ok | ok | refused | refused |
-| `n: 7 \| 8` | ok | refused | refused | ok | ok | ok | refused | refused |
-| `K` | refused | ok | ok | refused | WRONG | WRONG | WRONG | refused |
+| pattern | arm | variant field | struct field | tuple element | slice `[p]` | slice `[p, ..]` | slice `[.., p]` | slice in a field | slice in a tuple | slice in a slice | tuple in a field | tuple in a tuple |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `7` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `-7` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `7..=8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `7..8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `7 \| 8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `(7 \| 8)` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `4 \| 7..=8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `n: 7..=8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `n: 7 \| 8` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `n: (7 \| 8)` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `K` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 
 **enum**
 
-| pattern | arm | variant field | struct field | tuple element | slice `[p]` | slice `[p, ..]` | slice `[.., p]` | slice in a field |
-|---|---|---|---|---|---|---|---|---|
-| `A` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `A \| B` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `C { x }` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `C { x: 1 }` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `B \| C { x }` | ok | ok | ok | ok | ok | ok | ok | refused |
-| `A \| C { x: 2 }` | ok | refused | refused | refused | refused | refused | refused | refused |
-| `w: C { x }` | ok | refused | refused | ok | ok | ok | refused | refused |
-| `w: A \| B` | ok | ok | ok | ok | ok | ok | refused | refused |
-| `E::A` | ok | refused | refused | refused | refused | refused | refused | refused |
+| pattern | arm | variant field | struct field | tuple element | slice `[p]` | slice `[p, ..]` | slice `[.., p]` | slice in a field | slice in a tuple | tuple in a tuple |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `A` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `A \| B` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `C { x }` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `C { x: 1 }` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `B \| C { x }` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `A \| C { x: 2 }` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `w: C { x }` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `w: A \| B` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `(A \| B)` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `w: (A \| B)` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `A \| w: B` | refused | ok | ok | ok | ok | ok | ok | ok | ok | ok |
+| `E::A` | ok | ok | ok | ok | ok | ok | ok | ok | ok | ok |
 
 **text**
 
@@ -160,11 +158,22 @@ constant, `K = 7`; `n:` and `w:` are captures.
 |---|---|---|---|---|---|---|
 | `"x"` | ok | ok | ok | ok | ok | ok |
 | `"x" \| "y"` | ok | ok | ok | ok | ok | ok |
-| `t: "x"` | ok | refused | refused | ok | ok | refused |
-| `t: "x" \| "y"` | ok | refused | refused | ok | ok | refused |
+| `t: "x"` | ok | ok | ok | ok | ok | ok |
+| `t: "x" \| "y"` | ok | ok | ok | ok | ok | ok |
 
-Reading the `WRONG` cells: `K` in a slice binds (loft#3025). At the arm `K` is refused only <!-- doc-lint: ok -->
-because the cell's `_` arm follows it; alone it binds there too.
+**null**
+
+| pattern | arm | variant field | struct field | tuple element | slice `[p, ..]` | slice `[.., p]` |
+|---|---|---|---|---|---|---|
+| `integer` | ok | ok | ok | ok | ok | ok |
+| `float` | ok | ok | ok | ok | ok | ok |
+| `text` | ok | ok | ok | ok | ok | ok |
+| `boolean` | ok | ok | ok | ok | ok | ok |
+| `character` | ok | ok | ok | ok | ok | ok |
+| `E` | ok | ok | ok | ok | ok | ok |
+| `V` | ok | ok | ok | ok | ok | ok |
+| `R` | ok | ok | ok | ok | ok | ok |
+| `vector<integer>` | ok | ok | ok | ok | ok | ok |
 
 ---
 
@@ -454,10 +463,10 @@ fn main() { assert(f(5) == 1, "5 is taken by the range above it"); }
 Rust refuses this match: *"non-exhaustive patterns: `(E::A, E::B)` and `(E::B, E::A)` not covered"*. OCaml's warning 8 names `(A, B)`.
 
 ```
-// @BAR: refuse "not exhaustive"
+// @BAR: pass
 enum E { A, B }
-fn pair(x: E, y: E) -> integer { match (x, y) { (A, A) => 1, (B, B) => 2 } }
-fn main() { assert(pair(A, A) == 1, "the arms leave (A, B) and (B, A) out"); }
+fn pair(x: E, y: E) -> integer? { match (x, y) { (A, A) => 1, (B, B) => 2 } }
+fn main() { assert(pair(A, A) == 1 and pair(A, B) == null, "the arms leave (A, B) and (B, A) out"); }
 ```
 
 ### C16b_a_tuple_covered_by_its_arms

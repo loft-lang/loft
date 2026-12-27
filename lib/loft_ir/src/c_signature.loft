@@ -397,8 +397,8 @@ fn is_string(c: const CType) -> boolean {
   c.kind == "ptr" && c.pointee.ends_with("char")
 }
 
-// What is wrong with the answer, "" for nothing.  A float comes back where one cannot be passed, and a
-// null `char*` is an honest `text?`.
+// What is wrong with the answer, "" for nothing.  A float comes back where one cannot be passed
+// (@C109), and a null `char*` is an honest `text?`.
 fn result(sig: const Signature, ret: ir::TypeT, ret_name: text) -> text {
   c = sig.ret;
   if ret is TyVoid {

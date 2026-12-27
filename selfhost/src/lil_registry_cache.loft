@@ -109,7 +109,7 @@ pub fn read_or_empty(path: text) -> vector<u8> {
   read_bytes(path) ?? []
 }
 
-// A name beside `path` no other run uses at this moment.
+// A name beside `path` no other run uses at this moment (loft#1045).
 fn scratch_name(path: text) -> text {
   "{path}.tmp{now()}-{ticks()}"
 }
@@ -330,7 +330,7 @@ pub struct Fetched {
 // A document with its signatures.  After a push the host serves a new document beside the old
 // signature for minutes, so both are read from the commit the branch is at now, where that can be
 // learnt.  A signature the host does not have is empty; one that could not be fetched is a failure,
-// for read as absent it would be judged with the signature of the document before.
+// for read as absent it would be judged with the signature of the document before (loft#1991).
 pub fn fetch(url: text, scratch_dir: text) -> Fetched {
   from = url;
   commit = "";
@@ -534,7 +534,8 @@ pub struct Copy {
 }
 
 // The copy in `dir`, with its signatures.  The files are replaced one after the other, so a reader
-// can meet the new document beside the old signature: a refusal is believed only when it stays.
+// can meet the new document beside the old signature: a refusal is believed only when it stays
+// (loft#1045).
 pub fn read_copy(dir: text, doc: const Document, trust: const Trust) -> Copy {
   path = "{dir}/{doc.file}";
   out = Copy { content: [], raw: [], prefixed: [], there: false, problem: "" };
@@ -667,7 +668,8 @@ fn from_copy(c: const Copy) -> Loaded {
 
 // A document to rely on: the copy in `dir` while it is fresh, else what the registry serves, which
 // takes the copy's place only once it is verified and no older.  (Checking a signature reads the whole
-// document, millions of bytes: the copy is checked only where it decides something.)
+// document, millions of bytes: the copy is checked only where it decides something; offline too,
+// loft#1048.)
 pub fn load(dir: text, doc: const Document, trust: const Trust, asked: const Asked) -> Loaded {
   path = "{dir}/{doc.file}";
   if older_than(path, doc.fresh_for) { take_seed(dir, doc, trust); }

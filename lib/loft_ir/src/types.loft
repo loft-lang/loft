@@ -436,6 +436,18 @@ pub fn key_contents(ts: vector<ir::DbType>, tp: integer) -> vector<integer>? {
   out
 }
 
+// Is field `i` one a record's text and its comparison go through: a field outside every linked
+// group, or the group's first declared member (`@FR-Col-Group`).  The member that owns the
+// records may be another one (`group_owner`).  `group_written`.
+pub fn group_written(fields: const vector<ir::DbField>, i: integer) -> boolean {
+  for m in fields[i]!.other_indexes {
+    if m < i {
+      return false;
+    }
+  }
+  true
+}
+
 // The owner of field `i`'s linked group — the member whose `other_indexes` does not start with
 // the view marker 65535 — or null outside a group.  `group_owner`.
 fn group_owner(fields: vector<ir::DbField>, i: integer) -> integer? {

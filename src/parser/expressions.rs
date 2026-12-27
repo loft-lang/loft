@@ -3812,10 +3812,19 @@ use a separate collection or add after the loop"
         let Some((struct_tp, byte_off)) = self.field_site(to, parent_tp) else {
             return vec![self.cl("OpClearKeyed", &[to.clone(), Value::Int(i32::from(kt))])];
         };
-        let members = self.database.keyed_group_members(struct_tp, byte_off);
-        if members.is_empty() {
+        if self
+            .database
+            .keyed_group_members(struct_tp, byte_off)
+            .is_empty()
+        {
             return vec![self.cl("OpClearKeyed", &[to.clone(), Value::Int(i32::from(kt))])];
         }
+        self.keyed_group_clear_at(to, struct_tp, byte_off)
+    }
+
+    /// [`Self::keyed_group_clear`] for the group member at `byte_off` of `struct_tp`.
+    fn keyed_group_clear_at(&mut self, to: &Value, struct_tp: u16, byte_off: u16) -> Vec<Value> {
+        let members = self.database.keyed_group_members(struct_tp, byte_off);
         let mut ops = Vec::with_capacity(members.len());
         for (off, coll_tp, is_view) in &members {
             if !is_view {
@@ -3835,9 +3844,8 @@ use a separate collection or add after the loop"
     /// kind needs: a plain `vector` primary takes `OpClearVector`, every keyed kind
     /// takes `OpClearKeyed` (loft#898).
     ///
-    /// A group's owner is whichever field was declared first, so it is as likely to
-    /// be the `vector` of the documented `vector<T>` + `hash<T[k]>` pairing as a
-    /// keyed collection — and the clear may be reached from either member's assign.
+    /// A group's owner is its first vector (`Stores::mark_group_views`), or a keyed
+    /// collection where it has none — and the clear may be reached from either member's assign.
     fn clear_group_primary(&mut self, to: &Value, off: u16, coll_tp: u16) -> Value {
         let field = Self::field_at(to, off, coll_tp);
         let is_plain_vector = matches!(
@@ -3860,9 +3868,10 @@ use a separate collection or add after the loop"
         }
     }
 
-    /// The view-spine resets that must accompany freeing the records reached
-    /// through the struct field `to` (loft#898). Empty unless `to` is the PRIMARY
-    /// of a linked collection group.
+    /// The spine resets of every OTHER member of the linked group that the vector field
+    /// `to` is in (loft#898): they accompany freeing the records reached through it, and a
+    /// re-index from it.  The other members include the PRIMARY when `to` is a second vector
+    /// — it lists the same records, so its slot list goes and `to` holds them.
     ///
     /// Freeing the records is only half of a primary's clear: every sibling view
     /// still holds a spine naming them, and a view left alone reports its old
@@ -3882,8 +3891,8 @@ use a separate collection or add after the loop"
         };
         let members = self.database.keyed_group_members(struct_tp, byte_off);
         let mut ops = Vec::new();
-        for (off, coll_tp, is_view) in members {
-            if !is_view || off == byte_off {
+        for (off, coll_tp, _) in members {
+            if off == byte_off {
                 continue;
             }
             let field = Self::field_at(to, off, coll_tp);
@@ -4198,6 +4207,17 @@ use a separate collection or add after the loop"
         site: Option<(u16, u16)>,
         vec_tp: Option<&Type>,
     ) -> Vec<Value> {
+        // `@FR-Col-Group` — a clear through a second vector empties the group, as one through a
+        // keyed view does: the primary releases the records.
+        if let Some((struct_tp, byte_off)) = site
+            && self
+                .database
+                .keyed_group_members(struct_tp, byte_off)
+                .iter()
+                .any(|&(off, _, is_view)| is_view && off == byte_off)
+        {
+            return self.keyed_group_clear_at(to, struct_tp, byte_off);
+        }
         let mut ops = self.keyed_sibling_view_resets_at(to, site);
         ops.extend(self.linked_clear_release(to, site, vec_tp));
         ops.push(self.cl("OpClearVector", std::slice::from_ref(to)));
@@ -5894,7 +5914,10 @@ use a separate collection or add after the loop"
         self.last_forward_value = None;
         self.assign_rhs_link = false;
         let unresolved_mark = self.pass1_unresolved;
+        self.open_assign(to, op);
+        let rhs_at = *self.lexer.peek_pos();
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        self.close_assign(code, op, &rhs_at);
         if op == "="
             && let Value::Var(dst) = to.unspan()
         {
@@ -6927,7 +6950,7 @@ use a separate collection or add after the loop"
         if op == "="
             && let Value::Var(v) = to.unspan()
             && *v < self.vars.count()
-            && !self.vars.is_argument(*v)
+            && (!self.vars.is_argument(*v) || self.is_renamed_return_buffer(*v))
         {
             self.name_rebound_record(*v, code, &mut s_type);
         }
@@ -12379,6 +12402,9 @@ use a separate collection or add after the loop"
                 && !vars.iter().all(|v| matches!(v, Value::Var(_)))
                 && let Some((host_ref, first_pos)) = leaf_tuple_lhs(&vars[0])
             {
+                if !self.first_pass {
+                    self.refuse_looked_up_key_write(&vars[0]);
+                }
                 let elems_vec = elems.clone();
                 let tuple_d_nr = self.data.tuple_def(&mut self.lexer, &elems_vec);
                 let offsets: Vec<u16> = crate::data::stored_tuple_offsets_for_def(
@@ -12894,6 +12920,7 @@ use a separate collection or add after the loop"
                 fill = Some(pre.clone());
                 rhs = Value::Var(*w);
             }
+            self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
             let write = build_nested_tuple_assign(code, &lhs, rhs);
             let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
             ops.extend(fill);
@@ -13226,6 +13253,9 @@ use a separate collection or add after the loop"
                             stmt_start_pos.line,
                             stmt_start_pos.pos,
                         )));
+                if !self.first_pass {
+                    self.refuse_looked_up_key_write(&to);
+                }
                 let f2_place = if (op != "=" || collection_write) && !self.first_pass {
                     match to.unspan() {
                         Value::Call(get_d, gargs)

@@ -15,7 +15,8 @@
 //! their hooks ([`super::State::owed`]) until a hook runs on that store, and emptying it before
 //! loses them.  The finding is `hook-lost`; `LOFT_RECORDS_NO_OWED_HOOK=1` turns it off.
 //! The same where a closure's record takes a value over by a place in it (loft#3007), which
-//! `LOFT_RECORDS_NO_PLACE_TAKEN=1` turns off.
+//! `LOFT_RECORDS_NO_PLACE_TAKEN=1` turns off, and where a `par` loop's row is only read
+//! ([`Run::par_rows_unhooked`], loft#3053).
 
 use super::{LIVE, Pt, Pts, Run, State, Summary};
 use crate::data::{Type, Value};
@@ -162,6 +163,63 @@ impl Run<'_> {
                     && self.data.is_drop_function(*run)
                     && Self::first_var(on, 0).is_some()
                     && Self::first_var(on, 0) == Self::first_var(of, 0))
+    }
+
+    /// `@FR-H-Drop` (loft#3053) — a `par` loop's row that owns its value is released at the end of
+    /// its round, or hands the release on.  One the body only reads, on every path, loses its hook:
+    /// the queue frees the row's store bare.  `LOFT_RECORDS_NO_PAR_ROW_OWED=1` turns it off.
+    pub(super) fn par_rows_unhooked(&mut self, body: &Value) {
+        if !self.elements_owed_on()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PAR_ROW_OWED").is_some())
+        {
+            return;
+        }
+        let function = &self.data.def(self.d_nr).variables;
+        let rows = crate::scopes::droppable_par_rows(body, function, self.data);
+        if rows.is_empty() {
+            return;
+        }
+        let mut released = BTreeSet::new();
+        self.released_or_handed_on(body, &mut released);
+        for v in rows {
+            if released.contains(&v) {
+                continue;
+            }
+            let name = self.var_name(v);
+            self.find(
+                "hook-lost",
+                u32::MAX,
+                format!(
+                    "`{name}`, a row of a `par` loop, is only read: its drop hook never runs, for \
+                     the loop's end frees the row and runs none"
+                ),
+            );
+        }
+    }
+
+    /// The locals whose hook `n` runs, or whose value it hands on: a copy, an append, a store into a
+    /// slot, or the local itself as a value (a bind, an answer).  A local handed to any other call
+    /// is read there and stays its holder's.
+    fn released_or_handed_on(&self, n: &Value, out: &mut BTreeSet<u16>) {
+        match n.unspan() {
+            Value::Var(v) => {
+                out.insert(*v);
+            }
+            Value::Call(d, args) => {
+                let moves = match self.data.def(*d).name() {
+                    "OpCopyRecord" | "OpCoroutineAdopt" => Some(0),
+                    "OpAppendVector" | "OpAdoptVector" => Some(1),
+                    "OpSetDbRef" => Some(2),
+                    _ => self.data.is_drop_function(*d).then_some(0),
+                };
+                for (i, a) in args.iter().enumerate() {
+                    if moves == Some(i) || !matches!(a.unspan(), Value::Var(_)) {
+                        self.released_or_handed_on(a, out);
+                    }
+                }
+            }
+            other => other.for_each_child(&mut |c| self.released_or_handed_on(c, out)),
+        }
     }
 
     fn elements_owed_on(&self) -> bool {

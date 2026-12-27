@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/lil_integrity.loft
+registered	@I90	The header of the Rust module; the port tags its file for the registry's trust, and `verify-self` for this.	selfhost/src/lil_verify_self.loft
+registered	loft#678	Why the Rust check is a module the browser target compiles too; the port's is loft and runs on every target.

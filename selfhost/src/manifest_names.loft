@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @F16 — Functions & declarations, part: the names of a loft.toml, written by
+// @F16 @I77 — Functions & declarations, part: the names of a loft.toml, written by
 // `scripts/manifest_names.py write` from index/manifest_names.tsv.  Edit the list, not this file.
 
 // One line for each name: section, name, the loft it came with, and whether a package's floor

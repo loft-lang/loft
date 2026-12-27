@@ -4474,7 +4474,8 @@ whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/
                  view — a write, an append, a removal, a whole copy into a local that
                  borrows nothing, a field, an argument, a return, a tuple, a capture;
                  a buffer handed to two calls; a result local bound twice or
-                 nullable; a function answering a text, whose text buffer is numbered
+                 nullable; a τ that owns a droppable, whose hooks run where `x`'s
+                 scope ends (H-Drop), which no release of the caller's buffer does; a function answering a text, whose text buffer is numbered
                  after the ref; and every function the rule's own list declines.
 ```
 
@@ -8508,7 +8509,9 @@ of S could tell: by reading dst — which it does only through its length, serve
 the growth — or by never reaching the append, which no statement of S can.  The rewritten
 append is (R-AppendTwin)'s shape, so on native f builds its result after dst's elements, and
 neither k's buffer nor the copy exists; the interpreter makes the same calls in the same order
-with one local fewer.  cbor's `encode_map` encodes each key into k, records its offset and
+with one local fewer.  k's type stops naming the call's buffer, so where the elements run a drop
+hook no release asks k (guard `loft-suite/rules/rewrites/R-BoundAppend/3098-a-bound-call-whose-elements-have-a-drop-hook-is-appended.loft`).
+cbor's `encode_map` encodes each key into k, records its offset and
 length, and appends it: `encode` 7.04 → 5.78 ms native (−17.9 %, the hand-written form exactly),
 hash unchanged.  `LOFT_NO_BOUND_APPEND=1` keeps the bind and the copy;
 `LOFT_TRACE_BOUND_APPEND=1` names each append moved.  Site: `src/bound_append.rs`, in the scope

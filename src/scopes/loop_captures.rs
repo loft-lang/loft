@@ -17,15 +17,29 @@
 //! or ahead of another bind of it, or whose closure two variables from outside the loop keep.
 //! Every other build in a loop shares what it captured, as one outside a loop does.
 //!
+//! A loop variable whose vector the body reshapes is a copy of its element (`@FR-B-Copy`), so it
+//! is the pass's own too, and the vector the closure captured behind it (`viewed_values`) is
+//! left out of the record where the lambda reads nothing of it (loft#3125).
+//!
+//! A part of a value nothing names (`v = made(i).items`) is copied with every view into it that
+//! the closure captures: the views would name the value the frame releases.  Only one call's
+//! answer made ahead of every loop, or for a closure that ends with its pass, goes to the record
+//! whole.  Where releasing the value runs a `drop` the program is refused: the author names the
+//! whole value and the closure captures that (loft#3055, loft#3139).
+//!
 //! `LOFT_NO_LOOP_CAPTURE_COPY=1` shares it in every build and refuses none.
 
 use super::capture_builds::captures_rebound_in_a_loop;
 use super::closure_keep::pass_confined_records;
+use super::disturbance::DisturbedParams;
 use super::kept_closure::{At, Body};
+use super::nameless_parts::{Nameless, parts_of_nameless};
 use super::reshape_refusals::ReshapeRefusal;
+use super::view_walk::collect_views_to_materialise;
 use crate::data::{Block, Data, DefType, Deps, Type, Value, v_if, v_set};
+use crate::database::Stores;
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use crate::use_analysis::{lambda_writes_capture, written_through_locals};
+use crate::use_analysis::{lambda_reads_capture, lambda_writes_capture, written_through_locals};
 use crate::variables::Function;
 
 /// The block of a closure build: `OpDatabase(record, …)`, the capture writes, the fn-ref.
@@ -52,19 +66,29 @@ enum Why {
     Written,
     Drops,
     Kind,
+    /// A part of a value nothing names, and releasing that value runs a `drop`.
+    Part,
 }
 
 /// What each build that needs it does with a value from outside its pass.
 #[derive(Default)]
 struct Plan {
     copies: HashMap<*const Value, Vec<u16>>,
+    /// The captures a build leaves out: nothing its closure reads lies in them.
+    unread: HashMap<*const Value, Vec<u16>>,
     refused: Vec<(u32, u16, u16, Why)>,
 }
 
 /// Give each closure built in a loop a copy of the outer values it captures.
-pub(super) fn own_copy_per_build(code: &mut Value, vars: &mut Function, data: &Data) {
-    let plan = plan(code, vars, data);
-    if plan.copies.is_empty() {
+pub(super) fn own_copy_per_build(
+    code: &mut Value,
+    vars: &mut Function,
+    data: &Data,
+    database: &Stores,
+    disturbed: Option<&DisturbedParams>,
+) {
+    let plan = plan(code, vars, data, database, disturbed);
+    if plan.copies.is_empty() && plan.unread.is_empty() {
         return;
     }
     let mut left = HashSet::default();
@@ -72,20 +96,25 @@ pub(super) fn own_copy_per_build(code: &mut Value, vars: &mut Function, data: &D
     place(code, &plan, vars, data, &mut copied);
     code.walk(&mut |n| left.extend(captured(n, data).map(|(_, x)| x)));
     for x in copied.difference(&left) {
-        // Every record that captured `x` took a copy: the frame's own again.
+        // No record holds `x` itself: the frame's own again.
         vars.clear_captured(*x);
     }
 }
 
 /// The refusals of definition `d_nr`.
-pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+pub(super) fn refusals(
+    data: &Data,
+    d_nr: u32,
+    database: &Stores,
+    disturbed: Option<&DisturbedParams>,
+) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
     if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
         return Vec::new();
     }
     let vars = &def.variables;
     let mut told = HashSet::default();
-    plan(&def.code, vars, data)
+    plan(&def.code, vars, data, database, disturbed)
         .refused
         .into_iter()
         .filter(|(line, _, x, _)| told.insert((*line, *x)))
@@ -102,6 +131,17 @@ pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
                 ),
                 Why::Drops => (format!("releasing `{x}` runs a `drop`"), read),
                 Why::Kind => (format!("`{x}` is not a struct or a vector"), read),
+                Why::Part => {
+                    return ReshapeRefusal {
+                        file: def.position.file.to_string(),
+                        line: if line == 0 { def.position.line } else { line },
+                        message: format!(
+                            "a closure cannot keep `{x}` here: it is a part of a value that has \
+                             no name, and releasing that value runs a `drop` — keep the whole \
+                             value in a variable and read the part from it in the closure"
+                        ),
+                    };
+                }
             };
             let with = if own == u16::MAX {
                 String::new()
@@ -121,8 +161,58 @@ pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
         .collect()
 }
 
+/// The loop variables a closure built in a loop captures that are copies of their elements.
+fn lifted_walks(
+    code: &Value,
+    builds: &[Build],
+    vars: &Function,
+    data: &Data,
+    database: &Stores,
+    disturbed: Option<&DisturbedParams>,
+) -> HashSet<u16> {
+    let walks = |x: u16| vars.was_loop_var(x) && matches!(vars.tp(x).base(), Type::Reference(..));
+    if !builds
+        .iter()
+        .any(|b| !b.at.loops.is_empty() && b.captures.iter().any(|c| walks(c.1)))
+    {
+        return HashSet::default();
+    }
+    let (views, _) = collect_views_to_materialise(code, vars, data, database, disturbed);
+    views.into_keys().filter(|v| walks(*v)).collect()
+}
+
+/// What capture `x` views of a value nothing names, itself or through another local, where the
+/// build may not take that value over whole.
+fn nameless_view(
+    x: u16,
+    kept: bool,
+    parts: &HashMap<u16, Nameless>,
+    made: &HashMap<u16, Vec<At>>,
+    lifted: &HashSet<u16>,
+    vars: &Function,
+) -> Option<Nameless> {
+    if lifted.contains(&x) || !crate::data::is_dbref(vars.tp(x).base()) {
+        return None;
+    }
+    let (kind, part) = one_chain(x, vars)
+        .into_iter()
+        .filter_map(|p| Some((*parts.get(&p)?, p)))
+        .max()?;
+    // One answer made ahead of every loop goes to the closure whole.
+    let again = made
+        .get(&part)
+        .is_some_and(|m| m.iter().any(|at| !at.loops.is_empty()));
+    (kind != Nameless::Answer || kept && again).then_some(kind)
+}
+
 /// Read what the builds of `code` do with the values from outside their pass.
-fn plan(code: &Value, vars: &Function, data: &Data) -> Plan {
+fn plan(
+    code: &Value,
+    vars: &Function,
+    data: &Data,
+    database: &Stores,
+    disturbed: Option<&DisturbedParams>,
+) -> Plan {
     let mut plan = Plan::default();
     if crate::keys::loop_capture_copy_off()
         || !(0..vars.count()).any(|v| vars.label(v).starts_with("___clos_"))
@@ -133,7 +223,8 @@ fn plan(code: &Value, vars: &Function, data: &Data) -> Plan {
     body.walk(code, &At::default(), data);
     let mut builds = Vec::new();
     find(code, &At::default(), &mut 0, &mut 0, data, &mut builds);
-    if builds.iter().all(|b| b.at.loops.is_empty()) {
+    let parts = parts_of_nameless(code, data, database);
+    if parts.is_empty() && builds.iter().all(|b| b.at.loops.is_empty()) {
         return plan;
     }
     let confined = pass_confined_records(data, vars, code);
@@ -144,38 +235,70 @@ fn plan(code: &Value, vars: &Function, data: &Data) -> Plan {
         data.def_nr("OpFnRefClosure"),
         &mut rebound,
     );
+    let lifted = lifted_walks(code, &builds, vars, data, database, disturbed);
     let mut made: HashMap<u16, Vec<At>> = HashMap::default();
     fills(code, &At::default(), &mut 0, data, &mut made);
-    for b in builds.iter().filter(|b| !b.at.loops.is_empty()) {
+    for b in &builds {
         let Type::Reference(record, _) = vars.tp(b.record).base() else {
             continue;
         };
-        if confined.contains(record) {
-            continue;
-        }
+        // A closure that outlives the pass it is made in.
+        let kept = !b.at.loops.is_empty() && !confined.contains(record);
         // The pass's own: a record made in it, or a closure or a cell copied for it.
         // @FR-O-Proxy asks copy — whether the pass gives its closure a copy of what lies outside it.
         let own = |x: u16| {
             crate::data::is_dbref(vars.tp(x).base())
                 && !matches!(vars.tp(x).base(), Type::Vector(..))
-                && vars.tp(x).depend().is_empty()
+                && (vars.tp(x).depend().is_empty() || lifted.contains(&x))
                 && made
                     .get(&x)
                     .is_some_and(|m| m.iter().all(|at| at.in_innermost_of(&b.at)))
         };
+        let nameless = |x: u16| nameless_view(x, kept, &parts, &made, &lifted, vars);
+        let among = |x: u16| b.captures.iter().map(|c| c.1).filter(move |&y| y != x);
+        let views_of = |x: u16| among(x).filter(move |&y| one_chain(y, vars).contains(&x));
+        if b.captures
+            .iter()
+            .any(|c| nameless(c.1) == Some(Nameless::Drops))
+        {
+            for &(_, x) in &b.captures {
+                if nameless(x) == Some(Nameless::Drops) && views_of(x).next().is_none() {
+                    plan.refused.push((b.at.line, u16::MAX, x, Why::Part));
+                }
+            }
+            continue;
+        }
         let crossed = b
             .captures
             .iter()
             .map(|c| c.1)
-            .find(|x| own(*x) && rebound.contains(x));
-        if crossed.is_none() && !body.kept_twice(b.record, &b.at, b.after, vars) {
-            continue;
+            .find(|x| kept && own(*x) && rebound.contains(x));
+        let copies = crossed.is_some() || kept && body.kept_twice(b.record, &b.at, b.after, vars);
+        // `x` is in the record for the views into it, and each of those is a copy.
+        let unread = |at: i32, x: u16| {
+            let mut behind = views_of(x).peekable();
+            behind.peek().is_some()
+                && behind.all(|y| copies || lifted.contains(&y) || nameless(y).is_some())
+                && !lambda_reads_capture(data, b.lambda, at)
+        };
+        let left_out: Vec<u16> = b
+            .captures
+            .iter()
+            .filter(|&&(at, x)| (kept && !own(x) || nameless(x).is_some()) && unread(at, x))
+            .map(|c| c.1)
+            .collect();
+        if !left_out.is_empty() {
+            plan.unread.insert(b.node, left_out.clone());
         }
         for &(_, x) in &b.captures {
-            if own(x) || !shared(x, vars) {
+            let part = nameless(x).is_some();
+            if left_out.contains(&x) || !part && (!copies || own(x) || !shared(x, vars)) {
                 continue;
             }
             match refused(code, b, x, &builds, vars, data) {
+                Some(Why::Drops) if part => {
+                    plan.refused.push((b.at.line, u16::MAX, x, Why::Part));
+                }
                 Some(why) => {
                     plan.refused
                         .push((b.at.line, crossed.unwrap_or(u16::MAX), x, why));
@@ -185,6 +308,18 @@ fn plan(code: &Value, vars: &Function, data: &Data) -> Plan {
         }
     }
     plan
+}
+
+/// `y` and what it names a place in, through every name between.
+fn one_chain(y: u16, vars: &Function) -> HashSet<u16> {
+    let mut seen = HashSet::default();
+    let mut work = vec![y];
+    while let Some(v) = work.pop() {
+        if v < vars.count() && seen.insert(v) {
+            work.extend(vars.tp(v).depend());
+        }
+    }
+    seen
 }
 
 /// Is `x` a value in a store of this frame?  What an argument lends is the caller's to release.
@@ -443,7 +578,14 @@ fn take(
     ahead: &mut Vec<Value>,
 ) {
     let n = n.unspan_mut();
-    if let Some(xs) = plan.copies.get(&std::ptr::from_ref(n)) {
+    let node = std::ptr::from_ref::<Value>(n);
+    if let Some(xs) = plan.unread.get(&node)
+        && let Value::Block(b) = n
+    {
+        copied.extend(xs);
+        leave_out(&mut b.operators, xs, data);
+    }
+    if let Some(xs) = plan.copies.get(&node) {
         let mut named: HashMap<u16, u16> = HashMap::default();
         for &x in xs {
             named.entry(x).or_insert_with(|| copy(x, vars, data, ahead));
@@ -457,6 +599,21 @@ fn take(
     }
     if !matches!(n, Value::Block(_) | Value::Loop(_) | Value::Insert(_)) {
         n.for_each_child_mut(&mut |c| take(c, plan, vars, data, copied, ahead));
+    }
+}
+
+/// Write nothing for the captures `xs`, and drop the build's release of what their slots held.
+fn leave_out(ops: &mut Vec<Value>, xs: &[u16], data: &Data) {
+    ops.retain(|op| {
+        !(matches!(op.unspan(), Value::If(..))
+            && op.any_node(&mut |n| matches!(n, Value::Var(x) if xs.contains(x))))
+    });
+    for op in ops {
+        if captured(op.unspan(), data).is_some_and(|(_, x)| xs.contains(&x))
+            && let Value::Call(_, args) = op.unspan_mut()
+        {
+            args[2] = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+        }
     }
 }
 

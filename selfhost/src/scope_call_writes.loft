@@ -480,9 +480,9 @@ fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
 
 // The parameters of `func` a call through a function value in `n` takes, as bits.
 fn value_call_params(b: ir::Bundle, func: ir::Function, n: ir::Node) -> integer {
-  mask = 0;
   match n {
     NdCallRef { args } => {
+      mask = value_call_params_in(b, func, args);
       for arg in args {
         for v in arg_roots(b, arg) {
           if v < 60 && scope_fn::is_argument(func, v) {
@@ -490,12 +490,29 @@ fn value_call_params(b: ir::Bundle, func: ir::Function, n: ir::Node) -> integer 
           }
         }
       }
+      mask
     },
-    _ => {}
+    NdSpan { inner } => value_call_params(b, func, inner),
+    NdCall { args } => value_call_params_in(b, func, args),
+    NdBlock { block } => if len(block) > 0 { value_call_params_in(b, func, block[0]!.operators) } else { 0 },
+    NdLoop { block } => if len(block) > 0 { value_call_params_in(b, func, block[0]!.operators) } else { 0 },
+    NdInsert { items } => value_call_params_in(b, func, items),
+    NdTuple { items } => value_call_params_in(b, func, items),
+    NdParallel { arms } => value_call_params_in(b, func, arms),
+    NdSet { inner } => value_call_params(b, func, inner),
+    NdReturn { inner } => value_call_params(b, func, inner),
+    NdDrop { inner } => value_call_params(b, func, inner),
+    NdYield { inner } => value_call_params(b, func, inner),
+    NdTuplePut { inner } => value_call_params(b, func, inner),
+    NdIf { cond, t, f } => value_call_params(b, func, cond) | value_call_params(b, func, t) | value_call_params(b, func, f),
+    NdIter { create, next, init } => value_call_params(b, func, create) | value_call_params(b, func, next) | value_call_params(b, func, init),
+    _ => 0
   }
-  for c in scope_fn::children(n) {
-    mask = mask | value_call_params(b, func, c);
-  }
+}
+
+fn value_call_params_in(b: ir::Bundle, func: ir::Function, nodes: vector<ir::Node>) -> integer {
+  mask = 0;
+  for n in nodes { mask = mask | value_call_params(b, func, n); }
   mask
 }
 
@@ -844,6 +861,48 @@ pub fn lambda_writes_capture(b: ir::Bundle, d_nr: integer, at: integer, cw_done:
   cd: vector<boolean> = if len(cw_done) >= nd { cw_done } else { [for i in 0..nd { cw_done[i] ?? false }] };
   cm: vector<integer> = if len(cw_mask) >= nd { cw_mask } else { [for i in 0..nd { cw_mask[i] ?? 0 }] };
   scope_fn::has(lambda_written_fields(b, d_nr, cd, cm, []), at)
+}
+
+// Does lambda `d_nr` read the capture at record offset `at`?  A body that hands its closure record
+// on whole may.
+pub fn lambda_reads_capture(b: ir::Bundle, d_nr: integer, at: integer) -> boolean {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) {
+    return false;
+  }
+  def = &b.data.definitions[d_nr]!;
+  if len(def.code) == 0 {
+    return false;
+  }
+  for x in def.variables.variables {
+    if own::label_of(x) == "__closure" {
+      return reads_field(def.code[0]!, x#index, at, scope_fn::def_nr(b, "OpGetDbRef"));
+    }
+  }
+  false
+}
+
+fn reads_field(n: ir::Node, cp: integer, at: integer, get: integer) -> boolean {
+  match n {
+    NdVar { n: v } => {
+      return v == cp;
+    },
+    NdCall { def_nr, args } => if def_nr == get && len(args) == 2 {
+      record = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
+      match scope_fn::unspan(args[1]!) {
+        NdInt { n: off } => if record == cp {
+          return off == at;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if reads_field(c, cp, at, get) {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>, written: vector<integer>) {

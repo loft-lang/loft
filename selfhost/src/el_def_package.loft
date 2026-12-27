@@ -415,10 +415,12 @@ fn referenced_types(e: el::El, d: integer) -> vector<integer> {
   for t in def.returned {
     type_defs(t, out);
   }
+  fact_aliases(e, def.returned_fact, out);
   record = def.def_type == el::DT_STRUCT || def.def_type == el::DT_ENUM_VALUE;
   for a in def.attributes {
     if !a.hidden && (!record || a.pub_field) {
       type_defs(a.typedef[0] ?? ir::TyVoid, out);
+      fact_aliases(e, a.fact, out);
     }
   }
   if def.def_type == el::DT_ENUM {
@@ -427,12 +429,41 @@ fn referenced_types(e: el::El, d: integer) -> vector<integer> {
         for a in v.attributes {
           if !a.hidden && a.pub_field {
             type_defs(a.typedef[0] ?? ir::TyVoid, out);
+            fact_aliases(e, a.fact, out);
           }
         }
       }
     }
   }
   out
+}
+
+fn fact_aliases(e: el::El, fact: text, out: &vector<integer>) {
+  if fact == "" {
+    return;
+  }
+  cur = "";
+  in_a = false;
+  for ch in fact {
+    if in_a && ch >= '0' && ch <= '9' {
+      cur += "{ch}";
+    } else {
+      if in_a && cur != "" {
+        a = (cur as integer?) ?? -1;
+        if a >= 0 && a < len(e.b.data.definitions) && el::def(e, a).def_type == el::DT_TYPE {
+          out += [a];
+        }
+      }
+      in_a = ch == 'a';
+      cur = "";
+    }
+  }
+  if in_a && cur != "" {
+    a = (cur as integer?) ?? -1;
+    if a >= 0 && a < len(e.b.data.definitions) && el::def(e, a).def_type == el::DT_TYPE {
+      out += [a];
+    }
+  }
 }
 
 // `collect_type_defs`.
@@ -610,6 +641,7 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
     }];
   }
   if len(c_shims) > 0 {
+    // (Whole paths: a relative one would be read from where the program runs, loft#2234.)
     abs_shims = [for sh in c_shims { if starts_with(sh, "/") { sh } else { "{pkg_dir}/{sh}" } }];
     e.b.c_libraries += [ir::ImageCLib {
       name: "", pkg_dir: pkg_dir, optional: false, shim: join(abs_shims, "\n"),
@@ -994,7 +1026,7 @@ pub fn cached_versions(id: text) -> vector<text> {
 
 // The newest of `held` that satisfies `ranges`, is no prerelease and that this loft can load;
 // with `line` given, one whose `api_compatible_with` is not past it when there is one
-// (`registry_index::newest_cached_loadable_in_line`); "" for none.
+// (`registry_index::newest_cached_loadable_in_line`); "" for none (loft#1687).
 pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: text) -> text {
   any = "";
   in_line = "";
@@ -1256,7 +1288,8 @@ pub fn declared_range(f: text, id: text) -> text {
 
 // `Parser::lock_pin_in_force`: the pinned version while every declaration in force still
 // accepts it (`install::constraint_for` answers the pin) — the program root's range
-// (`root_dep_constraint`) and that of the package whose file says `use` (`declaring_range`).
+// (`root_dep_constraint`) and that of the package whose file says `use` (`declaring_range`),
+// loft#1849.
 fn lock_pin_in_force(e: el::El, id: text) -> text {
   pinned = pinned_version(e, id);
   if pinned == "" {

@@ -207,6 +207,43 @@ pub(super) fn call_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     })
 }
 
+/// The vector return buffer behind the value `rhs` DELIVERS: [`call_buffer_of`] read through the
+/// value block that answers it — `{#ncr _ncr_N = f(…, __ref_M); <check>; _ncr_N }`, what
+/// `f(…) ?? return` and `f(…)!` bind — from its last operator, or from the bind of the local that
+/// operator names.  `None` for a join, whose arms deliver a buffer each.
+pub(super) fn delivered_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
+    let operators = match rhs.unspan() {
+        Value::Block(bl) => &bl.operators,
+        Value::Insert(ops) => ops,
+        _ => return call_buffer_of(rhs, function),
+    };
+    let (last, before) = operators.split_last()?;
+    if let Value::Var(t) = last.unspan() {
+        let value = before.iter().rev().find_map(|op| match op.unspan() {
+            Value::Set(w, value) if w == t => Some(value),
+            _ => None,
+        })?;
+        return delivered_buffer_of(value, function);
+    }
+    delivered_buffer_of(last, function)
+}
+
+/// The literal backing behind a vector literal built in a block of its own
+/// (`{#Vector _vec_N = OpGetField(__vdb_N, …); …; _vec_N }`), as `for x in [ … ]` names its source.
+pub(super) fn delivered_literal_of(rhs: &Value, function: &Function, data: &Data) -> Option<u16> {
+    let Value::Block(bl) = rhs.unspan() else {
+        return None;
+    };
+    let (last, before) = bl.operators.split_last()?;
+    let Value::Var(t) = last.unspan() else {
+        return None;
+    };
+    before.iter().rev().find_map(|op| match op.unspan() {
+        Value::Set(w, value) if w == t => literal_backing_of(value, function, data),
+        _ => None,
+    })
+}
+
 /// The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub(super) fn materialised_buffer_of(rhs: &Value, function: &Function) -> Option<u16> {
     if let Value::Insert(ops) = rhs.unspan()
@@ -308,14 +345,17 @@ pub(super) fn construction_work_ref(rhs: &Value, function: &Function) -> Option<
 /// and neither is a backing that is an ARGUMENT: that is the caller's buffer, a literal backing
 /// renamed onto the return buffer included, and what it holds is being handed back.  Only a local
 /// the program DECLARED is asked: a compiler temp with the same dep is a vector built INSIDE that
-/// store — an inner vector of a nested literal — which the outer vector owns.
+/// store — an inner vector of a nested literal — which the outer vector owns.  The source of a
+/// loop whose element a closure captured is one the closure names (loft#3125), so it is asked.
 pub(super) fn outer_collection_backing(
     function: &Function,
     v: u16,
     exited: &std::collections::HashSet<u16>,
     on_this_path: Option<u16>,
 ) -> Option<u16> {
-    if !matches!(function.tp(v).base(), Type::Vector(_, _)) || function.is_compiler_generated(v) {
+    if !matches!(function.tp(v).base(), Type::Vector(_, _))
+        || function.is_compiler_generated(v) && !function.is_captured(v)
+    {
         return None;
     }
     // The backing the latest bind on THIS path filled, where the scan recorded one (loft#1607);

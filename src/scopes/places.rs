@@ -294,6 +294,12 @@ fn view_place_in<'a>(
                     // the walk resolves the capture on to the subject's place.  Dropped, a whole
                     // write of the subject from `inner` copied a released record (`null`).
                     !function.is_hidden_container(*c)
+                        // The temp a pattern reads its subject from, where the subject is a
+                        // place itself (`match v[0]! { B { k } => … }`): the walk resolves it
+                        // on to that place.
+                        || (function.label(*c).starts_with("_match_subj")
+                            && !function.tp(*c).depend().is_empty()
+                            && super::capture_keep::enabled())
                         || (function.pattern_captures.contains(c)
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
@@ -549,6 +555,17 @@ pub fn add_offset(base: u32, inner: u32) -> u32 {
     match (base, inner) {
         (ANY_FIELD, off) | (off, ANY_FIELD) => off,
         (b, i) => b + i,
+    }
+}
+
+/// The field of a text at `off` in the record at `field`: past an element read the field is the
+/// collection's.
+pub(super) fn text_field(field: u32, depth: u8, off: &Value) -> u32 {
+    match off.unspan() {
+        Value::Int(off) if depth == 0 => {
+            u32::try_from(*off).map_or(field, |off| add_offset(field, off))
+        }
+        _ => field,
     }
 }
 
