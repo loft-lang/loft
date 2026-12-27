@@ -1328,7 +1328,7 @@ fn render_capture(
         // rather than the narrower `== 255` — one home for the two to agree on.
         Type::Boolean => {
             let raw = state.get_stack::<u8>();
-            *captured = Some(Captured::Scalar(ScalarValue::Boolean(raw == 1)));
+            *captured = Some(Captured::Scalar(ScalarValue::Boolean(raw)));
             Some(
                 match raw {
                     0 => "false",
@@ -1474,7 +1474,8 @@ enum ScalarValue {
     Integer(i64),
     Float(f64),
     Single(f32),
-    Boolean(bool),
+    /// The raw byte: `0`, `1`, and any other for null.
+    Boolean(u8),
     /// The raw `u32` scalar value, already known to be a valid `char`.
     Character(u32),
     Text(String),
@@ -1837,6 +1838,21 @@ enum SessionShape {
     /// `capture_binding` builds so its bytes live in the store across frame
     /// teardown; the wrapper is undone on read.
     TextInVector,
+}
+
+impl SessionShape {
+    /// Whether the scalar boxed in `rec` is a null (`@FR-F-Render`), told by its kind's own
+    /// sentinel: the box holds the value as it left the stack.
+    fn is_absent(self, store: &crate::store::Store, rec: u32) -> bool {
+        match self {
+            SessionShape::Scalar(ScalarKind::Integer) => store.get_int(rec, 8) == i64::MIN,
+            SessionShape::Scalar(ScalarKind::Float) => store.get_float(rec, 8).is_nan(),
+            SessionShape::Scalar(ScalarKind::Single) => store.get_single(rec, 8).is_nan(),
+            SessionShape::Scalar(ScalarKind::Boolean) => store.get_int(rec, 8) > 1,
+            SessionShape::Scalar(ScalarKind::Character) => store.get_u32_raw(rec, 8) == 0,
+            _ => false,
+        }
+    }
 }
 
 /// A launched game: the child process + its drained output.
@@ -3629,9 +3645,13 @@ impl ReplSession {
             }
             p
         };
+        // The session's own variables are not the frame's: `value_of` answers a bare name from
+        // them, and at a stop a name is the stopped function's (loft#3222).
         let saved = std::mem::replace(&mut self.body, prefix);
+        let session_env = std::mem::take(&mut self.env);
         let result = self.eval_or_report_panic(|s| s.value_of_fmt(expr, json));
-        self.body = saved; // restore the real session body, panic or not
+        self.body = saved; // restore the real session, panic or not
+        self.env = session_env;
         result
     }
 
@@ -4569,6 +4589,9 @@ impl ReplSession {
         tp: u16,
     ) -> Option<String> {
         let store = state.database.store(db);
+        if entry.shape.is_absent(store, db.rec) {
+            return Some("null".to_string());
+        }
         match entry.shape {
             SessionShape::Scalar(ScalarKind::Integer) => Some(store.get_int(db.rec, 8).to_string()),
             SessionShape::Scalar(ScalarKind::Float) => {
@@ -4793,7 +4816,7 @@ impl ReplSession {
                     .addr_mut::<f32>(dest.rec, dest.pos) = v;
             }
             ScalarKind::Boolean => {
-                let v = u8::from(store.get_int(src.rec, src.pos) != 0);
+                let v = u8::try_from(store.get_int(src.rec, src.pos)).unwrap_or(u8::MAX);
                 *state
                     .database
                     .store_mut(dest)
@@ -4885,6 +4908,9 @@ impl ReplSession {
         tp: u16,
     ) -> Option<String> {
         let store = state.database.store(db);
+        if entry.shape.is_absent(store, db.rec) {
+            return Some("null".to_string());
+        }
         match entry.shape {
             SessionShape::Scalar(ScalarKind::Integer) => Some(store.get_int(db.rec, 8).to_string()),
             // Display drops the own-format decimal point: `3.0` shows as `3`.

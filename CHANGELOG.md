@@ -737,6 +737,12 @@ release refuses it and says so, rather than reading it wrong.
 a stop was told as "run finished", and over `--rpc` as a bare `terminated`.  The message and its
 place are shown now (loft#3199).
 
+**The prompt reads a name and a null right.**  At a stop in a function, a name that the session has
+too answered the session's variable instead of the function's, also as the value of an edit and in a
+trace (loft#3222).  A null `integer?`, `float?`, `single?`, `boolean?` or `character?` variable was
+shown as the number that stands for it, such as `-9223372036854775808`; it is `null` now, in `:vars`
+too (loft#3221).
+
 **A constant with an escape inside an unescaped `{` is refused.**  `const P = "{\n}";` kept the compiler
 busy for ever without a word; it now gets the error the same text gets in a function (loft#3218).
 

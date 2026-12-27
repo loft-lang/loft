@@ -2432,3 +2432,61 @@ fn a_session_compiles_a_library_user_again_after_rolling_it_back() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// loft#3221 — a null variable reads as `null`, whatever its type, at the prompt and in `:vars`.
+/// The value beside each says that the cure tells a null from the value next to it.
+/// @falsified-at: 4f46e552e7b2 — `-9223372036854775808`, `NaN` and `false`
+#[test]
+fn a_null_session_variable_reads_as_null() {
+    let mut s = session();
+    for (ty, value, shown) in [
+        ("integer", "-9223372036854775807", "-9223372036854775807"),
+        ("float", "1.5", "1.5"),
+        ("single", "2.5f", "2.5"),
+        ("boolean", "false", "false"),
+        ("character", "'z'", "z"),
+    ] {
+        assert!(matches!(s.eval(&format!("n{ty}: {ty}? = null")), Eval::Ran));
+        assert!(matches!(
+            s.eval(&format!("v{ty}: {ty}? = {value}")),
+            Eval::Ran
+        ));
+        assert_eq!(
+            s.env_display(&format!("n{ty}")).as_deref(),
+            Some("null"),
+            "{ty}"
+        );
+        assert_eq!(
+            s.env_value(&format!("n{ty}")).as_deref(),
+            Some("null"),
+            "{ty}"
+        );
+        assert_eq!(
+            s.env_display(&format!("v{ty}")).as_deref(),
+            Some(shown),
+            "{ty}"
+        );
+    }
+}
+
+/// loft#3222 — at a stop a name is the stopped function's, also when the session has a variable of
+/// that name: read bare, as the value of an edit, and in a trace.  After the stop the session's own
+/// is there again.
+/// @falsified-at: 4f46e552e7b2 — `77` for the frame's 3
+#[test]
+fn a_name_at_a_stop_is_the_frames_and_not_the_sessions() {
+    let mut s = session();
+    assert!(matches!(s.eval("n = 77"), Eval::Ran));
+    assert!(matches!(
+        s.eval("fn say(n: integer) -> integer {\n  m = n + 1;\n  m\n}"),
+        Eval::Ran
+    ));
+    s.debug_stepping(true);
+    s.add_breakpoint("say:3");
+    assert!(matches!(s.eval("say(3)"), Eval::Paused));
+    assert_eq!(s.debug_eval("n").as_deref(), Some("3"));
+    assert!(s.debug_set("m", "n"));
+    assert_eq!(s.debug_eval("m").as_deref(), Some("3"));
+    assert!(!s.debug_continue());
+    assert_eq!(s.value_of("n").as_deref(), Some("77"));
+}
