@@ -4683,7 +4683,9 @@ pub fn two(o: &text, n: integer) {
 /// differ: a generator's frame carries its function's number in names only this unit uses
 /// (`unnumbered`), and `type_of` reads rows the unit holds beside the numbers it asks them by,
 /// so it has no body here.
-/// @falsified-at 6c79227c55: `loft_drop_enter`'s type and the parse table differ.
+/// @falsified-at 6c79227c55: `loft_drop_enter`'s type and the parse table differ.  6d412263e4: a
+/// unit with `f_castv` alone differs in the parse table (loft#3233: a text cast to a vector
+/// answered an empty one once another file declared a type).
 #[test]
 fn a_librarys_unit_holds_no_number_of_the_program_it_was_built_for() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4817,6 +4819,7 @@ pub fn f_coal(n: integer) -> integer { f: fn(integer) -> integer = a1; f = num; 
 pub fn f_match(n: integer) -> integer { f = match n { 1 => a1, _ => num }; f(n) }
 pub fn f_parse2(n: integer) -> integer { p = Pk.parse("{{a:4}}"); p.a }
 pub fn f_parsev(n: integer) -> integer { p = Pv.parse("{{v:[1,2]}}"); len(p.v) }
+pub fn f_castv(n: integer) -> integer { len("[{{a:1}},{{a:2}}]" as vector<Pk>) + n }
 pub fn f_fmts(n: integer) -> integer { p = Pk { a: n, b: "z" }; len("{p}") }
 pub fn f_fmtj(n: integer) -> integer { p = Pv { v: [n] }; len("{p:j}") }
 pub fn f_fmte(n: integer) -> integer { c = Blue; len("{c}") }
