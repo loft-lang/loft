@@ -66,6 +66,12 @@ new `b` each pass then ran the `operator drop` of the last one only.  Each now r
 its own pass.  Two such locals are now released last declared first, as all others are: a `??`
 over a member of each released them in the opposite order (#3141).
 
+**The `operator drop` of a list's elements also runs where nothing names the list.**  A list that a
+call answers ran the hooks of its elements only when it was bound plainly, `v = make(1)`.  It now also
+does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and where the list is read on
+the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
+the list has returned.  A program that released such elements itself releases them twice now (#3134).
+
 **A record that a function lends cannot be copied where it has an `operator drop`.**  With
 `fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
 for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
@@ -850,6 +856,9 @@ an `operator drop` twice; the same over a `match`, and in a loop, a return or an
 **A `!` over a choice of a stored record and a call releases what the call made.**  In
 `y = (if c { s.v[0] } else { maybe(3) })!`, where the record has an `operator drop`, the hook of the
 record `maybe` made never ran and the record stayed behind; `?? return` did the same (#3192).
+
+**A block that reads a list of droppable records answers what it read.**  As the last value of a
+function, `{ v = make(1); len(v) }` answered 0 where the elements have an `operator drop` (#3134).
 
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.

@@ -4826,6 +4826,23 @@ pub fn lent_answer_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER_COPY"))
 }
 
+/// `LOFT_NO_CHECKED_PRODUCER=1` — a vector local bound through a `!` or a `?? return` is not read as
+/// named by the call's buffer again, and its elements' hooks never run (loft#3134,
+/// `backings::producer_of`).
+#[must_use]
+pub fn no_checked_producer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CHECKED_PRODUCER"))
+}
+
+/// `LOFT_NO_UNNAMED_VECTOR=1` — a droppable vector a call answers and nothing names is read without a
+/// name again, and its elements' hooks never run (loft#3134, `scopes::unnamed_vectors`).
+#[must_use]
+pub fn no_unnamed_vector() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNNAMED_VECTOR"))
+}
+
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
 /// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
 /// next pass's value reads the local (`for … { x = alt(x) ?? x }`).

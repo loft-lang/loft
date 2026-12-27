@@ -158,6 +158,7 @@ mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod unnamed_vectors;
 mod value_names;
 mod value_struct;
 mod view_walk;
@@ -1080,6 +1081,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
+        unnamed_vectors::name_read_answers(&mut orig_code, &mut orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);

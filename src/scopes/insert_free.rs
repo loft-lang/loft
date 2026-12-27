@@ -230,7 +230,12 @@ pub(super) fn is_emptying(op: &Value, data: &Data) -> bool {
 /// variable-only test made the RESET the block's value: `(p, 1) == (P { … }, 1)` answered
 /// the sentinel (loft#2055).
 pub(super) fn is_scope_exit_cleanup(op: &Value, data: &Data) -> bool {
-    if scope_free_op_var(op, data).is_some() || is_emptying(op, data) {
+    // A drop hook comes ahead of the emptying of the store it reads: `{ v = mk(1); len(v) }`
+    // as a function's answer was read off the hook (loft#3134).
+    if scope_free_op_var(op, data).is_some()
+        || is_emptying(op, data)
+        || super::drops::scope_hook_var(op, data).is_some()
+    {
         return true;
     }
     match op.unspan() {

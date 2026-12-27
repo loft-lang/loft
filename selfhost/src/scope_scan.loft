@@ -70,6 +70,8 @@ pub struct Ops {
   // The `vector<T>` definitions (`DefType::Vector`) with a drop cascade, the ones
   // `Data::collection_def_nr` can name for a release.
   pub vec_cascades: vector<integer>,
+  // By definition: is it a drop hook or a drop cascade?
+  pub drop_hooks: vector<boolean>,
   // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
@@ -106,6 +108,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     put_ref: scope_fn::def_nr(b, "OpPutRef"),
     any_closure_drop: any_closure_drop(b),
     vec_cascades: vec_cascades(b),
+    drop_hooks: drop_hooks(b),
     disturbed: [],
     cw_done: [],
     cw_mask: [],
@@ -122,6 +125,13 @@ fn vec_cascades(b: ir::Bundle) -> vector<integer> {
     }
   }
   out
+}
+
+fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
+  own_hooks = env_variable("LOFT_NO_OWN_HOOK_GUARD") == null;
+  [for d in b.data.definitions {
+    d.name.ends_with("_OpDropAll") || (own_hooks && d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAllExcept")))
+  }]
 }
 
 // Does any lambda's closure record have a drop cascade?
@@ -2218,6 +2228,17 @@ fn hooks_a_local(o: Ops, n: ir::Node) -> boolean {
       hooked = match scope_fn::unspan(t) { NdCall { def_nr, args } => if is_free_op(o, def_nr) { -1 } else { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } }, _ => -1 };
       asked >= 0 && asked == hooked && scope_fn::unspan(f) is NdNull
     },
+    _ => false
+  }
+}
+
+// `scope_drops::hook_var` for a pass that holds the operators only: is `n` the hook of a local?
+pub fn is_drop_hook(o: Ops, n: ir::Node) -> boolean {
+  if !hooks_a_local(o, n) {
+    return false;
+  }
+  match scope_fn::unspan(n) {
+    NdIf { t } => match scope_fn::unspan(t) { NdCall { def_nr } => o.drop_hooks[def_nr] ?? false, _ => false },
     _ => false
   }
 }
