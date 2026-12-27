@@ -381,6 +381,16 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if !e.first_pass && !el_dispatch::check_satisfaction(e, g, b!, -1) {
     return signature_instance(e, g, fb, nm);
   }
+  if !e.first_pass {
+    shapes: vector<ir::TypeT> = [for sa in tmpl.attributes { el_ex_generic::substitute_many(e, sa.typedef[0] ?? ir::TyVoid, fb.vars, fb.types) }];
+    shapes += [el_ex_generic::substitute_many(e, tmpl.returned[0] ?? ir::TyVoid, fb.vars, fb.types)];
+    for sv in tmpl.variables.variables {
+      shapes += [el_ex_generic::substitute_many(e, sv.type_def[0] ?? ir::TyVoid, fb.vars, fb.types)];
+    }
+    if !el_dispatch::check_instance_shapes(e, shapes, el::past_call(e, e.at)) {
+      return signature_instance(e, g, fb, nm);
+    }
+  }
   why = "";
   for bt in fb.types {
     kind = bound_refused(e, bt);
@@ -1077,6 +1087,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if !el::def(e, d).returned_ref {
     el_ex_instance_rewrite::promote_monomorph_text_return(e, d);
     el_ex_tuple::promote_monomorph_tuple_return(e, d);
+    el_ex_tuple::settle_absent_tuples(e, d);
     el_ex_instance_rewrite::promote_monomorph_vector_return(e, d, g: g);
     if !is_tv {
       el_ex_name::promote_monomorph_record_return(e, d);
@@ -1996,9 +2007,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           }
         }
         if tb0 is TyTuple {
-          if ctx_d >= 0 && (el_types::base(el::def(e, ctx_d).returned[0] ?? ir::TyVoid) is TyReference) {
-            return el::cl(e, "OpNullRefSentinel", []);
-          }
+          // (Settled once the answers are boxed: `el_ex_tuple::settle_absent_tuples`.)
           bl.result = [tpt];
           bl.operators = ops;
           return ir::NdBlock { block: [bl] };

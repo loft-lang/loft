@@ -248,8 +248,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
       check_syn_type(e, el_t);
     }
     if nullable {
-      spelled = syn_type_spelling(e.p, tp_idx);
-      el::diag_error(e, at, "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`");
+      el::diag_error(e, at, nullable_tuple_refusal(syn_type_spelling(e.p, tp_idx)));
     }
   } else if nd is STyFn { args, ret } {
     for a in args {
@@ -259,6 +258,11 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     }
     check_syn_type(e, ret);
   }
+}
+
+// @C119 — a tuple type is never nullable: the refusal of `spelled` with a `?`.
+pub fn nullable_tuple_refusal(spelled: text) -> text {
+  "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
 }
 
 pub fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {

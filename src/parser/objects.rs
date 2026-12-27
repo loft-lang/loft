@@ -3386,6 +3386,8 @@ impl Parser {
                     Type::Never
                 };
             };
+            // An instance taken from the binding's type was not named through `instance_def`.
+            self.check_named_instance(inst);
             // @PLN165 D5 — an open instance has no layout: its literal is deferred to each
             // monomorph (`Parser::TV_OBJECT`) — a variant's literal as the open instance's
             // variant of that name (D8).
@@ -8378,6 +8380,7 @@ impl Parser {
     pub(crate) fn instance_def(&mut self, template: u32, args: &[Type]) -> u32 {
         let inst = self.data.instance_def(&mut self.lexer, template, args);
         self.lay_out_instance(inst);
+        self.check_named_instance(inst);
         inst
     }
 

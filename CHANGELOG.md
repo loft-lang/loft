@@ -36,6 +36,12 @@ policy of the nearest `loft.toml` at or above the program.  A program that break
 reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
 test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
 
+**A generic is refused at a type its own spelling could not take.**  A field `d: T?` at a tuple is
+refused as a written `d: (integer, text)?` is: the interpreter read a `null` there as a value.  Make the
+members nullable, or give the tuple a struct.  A `vector<T>` at a `hash`, `sorted`, `index`, `spatial` or
+`trie` is refused as a written `vector<hash<…>>` is: its elements read back wrong.  Hold the collection in
+a struct and make a vector of that (#3201, #3202).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -817,6 +823,11 @@ as an empty one; it is null there too.
 Where one arm answered `b.d` of a record built in the generic and another answered a parameter, the
 parameter's path handed up a value already released: a list came back empty, or the program stopped
 (#3223).
+
+**A `null` given for a generic's `T?` is absent where `T` is a tuple.**  `f(t, null)` at a tuple read the
+null as a value on the interpreter or crashed, and gave wrong answers in a compiled program.  A tuple that
+one generic hands to another to answer is freed by the caller; one stayed behind for each call in some
+programs (#3201, #3219).
 
 **A generic that reads a tuple answered by another generic gets its members.**  With
 `fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`

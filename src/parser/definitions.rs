@@ -6338,15 +6338,7 @@ impl Parser {
             // A `?` after `)` is a syntactic fact, so no resolution can change the answer.
             // `formal/types-history.md` D-Opt-NoNull.
             if self.lexer.has_token("?") {
-                let spelled = Type::Tuple(types.clone()).source_name(&self.data);
-                // @C119 — a tuple type is never nullable.
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`{spelled}?` is not allowed — a tuple is its members' bytes, with no \
-                     sentinel and no discriminant to spend on absence; make the MEMBERS nullable \
-                     (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
-                );
+                self.refuse_nullable_tuple(&Type::Tuple(types.clone()));
             }
             Some(Type::Tuple(types))
         } else if self.lexer.has_token("fn") {
@@ -6358,6 +6350,18 @@ impl Parser {
         } else {
             None
         }
+    }
+
+    /// @C119 — a tuple type is never nullable: the refusal of `tuple` with a `?`.
+    pub(crate) fn refuse_nullable_tuple(&mut self, tuple: &Type) {
+        let spelled = tuple.source_name(&self.data);
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{spelled}?` is not allowed — a tuple is its members' bytes, with no \
+             sentinel and no discriminant to spend on absence; make the MEMBERS nullable \
+             (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
+        );
     }
 
     pub(crate) fn sub_type(&mut self, on_d: u32, type_name: &str, link: Link) -> Option<Type> {

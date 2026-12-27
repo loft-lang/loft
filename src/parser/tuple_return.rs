@@ -339,13 +339,30 @@ impl Parser {
                     &[Value::Var(w), Value::Int(i32::from(known_type))],
                 ),
             ];
-            ops.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, &elems, src));
+            ops.extend(self.emit_tuple_set_ops(&Value::Var(w), 0, &elems, src.clone()));
             ops.push(Value::Var(w));
+            // `@FR-L-Null` (loft#3201) — a `T?` handed up by a `-> T?` may hold nothing: its answer
+            // is then no record, where a record built of null members would read as present.
+            let absent = match src.unspan() {
+                Value::Var(v)
+                    if !self.first_pass
+                        && matches!(self.vars.tp(*v), Type::Optional(_))
+                        && matches!(self.data.def(self.context).returned(), Type::Optional(_)) =>
+                {
+                    let held = self.vars.tp(*v).base().clone();
+                    Some(self.coalesce_not_null(&src, &held))
+                }
+                _ => None,
+            };
             *tail = crate::data::v_block(
                 ops,
                 Type::Reference(synthetic_d_nr, Deps::frame1(w)),
                 "synthetic_tuple_return",
             );
+            if let Some(present) = absent {
+                let built = std::mem::replace(tail, Value::Null);
+                *tail = crate::data::v_if(present, built, self.cl("OpNullRefSentinel", &[]));
+            }
             return;
         }
         let elements = match std::mem::replace(tail, Value::Null) {
