@@ -794,9 +794,10 @@ pub fn stdlib_cache_path(key: &[u8; 32]) -> std::path::PathBuf {
 /// Also the value the stdlib `cache_dir()` returns (`Stores::os_cache_dir_native`).
 #[must_use]
 pub fn cache_base_dir() -> std::path::PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
+    // A directory whose name is not UTF-8 is one no loft path reaches (`@FR-Path-Utf8`).
+    let named = |var: &str| std::env::var(var).ok().map(std::path::PathBuf::from);
+    named("XDG_CACHE_HOME")
+        .or_else(|| named("HOME").map(|h| h.join(".cache")))
         .unwrap_or_else(crate::platform::private_temp_dir)
         .join("loft")
 }

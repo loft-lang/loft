@@ -637,10 +637,11 @@ static char *loft_resolve_read(loft_cx *cx, loft_str raw) {
 #endif
 }
 
-/* file_access::given: a directory the OS hands the program, in the portable form. */
+/* file_access::given: a directory the OS hands the program, in the portable form, as text
+ * (`@FR-Path-Utf8`). */
 static loft_text loft_given(loft_cx *cx, const char *path) {
     char *p = loft_normalize(cx, loft_lit(cx, path, strlen(path)), "", 0);
-    loft_text t = loft_text_own(cx, loft_lit(cx, p, strlen(p)));
+    loft_text t = loft_text_from_cstr(cx, p);
     loft_path_free(cx, p);
     return t;
 }
@@ -2091,6 +2092,9 @@ static loft_text loft_program_directory(loft_cx *cx, loft_str sub) {
 static loft_text loft_os_cache_dir(loft_cx *cx) {
     loft_text t = { 0, 0, 0 };
     const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    /* A directory whose name is not UTF-8 is one no loft path reaches (`@FR-Path-Utf8`). */
+    if (x && !loft_utf8_valid(cx, (const unsigned char *) x, strlen(x))) x = 0;
+    if (h && !loft_utf8_valid(cx, (const unsigned char *) h, strlen(h))) h = 0;
     if (x) {
         loft_push_cstr(cx, &t, x);
     } else if (h) {
@@ -2147,8 +2151,12 @@ static loft_ref loft_env_variables(loft_cx *cx, uint32_t size) {
         const char *eq = strchr(*e, '=');
         if (!eq) continue;
         loft_ref el = loft_vec_append(cx, vec, size);
-        loft_set_text(cx, el, 0, loft_lit(cx, *e, (size_t) (eq - *e)));
-        loft_set_text(cx, el, 4, loft_lit(cx, eq + 1, strlen(eq + 1)));
+        /* `@FR-Path-Utf8` — what is not UTF-8 is shown as U+FFFD; an `=` is never part of that. */
+        loft_text pair = loft_text_from_cstr(cx, *e);
+        size_t at = (size_t) (strchr(pair.p, '=') - pair.p);
+        loft_set_text(cx, el, 0, loft_lit(cx, pair.p, at));
+        loft_set_text(cx, el, 4, loft_lit(cx, pair.p + at + 1, pair.len - at - 1));
+        loft_text_free(cx, &pair);
         loft_vec_finish(cx, vec);
     }
 #endif
@@ -2170,5 +2178,5 @@ static loft_text loft_env_variable(loft_cx *cx, loft_str name) {
     n[name.len] = 0;
     const char *v = getenv(n);
     free(n);
-    return loft_text_own(cx, v ? loft_lit(cx, v, strlen(v)) : loft_null_text(cx));
+    return loft_text_from_cstr(cx, v);
 }

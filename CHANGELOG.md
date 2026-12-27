@@ -722,6 +722,12 @@ program with a segmentation fault.
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
 
+**An argument that is not valid text no longer stops loft with a panic.**  `loft` given such a
+file or directory name, or run on a program that lies in such a directory, names it and ends with
+code 2.  A program is given its arguments, its environment and its directories with the
+replacement character for what is not text, the same interpreted and compiled: an argument was
+empty before, a variable null, and `env_variables()` and `directory()` stopped the program (#3154).
+
 **A narrow number that was given no value is 0.**  A field of type `i16`, `i8` or a `limit` that
 starts below zero, left out of a JSON text or given `null` there, or added by the program to an
 older store, read as the lowest number of its range (-32768 for an `i16`).  It now holds what a

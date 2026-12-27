@@ -52,7 +52,7 @@ fn main() {
     // panic message — the engine reports the fault as a `terminated` event instead.
     std::panic::set_hook(Box::new(|_| {}));
 
-    let args: Vec<String> = std::env::args().collect();
+    let args = loft::file_access::command_line();
     let stdlib = resolve_stdlib_dir();
     // `--lib <dir>` import paths so the debugged file can `use` libraries (the same
     // `use`-resolution `loft debug --rpc` gives); the client passes them in its adapter

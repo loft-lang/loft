@@ -1165,11 +1165,11 @@ impl Stores {
         self.store_mut(&vec).set_u32_raw(vec.rec, vec.pos, 0);
         #[cfg(not(feature = "wasm"))]
         for t in std::env::vars_os() {
-            let name = t.0.to_str().unwrap();
-            let value = t.1.to_str().unwrap();
+            // `@FR-Path-Utf8` — what is not UTF-8 is shown as U+FFFD.
+            let (name, value) = (t.0.to_string_lossy(), t.1.to_string_lossy());
             let elm = vector::vector_append(&vec, size, &mut self.allocations);
-            let n = self.store_mut(&vec).set_str(name);
-            let v = self.store_mut(&vec).set_str(value);
+            let n = self.store_mut(&vec).set_str(&name);
+            let v = self.store_mut(&vec).set_str(&value);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos, n);
             self.store_mut(&vec).set_u32_raw(elm.rec, elm.pos + 4, v);
             vector::vector_finish(&vec, &mut self.allocations);
@@ -1200,9 +1200,9 @@ impl Stores {
     #[cfg(not(feature = "wasm"))]
     #[must_use]
     pub fn os_variable(&mut self, name: &str) -> String {
-        std::env::var_os(name)
-            .and_then(|s| s.into_string().ok())
-            .unwrap_or_else(crate::text_null::null_string)
+        std::env::var_os(name).map_or_else(crate::text_null::null_string, |s| {
+            s.to_string_lossy().into_owned()
+        })
     }
 
     /**
@@ -1346,9 +1346,6 @@ impl Stores {
     through — read the subpath before overwriting.  It used to be cleared
     first, so `directory("sub")` silently ignored "sub" and returned the bare
     cwd, though the signature and docs have always offered the subpath.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_directory(s: &mut String) -> crate::keys::Str {
@@ -1359,9 +1356,6 @@ impl Stores {
     /**
     Get the home directory, with `s`'s incoming text appended as a subpath.
     See [`Stores::os_directory`] on why `s` is both argument and buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_home(s: &mut String) -> crate::keys::Str {
@@ -1373,9 +1367,6 @@ impl Stores {
     Get the executable's directory, with `s`'s incoming text appended as a
     subpath.  See [`Stores::os_directory`] on why `s` is both argument and
     buffer.
-
-    # Panics
-    When the OS provided incorrect variable values (non utf8 tokens inside it)
     */
     #[must_use]
     pub fn os_executable(s: &mut String) -> crate::keys::Str {
@@ -1385,16 +1376,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_directory` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the current directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_directory_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Ok(v) = std::env::current_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1608,16 +1596,13 @@ impl Stores {
 
     /// Native-codegen variant of `os_home` that returns an owned `String`.
     /// `sub` is the optional subpath argument (empty for none).
-    ///
-    /// # Panics
-    /// Panics if the home directory path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_home_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
         let base = {
             let mut s = String::new();
             if let Some(v) = dirs::home_dir() {
-                s += v.to_str().unwrap();
+                s += &v.to_string_lossy();
             }
             s
         };
@@ -1631,9 +1616,6 @@ impl Stores {
     ///
     /// Returns the DIRECTORY containing `current_exe()` (optionally joined with
     /// `sub`), matching `program_directory` and the wasm host.
-    ///
-    /// # Panics
-    /// Panics if the executable path contains non-UTF-8 characters.
     #[must_use]
     pub fn os_executable_native(sub: &str) -> String {
         #[cfg(not(feature = "wasm"))]
@@ -1642,7 +1624,7 @@ impl Stores {
             if let Ok(v) = std::env::current_exe()
                 && let Some(dir) = v.parent()
             {
-                s += dir.to_str().unwrap();
+                s += &dir.to_string_lossy();
             }
             s
         };

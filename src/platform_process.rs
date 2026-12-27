@@ -836,7 +836,7 @@ fn current_test_name() -> Option<String> {
     {
         return Some(name.to_string());
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = crate::file_access::command_line().split_off(1);
     if !args.iter().any(|a| a == "--exact") {
         return None;
     }
