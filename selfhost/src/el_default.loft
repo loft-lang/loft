@@ -4,6 +4,8 @@
 // Which variant an enum defaults to (`Data::default_variant`, `@FR-D-Enum`): the one answer
 // that `e?`, a field a constructor or a text leaves out, and through the type's row the run time
 // ask for.
+//
+// Part of the type resolver (`@I59`).
 
 use ir;
 use el;
