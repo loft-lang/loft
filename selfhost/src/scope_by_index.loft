@@ -407,7 +407,7 @@ fn fill(template: ir::Node, root: integer, holes: vector<integer>) -> ir::Node {
 
 // `Function::rename_binding`: variable `v` is named `nm` from here on, its old name let go where
 // it named `v`, a name `nm` held before now naming `v`.
-fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
+pub fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
   old = f.variables[v]!.name;
   kept: vector<ir::NameNr> = [];
   for x in f.names {
@@ -422,12 +422,12 @@ fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
   f.variables[v].made = made;
 }
 
-fn i32_type() -> ir::TypeT {
+pub fn i32_type() -> ir::TypeT {
   ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }
 }
 
 // `Data::add_ir_twin`: a definition `of`'s twin under `name`, no `pub` API, no parent.
-fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
+pub fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[of]!];
   b.data.definitions[t].name = name;

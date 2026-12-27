@@ -29,6 +29,13 @@ itself cannot store there.  The field now takes its default, and `#errors` names
 big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
 numbers are right.
 
+**An arm of a `parallel { }` block writes nothing from outside the block, by whatever name.**  Assigning an
+outer variable in an arm was refused already; changing it through a loop over it, an element, a link, a
+function or a closure was not.  Such a change stopped the interpreter, and a compiled program kept it or
+lost it by chance.  It is refused now, and so are a `return` in an arm and a `break` or `continue` of a
+loop around the block, which ended the arm alone on the interpreter and did not compile.  Change a copy
+made in the arm, or make the change before or after the block.
+
 **A package's sandbox policy judges its programs wherever they lie.**  `[sandbox]` in a `loft.toml` held
 for a program beside that file only: one in `src/`, where a package keeps its own, ran unjudged, though
 `loft test` did judge it.  A run, a build, `loft check`, `loft sandbox-check` and `loft debug` now take the
@@ -802,6 +809,14 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**What an arm of a `parallel { }` block makes is treated as anywhere else.**  A value with an
+`operator drop` made in an arm was let go without its `drop` (#3213), a closure in an arm that kept an
+element of an outer list left a copy behind (#3214), and two arms that each had a text of the same name
+could end the program on the interpreter (#3215).
+
+**Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
+when two of them did (#3230).
 
 **The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
 past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints

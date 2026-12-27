@@ -1102,14 +1102,13 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   }
 }
 
-// `@FR-O-Complete`, loft#3211 — the arms of a `parallel` block, each on a worker of its own.
-// What an arm mints ends with its worker, so only its `par` loops are followed: a way out of a
-// loop, or the arm's end, that leaves a loop's results standing hands them to the reader of the
-// loop around it.
+// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+// An arm is a call of a function that is followed as any other is (`scope_arm_bodies`).  An arm
+// still written out in this body makes values no release is placed for.
 pub fn par_arms(r: Run, arms: vector<ir::Node>) {
   for arm in arms {
-    if (par_arm(r, arm, 0, []) ?? 0) > 0 {
-      par_left(r, "the end of its arm");
+    if !(scope_fn::unspan(arm) is NdCall) {
+      add_finding(r, "leak", UMAX, "what an arm of a `parallel` block makes has no release");
     }
   }
 }
@@ -1118,78 +1117,6 @@ fn par_left(r: Run, how: text) {
   detail = "a path reaches {how} with the results of a `par` loop standing";
   r.par_left_found += [Finding { kind: "leak", site: UMAX, detail: detail, line: r.line }];
   add_finding(r, "leak", UMAX, detail);
-}
-
-// One node of an arm: `standing` counts the results made and not dropped, `loops` what it was
-// where each loop around the node began.  The count after the node, null where no path goes on.
-fn par_arm(r: Run, v: ir::Node, standing: integer, loops: vector<integer>) -> integer? {
-  match v {
-    NdParallel { arms } => {
-      par_arms(r, arms);
-      standing
-    },
-    NdCall { def_nr, args } => {
-      after = par_arm_steps(r, args, standing, loops);
-      if after == null {
-        return null;
-      }
-      name = r.b.data.definitions[def_nr]!.name;
-      if name.starts_with("n_parallel_queue") {
-        after! + 1
-      } else if name.starts_with("n_parallel_buf_drop") {
-        max(after! - 1, 0)
-      } else {
-        after
-      }
-    },
-    NdIf { cond, t, f: e } => {
-      c = par_arm(r, cond, standing, loops);
-      if c == null {
-        return null;
-      }
-      then = par_arm(r, t, c!, loops);
-      els = par_arm(r, e, c!, loops);
-      if then == null {
-        els
-      } else if els == null {
-        then
-      } else {
-        max(then!, els!)
-      }
-    },
-    NdLoop { block } => {
-      inside = loops;
-      inside += [standing];
-      if (par_arm_steps(r, block[0].operators, standing, inside) ?? 0) > standing {
-        par_left(r, "the next round of a loop");
-      }
-      standing
-    },
-    NdBreak { n } => par_arm_leaves(r, n, standing, loops),
-    NdContinue { n } => par_arm_leaves(r, n, standing, loops),
-    NdReturn => null,
-    _ => par_arm_steps(r, scope_fn::children(v), standing, loops)
-  }
-}
-
-fn par_arm_steps(r: Run, steps: vector<ir::Node>, standing: integer, loops: vector<integer>) -> integer? {
-  now = standing;
-  for step in steps {
-    after = par_arm(r, step, now, loops);
-    if after == null {
-      return null;
-    }
-    now = after!;
-  }
-  now
-}
-
-fn par_arm_leaves(r: Run, n: integer, standing: integer, loops: vector<integer>) -> integer? {
-  at = len(loops) - 1 - n;
-  if at >= 0 && standing > loops[at]! {
-    par_left(r, "a way out of a loop");
-  }
-  null
 }
 
 pub fn check_exit(r: Run, st: State, how: text) {

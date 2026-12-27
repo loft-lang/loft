@@ -111,6 +111,12 @@ impl Parser {
                 self.rv_arm(then);
                 self.rv_arm(other);
             }
+            // Each arm of a `parallel` block is a statement of its own.
+            Value::Parallel(arms) => {
+                for arm in arms {
+                    self.rv_node(arm, &Type::Void);
+                }
+            }
             // The bound value itself is handed on; what it reads is not.
             Value::Set(x, value) => {
                 let x_tp = self.vars.tp(*x).clone();

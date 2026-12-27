@@ -4833,8 +4833,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {
-    x.gen_decls += armed[0]!;
-    x.gen_bodies += armed[1]!;
+    arm_decls = resolve_tuples(x, armed[0]!);
+    x.gen_decls += arm_decls;
+    arm_bodies = resolve_tuples(x, armed[1]!);
+    x.gen_bodies += arm_bodies;
   }
   if len(closed) == 2 {
     decls = resolve_tuples(x, closed[0]!);

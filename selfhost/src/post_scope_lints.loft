@@ -24,6 +24,7 @@ use scope_nested_refs;
 use scope_kept_closure;
 use scope_loop_captures;
 use scope_reshape_refusals;
+use scope_par_writes;
 use scope_handoff;
 use post_scope_dead_stores;
 use scope_view_walk;
@@ -2325,6 +2326,13 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
       std_end = sd#index + 1;
     } else {
       break;
+    }
+  }
+  // `@FR-C-Arms` — an arm that writes what is around its block.  (The elaborator's own refusal
+  // names the local the arm assigns; this one the ways round it.)
+  if !diagnostics::has_errors(e.diags) {
+    for aw in scope_par_writes::arm_write_refusals(b, std_end) {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", aw.message, aw.file, aw.line, 1);
     }
   }
   // `@FR-B-Ref-Reshape` — a call handed both a container and a reference into it.
