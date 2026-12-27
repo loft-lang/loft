@@ -576,40 +576,82 @@ _HARNESS_MEMO = {}
 HARNESS_PROGRAM = "fn twice(n: integer) -> integer { n * 2 }\nfn main() { println(\"{twice(21)}\"); }\n"
 
 
+def _made_once(name, made_from, make):
+    """`target/selfhost-tools/<name>-<key>`, filled by `make(directory)` the first time.  One
+    directory per loft and `made_from`, so a test's environment, which its stage records are keyed
+    by, is the same in every run."""
+    with open(HARNESS_LOFT, "rb") as fh:
+        key = hashlib.sha256(fh.read() + made_from).hexdigest()[:16]
+    where = os.path.join(ROOT, "target", "selfhost-tools", f"{name}-{key}")
+    if not os.path.isdir(where):
+        os.makedirs(os.path.dirname(where), exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".harness-", dir=os.path.dirname(where))
+        failure = make(tmp)
+        if failure:
+            shutil.rmtree(tmp, ignore_errors=True)
+            sys.exit(failure)
+        try:
+            os.rename(tmp, where)
+        except OSError:
+            # Another check on this tree made it first.
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not os.path.isdir(where):
+                raise
+    return where
+
+
 def _harness_images(env):
     """The image pair `tests/selfhost.rs` hands the port's own tests: the image of a program with
-    `fn twice` and `fn main`, and a file that is no image.  One directory per loft, so a test's
-    environment, which its stage records are keyed by, is the same in every run."""
+    `fn twice` and `fn main`, and a file that is no image."""
+    def make(tmp):
+        prog = os.path.join(tmp, "prog.loft")
+        with open(prog, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(HARNESS_PROGRAM)
+        with open(os.path.join(tmp, "not.store"), "wb") as fh:
+            fh.write(b"not a store")
+        r = subprocess.run([HARNESS_LOFT, "--emit-image", os.path.join(tmp, "prog.store"), prog],
+                           env={**env, "LOFT_NO_CACHE": "1"}, capture_output=True, text=True)
+        return "" if r.returncode == 0 else (
+            f"loft --emit-image wrote no image for the port's tests: {r.stderr.strip()}")
+
     with _HARNESS_LOCK:
-        if not _HARNESS_MEMO:
-            with open(HARNESS_LOFT, "rb") as fh:
-                key = hashlib.sha256(fh.read() + HARNESS_PROGRAM.encode("utf-8")).hexdigest()[:16]
-            where = os.path.join(ROOT, "target", "selfhost-tools", f"harness-images-{key}")
-            if not os.path.isdir(where):
-                os.makedirs(os.path.dirname(where), exist_ok=True)
-                tmp = tempfile.mkdtemp(prefix=".harness-", dir=os.path.dirname(where))
-                prog = os.path.join(tmp, "prog.loft")
-                with open(prog, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(HARNESS_PROGRAM)
-                with open(os.path.join(tmp, "not.store"), "wb") as fh:
-                    fh.write(b"not a store")
-                r = subprocess.run([HARNESS_LOFT, "--emit-image", os.path.join(tmp, "prog.store"), prog],
-                                   env={**env, "LOFT_NO_CACHE": "1"}, capture_output=True, text=True)
-                if r.returncode != 0:
-                    shutil.rmtree(tmp, ignore_errors=True)
-                    sys.exit(f"loft --emit-image wrote no image for the port's tests: {r.stderr.strip()}")
-                try:
-                    os.rename(tmp, where)
-                except OSError:
-                    # Another check on this tree made it first.
-                    shutil.rmtree(tmp, ignore_errors=True)
-                    if not os.path.isdir(where):
-                        raise
-            _HARNESS_MEMO.update({
+        if "images" not in _HARNESS_MEMO:
+            where = _made_once("harness-images", HARNESS_PROGRAM.encode("utf-8"), make)
+            _HARNESS_MEMO["images"] = {
                 "LOFT_SELFHOST_IMAGE": os.path.join(where, "prog.store"),
                 "LOFT_SELFHOST_NOT_AN_IMAGE": os.path.join(where, "not.store"),
-            })
-    return _HARNESS_MEMO
+            }
+    return _HARNESS_MEMO["images"]
+
+
+def _harness_kernels(env):
+    """`LOFT_SELFHOST_KERNELS` for the port's own tests: `<kernel>.c`, the C the Rust compiler
+    writes for each program of `selfhost/kernels/`, as `tests/selfhost.rs` makes it.   Its other
+    kinds (the images, the slots, the C tables) are not made here: a test that reads one of those
+    needs it added to `one`."""
+    kernels = sorted(glob.glob(os.path.join(ROOT, "selfhost", "kernels", "*.loft")))
+
+    def one(tmp, kernel):
+        stem = os.path.splitext(os.path.basename(kernel))[0]
+        r = subprocess.run([HARNESS_LOFT, "--emit-c", os.path.join(tmp, f"{stem}.c"), kernel],
+                           cwd=ROOT, env={**env, "LOFT_NO_CACHE": "1", "LOFT_NO_COMPLETE_WRITE": "1"},
+                           capture_output=True, text=True)
+        return "" if r.returncode == 0 else (
+            f"loft wrote no C for the kernel {stem} the port's tests read: {r.stderr.strip()}")
+
+    def make(tmp):
+        with cf.ThreadPoolExecutor(4) as pool:
+            return next(filter(None, pool.map(lambda k: one(tmp, k), kernels)), "")
+
+    with _HARNESS_LOCK:
+        if "kernels" not in _HARNESS_MEMO:
+            made_from = b""
+            for source in kernels + sorted(glob.glob(os.path.join(ROOT, "default", "*.loft"))):
+                with open(source, "rb") as fh:
+                    made_from += source.encode("utf-8") + b"\0" + fh.read() + b"\0"
+            _HARNESS_MEMO["kernels"] = {
+                "LOFT_SELFHOST_KERNELS": _made_once("harness-kernels", made_from, make)}
+    return _HARNESS_MEMO["kernels"]
 
 
 def _base_cell_env_for(src, base_env):
@@ -619,6 +661,8 @@ def _base_cell_env_for(src, base_env):
         cenv.pop("LOFT_NO_WARNINGS", None)
     if "LOFT_SELFHOST_IMAGE" in src:
         cenv.update(_harness_images(base_env))
+    if "LOFT_SELFHOST_KERNELS" in src:
+        cenv.update(_harness_kernels(base_env))
     m = STORE_LIMIT_RE.search(src)
     if m:
         cenv["LOFT_STORE_LIMIT"] = m.group(1)
