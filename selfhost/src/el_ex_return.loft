@@ -314,6 +314,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         }
       }
     }
+    // (A nullable result's branch of fresh literals, no exit holding the buffer yet: the tail
+    // decides, as it does about one literal.)
+    if result is TyOptional && el_types::base(result) is TyVector && literals_wait(e, vars, v.code) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     // (`return <branch>` with a call arm: `Bind` on the call's own work ref, which the buffer takes
     // the place of on the second pass, every other arm copied in, `deliver_mid_vector_returns`.)
     if el_types::base(result) is TyVector && branch_value(el_ir::unspan(v.code)) && el::def(e, e.context).def_type != el::DT_GENERIC && (len(el_ex_deliver::arm_call_refs(e, vars, v.code)) > 0 || (result is TyOptional && !e.first_pass && !literals_wait(e, vars, v.code))) {
@@ -1511,6 +1516,21 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: bound! }, ir::TyNever);
     }
   }
+  // A struct enum's branch with a named local among its arms: the local is a variant's record, no
+  // shape the buffer can be renamed onto, so each arm is copied into the buffer once it is chosen
+  // (`RetPromotion::Bind`, `materialize_view_arms`).  The first pass only binds the buffer: its
+  // arms are not all built yet.
+  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
+    copied = if e.first_pass { if owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
+    if copied != null {
+      el_trace::retpromo(e, vars, first_arm_local(vars, x), "Bind");
+      ea = attr_nr(el::def(e, d), "__retbuf");
+      if ea >= 0 {
+        borrow_attrs(e, [ea]);
+      }
+      return ex(ir::NdReturn { inner: copied! }, ir::TyNever);
+    }
+  }
   if e.first_pass {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
@@ -1548,21 +1568,6 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
         borrow_attrs(e, [ra]);
       }
       return ex(ir::NdReturn { inner: rename_var(v.code, arm_ref, buf) }, ir::TyNever);
-    }
-  }
-  // A struct enum's branch with a named local among its arms: the local is a variant's record, no
-  // shape the buffer can be renamed onto, so each arm is copied into the buffer once it is chosen
-  // (`RetPromotion::Bind`, `materialize_view_arms`).
-  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
-    // (The first pass only binds the buffer: its arms are not all built yet.)
-    copied = if e.first_pass { if owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
-    if copied != null {
-      el_trace::retpromo(e, vars, first_arm_local(vars, x), "Bind");
-      ea = attr_nr(el::def(e, d), "__retbuf");
-      if ea >= 0 {
-        borrow_attrs(e, [ea]);
-      }
-      return ex(ir::NdReturn { inner: copied! }, ir::TyNever);
     }
   }
   // A branch whose every arm answers a record local of the body, or a call's fresh record in
