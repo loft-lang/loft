@@ -1208,7 +1208,14 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => if el_types::is_unknown(inner) { "vector" } else { "vector<{source_type_name(e, inner)}>" },
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
-    TyFunction { args, result } => "fn({[for a in args { source_type_name(e, a) }].join(", ")}){if (result is TyVoid) { "" } else { " -> {source_type_name(e, result)}" }}",
+    TyFunction { args, result, consts } => {
+      pnames = [for a in args { "{if ((consts >> a#index) & 1) == 1 { "const " } else { "" }}{source_type_name(e, a)}" }];
+      // (`-> &T` and `-> const T` are other types than `-> T`, @FR-B-RefType-Return.)
+      placed = ((consts >> 32) & 1) == 1;
+      answer = if placed { el_types::peel_link(result) } else { result };
+      mark = "{if ((consts >> 33) & 1) == 1 { "const " } else { "" }}{if placed { "&" } else { "" }}";
+      "fn({pnames.join(", ")}){if (result is TyVoid) { "" } else { " -> {mark}{source_type_name(e, answer)}" }}"
+    },
     TyIterator { step, keeps } => {
       ks: vector<text> = [];
       if (keeps & 1) != 0 { ks += ["#count"]; }
