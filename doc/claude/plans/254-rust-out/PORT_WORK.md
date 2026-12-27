@@ -225,9 +225,9 @@ Done, each with a test that is red on its fault:
 
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
-read under another spelling.  Four things are left:
+read under another spelling.  A program written with `--out` now carries the libraries its packages ship
+and opens them from beside itself (`selfhost/tests/out_libraries_test.loft`).  Three things are left:
 
-- a program written with `--out` does not carry the libraries its packages ship;
 - the interpreter looks a symbol up in the first library that has it, not in its own package's;
 - a symbol a package's own shim defines still counts as one its optional library must have;
 - on an Apple ARM machine the interpreter passes a ninth and later argument in 8 bytes each, where that

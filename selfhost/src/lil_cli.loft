@@ -1265,7 +1265,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   } else {
     lil_c_driver::TIER_CHECK
   };
-  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs);
+  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs, has_dist_dir);
   if !built.ok {
     if built.stderr != "" {
       eprint(built.stderr);
@@ -1278,7 +1278,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return 0;
   }
   if has_dist_dir {
-    return lil_c_driver::write_dist(built.exe_path, file_name, dist_dir);
+    return lil_c_driver::write_dist(built, file_name, dist_dir);
   }
   // What a program that is edited while it runs asks its next instance of.
   for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
