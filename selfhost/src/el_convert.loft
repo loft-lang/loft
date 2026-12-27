@@ -661,6 +661,11 @@ pub fn variable_widening(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
 // conversion (`convert_value`), then the range guard of a store into a
 // slot that declares one — a `??` in the value is guarded inside instead.
 pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
+  // `@FR-G-Mono` — a value is stored into the element of a template's `vector<T?>` as the `T?` it
+  // is: how the slot holds it is the instance's to say (`nullable_element_write`).
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert(e, vars, code, src, el_types::element_type(e, should), explicit);
+  }
   if !explicit && !e.first_pass {
     g = guard_discharge(e, vars, code, should);
     if g != null {
@@ -1569,7 +1574,8 @@ fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
 // `convert_store`: a tuple member by member, a `τ?` value, a bare `null`.  Answers whether the
 // store was refused.
 pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, what: text, at: integer) -> boolean {
-  if e.first_pass {
+  // (The element of a template's `vector<T?>` holds absence by its declaration.)
+  if e.first_pass || el_types::stores_nullable(e, target_tp) {
     return false;
   }
   vm = tuple_members(e, value_tp);
@@ -2067,6 +2073,9 @@ pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
 // as it is.
 #long "inherited"
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
+  if el_types::stores_nullable(e, should) && !el_types::stores_nullable(e, src) {
+    return convert_store(e, vars, code, src, el_types::element_type(e, should), quiet);
+  }
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
     lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };

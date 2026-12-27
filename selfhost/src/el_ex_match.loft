@@ -3541,7 +3541,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
   es = if sed >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
-  named_t = if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm };
+  named_t = el_types::element_type(e, if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm });
   ln = el::cl(e, "OpLengthVector", [ir::NdVar { n: sv }]);
   base = cur[3]!;
   cond: ir::Node? = null;

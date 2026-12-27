@@ -1419,7 +1419,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // its absence read through the tag when it leaves the slot: wrapped, it is the `τ??`
   // `@FR-N-Idem` forbids, and a local bound to it is typed apart from a constant index's read.
   tagged_elem = match t { TyEnum { is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false };
-  if may_miss && !(t is TyOptional) && !tagged_elem {
+  if may_miss && !(t is TyOptional) && !tagged_elem && !el_types::stores_nullable(e, t) {
     t = ir::TyOptional { inner: t };
   }
   code = if record && !e.first_pass && el_ex_substitute::linked_record(e, inner) { el::cl(e, "OpVectorRef", [x.code, i.code]) } else { el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: size }, i.code]) };
@@ -1445,7 +1445,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at - 1), inner: code };
   }
-  ex(code, t)
+  element_value(e, ex(code, t))
 }
 
 // The items of a literal appended to a keyed local (`parse_vector_inner` with `is_var`), or the

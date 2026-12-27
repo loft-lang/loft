@@ -1835,6 +1835,14 @@ pub fn element_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
   t
 }
 
+// Is `t` the element of a template's `vector<T?>`, whose value `element_type` spells apart?
+pub fn stores_nullable(e: el::El, t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyReference { n } => element_holder_var(e, n) >= 0,
+    _ => false
+  }
+}
+
 // `Data::nullable_element`: the element a written `vector<τ?>` has for `t` = `τ?` (`@FR-L-Null-Tag`,
 // `@FR-G-Mono`).  A record of the program is stored tagged, one on a size cycle as its link word, a
 // template's `T?` under the holder each instance binds; every other keeps its own null.

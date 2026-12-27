@@ -1588,7 +1588,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdVar { n: v }, if t is TyOptional { ir::TyOptional { inner: bare } } else { bare });
     }
   }
-  ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) })
+  // An element of a template's `vector<T?>` a callback was handed reads as its `T?`.
+  element_value(e, ex(ir::NdVar { n: v }, if is_text && into { t } else { el_types::with_deps(t, [v]) }))
 }
 
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a

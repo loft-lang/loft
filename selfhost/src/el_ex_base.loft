@@ -2372,12 +2372,22 @@ pub fn type_var_elem_stride(e: el::El, elm: ir::TypeT) -> integer? {
   null
 }
 
+// `Parser::element_value`: the value an element of a template's `vector<T?>` reads as, `T?`; the
+// slot `x` reads has the form each instance binds.  Every other element is `x` itself.
+pub fn element_value(e: el::El, x: Ex) -> Ex {
+  if !el_types::stores_nullable(e, x.tp) {
+    return x;
+  }
+  t = el_types::element_type(e, x.tp);
+  ex(el_ir::v_block([x.code], t, "tvelemread"), t)
+}
+
 // An element of the slice subject read at `at` (`OpGetVector(…)`): a struct enum's record in its
 // slot (`OpGetField(…, 0, T)`), a scalar or a text read at 0.
 pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
   // `@FR-G-Mono`: a type variable's element stays bare at its stride marker until monomorph binds it.
   if type_var_elem_stride(e, elm) != null {
-    return at;
+    return element_value(e, ex(at, elm)).code;
   }
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
