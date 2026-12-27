@@ -534,6 +534,8 @@ reassignment from a call that reads the local and answers a borrowed view copies
 can never be the local's own store (`re_arm`); `LOFT_NO_FRESH_COPY_OF_VIEW=1` keeps the plain
 pass-through.  A fresh-returning generic instance copies a NULLABLE parameter it hands back too
 (`copy_param_returns_of_fresh_instance`); `LOFT_NO_NULLABLE_PARAM_RETURN_COPY=1` hands it back raw.
+It copies every returned part of a store the instance keeps as well (`views_kept_store`): a member
+of a tuple or a record, by whatever name, arm, block or handed-back call it reaches the return.
 An owning record local rebound from a value that reads it and answers a view (`x = x.next ?? y`)
 copies into a fresh store (`re_arm`, and the C writer's `reading_view_copy`, one test:
 `bind_lowering::answers_a_view_to_copy`); `LOFT_NO_READING_VIEW_COPY=1` binds the view.  A diverging

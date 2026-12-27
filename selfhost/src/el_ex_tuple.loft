@@ -1032,6 +1032,44 @@ pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: in
   ex(el_ir::v_block([el_ir::v_set(tmp, dbref), ir::NdTuple { items: items }], bt, "tuple_unbox"), ir::TyTuple { elems: mtps })
 }
 
+// The work-refs the unboxes `n` answers bind, one per arm of a branch.
+pub fn unbox_sources(n: ir::Node, out: vector<integer>) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 0 {
+        return out;
+      }
+      if bl.name == "tuple_unbox" {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { var } => out + [var], _ => out };
+      }
+      unbox_sources(el_ir::last(bl.operators), out)
+    },
+    NdInsert { items } => if len(items) == 0 { out } else { unbox_sources(el_ir::last(items), out) },
+    NdIf { cond: _, t, f } => unbox_sources(f, unbox_sources(t, out)),
+    _ => out
+  }
+}
+
+// `t` as a read of the records `held` name; a tuple in a tuple reads its members there.
+fn member_view(t: ir::TypeT, held: vector<integer>) -> ir::TypeT {
+  match t {
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { member_view(m, held) }] },
+    _ => if heap_def(t) >= 0 || el_types::is_collection(el_types::base(t)) { el_types::with_deps(t, held) } else { t }
+  }
+}
+
+// `unboxed_member_types` (`@FR-B-View`): the members `elems` a tuple local bound from `code` has,
+// each a read of the record the unbox's work-ref keeps.  Any other `code` answers `elems`.
+pub fn unboxed_member_types(code: ir::Node, elems: vector<ir::TypeT>) -> vector<ir::TypeT> {
+  none: vector<integer> = [];
+  held = unbox_sources(code, none);
+  if len(held) == 0 || env_variable("LOFT_NO_UNBOX_MEMBER_DEPS") != null {
+    return elems;
+  }
+  [for m in elems { member_view(m, held) }]
+}
+
 // `block_result`'s `arm_of_sibling` boxed-tuple conversions (loft#1350): a stack-tuple arm
 // meeting a sibling's `__tuple<…>` record is boxed into a fresh work ref (`boxed_arm_w`), and a
 // `__tuple<…>` arm meeting a sibling's stack tuple is unboxed (`unboxes_stored_tuple`).
@@ -2214,7 +2252,10 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
       }
       has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
-        if !has_lc {
+        // (An instance still at a type variable — `mix<integer, T>`, called inside a generic —
+        // answers as its template does: whether the shape is boxed turns on what `T` becomes,
+        // and the real instance is asked again, `unbox_record_answers`.)
+        if !has_lc || el_types::any_names_type_var(e, clean) {
           return returned;
         }
         td0 = el_types::tuple_def(e, clean, pos);
@@ -2443,7 +2484,7 @@ pub fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boo
   }
 }
 
-fn rewrite_tail_tuple_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, synth: integer) -> ir::Node {
+pub fn rewrite_tail_tuple_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, synth: integer) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tail_tuple_with_w(e, vars, inner, w, synth) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: rewrite_tail_tuple_with_w(e, vars, t, w, synth), f: rewrite_tail_tuple_with_w(e, vars, f, w, synth) },

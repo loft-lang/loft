@@ -14436,6 +14436,16 @@ impl Data {
         let mut types: Vec<Type> = def.attributes.iter().map(|a| a.typedef.clone()).collect();
         types.push(def.returned.clone());
         types.extend((0..vars.count()).map(|v| vars.tp(v).clone()));
+        // A member read of a call's answer (`mix(7, y).1`) names its tuple in the body alone.
+        def.code.walk(&mut |v| {
+            if let Value::Block(b) = v
+                && b.name == TV_FIELD
+                && let Some(Value::Int(open)) = b.operators.first()
+                && let Ok(open) = u32::try_from(*open)
+            {
+                types.push(Type::Reference(open, Deps::none()));
+            }
+        });
         let mut out: Vec<u32> = Vec::new();
         let mut walked = 0;
         loop {

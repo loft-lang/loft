@@ -382,16 +382,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     te = match lhs { TyTuple { elems } => elems, _ => [] };
     xc = x.code;
     xtp = lhs;
-    vec_elem = calls(e, el_ir::unspan(xc), "OpGetVector") || calls(e, el_ir::unspan(xc), "OpGetVectorNullable") || calls(e, el_ir::unspan(xc), "OpVectorRef") || calls(e, el_ir::unspan(xc), "OpVectorRefNullable");
-    if len(te) > 0 && vec_elem {
-      utd = el_types::tuple_def_of(e, [for m in te { el_types::without_deps(m) }]);
-      if utd >= 0 {
-        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(xc), utd, te, force_p1: true);
-        if ub != null {
-          xc = el_ir::respan(xc, ub!.code);
-          xtp = ub!.tp;
-        }
-      }
+    ube = unbox_tuple_element(e, vars, xc, te);
+    if ube != null {
+      xc = ube!.code;
+      xtp = ube!.tp;
     }
     dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
     if dc_t == null {
@@ -1590,6 +1584,15 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if !e.first_pass && nn_field != "" && !(x.tp is TyOptional) {
     el::diag_warn(e, "redundant-present", at, "Redundant `!` — '{nn_field}' is 'not null', so it is never absent");
   }
+  match el_types::base(x.tp) {
+    TyTuple { elems } => {
+      ubp = unbox_tuple_element(e, vars, x.code, elems);
+      if ubp != null {
+        x = ubp!;
+      }
+    },
+    _ => {}
+  }
   b = el_types::base(x.tp);
   // `@FR-F-Order` — a `τ?` whose `τ` is declared further down is unknown inside its `?` on
   // the first pass, as a wholly unknown subject is above: the second pass reads it.
@@ -1604,7 +1607,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) {
+    // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
@@ -1698,6 +1702,21 @@ pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT) -> ir::TypeT {
     NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && loft_defined(el::def(e, def_nr)) { el_types::without_deps(b) } else { b },
     _ => b
   }
+}
+
+// A vector's tuple element read as the stack tuple, its members borrowing the vector; null where
+// `code` reads no element, or the tuple has no record yet.
+fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: vector<ir::TypeT>) -> Ex? {
+  u = el_ir::unspan(code);
+  if len(elems) == 0 || !(calls(e, u, "OpGetVector") || calls(e, u, "OpGetVectorNullable") || calls(e, u, "OpVectorRef") || calls(e, u, "OpVectorRefNullable")) {
+    return null;
+  }
+  td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+  if td < 0 {
+    return null;
+  }
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
+  if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.

@@ -758,6 +758,19 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A generic that reads a tuple answered by another generic gets its members.**  With
+`fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`
+or `pair(x, y).1` read wrong members or crashed at a text, a record or a vector.  The same holds
+where one member has a known type (`(integer, T)`).
+
+**A generic writes a whole tuple through a link.**  `fn put<T>(w: &(T, T), x: T) { w = (x, x); }` wrote
+the members at the wrong places.
+
+**A generic that answers a part of its own record gives the caller a value of its own.**  In
+`b = D { c: x, d: y }; b.d` the part was read after `b` was released, where `T` was a record, a vector
+or a keyed collection; the same part by a name, an arm, a loop, a member of a tuple, or through another
+generic that hands it back.  It is a copy now, as in the same function written at one type.
+
 **A tuple with a text keeps it when a later argument runs statements.**  Natively, in
 `read(x, { w = "{n}"; (n, w) })` the text of `x` was released during the call, and `x` had lost it
 afterwards.

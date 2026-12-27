@@ -28,6 +28,28 @@ use el_definitions;
 use diagnostics;
 use el_ex_substitute;
 
+// `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
+// its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
+pub fn open_identity(e: el::El, t: ir::TypeT) -> text {
+  if el_types::type_var(e, el_types::base(t)) >= 0 {
+    return match el_types::base(t) { TyReference { n } => el::def(e, n).name, _ => "" };
+  }
+  match t {
+    TyTuple { elems } => {
+      parts: vector<text> = [];
+      for m in elems {
+        sp = open_identity(e, el_types::without_deps(m));
+        if sp == "" {
+          return "";
+        }
+        parts += [sp];
+      }
+      "__tuple<{join(parts, ",")}>"
+    },
+    _ => identity(e, t)
+  }
+}
+
 // `Data::identity_spelling`: what tells one type from another in a definition key — the alias
 // or the range of an integer with its forced width, a struct or an enum by its name, a vector by
 // its element.  "" for a type this port spells no identity for.
