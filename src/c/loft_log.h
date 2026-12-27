@@ -291,6 +291,7 @@ static void loft_log_init(loft_cx *cx) {
     const char *env;
     char *text, *conf_dir;
     loft_log_conf *cf;
+    loft_word now;
     if (!loft_once_begin(&loft_lg.ready)) return;
     /* Read once, here: asked before the test above, it scanned the environment on every
      * log call (most of a call's cost with logging off). */
@@ -313,7 +314,8 @@ static void loft_log_init(loft_cx *cx) {
     if (!text) { free(loft_lg.file); loft_lg.file = 0; }
     free(text);
     loft_lg.base = loft_log_source_base(cx);
-    LOFT_PUB_SET(loft_lg.checked_us, loft_now_us(cx));
+    now = loft_now_us(cx);
+    LOFT_PUB_SET(loft_lg.checked_us, now);
     LOFT_PUB_SET(loft_lg.conf, cf);
     loft_once_end(&loft_lg.ready);
 }
@@ -410,13 +412,14 @@ static void loft_log_open(loft_cx *cx, const char *path) {
 static void loft_log_sized(loft_cx *cx, const char *path) {
     FILE *f = fopen(path, "rb");
     long at = 0;
+    uint32_t today = loft_log_clock(cx, 0);
     if (f) {
         fseek(f, 0, SEEK_END);
         at = ftell(f);
         fclose(f);
     }
     LOFT_PUB_SET(loft_lg.size, at > 0 ? (uint64_t) at : 0);
-    LOFT_PUB_SET(loft_lg.ymd, loft_log_clock(cx, 0));
+    LOFT_PUB_SET(loft_lg.ymd, today);
 }
 
 /* The log and its archives moved up one: the oldest deleted, each `<stem>.<i><ext>` to the next,
