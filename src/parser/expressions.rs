@@ -908,6 +908,7 @@ impl Parser {
         // pass before the work_texts null-init loop below, so the synthesized
         // temps get null-inited + slot-allocated + freed like any work-text.
         if !self.first_pass {
+            self.check_held_defaults(&v);
             self.wrap_value_text_dest(&mut v);
         }
         self.fill_buffer_bound_to_forwarder(&mut v);
@@ -16391,6 +16392,8 @@ use a separate collection or add after the loop"
                 name,
                 crate::variables::FnSources {
                     unnamed: true,
+                    made: lambda.into_iter().collect(),
+                    opaque: lambda.is_none(),
                     ..Default::default()
                 },
             );
@@ -16471,10 +16474,13 @@ use a separate collection or add after the loop"
         self.vars.restore_mentions(name, self.vars.save_mentions(w));
         self.vars
             .note_fn_lambda(name, self.vars.fn_lambda_of(w).filter(|&d| d != u32::MAX));
+        let made = self.vars.fn_lambda_of(w).filter(|&d| d != u32::MAX);
         self.vars.note_fn_sources(
             name,
             crate::variables::FnSources {
                 unnamed: true,
+                made: made.into_iter().collect(),
+                opaque: made.is_none(),
                 ..Default::default()
             },
         );
@@ -17023,9 +17029,18 @@ fn assigned_fn_sources(
             }
             Value::Insert(ops) if !ops.is_empty() => tail(&ops[ops.len() - 1], data, out),
             Value::Null => {}
-            Value::Int(d) if !captures(i64::from(*d)) => out.plain = true,
-            Value::FnRef(d, _, _) if !captures(i64::from(*d)) => out.plain = true,
-            _ => out.unnamed = true,
+            Value::Int(d) | Value::FnRef(d, _, _) if *d >= 0 => {
+                out.made.push(*d as u32);
+                if captures(i64::from(*d)) {
+                    out.unnamed = true;
+                } else {
+                    out.plain = true;
+                }
+            }
+            _ => {
+                out.unnamed = true;
+                out.opaque = true;
+            }
         }
     }
     match code.unspan() {

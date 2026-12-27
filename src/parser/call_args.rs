@@ -1304,10 +1304,22 @@ impl Parser {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn add_defaults(
         &mut self,
         d_nr: u32,
+        actual: &mut Vec<Value>,
+        all_types: &mut Vec<Type>,
+    ) {
+        self.add_defaults_to(d_nr, usize::MAX, actual, all_types);
+    }
+
+    /// [`Self::add_defaults`] for the first `params` parameters of `d_nr`: a call through a
+    /// variable fills no hidden one (`@FR-F-Default-Held`).
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    pub(super) fn add_defaults_to(
+        &mut self,
+        d_nr: u32,
+        params: usize,
         actual: &mut Vec<Value>,
         all_types: &mut Vec<Type>,
     ) {
@@ -1356,7 +1368,8 @@ impl Parser {
                 usize::MAX
             };
             (attrs.len() - trailing).min(declared).max(actual.len())
-        };
+        }
+        .min(params.max(actual.len()));
         // Extend to full parameter count so we can fill gaps from named arguments.
         while actual.len() < arity {
             actual.push(Value::Null);
