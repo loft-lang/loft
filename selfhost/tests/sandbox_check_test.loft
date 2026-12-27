@@ -75,3 +75,10 @@ fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn push(n: integer) -> integer {{ n }}\nfn f() -> integer {{ push(1) }}\n");
   assert(s.code == 1 && s.out.contains("\"fn:push\"") && s.out.contains("do NOT"), "a helper of its own: {s.out}");
 }
+
+// A list of a `loft.toml` may stand on several lines.  The port read the first alone, so a sandbox
+// written so held nothing and said nothing.
+fn test_a_list_on_several_lines_guards_as_one_line_does() {
+  s = checked("\n  \"fn:other\", # not this one\n  \"fn:f\" # but this\n", "", "fn f() -> integer {{ mtime(\"x\") }}\n");
+  assert(s.code == 1 && s.out.contains("`mtime`"), "guarded: {s.out}");
+}

@@ -13,6 +13,7 @@
 // `--generate-log-config`, `--migrate-long`, and project subcommands (`new`, `cache`, `develop`,
 // `doc`, `build`, `check`).
 
+use lil_exit;
 use ir;
 use load;
 use per_file;
@@ -1042,7 +1043,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
           lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
         };
         if drc != 0 {
-          host_rc = lil_test_run::worse_exit_code(host_rc, 1);
+          host_rc = lil_exit::worst(host_rc, 1);
         }
       }
     }

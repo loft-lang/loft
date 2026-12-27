@@ -23,6 +23,10 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A compiled program started by another compiled loft program lies in its own directory.**  Its
+relative paths read and wrote beside the program that started it, over a file of the same name there.
+A program that relied on that now names the other directory itself (loft#3178).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -733,6 +737,15 @@ release refuses it and says so, rather than reading it wrong.
 the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
 a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
 and what is there.
+
+**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
+the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
+Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
+hold until now may be refused.
+
+**A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
+`c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or
+cut in two, and the script was refused.  The interactive prompt waited for more after such a line.
 
 **A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
 an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,

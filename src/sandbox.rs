@@ -289,11 +289,8 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
 pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     let mut config = SandboxConfig::default();
     let mut section = String::new();
-    for line in content.lines() {
-        let line = strip_comment(line).trim();
-        if line.is_empty() {
-            continue;
-        }
+    for line in statements(content) {
+        let line = line.as_str();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name.trim().to_string();
             // A named profile section pre-registers the profile so an empty
@@ -334,6 +331,50 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     config
 }
 
+/// What `content` says, one section or `key = value` each, without comments and empty lines.  A
+/// list may stand on several lines and is one of them here: read line by line, its first line
+/// designated nothing and the script ran unguarded (loft#3175).
+fn statements(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = String::new();
+    for line in content.lines() {
+        let line = strip_comment(line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let whole = if open.is_empty() {
+            line.to_string()
+        } else {
+            format!("{open} {line}")
+        };
+        if (!open.is_empty() || !line.starts_with('[')) && open_brackets(&whole) > 0 {
+            open = whole;
+        } else {
+            open.clear();
+            out.push(whole);
+        }
+    }
+    // A list nothing closes still designates what it names.
+    if !open.is_empty() {
+        out.push(open);
+    }
+    out
+}
+
+/// How far the brackets of `text` that lie in no string stay open.
+fn open_brackets(text: &str) -> i32 {
+    let mut in_quotes = false;
+    text.chars().fold(0, |depth, c| match c {
+        '"' => {
+            in_quotes = !in_quotes;
+            depth
+        }
+        '[' | '{' if !in_quotes => depth + 1,
+        ']' | '}' if !in_quotes => depth - 1,
+        _ => depth,
+    })
+}
+
 /// Drop a trailing `# comment` (loft.toml line comments).  Quote-aware: a `#`
 /// INSIDE a quoted string is kept, because the `group#right` capability tokens
 /// (`"fs#read"`) carry a literal `#` — only a `#` outside quotes starts a comment.
@@ -366,14 +407,13 @@ fn parse_u64(value: &str) -> u64 {
 }
 
 fn parse_str_list(value: &str) -> Vec<String> {
-    let inner = value
-        .trim()
-        .strip_prefix('[')
-        .and_then(|v| v.strip_suffix(']'))
-        .unwrap_or(value);
+    let value = value.trim();
+    let inner = value.strip_prefix('[').unwrap_or(value);
     inner
+        .strip_suffix(']')
+        .unwrap_or(inner)
         .split(',')
-        .map(|s| s.trim().trim_matches('"').trim())
+        .map(|s| s.trim().trim_matches(['"', '\'']).trim())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect()
@@ -2280,6 +2320,27 @@ data_budget = "8_000_000"
         assert!(p.allow_libs.is_empty(), "{:?}", p.allow_libs);
         assert!(!p.allows("game#read")); // deny-all by default
         assert!(!p.native_ffi); // safe default
+    }
+
+    /// @falsified-at 7a55ad76c — each designated nothing, or `[`
+    #[test]
+    fn a_list_on_several_lines_designates_as_one_line_does() {
+        for list in [
+            "[\n  \"a.loft\",\n  \"b.loft\"\n]",
+            "[\"a.loft\", # the first\n\n  \"b.loft\" ] # both",
+            "['a.loft', 'b.loft']",
+            "[\"a.loft\",\n \"b.loft\",",
+        ] {
+            let c = parse_sandbox_config(&format!("[sandbox]\nmod = {list}\n"));
+            let named: Vec<&str> = c.designations.iter().map(|(s, _)| s.as_str()).collect();
+            assert_eq!(named, ["a.loft", "b.loft"], "{list}");
+        }
+        let c = parse_sandbox_config(
+            "[sandbox]\nmod = [\n\"a = [b\", # ]\n]\n[profile.mod]\nallow = [\n\"fs#read\"\n]\nmax_depth = 3\n",
+        );
+        assert_eq!(c.designations, [("a = [b".to_string(), "mod".to_string())]);
+        assert_eq!(c.profiles["mod"].allow, ["fs#read"]);
+        assert_eq!(c.profiles["mod"].max_depth, 3);
     }
 
     #[test]
