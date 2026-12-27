@@ -835,6 +835,22 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
   }
 }
 
+// Is `v` a local of the program that pass 1 renamed onto the return buffer
+// (`Parser::is_renamed_return_buffer`)?  It is a parameter by slot on pass 2, and every bind of it
+// is still a copy (`@FR-B-Copy`): pass 1 renamed it because it is.
+// `LOFT_NO_BUFFER_MEMBER_COPY=1` answers no.
+pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if env_variable("LOFT_NO_BUFFER_MEMBER_COPY") != null {
+    return false;
+  }
+  for a in el::def(e, e.context).attributes {
+    if a.hidden && !a.work_buffer && el_types::is_collection(el_types::base(a.typedef[0])) {
+      return el_vars::var(vars, a.name) == v;
+    }
+  }
+  false
+}
+
 // One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
 // `v: vector<V> = []` binds as a call's member does.
 pub fn count_bind(e: el::El, local: integer) {

@@ -135,6 +135,15 @@ impl Parser {
         self.held_record = Some(v_set(w, record));
     }
 
+    /// Is `v` a local of the program that pass 1 renamed onto the return buffer?  It is a parameter
+    /// by slot on pass 2, and every bind of it is still a copy (`@FR-B-Copy`): pass 1 renamed it
+    /// because it is.  `LOFT_NO_BUFFER_MEMBER_COPY=1` answers no, and such a local views a store
+    /// this frame releases.
+    pub(crate) fn is_renamed_return_buffer(&self, v: u16) -> bool {
+        self.return_buffer().is_some_and(|(_, buffer)| buffer == v)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_MEMBER_COPY").is_some())
+    }
+
     /// Read the member `code` projects out of a work-ref that holds the projected record.
     fn hold_projected(&mut self, code: &mut Value, holder: &Type) -> Option<u16> {
         let mut read = code;

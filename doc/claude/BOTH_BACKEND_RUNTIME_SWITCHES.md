@@ -369,6 +369,9 @@ being released beside the answer itself.
 - **`LOFT_NO_REBOUND_MEMBER_COPY=1`** — `x = mk(2).v`, for a local another `=` binds or a closure
   captures, binds the view of a lift instead of copying out of a named record
   (`Parser::name_rebound_record`).
+- **`LOFT_NO_BUFFER_MEMBER_COPY=1`** — the same bind of a local that is the function's return
+  buffer (`w = [x]; if c { w = mk(2).v; } w`) views the lift, and the function answers a store it
+  released (`Parser::is_renamed_return_buffer`).
 - **`LOFT_NO_ARM_DISCHARGE_HOIST=1`** — a discharged call at the tail of a `match` arm is released
   at the arm's end, before the value it hands out is read.
 - **`LOFT_NO_MOVED_TEMP_PAIRING=1`** — a discharge's temporary that a local takes over keeps the

@@ -702,6 +702,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A list built in a loop out of calls' answers is still there after the function returns it.**
+`w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
+released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
+list bound that way on one branch stopped with "a store was freed twice".
+
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
 error frame".  The message now carries the reason, with the file and the line.
