@@ -255,6 +255,14 @@ impl DefIndex {
         self.by_name.get(name).map(|b| b.first.1)
     }
 
+    /// Every definition `name` is bound to, whichever source binds it.
+    pub(crate) fn every(&self, name: &str) -> impl Iterator<Item = u32> + '_ {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flat_map(|b| b.iter().map(|(_, nr)| nr))
+    }
+
     /// Bound in ANY source.
     pub(crate) fn contains_name(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
@@ -13579,8 +13587,15 @@ impl Data {
         let elm = tp.without_deps();
         let tp = &elm;
         let fld_tp = Type::Vector(Box::new(tp.clone()), Deps::none());
-        let fld = fld_tp.name(self);
-        if self.def_nr(&fld) == u32::MAX {
+        let mut fld = fld_tp.name(self);
+        let mut named = self.def_nr(&fld);
+        if named != u32::MAX && !self.is_vector_of(named, tp) {
+            // Another type of the element's name has the plain one here: a program's `Ch`
+            // beside a library's.
+            fld = self.apart_vector_name(tp);
+            named = self.def_nr(&fld);
+        }
+        if named == u32::MAX {
             let d = self.add_def(&fld, lexer.pos(), DefType::Vector);
             self.definitions[d as usize].returned = fld_tp;
             let owner = self.type_def_nr(tp);
@@ -14494,6 +14509,12 @@ impl Data {
             format!("vector<{}>", self.def(d_nr).name)
         };
         let mut v_nr = self.def_nr(&vec_name);
+        if v_nr != u32::MAX && !self.is_vector_of(v_nr, elem) {
+            let apart = self.collection_def_nr(elem);
+            if apart != u32::MAX {
+                v_nr = apart;
+            }
+        }
         if v_nr == u32::MAX {
             v_nr = self.add_def(&vec_name, pos, DefType::Vector);
             self.set_parent(v_nr, d_nr);
@@ -15329,15 +15350,64 @@ impl Data {
     /// The DROP sites' own narrow question, and deliberately not [`Type::heap_def_nr`]
     /// widened: that predicate's `Reference | Enum` pattern is written out across the parser,
     /// the scope pass, both backends and the hoist, so widening IT moves all of them at once
-    /// (`formal/heap-history.md` D-heap-13 records the count).  Keyed exactly as `vector_def` keys the
-    /// def it creates — the element's `Type::name`, which is what separates two element DEFS
-    /// that share a spelling (`vector_wrapper_is_per_element_def_not_per_spelling`) — so the
-    /// lookup and the mint cannot disagree, and deps are dropped first because a binding's
-    /// type carries them and the def's name never does.
+    /// (`formal/heap-history.md` D-heap-13 records the count).
+    ///
+    /// Found by the element's DEFINITION, in whichever source recorded it: the passes that ask
+    /// run with the program's source current, where a library's `vector<Ch>` has no name and a
+    /// program's own `Ch` has the same one.  Of several (each source records its own) the first,
+    /// which is one type and one release; one that says its element goes before one only a
+    /// layout named, since a release walks the element.
     #[must_use]
     pub fn collection_def_nr(&self, elem: &Type) -> u32 {
         let bare = Type::Vector(Box::new(elem.without_deps()), Deps::none());
-        self.def_nr(&bare.name(self))
+        let find = |name: &str| {
+            self.def_names
+                .every(name)
+                .filter(|&d| self.def_type(d) == DefType::Vector && self.is_vector_of(d, elem))
+                .min_by_key(|&d| (!matches!(self.def(d).returned, Type::Vector(..)), d))
+        };
+        find(&bare.name(self))
+            .or_else(|| find(&self.apart_vector_name(elem)))
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Is `d`, a definition named as a vector of `elem` is, the vector of that very type — and
+    /// not of another one of its name?  One made for a layout alone ([`Self::check_vector`])
+    /// says its element as its parent.
+    fn is_vector_of(&self, d: u32, elem: &Type) -> bool {
+        match &self.def(d).returned {
+            Type::Vector(held, _) => {
+                Self::element_definition(held) == Self::element_definition(elem)
+            }
+            _ => self.def(d).parent == self.type_def_nr(elem),
+        }
+    }
+
+    /// The one definition an element of type `t` is spelled from, past `?` and nested vectors:
+    /// a record, an enum or a keyed collection's record.
+    fn element_definition(t: &Type) -> Option<u32> {
+        match t.base() {
+            Type::Vector(inner, _) => Self::element_definition(inner),
+            Type::Enum(d, _, _)
+            | Type::Reference(d, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _)
+            | Type::Hash(d, _, _) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// The name of a vector of `elem` where another type of the element's name has the plain
+    /// one: the definition's identity behind it, as [`Self::vector_wrapper_name`] does.
+    fn apart_vector_name(&self, elem: &Type) -> String {
+        let mut name = Type::Vector(Box::new(elem.without_deps()), Deps::none()).name(self);
+        if let Some(d) = Self::element_definition(elem) {
+            name.push('#');
+            name.push_str(&self.declared_identity(d));
+        }
+        name
     }
 
     /// The definition key of `type_def`'s synthesized drop cascade —

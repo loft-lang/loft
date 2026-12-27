@@ -482,8 +482,47 @@ pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   schema_type(e, "vector<{nm}>")
 }
 
+// The `vector<T>` definition of element type `t`, `nm` its name, as this source reads it; -1 for
+// none.  A second type of one name — a program's `Ch` beside a library's — has its vector under
+// `apart_vector_name`.
+pub fn vector_def(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  d = el::def_nr(e, "vector<{nm}>");
+  if d < 0 || is_vector_of(e, d, t) { d } else { el::def_nr(e, apart_vector_name(e, t, nm)) }
+}
+
+// `Data::is_vector_of`: is `d`, named as a vector of `t` is, the vector of that very type?  One
+// made for a layout alone says its element as its parent.
+fn is_vector_of(e: el::El, d: integer, t: ir::TypeT) -> boolean {
+  own = element_definition(t);
+  match el::def(e, d).returned[0] ?? ir::TyVoid {
+    TyVector { inner } => element_definition(inner) == own,
+    _ => own < 0 || el_types::base(t) is TyVector || el::def(e, d).parent == own
+  }
+}
+
+// The one definition an element of type `t` is spelled from, past `?` and nested vectors: a
+// record, an enum or a keyed collection's record; -1 for any other.
+fn element_definition(t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyVector { inner } => element_definition(inner),
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    TyHash { n } => n,
+    _ => -1
+  }
+}
+
+fn apart_vector_name(e: el::El, t: ir::TypeT, nm: text) -> text {
+  d = element_definition(t);
+  if d < 0 { "vector<{nm}>" } else { "vector<{nm}>#{el_dispatch::declared(e, d)}" }
+}
+
 pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT) -> boolean {
-  el::def_nr(e, "vector<{nm}>") < 0 || wrapper_def_of(e, t, nm) < 0
+  vector_def(e, t, nm) < 0 || wrapper_def_of(e, t, nm) < 0
 }
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
@@ -494,8 +533,9 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   // (`collect_stage` reads `[for __chain_item in __chain_stage { __chain_item }]` as a text of
   // its own: a type first made there stands at that text's end, line 1 column 53.)
   at = if e.chain_collecting { ir::Position { file: pos.file, line: 1, pos: 53 } } else { pos };
-  if el::def_nr(e, "vector<{nm}>") < 0 {
-    vd = el::add_def(e, "vector<{nm}>", at, el::DT_VECTOR);
+  if vector_def(e, t, nm) < 0 {
+    // (The plain name, unless another type of the element's name has it here.)
+    vd = el::add_def(e, if el::def_nr(e, "vector<{nm}>") < 0 { "vector<{nm}>" } else { apart_vector_name(e, t, nm) }, at, el::DT_VECTOR);
     e.b.data.definitions[vd].returned = [vt];
     e.b.data.definitions[vd].parent = match t {
       TyReference { n } => n,
@@ -1548,7 +1588,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       vt = vector_type(e, c);
       // `check_vector` finds the store type by the definition's name, which a narrow element's
       // (`vector<integer(0, 255)>` over `vector<byte>`) does not carry.
-      vd = el::def_nr(e, "vector<{nm}>");
+      vd = vector_def(e, inner, nm);
       // (A type variable the PROGRAM mints: `check_vector` names the definition after the
       // placeholder's own name, `vector<T#n>`, made where missing at the registered one's
       // place and given the store type; the `vector<__typevar_T#n>` one keeps none.)
