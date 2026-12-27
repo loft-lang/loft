@@ -4,7 +4,7 @@
 
 # Files loft embeds or compiles that are ours but carry no licence header.
 [own]
-paths = ["src/c/loft_*.h", "src/c/tls/loft_*.c", "doc/loft-*.js", "index/*.json",
+paths = ["src/c/loft_*.h", "src/c/tls/loft_*.c", "doc/loft-*.js", "index/*.json", "index/*.tsv",
          "src/native_release_args.txt"]
 
 [thirdparty.bearssl]

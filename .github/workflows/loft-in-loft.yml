@@ -147,7 +147,7 @@ jobs:
           LOFT_LIL_STAGES="$PWD/target/lil-bin/stages" \
           LOFT_LIL_CGEN="$PWD/target/lil-bin/cgen" \
             python3 selfhost/bench/lil_check.py --loft "$PWD/target/lil-bin/loft" \
-            --jobs 4 --shard ${{ matrix.shard }}/4 | tee target/loft-in-loft-${{ matrix.shard }}.txt
+            --jobs 4 --budget 2400 --shard ${{ matrix.shard }}/4 | tee target/loft-in-loft-${{ matrix.shard }}.txt
       - name: Upload shard report
         if: always()
         uses: actions/upload-artifact@v4

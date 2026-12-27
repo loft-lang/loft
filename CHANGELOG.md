@@ -710,6 +710,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A compiled loop over a list that a function shortens stops at the new end.**  In
+`for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
+went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their
+list to themselves are as fast as before.
+
 **A function that may answer no list gives the caller a copy of a parameter's list.**  A function
 declared `-> vector<T>?` that answered its parameter, or a field of it, handed out the list itself:
 `x = f(t); x += [9];` changed `t` as well.  Where another way out of the function answered a call, the

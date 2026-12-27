@@ -267,6 +267,12 @@ print `NOT CHECKED` for each; a program given by name is checked.  Rust runs the
 (`tests/selfhost.rs`).  The list only shrinks.  Each process a
 check starts may take 8 GiB of address space (`LOFT_CHECK_MEMORY=<GiB>`, 0 for no bound).
 
+A run of over a minute says every minute how many programs it has checked and which have been running
+for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
+ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  The CI
+jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
+The table of `--timings-tsv` grows while the run goes on.
+
 `--timings` prints the steps in the order they ran, with the exit code:
 
 ```
