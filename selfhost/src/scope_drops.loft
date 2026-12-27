@@ -91,12 +91,17 @@ pub fn par_row_bound(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   if index < 0 || scope_scan::get(s.par_rows, len_var) < 0 {
     return;
   }
-  to = scope_scan::mapped(s, index);
-  read = if to == index { value } else { el_ir::replace_var(value, index, ir::NdVar { n: to }) };
-  live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [read] };
-  run = ir::NdCall { def_nr: release_cascade_nr(s, b, scope_fn::tp(f, v)), args: [read] };
+  if !is_row_read(value, scope_fn::def_nr(b, "n_parallel_buf_get_ref")) {
+    scope_scan::refuse(s, "drops::par_row_bound: a hook on part of a `par` row");
+    return;
+  }
   s.par_unreached = [for u in s.par_unreached if u.len != len_var { u }];
-  s.par_unreached += [scope_scan::ParUnreached { len: len_var, index: to, hook: ir::NdIf { cond: live, t: run, f: ir::NdNull } }];
+  s.par_unreached += [scope_scan::ParUnreached { len: len_var, index: scope_scan::mapped(s, index), cascade: release_cascade_nr(s, b, scope_fn::tp(f, v)) }];
+}
+
+// Is `n` the read of a whole `par` row, with nothing around it?
+fn is_row_read(n: ir::Node, row: integer) -> boolean {
+  match scope_fn::unspan(n) { NdCall { def_nr } => def_nr == row, _ => false }
 }
 
 // The variable that names the row in a read of a `par` queue's row, -1 for none.
@@ -123,10 +128,13 @@ pub fn par_unreached_hooks(s: scope_scan::Scopes, b: ir::Bundle, len_var: intege
       i = ir::NdVar { n: u.index };
       next = scope_fn::op(b, "OpAddInt", [i, ir::NdInt { n: 1 }]);
       past = scope_fn::op(b, "OpLeInt", [ir::NdVar { n: len_var }, i]);
+      read = scope_fn::op(b, "n_parallel_buf_get_ref", [i]);
+      live = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [read] };
+      run = ir::NdCall { def_nr: u.cascade, args: [read] };
       return [el_ir::v_loop([
         scope_fn::v_set(u.index, next),
         ir::NdIf { cond: past, t: ir::NdBreak { n: 0 }, f: ir::NdNull },
-        u.hook
+        ir::NdIf { cond: live, t: run, f: ir::NdNull }
       ], "par rows not reached")];
     }
   }
