@@ -478,7 +478,11 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     if e.first_pass {
       return ex(ir::NdNull, to);
     }
-    el::diag_error(e, cast_at, "a text parse `as {tps_name}` may fail, and a bare cast asserts it cannot");
+    past_tp = type_past(e, cast_at);
+    el::diag_past(e, diagnostics::DG_ERROR, "text-parse-may-fail", past_tp, "a text parse `as {tps_name}` may fail, and a bare cast asserts it cannot");
+    diagnostics::fix_last(e.diags, "give the parse a fallback: `?? <default>`", "`<default>` is the right value when the text does not parse", "null coalescing · @F2");
+    diagnostics::fix_last(e.diags, "fall back to the type's default: `(… as {tps_name}?)?`", "an unparseable text becoming the `{tps_name}` default is the result you want", "default fallback · @F96");
+    checked_cast_fix(e, past_tp, "the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take one of the fixes above instead");
     return ex(el_convert::cast(e, x.code, xb, to) ?? ir::NdNull, to);
   }
   // A bare narrowing cast directly left of `??` is checked: the `??` is its fallback.

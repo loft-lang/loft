@@ -2895,6 +2895,31 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
     }
   }
   if other < 0 {
+    if scoped && !is_self && (env_variable("LOFT_NO_SHADOWED_BY_METHOD") ?? "") == "" {
+      mkey = fn_key(e, name, [Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
+      m_nr = if mkey != "" && mkey.starts_with("t_") { el::def_nr(e, mkey) } else { -1 };
+      if m_nr >= 0 {
+        mbody = mkey[2..];
+        mdig = 0;
+        #decreases len(mbody) - mdig
+        while mdig < len(mbody) && mbody[mdig] >= '0' && mbody[mdig] <= '9' {
+          mdig += 1;
+        }
+        mlen = mbody[0..mdig] as integer ?? 0;
+        sig = mbody[mdig..mdig + mlen];
+        lib = "";
+        for u in e.use_names {
+          if u.source == e.source && u.name != "" && (lib == "" || u.name < lib) {
+            lib = u.name;
+          }
+        }
+        mp = el::def(e, m_nr).position;
+        // loft#940 (`@C97` free-function residual): bare calls resolve the method first.
+        el::warn_past(e, "shadowed-by-method", after, "`{name}` is also a method on `{sig}` (defined at {mp.file}:{mp.line}:{mp.pos}), and a call `{name}(<{sig}>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it");
+        diagnostics::fix_last(e.diags, "rename it — the bare name `{name}` is taken", "the two are different functions, so callers want to say which", "module-scoped names · @F16");
+        diagnostics::fix_last(e.diags, if lib == "" { "call it qualified — `<package>::{name}(…)`" } else { "call it qualified — `{lib}::{name}(…)`" }, "the name is deliberate and every call site can spell the package", "qualified calls · @F16");
+      }
+    }
     return;
   }
   op = el::def(e, other).position;

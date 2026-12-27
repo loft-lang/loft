@@ -977,7 +977,11 @@ pub struct El {
   pub placed_rows: vector<PlacedRows> = [],
   pub placing_files: vector<text> = [],
   pub source_keys: vector<SourceKeys> = [],
-  pub ship: boolean = false
+  pub ship: boolean = false,
+  pub reg_index_loaded: boolean = false,
+  pub reg_index_fns: vector<text> = [],
+  pub reg_index_types: vector<text> = [],
+  pub rekey_notes: vector<text> = []
 }
 
 // The type numbers in the bodies a header brought (definitions `from..to`), as places in the
