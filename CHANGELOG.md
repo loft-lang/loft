@@ -834,6 +834,10 @@ session and the stopped function have answered the session's value, and so did a
 null `float?` as `NaN` and a null `boolean?` as `false`.  A name that took `null` later kept showing
 its old value, and `:vars` failed after `x = a[4]` where `a` has no such element.
 
+**A template in an arm builds the type of a field or a list's element.**  `Box { c: if n == 0 { "a{n}" }
+else { "b{n}" } }` was refused where `c: Cmd = if …` was accepted.  And a `match` that makes a record in
+one arm and builds it from a template in a later one no longer stops with "a store was freed twice".
+
 **The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
 past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
 the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows

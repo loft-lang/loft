@@ -3017,6 +3017,8 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => appending || dest < 0 || !el_ir::reads_var(first, dest),
+    // (…and a tuple's member, `t.1 + [e]`.)
+    NdTupleGet { var: _ } => appending || dest < 0 || !el_ir::reads_var(first, dest),
     NdIf { cond: _ } => appending || dest < 0 || !el_ir::reads_var(first, dest),
     // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
     // `OpGetField`, a template lambda's capture, the `tvcapture` read each instance closes into

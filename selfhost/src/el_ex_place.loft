@@ -58,6 +58,7 @@ use el_cell;
 use el_ex_frame_release;
 use el_ex_tail_view;
 use el_ex_text_return;
+use el_ex_format;
 use el_ex_substitute;
 use el_ex_place_write;
 use opt_vr_disturb;
@@ -1199,6 +1200,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   place_lit = paren_value(e, rhs, inside: apart);
   if el_types::is_collection(el_types::base(p.tp)) && place_lit >= 0 {
     vars.expect_node = place_lit;
+    vars.expect = el_types::without_deps(p.tp);
+  } else if op == "=" && el_ex_format::interpolation_target(e, p.tp) >= 0 {
+    // (A template written to a place builds the place's type, `@FR-F-Target-Pos`.)
+    vars.expect_node = rhs;
     vars.expect = el_types::without_deps(p.tp);
   }
   prev_pa_wlo = vars.wide_lit_ok;

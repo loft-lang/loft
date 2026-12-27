@@ -8153,11 +8153,13 @@ impl Parser {
     /// reads `expected`).  An instance of a generic struct or enum is its own context; a
     /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
     /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
-    /// `None` for a type no generic literal builds.
+    /// A type a template builds is its own context too, so a template in an arm of the place's
+    /// value builds it (`@FR-F-Target-Pos`).  `None` for every other type.
     pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
         let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
         match tp.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ if self.interpolation_target(tp) != u32::MAX => Some(tp.clone()),
             _ => self
                 .data
                 .nullable_struct_payload(tp)
