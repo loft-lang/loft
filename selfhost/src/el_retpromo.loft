@@ -30,6 +30,7 @@ use binds;
 use walk_view;
 use el_ex_closure;
 use el_ex_tail_view;
+use el_ex_text_return;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;
@@ -851,6 +852,9 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
           if def_nr < 0 || starts_with(el::def(e, def_nr).name, "Op") || !(el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyVector) {
             return false;
           }
+          if el_ex_text_return::forwards_foreign_store(e, def_nr, 0) {
+            return true;
+          }
           for a in args {
             match el_ir::unspan(a) {
               NdVar { n: bv } => { if bv >= 0 && bv < len(vars.vars) && starts_with(el_vars::label(vars, bv), "__ref_") { return false; } },
@@ -1645,7 +1649,7 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
           match e.p.nodes[f!] {
             SName { name: cn, member } => {
               d = el::def_nr(e, "n_{cn}");
-              if member == "" && d >= 0 && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector && len([for a in el::def(e, d).attributes if a.hidden { 1 }]) == 0 {
+              if member == "" && d >= 0 && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector && (len([for a in el::def(e, d).attributes if a.hidden { 1 }]) == 0 || el_ex_text_return::forwards_foreign_store(e, d, 0)) {
                 return true;
               }
             },

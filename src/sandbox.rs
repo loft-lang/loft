@@ -170,13 +170,16 @@ pub struct SandboxConfig {
     /// (selector, profile-name) — which sources compile under which profile.
     /// A selector is a file glob (`"mods/**/*.loft"`) or `"fn:<name>"`.
     pub designations: Vec<(String, String)>,
+    /// The first line of the policy that this reader cannot read whole.  The program is refused
+    /// for it: the code the line means to guard would run unguarded.
+    pub unread: Option<u32>,
 }
 
 impl SandboxConfig {
     /// True when this config designates any sandboxed source at all.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        !self.designations.is_empty()
+        !self.designations.is_empty() || self.unread.is_some()
     }
 
     /// The profile a selector maps to, if designated.
@@ -212,6 +215,14 @@ impl SandboxConfig {
     /// Designating the FILE covers every helper in it and keeps them analysed.
     #[must_use]
     pub fn designation_for(&self, fn_name: &str, file: &str) -> Option<&str> {
+        if self.designations.is_empty() {
+            return None;
+        }
+        // The debugger names a file as it was typed: `mod.loft` from inside `src/` is
+        // `src/mod.loft` to a selector.
+        let whole = (!crate::file_access::is_absolute(file))
+            .then(|| crate::file_access::plain_canonical_str(file));
+        let file = whole.as_deref().unwrap_or(file);
         let selector = format!("fn:{fn_name}");
         self.designations
             .iter()
@@ -276,6 +287,46 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
     }
 }
 
+/// The `loft.toml` whose `[sandbox]` policy judges `program`: the nearest one at or above the
+/// program's own directory, which is the package its dependencies come from too
+/// ([`crate::resolution_scope::project_root`]).  That one alone: where it holds no policy there
+/// is none, whatever a `loft.toml` further up says.  `None` for a program without a package.
+#[must_use]
+pub fn policy_file(program: &str) -> Option<std::path::PathBuf> {
+    if program.is_empty() {
+        return None;
+    }
+    crate::resolution_scope::project_root(program).map(|root| root.join("loft.toml"))
+}
+
+/// The policy that judges `program`, read from its [`policy_file`]; one that designates nothing
+/// where there is no such file or no `[sandbox]` in it.  Every way to run, build, test or check
+/// a program asks this.
+#[must_use]
+pub fn policy_of(program: &str) -> SandboxConfig {
+    policy_file(program)
+        .and_then(|toml| crate::file_access::read_to_string(toml).ok())
+        .map(|content| parse_sandbox_config(&content))
+        .unwrap_or_default()
+}
+
+/// What `loft sandbox-check` says of a `program` in which no code is designated: where it looked
+/// for the policy.
+#[must_use]
+pub fn nothing_designated(program: &str) -> String {
+    let looked = match policy_file(program) {
+        None => "no loft.toml stands beside the program or above it".to_string(),
+        Some(toml) if policy_of(program).is_active() => {
+            format!(
+                "nothing in the program matches the [sandbox] policy of {}",
+                toml.display()
+            )
+        }
+        Some(toml) => format!("{} has no [sandbox] policy", toml.display()),
+    };
+    format!("Admitted: no sandboxed code is designated ({looked}).")
+}
+
 /// Parse the `[sandbox]` + `[profile.*]` sections of a `loft.toml` body into a
 /// [`SandboxConfig`].  Mirrors `manifest::read_manifest`'s hand-rolled line
 /// reader (loft.toml is not full TOML); unknown sections/keys are ignored so the
@@ -289,11 +340,8 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
 pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     let mut config = SandboxConfig::default();
     let mut section = String::new();
-    for line in content.lines() {
-        let line = strip_comment(line).trim();
-        if line.is_empty() {
-            continue;
-        }
+    for (nr, line) in statements(content) {
+        let line = line.as_str();
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name.trim().to_string();
             // A named profile section pre-registers the profile so an empty
@@ -303,11 +351,17 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
             }
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let policy = section == "sandbox" || section.starts_with("profile.");
+        let header = line.strip_prefix('[').map_or("", str::trim_start);
+        let (key, value) = line.split_once('=').unwrap_or_default();
         let key = key.trim();
         let value = value.trim();
+        if (policy && !read_whole(key, value))
+            || header.starts_with("sandbox")
+            || header.starts_with("profile.")
+        {
+            config.unread = config.unread.or(Some(nr));
+        }
         if section == "sandbox" {
             // `profile = ["selector", …]` — each selector designates that profile.
             for selector in parse_str_list(value) {
@@ -332,6 +386,79 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
         }
     }
     config
+}
+
+/// Does the line `key = value` of a policy hold its whole value, in a form [`parse_str_list`] and
+/// [`parse_u64`] read?  A list or a quote left open does not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
+fn read_whole(key: &str, value: &str) -> bool {
+    let plain = |s: &str| !s.contains(['"', '\'', '[', ']', '{', '}']);
+    let quoted = |s: &str| {
+        s.len() > 1
+            && ['"', '\'']
+                .iter()
+                .any(|&q| s.starts_with(q) && s.ends_with(q))
+    };
+    let text = |s: &str| {
+        let bare = plain(s) && !s.contains(char::is_whitespace);
+        bare || (quoted(s) && plain(&s[1..s.len() - 1]))
+    };
+    match key {
+        "native_ffi" => matches!(value, "true" | "false"),
+        "max_input_n" | "max_depth" | "max_string_len" | "data_budget" => {
+            let figure = value.trim_matches('"').replace(['_', ','], "");
+            text(value) && figure.parse::<u64>().is_ok()
+        }
+        _ => match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) => list.split(',').all(|item| text(item.trim())),
+            None => !value.is_empty() && text(value),
+        },
+    }
+}
+
+/// What `content` says, one section or `key = value` each, with the line it starts on and without
+/// comments and empty lines.  A list may stand on several lines and is one of them here, so a
+/// policy written that way guards every name in it (`@FR-Cap-Deny`).
+fn statements(content: &str) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let mut open = String::new();
+    let mut from = 0;
+    for (nr, line) in (1..).zip(content.lines()) {
+        let line = strip_comment(line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let whole = if open.is_empty() {
+            from = nr;
+            line.to_string()
+        } else {
+            format!("{open} {line}")
+        };
+        if (!open.is_empty() || !line.starts_with('[')) && open_brackets(&whole) > 0 {
+            open = whole;
+        } else {
+            open.clear();
+            out.push((from, whole));
+        }
+    }
+    // A list nothing closes is one the policy cannot read ([`read_whole`]).
+    if !open.is_empty() {
+        out.push((from, open));
+    }
+    out
+}
+
+/// How far the brackets of `text` that lie in no string stay open.
+fn open_brackets(text: &str) -> i32 {
+    let mut in_quotes = false;
+    text.chars().fold(0, |depth, c| match c {
+        '"' => {
+            in_quotes = !in_quotes;
+            depth
+        }
+        '[' | '{' if !in_quotes => depth + 1,
+        ']' | '}' if !in_quotes => depth - 1,
+        _ => depth,
+    })
 }
 
 /// Drop a trailing `# comment` (loft.toml line comments).  Quote-aware: a `#`
@@ -366,14 +493,13 @@ fn parse_u64(value: &str) -> u64 {
 }
 
 fn parse_str_list(value: &str) -> Vec<String> {
-    let inner = value
-        .trim()
-        .strip_prefix('[')
-        .and_then(|v| v.strip_suffix(']'))
-        .unwrap_or(value);
+    let value = value.trim();
+    let inner = value.strip_prefix('[').unwrap_or(value);
     inner
+        .strip_suffix(']')
+        .unwrap_or(inner)
         .split(',')
-        .map(|s| s.trim().trim_matches('"').trim())
+        .map(|s| s.trim().trim_matches(['"', '\'']).trim())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect()
@@ -1622,7 +1748,12 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
                 // capacity prealloc for an appended element (`OpPreAlloc*` — what
                 // `r += [x]` lowers to).  On a var not reset in the loop it
                 // ACCUMULATES across the iterations.
-                if nm.starts_with("OpAppend") || nm.starts_with("OpPreAlloc") {
+                // A format (`OpFormatInt`, `t += "{i}"`) writes behind the text it is
+                // given, as an append does.
+                if nm.starts_with("OpAppend")
+                    || nm.starts_with("OpPreAlloc")
+                    || nm.starts_with("OpFormat")
+                {
                     if nesting > 0
                         && let Some(Value::Var(t)) = args.first().map(Value::unspan)
                         && !st.reset.contains(t)
@@ -1663,7 +1794,7 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
 }
 
 /// @PLN86 §8 (F10) — does any sandboxed def grow a dynamic STRING unboundedly (an
-/// `OpAppend*` to a `text` var inside a loop, not reset there)?  Such a build has no
+/// `OpAppend*` or `OpFormat*` to a `text` var inside a loop, not reset there)?  Such a build has no
 /// fixed record stride, so the F9 coefficient is blind to it; F10 rejects it unless the
 /// profile caps strings with `max_string_len`.  Intra-procedural (the append + its
 /// enclosing loop in one def) — a string grown across a call boundary is a documented
@@ -2275,6 +2406,33 @@ data_budget = "8_000_000"
         assert!(p.allow_libs.is_empty(), "{:?}", p.allow_libs);
         assert!(!p.allows("game#read")); // deny-all by default
         assert!(!p.native_ffi); // safe default
+    }
+
+    /// @falsified-at 7a55ad76c — each designated nothing, or `[`
+    #[test]
+    fn a_list_on_several_lines_designates_as_one_line_does() {
+        for list in [
+            "[\n  \"a.loft\",\n  \"b.loft\"\n]",
+            "[\"a.loft\", # the first\n\n  \"b.loft\" ] # both",
+            "['a.loft', 'b.loft']",
+        ] {
+            let c = parse_sandbox_config(&format!("[sandbox]\nmod = {list}\n"));
+            assert_eq!(c.unread, None, "{list}");
+            let named: Vec<&str> = c.designations.iter().map(|(s, _)| s.as_str()).collect();
+            assert_eq!(named, ["a.loft", "b.loft"], "{list}");
+        }
+        let open = parse_sandbox_config("[sandbox]\n\nmod = [\"a.loft\",\n \"b.loft\",\n");
+        assert_eq!(
+            open.unread,
+            Some(3),
+            "a list nothing closes, where it starts"
+        );
+        let c = parse_sandbox_config(
+            "[sandbox]\nmod = [\n\"a = [b\", # ]\n]\n[profile.mod]\nallow = [\n\"fs#read\"\n]\nmax_depth = 3\n",
+        );
+        assert_eq!(c.designations, [("a = [b".to_string(), "mod".to_string())]);
+        assert_eq!(c.profiles["mod"].allow, ["fs#read"]);
+        assert_eq!(c.profiles["mod"].max_depth, 3);
     }
 
     #[test]

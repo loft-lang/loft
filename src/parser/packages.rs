@@ -202,7 +202,18 @@ impl Parser {
     /// `\a` — and the run then fails on what it should have declared.
     pub(super) fn report_manifest_errors(&mut self) {
         self.judge_own_manifest();
-        let pending = self.manifest_errors.take();
+        let mut pending = self.manifest_errors.take();
+        if let Some(line) = self.sandbox.unread.filter(|_| !self.default) {
+            pending.push(crate::manifest::ManifestError {
+                file: "loft.toml".to_string(),
+                line,
+                col: 1,
+                message: "this line of the sandbox policy cannot be read: close every bracket and \
+                          quote, write a list as `mods = [\"a.loft\", \"b.loft\"]`, a limit as \
+                          a whole number and `native_ffi` as `true` or `false`"
+                    .to_string(),
+            });
+        }
         for e in pending {
             if self.reported_manifest_errors.contains(&e) {
                 continue;

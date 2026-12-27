@@ -14,6 +14,7 @@ use own;
 use cgen_types;
 use opt_vr_layout;
 use ir_pass_tree;
+use ir_type_deps;
 
 // The variable THIS node names (`Value::var_named_here`), -1 for none.
 fn var_named_here(n: ir::Node) -> integer {
@@ -405,7 +406,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     code = ir_pass_tree::renumber_map(code, remap);
     for x in f.variables {
-      f.variables[x#index].type_def = [for y in x.type_def { ir_pass_tree::renumber_type_map(y, remap) }];
+      f.variables[x#index].type_def = [for y in x.type_def { ir_type_deps::renumber_type_map(y, remap) }];
     }
     b.data.definitions[d#index].code = [code];
     ir_pass_tree::relayout(b, d#index);

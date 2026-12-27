@@ -92,6 +92,7 @@ mod capture_adoption;
 mod capture_binds;
 mod capture_copy;
 mod capture_home;
+mod capture_span;
 mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
@@ -123,6 +124,7 @@ mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod joined_captures;
 mod kept_closure;
 mod last_use;
 mod loop_captures;
@@ -157,11 +159,12 @@ mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod unnamed_vectors;
 mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
-pub(crate) use witness::witnessed_mix_locals;
+pub(crate) use witness::{coalesce_holder, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
@@ -961,6 +964,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-L-CapOwn` — in a loop, a captured local lives as long as what holds the closure.
+    capture_span::declare_with_holder(data, &fresh);
     // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
     capture_binds::bind_apart(data, &fresh);
     // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
@@ -1077,6 +1082,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
+        unnamed_vectors::name_read_answers(&mut orig_code, &mut orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);

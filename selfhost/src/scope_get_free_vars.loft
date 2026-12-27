@@ -164,7 +164,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     if w >= 0 {
       // @FR-L-CapOwn, loft#1464 — a witnessed local a closure record adopted under a CONDITIONAL
       // build: released unless the record was built, by identity against the witness.
-      if scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+      if scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
         records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
         if len(records) > 0 {
           guarded += [scope_capture_builds::free_unless_record_built(s, v, records, w, null)];
@@ -641,7 +641,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run that skips it
   // leaves the release with the frame, as for a captured struct.
   if may_free && adopted && env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") == null
-    && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+    && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
@@ -797,6 +797,14 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
   scope_fn::base(scope_fn::tp(f, v)) is TyText && !scope_fn::is_skip_free(f, v)
 }
 
+// loft#3198 — is `v` a temp a captured local is read from?  Its buffer is never minted ahead
+// (`reuse_record_buffers`), so what decides its release is whether the closure took the store.
+fn feeds_a_capture(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  scope_fn::is_compiler_generated(f, v) && env_variable("LOFT_NO_JOINED_VIEW_CAPTURE") == null
+    && (scope_capture_builds::lift_viewed_capture(b, f, s.capture_build_backing, s.lift_viewers, v) >= 0
+      || scope_capture_builds::join_capture_witness(b, f, s.capture_build_backing, v) >= 0)
+}
+
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
 #long "inherited"
 fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>, let_go: vector<ir::Node>, exited: vector<integer>) {
@@ -918,7 +926,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       }
     }
     guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, captors, owner_hook(s, b, f, v, exited, guarded_hooks))];
-  } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       // loft#2835 — a local the loop binds again holds a store of its own each pass: the record
@@ -941,11 +949,13 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
         }
       }
       hook = owner_hook(s, b, f, v, exited, guarded_hooks);
+      // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases that store itself
+      // where no record took it.
       if len(waits) == 0 {
         release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
-        guarded += [if hook != null { ir::NdInsert { items: [hook!, release] } } else { release }];
+        guarded += [scope_drops::lift_viewer_guard(s, v, if hook != null { ir::NdInsert { items: [hook!, release] } } else { release })];
       } else {
-        guarded += [scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook)];
+        guarded += [scope_drops::lift_viewer_guard(s, v, scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook))];
       }
     }
   }
@@ -1037,7 +1047,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     // loft#1317 — the buffer an inline record literal minted, handed to the caller by its
     // adopter; loft#1439 — or adopted by a record that leaves the frame.
     ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: lw }] }];
-  } else if scope_scan::list_has_key(s.witness_buffer, v) {
+  } else if scope_scan::list_has_key(s.witness_buffer, v) && !feeds_a_capture(s, b, f, v) {
     // `v` is an inner-scoped witness whose store is an outer buffer.
     buffers = scope_scan::list_of(s.witness_buffer, v);
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
@@ -1104,7 +1114,9 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       db = scope_drops::delivered_binding(f, v);
       if db >= 0 {
         bs = scope_scan::get(s.var_scope, db);
-        binding_ended = bs >= 0 && bs != s.scope && !scope_fn::has(s.stack, bs);
+        // (Nor where the walk has not reached the binding yet: an exit in front of the call that
+        // fills the buffer finds nothing delivered.)
+        binding_ended = if bs < 0 { !scope_fn::is_argument(f, db) } else { bs != s.scope && !scope_fn::has(s.stack, bs) };
       }
     }
     if !is_buffer && !binding_ended {
@@ -1123,7 +1135,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
 // read `v` after its scope, on a run that never wrote it as well, and a loop would lose the elements
 // of every pass but the last.
 fn unbuilt_capture_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, exited: vector<integer>) -> vector<ir::Node> {
-  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || !scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || !scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     return [];
   }
   slots: vector<integer> = [];
@@ -1299,7 +1311,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
 // and as the store it held on the interpreter.  A reader after such a release moves to just
 // before it, across releases only; a pair that reads each other keeps its order.
 // `LOFT_NO_WITNESS_ORDER=1` keeps the registration order.
-fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
+pub fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
   if env_variable("LOFT_NO_WITNESS_ORDER") != null {
     return;
   }

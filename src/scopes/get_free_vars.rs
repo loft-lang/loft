@@ -471,7 +471,7 @@ impl Scopes<'_> {
                 // nothing and the cascade never ran.  Same conditional release as the
                 // suppression site below, declining by store identity where the witness is
                 // about to release the store itself.
-                if adoption_build_is_conditional(&self.capture_build_backing, v)
+                if adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -838,7 +838,7 @@ impl Scopes<'_> {
                 } else if !emit
                     && captured_ref
                     && stands_in
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                    && adoption_build_is_conditional(function, &self.capture_build_backing, v)
                     && let records = owning_record_locals(
                         data,
                         function,
@@ -898,14 +898,17 @@ impl Scopes<'_> {
                             None => waits.push(r),
                         }
                     }
-                    guarded.push(if waits.is_empty() {
+                    // A temporary `v` views on one path (`m = if a { f()! } else { g() }`) releases
+                    // that store itself where no record took it.
+                    let guard = self.lift_viewer_guard(v, data);
+                    guarded.push(guard(if waits.is_empty() {
                         match hook {
                             Some(hook) => Value::Insert(vec![hook, call("OpFreeRef", v, data)]),
                             None => call("OpFreeRef", v, data),
                         }
                     } else {
                         free_unless_record_built(v, &waits, None, hook, data)
-                    });
+                    }));
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
                     ls.push(Value::Call(
@@ -1175,7 +1178,28 @@ impl Scopes<'_> {
                             data.def_nr("OpFreeRefIfDistinct"),
                             vec![Value::Var(v), Value::Var(witness)],
                         ));
-                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned() {
+                    } else if let Some(buffers) = self.witness_buffer.get(&v).cloned()
+                        // loft#3198 — not a temp a captured local is read from: its buffer is
+                        // never minted ahead (`reuse_record_buffers`), so what decides is
+                        // whether the closure took the store, which the legs below ask.
+                        && (!function.is_compiler_generated(v)
+                            || crate::keys::joined_view_capture_off()
+                            || super::capture_builds::lift_viewed_capture(
+                                data,
+                                function,
+                                &self.capture_build_backing,
+                                &self.lift_viewers,
+                                v,
+                            )
+                            .is_none()
+                                && join_capture_witness(
+                                    data,
+                                    function,
+                                    &self.capture_build_backing,
+                                    v,
+                                )
+                                .is_none())
+                    {
                         // `v` is an inner-scoped witness whose store is the outer
                         // `__ref_N` buffer (adoption).  Skip the per-iteration free when
                         // they still alias so the buffer stays reserved across iterations;
@@ -1243,6 +1267,11 @@ impl Scopes<'_> {
                         self.d_nr,
                         &self.capture_build_backing,
                         v,
+                        |c| {
+                            self.var_scope
+                                .get(&c)
+                                .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                        },
                     )
                         && !slots.is_empty()
                     {
@@ -1311,14 +1340,17 @@ impl Scopes<'_> {
                         // (`delivered_binding`).  A binding whose scope has ended ran that hook
                         // at its own end and emptied the vector (the scope-end clause above), so
                         // the buffer runs none here: the hook would name a local outside its
-                        // block.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
+                        // block.  Nor where the walk has not reached the binding yet, an exit in
+                        // front of the call that fills the buffer (`if c { return []; } return
+                        // f() ?? [R {}];`): nothing was delivered.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
                         let binding_ended = !crate::env_once!(
                             std::env::var_os("LOFT_NO_BUFFER_HOOK_SCOPE").is_some()
                         ) && matches!(function.tp(v).base(), Type::Vector(_, _))
                             && super::drops::delivered_binding(function, v).is_some_and(|b| {
-                                self.var_scope
-                                    .get(&b)
-                                    .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                                self.var_scope.get(&b).map_or_else(
+                                    || !function.is_argument(b),
+                                    |s| *s != self.scope && !self.stack.contains(s),
+                                )
                             });
                         if !is_buffer
                             && !binding_ended
@@ -1508,7 +1540,7 @@ impl Scopes<'_> {
                 if may_free
                     && adopted
                     && crate::keys::captured_fn_conditional_release()
-                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                    && adoption_build_is_conditional(function, &self.capture_build_backing, v)
                 {
                     let records = owning_record_locals(
                         data,

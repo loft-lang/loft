@@ -1161,7 +1161,7 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         })
         .collect();
     let field_groups = read_field_groups_at(stores, r, ds::DBTYPE_FIELD_GROUPS);
-    SchemaType::from_stored(
+    let mut tp = SchemaType::from_stored(
         r.field_str(stores, ds::DBTYPE_NAME).to_string(),
         parts,
         keys,
@@ -1170,7 +1170,9 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         r.field_int(stores, ds::DBTYPE_SIZE) as u16,
         r.field_int(stores, ds::DBTYPE_ALIGN) as u8,
         field_groups,
-    )
+    );
+    tp.default_tag = r.field_byte(stores, ds::DBTYPE_DEFAULT_TAG);
+    tp
 }
 
 /// Read one `DbParts` record into a native `database::Parts`.
@@ -1229,7 +1231,9 @@ fn read_db_fields(stores: &Stores, parent: Record, off: u32) -> Vec<SchemaField>
                 r.field_recvec(ds::DBFIELD_DEFAULT, ds::DBCONTENT_STRIDE)
                     .get(0, stores),
             );
-            SchemaField::from_stored(
+            let range = r.field_recvec(ds::DBFIELD_RANGE, ds::INT_STRIDE);
+            let at = |i| range.get(i, stores).field_int(stores, 0);
+            let mut field = SchemaField::from_stored(
                 r.field_str(stores, ds::DBFIELD_NAME).to_string(),
                 r.field_int(stores, ds::DBFIELD_CONTENT) as u16,
                 r.field_int(stores, ds::DBFIELD_POSITION) as u16,
@@ -1237,7 +1241,14 @@ fn read_db_fields(stores: &Stores, parent: Record, off: u32) -> Vec<SchemaField>
                 r.field_bool(stores, ds::DBFIELD_NULLABLE),
                 r.field_int(stores, ds::DBFIELD_TARGET) as u16,
                 read_dep_list(stores, r, ds::DBFIELD_OTHER_INDEXES),
-            )
+            );
+            field.range = (range.len(stores) == 3).then(|| crate::database::NumberRange {
+                low: at(0),
+                high: at(1),
+                absent: at(2),
+            });
+            field.elem_null = r.field_byte(stores, ds::DBFIELD_ELEM_NULL);
+            field
         })
         .collect()
 }

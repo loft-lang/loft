@@ -1139,7 +1139,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     // parse's body (`declaration_of`): the copy still needs the scope pass, which a decoded
     // table says has run.  `read_values_again` reads it with every number bound.
     for &d in placed {
-        if data.body_travels(d)
+        if (data.body_travels(d) || data.is_plain_default_fn(d))
             && !data.is_generic_template(d)
             && *data.def(d).code() != Value::Null
         {

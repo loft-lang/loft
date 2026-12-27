@@ -316,6 +316,7 @@ selfhost/bench/cgen_run.sh	--help
 selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
 selfhost/bench/holdout_worklist.py	--help
+selfhost/bench/c_tables.py	--help
 selfhost/bench/lil_check.py	--help
 selfhost/bench/lil_check_test.py	--help
 selfhost/bench/lil_diff.py	--help
@@ -361,3 +362,5 @@ doc/claude/plans/253-cycle-member-alone/probes/lil/library_bodies.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/placed_answers.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/per_file_tests.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help
+doc/claude/plans/254-rust-out/probes/refusal_places.py	--help
+tests/wasm/html-fetch.sh	--help

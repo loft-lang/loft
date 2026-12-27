@@ -31,8 +31,7 @@ fn prepared(std: ir::Bundle, path: text, cli_libs: vector<text>, cli_project: te
   if !per_file::active() || per_file::headers_dir() != "" || per_file::write_dir() != "" || per_file::check_dir() != "" {
     return null;
   }
-  project = if ann.project != "" { ann.project } else { cli_project };
-  if lil_test_run::is_sandboxed(path, project) {
+  if lil_test_run::is_sandboxed(path) {
     return null;
   }
   held = lil_per_file::hold_state(path);
@@ -206,7 +205,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       continue;
     }
     b = compiled!;
-    if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+    if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
       b.tls_lines = lil_tls::unit_lines(runtime_dir, lil_c_driver::cc_program());
     }
     is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);

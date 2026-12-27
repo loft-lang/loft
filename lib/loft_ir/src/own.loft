@@ -2419,14 +2419,12 @@ pub fn text_return_orphan_risk(b: ir::Bundle, d_nr: integer) -> text {
   if !(peel_optional(def.returned[0] ?? ir::TyVoid) is TyText) {
     return "";
   }
-  for a in def.attributes {
-    if a.hidden && (a.typedef[0] ?? ir::TyVoid) == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
-      return "";
-    }
+  if fills_text_buffer(def) {
+    return "";
   }
   f = def.variables;
   for c in def.code {
-    if text_local_tail(f, c) || text_local_return(f, c) {
+    if text_local_tail(b, f, c) || text_local_return(b, f, c) {
       return "view-of-local";
     }
   }
@@ -2458,10 +2456,27 @@ fn peel_optional(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// A text local of this frame — not an argument, not a `&text` — as `n`.
-fn is_text_local(f: ir::Function, n: ir::Node) -> boolean {
+// A function handed a hidden `&text` buffer to answer through.
+fn fills_text_buffer(def: ir::Definition) -> boolean {
+  for a in def.attributes {
+    if a.hidden && (a.typedef[0] ?? ir::TyVoid) == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
+      return true;
+    }
+  }
+  false
+}
+
+// A text local of this frame — not an argument, not a `&text` — as `n`, or at the end of the
+// block or in an arm that `n` is: `return s[i..] ?? ""` answers the temporary of the `??`
+// (loft#3144).  So does a call that fills a hidden buffer: the buffer is this frame's, though the
+// callee may answer an argument on another path.
+fn is_text_local(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n {
-    NdSpan { pos: _, inner } => is_text_local(f, inner),
+    NdSpan { pos: _, inner } => is_text_local(b, f, inner),
+    NdBlock { block } => ends_in_text_local(b, f, block[0]!.operators),
+    NdInsert { items } => ends_in_text_local(b, f, items),
+    NdIf { t, f: e } => is_text_local(b, f, t) || is_text_local(b, f, e),
+    NdCall { def_nr } => def_nr >= 0 && fills_text_buffer(b.data.definitions[def_nr]!),
     NdVar { n: v } => {
       x = f.variables[v];
       if x == null || x.argument {
@@ -2474,38 +2489,39 @@ fn is_text_local(f: ir::Function, n: ir::Node) -> boolean {
   }
 }
 
+fn ends_in_text_local(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>) -> boolean {
+  len(ops) > 0 && is_text_local(b, f, ops[len(ops) - 1]!)
+}
+
 // The body's tail (`fn_body_tail`) is a text local.
-fn text_local_tail(f: ir::Function, n: ir::Node) -> boolean {
+fn text_local_tail(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n {
-    NdSpan { pos: _, inner } => text_local_tail(f, inner),
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      len(ops) > 0 && is_text_local(f, ops[len(ops) - 1]!)
-    },
+    NdSpan { pos: _, inner } => text_local_tail(b, f, inner),
+    NdBlock { block } => ends_in_text_local(b, f, block[0]!.operators),
     _ => false,
   }
 }
 
 // Some `return` in `n` hands up a text local.
-fn text_local_return(f: ir::Function, n: ir::Node) -> boolean {
+fn text_local_return(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n {
-    NdReturn { inner } => is_text_local(f, inner) || text_local_return(f, inner),
-    NdSpan { pos: _, inner } => text_local_return(f, inner),
-    NdBlock { block } => any_return(f, block[0]!.operators),
-    NdLoop { block } => any_return(f, block[0]!.operators),
-    NdInsert { items } => any_return(f, items),
-    NdIf { cond, t, f: e } => text_local_return(f, cond) || text_local_return(f, t) || text_local_return(f, e),
-    NdCall { def_nr: _, args } => any_return(f, args),
-    NdSet { var: _, inner } => text_local_return(f, inner),
-    NdDrop { inner } => text_local_return(f, inner),
-    NdIter { var: _, create, next, init } => text_local_return(f, create) || text_local_return(f, next) || text_local_return(f, init),
+    NdReturn { inner } => is_text_local(b, f, inner) || text_local_return(b, f, inner),
+    NdSpan { pos: _, inner } => text_local_return(b, f, inner),
+    NdBlock { block } => any_return(b, f, block[0]!.operators),
+    NdLoop { block } => any_return(b, f, block[0]!.operators),
+    NdInsert { items } => any_return(b, f, items),
+    NdIf { cond, t, f: e } => text_local_return(b, f, cond) || text_local_return(b, f, t) || text_local_return(b, f, e),
+    NdCall { def_nr: _, args } => any_return(b, f, args),
+    NdSet { var: _, inner } => text_local_return(b, f, inner),
+    NdDrop { inner } => text_local_return(b, f, inner),
+    NdIter { var: _, create, next, init } => text_local_return(b, f, create) || text_local_return(b, f, next) || text_local_return(b, f, init),
     _ => false,
   }
 }
 
-fn any_return(f: ir::Function, l: vector<ir::Node>) -> boolean {
+fn any_return(b: ir::Bundle, f: ir::Function, l: vector<ir::Node>) -> boolean {
   for x in l {
-    if text_local_return(f, x) {
+    if text_local_return(b, f, x) {
       return true;
     }
   }

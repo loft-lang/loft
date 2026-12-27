@@ -49,6 +49,13 @@ static void loft_ub_free(loft_cx *cx, loft_ub *b);
 static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const char *sidecar, uint8_t *bytes, size_t n,
                         const char *what, loft_ub *why);
 static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *sc, loft_ub *why);
+static int loft_up_fills_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+/* Where an image read page by page holds a null this program's types have no room for
+ * (`paged_nulls.rs`). */
+typedef struct loft_lost_s loft_lost;
+static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp);
+static void loft_lost_free(loft_cx *cx, loft_lost *l);
 #endif
 
 /* ── radix_tree::rtree_relayout: the nodes renumbered in van Emde Boas order ── */
@@ -970,10 +977,8 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         return 0;
     }
     char *dump = fence + 4;
-    if (ver >= 2) {
-        char *facts = strstr(dump, "--facts--\n");
-        if (facts) *facts = 0;
-    }
+    char *facts = ver >= 2 ? strstr(dump, "--facts--\n") : 0;
+    if (facts) *facts = 0;
     unsigned long w[3], o[3];
     if (sc->oldest[0] && loft_version_triple(cx, version, version_len, w) &&
         loft_version_triple(cx, sc->oldest, strlen(sc->oldest), o) &&
@@ -1013,6 +1018,20 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         free(text);
         return 3;
     }
+#ifdef LOFT_UPGRADE
+    /* The same layout, and a field that lost its `?` (`Stores::converts`,
+     * `@FR-L-Upgrade-Null`): converted too. */
+    if (ok && convert && sc->up && facts) {
+        *fence = '\n';
+        *facts = '-';
+        if (loft_up_fills_null(cx, sc, text)) ok = 3;
+    }
+    if (ok && cx->gate_paged && sc->up && facts) {
+        *fence = '\n';
+        *facts = '-';
+        cx->gate_lost = loft_lost_nulls(cx, sc, text);
+    }
+#endif
     if (!ok) loft_gate_refuse(cx, who, path, "it was written with a different layout, and it cannot be converted to this program's");
     free(text);
     return ok;
@@ -2296,9 +2315,11 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     case LOFT_T_STRUCT:
         loft_vc_fields(cx, T, nt, tp, r, problems);
         return;
+    /* Every collection's slot holds 0 for an empty one and 0xFFFFFFFF for a null one, and neither
+     * names a record. */
     case LOFT_T_VECTOR: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("vector record %u is not a record", cur);
@@ -2371,7 +2392,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * (`loft_vc_hash_entries`): every entry it names then lies inside a record, and an insert
          * after the load writes only where the layout says. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t room = loft_vc_block(cx, s, cur);
         if (!room) {
             LOFT_VC_BAD("hash table record %u is not a record", cur);
@@ -2393,7 +2414,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     }
     case LOFT_T_ORDERED: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("array record %u is not a record", cur);
@@ -2425,7 +2446,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * before a node of it is believed, and every record a leaf names — and the record a
          * trie keeps for its null key — is then a record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("tree record %u is not a record", cur);
@@ -2475,7 +2496,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * whole before a node of it is believed, and every record a leaf names is then a
          * record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("index arena %u is not a record", cur);

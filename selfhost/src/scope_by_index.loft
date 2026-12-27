@@ -34,6 +34,7 @@
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use ir_type_deps;
 use own;
 use opt_vr_disturb;
 use scope_reshape_refusals;
@@ -458,7 +459,7 @@ fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vecto
   vars.variables[el].uses = vars.variables[p]!.uses;
   code = ir_pass_tree::renumber(code, p, el);
   for xi in 0..len(vars.variables) {
-    vars.variables[xi].type_def = [for t in vars.variables[xi]!.type_def { ir_pass_tree::renumber_type(t, p, el) }];
+    vars.variables[xi].type_def = [for t in vars.variables[xi]!.type_def { ir_type_deps::renumber_type(t, p, el) }];
   }
   index = "__ix_{orig}";
   rename_binding(vars, p, index, true);

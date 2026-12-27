@@ -305,14 +305,23 @@ impl Run<'_> {
                 self.seq(&b.operators, s)
             }
             Value::Block(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
                 let out = self.seq(&b.operators, st);
+                self.block_scope = outer;
                 out.map(|(mut s, val)| {
-                    self.shapes_scope_ends(&mut s, b.scope);
+                    if b.scope != outer {
+                        self.shapes_scope_ends(&mut s, b.scope);
+                    }
                     (s, val)
                 })
             }
             Value::Insert(ops) => self.seq(ops, st),
-            Value::Loop(b) => self.run_loop(&b.operators, st),
+            Value::Loop(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
+                let out = self.run_loop(&b.operators, st);
+                self.block_scope = outer;
+                out
+            }
             Value::Var(x) => {
                 let mut st = st;
                 let x0 = *x;
@@ -451,6 +460,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                self.pairs_fn_ref_bound(&mut st, *x);
                 Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
@@ -616,7 +626,7 @@ impl Run<'_> {
                 }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
-                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
+                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
                     for k in held {
                         self.sites[k.site as usize]
                             .uses
@@ -798,6 +808,10 @@ impl Run<'_> {
             Value::Yield(_) | Value::Iter(..) => {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
+            }
+            Value::Parallel(arms) => {
+                self.par_arms(arms);
+                Some((st, Val::null()))
             }
             // A literal, a statement's line, a plain fn: the value register is null for a
             // null, unknown otherwise (`shapes.rs`).

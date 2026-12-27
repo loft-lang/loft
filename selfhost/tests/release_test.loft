@@ -225,6 +225,8 @@ fn test_a_refusal_names_its_cause() {
   same(set(catalog(["g 0.9.12 old=its_part_is_gone", "g 0.12.1"]), "g", "^0.9", "", free), "no version of `g` satisfies constraint `^0.9` (the newest is 0.12.1; older releases are held — ask for one by exact version) — every version that matches is deprecated (0.9.12): its part is gone; raise the constraint");
   same(set(catalog(["g 0.2.0 yanked", "g 0.1.0"]), "g", "^0.2", "", free), "no version of `g` satisfies constraint `^0.2` (the newest is 0.1.0; older releases are held — ask for one by exact version) — every version that matches is yanked (0.2.0); raise the constraint, or ask for one by exact version to take it anyway");
   same(set(catalog(["g 0.2.0 yanked", "g 0.1.0"]), "g", "^0.5", "", free), "no version of `g` satisfies constraint `^0.5` (the newest is 0.1.0; older releases are held — ask for one by exact version)");
+  // A newer loft is the cure, though an older release of the range is deprecated.
+  same(set(catalog(["g 0.1.10 old=its_part_is_gone", "g 0.1.14 loft=>=9999.1.0", "g 0.0.9"]), "g", "^0.1.10", "", free), "no version of `g` satisfies constraint `^0.1.10` (the newest is 0.0.9; older releases are held — ask for one by exact version) — 0.1.14 needs loft >=9999.1.0; this is loft {RUNNING}; update loft, or widen the constraint");
   assert(set(catalog(["loft 1.0.0"]), "loft", "", "", free).contains("loft self-update"), "the toolchain is no library");
   assert(set(catalog(["a 1.0.0 loft:*"]), "a", "", "", free).contains("toolchain rather than a library"), "nor a need");
 }

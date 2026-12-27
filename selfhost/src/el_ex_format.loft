@@ -45,9 +45,10 @@ use el_ex_call;
 use el_ex_instance;
 use el_ex_substitute;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
-// builds — one with a method `lit` — or -1, the template then text.
+// builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
+// `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
-  d = match el_types::base(t) { TyReference { n: rn } => rn, _ => -1 };
+  d = match t { TyReference { n: rn } => rn, _ => -1 };
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
     return -1;
   }
@@ -1093,7 +1094,8 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: 0 }, ir::NdInt { n: db }])];
         return;
       }
-      if vk < 0 || narrow || el::def_nr(e, "vector<{nm}>") < 0 {
+      // (A vector of nullable vectors read out of a field has its row and no definition of its own.)
+      if vk < 0 || narrow || el::def_nr(e, "vector<{nm}>") < 0 && !el_ex_base::has_nullable_vec_elem(inner) {
         why = if narrow { "a 4-byte element" } else if vk < 0 { "no store type" } else { "no vector definition" };
         el::refuse(e, "a formatted vector with no rows yet: {why} for `{nm}`");
         return;
@@ -1134,19 +1136,19 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     },
     // A keyed collection formats as the list of its records in its own order (`@FR-Op-Conv`).
     TySorted { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(tp))) }, ir::NdInt { n: db }])];
     },
     TyIndex { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(tp))) }, ir::NdInt { n: db }])];
     },
     TyHash { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(tp))) }, ir::NdInt { n: db }])];
     },
     TyRadix { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(tp))) }, ir::NdInt { n: db }])];
     },
     TyTrie { n: _ } => {
-      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+      list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(tp))) }, ir::NdInt { n: db }])];
     },
     TyIterator { step: _ } => {
       list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];

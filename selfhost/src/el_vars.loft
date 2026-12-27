@@ -2223,6 +2223,16 @@ pub fn record_amp_link(v: Vars, link: integer, target: integer) {
   v.link_edges += [LinkEdge { link: link, target: target }];
 }
 
+// Is `nr` a local bound `&t`, `t` a local here (`record_amp_link`)?
+pub fn links_a_local(v: Vars, nr: integer) -> boolean {
+  for ed in v.link_edges {
+    if ed.link == nr {
+      return true;
+    }
+  }
+  false
+}
+
 // The place key `same_place_names` compares two `&` parameters' declared types by: the type's
 // kind, and for a record or an enum its definition.
 fn place_key(t: ir::TypeT) -> text {

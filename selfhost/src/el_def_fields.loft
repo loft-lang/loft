@@ -755,8 +755,13 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
       }
     },
     SName { name: nm, member } => {
-      if member == "" && !params.contains(nm) && el::def_nr(e, nm) < 0 && el::def_nr(e, "n_{nm}") < 0 {
-        return true;
+      if member == "" && !params.contains(nm) && el::def_nr(e, "n_{nm}") < 0 {
+        // (An earlier reader of the name left a definition without a kind: a second field with
+        // the same default is no more declared than the first.)
+        nd = el::def_nr(e, nm);
+        if nd < 0 || el::def(e, nd).def_type == el::DT_UNKNOWN {
+          return true;
+        }
       }
     },
     _ => {}
@@ -1102,7 +1107,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     return null;
   }
   if cv == null {
-    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
+    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, ft)}, got {el_convert::source_type_name(e, x.tp)} on default value");
   }
   cv
 }

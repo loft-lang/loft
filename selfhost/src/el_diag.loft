@@ -21,13 +21,14 @@ use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
+use el_default;
 use el_ex_base;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
-  kind: text, // "param" | "var" | "view_param"
+  kind: text, // "param" | "var"
   view_of: text,
   scalar: boolean,
 }
@@ -247,8 +248,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
       check_syn_type(e, el_t);
     }
     if nullable {
-      spelled = syn_type_spelling(e.p, tp_idx);
-      el::diag_error(e, at, "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`");
+      el::diag_error(e, at, nullable_tuple_refusal(syn_type_spelling(e.p, tp_idx)));
     }
   } else if nd is STyFn { args, ret } {
     for a in args {
@@ -258,6 +258,11 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     }
     check_syn_type(e, ret);
   }
+}
+
+// @C119 — a tuple type is never nullable: the refusal of `spelled` with a `?`.
+pub fn nullable_tuple_refusal(spelled: text) -> text {
+  "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
 }
 
 pub fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -327,8 +332,6 @@ fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind, in_closure: bool
   }
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'; remove 'const' or use a local copy");
-  } else if cb.kind == "view_param" {
-    el::diag_error(e, at, "Cannot modify '{cb.name}': it is a view of const parameter '{cb.view_of}'");
   } else {
     el::diag_error(e, at, "Cannot modify const variable '{cb.name}'; remove 'const' or use a local copy");
   }
@@ -1040,13 +1043,11 @@ fn walk_fn_syn_diags(
     }
     SFor { at: fat, binds: fbinds, source, par, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
-      src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
       saved_loops = len(st.loop_vars);
       saved_consts = len(st.consts);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
-      src_ci = if src_root != "" { find_const_bind(st.consts, src_root) } else { -1 };
       for bn in fbinds {
         if bn != "_" {
           if st.loop_vars.contains(bn) {
@@ -1057,9 +1058,6 @@ fn walk_fn_syn_diags(
         }
         st.loop_vars += [bn];
         add_live_var(st, bn);
-        if src_ci >= 0 && st.consts[src_ci]!.kind == "param" {
-          st.consts += [ConstBind { name: bn, kind: "view_param", view_of: src_root, scalar: false }];
-        }
       }
       // A `par` clause binds its result for the body (`for x in v par(r = f(x), n)`), as the
       // loop binds its variables: a name an ended block bound before is live again here.
@@ -3163,8 +3161,8 @@ fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text
           en = match el_types::base(ftp) { TyEnum { n: en0 } => en0, _ => -1 };
           if en >= 0 {
             enm = el::def(e, en).name;
-            if !enm.starts_with("__") && enm != "JsonValue" {
-              return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no explicit choice — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
+            if el_default::declared_enum(e, en) && el_default::default_variant(e, en, stored: true) < 0 {
+              return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no default — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
             }
           }
         }
@@ -3202,6 +3200,12 @@ pub fn parse_unfillable_err(e: el::El, tp: ir::TypeT) -> text {
 fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
   match tp {
     TyOptional => "",
+    TyEnum { n: en } => {
+      if el_default::declared_enum(e, en) && el_default::default_variant(e, en) < 0 {
+        return "enum `{el::def(e, en).name}` has no default: every variant holds a value without one";
+      }
+      ""
+    },
     TyTuple { elems } => {
       for m in elems {
         sub = has_default_in(e, m, seen);
@@ -3236,8 +3240,11 @@ fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
         en = match ftp { TyEnum { n: en0 } => en0, _ => -1 };
         if en >= 0 {
           enm = el::def(e, en).name;
-          if !enm.starts_with("__") && enm != "JsonValue" {
-            return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no explicit choice — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
+          if el_default::declared_enum(e, en) {
+            if el_default::default_variant(e, en) >= 0 {
+              continue;
+            }
+            return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no default — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
           }
         }
         pointer = el_types::is_pointer(el_types::base(ftp));

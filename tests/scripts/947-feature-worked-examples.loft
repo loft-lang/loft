@@ -481,16 +481,9 @@ struct Acct947 {
 // missing element of a `vector<Point>` discharges to `Point { x: 0, y: 0 }`, nested
 // structs and vectors included.
 //
-// What has NO default is a FIELD whose type has none, and today that means one
-// thing: a plain `enum` with no variant chosen.  The compiler names it exactly —
-//
-//   `?` needs a default here, but record `WithEnum` has no default: field
-//   `c: Colour` is an enum with no explicit choice — add `c: Colour = <variant>`,
-//   or make it `Colour?` (defaults null)
-//
-// — so the rule to carry is "an enum field needs a chosen variant", not "a struct
-// needs field defaults".  The difference matters at the call site: the first is one
-// declaration away from working, the second would make `?` unusable on most records.
+// An enum's default is its first variant, or the first whose own fields have defaults, and an
+// enum field takes it like any other field.  What has NO default is a plain `reference<T>`, and
+// an enum none of whose variants ends: a record that holds one is refused by `?`, by name.
 #test
 fn test_what_the_default_fallback_falls_back_to() {
   // The scalar defaults, one per type.
@@ -514,6 +507,8 @@ fn test_what_the_default_fallback_falls_back_to() {
   assert(b947.inner.x == 0, "the nested record went to its own zero");
   assert(len(b947.items) == 0, "the vector field to empty");
   assert(b947.label == "", "and the text field to the empty string");
+  assert(b947.shade == Light947, "the enum field to its first variant, got {b947.shade}");
+  assert(b947.edge == null, "and an optional one to null, got {b947.edge}");
 
   // A DECLARED default wins over the type's zero, which is the reason to write one.
   dv947: vector<Cfg947> = [];
@@ -523,7 +518,8 @@ fn test_what_the_default_fallback_falls_back_to() {
 }
 
 struct Pt947 { x: integer, y: integer }
-struct Box947 { inner: Pt947, items: vector<integer>, label: text }
+enum Shade947 { Light947, Dark947 }
+struct Box947 { inner: Pt947, items: vector<integer>, label: text, shade: Shade947, edge: Shade947? }
 struct Cfg947 { retries: integer = 3, name: text = "unnamed" }
 
 // @FTR-008 — a superseded spelling, and what the steer is worth

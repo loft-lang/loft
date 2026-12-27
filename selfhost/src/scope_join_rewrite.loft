@@ -28,7 +28,7 @@ pub fn write_out_joined_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -
   visit(b, code, copy_d, f)
 }
 
-fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
+pub fn rebuild(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
   match n {
     NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0]! },
     NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },

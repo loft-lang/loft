@@ -79,7 +79,10 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   // end, after any `return` the source holds, so a path that leaves copies nothing, loft#2384.)
   ln = el_ir::unspan(n);
   leaving = (ln is NdIf || ln is NdInsert || match ln { NdBlock { block: lb } => lb[0].name != "Object" && lb[0].name != "EnumUnitLit", _ => false }) && returns_in([ln]) > 0;
-  if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
+  // A field read deferred to each instance (`tvfield`) is one read: its operands name the
+  // template and the receiver, and none of them is what the tail yields.
+  deferred = match ln { NdBlock { block: db } => db[0].name == "tvfield", _ => false };
+  if !deferred && (leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n)) {
     match n {
       NdSpan { pos, inner } => {
         ci = copy_arms(e, vars, inner, rb, td, owned, may_alias: may_alias);
@@ -1122,6 +1125,47 @@ pub fn arms_deps(code: ir::Node) -> vector<integer>? {
     },
     _ => null
   }
+}
+
+fn is_halt_node(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = el_ir::unspan(block[0].operators[-1]);
+      },
+      NdCall { def_nr } => { return el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic"; },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
+// `@FR-C-Never`: a diverging tail (`give_halt_a_value`) — a `"halt"` block, or a block whose
+// penultimate operator halts (`exit`, `panic`) before the trailing null sentinel.
+pub fn halt_tail(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        ops = block[0].operators;
+        if len(ops) == 0 {
+          return false;
+        }
+        if block[0].name == "halt" || (len(ops) >= 2 && is_halt_node(e, ops[-2]!)) {
+          return true;
+        }
+        cur = el_ir::unspan(ops[-1]!);
+      },
+      _ => { return is_halt_node(e, cur); }
+    }
+  }
+  false
 }
 
 pub fn null_sentinel_tail(e: el::El, code: ir::Node) -> boolean {

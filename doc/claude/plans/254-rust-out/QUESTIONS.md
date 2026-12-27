@@ -24,9 +24,11 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 6 | In 176 of 684 error programs only the column differs: loft in loft points at the start of the wrong word, Rust at where its reader stood, often after it. | Loft in loft keeps its place where it is the better one |
 | 7 | Diagnostics of loft in loft carried no fixes. | Done: ported (Part 8 row 5) |
 | 8 | A stored image whose field changed between `integer` and `integer?` is read raw by both. | The layout gate refuses it |
-| 9 | The sandbox's memory rule misses a text grown by formatting (`t += "{i}"`) in both. | Cured in loft in loft first, then in Rust |
+| 9 | Done: the sandbox's memory rule missed a text grown by formatting (`t += "{i}"`) in both. | Cured in both |
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |
 | 11 | In a release build the C runtime does not check a record number or a block copy against the store; Rust stops with "Store access out of bounds". | Only in checking builds, until its cost is measured |
+| 23 | One call too many in a production run: @C66 says such a run never aborts, but the refused call has no answer.  The interpreter went on with whatever stood on the stack (loft#3146). | Logged, then the run ends, on every road |
+| 24 | A field, a return and a `??` declared `boolean`: Rust takes a number, a text, an enum or a record there and asks whether it is one; through a `&` link and in a tuple it refuses.  Loft in loft refuses in a field (loft#3162 is the tuple). | Refused everywhere: `as boolean` says it |
 
 ## Tool and release
 
@@ -38,6 +40,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 15 | The prebuilt `loft_auto_*` files of a release serve only libraries compiled by Rust. | Dropped from Rust first, by its own ruling (R20) |
 | 16 | Every registry command checks a 9 MB index in loft: about 1 s of SHA-512. | A digest in the C runtime |
 | 17 | The standard library's `move` refuses a destination that exists, so a file cannot be replaced in one step. | A `replace` beside it |
+| 25 | A program cannot ask where a symbolic link leads, so the port names a dependency reached through one by the link, where Rust names it by the file. | A `real_path` beside `is_symlink`; until then only a kept build state is made anew |
 | 18 | `delete`, `rmdir` and `move` still look for a second spelling, which a suite cell pins (R19). | Left as it is |
 | 19 | `scripts/claim.py` uses GraphQL, which a cloud session is refused. | The script uses REST |
 

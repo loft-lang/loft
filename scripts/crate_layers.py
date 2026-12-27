@@ -76,7 +76,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "registry_cache", "registry_index", "registry_keys", "registry_signing", "repeat_run",
         "repl_doc", "resolution", "resolution_scope", "return_field", "rewrite_census", "rows",
         "runtime_error", "rust_spelling", "sandbox", "schema_sidecar", "self_update",
-        "shared_call", "ship_tier", "siphash", "slice_text", "slot_alias", "source_name",
+        "shared_call", "ship_tier", "siphash", "slice_text", "slot_alias", "source_name", "source_scan",
         "spatial", "stack_census", "stack_verify", "stdlib_ops", "stdlib_sources", "store",
         "store_budget", "store_census", "store_guard", "store_trace", "take_local", "text_calls",
         "text_null", "text_run", "timeout", "tls", "trace", "trie_db", "triggers", "tuple_links",

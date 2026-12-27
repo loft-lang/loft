@@ -231,7 +231,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
+// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
 // slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {
@@ -1443,6 +1444,15 @@ pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
+// Is `code` a field or an element, however deep, of a variable the lambda captured?  The variable is
+// the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
+pub fn place_in_a_capture(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => ["OpGetField", "OpGetVector", "OpVectorRef"].contains(el::def(e, def_nr).name) && len(args) > 0 && (reads_a_capture_whole(e, args[0]!) || place_in_a_capture(e, args[0]!)),
+    _ => false
+  }
+}
+
 pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
   if reads_a_capture_whole(e, code) {
     return true;
@@ -2238,7 +2248,9 @@ pub fn mints_var(n: ir::Node, v: integer, db: integer) -> boolean {
     NdSpan { inner } => mints_var(inner, v, db),
     NdReturn { inner } => mints_var(inner, v, db),
     NdBlock { block } => {
-      if block[0].name == "synthetic_tuple_return" { return false; }
+      // (A template's record is `__fmt_N`'s, which the frame releases: the arm that answers it lends it,
+      // `@FR-F-Target-Pos`, where a literal's `__ref_p2_N` hands its record over.)
+      if block[0].name == "synthetic_tuple_return" || block[0].name == "Formatted object" { return false; }
       for o in block[0].operators { if mints_var(o, v, db) { return true; } }
       false
     },
@@ -3076,6 +3088,7 @@ pub fn elem_size(t: ir::TypeT) -> integer {
     TyText { dep: _ } => 4,
     TyBoolean => 1,
     TyCharacter => 4,
+    TyFunction { args: _ } => 4,
     TyIterator { step: _ } => 12,
     TyEnum { n: _, is_ref } => if is_ref { -2 } else { 1 },
     // A nullable struct enum is its enum's record (null the zero tag).
@@ -3166,6 +3179,9 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its
 // range's start (`@FR-H-Stride`).
 pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
+  if el_types::base(t) is TyFunction {
+    return el_ir::v_block([el::cl(e, "OpGetInt4", [get, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(el_types::base(t)), "fn_ref_field_read");
+  }
   args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
   match t {
     TyInteger { spec } => {

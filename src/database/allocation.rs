@@ -3248,6 +3248,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_range: None,
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -3274,6 +3275,7 @@ impl Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             // The worker inherits the parent's program context, so a `par`
             // inside a `par` worker can dispatch in turn.  Without it the
             // nested dispatch finds no context and aborts the run
@@ -5350,11 +5352,12 @@ impl Stores {
     ///   at; a collection, a child record, and a struct or enum variant holding
     ///   any of those own one too.  A record that owns none has nothing for
     ///   `copy_claims` or `remove_claims` to walk (loft#730).
-    /// - **zero_default** — is the record's default all zero bytes under every
-    ///   `Absent` mode?  A nullable field takes a sentinel, a declared default
-    ///   its value, a text field the interned `""`, a variant its tag; a record
-    ///   with none of those, recursively, is one `zero_range` in
-    ///   `set_default_value_nullable`.
+    /// - **zero_default** — is the record's PREFILL (`Absent::Prefill`) all zero
+    ///   bytes?  A nullable field takes a sentinel, a declared default its value,
+    ///   a text field the interned `""`, a variant its tag; a record with none of
+    ///   those, recursively, is one `zero_range` in `set_default_value_nullable`.
+    ///   It does not say the value that stays (`Absent::Final`) is zero bytes: the
+    ///   zero byte of an `i16` is -32768.
     ///
     /// Exhaustive over `Parts` with no catch-all, so a kind added later is a
     /// compile error here rather than a silently wrong answer.  A type index
@@ -6875,7 +6878,7 @@ impl Stores {
         };
         let verdict =
             crate::schema_sidecar::verdict_for_sidecar_text(sidecar, &current, self.release());
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, &current, || Some(sidecar.to_string())) {
             let done = self.load_upgraded_from(slot, sidecar, bytes, what);
             return Self::conversion_took(done, what, builtin);
         }
@@ -6917,15 +6920,36 @@ impl Stores {
         Self::layout_verdict_ok(&verdict, &path.display().to_string(), builtin)
     }
 
-    /// Does the sidecar beside `path` record a layout other than the one `slot` is read
-    /// through — a store an upgrade can carry across (`@FR-L-Sound`)?
+    /// Is the store whose sidecar beside `path` is read for `slot` converted — written under
+    /// another layout, or holding nulls where its type has none ([`converts`](Self::converts))?
     fn layout_changed(&self, slot: u16, path: &std::path::Path) -> bool {
         self.slot_layout_identity(slot).is_some_and(|current| {
-            matches!(
-                crate::schema_sidecar::check_beside(path, &current, self.release()),
-                Ok(crate::schema_sidecar::SchemaVerdict::Changed(_))
-            )
+            crate::schema_sidecar::check_beside(path, &current, self.release()).is_ok_and(|v| {
+                self.converts(slot, &v, &current, || {
+                    let beside = crate::schema_sidecar::dschema_path(path);
+                    crate::file_access::read_to_string(beside).ok()
+                })
+            })
         })
+    }
+
+    /// Does an upgrade carry the store whose sidecar gave `verdict` across, instead of a raw
+    /// read: its layout is another than the one `slot` is read through (`@FR-L-Sound`), or it is
+    /// the same and a field lost its `?` (`@FR-L-Upgrade-Null`)?
+    fn converts(
+        &self,
+        slot: u16,
+        verdict: &crate::schema_sidecar::SchemaVerdict,
+        current: &crate::schema_sidecar::LayoutIdentity,
+        sidecar: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        match verdict {
+            crate::schema_sidecar::SchemaVerdict::Changed(_) => true,
+            v if v.is_raw_safe() => sidecar().is_some_and(|t| {
+                self.fills_null(&t, current, self.allocations[slot as usize].known_type)
+            }),
+            _ => false,
+        }
     }
 
     /// Did the conversion of a whole-image load of `what`, written under an older layout,
@@ -7009,7 +7033,7 @@ impl Stores {
                 return Err(());
             }
         };
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, &current, || text.clone()) {
             return Ok((text.clone(), text));
         }
         if Self::layout_verdict_ok(&verdict, url, builtin) {
@@ -7102,27 +7126,40 @@ impl Stores {
     /// passes. `path` is a local file or an `http(s)://` URL — the sidecar is read
     /// from beside it (`<path>.dschema`), over the same transport.
     ///
-    /// `Some((trie_v1, legacy_nul))` reads the image; `trie_v1` says its tries were written
-    /// under a placement this build reads as written (`placement::TRIE_READS`), which the
-    /// reader must be told ([`PagedReader::trie_v1`](crate::paged_reader::PagedReader::trie_v1)),
-    /// and `legacy_nul` that it predates sidecar version 3
-    /// ([`PagedReader::legacy_nul`](crate::paged_reader::PagedReader::legacy_nul)).
+    /// The facts it answers for an image to read are its reader's to be told: whether its tries
+    /// were written under a placement this build reads as written (`placement::TRIE_READS`),
+    /// whether it predates sidecar version 3, and where it holds a null this program's types
+    /// have no room for.
     #[cfg(paged_store)]
-    fn layout_gate_ok(&mut self, path: &str, local: &DbRef) -> Option<(bool, bool)> {
+    fn layout_gate_ok(
+        &mut self,
+        path: &str,
+        local: &DbRef,
+    ) -> Option<crate::paged_reader::ImageFacts> {
+        use crate::paged_reader::ImageFacts;
         let known_type = self.allocations[local.store_nr as usize].known_type;
         if known_type == u16::MAX {
-            return Some((false, false)); // untyped store — no identity to compare against
+            // An untyped store has no identity to compare against.
+            return Some(ImageFacts {
+                trie_v1: false,
+                legacy_nul: false,
+                lost_nulls: None,
+            });
         }
         let current = crate::schema_sidecar::LayoutIdentity::of(self, &[known_type]);
-        let (verdict, legacy_nul) =
-            crate::paged_reader::check_sidecar(path, &current, self.release());
-        if verdict.is_raw_safe() {
-            return Some((false, legacy_nul));
-        }
-        if let crate::schema_sidecar::SchemaVerdict::Changed(diff) = &verdict
-            && diff.trie_v1
-        {
-            return Some((true, legacy_nul));
+        let (verdict, sidecar) = crate::paged_reader::check_sidecar(path, &current, self.release());
+        let trie_v1 = matches!(&verdict,
+            crate::schema_sidecar::SchemaVerdict::Changed(diff) if diff.trie_v1);
+        if trie_v1 || verdict.is_raw_safe() {
+            // Equal facts settle it: nothing lost a `?`.
+            let lost_nulls = crate::schema_sidecar::LayoutIdentity::from_sidecar(&sidecar)
+                .filter(|was| was.facts != current.facts)
+                .and_then(|was| self.lost_nulls(path, &was.facts, known_type));
+            return Some(ImageFacts {
+                trie_v1,
+                legacy_nul: crate::schema_sidecar::nul_is_null(&sidecar),
+                lost_nulls,
+            });
         }
         // A layout mismatch is a rare, important safety event — always surface it
         // so a rejected load is not silently mistaken for "key absent". Through
@@ -7158,7 +7195,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7166,9 +7203,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let tp = self.allocations[local.store_nr as usize].known_type;
         if tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -7246,6 +7281,22 @@ impl Stores {
                 content_tp,
                 store_nr,
             );
+        }
+        // Once every element owns its graph, so that a range with one that cannot be given a
+        // value can be released whole.
+        if let Some(lost) = reader.lost_nulls.clone() {
+            for i in 0..count {
+                let elem = DbRef {
+                    store_nr,
+                    rec: vec_rec,
+                    pos: 8 + i * esize,
+                };
+                if !self.fill_lost_nulls(&lost, &elem, content_tp) {
+                    self.remove_claims(local, tp);
+                    self.allocations[store_nr as usize].set_u32_raw(local.rec, local.pos, 0);
+                    return 0;
+                }
+            }
         }
 
         if std::env::var_os("LOFT_LOADER_STATS").is_some() {
@@ -7428,7 +7479,7 @@ impl Stores {
     /// refusal that only printed left the program itself with nothing but the
     /// `null`.
     #[cfg(paged_store)]
-    fn refuse_paged(&mut self, path: &str, reason: &str) {
+    pub(super) fn refuse_paged(&mut self, path: &str, reason: &str) {
         crate::loft_eprintln!(
             "store loader: refusing {path} — {reason}; loaded NOTHING (a refusal, \
              not an absent key)"
@@ -7863,7 +7914,7 @@ impl Stores {
             return false;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return false;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7871,9 +7922,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return false;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -7930,7 +7979,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7938,9 +7987,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -8018,7 +8065,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -8026,9 +8073,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -8165,7 +8210,7 @@ impl Stores {
         key_sets: &[Vec<crate::keys::Content>],
         stats_label: &str,
     ) -> i64 {
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -8175,9 +8220,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
 
         // Schema from the LIVE type of `local` (never reverse-engineered bytes).
         // `known_type` roots the collection directly (annotated local) OR the
@@ -8430,6 +8473,13 @@ impl Stores {
             content_tp,
             local.store_nr,
         );
+        // 3) A null the stored field had room for and this one has not becomes the default,
+        //    before the entry is filed under its key.
+        if let Some(lost) = reader.lost_nulls.clone()
+            && !self.fill_lost_nulls(&lost, &entry, content_tp)
+        {
+            return false;
+        }
         // The verified linker for the kind, never a hand-rolled insert: a working-set
         // copy that built its own bucket or node would be a second implementation of
         // the structure the collection is checked against.
@@ -8450,7 +8500,8 @@ impl Stores {
     /// while a Sorted element copies from `8 + i·esize` in the source vector into
     /// a slot at a different local position. Handles: text / vector<scalar> (flat
     /// sub-record copy), inline nested struct (recurse, deeper base), vector<struct>
-    /// (copy inner + recurse each element). Inline scalars are already correct.
+    /// (copy inner + recurse each element). Inline scalars are already correct, and a null
+    /// list names no record: its slot stays as it was copied.
     #[cfg(paged_store)]
     #[allow(clippy::too_many_arguments)] // dst/src (rec,base) + reader + tp + store — all essential
     fn relocate_ptr_fields<P: crate::paged_reader::PageProvider>(
@@ -8507,7 +8558,7 @@ impl Stores {
                     && reader.str_bytes(src_sub) == [0];
                 if legacy_null {
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, 0);
-                } else if src_sub != 0 {
+                } else if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     // `text` is one byte per unit; a vector<scalar> is its element.
                     let esz = if ftp == 5 {
                         1
@@ -8531,7 +8582,7 @@ impl Stores {
             } else if let Parts::Vector(elem_tp) = self.types[ftp as usize].parts {
                 // vector<struct>: copy the inner record + recurse each element.
                 let src_sub = self.src_ptr(reader, dst_rec, dst_off, src_rec, src_off, store_nr);
-                if src_sub != 0 {
+                if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     let new_sub = self.copy_vector_of_struct(reader, src_sub, elem_tp, store_nr);
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, new_sub);
                 }
@@ -8574,7 +8625,7 @@ impl Stores {
                 self.collect_sub_records(dst_rec, dst_off, variant, store_nr, out);
             } else if ftp == 5 || matches!(self.types[ftp as usize].parts, Parts::Vector(_)) {
                 let sub = self.allocations[store_nr as usize].get_u32_raw(dst_rec, dst_off);
-                if sub != 0 {
+                if sub != 0 && sub != DbRef::ABSENT_REC {
                     out.push((u64::from(sub) * 8, 8));
                 }
             }

@@ -8,6 +8,7 @@
 use lil_new::*;
 use lil_manifest;
 use process;
+use crt;
 
 fn room(name: text) -> text {
   d = "{temp_dir() ?? "."}/loft-new-{name}-{now()}-{ticks()}";
@@ -51,7 +52,7 @@ fn test_a_plain_package() {
   assert(!exists("{d}/leaf/c") && !exists("{d}/leaf/.github"), "only what was asked for");
   assert(read("{d}/leaf/tests/01-smoke.loft").contains("#test\nfn hello_greets()"), "a marked test");
   sh: process::Command = "test -x {process::path("{d}/leaf/release.sh")}";
-  assert(path_sep() == '\\' || sh.run().ok, "release.sh can be run");
+  assert(crt::windows() || sh.run().ok, "release.sh can be run");
 }
 
 #test

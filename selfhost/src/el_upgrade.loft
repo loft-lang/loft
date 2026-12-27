@@ -4,12 +4,14 @@
 // The layout-upgrade drain (`synth_upgrade_drain`, @PLN196 step 8),
 // made after the second pass: every call of a whole-image loader is wrapped in
 // `__upgrade_drain(call)`, which takes each field the load left owed and then finishes the load.
-// A program that calls no loader gets no drain.  The fill functions a computed field default
-// needs (`synth_upgrade_fills`) and the `upgrade` routines (`synth_upgrade_routines`,
-// `__upgrade_register`) are not carried: a program that needs either is refused by name.
+// A program that calls no loader gets no drain.  The drain calls the fill function of a computed
+// field default (`synth_upgrade_fills`) and the program's `upgrade` routines through their
+// wrappers (`synth_upgrade_routines`), which the load is told of first (`__upgrade_register`).
 use ir;
 use el;
+use el_dispatch;
 use el_ir;
+use el_schema;
 use el_vars;
 use el_expressions;
 use el_ex_base;
@@ -43,15 +45,14 @@ pub fn synth_upgrade_drain(e: el::El) {
     return;
   }
   if drain < 0 {
-    if has_upgrade_routines(e) {
-      el::refuse(e, "a store load in a program with `upgrade` routines");
-      return;
-    }
     synth_upgrade_fills(e);
+    for r in upgrade_routines(e) { synth_upgrade_routine(e, r); }
     drain = drain_fn(e);
   }
+  register = el::made_nr(e, "n___upgrade_register");
+  if register < 0 { register = register_fn(e); }
   for c in callers {
-    e.b.data.definitions[c].code = [wrap(e.b.data.definitions[c].code[0] ?? ir::NdNull, loads, drain)];
+    e.b.data.definitions[c].code = [wrap(e.b.data.definitions[c].code[0] ?? ir::NdNull, loads, drain, register)];
   }
 }
 
@@ -82,48 +83,49 @@ fn calls_unwrapped(n: ir::Node, loads: vector<integer>, drain: integer) -> boole
   false
 }
 
-// `wrap_loads` with no register: each loader call not in a drain becomes `drain(call)`, its
-// arguments wrapped first.
-fn wrap(n: ir::Node, loads: vector<integer>, drain: integer) -> ir::Node {
+// `wrap_loads`: each loader call not in a drain becomes `drain(call)`, or, when the program wrote
+// `upgrade` routines, `drain({ register(); call })`; its arguments are wrapped first.
+fn wrap(n: ir::Node, loads: vector<integer>, drain: integer, register: integer) -> ir::Node {
   match n {
     NdCall { def_nr, args } => {
       if def_nr == drain {
         return n;
       }
-      call = ir::NdCall { def_nr: def_nr, args: wrap_list(args, loads, drain) };
+      call = ir::NdCall { def_nr: def_nr, args: wrap_list(args, loads, drain, register) };
       if loads.contains(def_nr) {
-        return ir::NdCall { def_nr: drain, args: [call] };
+        arg = if register < 0 { call } else { el_ir::v_block([ir::NdCall { def_nr: register, args: [] }, call], ir::TyBoolean, "block") };
+        return ir::NdCall { def_nr: drain, args: [arg] };
       }
       call
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: wrap(inner, loads, drain) },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: wrap_list(args, loads, drain) },
-    NdInsert { items } => ir::NdInsert { items: wrap_list(items, loads, drain) },
-    NdTuple { items } => ir::NdTuple { items: wrap_list(items, loads, drain) },
-    NdParallel { arms } => ir::NdParallel { arms: wrap_list(arms, loads, drain) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: wrap(inner, loads, drain, register) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: wrap_list(args, loads, drain, register) },
+    NdInsert { items } => ir::NdInsert { items: wrap_list(items, loads, drain, register) },
+    NdTuple { items } => ir::NdTuple { items: wrap_list(items, loads, drain, register) },
+    NdParallel { arms } => ir::NdParallel { arms: wrap_list(arms, loads, drain, register) },
     NdBlock { block } => {
       b = block[0];
-      b.operators = wrap_list(b.operators, loads, drain);
+      b.operators = wrap_list(b.operators, loads, drain, register);
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {
       b = block[0];
-      b.operators = wrap_list(b.operators, loads, drain);
+      b.operators = wrap_list(b.operators, loads, drain, register);
       ir::NdLoop { block: [b] }
     },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: wrap(inner, loads, drain) },
-    NdIf { cond, t, f } => ir::NdIf { cond: wrap(cond, loads, drain), t: wrap(t, loads, drain), f: wrap(f, loads, drain) },
-    NdReturn { inner } => ir::NdReturn { inner: wrap(inner, loads, drain) },
-    NdDrop { inner } => ir::NdDrop { inner: wrap(inner, loads, drain) },
-    NdYield { inner } => ir::NdYield { inner: wrap(inner, loads, drain) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: wrap(inner, loads, drain) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: wrap(create, loads, drain), next: wrap(next, loads, drain), init: wrap(init, loads, drain) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: wrap(inner, loads, drain, register) },
+    NdIf { cond, t, f } => ir::NdIf { cond: wrap(cond, loads, drain, register), t: wrap(t, loads, drain, register), f: wrap(f, loads, drain, register) },
+    NdReturn { inner } => ir::NdReturn { inner: wrap(inner, loads, drain, register) },
+    NdDrop { inner } => ir::NdDrop { inner: wrap(inner, loads, drain, register) },
+    NdYield { inner } => ir::NdYield { inner: wrap(inner, loads, drain, register) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: wrap(inner, loads, drain, register) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: wrap(create, loads, drain, register), next: wrap(next, loads, drain, register), init: wrap(init, loads, drain, register) },
     _ => n
   }
 }
 
-fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer) -> vector<ir::Node> {
-  [for x in l { wrap(x, loads, drain) }]
+fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer, register: integer) -> vector<ir::Node> {
+  [for x in l { wrap(x, loads, drain, register) }]
 }
 
 // `synth_upgrade_fills`' selection: a stored field of a program struct whose declared default is
@@ -136,7 +138,7 @@ fn needs_fills(e: el::El) -> boolean {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         return true;
       }
     }
@@ -144,44 +146,110 @@ fn needs_fills(e: el::El) -> boolean {
   false
 }
 
-// `fold_declared_default` answers a constant (an absent default counts as one here).
-fn folds(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdNull => true,
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdEnum { ord } => ord > 0,
-    NdBoolean { b: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    NdText { s: _ } => true,
-    // `= -1` is the negation of a numeric literal.
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") && numeric_literal(args[0])
-    },
-    _ => false
-  }
+// One `upgrade` routine: `fn upgrade(from: Release, old: O, item: T)`, its definition and its structs'.
+struct Routine {
+  routine: integer,
+  version: integer,
+  old: integer,
+  item: integer
 }
 
-fn numeric_literal(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    _ => false
+// `upgrade_routine_defs`: one routine is a plain function, several are an overload set.
+fn upgrade_routines(e: el::El) -> vector<Routine> {
+  candidates = el_dispatch::overload_routines(e, "upgrade");
+  single = el::def_nr(e, "n_upgrade");
+  if single >= 0 && !candidates.contains(single) {
+    candidates += [single];
   }
-}
-
-// `upgrade_routine_defs`' candidates: a function `upgrade`, or an overload set of it.
-fn has_upgrade_routines(e: el::El) -> boolean {
-  for d in e.b.data.definitions {
-    if d.def_type == el::DT_FUNCTION && (d.name == "n_upgrade" || ends_with(d.name, "_upgrade")) {
-      return true;
+  out: vector<Routine> = [];
+  for r in candidates {
+    d = el::def(e, r);
+    if d.def_type != el::DT_FUNCTION || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyVoid) || len(d.attributes) != 3 {
+      continue;
     }
+    version = struct_nr(e, d.attributes[0]!.typedef[0] ?? ir::TyVoid);
+    old = struct_nr(e, d.attributes[1]!.typedef[0] ?? ir::TyVoid);
+    item = struct_nr(e, d.attributes[2]!.typedef[0] ?? ir::TyVoid);
+    if version < 0 || old < 0 || item < 0 || !is_release(el::def(e, version)) {
+      continue;
+    }
+    out += [Routine { routine: r, version: version, old: old, item: item }];
   }
-  false
+  out
+}
+
+fn struct_nr(e: el::El, t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT { n } else { -1 },
+    _ => -1
+  }
+}
+
+fn is_release(d: const ir::Definition) -> boolean {
+  fields = [for a in d.attributes if !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRoutine) { a.name }];
+  d.name == "Release" && fields.join(",") == "major,minor,patch"
+}
+
+fn upgrade_routine_name(e: el::El, item: integer) -> text {
+  "__upgrade_{clean_ident(el::def(e, item).name)}"
+}
+
+// `synth_upgrade_routine`: the wrapper takes the three records as the drain hands them over.
+fn synth_upgrade_routine(e: el::El, r: Routine) {
+  name = upgrade_routine_name(e, r.item);
+  key = "n_{name}";
+  if el::def_nr(e, key) >= 0 {
+    return;
+  }
+  pos = ir::Position { ..el::def(e, r.routine).position };
+  f_nr = el::add_def(e, key, pos, el::DT_FUNCTION);
+  el::set_returned(e, f_nr, ir::TyVoid);
+  vars = el_vars::new_vars(name, pos.file);
+  args: vector<ir::Node> = [];
+  names = ["from", "old", "item"];
+  for d in [r.version, r.old, r.item] {
+    n = names[d#index]!;
+    tp = ir::TyReference { n: d, dep: [] };
+    e.b.data.definitions[f_nr].attributes += [el::attribute(n, tp)];
+    v = el_vars::add_variable(vars, n, tp, el_vars::Written);
+    el_vars::become_argument(vars, v);
+    el_vars::set_defined(vars, v);
+    args += [ir::NdVar { n: v }];
+  }
+  finish(e, f_nr, vars, [ir::NdCall { def_nr: r.routine, args: args }], ir::TyVoid);
+}
+
+// `synth_upgrade_register`: `fn __upgrade_register()` tells the store layer each routine's types, so
+// the load behind it knows which records owe one.  -1 when the program wrote none.
+fn register_fn(e: el::El) -> integer {
+  routines = upgrade_routines(e);
+  if len(routines) == 0 {
+    return -1;
+  }
+  native = el::def_nr(e, "n_store_upgrade_routine");
+  pos = ir::Position { ..el::def(e, el::def_nr(e, "n_store_load")).position };
+  f_nr = el::add_made_def(e, "n___upgrade_register", pos, el::DT_FUNCTION);
+  el::set_returned(e, f_nr, ir::TyVoid);
+  vars = el_vars::new_vars("__upgrade_register", pos.file);
+  told: vector<ir::Node> = [];
+  for r in routines {
+    told += [ir::NdCall { def_nr: native, args: [type_nr(e, r.item), type_nr(e, r.old), type_nr(e, r.version)] }];
+  }
+  finish(e, f_nr, vars, told, ir::TyVoid);
+  f_nr
+}
+
+fn type_nr(e: el::El, d: integer) -> ir::Node {
+  ir::NdInt { n: el::def(e, d).known_type }
+}
+
+// The body of a made function, finished in its own context.
+fn finish(e: el::El, f_nr: integer, vars: el_vars::Vars, body: vector<ir::Node>, tp: ir::TypeT) {
+  outer = e.context;
+  e.context = f_nr;
+  e.b.data.definitions[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(body, tp, "block"))];
+  e.b.data.definitions[f_nr].variables = el_vars::stored(vars);
+  e.context = outer;
 }
 
 fn synth_upgrade_fills(e: el::El) {
@@ -193,7 +261,7 @@ fn synth_upgrade_fills(e: el::El) {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         todo_d += [d#index];
         todo_a += [a#index];
       }
@@ -280,6 +348,18 @@ fn drain_fn(e: el::El) -> integer {
     lit = if owed <= 2147483647 && owed >= -2147483647 { ir::NdInt { n: owed } } else { ir::NdLong { n: owed } };
     test = el::cl(e, "OpEqInt", [ir::NdVar { n: k }, lit]);
     call = ir::NdCall { def_nr: fdef, args: [ir::NdCall { def_nr: record, args: [] }] };
+    arms = el_ir::v_if(test, call, arms);
+  }
+  // Every routine, by its record type and a field position no record reaches (`routine_key`).
+  for r in upgrade_routines(e) {
+    owed = el::def(e, r.item).known_type * 65536 + 65535;
+    lit = if owed <= 2147483647 { ir::NdInt { n: owed } } else { ir::NdLong { n: owed } };
+    test = el::cl(e, "OpEqInt", [ir::NdVar { n: k }, lit]);
+    call = ir::NdCall { def_nr: el::def_nr(e, "n_{upgrade_routine_name(e, r.item)}"), args: [
+      ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_from"), args: [] },
+      ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_old"), args: [] },
+      ir::NdCall { def_nr: record, args: [] }
+    ] };
     arms = el_ir::v_if(test, call, arms);
   }
   done = el::cl(e, "OpLtInt", [ir::NdVar { n: k }, ir::NdInt { n: 0 }]);

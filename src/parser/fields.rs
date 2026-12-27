@@ -3201,28 +3201,47 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// the work-ref (`@FR-H-FreeTwice`).  Any other `code` answers `elems` unchanged.
     /// `LOFT_NO_UNBOX_MEMBER_DEPS=1` leaves the members owning.
     pub(crate) fn unboxed_member_types(code: &Value, elems: &[Type]) -> Vec<Type> {
-        let source = match code.unspan() {
-            Value::Block(b) if b.name == "tuple_unbox" => {
-                match b.operators.first().map(Value::unspan) {
-                    Some(Value::Set(w, _)) => Some(*w),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        match source {
-            Some(w) if !unbox_member_deps_off() => elems
-                .iter()
-                .map(|e| {
-                    if e.heap_dep().is_some() {
-                        e.with_deps(&crate::data::Deps::frame1(w))
-                    } else {
-                        e.clone()
+        /// The work-refs the unboxes `code` answers bind, one per arm of a branch.
+        fn sources(code: &Value, out: &mut Vec<u16>) {
+            match code.unspan() {
+                Value::Block(b) if b.name == "tuple_unbox" => {
+                    if let Some(Value::Set(w, _)) = b.operators.first().map(Value::unspan) {
+                        out.push(*w);
                     }
-                })
-                .collect(),
-            _ => elems.to_vec(),
+                }
+                Value::Block(b) => {
+                    if let Some(last) = b.operators.last() {
+                        sources(last, out);
+                    }
+                }
+                Value::Insert(ops) => {
+                    if let Some(last) = ops.last() {
+                        sources(last, out);
+                    }
+                }
+                Value::If(_, then, other) => {
+                    sources(then, out);
+                    sources(other, out);
+                }
+                _ => {}
+            }
         }
+        /// `tp` as a read of the records `held` name; a tuple in a tuple reads its members there.
+        fn view(tp: &Type, held: &[u16]) -> Type {
+            match tp.base() {
+                Type::Tuple(inner) => Type::Tuple(inner.iter().map(|e| view(e, held)).collect()),
+                _ if tp.heap_dep().is_some() => {
+                    tp.with_deps(&crate::data::Deps::frame(held.to_vec()))
+                }
+                _ => tp.clone(),
+            }
+        }
+        let mut held = Vec::new();
+        sources(code, &mut held);
+        if held.is_empty() || unbox_member_deps_off() {
+            return elems.to_vec();
+        }
+        elems.iter().map(|e| view(e, &held)).collect()
     }
 
     /// loft#821 — the DbRef a [`Parser::unbox_tuple_from_dbref`] block reads FROM, if

@@ -211,7 +211,12 @@ fn native_cache_dir_for(prog_path: text) -> text {
 // What a unit links beside itself, a line of it each (`cgen_clibs::tables`): a shim's sources, a
 // library's file or its `-l`, a flag of the linker.
 pub fn linked(c_src: text) -> vector<text> {
-  open = "/* link: ";
+  marked(c_src, "link")
+}
+
+// The files a unit's lines `/* <mark>: … */` name.
+fn marked(c_src: text, mark: text) -> vector<text> {
+  open = "/* {mark}: ";
   out: vector<text> = [];
   if c_src.contains("\n{open}") {
     for l in c_src.split('\n') {
@@ -230,6 +235,24 @@ fn is_c_source(path: text) -> boolean {
 // The shims' sources among `links`.
 pub fn linked_sources(links: vector<text>) -> vector<text> {
   [for l in links if is_c_source(l) { l }]
+}
+
+// How the libraries `libs` reach the linker: a shared one by its name and the directory it is found in when
+// the program runs, since one that carries no name of its own would be recorded by its path; any other as
+// it stands.
+fn library_args(libs: const vector<text>) -> vector<text> {
+  system = lil_shim::host();
+  out: vector<text> = [];
+  for l in libs {
+    if l.starts_with("-") || system == "Windows" || !(l.ends_with(".so") || l.contains(".so.") || l.ends_with(".dylib")) {
+      out += [l];
+      continue;
+    }
+    if system == "Linux" { out += ["-L{l.dir()}", "-l:{l.basename()}"]; } else { out += [l]; }
+    path = "-Wl,-rpath,{l.dir()}";
+    if len([for o in out if o == path { 1 }]) == 0 { out += [path]; }
+  }
+  out
 }
 
 // The linker's argument for the system's library `name`, declared by its Linux file name: exactly that
@@ -263,6 +286,7 @@ pub fn resolve_c_library_facts(b: ir::Bundle) {
       b.c_libraries[ci].variants = lil_shim::host_spellings(nm).join("\n");
     } else if own != "" {
       b.c_libraries[ci].links = own;
+      b.c_libraries[ci].bound = own;
     } else {
       b.c_libraries[ci].links = link_by_name(nm, host == "Linux");
     }
@@ -282,7 +306,7 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
 pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, why: &text) -> integer {
   resolve_c_library_facts(b);
   sidecars::add_seeded(b, st);
-  if b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
+  if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
     b.tls_lines = lil_tls::unit_lines(runtime_dir, cc_program());
   }
   missing = "";
@@ -297,6 +321,10 @@ pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: tex
     cgen_clibs::put_back(b, bodies);
     if st.per_file {
       _ = file("{out_c}.refused").write("{unit.refused}\n");
+    }
+    if unit.refused.starts_with(cgen_clibs::CONTRACT) {
+      eprintln("loft: {unit.refused[cgen_clibs::CONTRACT.size()..unit.refused.size()]}");
+      return 2;
     }
     said = if unit.refused.starts_with("n_") { unit.refused[2..unit.refused.size()] } else { unit.refused };
     why = "the C backend does not carry this program yet: {said}";
@@ -346,15 +374,19 @@ pub struct BuiltBinary {
   pub exe_path: text,
   pub stderr: text,
   pub exit_code: integer,
+  // The libraries a program built to be shipped opens when it starts.
+  pub opens: vector<text>,
 }
 
-// Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.
 // What the front end of `placed`'s program spent on each file, for the build's table of costs.
 pub fn front_costs(times: lil_build_times::Report, placed: per_file::PlacedState) {
   times.front = [for c in placed.file_costs { lil_build_times::FrontCost { file: c.file, ms: c.us / 1000 } }];
 }
 
-pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, times: lil_build_times::Report) -> BuiltBinary {
+// Compile `c_path` (monolithic or `/*@LOFT_UNIT` split units) into a cached native executable.  One to be
+// shipped (`ship`) is not linked against the libraries its packages carry: it opens them at its start, from
+// beside itself (`loft_c_bind_libraries`), and names no directory of this machine.
+pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, times: lil_build_times::Report, ship: boolean = false) -> BuiltBinary {
   cc = cc_program();
   if cc == "" {
     return BuiltBinary { ok: false, exe_path: "", stderr: "loft: no C compiler found (set LOFT_CC or CC)", exit_code: 1 };
@@ -367,8 +399,16 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   flags = cc_flags(tier);
   links = linked(c_src);
   shims = linked_sources(links);
-  libs = [for l in links if !is_c_source(l) { l }];
-  key_parts: vector<text> = [cc, runtime_dir, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
+  opens: vector<text> = if ship { marked(c_src, "bound") } else { [] };
+  libs = [for l in links if !is_c_source(l) && len([for o in opens if o == l { 1 }]) == 0 { l }];
+  if ship {
+    flags += ["-DLOFT_BIND_LIBS"];
+    // What a shim defines is asked for by name first.
+    if len(shims) > 0 && lil_shim::host() == "Linux" { libs += ["-rdynamic"]; }
+    if len(shims) > 0 && lil_shim::host() == "Windows" { libs += ["-Wl,--export-all-symbols"]; }
+  }
+  tools = lil_shim::toolchain(cc, runtime_dir);
+  key_parts: vector<text> = [tools, flags.join(" "), c_src] + shims + lil_shim::made_from(shims, shims, runtime_dir);
   for l in libs {
     if !l.starts_with("-") {
       key_parts += ["{file(l).size} {mtime(l)}"];
@@ -381,12 +421,12 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "";
   cached = "{cdir}/native-c-{key}{exe_ext}";
   if !no_cache && crt::own_file(cached) {
-    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
+    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
   tmp_tag = crt::scratch_tag();
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
   msvc = is_msvc(cc);
-  link_libs: vector<text> = libs + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
+  link_libs: vector<text> = library_args(libs) + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
   // What the shims include from elsewhere (`lil_shim::stage`).
   inc = "{cdir}/.inc-{key}-{tmp_tag}";
   incs = ["-I{runtime_dir}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
@@ -436,7 +476,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
       unit_row.unit_bytes = body.size();
       unit_row.front_ms = lil_build_times::front_ms(times, holds);
       unit_rows += [unit_row];
-      ukey = fnv_hex([cc, runtime_dir, split_flags.join(" "), def_flag, body]);
+      ukey = fnv_hex([tools, split_flags.join(" "), def_flag, body]);
       uo = "{split_dir}/u_{idx}.o";
       objs += [uo];
       cached_o = "{ucache_dir}/unit-{ukey}.o";
@@ -607,29 +647,37 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   }
   _ = crt::chmod_exec(tmp_exe);
   if no_cache {
-    return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 };
+    return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens };
   }
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
-    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0 };
+    return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
   }
-  BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0 }
+  BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens }
 }
 
-// Implement `--out <dir>`: place the compiled executable into `dist_dir` without running it.
-pub fn write_dist(exe_path: text, prog_path: text, dist_dir: text) -> integer {
+// `--out <dir>`: the program and every library it opens at its start side by side in `dist_dir`, a
+// directory that runs wherever it is copied.
+pub fn write_dist(built: const BuiltBinary, prog_path: text, dist_dir: text) -> integer {
   if !mkdir_all(dist_dir).ok() && !is_dir(dist_dir) {
     eprintln("loft: cannot create output directory {dist_dir}");
     return 2;
   }
   exe_ext = if crt::windows() { ".exe" } else { "" };
   dst = "{dist_dir}/{file_stem(prog_path)}{exe_ext}";
-  bytes = read_bytes(exe_path);
+  bytes = read_bytes(built.exe_path);
   if bytes == null || !write_bytes(dst, bytes!) {
     eprintln("loft: cannot write executable to {dst}");
     return 1;
   }
   _ = crt::chmod_exec(dst);
+  for l in built.opens {
+    whole = read_bytes(l);
+    if whole == null || !write_bytes("{dist_dir}/{l.basename()}", whole!) {
+      eprintln("loft: cannot write {l} to {dist_dir}");
+      return 1;
+    }
+  }
   0
 }
 

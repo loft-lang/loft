@@ -134,54 +134,6 @@ pub fn keys_of(x: Cx, tp: integer) -> text {
   "loft_keys_{type_ident(x, tp)}, {len(x.b.types[tp]!.keys)}"
 }
 
-// `type_holds_file`: can a value of `tp` hold or reach a `File` record?
-fn holds_file(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
-  if tp < 0 || tp >= len(ts) {
-    return false;
-  }
-  for s in seen {
-    if s == tp {
-      return false;
-    }
-  }
-  seen += [tp];
-  t = ts[tp]!;
-  holds = match t.parts[0]! {
-    PtStruct { fields } => t.name == "File" || fields_hold(ts, fields, seen),
-    PtEnumValue { value: _, fields } => t.name == "File" || fields_hold(ts, fields, seen),
-    PtEnum { values } => {
-      any = false;
-      for v in values {
-        if v.nr != 65535 && holds_file(ts, v.nr, seen) {
-          any = true;
-        }
-      }
-      any
-    },
-    PtVector { content } => holds_file(ts, content, seen),
-    PtArray { content } => holds_file(ts, content, seen),
-    PtSorted { content, keys: _ } => holds_file(ts, content, seen),
-    PtOrdered { content, keys: _ } => holds_file(ts, content, seen),
-    PtHash { content, fields: _ } => holds_file(ts, content, seen),
-    PtIndex { content, keys: _ } => holds_file(ts, content, seen),
-    PtRadix { content, fields: _ } => holds_file(ts, content, seen),
-    PtTrie { content, key: _ } => holds_file(ts, content, seen),
-    PtChildRec { content } => holds_file(ts, content, seen),
-    _ => false,
-  };
-  seen.remove(len(seen) - 1);
-  holds
-}
-
-fn fields_hold(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
-  for f in fields {
-    if holds_file(ts, f.content, seen) {
-      return true;
-    }
-  }
-  false
-}
-
 fn tdesc_kind(k: integer) -> text {
   ["LOFT_T_SCALAR", "LOFT_T_TEXT", "LOFT_T_STRUCT", "LOFT_T_VECTOR", "LOFT_T_ENUM", "LOFT_T_CHILD", "LOFT_T_HASH", "LOFT_T_INDEX", "LOFT_T_ORDERED", "LOFT_T_RADIX", "LOFT_T_TRIE", "LOFT_T_DBREF"][k] ?? "LOFT_T_SCALAR"
 }
@@ -239,7 +191,7 @@ fn copy_table(x: Cx) -> text {
     };
     keys = if keyed_row(x.b.types[tp]!.parts[0]!) { keys_of(x, tp) } else { "0, 0" };
     // `@FR-H-Handle`: 2 for the `File` record, 1 for a type that can hold one.
-    file = if x.b.types[tp]!.name == "File" { 2 } else if holds_file(x.b.types, tp, []) { 1 } else { 0 };
+    file = if x.b.types[tp]!.name == "File" { 2 } else if types::holds_file(x.b.types, tp, []) { 1 } else { 0 };
     owns = if r.owns_heap { 1 } else { 0 };
     linked = if r.linked { 1 } else { 0 };
     rows += ["    [{tp}] = {{ {head}, {owns}, {keys}, {linked}, {file}, {r.enum_top} }},"];

@@ -143,7 +143,7 @@ fn new_frame(b: ir::Bundle, def: ir::Definition, code: ir::Node, create_stack: i
   }
   assign_v: vector<integer> = [];
   assign_leaves: vector<vector<Leaf>> = [];
-  collect_assignments(b, create_stack, code, assign_v, assign_leaves);
+  collect_assignments(b, f, create_stack, code, assign_v, assign_leaves);
   Frame {
     f: f,
     create_stack: create_stack,
@@ -180,17 +180,17 @@ fn collect_snapshots(f: ir::Function, append_vector: integer, n: ir::Node, out: 
   }
 }
 
-fn collect_assignments(b: ir::Bundle, create_stack: integer, n: ir::Node, assign_v: vector<integer>, assign_leaves: vector<vector<Leaf>>) {
+fn collect_assignments(b: ir::Bundle, f: ir::Function, create_stack: integer, n: ir::Node, assign_v: vector<integer>, assign_leaves: vector<vector<Leaf>>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: v, inner } => {
       assign_v += [v];
-      assign_leaves += [leaves(b, create_stack, inner)];
+      assign_leaves += [leaves(b, f, create_stack, inner)];
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    collect_assignments(b, create_stack, c, assign_v, assign_leaves);
+    collect_assignments(b, f, create_stack, c, assign_v, assign_leaves);
   }
 }
 
@@ -236,12 +236,15 @@ fn source_leaves(src: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-fn leaves(b: ir::Bundle, create_stack: integer, src: ir::Node) -> vector<Leaf> {
+fn leaves(b: ir::Bundle, f: ir::Function, create_stack: integer, src: ir::Node) -> vector<Leaf> {
   raw: vector<ir::Node> = [];
   source_leaves(src, raw);
   out: vector<Leaf> = [];
   for l in raw {
     root = projection_root(b, l);
+    if root < 0 {
+      root = opt_lease::lent_root(b, f, l);
+    }
     if root >= 0 {
       out += [Leaf { kind: 1, v: root }];
       continue;
@@ -357,7 +360,7 @@ fn member_container(fr: Frame, var: integer) -> integer {
 // `src` may produce is judged, and the copy is a move only when every one is (@C121).
 fn written_verdict(b: ir::Bundle, fr: Frame, src: ir::Node, placement: integer) -> integer {
   followed: vector<integer> = [];
-  for leaf in leaves(b, fr.create_stack, src) {
+  for leaf in leaves(b, fr.f, fr.create_stack, src) {
     if written_leaf(b, fr, leaf, placement, followed) != LEASE_MOVE {
       return LEASE_REFUSE;
     }

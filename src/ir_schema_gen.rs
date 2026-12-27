@@ -871,6 +871,10 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t89, "other_indexes", vec_other_indexes);
     db.field(t89, "nullable", t4);
     db.field(t89, "target", 0);
+    let vec_range = db.vector(t0);
+    db.field(t89, "range", vec_range);
+    let levels = db.byte(0, false);
+    db.field(t89, "elem_null", levels);
     let t140 = db.vector(t9);
     let _ = t140; // may be unused
     db.field(t90, "nr", 0);
@@ -969,6 +973,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t111, "align", 0);
     let vec_field_groups = db.vector(t79);
     db.field(t111, "field_groups", vec_field_groups);
+    let tag = db.byte(0, false);
+    db.field(t111, "default_tag", tag);
     let t144 = db.vector(t10);
     let _ = t144; // may be unused
     db.field(t112, "data", t84);
@@ -1056,6 +1062,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     let vec_parsed_classes = db.vector(t0);
     db.field(t112, "parsed_classes", vec_parsed_classes);
     db.field(t112, "scoped", t4);
+    db.field(t112, "target", 0);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);

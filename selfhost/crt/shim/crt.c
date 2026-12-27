@@ -53,6 +53,10 @@ static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;
 static uint32_t loft_crt_cur_pc = 0;
 #define LOFT_STRICT_ON (loft_crt_strict_on > 0)
+/* A program's faults go to its log in a production run (`@C66`), though a test's jump is armed for
+ * the ones that stop it; a test's never do. */
+static int loft_crt_program;
+#define LOFT_LOGS_FAULTS(cx) (loft_crt_program || !(cx)->in_test)
 #define LOFT_STRICT_AT (loft_crt_cur_pc)
 #define LOFT_STRICT_TELL(cx, r) loft_crt_strict_tell((cx), (r).store_nr, (r).rec, (r).pos)
 static void loft_crt_strict_tell(struct loft_cx *cx, uint32_t store, uint32_t rec, uint32_t pos);
@@ -1672,31 +1676,44 @@ void loft_crt_log(int64_t sev, const char *m, int64_t mlen, const char *f, int64
     else loft_log_fatal(cx, ms, fs, line);
 }
 
+/* The most a download may hold (`LOFT_MAX_DOWNLOAD`), 0 for no limit. */
+int64_t loft_crt_max_download(void) {
+    uint64_t n = loft_max_body(&loft_main_cx);
+    return n > (uint64_t) INT64_MAX ? 0 : (int64_t) n;
+}
+
+/* Nothing for `ms` milliseconds. */
+void loft_crt_nap(int64_t ms) { loft_sock_nap(&loft_main_cx, ms); }
+
+/* Is a program run, rather than a test?  Its production log then takes the faults it goes on past. */
+void loft_crt_program_run(int64_t on) {
+    loft_crt_program = on != 0;
+    loft_fault_logger = on ? loft_log_production_fault : 0;
+    loft_locked_logger = on ? loft_log_locked_write : 0;
+    LOFT_PUB_SET(loft_had_fatal, 0);
+}
+
+/* Did a production run log a fault it went on past?  It then ends with 1, as a compiled one does. */
+int64_t loft_crt_had_fatal(void) {
+    int v;
+    LOFT_PUB_GET(loft_had_fatal, v);
+    return v != 0;
+}
+
+/* The interpreter's own fault, one call too many: its record in a production run's log. */
+void loft_crt_log_overflow(const char *m, int64_t mlen, const char *f, int64_t flen, int64_t line) {
+    loft_cx *cx = &loft_main_cx;
+    if (loft_crt_program)
+        loft_log_production_fault(cx, LOFT_SEV_FATAL, "stack_overflow", "", loft_crt_str(cx, m, mlen), loft_crt_str(cx, f, flen), line);
+}
+
 /* `__log_on(severity, file)` (`@FR-R-QuietLog`): would `loft_crt_log` write such a record now? */
 int64_t loft_crt_log_on(int64_t sev, const char *f, int64_t flen) {
     loft_cx *cx = &loft_main_cx;
     return loft_log_on(cx, sev, loft_crt_str(cx, f, flen));
 }
 
-/* The logger as a program starts with it, for the next program of this process: its settings are
- * read again, and what this context counted and opened is released.  No other thread logs. */
-void loft_crt_log_reset(void) {
-    loft_cx *cx = &loft_main_cx;
-    loft_log_conf *cf = loft_log_settings(cx);
-    loft_log_end(cx);
-    cx->log_gen = 0;
-    free(loft_lg.file);
-    free(loft_lg.base);
-    while (cf) {
-        loft_log_conf *earlier = cf->earlier;
-        for (size_t i = 0; i < cf->nlevels; i++) free(cf->levels[i].key);
-        free(cf->levels);
-        free(cf->path);
-        free(cf);
-        cf = earlier;
-    }
-    memset(&loft_lg, 0, sizeof loft_lg);
-}
+void loft_crt_log_reset(void) { loft_log_forget(&loft_main_cx); }
 
 /* ── The `#c_twin` routines of crt.loft's typed byte reads and writes: each loads or stores
  * its width at `at` in the `n` bytes of `b`, little-endian as the host is; outside the bytes a
@@ -2244,7 +2261,7 @@ int64_t loft_crt_ref_part(int64_t store, int64_t rec, int64_t pos, int64_t which
 /* ── The type table (@PLN91 S3, question 2): the rows the interpreter derives in loft from the
  * image's schema, copied into the runtime's own descriptor structs.  Marshalling only: each
  * number lands where `copy_table` would have written it, and no value is computed here.
- *   row:  tp, kind, size, elem, n_fields, owns_heap, linked, n_variants, n_keys, enum_top,
+ *   row:  tp, kind, size, elem, n_fields, owns_heap, linked, n_variants, n_keys, enum_top, file,
  *         then per field: pos, type, view, hidden, group,
  *         then each variant's type (a struct enum's, 0xFFFF for a unit variant),
  *         then per key part: type, pos, start (a keyed collection's, `DbType.keys`)
@@ -2281,10 +2298,10 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
     if (!loft_crt_types) return -1;
     loft_crt_ntypes = (uint32_t) ntypes;
     int64_t at = 0, loaded = 0;
-    while (at + 10 <= n) {
+    while (at + 11 <= n) {
         int64_t tp = rows[at], nf = rows[at + 4], nv = rows[at + 7], nk = rows[at + 8];
         if (tp < 0 || tp >= ntypes || nf < 0 || nv < 0 || nk < 0 || nk > 255 || rows[at + 9] < 0
-            || rows[at + 9] > 254 || at + 10 + nf * 5 + nv + nk * 3 > n)
+            || rows[at + 9] > 254 || at + 11 + nf * 5 + nv + nk * 3 > n)
             return -1;
         loft_tdesc *d = &loft_crt_types[tp];
         d->kind = (uint8_t) rows[at + 1];
@@ -2294,11 +2311,12 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
         d->owns_heap = (uint8_t) rows[at + 5];
         d->linked = (uint8_t) rows[at + 6];
         d->enum_top = (uint8_t) rows[at + 9];
+        d->file = (uint8_t) rows[at + 10];
         if (nf > 0) {
             loft_fld *f = (loft_fld *) calloc((size_t) nf, sizeof(loft_fld));
             if (!f) return -1;
             for (int64_t i = 0; i < nf; i++) {
-                const int64_t *r = &rows[at + 10 + i * 5];
+                const int64_t *r = &rows[at + 11 + i * 5];
                 f[i].pos = (uint16_t) r[0];
                 f[i].type = (uint16_t) r[1];
                 f[i].view = (uint8_t) r[2];
@@ -2310,7 +2328,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
         if (nv > 0) {
             uint16_t *v = (uint16_t *) calloc((size_t) nv, sizeof(uint16_t));
             if (!v) return -1;
-            for (int64_t i = 0; i < nv; i++) v[i] = (uint16_t) rows[at + 10 + nf * 5 + i];
+            for (int64_t i = 0; i < nv; i++) v[i] = (uint16_t) rows[at + 11 + nf * 5 + i];
             d->variants = v;
             d->n = (uint16_t) nv;
         }
@@ -2318,7 +2336,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
             loft_key *k = (loft_key *) calloc((size_t) nk, sizeof(loft_key));
             if (!k) return -1;
             for (int64_t i = 0; i < nk; i++) {
-                const int64_t *r = &rows[at + 10 + nf * 5 + nv + i * 3];
+                const int64_t *r = &rows[at + 11 + nf * 5 + nv + i * 3];
                 k[i].type = (int8_t) r[0];
                 k[i].pos = (uint16_t) r[1];
                 k[i].start = (int32_t) r[2];
@@ -2326,7 +2344,7 @@ int64_t loft_crt_load_types(const int64_t *rows, int64_t n, int64_t ntypes) {
             d->keys = k;
             d->nk = (uint8_t) nk;
         }
-        at += 10 + nf * 5 + nv + nk * 3;
+        at += 11 + nf * 5 + nv + nk * 3;
         loaded++;
     }
     /* The walk every image load makes (`@FR-S-Sound`) reads the program's table. */
@@ -2871,10 +2889,11 @@ void loft_crt_ptype_prefill(int64_t tp, const uint8_t *img, int64_t n) {
 }
 
 /* An enum row's variants: their record types; the names follow, one `loft_crt_ptype_vname` each. */
-void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n) {
+void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n, int64_t dflt) {
     loft_cx *cx = &loft_main_cx;
     loft_ptype *r = loft_crt_prow(cx, tp);
     if (!r) return;
+    r->dflt = (uint8_t) dflt;
     uint16_t *types = (uint16_t *) calloc((size_t) (n > 0 ? n : 1), sizeof *types);
     /* The names by value from 1, as the emitter's `loft_enum{tp}`: slot 0 the empty name. */
     const char **vn = (const char **) calloc((size_t) n + 1, sizeof *vn);
@@ -2907,7 +2926,7 @@ void loft_crt_ptype_fields(int64_t tp, int64_t n) {
 /* Field `i` of record row `tp`, as the C backend's `parse_field` writes it. */
 void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, int64_t content, int64_t pos,
                          int64_t nullable, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
-                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target) {
+                         int64_t ndnum, const char *ds, int64_t dslen, int64_t target, const int64_t *range, int64_t nrange) {
     loft_cx *cx = &loft_main_cx;
     if (tp < 0 || (uint32_t) tp >= loft_crt_nptypes || !loft_crt_ptypes[tp].fields) return;
     loft_pfield *f = (loft_pfield *) &loft_crt_ptypes[tp].fields[i];
@@ -2924,6 +2943,10 @@ void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, 
     f->ds = loft_crt_cstr(cx, ds, dslen);
     f->dslen = (size_t) dslen;
     f->target = (uint16_t) target;
+    f->ranged = nrange == 3;
+    f->low = nrange == 3 ? range[0] : 0;
+    f->high = nrange == 3 ? range[1] : 0;
+    f->absent = nrange == 3 ? range[2] : 0;
 }
 
 /* The linked group field `i` of record row `tp` is a member of: `(position, kind, type)` per
@@ -3111,11 +3134,11 @@ static void loft_crt_ptypes_dump(loft_cx *cx) {
 }
 
 /* `t as vector<T>` / a record from text (`loft_record_from_text`) as type `tp`: its reference. */
-int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, int64_t len, int64_t tp) {
+int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, int64_t len, int64_t tp, int64_t checked) {
     loft_cx *cx = &loft_main_cx;
     const char *d = getenv("LOFT_CRT_PTYPES");
     if (d && *d == '1') loft_crt_ptypes_dump(cx);
-    loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp));
+    loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp, checked != 0));
     return 0;
 }
 

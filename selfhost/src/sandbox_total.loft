@@ -313,7 +313,8 @@ fn grows(b: ir::Bundle, nr: integer, spanned: ir::Node, nesting: integer, st: Sp
   match n {
     NdCall { def_nr, args } => {
       name = b.data.definitions[def_nr]!.name;
-      if name.starts_with("OpAppend") || name.starts_with("OpPreAlloc") {
+      // A format (`OpFormatInt`, `t += "{i}"`) writes behind the text it is given, as an append does.
+      if name.starts_with("OpAppend") || name.starts_with("OpPreAlloc") || name.starts_with("OpFormat") {
         to = if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 } } else { -1 };
         if nesting > 0 && to >= 0 && !st.fresh.contains(to) {
           tp = b.data.definitions[nr]!.variables.variables[to]!.type_def[0] ?? ir::TyVoid;

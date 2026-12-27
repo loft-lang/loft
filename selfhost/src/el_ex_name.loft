@@ -349,7 +349,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
         // (A capitalised name is a type's, `Parser::parse_size`: refused as one, once.)
         initial = plain_name[0..1];
         if initial >= "A" && initial <= "Z" {
-          el::diag_error(e, e.p.nodes[st!].at, "Undefined type {plain_name} — sizeof needs a variable or a declared type");
+          el::error_past(e, el::past_node(e, st!), "Undefined type {plain_name} — sizeof needs a variable or a declared type");
         } else {
           el::diag_error(e, e.p.nodes[st!].at, "Unknown variable '{plain_name}'");
           el::error_past(e, el::past_node(e, st!), "Expect a variable or type after sizeof");
@@ -619,7 +619,6 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   resolved: vector<IsArmInfo> = [];
   en_name = el::def(e, en).name;
   en_base = if en_name.contains("<") { en_name[0..en_name.find("<") ?? len(en_name)] } else { en_name };
-  en_lib = el::source_label(e, el::def(e, en).source);
   for avn2 in arm_names {
     aq = arm_quals[avn2#index]!;
     if aq.ends_with(".") {
@@ -628,19 +627,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         el::diag_error(e, e.at, "qualify a variant in `is` with `::` (`{aq}::{avn2}`), or write bare `{avn2}`");
       }
     }
-    // `lib::Enum::V` (loft#2863): the library and the enum, both the subject's.
-    aq_lib = if aq.contains("::") { aq[0..aq.find("::") ?? 0] } else { "" };
-    aq_enum = if aq.contains("::") { aq[(aq.find("::") ?? 0) + 2..] } else { "" };
-    if aq_lib != "" && (aq_lib != en_lib || (aq_enum != en_name && aq_enum != en_base)) {
-      if !e.first_pass {
-        el::diag_error(e, e.at, "'{aq}::{avn2}' is not a variant of {en_name}");
-      }
-      return ex(ir::NdNull, ir::TyBoolean);
-    }
-    if aq_lib == "" && aq != "" && aq != en_name && aq != en_base && aq != en_lib {
-      if !e.first_pass {
-        el::diag_error(e, e.at, "'{aq}::{avn2}' is not a variant of {en_name}");
-      }
+    if aq != "" && !is_qualifier(e, en, en_name, en_base, aq, avn2) {
       return ex(ir::NdNull, ir::TyBoolean);
     }
     a = attr_nr(el::def(e, en), avn2);
@@ -1382,6 +1369,40 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
   -1
 }
 
+// Does the qualifier `aq` of `is aq::V` name the subject's enum `en`: a library that declares it, by
+// the name a `use` gave that library (one file may be loaded under another), `lib::Enum`, or the
+// enum itself?  Refused by name when it does not, as `parse_is_variant_name` of the Rust compiler.
+fn is_qualifier(e: el::El, en: integer, en_name: text, en_base: text, aq: text, variant: text) -> boolean {
+  cut = aq.find("::");
+  lib = if cut == null { aq } else { aq[0..cut!] };
+  via = if cut == null { "" } else { aq[cut! + 2..] };
+  if e.first_pass {
+    return true;
+  }
+  if el::use_exists(e, lib) {
+    source = el::get_source(e, lib);
+    _ = el_diag::check_qualified_visibility(e, source, lib, if via != "" { via } else { variant }, e.at);
+    if el::def(e, en).source == source && (via == "" || via == en_base) {
+      return true;
+    }
+    el::diag_error(e, e.at, "'{aq}::{variant}' is not a variant of {en_name}");
+    return false;
+  }
+  if via != "" {
+    el_def_package::unknown_library(e, lib, e.at);
+    return false;
+  }
+  if aq == en_name || aq == en_base {
+    return true;
+  }
+  if el::def_nr(e, aq) < 0 {
+    el::diag_error(e, e.at, "Unknown library or enum '{aq}'");
+  } else {
+    el::diag_error(e, e.at, "'{aq}::{variant}' is not a variant of {en_name}");
+  }
+  false
+}
+
 // The enum `lib::Enum::V` names (`@FR-F-Surface`, loft#2863): library `lib`'s enum `via`, which
 // must hold variant `member` — as Rust's `parse_var` reads the path; -1, with the error said,
 // when it does not.
@@ -2081,6 +2102,23 @@ pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) 
   field_get(e, cd, fnr, recv) ?? ir::NdNull
 }
 
+// The same read as a VALUE.  `@FR-L-Null-Which` — the template typed it as its declared `τ?`: an
+// instance's field stored as a tagged `__nullable<τ>` slot is read through its tag, as the twin's is.
+pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
+  read = lower_open_field(e, bl, h, bound);
+  open_d = match el_ir::unspan(bl.operators[0] ?? ir::NdNull) { NdInt { n: dn } => dn, _ => -1 };
+  fnr = match el_ir::unspan(bl.operators[1] ?? ir::NdNull) { NdInt { n: fn0 } => fn0, _ => -1 };
+  if open_d < 0 || fnr < 0 || match read { NdBlock { block } => block[0].name == "tvfield", _ => false } {
+    return read;
+  }
+  ft = el::def(e, close_open_def(e, open_d, h, bound)).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
+  if !is_nullable_wrapper(e, ft) {
+    return read;
+  }
+  tagged = el_ex_into::read_through_tag(e, vars, ex(read, ft));
+  if tagged == null { read } else { tagged!.code }
+}
+
 pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 4 {
     return ir::NdBlock { block: [bl] };
@@ -2175,6 +2213,10 @@ fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer
   kto = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: knr }]);
   out: vector<ir::Node> = [if over { el::cl(e, "OpClearKeyed", [kto, ir::NdInt { n: knr }]) } else { el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }]) }];
   empty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items } => len([for io in items if !(el_ir::unspan(io) is NdNull) { 1 }]) == 0, _ => false };
+  // (`null` marks a nullable field absent, `@FR-L-Null`.)
+  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+    return out + [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+  }
   if empty {
     return out;
   }
@@ -2242,6 +2284,9 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 vempty = (el_ir::unspan(fval) is NdNull) || match el_ir::unspan(fval) { NdInsert { items: voi } => len([for vo in voi if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0, _ => false };
                 if vempty {
                   list += [el::cl(e, "OpClearVector", [vto])];
+                  if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                    list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                  }
                 } else {
                   erow = el_ex_vector::append_row(e, vin);
                   list += [el::cl(e, "OpReplaceVector", [vto, fval, ir::NdInt { n: erow }])];
@@ -2298,6 +2343,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               }
             } else {
               if el_types::base(at) is TyVector && !el_schema::out_of_line(e, cd, a) {
+                // (`null` marks a `vector<T>?` absent, as a write to the field does, `@FR-L-Null`.)
+                if at is TyOptional && el_ir::unspan(fval) is NdNull {
+                  list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];
+                }
                 if !(el_ir::unspan(fval) is NdInsert) && !(el_ir::unspan(fval) is NdNull) {
                   sf = el_ex_object::set_field(e, cd, a, r, fval);
                   list += [sf];

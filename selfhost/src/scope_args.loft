@@ -23,6 +23,7 @@ use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
 use opt_names;
+use opt_lease;
 use opt_writes;
 use lower;
 use scope_handoff;
@@ -422,6 +423,16 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
   };
   if t is TyVoid {
     return no_bind();
+  }
+  // `@FR-B-RefType-Return`, `@FR-H-DropOnce` — a call that answers a place binds as that place
+  // does.  A record with a drop hook and no copy of its own stays a view: a temp copied from
+  // it runs the hook of a record its owner still holds (loft#3185).
+  // `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
+  if d!.returned_ref && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null {
+    r = match t { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+    if r >= 0 && opt_names::drop_cascade_nr(b, r) != opt_names::NONE && !opt_lease::leases_whole(b, r) {
+      return no_bind();
+    }
   }
   match scope_scan::ownership(s, b, tail) {
     Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 } } else { no_bind() },

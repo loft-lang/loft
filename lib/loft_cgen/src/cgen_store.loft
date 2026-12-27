@@ -354,6 +354,9 @@ fn paged_plan(x: Cx, w: W, route: text, local: ir::Node) -> Plan? {
   }
   content = if range { row!.prangecontent } else { row!.pcontent };
   cgen_tables::name_types(x);
+  // An entry whose stored null the type has no room for is given its default
+  // (`@FR-L-Upgrade-Null`), through the converter's tables.
+  upgrade_of(x, w, root);
   sc = sidecar_of(x, w, root);
   if w.why != "" {
     return null;

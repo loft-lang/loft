@@ -54,6 +54,32 @@ fn test_numbers_widen_and_never_narrow() {
   assert(plain(one, two) == "W.a: widened from single to float", plain(one, two));
 }
 
+// @FR-L-Upgrade-Null — a field that loses its `?` takes its default over a stored null, with a routine and
+// without one; another field of the same types is judged for itself.
+fn test_a_null_becomes_the_default() {
+  may = "i32?\tsize=4\tint4(start=-2147483648,null=true)\n";
+  old = "{may}W\tsize=16\tstruct{{a@0:integer, b@8:i32?, c@12:i32?}}\n";
+  new = "{may}Old\tsize=16\tstruct{{a@0:integer, b@8:i32?}}\nW\tsize=16\tstruct{{a@0:integer, b@8:i32, c@12:i32}}\n";
+  was = "W.a\tnullable\nW.b\tnullable\nW.c\tnullable\n";
+  facts = "Old.a\tnullable\nOld.b\tnullable\n";
+  filled = "holds no null: a stored one becomes its default";
+  asked = "{filled}, and its `upgrade` routine is asked";
+  t = said(old, was, new, facts, [lil_layout_change::Routine { item: "W", old: "Old" }]);
+  assert(t == "W.a {asked}|W.b {asked}|W.c {filled}", t);
+  t = said(old, was, new, facts, []);
+  assert(t == "W.a {filled}|W.b {filled}|W.c {filled}", t);
+}
+
+// @FR-L-Upgrade-Null — the elements of a list likewise, as the field that holds them says; a store that
+// says nothing of them is read as it is.
+fn test_a_null_element_becomes_the_default() {
+  rows = "W\tsize=8\tstruct{{a@0:vector<integer>, b@4:vector<integer>}}\nvector<integer>\tsize=4\tvector<integer>\n";
+  t = said(rows, "W.a\telements=1\nW.b\telements=1\n", rows, "W.b\telements=1\n", []);
+  assert(t == "W.a[] holds no null: a stored one becomes its default", t);
+  t = said(rows, "", rows, "W.b\telements=1\n", []);
+  assert(t == "", t);
+}
+
 fn test_a_key_and_its_direction() {
   r = "R\tsize=12\tstruct{{n@0:integer, t@8:text}}\n";
   by_n = "{r}W\tsize=4\tstruct{{all@0:sorted<R[n]>}}\nsorted<R[n]>\tsize=4\tsorted<R>(keys=[(0, true)],elem_size=12)\n";
@@ -90,6 +116,16 @@ fn test_collections_of_the_same_records() {
   two = "{r}W\tsize=8\tstruct{{a@0:hash<R[n]>, b@4:hash<R[n]>}}\n";
   t = said(one, "", two, "W.a\tgroup=1\nW.b\tgroup=0\n", []);
   assert(t == "W.b added: built from the records W.a holds", t);
+}
+
+// A vector owns the records of its group, so a new collection is built from it, not from the first
+// keyed one.
+fn test_a_vector_gives_a_group_its_records() {
+  r = "R\tsize=16\tstruct{{n@0:integer, m@8:integer}}\nhash<R[n]>\tsize=4\thash<R>(keys=[0],elem_size=16,placement=5)\narray<R>\tsize=4\tarray<R>\n";
+  one = "{r}W\tsize=8\tstruct{{a@0:hash<R[n]>, v@4:array<R>}}\n";
+  two = "{r}W\tsize=12\tstruct{{a@0:hash<R[n]>, v@4:array<R>, b@8:hash<R[n]>}}\n";
+  t = said(one, "W.a\tgroup=1\nW.v\tgroup=0\n", two, "W.a\tgroup=1,2\nW.v\tgroup=0,2\nW.b\tgroup=0,1\n", []);
+  assert(t == "W.b added: built from the records W.v holds", t);
 }
 
 fn test_a_type_that_holds_itself() {

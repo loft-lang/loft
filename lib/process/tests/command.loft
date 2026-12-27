@@ -88,6 +88,16 @@ fn test_the_cast_spelling_takes_the_hook() {
   ok(("printf a {n} b" as Command), "[\"printf\",\"a\",\"b\"]", "cast: a null hole drops its word");
 }
 
+// A command chosen by an `if` is the one its branch built: the local borrows from the branch's builder.
+// The loft-written elaborator lost that borrow, and the command was freed twice (@PLN254).
+#test
+fn test_a_branch_chooses_the_command() {
+  for wide in [true, false] {
+    c: Command = if wide { "ls {flag("--all")} {"a b"}" } else { "ls {flag("--size")}" };
+    ok(c, if wide { "[\"ls\",\"--all\",\"a b\"]" } else { "[\"ls\",\"--size\"]" }, "branch: {wide}");
+  }
+}
+
 fn main() {
   test_words_and_holes();
   test_quoted_spans();
@@ -95,5 +105,6 @@ fn main() {
   test_options_are_syntax();
   test_lists();
   test_the_cast_spelling_takes_the_hook();
+  test_a_branch_chooses_the_command();
   println("ok");
 }

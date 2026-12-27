@@ -402,7 +402,17 @@ pub fn producer_of(rhs: ir::Node, f: ir::Function) -> integer {
     return buffer;
   }
   w = value_call_owner(rhs);
-  if w >= 0 && (scope_fn::base(scope_fn::tp(f, w)) is TyVector) { w } else { -1 }
+  if w >= 0 && (scope_fn::base(scope_fn::tp(f, w)) is TyVector) { w } else { checked_buffer_of(rhs, f) }
+}
+
+// The buffer behind a call's answer under a `!` or a `?? return` (`{#ncr _ncr_N = f(…, __ref_M);
+// <check>; _ncr_N }`): the bound local names the whole answer, as where the call stands bare
+// (`@FR-H-Drop`).  -1 where the subject is a choice, whose arms fill a buffer each.
+pub fn checked_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => if block[0].name == "ncr" && env_variable("LOFT_NO_CHECKED_PRODUCER") == null { delivered_buffer_of(rhs, f) } else { -1 },
+    _ => -1
+  }
 }
 
 // The literal backings (`__vdb_N`) each vector

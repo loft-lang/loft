@@ -102,7 +102,15 @@ use sha2::{Digest, Sha256};
 ///
 /// 23 — `Definition` carries whether the compiler made it (C23-R7, `made` at byte 221):
 /// a warm load without it filed a lambda under the name a program writes.
-const CACHE_FORMAT_VERSION: u8 = 23;
+///
+/// 24 — a program manifest names what decided its releases (`rlsd`, loft#3173): one without the
+/// line would answer after the lock has changed.
+/// 25 — `DbField` carries the declared range of a number (`range` at byte 36, `nullable` moved
+/// 36 → 40, stride 40 → 48).
+/// 26 — `DbType` carries the tag an enum defaults to (`default_tag` at byte 34).
+///
+/// 27 — `DbField` carries which elements of a collection are nullable (`elem_null` at byte 41).
+const CACHE_FORMAT_VERSION: u8 = 27;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -794,9 +802,10 @@ pub fn stdlib_cache_path(key: &[u8; 32]) -> std::path::PathBuf {
 /// Also the value the stdlib `cache_dir()` returns (`Stores::os_cache_dir_native`).
 #[must_use]
 pub fn cache_base_dir() -> std::path::PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
+    // A directory whose name is not UTF-8 is one no loft path reaches (`@FR-Path-Utf8`).
+    let named = |var: &str| std::env::var(var).ok().map(std::path::PathBuf::from);
+    named("XDG_CACHE_HOME")
+        .or_else(|| named("HOME").map(|h| h.join(".cache")))
         .unwrap_or_else(crate::platform::private_temp_dir)
         .join("loft")
 }

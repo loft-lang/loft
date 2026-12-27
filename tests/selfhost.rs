@@ -57,8 +57,12 @@ selfhost_files! {
     the_selfhost_develop_tests_pass => "develop_test.loft",
     the_selfhost_diagnostics_text_tests_pass => "diagnostics_text_test.loft",
     the_selfhost_fill_tests_pass => "fill_test.loft",
+    the_selfhost_fold_tests_pass => "fold_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_frame_step_tests_pass => "frame_step_test.loft",
+    the_selfhost_governing_lock_tests_pass => "governing_lock_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
+    the_selfhost_key_names_tests_pass => "key_names_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
     the_selfhost_layout_change_tests_pass => "layout_change_test.loft",
     the_selfhost_layout_tests_pass => "layout_test.loft",
@@ -69,10 +73,31 @@ selfhost_files! {
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_maintain_tests_pass => "maintain_test.loft",
     the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
+    the_selfhost_manifest_read_tests_pass => "manifest_read_test.loft",
+    the_selfhost_free_order_tests_pass => "free_order_test.loft",
+    the_selfhost_sandbox_policy_tests_pass => "sandbox_policy_test.loft",
+    the_selfhost_slot_check_tests_pass => "slot_check_test.loft",
+    the_selfhost_exit_tests_pass => "exit_test.loft",
+    the_selfhost_release_order_tests_pass => "release_order_test.loft",
+    the_selfhost_cgen_reltable_tests_pass => "cgen_reltable_test.loft",
+    the_selfhost_fix_choice_tests_pass => "fix_choice_test.loft",
+    the_selfhost_type_shape_tests_pass => "type_shape_test.loft",
+    the_selfhost_test_target_tests_pass => "test_target_test.loft",
+    the_selfhost_kept_build_tests_pass => "kept_build_test.loft",
+    the_selfhost_doc_tests_pass => "doc_test.loft",
+    the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
+    the_selfhost_html_tests_pass => "html_test.loft",
+    the_selfhost_optional_library_tests_pass => "optional_library_test.loft",
+    the_selfhost_started_program_tests_pass => "started_program_test.loft",
+    the_selfhost_scope_check_tests_pass => "scope_check_test.loft",
+    the_selfhost_store_records_tests_pass => "store_records_test.loft",
     the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_new_tests_pass => "new_test.loft",
     the_selfhost_op_names_tests_pass => "op_names_test.loft",
+    the_selfhost_out_libraries_tests_pass => "out_libraries_test.loft",
+    the_selfhost_page_handles_tests_pass => "page_handles_test.loft",
+    the_selfhost_production_tests_pass => "production_test.loft",
     the_selfhost_package_tests_pass => "package_test.loft",
     the_selfhost_publish_tests_pass => "publish_test.loft",
     the_selfhost_registry_cache_tests_pass => "registry_cache_test.loft",
@@ -80,10 +105,15 @@ selfhost_files! {
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
     the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_sandbox_check_tests_pass => "sandbox_check_test.loft",
+    the_selfhost_script_tests_pass => "script_test.loft",
     the_selfhost_search_tests_pass => "search_test.loft",
     the_selfhost_shim_tests_pass => "shim_test.loft",
+    the_selfhost_source_files_tests_pass => "source_files_test.loft",
+    the_selfhost_source_name_tests_pass => "source_name_test.loft",
     the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
     the_selfhost_triggers_tests_pass => "triggers_test.loft",
+    the_selfhost_type_deps_tests_pass => "type_deps_test.loft",
     the_selfhost_types_tests_pass => "types_test.loft",
     the_selfhost_verify_self_tests_pass => "verify_self_test.loft",
     the_selfhost_yank_tests_pass => "yank_test.loft",
@@ -206,6 +236,7 @@ fn selfhost_file_passes(file: &str) {
         .env("LOFT_SELFHOST_IMAGE", &image)
         .env("LOFT_SELFHOST_KERNELS", &kernels)
         .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+        .env("LOFT_SELFHOST_LOFT", loft())
         .env("LOFT_TIMEOUT", "120")
         .output()
         .expect("run loft test");
@@ -404,126 +435,18 @@ fn emit_kernel(source: &std::path::Path, stem: &str, kernels: &std::path::Path) 
         "emit-c {stem}: {}",
         String::from_utf8_lossy(&emitted_c.stderr)
     );
-    let emitted_source = fa::read_to_string(&c).expect("the emitted C");
-    let table = c_type_table(&emitted_source);
-    fa::write(kernels.join(format!("{stem}.ctypes")), table).expect("the C type table");
-    // And its default images (P6): what `OpNewRecord` fills an element with.
-    fa::write(
-        kernels.join(format!("{stem}.cdflt")),
-        c_default_images(&emitted_source),
-    )
-    .expect("the C default images");
-}
-
-/// The default images in an emitted C program
-/// (`static const uint8_t loft_dflt_<ident>[n] = { … };`), one line per type: the type's C ident
-/// (its name made an identifier, `Cx::type_ident`), then its bytes — the form
-/// `selfhost/tests/types.loft` maps back to a type number and compares with
-/// `types::default_image`.
-fn c_default_images(c: &str) -> String {
-    let mut rows = Vec::new();
-    for line in c.lines() {
-        let Some(rest) = line.strip_prefix("static const uint8_t loft_dflt_") else {
-            continue;
-        };
-        let Some((tp, rest)) = rest.split_once('[') else {
-            continue;
-        };
-        let Some((_, list)) = rest.split_once("= {") else {
-            continue;
-        };
-        let bytes: Vec<&str> = list
-            .trim_end_matches(';')
-            .trim_end_matches('}')
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .collect();
-        rows.push(format!("{tp} {}", bytes.join(" ")));
-    }
-    rows.join("\n")
-}
-
-/// The rows of the `loft_types` table in an emitted C program, one line per type in the form
-/// `selfhost/src/types.loft`'s `render` writes: `tp kind size elem n owns_heap linked`, then each
-/// field as `pos,type,view,hidden,group`, then a struct enum's variants as `variants=a,b,…`,
-/// then a keyed collection's key parts as `keys=type,pos,start;…`.
-fn c_type_table(c: &str) -> String {
-    const KINDS: [&str; 12] = [
-        "SCALAR", "TEXT", "STRUCT", "VECTOR", "ENUM", "CHILD", "HASH", "INDEX", "ORDERED", "RADIX",
-        "TRIE", "DBREF",
-    ];
-    let numbers = |text: &str| -> Vec<String> {
-        text.split(['{', '}', ','])
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let mut fields: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut variants: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
-    let mut keys: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-    let mut rows = Vec::new();
-    for line in c.lines() {
-        if let Some(rest) = line.strip_prefix("static const loft_key ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-        {
-            let n = numbers(list.trim_end_matches(';'));
-            keys.insert(name.to_string(), n.chunks(3).map(|k| k.join(",")).collect());
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("static const uint16_t ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-            && name.starts_with("loft_variants")
-        {
-            variants.insert(name.to_string(), numbers(list.trim_end_matches(';')));
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("static const loft_fld ")
-            && let Some((name, list)) = rest.split_once("[] = ")
-        {
-            let n = numbers(list.trim_end_matches(';'));
-            let per: Vec<String> = n.chunks(6).map(|f| f.join(",")).collect();
-            fields.insert(name.to_string(), per);
-            continue;
-        }
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix('[')
-            && let Some((tp, body)) = rest.split_once("] = {")
-            && body.contains("LOFT_T_")
-        {
-            let parts = numbers(body.trim_end_matches(','));
-            let kind = parts[0].trim_start_matches("LOFT_T_");
-            let kind = KINDS.iter().position(|k| *k == kind).expect("a known kind");
-            let mut out = format!(
-                "{tp} {kind} {} {} {} {} {}",
-                parts[1], parts[2], parts[3], parts[6], parts[9]
-            );
-            if let Some(list) = fields.get(&parts[4]) {
-                let n: usize = parts[3].parse().unwrap_or(0);
-                for f in list.iter().take(n) {
-                    out.push(' ');
-                    out.push_str(f);
-                }
-            }
-            if let Some(list) = variants.get(&parts[5])
-                && !list.is_empty()
-            {
-                out.push_str(" variants=");
-                out.push_str(&list.join(","));
-            }
-            if let Some(list) = keys.get(&parts[7])
-                && !list.is_empty()
-            {
-                out.push_str(" keys=");
-                out.push_str(&list.join(";"));
-            }
-            rows.push(out);
-        }
-    }
-    rows.join("\n")
+    // `<stem>.ctypes`, and the default images (P6) in `<stem>.cdflt`: what `OpNewRecord` fills an
+    // element with.
+    let tables = loft::platform::process::harness_command("python3")
+        .arg(root().join("selfhost/bench/c_tables.py"))
+        .arg(&c)
+        .output()
+        .expect("cannot run selfhost/bench/c_tables.py");
+    assert!(
+        tables.status.success(),
+        "c_tables {stem}: {}",
+        String::from_utf8_lossy(&tables.stderr)
+    );
 }
 
 /// The loft C generator's table of which C runtime function implements a native

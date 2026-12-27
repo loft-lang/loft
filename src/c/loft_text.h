@@ -501,6 +501,17 @@ static void loft_push_cstr(loft_cx *cx, loft_text *s, const char *p) {
     loft_push(cx, s, p, strlen(p));
 }
 
+/* `json::line_col_of`: the line and the column of byte `at`, both from 1.  The column counts
+ * characters, one at every byte that continues none. */
+static void loft_line_col(const uint8_t *in, size_t len, size_t at, size_t *line, size_t *col) {
+    size_t cap = at < len ? at : len;
+    *line = 1;
+    *col = 1;
+    for (size_t i = 0; i < cap; i++)
+        if (in[i] == '\n') { ++*line; *col = 1; }
+        else if ((in[i] & 0xC0) != 0x80) ++*col;
+}
+
 /* Is `p[0..n)` well-formed UTF-8, as Rust's `String::from_utf8` asks? */
 static int loft_utf8_valid(loft_cx *cx, const unsigned char *p, size_t n) {
     size_t i = 0;
@@ -581,4 +592,35 @@ static int64_t loft_now_us(loft_cx *cx) {
 #else
     return (int64_t) ((double) clock() * 1000000.0 / CLOCKS_PER_SEC);
 #endif
+}
+
+/* A size in bytes as a message says it (`1.0 GiB`). */
+static void loft_heap_human(loft_cx *cx, char *out, uint64_t b) {
+    if (b >= ((uint64_t) 1 << 30)) sprintf(out, "%.1f GiB", (double) b / (double) ((uint64_t) 1 << 30));
+    else if (b >= ((uint64_t) 1 << 20)) sprintf(out, "%.1f MiB", (double) b / (double) ((uint64_t) 1 << 20));
+    else if (b >= ((uint64_t) 1 << 10)) sprintf(out, "%.1f KiB", (double) b / (double) ((uint64_t) 1 << 10));
+    else sprintf(out, "%llu B", (unsigned long long) b);
+}
+
+/* `parse_limit`: `2G`, `512M`, `4k`, a bare number of bytes, an optional `B`; 0 when the text is
+ * no size, with `*ok` cleared. */
+static uint64_t loft_heap_parse_limit(loft_cx *cx, const char *t, int *ok) {
+    size_t n = strlen(t);
+    uint64_t scale = 1, v = 0;
+    *ok = 0;
+    while (n && (t[n - 1] == ' ' || t[n - 1] == '\t')) n--;
+    while (n && (*t == ' ' || *t == '\t')) { t++; n--; }
+    if (n && (t[n - 1] == 'b' || t[n - 1] == 'B')) n--;
+    if (n && (t[n - 1] == 'k' || t[n - 1] == 'K')) { scale = (uint64_t) 1 << 10; n--; }
+    else if (n && (t[n - 1] == 'm' || t[n - 1] == 'M')) { scale = (uint64_t) 1 << 20; n--; }
+    else if (n && (t[n - 1] == 'g' || t[n - 1] == 'G')) { scale = (uint64_t) 1 << 30; n--; }
+    if (!n) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (t[i] < '0' || t[i] > '9') return 0;
+        if (v > (UINT64_MAX - 9) / 10) return 0;
+        v = v * 10 + (uint64_t) (t[i] - '0');
+    }
+    if (v && scale > UINT64_MAX / v) return 0;
+    *ok = 1;
+    return v * scale;
 }

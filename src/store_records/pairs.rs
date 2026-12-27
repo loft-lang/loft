@@ -153,6 +153,15 @@ pub(super) fn rel_get(st: &State, key: (Place, Place)) -> BTreeSet<Combo> {
     kept
 }
 
+/// The capture slots of the record(s) `w` names.
+fn slot_offsets(st: &State, w: u16) -> BTreeSet<i32> {
+    Run::stores_of(&Run::pts(st, w))
+        .iter()
+        .filter_map(|k| st.slots.get(k))
+        .flat_map(|m| m.keys().copied())
+        .collect()
+}
+
 /// A rebind of `v`: every pair it takes part in, as a local or as a slot's record, is unknown.
 pub(super) fn forget_var(st: &mut State, v: u16) {
     if !st.rel.is_empty() {
@@ -341,6 +350,52 @@ impl Run<'_> {
         None
     }
 
+    /// The fn-ref `x` was just bound to a build that fills the record `w`: what each capture slot
+    /// holds occurs with `x` naming that record.  A loop fills one record again in every pass, so
+    /// where a pass skips the build the slot still names an earlier pass's capture, beside an `x`
+    /// that names another closure; a join of the two keeps them apart.
+    /// `LOFT_RECORDS_NO_CALLED_SLOT=1` records nothing: a call then reads every value of a slot.
+    pub(super) fn pairs_fn_ref_bound(&self, st: &mut State, x: u16) {
+        let Some(w) = self.fn_record.get(&x).copied() else {
+            return;
+        };
+        if pairs_off()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALLED_SLOT").is_some())
+        {
+            return;
+        }
+        for off in slot_offsets(st, w) {
+            let key = (Place::Slot(w, off), Place::Var(x));
+            let cs = product(st, key);
+            st.rel.insert(key, cs);
+        }
+    }
+
+    /// The captures a call through the fn-ref `g` reads, `w` being the record its builds fill: of
+    /// a slot with a kept pair, what it holds while `g` names that record, or may.
+    pub(super) fn held_by_called(st: &State, g: u16, w: u16) -> Pts {
+        let mut held = Self::held_by_record(st, w, None);
+        let mut skipped = Pts::new();
+        let mut read = st.field_captures.get(&w).cloned().unwrap_or_default();
+        for off in slot_offsets(st, w) {
+            let key = (Place::Slot(w, off), Place::Var(g));
+            let kept = st.rel.contains_key(&key).then(|| rel_get(st, key));
+            for (rec, a) in values(st, key.0) {
+                let apart = kept.as_ref().is_some_and(|cs| {
+                    let mut with = cs.iter().filter(|c| (c.0, c.1) == (rec, a)).peekable();
+                    with.peek().is_some() && with.all(|c| c.2 != rec && c.2 != Pt::Unknown)
+                });
+                if apart {
+                    skipped.insert(a);
+                } else {
+                    read.insert(a);
+                }
+            }
+        }
+        held.retain(|p| read.contains(p) || !skipped.contains(p));
+        held
+    }
+
     /// The pairs of `x` with a local `t` some arm of the value branch `val` hands over as its
     /// tail (`b = if c { …; _ncr_1 } else { g() }`), with what `t` names before the branch —
     /// for [`Self::pairs_branch_bound`] once `x` is bound.  Empty when `val` is no branch, or
@@ -479,7 +534,7 @@ impl Run<'_> {
         src: Option<u16>,
         null: bool,
     ) {
-        if self.pairs.is_empty() {
+        if self.pairs.is_empty() && st.rel.is_empty() {
             return;
         }
         let hit =

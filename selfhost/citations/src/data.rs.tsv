@@ -10,6 +10,7 @@ port	lib/loft_ir/src/own.loft
 port	lib/loft_opt/src/opt_lease.loft
 port	selfhost/src/el.loft
 port	selfhost/src/el_def_package.loft
+port	selfhost/src/el_default.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_types.loft
@@ -51,6 +52,7 @@ port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_tuple_members.loft
 port	selfhost/src/el_convert.loft
+port	selfhost/src/el_ex_record_answers.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
@@ -58,11 +60,10 @@ registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (Lo
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
 registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
-registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_pass_tree.loft
+registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_type_deps.loft
 registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
 registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
 registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft
-registered	@FR-D-Enum	the port refuses a bare enum's default: el_ex_object::to_default's catch-all arm raises "an omitted field of this type"
 registered	@PLN166	the plan's definition index and child links are compile-speed structures of the Rust table; the port's el.loft looks a name up in its keyed names and walks the table for a variant, with the same answers
 registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port
 registered	@PLN226	Why the Rust passes keep their memos in lock-guarded cells on `Data` rather than in thread-locals; the port keeps a pass's state in the values it passes down and never had a thread-local.

@@ -267,6 +267,17 @@ fn write_field(out: &mut String, f: &Field) {
     if f.target != u16::MAX {
         let _ = write!(out, ",\"target\":{}", f.target);
     }
+    // As `target`: written only where there is one.
+    if let Some(r) = f.range {
+        let _ = write!(
+            out,
+            ",\"low\":{},\"high\":{},\"absent\":{}",
+            r.low, r.high, r.absent
+        );
+    }
+    if f.elem_null != 0 {
+        let _ = write!(out, ",\"elem_null\":{}", f.elem_null);
+    }
     out.push_str(",\"other_indexes\":");
     u16_list(out, &f.other_indexes);
     out.push('}');
@@ -289,6 +300,19 @@ fn field_from(p: &Parsed) -> Result<Field, SchemaDecodeError> {
             .ok()
             .and_then(|v| as_u16(v).ok())
             .unwrap_or(u16::MAX),
+        range: match field(p, "low") {
+            Ok(low) => Some(super::NumberRange {
+                low: as_i64(low)?,
+                high: as_i64(field(p, "high")?)?,
+                absent: as_i64(field(p, "absent")?)?,
+            }),
+            Err(_) => None,
+        },
+        elem_null: field(p, "elem_null")
+            .ok()
+            .and_then(|v| as_u16(v).ok())
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(0),
         other_indexes: u16_vec(field(p, "other_indexes")?)?,
     })
 }
@@ -454,6 +478,9 @@ fn write_type(out: &mut String, t: &Type) {
         t.complex, t.linked, t.size, t.align
     );
     write_field_groups(out, &t.field_groups);
+    if t.default_tag != 0 {
+        let _ = write!(out, ",\"default_tag\":{}", t.default_tag);
+    }
     out.push('}');
 }
 
@@ -487,6 +514,10 @@ fn type_from(p: &Parsed) -> Result<Type, SchemaDecodeError> {
         linked: as_bool(field(p, "linked")?)?,
         size: as_u16(field(p, "size")?)?,
         align: as_u8(field(p, "align")?)?,
+        default_tag: field(p, "default_tag")
+            .ok()
+            .and_then(|v| as_u8(v).ok())
+            .unwrap_or(0),
         field_groups,
         facts: super::types::TypeFacts::default(),
         prefill: super::types::PrefillImage::default(),

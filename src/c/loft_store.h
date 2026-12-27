@@ -377,36 +377,6 @@ LOFT_STATE uint32_t loft_ntn LOFT_INIT(0);
 /* Each thread counts its own stores' bytes; the limit is the program's. */
 LOFT_STATE uint64_t loft_heap_limit LOFT_INIT(0);
 
-static void loft_heap_human(loft_cx *cx, char *out, uint64_t b) {
-    if (b >= ((uint64_t) 1 << 30)) sprintf(out, "%.1f GiB", (double) b / (double) ((uint64_t) 1 << 30));
-    else if (b >= ((uint64_t) 1 << 20)) sprintf(out, "%.1f MiB", (double) b / (double) ((uint64_t) 1 << 20));
-    else if (b >= ((uint64_t) 1 << 10)) sprintf(out, "%.1f KiB", (double) b / (double) ((uint64_t) 1 << 10));
-    else sprintf(out, "%llu B", (unsigned long long) b);
-}
-
-/* `parse_limit`: `2G`, `512M`, `4k`, a bare number of bytes, an optional `B`; 0 when the text is
- * no size, with `*ok` cleared. */
-static uint64_t loft_heap_parse_limit(loft_cx *cx, const char *t, int *ok) {
-    size_t n = strlen(t);
-    uint64_t scale = 1, v = 0;
-    *ok = 0;
-    while (n && (t[n - 1] == ' ' || t[n - 1] == '\t')) n--;
-    while (n && (*t == ' ' || *t == '\t')) { t++; n--; }
-    if (n && (t[n - 1] == 'b' || t[n - 1] == 'B')) n--;
-    if (n && (t[n - 1] == 'k' || t[n - 1] == 'K')) { scale = (uint64_t) 1 << 10; n--; }
-    else if (n && (t[n - 1] == 'm' || t[n - 1] == 'M')) { scale = (uint64_t) 1 << 20; n--; }
-    else if (n && (t[n - 1] == 'g' || t[n - 1] == 'G')) { scale = (uint64_t) 1 << 30; n--; }
-    if (!n) return 0;
-    for (size_t i = 0; i < n; i++) {
-        if (t[i] < '0' || t[i] > '9') return 0;
-        if (v > (UINT64_MAX - 9) / 10) return 0;
-        v = v * 10 + (uint64_t) (t[i] - '0');
-    }
-    if (v && scale > UINT64_MAX / v) return 0;
-    *ok = 1;
-    return v * scale;
-}
-
 /* `apply_env_limit_if_set`: an ordinary run is capped only when the variable is set; a typo is
  * reported and leaves the run uncapped, as the interpreter's default for an ordinary run. */
 static void loft_heap_read_limit(loft_cx *cx) {
@@ -1585,9 +1555,9 @@ static uint32_t loft_st_claim_at(loft_cx *cx, loft_store_t *s, uint32_t pos, uin
     if (pos == LOFT_ST_PRIMARY) s->released_root = 0;
     uint32_t base = LOFT_ST_PRIMARY;
     for (;;) {
-        int32_t h = loft_st_i32(cx, s, base, 0);
+        int32_t h = base < s->size ? loft_st_i32(cx, s, base, 0) : 0;
         uint32_t bsz = (uint32_t) (h < 0 ? -h : h);
-        if (base >= s->size || bsz == 0) { fputs("loft: claim_at past the store's end\n", stderr); abort(); }
+        if (bsz == 0) { fputs("loft: claim_at past the store's end\n", stderr); abort(); }
         if (pos < base + bsz) break;
         base += bsz;
     }

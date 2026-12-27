@@ -3386,6 +3386,8 @@ impl Parser {
                     Type::Never
                 };
             };
+            // An instance taken from the binding's type was not named through `instance_def`.
+            self.check_named_instance(inst);
             // @PLN165 D5 — an open instance has no layout: its literal is deferred to each
             // monomorph (`Parser::TV_OBJECT`) — a variant's literal as the open instance's
             // variant of that name (D8).
@@ -4084,7 +4086,7 @@ impl Parser {
         let arg_tp = self.expression(&mut arg_expr);
         self.lexer.token(")");
         // `T.parse(…)` answers a T, so a field the parse can leave without a value
-        // (a bare enum with no default, `@FR-D-NoEnumF`) is refused here as `text as T` is.
+        // (an enum with no default, `@FR-D-Enum`) is refused here as `text as T` is.
         if !self.first_pass {
             let target = if self.data.def_type(d_nr) == DefType::Enum {
                 Type::Enum(d_nr, true, crate::data::Deps::none())
@@ -4154,7 +4156,7 @@ impl Parser {
                 let known_tp = self.data.def(d_nr).known_type();
                 *code = self.cl(
                     "OpCastVectorFromText",
-                    &[text_expr, Value::Int(i32::from(known_tp))],
+                    &[text_expr, Value::Int(i32::from(known_tp)), Value::Int(0)],
                 );
             }
         }
@@ -4192,9 +4194,10 @@ impl Parser {
             // Get the database vector type for vector<elem>.
             let elem_kt = self.data.def(elem_d_nr).known_type();
             let vec_kt = self.database.vector(elem_kt);
+            let vec_kt = self.text_list_type(&elem_tp, vec_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",
-                &[text_expr, Value::Int(i32::from(vec_kt))],
+                &[text_expr, Value::Int(i32::from(vec_kt)), Value::Int(0)],
             );
             // `@FR-H-View` — the parse answers the vector itself, the one field of the store
             // it minted, at that store's root: the call IS the value and whoever binds it
@@ -8151,11 +8154,13 @@ impl Parser {
     /// reads `expected`).  An instance of a generic struct or enum is its own context; a
     /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
     /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
-    /// `None` for a type no generic literal builds.
+    /// A type a template builds is its own context too, so a template in an arm of the place's
+    /// value builds it (`@FR-F-Target-Pos`).  `None` for every other type.
     pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
         let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
         match tp.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ if self.interpolation_target(tp) != u32::MAX => Some(tp.clone()),
             _ => self
                 .data
                 .nullable_struct_payload(tp)
@@ -8378,6 +8383,7 @@ impl Parser {
     pub(crate) fn instance_def(&mut self, template: u32, args: &[Type]) -> u32 {
         let inst = self.data.instance_def(&mut self.lexer, template, args);
         self.lay_out_instance(inst);
+        self.check_named_instance(inst);
         inst
     }
 
@@ -10309,6 +10315,8 @@ impl Parser {
             return;
         }
         let mut omitted: Vec<String> = Vec::new();
+        // What each omitted enum field holds.
+        let mut variants: Vec<String> = Vec::new();
         // The fix spells a default for the first omitted field, in the program's own names.
         let mut example: Option<String> = None;
         for a_nr in 0..self.data.attributes(td_nr) {
@@ -10323,13 +10331,10 @@ impl Parser {
                 continue;
             }
             let tp = self.data.attr_type(td_nr, a_nr);
-            if matches!(tp, Type::Routine(_)) {
-                continue;
-            }
             // A nullable field is exempt: absence is a value it can hold, and the author wrote
             // the `?` that says so. Both spellings reach here — the `Optional` marker, and the
             // synthetic `__nullable<S>` enum a nullable struct field is rewritten to.
-            if matches!(tp, Type::Optional(_))
+            if matches!(tp, Type::Routine(_) | Type::Optional(_))
                 || matches!(&tp, Type::Enum(e, true, _)
                     if self.data.def(*e).name.starts_with("__nullable<"))
             {
@@ -10346,13 +10351,16 @@ impl Parser {
             {
                 continue;
             }
-            // @FR-D-NoEnumF — an omitted BARE enum field has no zero to take: its 0 is its null,
-            // so the literal is refused below, and an advice that it "takes the type's zero"
-            // beside that error says the opposite of what happens.  The same test the refusal
-            // makes: a real enum, not a synthetic `__…` one.
-            if matches!(tp.base(), Type::Enum(e, _, _) if !self.data.def(*e).name.starts_with("__"))
+            // @FR-D-Enum — an omitted enum field takes a variant, which the advice names; one of
+            // an enum without a default is refused below, and an advice about the value it takes
+            // would say the opposite of what happens.
+            if let Type::Enum(e, _, _) = tp.base()
+                && !self.data.def(*e).name.starts_with("__")
             {
-                continue;
+                let Some(v) = self.data.default_variant(*e) else {
+                    continue;
+                };
+                variants.push(format!("`{nm}` is `{}`", self.data.attr_name(*e, v)));
             }
             // A collection or text field is exempt, and the reason is the FIX rather than the
             // hazard: their zero is the identity — empty — and the only default an author could
@@ -10389,13 +10397,18 @@ impl Parser {
         let list = omitted.join("`, `");
         let plural = if omitted.len() == 1 { "" } else { "s" };
         let takes = if omitted.len() == 1 { "takes" } else { "take" };
+        let value = if variants.is_empty() {
+            "zero".to_string()
+        } else {
+            format!("default ({})", variants.join(", "))
+        };
         diagnostic_at!(
             self.lexer,
             at,
             Level::Advice,
             code = "omitted-field-zero",
             "`{type_name}` literal omits the field{plural} `{list}`, which {takes} the type's \
-             zero — nothing in the declaration chose that value"
+             {value} — nothing in the declaration chose that value"
         );
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
@@ -10652,39 +10665,30 @@ impl Parser {
                 self.object_init(list, tp, pos + fld, code, &HashSet::new(), &HashSet::new());
                 continue;
             } else if default == Value::Null {
-                // @PLN116 — a BARE (non-`Optional`) enum field cannot be silently
-                // zero-filled: an enum's 0 is its null/undefined value (variants are
-                // 1-based), so filling a NON-null enum field with 0 puts null into a
-                // non-null slot — a contradiction the null model otherwise forbids (a
-                // scalar's 0 is a valid value; an enum's 0 is the absence of one).  The
-                // record author must make an explicit choice — provide the field, give it
-                // `= <variant>`, or type it `E?` (where null IS allowed).  So an OMITTED
-                // bare enum field is a compile error.  The synthetic `__nullable<…>` field
-                // was skipped above; a genuinely `Optional` enum field is `Optional(Enum)`
-                // here (not `Enum`), so it null-fills correctly through `to_default` below.
-                // This is the `S{}` half of the one `has_default` rule `x?` enforces.
-                // `@FR-D-Json`: a `JsonValue` field is the one enum with a stated zero — `JNull`,
-                // JSON's own absence, the first variant — so an omitted one takes it.
-                // The nullability question spelled: an `Optional` JsonValue stays null.
-                if !matches!(tp, Type::Optional(_))
-                    && let Type::Enum(e, _, _) = tp.base()
-                    && self.data.def(*e).name == "JsonValue"
-                {
-                    // Built as the literal `JNull` is: a record of the variant (`EnumUnitLit`),
-                    // copied into the field.
-                    let e = *e;
-                    self.emit_variant_value(e, "JNull", &mut default);
-                } else if let Type::Enum(e, _, _) = &tp
+                // @FR-D-Enum — a BARE (non-`Optional`) enum field takes the variant its enum
+                // defaults to, never its zero, which is its null (variants are 1-based).  Built
+                // as the literal of that variant is: the discriminant, or a record of the
+                // variant (`EnumUnitLit`) copied into the field.  An enum with no default
+                // refuses the omission — the `S{}` half of the one `has_default` rule `x?`
+                // enforces.  The synthetic `__nullable<…>` field was skipped above; a genuinely
+                // `Optional` enum field is `Optional(Enum)` here (not `Enum`), so it null-fills
+                // correctly through `to_default` below.
+                if let Type::Enum(e, _, _) = &tp
                     && !self.data.def(*e).name.starts_with("__")
-                    && !self.first_pass
                 {
-                    let tn = tp.source_name(&self.data);
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "field `{nm}: {tn}` is an enum with no default — specify it in the \
-                         constructor, give it `= <variant>`, or make it `{tn}?` (defaults null)"
-                    );
+                    let e = *e;
+                    if let Some(v) = self.data.default_variant(e) {
+                        let name = self.data.attr_name(e, v);
+                        self.emit_variant_value(e, &name, &mut default);
+                    } else if !self.first_pass {
+                        let tn = tp.source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "field `{nm}: {tn}` is an enum with no default — specify it in the \
+                             constructor, give it `= <variant>`, or make it `{tn}?` (defaults null)"
+                        );
+                    }
                 }
                 // LOFT.md § constructors: an omitted field gets "the zero
                 // value for its type" — numerics default to 0 (NOT null;
@@ -10804,6 +10808,26 @@ impl Parser {
         }
     }
 
+    /// Does a value of type `value` go into the keyed `field` of a literal (loft#3150)?  What its
+    /// assignment takes does, read through a link: the field's own type, or a vector of its
+    /// element.  So do two that are placed record by record: a hash of the same element under
+    /// another key, and a list of the enum whose variant the field holds, which is how a list of
+    /// variants is typed.
+    fn keyed_field_takes(&mut self, field: &Type, value: &Type) -> bool {
+        let value = value.peel_link();
+        let listed = if let Type::Vector(elem, _) = value
+            && let Type::Enum(e, true, _) = elem.base()
+        {
+            let variant = self.data.type_def_nr(&field.base().content());
+            variant != u32::MAX
+                && self.data.def_type(variant) == DefType::EnumValue
+                && self.data.def(variant).parent == *e
+        } else {
+            matches!((value, field.base()), (Type::Hash(v, ..), Type::Hash(f, ..)) if v == f)
+        };
+        listed || !self.field_store_mismatch("=", u16::MAX, field, value)
+    }
+
     // Eight with `self`, and the list is two groups that are already named: the FIELD being
     // handled (`td_nr` / `field` / `value` / `exp_tp`) and where its output goes (`code` /
     // `list` / `sinks`, of which `sinks` is itself the bundle for the literal-level
@@ -10829,6 +10853,9 @@ impl Parser {
         // The sibling classification in `parse_object_field` peels the same way; the
         // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
+        if Self::is_untyped_empty_literal(value, exp_tp) && self.refuses_empty_vector(&td) {
+            return None;
+        }
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
         // `__nullable<S>` field.  Build the `Some` variant from the source when
@@ -10945,8 +10972,16 @@ impl Parser {
             // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field write
             // that said nothing.
             self.n_store_violation(exp_tp, &td, "the field", value_at);
-            //
-            // the same holds for any non-Insert vector-typed
+            // Asked before the ways a value is lowered part: a record literal comes as an insert
+            // list, as a list literal does.
+            if !self.first_pass
+                && crate::parser::vectors::is_keyed(&td_base)
+                && !matches!(value, Value::Null)
+                && !self.keyed_field_takes(&td, exp_tp)
+            {
+                self.field_store_refusal(exp_tp, &td, None);
+            }
+            // The same holds for any non-Insert vector-typed
             // expression (e.g. `C { v: build() }` where `build` returns a
             // vector).  Before this was a plain push, which left the field
             // uninitialised.
@@ -11093,7 +11128,7 @@ impl Parser {
                 // header prime in `parse_object_field` has already zeroed the slot (and
                 // `group_primed` zeroed the whole linked group's), so there is nothing in
                 // the destination to replace.
-                if crate::parser::vectors::is_keyed(exp_tp) {
+                if crate::parser::vectors::is_keyed(exp_tp.peel_link()) {
                     // A member of a linked group is rewritten to the group's fill once the
                     // whole body is read (`group_keyed_member_writes`).
                     list.push(self.cl(

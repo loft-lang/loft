@@ -173,6 +173,10 @@ outside the loop with every closure a pass makes and keeps, and refuses none: th
 record both release it (`src/scopes/loop_captures.rs`).  Guards
 `L-CapOwn/3010-a-closure-kept-from-a-loop-owns-its-copy-of-what-it-captured-outside-the-pass.loft`,
 `L-CapOwn/3010b-a-closure-kept-from-a-loop-over-a-value-that-cannot-be-copied-is-refused.loft`.
+**`LOFT_NO_JOINED_VIEW_CAPTURE=1`** (`@FR-L-CapOwn`, `@FR-B-Copy`, the scope pass, BOTH backends) leaves a
+captured local a view where a branch chose what it names (`c = w[i] ?? d`), so the closure's record and the
+container's owner both release the store (`src/scopes/joined_captures.rs`).  Guard
+`L-CapOwn/3198-a-closure-over-a-view-one-path-chose-takes-a-copy.loft`.
 **`LOFT_NO_CAPTURED_LOCAL_COPY=1`** (`@FR-B-Copy`, BOTH backends) binds a captured local again from
 another whole local as a pointer, so a closure returned from inside a loop releases the vector whose
 element it named (`bind_lowering::captured_whole_copy`).  Guard

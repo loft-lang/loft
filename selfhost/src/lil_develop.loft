@@ -7,6 +7,9 @@
 // declare it as a `{ path = … }` dependency keeping what the line held before, and restore it
 // byte for byte on `--done`.
 
+use crt;
+use lil_registry_cache;
+
 pub const MARK = "# loft develop: was ";
 
 pub struct DepLine {
@@ -48,7 +51,7 @@ fn strip_quotes(s: text) -> text {
 // `path` as a `loft.toml` string holds it: Windows separators normalised to `/`, refusing any
 // remaining `"` or `\`.
 pub fn toml_path(path: text) -> text? {
-  p = if path_sep() == '\\' { path.replace("\\", "/") } else { path };
+  p = if crt::windows() { path.replace("\\", "/") } else { path };
   if p.find("\"") != null || p.find("\\") != null {
     return null;
   }
@@ -56,7 +59,7 @@ pub fn toml_path(path: text) -> text? {
 }
 
 pub fn toml_path_error(path: text) -> text {
-  p = if path_sep() == '\\' { path.replace("\\", "/") } else { path };
+  p = if crt::windows() { path.replace("\\", "/") } else { path };
   "{p} cannot be written into loft.toml: rename the directory without `\"` or `\\`"
 }
 
@@ -310,19 +313,6 @@ fn copy_pkg_tree(src_dir: text, dst_dir: text) -> boolean {
   true
 }
 
-fn default_registry_root() -> text {
-  ov = env_variable("LOFT_REGISTRY_CACHE") ?? "";
-  if ov != "" {
-    return ov;
-  }
-  lh = env_variable("LOFT_HOME") ?? "";
-  if lh != "" {
-    return "{lh}/registry";
-  }
-  hm = env_variable("HOME") ?? env_variable("USERPROFILE") ?? ".";
-  "{hm}/.loft/registry"
-}
-
 pub fn start_in(project_dir: text, txt: text, name: text, custom_dir: text, registry_root: text = "") -> DevAction {
   cur = dependency(txt, name);
   if cur != null {
@@ -355,7 +345,7 @@ pub fn start_in(project_dir: text, txt: text, name: text, custom_dir: text, regi
     }
     chosen_path = custom_dir;
   } else {
-    reg = if registry_root != "" { registry_root } else { default_registry_root() };
+    reg = if registry_root != "" { registry_root } else { lil_registry_cache::cache_in(lil_registry_cache::home()) };
     from = "{reg}/{name}-{version}";
     if !is_dir(from) {
       return dev_err("`{name}` {version} is not installed here; run `loft install` first");

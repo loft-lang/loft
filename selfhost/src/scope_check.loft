@@ -25,6 +25,7 @@ use scope_phase;
 use scope_args;
 use scope_wrapper;
 use scope_join_rewrite;
+use scope_unnamed_vectors;
 use scope;
 use scope_pure;
 use scope_pure_reuse;
@@ -73,6 +74,7 @@ use scope_rebound_captures;
 use scope_leaving_exit;
 use scope_record_presence;
 use scope_capture_home;
+use scope_capture_span;
 use scope_capture_views;
 use scope_delivery;
 use scope_capture_copy;
@@ -114,6 +116,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // `@FR-B-Scope` — one fn local per loop that binds its name, and one droppable per block,
   // before anything reads closures or places a release.
   scope_loop_names::one_local_per_scope(b, from);
+  // `@FR-L-CapOwn` — in a loop, a captured local lives as long as what holds the closure.
+  scope_capture_span::declare_with_holder(b, from);
   // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
   scope_capture_binds::bind_apart(b, from);
   // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
@@ -235,7 +239,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
       homed = scope_capture_home::one_backing_per_capture(backed, vars, ops);
       jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
-      orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
+      // `@FR-H-Drop` — a vector a call answers, read where it stands, has a name to be released by.
+      named_reads = scope_unnamed_vectors::name_read_answers(b, ops, jr, vars);
+      orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, named_reads, vars);
       // `@FR-G-Hold` — a generator handle shared by a second holder takes a hold on its frame.
       orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);
       // `@FR-G-Call` — a closure a generator reads lives as long as the handle.

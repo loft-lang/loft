@@ -304,8 +304,9 @@ fn set_bool(stk: integer, at: integer, v: boolean) {
   crt::set_w(crt::W_BOOLEAN, stk, 1, 8 + at, 0, 0, if v { 1 } else { 0 });
 }
 
-// The stack's width for a value of `size` bytes (`aligned_stack_step`).
-fn step(size: integer) -> integer {
+// The stack's width for a value of `size` bytes (`aligned_stack_step`), as the code generator counts it
+// (`frame::stepped`); two that differ lay one value over another.
+pub fn step(size: integer) -> integer {
   (size + 7) / 8 * 8
 }
 

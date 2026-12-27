@@ -27,6 +27,7 @@ use own;
 use binds;
 use scope_fn;
 use ir_pass_tree;
+use ir_type_deps;
 use ir_buffer_guards;
 use ir_vr_shape;
 use ir_loop_records;
@@ -38,8 +39,6 @@ use scope_held_answer;
 use scope_capture_builds;
 use scope_closure_copy;
 
-// `variants::LET_GO`: the block a bound move places after its statement.
-pub const LET_GO = "bound move let-go";
 const NONE = 65535;
 const MARK = 1000000;
 const MAX_BIT = 62;
@@ -839,7 +838,7 @@ fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vec
         g = let_go[at] ?? [];
         if (targets[at] ?? -1) >= 0 && len(g) > 0 {
           sets: vector<ir::Node> = [for t in g { scope_fn::v_set(t, ir::NdNull) }];
-          out += [ir::NdBlock { block: [ir_pass_tree::block(LET_GO, sets, ir::TyVoid, NONE)] }];
+          out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, NONE)] }];
         }
       }
     }
@@ -2892,7 +2891,7 @@ fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {
     code = ir_pass_tree::renumber(code, p, own_v);
     for x in b.data.definitions[v]!.variables.variables {
       xt = x.type_def[0] ?? ir::TyVoid;
-      b.data.definitions[v].variables.variables[x#index].type_def = [ir_pass_tree::renumber_type(xt, p, own_v)];
+      b.data.definitions[v].variables.variables[x#index].type_def = [ir_type_deps::renumber_type(xt, p, own_v)];
     }
     // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
     // closure the local now owns.

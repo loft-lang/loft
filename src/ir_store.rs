@@ -704,6 +704,7 @@ fn write_db_type(stores: &mut Stores, r: &Record, t: &SchemaType) {
     r.set_field_int(stores, ds::DBTYPE_ALIGN, i64::from(t.align_bytes()));
     r.set_field_bool(stores, ds::DBTYPE_COMPLEX, t.is_complex());
     r.set_field_bool(stores, ds::DBTYPE_LINKED, t.is_linked_flag());
+    r.set_field_byte(stores, ds::DBTYPE_DEFAULT_TAG, t.default_tag);
     // parts: single Parts -> one-element vector<DbParts> (box-of-one).
     let pr = r
         .field_recvec(ds::DBTYPE_PARTS, ds::DBPARTS_STRIDE)
@@ -816,6 +817,7 @@ fn write_db_fields(stores: &mut Stores, parent: &Record, off: u32, fields: &[Sch
         // @PLN127 arc D — carried through the round trip, or a schema read back
         // from a store would answer "not nullable" for every field.
         r.set_field_bool(stores, ds::DBFIELD_NULLABLE, f.nullable);
+        r.set_field_byte(stores, ds::DBFIELD_ELEM_NULL, f.elem_null);
         // @C91 — the known type a stored `reference<T>` field names (`u16::MAX` for none).
         r.set_field_int(stores, ds::DBFIELD_TARGET, i64::from(f.target));
         // default: single Content -> one-element vector<DbContent> (box-of-one).
@@ -828,6 +830,11 @@ fn write_db_fields(stores: &mut Stores, parent: &Record, off: u32, fields: &[Sch
             &crate::database::Field::default_to_wire(f.default.as_ref()),
         );
         dep_list(stores, &r, ds::DBFIELD_OTHER_INDEXES, f.other_indexes());
+        // Its three numbers, or an empty list: most fields have no range of their own.
+        let range = r.field_recvec(ds::DBFIELD_RANGE, ds::INT_STRIDE);
+        for n in f.range.iter().flat_map(|r| [r.low, r.high, r.absent]) {
+            range.push(stores).set_field_int(stores, 0, n);
+        }
     }
 }
 

@@ -5,6 +5,7 @@
 //! One ASSIGNMENT: `scan_set` decides what a `Set` owns, borrows, releases and witnesses.
 
 use super::alias_partition::type_holds_store;
+use super::arm_lift::is_discharge_hoist;
 use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
@@ -537,7 +538,11 @@ impl Scopes<'_> {
                 && !multi_first_writes_out_off()
                 && every_arm_tail_is_var(value))
             || (data.type_owns_droppable_anywhere(function.tp(v))
-                && !self.arm_source_outlives_loop(value, function)))
+                && !self.arm_source_outlives_loop(value, function))
+            // The holder of a `??` whose store the bound local takes (`@FR-H-Move`) is the one
+            // owner of what each arm makes: bound as one value, a call through a function value
+            // keeps an owner of its own beside it (loft#3177).
+            || function.is_join_moved(v))
             && Self::is_value_branch(value)
             && !matches!(function.tp(v), Type::RefVar(_))
             // Written out, a call arm's owner block becomes `v = call`: the binding is then the
@@ -549,6 +554,12 @@ impl Scopes<'_> {
             // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
             && (!function.is_skip_free(v)
                 || function.owner_witness(v).is_some()
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
+            // @FR-O-Proxy asks copy — a holder that views nothing is written out as any local is; authorises no free.
+            // The holder of a `!` or a `?? return` that views a place on one arm is the same: what
+            // stands around its block borrows it, and nothing releases for it.
+            && (!is_discharge_hoist(function, v)
+                || function.tp(v).depend().is_empty()
                 || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
             && matches!(
                 function.tp(v).base(),
@@ -818,10 +829,19 @@ impl Scopes<'_> {
         // not for a fn-ref re-bind, so without this op the displaced stores were held to
         // frame exit on one backend only (`@FR-O-NoDiverge`).  The op is a no-op on the first
         // pass (the slot holds the sentinel) and the interpreter's own pre-Set free then finds
-        // the slot already reset.
+        // the slot already reset.  A copy of a value struct that a `??` reads behind its block, a
+        // pattern's payload, is re-bound the same way: `value_struct_copy` writes its null as a value.
+        // The temp that pass names after the copy's source tells it from a temp nulled behind a
+        // release of its own (`_hash_scratch_N`).
+        let emptied_copy = is_null_rebind(value, data)
+            && matches!(function.tp(v), Type::Reference(d, _) if data.is_value_struct(*d))
+            && {
+                let source = format!("__vs_src_{ov}");
+                (0..function.count()).any(|t| function.label(t) == source)
+            };
         if transition_free.is_none()
             && was_in_scope
-            && function.label(v).starts_with("__ncc_")
+            && (function.label(v).starts_with("__ncc_") || emptied_copy)
             // @FR-O-Override, consulted first: a hoist the parser marked never-free (a
             // projection subject) releases nothing here.
             && matches!(
@@ -3879,13 +3899,8 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
                 }
             }
             Value::Block(b) => {
-                // The block's first `Set` binds the subject (a release of the temp's earlier
-                // store may stand ahead of it).
                 let subject = if b.name == "ncc" {
-                    b.operators.iter().find_map(|o| match o.unspan() {
-                        Value::Set(t, _) => Some(*t),
-                        _ => None,
-                    })
+                    super::witness::coalesce_holder(b)
                 } else {
                     None
                 }
@@ -3925,11 +3940,28 @@ fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
             }
             Value::Block(b) => {
                 if b.name == "ncc"
-                    && let Some(Value::Set(t, _)) = b.operators.first().map(Value::unspan)
-                    && function.is_join_moved(*t)
+                    && let Some(t) = super::witness::coalesce_holder(b)
+                    && function.is_join_moved(t)
                 {
-                    out.push(*t);
-                    out.extend(Scopes::ncc_fallback_holders(b).into_iter().filter(|&h| {
+                    out.push(t);
+                    // The buffers of a literal the subject's own arms build move with it, as a
+                    // default's do (loft#3177).
+                    let mut holders = Scopes::ncc_fallback_holders(b);
+                    for op in &b.operators {
+                        op.walk(&mut |n| {
+                            if let Value::Set(x, made) = n
+                                && *x == t
+                            {
+                                let mut arms = Vec::new();
+                                super::witness::value_tails(made, &mut arms);
+                                holders.extend(arms.into_iter().filter_map(|a| match a {
+                                    Value::Var(h) if *h != t => Some(*h),
+                                    _ => None,
+                                }));
+                            }
+                        });
+                    }
+                    out.extend(holders.into_iter().filter(|&h| {
                         function.label(h).starts_with("__") && !function.is_skip_free(h)
                     }));
                 }

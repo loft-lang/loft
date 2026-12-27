@@ -59,7 +59,8 @@ impl Parser {
     /// whoever holds the block, and a holder declared around it would end with its release,
     /// after the value (a function's tail lowering reads that release as the answer, so
     /// `fn f() -> integer { mk(9).k }` answered 0).  What it reads is released where the value
-    /// lands, as before.  A statement or a `Void` tail is wrapped as any statement is.
+    /// lands, as before; a vector it reads is named in place by `scopes::unnamed_vectors`.  A
+    /// statement or a `Void` tail is wrapped as any statement is.
     fn rv_list(&mut self, ops: &mut [Value], result: &Type) {
         let n = ops.len();
         let yields = !matches!(result.base(), Type::Void | Type::Never);

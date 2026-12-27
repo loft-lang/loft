@@ -33,8 +33,19 @@ pub struct FileNames {
   pub own_name: text,
 }
 
+// Whether `p` starts at a drive, as every whole path on Windows does.
+fn has_drive(p: text) -> boolean { size(p) > 1 && p.byte_at(1) == ':' as integer }
+
+fn is_whole(p: text) -> boolean { p.starts_with("/") || has_drive(p) }
+
+// The whole path of `parts`; one that begins with a drive has nothing before it.
+fn joined(parts: vector<text>) -> text {
+  whole = parts.join("/");
+  if len(parts) > 0 && has_drive(parts[0]!) { whole } else { "/{whole}" }
+}
+
 fn path_parts(p: text) -> vector<text> {
-  full = if p.starts_with("/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+  full = if is_whole(p) { p } else { "{env_variable("PWD") ?? ""}/{p}" };
   parts: vector<text> = [];
   for seg in full.split('/') {
     if seg == "" || seg == "." {
@@ -54,7 +65,7 @@ fn path_parts(p: text) -> vector<text> {
 // The name `file` is stored under in a state whose headers lie in `home`.  A name that is no
 // file is kept.
 pub fn stored_file(home: text, file: text) -> text {
-  if file == "" || file.starts_with("<") || (!file.starts_with("/") && !exists(file)) {
+  if file == "" || file.starts_with("<") || (!is_whole(file) && !exists(file)) {
     return file;
   }
   if ir::is_stdlib_source(file) {
@@ -66,6 +77,10 @@ pub fn stored_file(home: text, file: text) -> text {
   #ends "same advances by one per round and stops at the shorter path's length"
   while same < len(from) && same < len(to) && from[same]! == to[same]! {
     same += 1;
+  }
+  if same == 0 && len(to) > 0 && has_drive(to[0]!) {
+    // No steps lead to another drive.
+    return joined(to);
   }
   up = len(from) - same;
   start = if up == 0 { "./" } else { [for _ in 0..up { "../" }].join("") };
@@ -81,13 +96,13 @@ pub fn found_file(home: text, name: text) -> text {
   parts = path_parts(home);
   for seg in name.split('/') {
     if seg == ".." {
-      if len(parts) == 0 { return "<{name}>"; }
+      if len(parts) == 0 || (len(parts) == 1 && has_drive(parts[0]!)) { return "<{name}>"; }
       parts.remove(len(parts) - 1);
     } else if seg != "" && seg != "." {
       parts += [seg];
     }
   }
-  "/{parts.join("/")}"
+  joined(parts)
 }
 
 // The names a header written into `home` gives, `own` being the file it is of.

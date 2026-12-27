@@ -9,6 +9,7 @@
 // another file and never the old one again.
 
 use ir;
+use lil_manifest;
 use crt;
 use process;
 
@@ -46,6 +47,32 @@ pub fn compiler() -> text {
     }
   }
   ""
+}
+
+// What compiler `cc` says it is: the same name is another compiler once it was upgraded.
+fn identity(cc: text) -> text {
+  said = command(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
+  "{said.stdout}{said.stderr}"
+}
+
+// What every build of loft's C takes besides its own text, for the key of one: the compiler, and the
+// runtime in `runtime_dir` — a loft installed over an older one has the same directory with other
+// files in it.  Asked once for a build; the compiler is run for it.
+pub fn toolchain(cc: text, runtime_dir: text) -> text {
+  parts = [cc, identity(cc), runtime_dir];
+  for name in list_dir(runtime_dir) ?? [] {
+    at = "{runtime_dir}/{name}";
+    if name.ends_with(".h") || name.ends_with(".c") {
+      parts += ["{name} {file(at).size} {mtime(at)}"];
+    } else if is_dir(at) {
+      for below in list_dir(at) ?? [] {
+        if below.ends_with(".h") || below.ends_with(".c") {
+          parts += ["{name}/{below} {file("{at}/{below}").size} {mtime("{at}/{below}")}"];
+        }
+      }
+    }
+  }
+  key_of(parts)
 }
 
 // A key over `parts`: sixteen hexadecimal digits.
@@ -100,39 +127,29 @@ pub fn package_of(path: text) -> text {
   if at != "" && exists("{at}/loft.toml") { at } else { "" }
 }
 
-// One `key = "…"` of the manifest's `section`, "" for none.
+// The value of `key` in the manifest's `section` as it is written, "" for none.
 fn manifest_value(dir: text, section: text, key: text) -> text {
   here = false;
-  for raw in (file("{dir}/loft.toml").content() ?? "").split('\n') {
-    ln = raw.trim();
+  for ln in lil_manifest::statements(file("{dir}/loft.toml").content() ?? "") {
     if ln.starts_with("[") {
       here = ln == section;
-    } else if here && !ln.starts_with("#") {
+    } else if here {
       eq = ln.find("=");
       if eq != null && ln[..eq!].trim() == key {
-        q1 = ln.find("\"") ?? -1;
-        q2 = ln.rfind("\"") ?? -1;
-        return if q1 >= 0 && q2 > q1 { ln[q1 + 1..q2] } else { "" };
+        return ln[eq! + 1..];
       }
     }
   }
   ""
 }
 
-// The list under `key` of the manifest's `section`: one string with commas, or an array on one line.
+// The list under `key` of the manifest's `section`.
 pub fn manifest_list(dir: text, section: text, key: text) -> vector<text> {
-  out: vector<text> = [];
-  for part in manifest_value(dir, section, key).split(',') {
-    item = part.replace("\"", "").trim();
-    if item != "" {
-      out += [item];
-    }
-  }
-  out
+  lil_manifest::strings_of(manifest_value(dir, section, key))
 }
 
 fn package_name(dir: text) -> text {
-  name = manifest_value(dir, "[package]", "name");
+  name = lil_manifest::quoted_text(manifest_value(dir, "[package]", "name"));
   if name != "" { name } else { dir.basename() }
 }
 
@@ -278,7 +295,7 @@ pub fn clear(dir: text) {
   _ = rmdir(dir);
 }
 
-fn mac() -> boolean {
+pub fn mac() -> boolean {
   host() == "Darwin"
 }
 
@@ -318,8 +335,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
     why = "`[c] shim` of `{pkg_dir}` needs a C compiler, and there is none (set LOFT_CC or CC)";
     return "";
   }
-  said = command(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
-  file_name = library_file("{package_name(pkg_dir)}_shim_{key_of([origin, cc, said.stdout, said.stderr])}");
+  file_name = library_file("{package_name(pkg_dir)}_shim_{key_of([origin, cc, identity(cc)])}");
   to = "{out_dir}/{file_name}";
   if exists(to) {
     return to;

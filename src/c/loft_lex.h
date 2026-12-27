@@ -26,8 +26,8 @@
  * expression as code up to its `:` or `}` at depth 0, a spec's fill and flags as text and its
  * width as code (pass 1's reading: every name that is not a radix letter is a width).
  *
- * A number followed by `..` or by a member `.` answers both tokens, as the Rust queues them: the
- * `..` at the number's place, the `.` at the place after it.  A scan Rust ends in no token (an
+ * A number followed by `..` or by a member `.` answers both tokens, each at its own first
+ * character (`@FR-G-Lex-Num`).  A scan Rust ends in no token (an
  * error after its diagnostic) is a `LOFT_LX_BAD` token at the place the scan began.  The
  * JSON mode of the same lexer is ported in loft_json.h (`loft_jl_*`), whose string and number
  * readers follow `JParser`'s stricter grammar, so nothing of it is shared here.  A unit that
@@ -1034,6 +1034,7 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
     int f = 0;
     int prev_field_dot = loft_lx_prev_is(cx, x, LOFT_LX_DOT);
     if (loft_lx_peek(cx, x) == '.') {
+        uint32_t dl = x->line, dc = x->pos;
         loft_lx_next(cx, x);
         if (loft_lx_peek(cx, x) == '.') {
             loft_lx_next(cx, x);
@@ -1043,14 +1044,13 @@ static void loft_lx_number(loft_cx *cx, loft_lx *x) {
                 loft_lx_too_big(cx, x);
                 loft_lx_ret_number(cx, x, 0, line, col, 0);
             }
-            loft_lx_put(cx, x, 3 /* .. */, line, col);
+            loft_lx_put(cx, x, 3 /* .. */, dl, dc);
             free(val.p);
             return;
         }
         int32_t m = loft_lx_peek(cx, x);
         int member_dot = m >= 0 && (loft_lx_alphabetic(cx, m) || m == '_');
         if (prev_field_dot || member_dot) {
-            uint32_t dl = x->line, dc = x->pos;
             uint64_t r;
             if (loft_lx_parse_u64(cx, val.p, &r)) loft_lx_ret_number(cx, x, r, line, col, val.p[0] == '0');
             else {

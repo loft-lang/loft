@@ -2009,7 +2009,7 @@ static uint8_t loft_swap_world(loft_cx *cx, loft_ref w, const loft_sidecar *sc, 
         return 0;
     }
 #ifdef LOFT_UPGRADE
-    loft_ref parsed = loft_record_from_text(cx, loft_up_ptypes(cx), loft_lit(cx, json, n), kt);
+    loft_ref parsed = loft_record_from_text(cx, loft_up_ptypes(cx), loft_lit(cx, json, n), kt, 0);
     free(json);
     if (parsed.store_nr != 0xFFFF) loft_copy_record(cx, loft_T, kt, parsed, w, 1);
     fprintf(stderr, "loft-swap: world restored from %s\n", snap);

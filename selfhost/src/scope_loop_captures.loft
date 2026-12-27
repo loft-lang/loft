@@ -55,9 +55,12 @@ struct Walked { loops: integer, sets: integer, builds: vector<Build>, fills: vec
 struct Refused { line: integer, own: integer, x: integer, why: text }
 
 // The outer values build `at` (its number in the text) copies, and the refusals.
-struct Copies { at: integer, xs: vector<integer> }
+// `confined`: its record ends with its pass and borrows, so the pass releases the copies.
+struct Copies { at: integer, xs: vector<integer>, confined: boolean }
 // `unread`: the captures a build leaves out, its closure reading nothing that lies in them.
-struct Plan { copies: vector<Copies>, unread: vector<Copies>, refused: vector<Refused> }
+// `owned`: the parts of a nameless value that a closure shares with a write, and the keyed ones,
+// where a named value would be shared: each is a value of its own from its bind on, as that is.
+struct Plan { copies: vector<Copies>, unread: vector<Copies>, owned: vector<integer>, refused: vector<Refused> }
 
 struct Placed { build: integer, copied: vector<integer> }
 struct Named { x: integer, c: integer }
@@ -72,12 +75,16 @@ fn off() -> boolean {
 // Give each closure built in a loop a copy of the outer values it captures.
 pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> ir::Node {
   p = plan(b, code, f, vw, d_nr, cw_done, cw_mask);
+  body = code;
+  for x in p.owned {
+    body = own_from_bind(b, x, body, f);
+  }
   if len(p.copies) == 0 && len(p.unread) == 0 {
-    return code;
+    return body;
   }
   st = Placed { build: 0, copied: [] };
   none: vector<ir::Node> = [];
-  out = place(b, code, p, f, st, none);
+  out = place(b, body, p, f, st, none);
   left: vector<integer> = [];
   captured_below(b, out, left);
   for x in st.copied {
@@ -121,6 +128,14 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
         }];
         continue;
       }
+      if r.why == "rebound" {
+        out += [scope_reshape_refusals::ReshapeRefusal {
+          file: def.position.file,
+          line: if r.line == 0 { def.position.line } else { r.line },
+          message: "a closure cannot share `{x}` here: it is a part of a value that has no name, and another `=` gives `{x}` a value too — keep the whole value in a variable and read the part from that"
+        }];
+        continue;
+      }
       beside = if r.own < 0 { "" } else { " with `{scope_fn::name(f, r.own)}`, made in the pass" };
       why = if r.why == "written" { "`{x}` is written after the closure is made" } else if r.why == "drops" { "releasing `{x}` runs a `drop`" } else { "`{x}` is not a struct or a vector" };
       cure = if r.why == "written" { "copy `{x}` into a variable of the loop first (`own = {x}`) and use that in the closure" } else { "read what it needs of `{x}` into a variable of the loop first" };
@@ -136,7 +151,7 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
 
 // Read what the builds of `code` do with the values from outside their pass.
 fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWCache, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>) -> Plan {
-  p = Plan { copies: [], unread: [], refused: [] };
+  p = Plan { copies: [], unread: [], owned: [], refused: [] };
   if off() || !any_record(f) {
     return p;
   }
@@ -180,7 +195,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
     copied = [for x in m.captures if copies || kinds[x#index]! != 0 || scope_fn::has(lifted, x) { x }];
     left_out = [for x in m.captures if (kinds[x#index]! != 0 || (kept && !own_of_pass(w, m, x, f, lifted))) && only_behind_copies(b, m, x#index, copied, f) { x }];
     if len(left_out) > 0 {
-      p.unread += [Copies { at: m#index, xs: left_out }];
+      p.unread += [Copies { at: m#index, xs: left_out, confined: false }];
     }
     xs: vector<integer> = [];
     for x in m.captures {
@@ -191,6 +206,14 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       why = refused(b, code, m#index, x, w, f, cw_done, cw_mask);
       if part && why == "drops" {
         p.refused += [Refused { line: m.line, own: -1, x: x, why: "part" }];
+      } else if part && !copies && (why == "written" || why == "kind") {
+        if opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, x)) {
+          p.refused += [Refused { line: m.line, own: -1, x: x, why: "part" }];
+        } else if len([for y in w.fills if y.x == x { 1 }]) == 1 && !scope_fn::is_argument(f, x) {
+          if !scope_fn::has(p.owned, x) { p.owned += [x]; }
+        } else {
+          p.refused += [Refused { line: m.line, own: -1, x: x, why: "rebound" }];
+        }
       } else if why != "" {
         p.refused += [Refused { line: m.line, own: crossed, x: x, why: why }];
       } else {
@@ -198,7 +221,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       }
     }
     if len(xs) > 0 {
-      p.copies += [Copies { at: m#index, xs: xs }];
+      p.copies += [Copies { at: m#index, xs: xs, confined: scope_fn::has(confined, record) }];
     }
   }
   p
@@ -603,12 +626,12 @@ fn place(b: ir::Bundle, n: ir::Node, p: Plan, f: ir::Function, st: Placed, ahead
         named: vector<Named> = [];
         for x in m.xs {
           if len([for y in named if y.x == x { 1 }]) == 0 {
-            c = copy(b, x, f, ahead);
+            c = copy(b, x, m.confined, f, ahead);
             named += [Named { x: x, c: c }];
             st.copied += [x];
           }
         }
-        done = ir_pass_tree::with_children(u, read_the_copies(b, scope_fn::children(u), named, block_name(u) == FIELD_BUILD, f));
+        done = ir_pass_tree::with_children(u, read_the_copies(b, scope_fn::children(u), named, block_name(u) == FIELD_BUILD, m.confined, f));
         return match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: done }, _ => done };
       }
     }
@@ -655,7 +678,7 @@ fn leave_out(b: ir::Bundle, steps: vector<ir::Node>, xs: vector<integer>) -> vec
 // Make a build write its copies into the record, which first releases the ones of an earlier pass it
 // still holds.  A record with a `drop` to run releases all it holds in one step, these with it; so
 // does the write of a field (`fresh`).
-fn read_the_copies(b: ir::Bundle, steps: vector<ir::Node>, named: vector<Named>, fresh: boolean, f: ir::Function) -> vector<ir::Node> {
+fn read_the_copies(b: ir::Bundle, steps: vector<ir::Node>, named: vector<Named>, fresh: boolean, borrowed: boolean, f: ir::Function) -> vector<ir::Node> {
   set_op = scope_fn::def_nr(b, "OpSetDbRef");
   displaced: vector<ir::Node> = [];
   kept: vector<ir::Node> = [];
@@ -674,7 +697,7 @@ fn read_the_copies(b: ir::Bundle, steps: vector<ir::Node>, named: vector<Named>,
         record = args[0]!;
         kept += [ir::NdCall { def_nr: def_nr, args: [record, args[1]!, ir::NdVar { n: c }] }];
         r = ir_pass_tree::var_of(record) ?? -1;
-        if r >= 0 && !fresh && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, r)) {
+        if r >= 0 && !fresh && !borrowed && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, r)) {
           built = ir::NdIf { cond: scope_fn::op(b, "OpRefIsNull", [record]), t: ir::NdBoolean { b: false }, f: scope_fn::op(b, "OpConvBoolFromRef", [record]) };
           old = scope_fn::op(b, "OpGetDbRef", [record, args[1]!]);
           displaced += [ir::NdIf { cond: built, t: scope_fn::op(b, "OpFreeRef", [old]), f: ir::NdNull }];
@@ -706,29 +729,85 @@ fn reads_a_copied(n: ir::Node, named: vector<Named>) -> boolean {
 }
 
 // The statements that copy `x`, into `ahead`; answers the local that holds the copy.
-fn copy(b: ir::Bundle, x: integer, f: ir::Function, ahead: vector<ir::Node>) -> integer {
+fn copy(b: ir::Bundle, x: integer, borrowed: boolean, f: ir::Function, ahead: vector<ir::Node>) -> integer {
   t = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, x)));
   // Named as the slot it fills: a capture is looked up by its local's name.
   c = scope_fn::copy_variable(f, scope_fn::add_temp_var(f, scope_fn::name(f, x), t));
   f.variables[c].captured = true;
-  // The build that follows gives it to the record on every run: the frame has no release of it.
-  f.variables[c].skip_free = true;
-  from = ir::NdVar { n: x };
-  to = ir::NdVar { n: c };
+  // The build that follows gives it to the record on every run: the frame has no release of it,
+  // unless the record ends with its pass and borrows.
+  if !borrowed {
+    f.variables[c].skip_free = true;
+  }
+  copy_into(b, c, x, t, null, ahead);
+  c
+}
+
+// Give `x`, bound once to a part of a value nothing names, a store of its own: another local views
+// the part (`v = made(i)!.items`), and `x` is a copy of that.
+fn own_from_bind(b: ir::Bundle, x: integer, code: ir::Node, f: ir::Function) -> ir::Node {
+  t = scope_fn::tp(f, x);
+  view = scope_fn::copy_variable(f, scope_fn::add_temp_var(f, scope_fn::name(f, x), t));
+  // The value it is a part of is released by what holds that value.
+  f.variables[view].skip_free = true;
+  own = scope_fn::without_deps(t);
+  out = split_bind(b, code, x, view, scope_fn::base(own));
+  f.variables[x].type_def = [own];
+  out
+}
+
+// `n` with the view ahead of the copy, in the list the bind of `x` lies in.
+#recursive "the nodes below `n`"
+fn split_bind(b: ir::Bundle, n: ir::Node, x: integer, view: integer, t: ir::TypeT) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  is_list = match n { NdBlock => true, NdLoop => true, NdInsert => true, _ => false };
+  out: vector<ir::Node> = [];
+  for c in kids {
+    bound = if is_list { bound_value(c, x) } else { null };
+    if bound == null {
+      out += [split_bind(b, c, x, view, t)];
+      continue;
+    }
+    out += [ir::NdSet { var: view, inner: bound! }];
+    // The field a keyed part is read from names the row of its kind.
+    row = match scope_fn::unspan(bound!) { NdCall { args } => args[2], _ => null };
+    copy_into(b, x, view, t, row, out);
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// What statement `n` binds `x` to, where it does.
+fn bound_value(n: ir::Node, x: integer) -> ir::Node? {
+  match scope_fn::unspan(n) {
+    NdSet { var, inner } => if var == x && !(scope_fn::unspan(inner) is NdNull) { inner } else { null },
+    _ => null
+  }
+}
+
+// The statements that make `to`, of type `t`, a copy of `from`; `row` is a keyed one's.
+fn copy_into(b: ir::Bundle, to: integer, from: integer, t: ir::TypeT, row: ir::Node?, out: vector<ir::Node>) {
+  source = ir::NdVar { n: from };
+  own = ir::NdVar { n: to };
+  out += [ir::NdSet { var: to, inner: ir::NdNull }];
+  if row != null && scope_fn::is_keyed(t) {
+    out += [scope_fn::op(b, "OpReplaceKeyed", [source, own, row!])];
+    return;
+  }
   steps = match t {
     TyVector { inner } => [
-      scope_fn::op(b, "OpDatabase", [to, kt(b, scope_fn::def_nr(b, lower::wrapper_name_of(b, inner) ?? ""))]),
-      scope_fn::op(b, "OpSetInt4", [to, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-      scope_fn::op(b, "OpAppendVector", [to, from, kt(b, scope_place_result::type_def_nr(b, inner))])
+      scope_fn::op(b, "OpDatabase", [own, kt(b, scope_fn::def_nr(b, lower::wrapper_name_of(b, inner) ?? ""))]),
+      scope_fn::op(b, "OpSetInt4", [own, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      scope_fn::op(b, "OpAppendVector", [own, source, kt(b, scope_place_result::type_def_nr(b, inner))])
     ],
     _ => {
       d = kt(b, scope_place_result::heap_def_nr(t));
-      [scope_fn::op(b, "OpDatabase", [to, d]), scope_fn::op(b, "OpCopyRecord", [from, to, d])]
+      [scope_fn::op(b, "OpDatabase", [own, d]), scope_fn::op(b, "OpCopyRecord", [source, own, d])]
     }
   };
-  ahead += [ir::NdSet { var: c, inner: ir::NdNull }];
-  ahead += [ir::NdIf { cond: scope_fn::op(b, "OpConvBoolFromRef", [from]), t: ir::NdInsert { items: steps }, f: ir::NdNull }];
-  c
+  out += [ir::NdIf { cond: scope_fn::op(b, "OpConvBoolFromRef", [source]), t: ir::NdInsert { items: steps }, f: ir::NdNull }];
 }
 
 fn kt(b: ir::Bundle, d: integer) -> ir::Node {

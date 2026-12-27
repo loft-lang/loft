@@ -52,7 +52,7 @@ fn main() {
     // panic message — the engine reports the fault as a `terminated` event instead.
     std::panic::set_hook(Box::new(|_| {}));
 
-    let args: Vec<String> = std::env::args().collect();
+    let args = loft::file_access::command_line();
     let stdlib = resolve_stdlib_dir();
     // `--lib <dir>` import paths so the debugged file can `use` libraries (the same
     // `use`-resolution `loft debug --rpc` gives); the client passes them in its adapter
@@ -639,7 +639,16 @@ impl Adapter {
                     self.locals.clear();
                     // A synthesized `exited` (the debuggee process model) precedes
                     // `terminated` (the debug session ended).
-                    self.event(out, "exited", obj(vec![("exitCode", Parsed::Int(0))]));
+                    let failure = field_str(&ev, "error");
+                    let code = i64::from(failure.is_some());
+                    if let Some(what) = failure {
+                        let said = vec![
+                            ("category", Parsed::Str("stderr".into())),
+                            ("output", Parsed::Str(format!("{what}\n"))),
+                        ];
+                        self.event(out, "output", obj(said));
+                    }
+                    self.event(out, "exited", obj(vec![("exitCode", Parsed::Int(code))]));
                     self.event(out, "terminated", obj(vec![]));
                 }
                 _ => {} // diagnostics / test events are not part of the debug flow

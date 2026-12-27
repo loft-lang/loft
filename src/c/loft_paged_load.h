@@ -50,6 +50,7 @@ static int loft_pg_begin(loft_cx *cx, loft_pg *r, loft_ref local, loft_str path,
     cx->gate_paged = 1;
     cx->gate_trie_v1 = 0;
     cx->gate_legacy_nul = 0;
+    cx->gate_lost = 0;
 #ifdef LOFT_NET
     int ok = known == 0xFFFF || (url ? loft_net_gate(cx, p, sc, 0, 0, 0) : loft_image_gate(cx, p, sc, 0, 0));
 #else
@@ -71,10 +72,14 @@ static int loft_pg_begin(loft_cx *cx, loft_pg *r, loft_ref local, loft_str path,
         loft_pg_refuse(cx, p, refusal);
         ok = 0;
     }
+    r->lost = cx->gate_lost;
+    cx->gate_lost = 0;
     if (!ok) loft_pg_close(cx, r);
     else {
         r->trie_v1 = cx->gate_trie_v1;
         r->legacy_nul = cx->gate_legacy_nul;
+        r->path = p;
+        p = 0;
     }
     free(p);
     return ok;
@@ -254,7 +259,7 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
             if (sub != 0 && ft->kind == LOFT_T_TEXT && r->legacy_nul &&
                 loft_str_is_null(cx, loft_pg_text_at(cx, r, sub))) {
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, 0);
-            } else if (sub != 0) {
+            } else if (sub != 0 && sub != 0xFFFFFFFFu) {
                 nrec = loft_pg_copy_flat(cx, r, store_nr, sub, ft->kind == LOFT_T_TEXT ? 1 : T[ft->elem].size, ft->kind == LOFT_T_TEXT);
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, nrec);
             }
@@ -275,7 +280,7 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
             else if (*b != 255 && e >= (int) ft->n) *b = 0;
         } else if (ft->kind == LOFT_T_VECTOR) {
             sub = loft_u32(cx, &cx->stores[store_nr], dst_rec, at);
-            if (sub != 0) {
+            if (sub != 0 && sub != 0xFFFFFFFFu) {
                 nrec = loft_pg_copy_vector(cx, r, T, store_nr, sub, ft->elem);
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, nrec);
             }
@@ -326,6 +331,11 @@ static int loft_pg_copy_entry(loft_cx *cx, loft_pg *r, const loft_tdesc *T, loft
     }
     free(buf);
     loft_pg_relocate(cx, r, T, local.store_nr, e.rec, e.pos, content);
+#ifdef LOFT_UPGRADE
+    /* A null the stored field had room for and this one has not becomes the default, before the
+     * entry is filed under its key. */
+    if (r->lost && !loft_lost_fill(cx, (const loft_lost *) r->lost, r->path, e, content)) return 0;
+#endif
     if (kind == LOFT_PG_HASH) (void) loft_h_add(cx, local, e, keys, nk);
     else loft_rx_add(cx, local, e.rec, keys, nk, kind == LOFT_PG_TRIE);
     return 1;
@@ -527,6 +537,23 @@ static int64_t loft_pg_load_range(loft_cx *cx, const loft_tdesc *T, loft_ref loc
                 for (uint32_t b = 0; b + 4 <= esize; b += 4) loft_set_u32(cx, s, vec, dst + b, loft_pg_u32(cx, &r, inner, at.p[i] + b));
                 loft_pg_relocate(cx, &r, T, local.store_nr, vec, dst, content);
             }
+#ifdef LOFT_UPGRADE
+            /* Once every element owns its graph, so that a range with one that cannot be given a
+             * value can be released whole. */
+            for (uint32_t i = 0; r.lost && i < count; i++) {
+                loft_ref el = { local.store_nr, vec, 8 + i * esize, 0 };
+                if (!loft_lost_fill(cx, (const loft_lost *) r.lost, r.path, el, content)) {
+                    for (uint32_t k = 0; k < count; k++) {
+                        loft_ref gone = { local.store_nr, vec, 8 + k * esize, 0 };
+                        loft_remove_claims(cx, T, content, gone);
+                    }
+                    s = &cx->stores[local.store_nr];
+                    loft_set_u32(cx, s, local.rec, local.pos, 0);
+                    loft_st_delete(cx, s, vec);
+                    count = 0;
+                }
+            }
+#endif
         }
         free(at.p);
     }
