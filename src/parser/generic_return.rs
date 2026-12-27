@@ -154,6 +154,177 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret`, `@FR-G-Mono` (loft#3169) — a nested generic call read as the stack tuple its
+    /// template answers, whose instance answers the `__tuple<…>` record (`pair(x, x)` at `text`):
+    /// unboxed where the body reads the tuple, as a call through a boxed callback is.  One a
+    /// statement discards stays the bare call, and so does one that is instance `d_nr`'s own
+    /// result.  `remap` names each template the calls were aimed away from.
+    pub(super) fn unbox_record_answers(
+        &mut self,
+        code: &mut Value,
+        remap: &std::collections::HashMap<u32, u32>,
+        d_nr: u32,
+    ) {
+        let boxed: Vec<u32> = remap
+            .iter()
+            .filter(|(from, to)| {
+                // Its template answers a tuple, or a type variable this instance binds to one.
+                (match self.data.def(**from).returned().base() {
+                    Type::Tuple(_) => true,
+                    Type::Reference(t, _) => self.data.is_type_var_placeholder(*t),
+                    _ => false,
+                }) && self
+                    .tuple_record_of(self.data.def(**to).returned())
+                    .is_some()
+            })
+            .map(|(_, to)| *to)
+            .collect();
+        if boxed.is_empty() {
+            return;
+        }
+        let own = self.tuple_record_of(self.data.def(d_nr).returned());
+        let before = self.vars.work_references();
+        self.unbox_answers_in(code, &boxed, own, true);
+        // The record each unbox reads is held by a work ref declared at the body's top, so it
+        // outlives the member reads that borrow from it.
+        if let Value::Block(body) = code.unspan_mut() {
+            for w in self.vars.work_references() {
+                if !before.contains(&w) {
+                    body.operators.insert(0, crate::data::v_set(w, Value::Null));
+                }
+            }
+        }
+    }
+
+    fn tuple_record_of(&self, tp: &Type) -> Option<u32> {
+        match tp.base() {
+            Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<") => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// The walk of [`Self::unbox_record_answers`]; `tail` says whether `code` stands where the
+    /// body's result does, and `own` is the record that result is.
+    fn unbox_answers_in(&mut self, code: &mut Value, boxed: &[u32], own: Option<u32>, tail: bool) {
+        match code {
+            Value::Span(sp) => self.unbox_answers_in(&mut sp.1, boxed, own, tail),
+            Value::Return(inner) => self.unbox_answers_in(inner, boxed, own, true),
+            Value::If(cond, then, other) => {
+                self.unbox_answers_in(cond, boxed, own, false);
+                self.unbox_answers_in(then, boxed, own, tail);
+                self.unbox_answers_in(other, boxed, own, tail);
+            }
+            Value::Block(b) => {
+                let valued = !matches!(b.result.base(), Type::Void);
+                let count = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    if valued && i + 1 == count {
+                        self.unbox_answers_in(op, boxed, own, tail);
+                        // The instance's own result, handed up as the record it is.
+                        if let Value::Call(d, _) = op.unspan()
+                            && tail
+                            && own.is_some()
+                            && matches!(b.result.base(), Type::Tuple(_))
+                            && self.tuple_record_of(self.data.def(*d).returned()) == own
+                        {
+                            b.result = self.data.def(*d).returned().without_deps();
+                        }
+                    } else {
+                        self.unbox_statement(op, boxed, own);
+                    }
+                }
+            }
+            Value::Insert(ops) => {
+                let count = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    if i + 1 == count {
+                        self.unbox_answers_in(op, boxed, own, tail);
+                    } else {
+                        self.unbox_statement(op, boxed, own);
+                    }
+                }
+            }
+            Value::Set(v, rhs) => {
+                let v = *v;
+                self.unbox_answers_in(rhs, boxed, own, false);
+                let mut read = rhs.unspan();
+                while let Value::Block(b) = read
+                    && b.name == "tuple_tmp"
+                    && let Some(last) = b.operators.last()
+                {
+                    read = last.unspan();
+                }
+                if let Type::Tuple(elems) = self.vars.tp(v).base().clone() {
+                    let held = if let Value::TupleGet(t, i) = read
+                        && let Type::Tuple(members) = self.vars.tp(*t).base()
+                        && let Some(member) = members.get(*i as usize)
+                        && let Type::Tuple(inner) = member.base()
+                    {
+                        // The tuple in a tuple (`n.1` of `(integer, (integer, T))`).
+                        inner.clone()
+                    } else {
+                        Self::unboxed_member_types(rhs, &elems)
+                    };
+                    if held != elems {
+                        self.vars.set_type(v, Type::Tuple(held));
+                    }
+                } else if let Value::TupleGet(t, i) = read
+                    && self.vars.tp(v).heap_dep().is_some()
+                    // @FR-O-Proxy asks copy
+                    && self.vars.tp(v).depend().is_empty()
+                    && let Type::Tuple(members) = self.vars.tp(*t).base()
+                    && let Some(member) = members.get(*i as usize)
+                    && !member.depend().is_empty()
+                {
+                    // `(a, b) = pair(x, y)`: each name reads the record the unbox keeps.
+                    let view = self.vars.tp(v).with_deps_of(member);
+                    self.vars.set_type(v, view);
+                }
+            }
+            Value::Call(d, args) => {
+                let d = *d;
+                for a in args {
+                    self.unbox_answers_in(a, boxed, own, false);
+                }
+                let record = self.tuple_record_of(self.data.def(d).returned());
+                if boxed.contains(&d)
+                    && !(tail && record == own)
+                    && let Some(rec) = record
+                {
+                    let elems: Vec<Type> = self
+                        .data
+                        .def(rec)
+                        .attributes()
+                        .iter()
+                        .map(|a| self.source_spelling(&a.typedef))
+                        .collect();
+                    let call = std::mem::replace(code, Value::Null);
+                    *code = self.unbox_tuple_from_dbref(call, &elems);
+                }
+            }
+            other => {
+                other.for_each_child_mut(&mut |c| self.unbox_answers_in(c, boxed, own, false));
+            }
+        }
+    }
+
+    /// A statement: a call whose answer it discards is left as it is.
+    fn unbox_statement(&mut self, op: &mut Value, boxed: &[u32], own: Option<u32>) {
+        let call = match op.unspan_mut() {
+            Value::Drop(inner) => inner.unspan_mut(),
+            other => other,
+        };
+        if let Value::Call(d, args) = call
+            && boxed.contains(d)
+        {
+            for a in args {
+                self.unbox_answers_in(a, boxed, own, false);
+            }
+        } else {
+            self.unbox_answers_in(op, boxed, own, false);
+        }
+    }
+
     /// Rewrite every `return <tuple>` reachable from `node` into the synthetic record `w`
     /// — the early-return half of [`Self::promote_monomorph_tuple_return`]; the tail is the
     /// caller's own `rewrite_tail_tuple_with_work_ref`.
@@ -342,7 +513,9 @@ impl Parser {
     /// every path declares it and is copied by the caller instead.
     pub(crate) fn copy_param_returns_of_fresh_instance(&mut self, d_nr: u32) {
         let ret = self.data.def(d_nr).returned().clone();
-        if !matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+        let list =
+            matches!(ret.base(), Type::Vector(_, _)) || crate::parser::vectors::is_keyed(&ret);
+        if !(list || matches!(ret.base(), Type::Reference(_, _) | Type::Enum(_, true, _)))
             || !ret.depend().is_empty()
         {
             return;
@@ -356,9 +529,48 @@ impl Parser {
         let mut code =
             std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
-            let n = bl.operators.len();
-            for (i, op) in bl.operators.iter_mut().enumerate() {
-                self.copy_returned_params(op, &ret, i + 1 == n);
+            if list {
+                let rebound = self.rebound_names(&bl.operators);
+                for op in &mut bl.operators {
+                    self.bind_handed_views(op, &rebound);
+                }
+                // A view only the nested calls made one: a local taken out of a tuple this frame
+                // keeps (`(a, b) = pair(x, y); b`).
+                let n = bl.operators.len();
+                if (0..n).any(|i| self.has_view_leaf(&bl.operators[i], i + 1 == n)) {
+                    let owned = ret.without_deps();
+                    self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &[], true);
+                }
+            } else {
+                let n = bl.operators.len();
+                let mut held = None;
+                for op in &mut bl.operators {
+                    self.drop_arm_owners_of_views(op);
+                }
+                let rebound = self.rebound_names(&bl.operators);
+                let mut sets: Vec<(u16, &Value)> = Vec::new();
+                for op in &bl.operators {
+                    ViewWalk::collect_sets(op, &mut sets);
+                }
+                // A name a loop binds anew to what a block hands up holds one of two stores at
+                // the return, and only the caller's copy is its own.
+                let apart: Vec<u16> = sets
+                    .iter()
+                    .filter(|(v, rhs)| rebound.contains(v) && view_copy_yielded(rhs).is_some())
+                    .map(|(v, _)| *v)
+                    .collect();
+                for v in apart {
+                    for (i, op) in bl.operators.iter_mut().enumerate() {
+                        self.copy_returned_name(op, &ret, i + 1 == n, v, &mut held);
+                    }
+                }
+                for (i, op) in bl.operators.iter_mut().enumerate() {
+                    self.copy_returned_params(op, &ret, i + 1 == n, &mut held);
+                }
+                // Declared at the body's top: an arm's scope would release it on the way out.
+                if let Some(w) = held {
+                    bl.operators.insert(0, crate::data::v_set(w, Value::Null));
+                }
             }
         }
         self.data.definitions[d_nr as usize].code = code;
@@ -369,10 +581,146 @@ impl Parser {
         self.context = saved_ctx;
     }
 
+    /// The owner a value branch names for a call in its arm (`join-arm-owner`) is right where the
+    /// callee mints; a call that hands back a part of a store this frame keeps is a view, and is
+    /// copied as one.
+    fn drop_arm_owners_of_views(&mut self, node: &mut Value) {
+        match node {
+            Value::Span(b) => self.drop_arm_owners_of_views(&mut b.1),
+            Value::Return(inner) | Value::Set(_, inner) => self.drop_arm_owners_of_views(inner),
+            Value::If(_, t, e) => {
+                self.drop_arm_owners_of_views(t);
+                self.drop_arm_owners_of_views(e);
+            }
+            Value::Block(b) if b.name == "join-arm-owner" => {
+                if let [Value::Set(v, call), Value::Var(w)] = b.operators.as_mut_slice()
+                    && v == w
+                    && self.views_kept_store(call)
+                {
+                    *node = std::mem::replace(&mut **call, Value::Null);
+                }
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.drop_arm_owners_of_views(op);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.drop_arm_owners_of_views(op);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A collection bound to a call that hands back a part of a store this frame keeps
+    /// (`m = take(b)`) views that store, as `m = b.d` does; a name bound elsewhere too owns one
+    /// store, which the part is copied into.
+    fn bind_handed_views(&mut self, node: &mut Value, rebound: &[u16]) {
+        match node {
+            Value::Span(b) => self.bind_handed_views(&mut b.1, rebound),
+            Value::Set(v, rhs) => {
+                let v = *v;
+                let tp = self.vars.tp(v);
+                if !self.vars.is_argument(v)
+                    && tp.depend().is_empty()
+                    && (matches!(tp.base(), Type::Vector(_, _))
+                        || crate::parser::vectors::is_keyed(tp))
+                    && self.views_kept_store(rhs)
+                {
+                    if !rebound.contains(&v) {
+                        for root in self.handed_views(rhs) {
+                            self.vars.depend(v, root);
+                        }
+                    } else if let Some(replace) = self.part_copy(v, rhs) {
+                        *node = replace;
+                    }
+                } else {
+                    self.bind_handed_views(rhs, rebound);
+                }
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.bind_handed_views(op, rebound);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.bind_handed_views(op, rebound);
+                }
+            }
+            Value::If(_, t, e) => {
+                self.bind_handed_views(t, rebound);
+                self.bind_handed_views(e, rebound);
+            }
+            _ => {}
+        }
+    }
+
+    /// The returned record local `v` as a copy into `held`, the one buffer of this instance's
+    /// returned copies.
+    fn copy_returned_name(
+        &mut self,
+        node: &mut Value,
+        ret: &Type,
+        tail: bool,
+        v: u16,
+        held: &mut Option<u16>,
+    ) {
+        let Some(td) = ret.heap_def_nr() else {
+            return;
+        };
+        match node {
+            Value::Span(b) => self.copy_returned_name(&mut b.1, ret, tail, v, held),
+            Value::Return(inner) => self.copy_returned_name(inner, ret, true, v, held),
+            Value::Var(x) if tail && *x == v => {
+                let w = self.held_copy(td, held);
+                self.materialize_return_into(td, node, w);
+            }
+            Value::If(_, t, e) => {
+                self.copy_returned_name(t, ret, tail, v, held);
+                self.copy_returned_name(e, ret, tail, v, held);
+            }
+            Value::Block(b) => {
+                let n = b.operators.len();
+                for (i, op) in b.operators.iter_mut().enumerate() {
+                    self.copy_returned_name(op, ret, tail && i + 1 == n, v, held);
+                }
+            }
+            Value::Loop(b) => {
+                for op in &mut b.operators {
+                    self.copy_returned_name(op, ret, false, v, held);
+                }
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                for (i, op) in ops.iter_mut().enumerate() {
+                    self.copy_returned_name(op, ret, tail && i + 1 == n, v, held);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The buffer an instance's returned copies share, made at the first of them.
+    fn held_copy(&mut self, td: u32, held: &mut Option<u16>) -> u16 {
+        *held.get_or_insert_with(|| {
+            let record = Type::Reference(td, Deps::none());
+            self.vars.work_refs_p2(&record, &mut self.lexer)
+        })
+    }
+
     /// The walk of [`Self::copy_param_returns_of_fresh_instance`]: each record PARAMETER in
     /// return position — under a `return`, or as the tail when `tail` — becomes a copy into a
     /// fresh local, which is then what the site returns.
-    fn copy_returned_params(&mut self, node: &mut Value, ret: &Type, tail: bool) {
+    fn copy_returned_params(
+        &mut self,
+        node: &mut Value,
+        ret: &Type,
+        tail: bool,
+        held: &mut Option<u16>,
+    ) {
         // `@FR-N-Shape` — a NULLABLE parameter is left alone, by its marker: under a presence
         // guard `return a?` lowers to the bare `a` of a `T?`, whose discharge delivers it.
         let is_param = |p: &Self, v: &Value| match v.unspan() {
@@ -398,15 +746,23 @@ impl Parser {
             p.vars.defined(tmp);
             (crate::data::v_set(tmp, x), tmp)
         };
+        if tail
+            && self.is_view_leaf(node)
+            && let Some(td) = ret.base().heap_def_nr()
+        {
+            let w = self.held_copy(td, held);
+            self.materialize_return_into(td, node, w);
+            return;
+        }
         match node {
-            Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail),
+            Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail, held),
             Value::Return(inner) => {
                 if is_param(self, inner) {
                     let x = std::mem::replace(&mut **inner, Value::Null);
                     let (set, tmp) = copied(self, x);
                     *node = Value::Insert(vec![set, Value::Return(Box::new(Value::Var(tmp)))]);
                 } else {
-                    self.copy_returned_params(inner, ret, true);
+                    self.copy_returned_params(inner, ret, true, held);
                 }
             }
             Value::Var(_) if tail && is_param(self, node) => {
@@ -415,29 +771,119 @@ impl Parser {
                 *node = Value::Insert(vec![set, Value::Var(tmp)]);
             }
             Value::If(_, t, e) => {
-                self.copy_returned_params(t, ret, tail);
-                self.copy_returned_params(e, ret, tail);
+                self.copy_returned_params(t, ret, tail, held);
+                self.copy_returned_params(e, ret, tail, held);
             }
             Value::Block(b) => {
                 let n = b.operators.len();
                 for (i, op) in b.operators.iter_mut().enumerate() {
-                    self.copy_returned_params(op, ret, tail && i + 1 == n);
+                    self.copy_returned_params(op, ret, tail && i + 1 == n, held);
                 }
             }
             // A loop's last statement is not the function's value; only a `return` in it is.
             Value::Loop(b) => {
                 for op in &mut b.operators {
-                    self.copy_returned_params(op, ret, false);
+                    self.copy_returned_params(op, ret, false, held);
                 }
             }
             Value::Insert(ops) => {
                 let n = ops.len();
                 for (i, op) in ops.iter_mut().enumerate() {
-                    self.copy_returned_params(op, ret, tail && i + 1 == n);
+                    self.copy_returned_params(op, ret, tail && i + 1 == n, held);
                 }
             }
             _ => {}
         }
+    }
+
+    /// `@FR-F-Ret`, `@FR-B-View` (loft#3169, loft#3195) — is `leaf` read out of a store this frame
+    /// keeps by the deps of a local: `t.1` of `t = pair(x, y)`, the same read of a call or of an
+    /// element, or a name bound to a part (`m = b.d`, a destructured name)?  The store ends
+    /// with the frame, so such a leaf is copied.
+    fn views_kept_store(&self, leaf: &Value) -> bool {
+        let kept = |v: u16| {
+            v < self.vars.count()
+                && !self.vars.is_argument(v)
+                // @FR-O-Proxy asks copy
+                && (self.vars.tp(v).depend().is_empty() || self.return_views_local(&[v]))
+        };
+        match leaf.unspan() {
+            Value::TupleGet(t, i) if *t < self.vars.count() => match self.vars.tp(*t).base() {
+                Type::Tuple(members) => members
+                    .get(*i as usize)
+                    .is_some_and(|m| m.depend().iter().any(|&d| kept(d))),
+                _ => false,
+            },
+            Value::Var(v) if *v < self.vars.count() && !self.vars.is_argument(*v) => {
+                self.vars.tp(*v).depend().iter().any(|&d| {
+                    // A work ref the lowering made is the local's own store; a tuple's record,
+                    // read by an unbox, is not.
+                    let part = d != *v && !self.vars.is_compiler_generated(d);
+                    kept(d) && (part || self.tuple_record_of(self.vars.tp(d)).is_some())
+                })
+            }
+            Value::Block(b) if b.name == "tuple_tmp" => {
+                b.operators.last().is_some_and(|l| self.views_kept_store(l))
+            }
+            Value::Call(_, _) => self.handed_views(leaf).into_iter().any(kept),
+            Value::Block(b) if b.name == "tuple_unbox" => {
+                matches!(b.operators.first().map(Value::unspan), Some(Value::Set(w, _)) if kept(*w))
+            }
+            _ => false,
+        }
+    }
+
+    /// The variables whose stores the call `v` hands back a view of: the roots of the arguments
+    /// its callee's return names (`look(t)`, where `look` answers a member of its parameter).
+    fn handed_views(&self, v: &Value) -> Vec<u16> {
+        let mut roots = Vec::new();
+        if let Value::Call(d, args) = v.unspan()
+            && self.data.loft_defined(*d)
+        {
+            let def = self.data.def(*d);
+            for i in def.returned().depend() {
+                if def.attributes().get(i as usize).is_some_and(|a| !a.hidden)
+                    && let Some(arg) = args.get(i as usize)
+                {
+                    self.argument_roots(arg, &mut roots);
+                }
+            }
+        }
+        roots
+    }
+
+    /// The variables an argument's value lies in: a place's root, through a link to it, and what
+    /// a block or a branch written in the argument hands over.
+    fn argument_roots(&self, arg: &Value, out: &mut Vec<u16>) {
+        match arg.unspan() {
+            Value::Call(link, place)
+                if self.data.def(*link).name() == "OpCreateStack" && !place.is_empty() =>
+            {
+                self.argument_roots(&place[0], out);
+            }
+            Value::If(_, t, e) => {
+                self.argument_roots(t, out);
+                self.argument_roots(e, out);
+            }
+            Value::Block(bl) if bl.name != crate::data::TV_FIELD => {
+                if let Some(last) = bl.operators.last() {
+                    self.argument_roots(last, out);
+                }
+            }
+            place => out.extend(crate::use_analysis::place_root(place, &self.data)),
+        }
+    }
+
+    /// The names of this body bound to more than one value.
+    fn rebound_names(&self, ops: &[Value]) -> Vec<u16> {
+        let mut sets: Vec<(u16, &Value)> = Vec::new();
+        for op in ops {
+            ViewWalk::collect_sets(op, &mut sets);
+        }
+        sets.retain(|(_, rhs)| !matches!(rhs.unspan(), Value::Null));
+        (0..self.vars.count())
+            .filter(|v| sets.iter().filter(|(x, _)| x == v).count() > 1)
+            .collect()
     }
 
     /// loft#1872, `@FR-F-Ret` — a value branch whose leaves hand back a PARAMETER on one arm
@@ -539,9 +985,10 @@ impl Parser {
         };
         if let Value::Block(bl) = &mut code {
             // B-Copy: the whole-value vector binds.
+            let rebound = self.rebound_names(&bl.operators);
             let mut declared: Vec<u16> = Vec::new();
             for op in &mut bl.operators {
-                self.rewrite_generic_vector_binds(op, &tv_typed, &mut declared);
+                self.rewrite_generic_vector_binds(op, &tv_typed, &rebound, &mut declared);
             }
             // F-Ret: a returned parameter is copied.  Every visible vector parameter a return
             // leaf yields, not only the one a pure borrow names: a JOIN — the argument on one
@@ -550,13 +997,17 @@ impl Parser {
             // the result.  The concrete twin copies that arm into its return buffer; this is
             // the same copy, into one fresh local every such arm fills.
             let n_attrs = self.data.def(d_nr).attributes().len();
+            let views = self.owned_return_views(d_nr, g_nr, &bl.operators);
             let mut yielded: Vec<u16> = (0..n_attrs)
                 .filter(|&a| !self.data.def(d_nr).attributes()[a].hidden)
                 .filter_map(|a| u16::try_from(a).ok())
                 .filter(|&a| {
                     (a as usize) < self.vars.count() as usize
                         && self.vars.is_argument(a)
-                        && matches!(self.vars.tp(a).base(), Type::Vector(_, _))
+                        // A keyed parameter beside a view of this frame's own store: the return
+                        // is owned, so every leaf is.
+                        && (matches!(self.vars.tp(a).base(), Type::Vector(_, _))
+                            || (views && crate::parser::vectors::is_keyed(self.vars.tp(a))))
                         && Self::yields_var(&bl.operators, a)
                 })
                 .collect();
@@ -569,7 +1020,6 @@ impl Parser {
                 yielded.push(param);
             }
             let rebound = self.locals_returned_from_another_store(&bl.operators);
-            let views = self.owned_return_views(d_nr, g_nr, &bl.operators);
             let first_elm =
                 yielded
                     .first()
@@ -632,14 +1082,39 @@ impl Parser {
         None
     }
 
+    /// The copy of the part `rhs` reads into the collection local `v`.
+    fn part_copy(&mut self, v: u16, rhs: &Value) -> Option<Value> {
+        let owned = self.vars.tp(v).without_deps();
+        let rec_tp = match owned.base() {
+            Type::Vector(elm, _) => self.append_elem_tp(elm),
+            _ => 0,
+        };
+        self.collection_copy_into(v, rhs.clone(), &owned, rec_tp)
+    }
+
+    /// The bind of `v` to a store of its own that `replace` fills; its `first` one declares it.
+    fn owning_bind(&mut self, v: u16, replace: Value, first: bool) -> Value {
+        for d in self.vars.tp(v).depend() {
+            self.vars.make_independent(v, d);
+        }
+        if first {
+            Value::Insert(vec![crate::data::v_set(v, Value::Null), replace])
+        } else {
+            replace
+        }
+    }
+
     fn rewrite_generic_vector_binds(
         &mut self,
         node: &mut Value,
         tv_typed: &dyn Fn(u16, &crate::variables::Function) -> bool,
+        rebound: &[u16],
         declared: &mut Vec<u16>,
     ) {
         match node {
-            Value::Span(b) => self.rewrite_generic_vector_binds(&mut b.1, tv_typed, declared),
+            Value::Span(b) => {
+                self.rewrite_generic_vector_binds(&mut b.1, tv_typed, rebound, declared)
+            }
             Value::Set(v, rhs) => {
                 let first = !declared.contains(v);
                 declared.push(*v);
@@ -658,31 +1133,55 @@ impl Parser {
                     && let Some(replace) = self.generic_collection_copy(*v, *u)
                 {
                     let v = *v;
-                    for d in self.vars.tp(v).depend() {
-                        self.vars.make_independent(v, d);
-                    }
-                    *node = if first {
-                        Value::Insert(vec![crate::data::v_set(v, Value::Null), replace])
-                    } else {
-                        replace
-                    };
+                    *node = self.owning_bind(v, replace, first);
+                } else if rebound.contains(v)
+                    && tv_typed(*v, &self.vars)
+                    && !self.vars.is_argument(*v)
+                    && crate::use_analysis::projection_container_var(&self.data, rhs).is_some()
+                    && let Some(replace) = self.part_copy(*v, rhs)
+                {
+                    // A name bound in more than one place owns one store, and a part read into it
+                    // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195).
+                    let v = *v;
+                    *node = self.owning_bind(v, replace, first);
+                } else if rebound.contains(v)
+                    && tv_typed(*v, &self.vars)
+                    && !self.vars.is_argument(*v)
+                    && let Some(w) = view_copy_yielded(rhs)
+                    && let Some(replace) = self.generic_collection_copy(*v, w)
+                {
+                    // The same bind of what a block hands up: the block runs, and the copy it
+                    // made is copied on into the name's one store.
+                    let v = *v;
+                    let block = std::mem::replace(&mut **rhs, Value::Null);
+                    let held = self.create_unique("__part", &self.vars.tp(w).depending(w));
+                    self.vars.defined(held);
+                    let bind = self.owning_bind(v, replace, first);
+                    *node = Value::Insert(vec![crate::data::v_set(held, block), bind]);
                 } else {
-                    self.rewrite_generic_vector_binds(rhs, tv_typed, declared);
+                    // The copy a block hands up is the bound name's store.
+                    if tv_typed(*v, &self.vars)
+                        && let Some(w) = view_copy_yielded(rhs)
+                        && !self.vars.tp(*v).depend().contains(&w)
+                    {
+                        self.vars.depend(*v, w);
+                    }
+                    self.rewrite_generic_vector_binds(rhs, tv_typed, rebound, declared);
                 }
             }
             Value::Block(b) | Value::Loop(b) => {
                 for op in &mut b.operators {
-                    self.rewrite_generic_vector_binds(op, tv_typed, declared);
+                    self.rewrite_generic_vector_binds(op, tv_typed, rebound, declared);
                 }
             }
             Value::Insert(ops) => {
                 for op in ops.iter_mut() {
-                    self.rewrite_generic_vector_binds(op, tv_typed, declared);
+                    self.rewrite_generic_vector_binds(op, tv_typed, rebound, declared);
                 }
             }
             Value::If(_, t, e) => {
-                self.rewrite_generic_vector_binds(t, tv_typed, declared);
-                self.rewrite_generic_vector_binds(e, tv_typed, declared);
+                self.rewrite_generic_vector_binds(t, tv_typed, rebound, declared);
+                self.rewrite_generic_vector_binds(e, tv_typed, rebound, declared);
             }
             _ => {}
         }
@@ -921,11 +1420,13 @@ impl Parser {
         )
     }
 
-    /// Is `v` a projection of a store — not a bare variable, which the copies above take —
-    /// in return position?  Its root is a variable: a call's field is a store the call minted.
+    /// Is `v`, in return position, a projection of a store, or a read of one this frame keeps
+    /// ([`Self::views_kept_store`])?  A projection's root is a variable: a call's field is a
+    /// store the call minted.  Any other bare variable is the copies' above to take.
     fn is_view_leaf(&self, v: &Value) -> bool {
-        !matches!(v.unspan(), Value::Var(_))
-            && crate::use_analysis::projection_container_var(&self.data, v).is_some()
+        self.views_kept_store(v)
+            || (!matches!(v.unspan(), Value::Var(_))
+                && crate::use_analysis::projection_container_var(&self.data, v).is_some())
     }
 
     /// Does `node` hold a return leaf [`Self::is_view_leaf`] takes?  The tail when `tail`, and
@@ -963,18 +1464,19 @@ impl Parser {
         rec_tp: i32,
         tail: bool,
     ) {
-        let replace = |p: &mut Self, leaf: Value| -> Option<Value> {
-            if matches!(owned.base(), Type::Vector(_, _)) {
-                return Some(p.cl(
-                    "OpReplaceVector",
-                    &[Value::Var(copy), leaf, Value::Int(rec_tp)],
-                ));
+        let replace = |p: &mut Self, leaf: Value| {
+            if !matches!(leaf.unspan(), Value::Call(d, _) if p.data.loft_defined(*d)) {
+                return p.collection_copy_into(copy, leaf, owned, rec_tp);
             }
-            let kt = p.keyed_known_type(owned)?;
-            Some(p.cl(
-                "OpReplaceKeyed",
-                &[leaf, Value::Var(copy), Value::Int(i32::from(kt))],
-            ))
+            // A call runs its arguments first, so its answer is read into a name.
+            let mut tp = owned.clone();
+            for root in p.handed_views(&leaf) {
+                tp = tp.depending(root);
+            }
+            let held = p.create_unique("__part", &tp);
+            p.vars.defined(held);
+            let fill = p.collection_copy_into(copy, Value::Var(held), owned, rec_tp)?;
+            Some(Value::Insert(vec![crate::data::v_set(held, leaf), fill]))
         };
         if tail && self.is_view_leaf(node) {
             let leaf = std::mem::replace(node, Value::Null);
@@ -1028,6 +1530,34 @@ impl Parser {
         }
     }
 
+    /// The copy of the collection `leaf` into `copy`, a local of type `owned`: the op a bind of
+    /// that type emits.  `None` for a type that is no collection.
+    pub(super) fn collection_copy_into(
+        &mut self,
+        copy: u16,
+        leaf: Value,
+        owned: &Type,
+        rec_tp: i32,
+    ) -> Option<Value> {
+        if matches!(owned.base(), Type::Vector(_, _)) {
+            return Some(self.cl(
+                "OpReplaceVector",
+                &[Value::Var(copy), leaf, Value::Int(rec_tp)],
+            ));
+        }
+        let kt = self.keyed_known_type(owned)?;
+        Some(self.cl(
+            "OpReplaceKeyed",
+            &[leaf, Value::Var(copy), Value::Int(i32::from(kt))],
+        ))
+    }
+
+    /// The copy of the whole local `x` into `copy`, of `copy`'s type.
+    fn whole_copy(&mut self, copy: u16, x: u16, rec_tp: i32) -> Option<Value> {
+        let owned = self.vars.tp(copy).without_deps();
+        self.collection_copy_into(copy, Value::Var(x), &owned, rec_tp)
+    }
+
     /// The return half of [`Self::promote_monomorph_vector_return`]: every leaf `x` in return
     /// position — the tail when `tail`, a `return x` anywhere — becomes a copy into `copy`
     /// followed by `copy`, so what leaves the frame is a store the frame minted.
@@ -1043,20 +1573,18 @@ impl Parser {
             Value::Span(b) => self.copy_returned_var_into(&mut b.1, x, copy, rec_tp, tail),
             Value::Return(inner) => {
                 if matches!(inner.unspan(), Value::Var(y) if *y == x) {
-                    let replace = self.cl(
-                        "OpReplaceVector",
-                        &[Value::Var(copy), Value::Var(x), Value::Int(rec_tp)],
-                    );
+                    let Some(replace) = self.whole_copy(copy, x, rec_tp) else {
+                        return;
+                    };
                     *node = Value::Insert(vec![replace, Value::Return(Box::new(Value::Var(copy)))]);
                 } else {
                     self.copy_returned_var_into(inner, x, copy, rec_tp, true);
                 }
             }
             Value::Var(y) if tail && *y == x => {
-                let replace = self.cl(
-                    "OpReplaceVector",
-                    &[Value::Var(copy), Value::Var(x), Value::Int(rec_tp)],
-                );
+                let Some(replace) = self.whole_copy(copy, x, rec_tp) else {
+                    return;
+                };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
             Value::If(_, t, e) => {
@@ -1069,13 +1597,7 @@ impl Parser {
                     self.copy_returned_var_into(op, x, copy, rec_tp, tail && i + 1 == n);
                 }
                 if tail {
-                    b.result = Type::Vector(
-                        match self.vars.tp(copy).base() {
-                            Type::Vector(elm, _) => elm.clone(),
-                            other => Box::new(other.clone()),
-                        },
-                        Deps::none(),
-                    );
+                    b.result = self.vars.tp(copy).without_deps();
                 }
             }
             Value::Insert(ops) => {
@@ -1662,5 +2184,19 @@ impl<'a> ViewWalk<'a> {
             }
             _ => {}
         }
+    }
+}
+
+/// The local a block's view copy (`materialized_view_return`) fills, where `v` is a block that
+/// hands that copy up.
+fn view_copy_yielded(v: &Value) -> Option<u16> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    match bl.operators.last()?.unspan() {
+        Value::Var(w) if bl.name == "materialized_view_return" => Some(*w),
+        // (The absent arm of a record's presence test.)
+        Value::If(_, _, present) => view_copy_yielded(present),
+        last => view_copy_yielded(last),
     }
 }

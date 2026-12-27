@@ -79,7 +79,10 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   // end, after any `return` the source holds, so a path that leaves copies nothing, loft#2384.)
   ln = el_ir::unspan(n);
   leaving = (ln is NdIf || ln is NdInsert || match ln { NdBlock { block: lb } => lb[0].name != "Object" && lb[0].name != "EnumUnitLit", _ => false }) && returns_in([ln]) > 0;
-  if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
+  // A field read deferred to each instance (`tvfield`) is one read: its operands name the
+  // template and the receiver, and none of them is what the tail yields.
+  deferred = match ln { NdBlock { block: db } => db[0].name == "tvfield", _ => false };
+  if !deferred && (leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n)) {
     match n {
       NdSpan { pos, inner } => {
         ci = copy_arms(e, vars, inner, rb, td, owned, may_alias: may_alias);

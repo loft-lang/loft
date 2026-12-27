@@ -419,7 +419,7 @@ impl Scopes<'_> {
                     let is_heap_ref_result = matches!(
                         block.result.base(),
                         Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
-                    );
+                    ) || crate::parser::vectors::is_keyed(&block.result);
                     // loft#1469 — the fn-ref block result, the fourth member of the same
                     // list.  A `match` in tail position lowers to a `scalar_match` BLOCK
                     // whose last op is a `Return`, so it reaches this leg rather than

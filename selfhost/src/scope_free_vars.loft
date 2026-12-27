@@ -1907,7 +1907,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
       _ => true
     };
     is_text_result = scope_fn::is_text(result);
-    is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => false };
+    is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => scope_fn::is_keyed(result) };
     is_fnref_result = scope_fn::base(result) is TyFunction;
     hoist_tmp = -1;
     // The text of a `??` temp goes through the caller's buffer though nothing else is freed here

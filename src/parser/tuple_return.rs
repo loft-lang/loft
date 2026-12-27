@@ -325,7 +325,12 @@ impl Parser {
                 *tail = Value::Tuple(members);
             }
         }
-        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
+        if let Some(mut elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
+            // A nested generic call is still aimed at its template here, whose answer is written in
+            // type variables: the record's own members say what it is in this instance.
+            if elems.iter().any(|e| self.data.mentions_type_var(e)) {
+                elems = self.stored_tuple_elements(&Type::Reference(synthetic_d_nr, Deps::none()));
+            }
             let src = tail.clone();
             let mut ops = vec![
                 crate::data::v_set(w, Value::Null),
@@ -344,6 +349,16 @@ impl Parser {
             return;
         }
         let elements = match std::mem::replace(tail, Value::Null) {
+            // `@FR-G-Mono` — written here, every member of an open tuple landed at the offset of
+            // no field, so the write went outside the record.
+            literal @ Value::Tuple(_) if self.data.is_open_instance(synthetic_d_nr) => {
+                *tail = crate::data::v_block(
+                    vec![Value::Var(w), literal],
+                    Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+                    Self::TV_TUPLE_BOX,
+                );
+                return;
+            }
             Value::Tuple(elems) => elems,
             other => {
                 self.expect_no_tuple_left(&other);
