@@ -623,6 +623,9 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
+
 **A `??` in an `else if` no longer leaks its text.**  Run with the interpreter,
 `if … { … } else if (name() ?? "") == "x" { … }` could leave the text of `name()` behind on every
 pass, so a long-running program grew.  Compiled programs were right.

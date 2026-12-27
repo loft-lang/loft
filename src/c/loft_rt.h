@@ -576,11 +576,14 @@ static uint8_t loft_c_library_available(loft_cx *cx, loft_str name) {
     }
 #if defined(LOFT_DL)
     /* An optional library: available when it opens and exports every symbol its package
-     * declares (from it or from what the program already has). */
+     * declares (from it or from what the program already has).  Of several in one package nothing
+     * says which one exports a symbol, so each is available when it opens. */
     for (uint32_t i = 0; i < loft_ncol; i++) {
         if (strlen(loft_col[i].name) != name.len || memcmp(loft_col[i].name, name.p, name.len) != 0) continue;
         void *h = loft_c_optlib_open(cx, i);
         if (!h) return 0;
+        for (uint32_t k = 0; k < loft_ncol; k++)
+            if (k != i && strcmp(loft_col[k].pkg, loft_col[i].pkg) == 0) return 1;
         for (const char *const *s = loft_col[i].syms; *s; s++)
             if (!loft_dl_sym(cx, h, *s) && !loft_c_bound_sym(cx, *s)) return 0;
         return 1;
