@@ -13282,11 +13282,15 @@ use a separate collection or add after the loop"
                         // and an append of record items writes through it twice per item
                         // (`OpNewRecord(<place>, …)`, `OpFinishRecord(<place>, …)`): left
                         // unhoisted, `k[bump()].mpts += [Pt { … }, Pt { … }]` called `bump` four
-                        // times.  The same once-evaluated binding, the type operand kept
+                        // times.  A narrow integer is read with its range's start as a third
+                        // operand.  The same once-evaluated binding, the third operand kept
                         // (`@FR-E-Asgn-Compound`: the place's addressing runs EXACTLY ONCE).
                         Value::Call(get_d, gargs)
-                            if self.data.def(*get_d).name == "OpGetField"
-                                && gargs.len() == 3
+                            if gargs.len() == 3
+                                && (self.data.def(*get_d).name == "OpGetField"
+                                    || crate::data::NarrowIntKind::is_get_op(
+                                        &self.data.def(*get_d).name,
+                                    ))
                                 && self.addressing_has_effects(&gargs[0]) =>
                         {
                             Some((
