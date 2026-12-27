@@ -738,6 +738,14 @@ the release of that first run after `loft install`, `loft update` or `loft pin` 
 a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
 and what is there.
 
+**A lambda may end in a call that links what it captured.**  Where `f` takes its first argument by `&`
+and answers a record or a list, `fn(u: text) -> Answer { f(h, u) }` ended the compiler with an internal
+error (loft#3180).
+
+**A part of a captured record is a place too.**  `fn() { bump(o.h); }`, with `bump` taking a `&`, was
+refused inside the closure and accepted outside it, and the advice given, a local copy, lost the write.
+A field or an element, however deep, is linked in place now (loft#3181).
+
 **A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
 the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
 Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not

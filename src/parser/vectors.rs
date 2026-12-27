@@ -9260,6 +9260,21 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             )
     }
 
+    /// Is `val` a field or an element, however deep, of a variable the closure captured?  The
+    /// variable is the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there
+    /// (loft#3181).
+    pub(crate) fn place_in_a_capture(&self, val: &Value) -> bool {
+        let Value::Call(d, args) = val.unspan() else {
+            return false;
+        };
+        matches!(
+            self.data.def(*d).name(),
+            "OpGetField" | "OpGetVector" | "OpVectorRef"
+        ) && args
+            .first()
+            .is_some_and(|a| self.reads_a_capture_whole(a) || self.place_in_a_capture(a))
+    }
+
     /// Which RECORD TYPE declares the collection field that `val` reads, and at which byte
     /// offset?
     ///

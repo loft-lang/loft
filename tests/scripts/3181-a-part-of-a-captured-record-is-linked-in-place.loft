@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-CapHeap — a captured record is the variable outside the closure, so a field or an element of it,
+// however deep, is a place a `&` parameter links (loft#3181).
+//
+// CHANNEL: the variable read outside after the closure ran; a copy would leave it as it was.
+// @falsified-at: 7a55ad76c — every call was refused as "a literal or expression".
+struct Host { n: integer, name: text }
+struct Mid { h: Host }
+struct Outer { h: Host, mid: Mid, m: Host?, v: vector<Host>, l: vector<integer>, k: integer }
+
+fn made() -> Outer {
+  Outer { h: Host { n: 0, name: "a" }, mid: Mid { h: Host { n: 0, name: "b" } }, m: Host { n: 0, name: "c" }, v: [Host { n: 0, name: "d" }, Host { n: 0, name: "e" }], l: [1], k: 0 }
+}
+fn bump(h: &Host, by: integer) { h.n += by; h.name += "{by}"; }
+fn grow(l: &vector<integer>) { l += [len(l) + 1]; }
+fn count(k: &integer) { k += 1; }
+fn taken(h: &Host?) -> text { old = if h == null { "none" } else { h!.name }; h = Host { n: 9, name: "new" }; old }
+
+fn test_a_field_and_one_below_it() {
+  o = made();
+  at = fn(k: integer) { bump(o.h, k); bump(o.mid.h, k + 1); };
+  at(1); at(2);
+  assert("{o.h.n} {o.h.name} {o.mid.h.n} {o.mid.h.name}" == "3 a12 5 b23", "{o}");
+}
+
+fn test_an_element() {
+  o = made();
+  at = fn(i: integer) { bump(o.v[i], 7); };
+  at(1);
+  assert(o.v[0].n == 0 && o.v[1].n == 7 && o.v[1].name == "e7", "{o.v}");
+}
+
+fn test_a_list_and_a_number_of_it() {
+  o = made();
+  at = fn() { grow(o.l); count(o.k); };
+  at(); at();
+  assert(o.l == [1, 2, 3] && o.k == 2, "{o.l} {o.k}");
+}
+
+fn test_a_nullable_field() {
+  o = made();
+  at = fn() -> text { taken(o.m) };
+  assert(at() == "c" && at() == "new" && o.m?.n == 9, "{o.m}");
+  o.m = null;
+  assert(at() == "none" && o.m?.name == "new", "{o.m}");
+}
