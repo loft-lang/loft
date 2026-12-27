@@ -50,6 +50,7 @@ use el_ex_into;
 use el_ex_append;
 use el_ex_name;
 use el_ex_link;
+use scope_nested_refs;
 use el_ex_tuple;
 use el_walk_replace;
 use el_vp_census;
@@ -474,12 +475,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `@PLN102 F2` for an ELEMENT of scalars or texts (`w[len(w) - 1] += 5`): where the element's
   // accessor runs a user call it is bound ONCE in a `__place_N` typed as the vector, and the
-  // element is read and written through that.
+  // element is read and written through that.  (A narrow integer is read with its range's start as a
+  // third operand.)
   if !e.first_pass && op != "=" && e.p.nodes[target] is SIndex {
     match el_ir::unspan(p.code) {
       NdCall { def_nr: gd, args: ga } => {
         // (So where the accessor writes — a block index with a side effect, loft#2581.)
-        if starts_with(el::def(e, gd).name, "OpGet") && len(ga) == 2 && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
+        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && scope_nested_refs::is_narrow_get_op(el::def(e, gd).name)) && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
           // (Typed as the vector itself — `parent_tp.base()` — its element's own `?` kept.)
           f2vt = match el_ir::unspan(ga[0]!) { NdCall { args: f2a } => el_types::base(place_type(e, vars, f2a[0] ?? ir::NdNull)), _ => ir::TyVoid };
           f2in = match f2vt { TyVector { inner: f2i } => el_types::without_deps(f2i), _ => el_types::without_deps(el_types::base(p.tp)) };
@@ -489,7 +491,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
             el_vars::set_skip_free(vars, f2, "elem_place");
           }
           vars.place_setup = [el_ir::v_set(f2, el_ir::unspan(ga[0]!))];
-          p.code = ir::NdCall { def_nr: gd, args: [ir::NdVar { n: f2 }, ga[1]!] };
+          p.code = ir::NdCall { def_nr: gd, args: [ir::NdVar { n: f2 }] + ga[1..] };
           // (Read through the bound place, the element is there: its base type.)
           p.tp = el_types::base(p.tp);
         }
@@ -1218,7 +1220,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `place! op= e` (`@FR-E-Asgn-Discharge`) at a tagged slot: the record in it is the place.
   if op != "=" && vars.present_place == target_in && el_ex_base::is_nullable_wrapper(e, pt) {
-    held = el_ex_into::read_through_tag(e, vars, ex(el_ir::unspan(p.code), pt));
+    held = el_ex_into::read_through_tag(e, vars, ex(el_ir::unspan(p.code), el_types::base(pt)));
     if held != null {
       p.code = held!.code;
       pt = el_types::base(held!.tp);
