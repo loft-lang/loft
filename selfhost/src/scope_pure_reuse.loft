@@ -1005,6 +1005,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   revs: vector<integer> = [for x in d.ref_evacuations { x }];
   clnk = d.const_linked;
   rref = d.returned_ref;
+  rrp = d.returned_ref_param;
   b.data.definitions += [ir::Definition {
     name: name,
     source: src,
@@ -1049,7 +1050,8 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     value_struct: vs,
     ref_evacuations: revs,
     const_linked: clnk,
-    returned_ref: rref
+    returned_ref: rref,
+    returned_ref_param: rrp
   }];
   b.data.definitions[rec].variables = vf;
   for a in attrs {

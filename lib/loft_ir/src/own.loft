@@ -513,6 +513,12 @@ pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
   depend_of(x.type_def[0]!)
 }
 
+// `@FR-B-RefType-Return`: the parameter a `-> &T` function's answer lies in, the first where its
+// body has not settled one.
+pub fn borrowed_param(d: ir::Definition) -> integer {
+  if d.returned_ref_param == MAX { 0 } else { d.returned_ref_param }
+}
+
 // Does a call's answer borrow a store it was handed: a `&` return, or a dep naming a visible
 // parameter or no attribute at all; a dep on a hidden buffer the callee filled is owned.  One
 // answer for every reader, so the backends cannot diverge on it (STABILITY_REDFLAGS.md,
@@ -1778,26 +1784,13 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   }
   def = b.data.definitions[d_nr]!;
   if def.returned_ref {
-    base = MAX;
-    if len(def.returned) > 0 {
+    base = def.returned_ref_param;
+    if base == MAX && len(def.returned) > 0 {
       for a in depend_of(def.returned[0]!) {
         if a < len(def.attributes) && !def.attributes[a]!.hidden {
           base = a;
           break;
         }
-      }
-    }
-    if base == MAX {
-      ref_cnt = 0;
-      cand = MAX;
-      for at in def.attributes {
-        if !at.hidden && len(at.typedef) > 0 && (at.typedef[0]! is TyRefVar) {
-          cand = at#index;
-          ref_cnt += 1;
-        }
-      }
-      if ref_cnt == 1 {
-        base = cand;
       }
     }
     c = Borrowed { base: base };

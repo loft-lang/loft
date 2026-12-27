@@ -199,6 +199,9 @@ fn indexed(run: integer, idx: integer) -> ElemIdx {
 
 // `use_analysis::returned_param`: the parameter a place-returning function's answer lies in.
 pub fn returned_param(d: ir::Definition) -> integer {
+  if d.returned_ref_param != own::MAX {
+    return d.returned_ref_param;
+  }
   own::depend_of(d.returned[0] ?? ir::TyVoid)[0] ?? 0
 }
 

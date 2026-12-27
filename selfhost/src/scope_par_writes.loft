@@ -409,8 +409,7 @@ pub fn accessor_root_var(v: ir::Node, b: ir::Bundle) -> integer {
       if starts_with(name, "OpGet") || name == "OpSlotTag" || name == "OpRefFromChildRec" || name == "OpVarRef" || name == "OpCreateStack" {
         if len(args) > 0 { accessor_root_var(args[0]!, b) } else { -1 }
       } else if callee.returned_ref {
-        rdeps = scope_fn::depend(callee.returned[0] ?? ir::TyVoid);
-        idx = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+        idx = own::borrowed_param(callee);
         if idx >= 0 && idx < len(args) { accessor_root_var(args[idx]!, b) } else { -1 }
       } else {
         -1

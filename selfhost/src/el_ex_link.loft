@@ -366,9 +366,9 @@ pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
       }
       if el::def(e, def_nr).returned_ref {
         // (`returned_ref_param`: the one parameter the return type borrows.)
-        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
-        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
-          return is_amp_place(e, args[ds[0]!]);
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return is_amp_place(e, args[p]!);
         }
         return len([for a in args if is_amp_place(e, a) { 1 }]) > 0;
       }

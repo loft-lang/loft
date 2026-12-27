@@ -116,6 +116,7 @@ pub const NUMBERED_FIELDS: &[(&str, NumberKind)] = &[
     ("Definition.instance_of", NumberKind::Definition),
     ("Definition.native_answer_tp", NumberKind::DbType),
     ("Definition.ref_evacuations", NumberKind::Body),
+    ("Definition.returned_ref_param", NumberKind::Plain),
 ];
 
 /// The two kinds of number a declaration holds that move between programs.

@@ -3505,9 +3505,9 @@ fn amp_place_root(e: el::El, n: ir::Node) -> integer {
         return amp_place_root(e, args[0]!);
       }
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
-        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
-        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
-          return amp_place_root(e, args[ds[0]!]);
+        p = el::def(e, def_nr).returned_ref_param;
+        if p < len(args) {
+          return amp_place_root(e, args[p]!);
         }
         for a in args {
           ra = amp_place_root(e, a);

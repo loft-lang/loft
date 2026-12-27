@@ -2264,8 +2264,8 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
         return -1;
       }
       rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
-      if len(rdeps) == 0 && d.returned_ref {
-        rdeps = [0];
+      if len(rdeps) == 0 && d.returned_ref && d.returned_ref_param != own::MAX {
+        rdeps = [d.returned_ref_param];
       }
       for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {

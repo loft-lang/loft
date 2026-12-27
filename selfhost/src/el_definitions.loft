@@ -2526,6 +2526,9 @@ fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: intege
   e.b.data.definitions[sd].returned = [rt];
   e.b.data.definitions[sd].operator_form = c.operator_form;
   e.b.data.definitions[sd].returned_ref = c.returned_ref;
+  if c.returned_ref {
+    e.b.data.definitions[sd].returned_ref_param = 0;
+  }
   e.b.data.definitions[sd].returned_const = c.returned_const;
 }
 

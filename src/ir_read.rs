@@ -868,7 +868,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         marks: Vec::new(),
         loop_marks: Vec::new(),
         made: r.field_bool(stores, ds::DEF_MADE), // C23-R7
-        returned_ref_param: u16::MAX,
+        returned_ref_param: r.field_int(stores, ds::DEF_RETURNED_REF_PARAM) as u16,
         returned_ref_ool: false,
         store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(),
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,

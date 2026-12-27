@@ -43,11 +43,10 @@ pub fn is_store_text_arg(e: el::El, arg: ir::Node) -> boolean {
       }
       def = el::def(e, g);
       if def.returned_ref && is_text_link_type(def.returned[0] ?? ir::TyVoid) {
-        rdeps = el_types::deps(el_types::base(def.returned[0] ?? ir::TyVoid));
-        p = if len(rdeps) > 0 { rdeps[0]! } else { -1 };
-        if p < 0 {
+        p = def.returned_ref_param;
+        if p == own::MAX {
           for a in def.attributes {
-            if p < 0 && is_text_link_type(a.typedef[0] ?? ir::TyVoid) {
+            if p == own::MAX && is_text_link_type(a.typedef[0] ?? ir::TyVoid) {
               p = a#index;
             }
           }
@@ -126,8 +125,7 @@ fn collect_derived_links(e: el::El, n: ir::Node, links: &vector<integer>) {
                   _ => {}
                 }
               } else if gd.returned_ref && is_text_link_type(gd.returned[0] ?? ir::TyVoid) {
-                rdeps = el_types::deps(el_types::base(gd.returned[0] ?? ir::TyVoid));
-                p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+                p = gd.returned_ref_param;
                 if p >= 0 && p < len(a) {
                   from_lk = match el_ir::unspan(a[p]!) {
                     NdVar { n: x } => links.contains(x),

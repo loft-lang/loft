@@ -488,6 +488,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
   }
   e.b.data.definitions[d].returned_const = el::def(e, g).returned_const;
   e.b.data.definitions[d].returned_ref = el::def(e, g).returned_ref;
+  e.b.data.definitions[d].returned_ref_param = el::def(e, g).returned_ref_param;
   el::set_returned(e, d, rt);
   d
 }

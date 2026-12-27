@@ -373,6 +373,9 @@ pub struct Definition {
   pub test_mark: boolean,
   // C23-R7 the compiler made it (`Definition::made`): the name index files it under `#made`
   pub made: boolean,
+  // @FR-B-RefType-Return the one parameter a `-> &T` answer borrows (`Definition::returned_ref_param`),
+  // which the type of a `-> &integer` answer cannot say; 65535 = not settled
+  pub returned_ref_param: integer,
 }
 
 // C23-R7 — `Definition::label`: the name when the compiler made `d`, else "": what a test of a

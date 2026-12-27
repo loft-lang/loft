@@ -106,7 +106,13 @@ pub fn lent_root(b: ir::Bundle, f: ir::Function, n: ir::Node) -> integer {
   }
   from: vector<ir::Node> = [];
   match n {
-    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref { from = args; },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+      p = b.data.definitions[def_nr]!.returned_ref_param;
+      if p < len(args) {
+        return place_root(b, args[p]!);
+      }
+      from = args;
+    },
     NdCallRef { var, args } => match cgen_types::base(f.variables[var]!.type_def[0] ?? ir::TyVoid) {
       TyFunction { consts } => if ((consts >> 32) & 1) != 0 { from = args; },
       _ => {}

@@ -3220,10 +3220,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   every = if null_leaf >= 0 { leaves + [null_leaf] } else { leaves };
   ret = el::def(e, leaves[0]!).returned[0] ?? ir::TyVoid;
   ret_ref = el::def(e, leaves[0]!).returned_ref;
+  borrowed = own::borrowed_param(el::def(e, leaves[0]!));
   ret_const = false;
   for m in every {
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
-      || el::def(e, m).returned_ref != ret_ref {
+      || el::def(e, m).returned_ref != ret_ref
+      || (ret_ref && own::borrowed_param(el::def(e, m)) != borrowed) {
       // `report_mixed_returns`: the dispatcher is one function with one return type, so two
       // definitions it chooses between that return different ones are the program's error
       // (`@FR-Disp-Return`; @PLN162 DESIGN.md, open question 4).
@@ -3320,18 +3322,21 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     if rb is TyRefVar {
       match rb {
         TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
-          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [borrowed]);
           ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
         },
         _ => {}
       }
     } else if !(rb is TyTuple) {
-      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      rbd = el_types::with_deps(el_types::without_deps(rb), [borrowed]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }
   }
   el::set_returned(e, c, ret);
   e.b.data.definitions[c].returned_ref = ret_ref;
+  if ret_ref {
+    e.b.data.definitions[c].returned_ref_param = borrowed;
+  }
   e.b.data.definitions[c].returned_const = ret_const;
   e.b.data.definitions[c].synthetic = "dynamic_dispatcher";
   vars = el_vars::new_vars(key, pos.file);
@@ -3520,17 +3525,14 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   ret_ref = el::def(e, from).returned_ref;
   from_ret = el::def(e, from).returned[0] ?? ir::TyVoid;
   from_id = identity(e, el_types::peel_link(from_ret));
-  from_rdeps = el_types::deps(from_ret);
-  from_rp = if ret_ref { if len(from_rdeps) > 0 { from_rdeps[0]! } else { 0 } } else { -1 };
+  borrowed = own::borrowed_param(el::def(e, from));
   ret_mismatch = false;
   mismatch_nr = -1;
   ret_const = false;
   for nr in nrs {
     nr_ret = el::def(e, nr).returned[0] ?? ir::TyVoid;
     nr_id = identity(e, el_types::peel_link(nr_ret));
-    nr_rdeps = el_types::deps(nr_ret);
-    nr_rp = if el::def(e, nr).returned_ref { if len(nr_rdeps) > 0 { nr_rdeps[0]! } else { 0 } } else { -1 };
-    if el::def(e, nr).returned_ref != ret_ref || nr_id != from_id || nr_rp != from_rp {
+    if el::def(e, nr).returned_ref != ret_ref || nr_id != from_id || (ret_ref && own::borrowed_param(el::def(e, nr)) != borrowed) {
       ret_mismatch = true;
       if mismatch_nr < 0 && nr != from {
         mismatch_nr = nr;
@@ -3619,18 +3621,21 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     if rb is TyRefVar {
       match rb {
         TyRefVar { inner: rvi } => if el_types::base(rvi) is TyText {
-          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [0]);
+          rvi2 = el_types::with_deps(el_types::without_deps(rvi), [borrowed]);
           ret = if ret is TyOptional { ir::TyOptional { inner: ir::TyRefVar { inner: rvi2 } } } else { ir::TyRefVar { inner: rvi2 } };
         },
         _ => {}
       }
     } else if !(rb is TyTuple) {
-      rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+      rbd = el_types::with_deps(el_types::without_deps(rb), [borrowed]);
       ret = if ret is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
     }
   }
   el::set_returned(e, fd, ret);
   e.b.data.definitions[fd].returned_ref = ret_ref;
+  if ret_ref {
+    e.b.data.definitions[fd].returned_ref_param = borrowed;
+  }
   e.b.data.definitions[fd].returned_const = ret_const;
   vars = el_vars::new_vars(name, pos.file);
   av: vector<integer> = [];

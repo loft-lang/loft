@@ -935,6 +935,9 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
             e.b.data.definitions[sn].parent = d;
             e.b.data.definitions[sn].operator_form = kind == "operator";
             e.b.data.definitions[sn].returned_ref = ret_amp;
+            if ret_amp && len(params) > 0 {
+              e.b.data.definitions[sn].returned_ref_param = 0;
+            }
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
