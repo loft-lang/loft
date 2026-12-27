@@ -1352,6 +1352,7 @@ impl ViewWalk<'_> {
         for v in hit {
             let mut d = self.copy_disturbance(ViewCause::Overwritten, var);
             d.via = via;
+            d.covers = true;
             record_cause(&mut self.shaken, v, d);
         }
     }
@@ -2876,6 +2877,9 @@ impl ViewWalk<'_> {
                 self.disturb_then_uses(value);
                 if let Some(place) = place {
                     self.note_uses(place, &HashMap::default());
+                    if let Some(k) = self.keeps.as_mut() {
+                        k.written(&crate::use_analysis::arg_roots(self.data, place));
+                    }
                 }
                 let before = self.captures_before();
                 self.disturb(stmt);
@@ -3793,6 +3797,7 @@ impl ViewWalk<'_> {
             replaced: false,
             rebuilt_part: false,
             opaque: false,
+            covers: false,
             provisional: self.loop_edge,
         }
     }
@@ -4506,6 +4511,7 @@ impl ViewWalk<'_> {
                     && self.rebound == Some(container),
                 rebuilt_part: cause == ViewCause::Reassigned && min_depth > 0,
                 opaque: self.call_opaque && via.is_some(),
+                covers: false,
                 provisional: self.loop_edge,
             };
             record_cause(&mut self.shaken, view, d);
@@ -4545,8 +4551,12 @@ impl ViewWalk<'_> {
             .map(|(v, d)| (*v, *d))
             .collect();
         for (v, d) in captured {
-            if let Some(k) = self.keeps.as_mut() {
-                k.read_by_closure(v);
+            if let Some(k) = self.keeps.as_mut()
+                && k.read_by_closure(v)
+                && !k.is_noted(v)
+            {
+                let written = crate::use_analysis::closure_written_captures(self.code, self.data);
+                k.note(v, d, written.contains(&v));
             }
             if self.kept.contains(&v) {
                 continue;
@@ -4591,9 +4601,12 @@ impl ViewWalk<'_> {
             if let Some(cause) = self.shaken.get(&v).copied() {
                 if let Some(k) = self.keeps.as_mut() {
                     if self.function.text_payload_views.contains(&v) {
-                        k.read_text(v);
-                    } else {
-                        k.read(v);
+                        if k.read_text(v) {
+                            k.note(v, cause, false);
+                        }
+                    } else if k.read(v) {
+                        let written = crate::use_analysis::written_through_locals(stmt, self.data);
+                        k.note(v, cause, written.contains(&v));
                     }
                 }
                 if self.kept.contains(&v) {

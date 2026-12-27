@@ -21,7 +21,7 @@ use crate::variables::Function;
 
 /// The binding a `text_mirror` block writes back: its one statement is
 /// `OpSetText(subject, offset, Var(binding))`.
-fn mirrored_binding(b: &Block) -> Option<u16> {
+pub(super) fn mirrored_binding(b: &Block) -> Option<u16> {
     let [Value::Call(_, args)] = b.operators.as_slice() else {
         return None;
     };
