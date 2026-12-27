@@ -7,6 +7,7 @@
 // was built.  And of two optional ones in a package the one that is installed is available (loft#3145).
 //
 // Needs a C compiler; the test stops at its first line where there is none.
+// @ARGS: --lib lib/process/src
 use process;
 
 struct Said { out: text, code: integer }

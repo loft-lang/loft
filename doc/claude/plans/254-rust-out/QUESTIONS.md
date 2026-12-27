@@ -40,6 +40,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 | 15 | The prebuilt `loft_auto_*` files of a release serve only libraries compiled by Rust. | Dropped from Rust first, by its own ruling (R20) |
 | 16 | Every registry command checks a 9 MB index in loft: about 1 s of SHA-512. | A digest in the C runtime |
 | 17 | The standard library's `move` refuses a destination that exists, so a file cannot be replaced in one step. | A `replace` beside it |
+| 25 | A program cannot ask where a symbolic link leads, so the port names a dependency reached through one by the link, where Rust names it by the file. | A `real_path` beside `is_symlink`; until then only a kept build state is made anew |
 | 18 | `delete`, `rmdir` and `move` still look for a second spelling, which a suite cell pins (R19). | Left as it is |
 | 19 | `scripts/claim.py` uses GraphQL, which a cloud session is refused. | The script uses REST |
 

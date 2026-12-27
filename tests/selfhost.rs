@@ -90,6 +90,7 @@ selfhost_files! {
     the_selfhost_search_tests_pass => "search_test.loft",
     the_selfhost_shim_tests_pass => "shim_test.loft",
     the_selfhost_source_files_tests_pass => "source_files_test.loft",
+    the_selfhost_source_name_tests_pass => "source_name_test.loft",
     the_selfhost_trigger_map_tests_pass => "trigger_map_test.loft",
     the_selfhost_triggers_tests_pass => "triggers_test.loft",
     the_selfhost_type_deps_tests_pass => "type_deps_test.loft",

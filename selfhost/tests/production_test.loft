@@ -8,6 +8,7 @@
 // them and logged none.
 //
 // Needs a C compiler; the test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
 use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.

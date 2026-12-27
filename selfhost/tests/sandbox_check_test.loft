@@ -6,6 +6,7 @@
 // reached and both ways to allow it.
 //
 // CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
 use process;
 
 struct Said { out: text, code: integer }
