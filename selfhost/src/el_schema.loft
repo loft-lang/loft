@@ -1089,6 +1089,10 @@ fn fill_database(e: el::El, d: integer) {
     if len(rg) > 0 {
       set_field_range(e, s, f, rg);
     }
+    levels = nullable_elements(ft);
+    if levels != 0 {
+      set_field_elem_null(e, s, f, levels);
+    }
     dc = if len(a.value) > 0 { fold_declared_default(e, a.value[0]!) } else { null };
     if dc != null {
       set_field_default(e, s, f, dc!);
@@ -2258,7 +2262,8 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     other_indexes: others,
     nullable: false,
     target: NO_TYPE,
-    range: []
+    range: [],
+    elem_null: 0
   }];
   mark_group_views(e, fields, matched, num);
   set_fields(e, s, fields);
@@ -2308,6 +2313,22 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   fields = struct_fields(e, s);
   fields[f].default = [dc];
   set_fields(e, s, fields);
+}
+
+fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
+  fields = struct_fields(e, s);
+  fields[f].elem_null = (levels & 255) as u8;
+  set_fields(e, s, fields);
+}
+
+// Which elements of the collection `tp` are declared nullable (`DbField.elem_null`).
+fn nullable_elements(tp: ir::TypeT) -> integer {
+  match tp {
+    TyOptional { inner } => nullable_elements(inner),
+    TyRewritten { inner } => nullable_elements(inner),
+    TyVector { inner } => ((nullable_elements(inner) & 127) << 1) | if inner is TyOptional { 1 } else { 0 },
+    _ => 0
+  }
 }
 
 fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {

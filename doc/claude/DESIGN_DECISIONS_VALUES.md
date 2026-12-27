@@ -468,3 +468,21 @@ that `match v ?? []` is a burden — the spelling for it exists and runs today.
 Decided 2026-12-16 (owner, @PLN236 P7-R1) — [record](plans/236-feature-crossings/p7-match-completeness.md#p7-q1--an-absent-vector-as-a-match-subject-the-alternatives-each-run).
 **Catalogue:** `formal/matching.md` `(M-Absent)`, `(M-Bool)`.
 **Guard:** `tests/match_absent.rs`; the language suite's cells go to `loft-suite/rules/matching/M-Absent/` with the loft-in-loft mirror.
+
+## C216 — A stored empty value becomes the default once its field lost the `?`
+
+**Decision.** A store written with `score: integer?` loads into a program that declares
+`score: integer`: a stored value stays, and a stored null becomes the default, the value a
+constructor gives an omitted field.  It asks no `upgrade` routine; one may still give another
+value.  The same holds for a list's elements, a tuple's members and `S?` to `S`.  A store
+load refuses only a difference with no sensible value to take, and names the field.
+**Why.** An old store stays readable without a routine.  The new definition is consistent, so the
+file is no error: a refusal loses the data until somebody writes code, and handing the null on puts
+an empty value in a field whose type says it has none.  A good default in the struct makes a routine
+the exception, and a short one.
+**Revisit when.** A program loses a distinction it needed: it had to tell the empty value from the
+default after the load, and neither the compile-time `upgrade-null-dropped` nor `loft layout check`
+had said so.
+Decided 2026-12-27 (owner, loft#3148) — [record](DESIGN_DECISIONS-history.md#c216--a-stored-empty-value-becomes-the-default-once-its-field-lost-the-).
+**Catalogue:** `formal/layout.md` `(L-Upgrade-Null)` · `formal/structures.md` `(S-Gate)`.
+**Guard:** `tests/store_upgrade.rs` `a_stored_null_becomes_the_default_of_a_field_that_lost_its_question_mark`.

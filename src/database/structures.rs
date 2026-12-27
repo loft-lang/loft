@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Structure allocation, initialization, field get/set, parsing operations.
 
-use crate::database::{Field, Parts, Stores};
+use crate::database::{Field, NumberRange, Parts, Stores};
 
 /// `LOFT_TRACE_VADD=1` — trace `vector_add` stride resolution (read once;
 /// `vector_add` is runtime-hot, a per-call `env::var` lookup is not).
@@ -3657,7 +3657,7 @@ impl Stores {
     }
 
     /// The fields of record type `tp`; none for a type that is not a record.
-    fn record_fields(&self, tp: u16) -> &[Field] {
+    pub(super) fn record_fields(&self, tp: u16) -> &[Field] {
         match &self.types[tp as usize].parts {
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields,
             _ => &[],
@@ -4364,8 +4364,29 @@ impl Stores {
     /// range that has none the default of that range (`@FR-E-Uncomp-NN`), which only the list's
     /// field knows ([`NumberRange::absent`]).
     fn write_absent_element(&mut self, tp: u16, slot: &DbRef) {
-        self.set_default_value_nullable(tp, true, Absent::Final, slot);
-        if let Some(range) = self.read_range
+        self.write_element_without_value(tp, true, self.read_range, slot);
+    }
+
+    /// `@FR-L-Upgrade-Null` — the default of a list's element of type `tp`, which may not be
+    /// null, in a list whose field declares its numbers' `range`.
+    pub(super) fn write_default_element(
+        &mut self,
+        tp: u16,
+        range: Option<NumberRange>,
+        slot: &DbRef,
+    ) {
+        self.write_element_without_value(tp, false, range, slot);
+    }
+
+    fn write_element_without_value(
+        &mut self,
+        tp: u16,
+        nullable: bool,
+        range: Option<NumberRange>,
+        slot: &DbRef,
+    ) {
+        self.set_default_value_nullable(tp, nullable, Absent::Final, slot);
+        if let Some(range) = range
             && range.absent != i64::MIN
         {
             if matches!(tp, 0 | 1) {
@@ -4640,7 +4661,7 @@ impl Stores {
 
     /// Has the value type `held` lays out in a record of its own a default: is it a record, or
     /// an enum with one (`@FR-D-Enum`)?  The records a closure keeps are no values.
-    fn has_default_record(&self, held: u16) -> bool {
+    pub(super) fn has_default_record(&self, held: u16) -> bool {
         self.child_rec_is_value(held)
             && match self.types[held as usize].parts {
                 Parts::Enum(_) => self.types[held as usize].default_tag != 0,

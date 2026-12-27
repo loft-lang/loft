@@ -54,20 +54,30 @@ fn test_numbers_widen_and_never_narrow() {
   assert(plain(one, two) == "W.a: widened from single to float", plain(one, two));
 }
 
-// @FR-L-Upgrade-Null — a field that loses its `?` is the routine's when the routine reads it, on a layout
-// that is otherwise the same too; another field of the same types is judged for itself.
-fn test_a_null_that_a_routine_reads() {
+// @FR-L-Upgrade-Null — a field that loses its `?` takes its default over a stored null, with a routine and
+// without one; another field of the same types is judged for itself.
+fn test_a_null_becomes_the_default() {
   may = "i32?\tsize=4\tint4(start=-2147483648,null=true)\n";
   old = "{may}W\tsize=16\tstruct{{a@0:integer, b@8:i32?, c@12:i32?}}\n";
   new = "{may}Old\tsize=16\tstruct{{a@0:integer, b@8:i32?}}\nW\tsize=16\tstruct{{a@0:integer, b@8:i32, c@12:i32}}\n";
   was = "W.a\tnullable\nW.b\tnullable\nW.c\tnullable\n";
-  r = [lil_layout_change::Routine { item: "W", old: "Old" }];
-  refused = "refused W.c: `i32` cannot hold null, and the stored `i32?` can";
-  asked = "holds no null: a stored one takes its default, and its `upgrade` routine is asked";
-  t = said(old, was, new, "Old.a\tnullable\nOld.b\tnullable\n", r);
-  assert(t == "W.a {asked}|W.b {asked}|{refused}", t);
-  t = said(old, was, new, "Old.a\tnullable\nOld.b\tnullable\n", []);
-  assert(t == "refused W.b: `i32` cannot hold null, and the stored `i32?` can", t);
+  facts = "Old.a\tnullable\nOld.b\tnullable\n";
+  filled = "holds no null: a stored one becomes its default";
+  asked = "{filled}, and its `upgrade` routine is asked";
+  t = said(old, was, new, facts, [lil_layout_change::Routine { item: "W", old: "Old" }]);
+  assert(t == "W.a {asked}|W.b {asked}|W.c {filled}", t);
+  t = said(old, was, new, facts, []);
+  assert(t == "W.a {filled}|W.b {filled}|W.c {filled}", t);
+}
+
+// @FR-L-Upgrade-Null — the elements of a list likewise, as the field that holds them says; a store that
+// says nothing of them is read as it is.
+fn test_a_null_element_becomes_the_default() {
+  rows = "W\tsize=8\tstruct{{a@0:vector<integer>, b@4:vector<integer>}}\nvector<integer>\tsize=4\tvector<integer>\n";
+  t = said(rows, "W.a\telements=1\nW.b\telements=1\n", rows, "W.b\telements=1\n", []);
+  assert(t == "W.a[] holds no null: a stored one becomes its default", t);
+  t = said(rows, "", rows, "W.b\telements=1\n", []);
+  assert(t == "", t);
 }
 
 fn test_a_key_and_its_direction() {

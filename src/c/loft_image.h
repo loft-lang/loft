@@ -49,7 +49,7 @@ static void loft_ub_free(loft_cx *cx, loft_ub *b);
 static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const char *sidecar, uint8_t *bytes, size_t n,
                         const char *what, loft_ub *why);
 static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *sc, loft_ub *why);
-static int loft_up_asks_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+static int loft_up_fills_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
 #endif
 
 /* ── radix_tree::rtree_relayout: the nodes renumbered in van Emde Boas order ── */
@@ -1013,12 +1013,12 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         return 3;
     }
 #ifdef LOFT_UPGRADE
-    /* The same layout, and a routine asked about a field that lost its `?` (`Stores::converts`,
+    /* The same layout, and a field that lost its `?` (`Stores::converts`,
      * `@FR-L-Upgrade-Null`): converted too. */
     if (ok && convert && sc->up && facts) {
         *fence = '\n';
         *facts = '-';
-        if (loft_up_asks_null(cx, sc, text)) ok = 3;
+        if (loft_up_fills_null(cx, sc, text)) ok = 3;
     }
 #endif
     if (!ok) loft_gate_refuse(cx, who, path, "it was written with a different layout, and it cannot be converted to this program's");

@@ -11,6 +11,8 @@ pub struct Part {
   // A type of the layout, -1 for none.
   pub tp: integer,
   pub nullable: boolean,
+  // Which elements of a collection may be null: bit `n` for those `n + 1` levels in.
+  pub elements: integer,
   // What a stored `reference` points at, -1 where nothing says.
   pub target: integer,
   // The other fields whose keyed collection holds the same records.
@@ -139,7 +141,7 @@ fn read_parts(l: Layout, k: Kind, inner: text) {
       return;
     }
     tp = type_of(l, k, f[here + colon + 1..size(f)]);
-    k.parts += [Part { name: f[0..here], at: place!, tp: tp, nullable: false, target: -1, group: [] }];
+    k.parts += [Part { name: f[0..here], at: place!, tp: tp, nullable: false, elements: 0, target: -1, group: [] }];
   }
 }
 
@@ -268,6 +270,8 @@ fn put_fact(p: Part, fact: text, target: integer) {
     p.target = target;
   } else if fact.starts_with("group=") {
     p.group = [for g in fact[6..size(fact)].split(',') { g as integer ?? -1 }];
+  } else if fact.starts_with("elements=") {
+    p.elements = fact[9..size(fact)] as integer ?? 0;
   } else {
     p.nullable = p.nullable || fact == "nullable";
   }

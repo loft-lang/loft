@@ -22,7 +22,13 @@ fn parse(src: &str) -> Parser {
     let mut p = Parser::new();
     p.data = data;
     p.database = db;
-    p.parse_str(src, "upgrade_test", false);
+    // A file, as a program is: a text parsed beside the library reads `vector<i32?>` as `vector<i32>`.
+    static NR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nr = NR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let file = std::env::temp_dir().join(format!("loft_upgrade_{}_{nr}.loft", std::process::id()));
+    loft::file_access::write(&file, src).unwrap();
+    p.parse(&file.to_string_lossy(), false);
+    let _ = loft::file_access::remove_file(&file);
     assert_eq!(
         p.diagnostics.error_count(),
         0,
@@ -47,11 +53,14 @@ fn id_of(d: &LayoutDesc, name: &str) -> u16 {
 }
 
 /// The map from `old` to `new` for the store rooted at struct `root`, with the old layout
-/// taken as a sidecar gives it: the dump text, read back.
+/// taken as a sidecar gives it: the texts of its dump and its facts, read back.
 fn map_of(old: &str, new: &str, root: &str) -> UpgradeMap {
     let (po, pn) = (parse(old), parse(new));
-    let dump = po.database.layout_dump(&[known(&po, root)]);
-    let od = LayoutDesc::from_dump(&dump).expect("the old dump reads back");
+    let was = [known(&po, root)];
+    let mut od =
+        LayoutDesc::from_dump(&po.database.layout_dump(&was)).expect("the old dump reads back");
+    od.apply_facts(&po.database.layout_descriptor(&was).render_facts())
+        .expect("the old facts read back");
     let nr = known(&pn, root);
     let nd = pn.database.layout_descriptor(&[nr]);
     UpgradeMap::derive(&od, id_of(&od, root), &nd, nr)
@@ -152,13 +161,20 @@ fn a_shifted_range_of_the_same_width_is_refused() {
     );
 }
 
+/// @FR-L-Upgrade-Null — a number that lost its `?` is carried, and the report says what a stored
+/// null becomes; so do the elements of a list, a struct and the member of a tuple.
 #[test]
-fn a_nullable_number_cannot_become_non_null() {
-    refuses(
-        "struct W { a: u8? }\n",
-        "struct W { a: integer limit(0, 255) }\n",
+fn a_value_that_lost_its_question_mark_is_admitted() {
+    admits(
+        "struct S { x: integer }\nstruct W { a: u8?, b: vector<i32?>, c: S?, d: vector<vector<integer?>>, e: (integer, i32?) }\n",
+        "struct S { x: integer }\nstruct W { a: integer limit(0, 255), b: vector<i32>, c: S, d: vector<vector<integer>>, e: (integer, i32) }\n",
         "W",
-        "cannot hold null",
+        &[
+            "W.a holds no null: a stored one becomes its default",
+            "W.b[] holds no null: a stored one becomes its default",
+            "W.c holds no null: a stored one becomes its default",
+            "W.d[][] holds no null: a stored one becomes its default",
+        ],
     );
 }
 
@@ -315,11 +331,23 @@ fn the_linked_flip_both_directions() {
 #[test]
 fn a_reference_without_its_recorded_target_is_refused() {
     // The old layout as a version-1 sidecar gives it: the dump alone, no target.
-    refuses(
-        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer }\n",
-        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }\n",
-        "W",
-        "does not say what `W.r` points at",
+    let old =
+        "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer }\n";
+    let new = "struct T { k: integer }\nstruct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }\n";
+    let (po, pn) = (parse(old), parse(new));
+    let dump = po.database.layout_dump(&[known(&po, "W")]);
+    let od = LayoutDesc::from_dump(&dump).expect("the old dump reads back");
+    let nr = known(&pn, "W");
+    let m = UpgradeMap::derive(
+        &od,
+        id_of(&od, "W"),
+        &pn.database.layout_descriptor(&[nr]),
+        nr,
+    );
+    let text = m.describe();
+    assert!(
+        !m.refusals.is_empty() && text.contains("does not say what `W.r` points at"),
+        "{text}"
     );
 }
 
@@ -1759,35 +1787,105 @@ fn cell_a_routine_that_writes_nothing_leaves_the_default() {
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
-/// @FR-L-Upgrade-Null — only the field the routine reads is asked about: another of the same
-/// types beside it is refused as before, and so is every one for a store that is not older.
+/// @FR-L-Upgrade-Null — a routine that reads one of two fields gives that one its value, and the
+/// other takes its default; a store that is not older runs no routine, and both do.
+/// @falsified-at 176fbba813 (refused: `i32` cannot hold null)
 #[test]
-fn cell_a_null_the_routine_does_not_read_is_refused() {
-    let writer = "struct Item { a: i32?, b: i32? }\nstruct S { items: vector<Item> }\nfn main() {\n  s = S {};\n  s.items += [Item { a: 1, b: 2 }];\n  println(\"saved {store_persist_copy(s, \\\"a.store\\\")}\");\n}\n";
+fn cell_a_null_the_routine_does_not_read_becomes_the_default() {
+    let writer = "struct Item { a: i32?, b: i32? }\nstruct S { items: vector<Item> }\nfn main() {\n  s = S {};\n  s.items += [Item { a: 1, b: 2 }, Item { a: null, b: null }];\n  println(\"saved {store_persist_copy(s, \\\"a.store\\\")}\");\n}\n";
     let reader = |old: &str| {
         format!(
-            "struct Item {{ a: i32, b: i32 }}\nstruct S {{ items: vector<Item> }}\nstruct Old {{ {old} }}\nfn upgrade(from: Release, old: Old, item: Item) {{ item.a = old.a ?? 0; }}\nfn main() {{\n  s = S {{}};\n  if !store_load(s, \"a.store\") {{ println(\"not loaded\"); return; }}\n  println(\"loaded\");\n}}\n"
+            "struct Item {{ a: i32, b: i32 = 6 }}\nstruct S {{ items: vector<Item> }}\nstruct Old {{ {old} }}\nfn upgrade(from: Release, old: Old, item: Item) {{ item.a = old.a ?? 4; }}\nfn main() {{\n  s = S {{}};\n  println(\"{{store_load(s, \\\"a.store\\\")}} {{s}}\");\n}}\n"
         )
     };
-    for (name, version, old, field) in [
-        ("null_unread", "1.0", "a: i32?", "S.items[].b"),
-        ("null_newer", "3.0", "a: i32?, b: i32?", "S.items[].a"),
+    for (name, version, old, want) in [
+        ("null_unread", "1.0", "a: i32?", 4),
+        ("null_newer", "3.0", "a: i32?, b: i32?", 0),
     ] {
         let dir = write_store_as(name, version, writer);
         manifest(&dir, "2.0", "");
         loft::file_access::write(dir.join("b.loft"), reader(old)).unwrap();
-        for mode in ["--interpret", "--native-c"] {
-            let (code, out, err) = run_loft(&dir, &[mode, "b.loft"]);
-            assert!(
-                code == 0
-                    && out == "not loaded\n"
-                    && err.contains(field)
-                    && err.contains("cannot hold null"),
-                "{name} {mode}: ({code})\n{out}\n{err}"
-            );
-        }
+        let want = format!("true {{items:[{{a:1,b:2}},{{a:{want},b:6}}]}}\n");
+        reads(name, &dir, &want, "store_load");
         let _ = loft::file_access::remove_dir_all(&dir);
     }
+}
+
+/// @FR-L-Upgrade-Null, @C216 — without a routine a stored null becomes the default, the value a
+/// constructor gives an omitted field, wherever the `?` went: a declared constant, a computed
+/// default, the bound of a range, a struct with its own computed default, a list, its elements at
+/// any level, a tuple's member and a record of a keyed collection.  Stored values stay.
+/// @falsified-at 176fbba813 (`store_load` answers false: `i32` cannot hold null)
+#[test]
+fn a_stored_null_becomes_the_default_of_a_field_that_lost_its_question_mark() {
+    let program = |q: &str, own: &str, main: &str| {
+        let d = |v: &str| {
+            if q.is_empty() {
+                format!(" = {v}")
+            } else {
+                String::new()
+            }
+        };
+        format!(
+            "enum Tone {{ Low, High }}\nenum Shape {{ Sq {{ a: integer, t: Tone }}, Dot }}\nstruct In {{ a: integer, b: text = \"bb\", c: integer = $.a + 1 }}\nstruct E {{ k: integer, v: i32{q} }}\nstruct T {{ id: integer, i: integer{q}, d: integer{q}{}, c: integer{q}{}, n: i32{q}, r: integer limit(5, 9){q}, t: text{q}, b: boolean{q}, f: float{q}, s: In{q}, k: Tone{q}{}, l: vector<integer>{q}, e: vector<integer{q}>, en: vector<i32{q}>, er: vector<integer limit(5, 9){q}>, et: vector<text{q}>, es: vector<In{q}>, nn: vector<vector<integer{q}>>, p: (integer, i32{q}), h: hash<E[k]>, m: Tone{q}, w: Shape{q}, ek: vector<Tone{q}> }}\nstruct G {{ ts: vector<T> }}\n{own}fn main() {{\n{main}\n}}\n",
+            d("5"),
+            d("$.id * 10"),
+            d("High"),
+        )
+    };
+    let writer = program(
+        "?",
+        "",
+        "  g = G { ts: [\n    T { id: 1, i: 1, d: 2, c: 3, n: 4, r: 6, t: \"x\", b: true, f: 1.5, s: In { a: 3 }, k: Low, l: [1], e: [1, 2], en: [3], er: [7], et: [\"y\"], es: [In { a: 4, c: 9 }], nn: [[1], [2]], p: (1, 2), h: [E { k: 1, v: 2 }], m: High, w: Dot, ek: [High] },\n    T { id: 2, i: null, d: null, c: null, n: null, r: null, t: null, b: null, f: null, s: null, k: null, l: null, e: [1, null], en: [null, 3], er: [null], et: [null, \"y\"], es: [null, In { a: 4, c: 9 }], nn: [[1, null], []], p: (1, null), h: [E { k: 1, v: null }], m: null, w: null, ek: [null, High] }] };\n  println(\"saved {store_persist_copy(g, \\\"a.store\\\")}\");",
+    );
+    let reader = program(
+        "",
+        "",
+        "  g = G { ts: [] };\n  println(\"{store_load(g, \\\"a.store\\\")}\");\n  for t in g.ts {\n    println(\"{t.i} {t.d} {t.c} {t.n} {t.r} [{t.t}] {t.b} {t.f} {t.s} {t.k} {t.l}\");\n    println(\"{t.e} {t.en} {t.er} {t.et} {t.es} {t.nn} {t.p.0},{t.p.1} {t.h[1]} {t.m} {t.w} {t.ek}\");\n  }",
+    );
+    upgrades(
+        "null_defaults",
+        &writer,
+        &reader,
+        "true\n1 2 3 4 6 [x] true 1.5 {a:3,b:\"bb\",c:4} Low [1]\n[1,2] [3] [7] [\"y\"] [{a:4,b:\"bb\",c:9}] [[1],[2]] 1,2 {k:1,v:2} High Dot {} [High]\n0 5 20 0 5 [] false 0 {a:0,b:\"bb\",c:1} High []\n[1,0] [0,3] [5] [\"\",\"y\"] [{a:0,b:\"bb\",c:1},{a:4,b:\"bb\",c:9}] [[1,0],[]] 1,0 {k:1,v:0} Low Sq {a:0,t:Low} [Low,High]\n",
+    );
+}
+
+/// @FR-L-Upgrade-Null — a stored null of an enum that has no default (@FR-D-Enum) has no value to
+/// become: the load is refused by the field's name, a list's element too, and a store without one loads.
+#[test]
+fn a_stored_null_without_a_default_is_refused() {
+    let program = |q: &str, value: &str, main: &str| {
+        format!(
+            "struct P {{ n: integer }}\nenum No {{ Only {{ r: reference<P> }} }}\nstruct T {{ id: integer, f: vector<No{q}>, g: No{q}{value} }}\nstruct W {{ t: vector<T> }}\nfn main() {{\n{main}\n}}\n"
+        )
+    };
+    let write = |f: &str| {
+        program(
+            "?",
+            "",
+            &format!(
+                "  w = W {{ t: [T {{ id: 1, f: {f}, g: null }}] }};\n  println(\"saved {{store_persist_copy(w, \\\"a.store\\\")}}\");"
+            ),
+        )
+    };
+    let read = program(
+        "",
+        "",
+        "  w = W { t: [] };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{len(w.t)}\");",
+    );
+    upgrade_refused(
+        "null_no_default",
+        &write("[]"),
+        &read,
+        "`T.g` holds no null and has no default",
+    );
+    upgrade_refused(
+        "null_no_default_element",
+        &write("[null]"),
+        &read,
+        "`T.f[]` holds no null and has no default",
+    );
 }
 
 /// @FR-S-Sound — a store that holds a null collection, of each kind, is read back by the program
@@ -1824,7 +1922,8 @@ fn a_null_collection_is_read_back() {
 }
 
 /// @FR-L-Upgrade-Null — `integer?` and `integer` are one layout, so nothing but the lost `?`
-/// says the store differs: the routine is asked of an older store and of no other.
+/// says the store differs: the routine is asked of an older store and of no other, where the
+/// default stands.
 /// @falsified-at c9ba869746 (the routine is not asked: `true 4 null`)
 #[test]
 fn cell_a_lost_null_alone_asks_the_routine() {
@@ -1832,7 +1931,7 @@ fn cell_a_lost_null_alone_asks_the_routine() {
     let reader = "struct W { k: integer, v: integer }\nstruct Old { v: integer? }\nfn upgrade(from: Release, old: Old, item: W) { println(\"asked\"); item.v = old.v ?? 7; }\nfn main() {\n  w = W { k: 0 };\n  println(\"{store_load(w, \\\"a.store\\\")} {w.k} {w.v}\");\n}\n";
     for (name, version, want) in [
         ("null_alone", "1.0", "asked\ntrue 4 7\n"),
-        ("null_alone_same", "2.0", "true 4 null\n"),
+        ("null_alone_same", "2.0", "true 4 0\n"),
     ] {
         let dir = write_store_as(name, version, writer);
         manifest(&dir, "2.0", "");

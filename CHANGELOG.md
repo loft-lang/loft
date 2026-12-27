@@ -116,6 +116,14 @@ function's last line left one text behind for each call, and so did a `??` answe
 an arm, and a call answered straight from a function of an imported module.  Every answer was
 right; a program that did this for long kept growing (#3144).
 
+**A stored empty value becomes the default once the field lost its `?`.**  Change `score: integer?`
+to `score: integer` and an old store loads without a routine: what was stored stays, and an empty one
+becomes the value a new record would get, `= 5` if you declared it and else 0.  The same holds for the
+elements of a list, for a struct and for an enum, and `i32?` to `i32`, which was refused, loads too.  Before, the
+empty value of an `integer` or a `text` came through the load, into a field that says it has none.  To
+give those records another value, write an `upgrade` routine.  The file stays as it is
+until your program writes it or you run `loft layout upgrade`.  To keep the empty value, keep the `?`.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

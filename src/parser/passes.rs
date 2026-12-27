@@ -2792,7 +2792,7 @@ impl Parser {
                     Some("upgrade-null-dropped"),
                     &format!(
                         "`{field}` lost its `?`, and this routine does not give it a value: a stored \
-                         null becomes the default of its type"
+                         null becomes its default"
                     ),
                     pos.file.as_str(),
                     pos.line,

@@ -6878,7 +6878,7 @@ impl Stores {
         };
         let verdict =
             crate::schema_sidecar::verdict_for_sidecar_text(sidecar, &current, self.release());
-        if self.converts(slot, &verdict, || Some(sidecar.to_string())) {
+        if self.converts(slot, &verdict, &current, || Some(sidecar.to_string())) {
             let done = self.load_upgraded_from(slot, sidecar, bytes, what);
             return Self::conversion_took(done, what, builtin);
         }
@@ -6921,11 +6921,11 @@ impl Stores {
     }
 
     /// Is the store whose sidecar beside `path` is read for `slot` converted — written under
-    /// another layout, or asked about its nulls ([`converts`](Self::converts))?
+    /// another layout, or holding nulls where its type has none ([`converts`](Self::converts))?
     fn layout_changed(&self, slot: u16, path: &std::path::Path) -> bool {
         self.slot_layout_identity(slot).is_some_and(|current| {
             crate::schema_sidecar::check_beside(path, &current, self.release()).is_ok_and(|v| {
-                self.converts(slot, &v, || {
+                self.converts(slot, &v, &current, || {
                     let beside = crate::schema_sidecar::dschema_path(path);
                     crate::file_access::read_to_string(beside).ok()
                 })
@@ -6935,17 +6935,19 @@ impl Stores {
 
     /// Does an upgrade carry the store whose sidecar gave `verdict` across, instead of a raw
     /// read: its layout is another than the one `slot` is read through (`@FR-L-Sound`), or it is
-    /// the same and a routine is asked about a field that lost its `?` (`@FR-L-Upgrade-Null`)?
+    /// the same and a field lost its `?` (`@FR-L-Upgrade-Null`)?
     fn converts(
         &self,
         slot: u16,
         verdict: &crate::schema_sidecar::SchemaVerdict,
+        current: &crate::schema_sidecar::LayoutIdentity,
         sidecar: impl FnOnce() -> Option<String>,
     ) -> bool {
         match verdict {
             crate::schema_sidecar::SchemaVerdict::Changed(_) => true,
-            v if v.is_raw_safe() && !self.upgrade_routines.is_empty() => sidecar()
-                .is_some_and(|t| self.asks_null(&t, self.allocations[slot as usize].known_type)),
+            v if v.is_raw_safe() => sidecar().is_some_and(|t| {
+                self.fills_null(&t, current, self.allocations[slot as usize].known_type)
+            }),
             _ => false,
         }
     }
@@ -7031,7 +7033,7 @@ impl Stores {
                 return Err(());
             }
         };
-        if self.converts(slot, &verdict, || text.clone()) {
+        if self.converts(slot, &verdict, &current, || text.clone()) {
             return Ok((text.clone(), text));
         }
         if Self::layout_verdict_ok(&verdict, url, builtin) {
