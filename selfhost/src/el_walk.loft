@@ -18,6 +18,7 @@
 use el;
 use el_diag;
 use el_rows;
+use binds;
 use per_file;
 use syntax::*;
 
@@ -308,6 +309,12 @@ pub fn body_unread(e: el::El, d: integer) -> boolean {
   }
   f = e.walk_fns[d];
   f != null && !f!.placed || walks_later(e, d)
+}
+
+// Is callee `d` native, a function with no loft body at all?  One whose body this walk has not
+// read yet has no code either, and is none.
+pub fn native_here(e: el::El, d: integer) -> boolean {
+  !body_unread(e, d) && binds::native_callee(e.b, d)
 }
 
 // `Parser::unread_call_buffers`, one buffer at a time: `buf` is the hidden buffer of a call to

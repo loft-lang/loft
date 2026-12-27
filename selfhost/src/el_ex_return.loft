@@ -325,7 +325,32 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           borrow_attrs(e, [for cp in el_ex_deliver::arm_params(v.code, []) if vars.vars[cp]!.argument && !hidden_param(e, vars, cp) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, cp)) }]);
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
-        return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, cbuf, crow) }, ir::TyNever);
+        // (A dense result's arms are typed by the buffer that took each call's work ref.)
+        arms_code = v.code;
+        if !(result is TyOptional) {
+          for cr in el_ex_deliver::arm_call_refs(e, vars, v.code) {
+            if cr != cbuf {
+              arms_code = rename_var(arms_code, cr, cbuf);
+              el_vars::unregister_work_ref(vars, cr);
+            }
+          }
+        }
+        return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, arms_code, cbuf, crow) }, ir::TyNever);
+      }
+    }
+    // A `vector<T>?` answered from a view of a parameter — the parameter itself, a member or an
+    // element of it — is copied into the buffer where it is returned (`Parser::parse_return`), an
+    // absent one staying absent: the caller's own vector is never handed back (`@FR-F-Ret`).
+    // (A parameter that may itself be absent is delivered at the body's end.)
+    if result is TyOptional && el_types::base(result) is TyVector && !e.first_pass && el::def(e, e.context).def_type != el::DT_GENERIC && views_a_parameter(e, vars, v.code) && !(match el_ir::unspan(v.code) { NdVar { n: wpv } => nullable_vector_param(e, vars, wpv), _ => false }) {
+      wbuf = vector_buffer(e, vars);
+      wba = if wbuf >= 0 { attr_nr(el::def(e, e.context), el_vars::name_of(vars, wbuf)) } else { -1 };
+      wrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: wri } => wri, _ => ir::TyVoid });
+      if wba >= 0 && wrow >= 0 {
+        wret = el::def(e, e.context).returned[0] ?? result;
+        e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(wret)), [wba]) }];
+        wb = ir::NdVar { n: wbuf };
+        return ex(ir::NdInsert { items: copy_view_into(e, wb, v.code, wrow) + [ir::NdReturn { inner: wb }] }, ir::TyNever);
       }
     }
     // (…and a vector local that owns its store, the tail delivery deciding where its store goes;
@@ -358,7 +383,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             lvrw = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: lvi } => lvi, _ => ir::TyVoid });
             if lvbf >= 0 && lvrw >= 0 {
               lvb = ir::NdVar { n: lvbf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [lvb]), el::cl(e, "OpAppendVector", [lvb, v.code, ir::NdInt { n: lvrw }]), ir::NdReturn { inner: lvb }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, lvb, v.code, lvrw) + [ir::NdReturn { inner: lvb }] }, ir::TyNever);
             }
           }
           if vars.vars[opv].argument && !hidden_param(e, vars, opv) && el_types::base(el_vars::tp(vars, opv)) is TyVector {
@@ -392,7 +417,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             orw = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
             if obf >= 0 && orw >= 0 {
               ob = ir::NdVar { n: obf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [ob]), el::cl(e, "OpAppendVector", [ob, v.code, ir::NdInt { n: orw }]), ir::NdReturn { inner: ob }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, ob, v.code, orw) + [ir::NdReturn { inner: ob }] }, ir::TyNever);
             }
           }
         },
@@ -424,7 +449,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: ofdel }];
               }
               ofb = ir::NdVar { n: ofbuf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [ofb]), el::cl(e, "OpAppendVector", [ofb, v.code, ir::NdInt { n: ofrow }]), ir::NdReturn { inner: ofb }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, ofb, v.code, ofrow) + [ir::NdReturn { inner: ofb }] }, ir::TyNever);
             }
           }
         },
@@ -447,7 +472,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf_opt, rrow_opt) }, ir::TyNever);
         }
         ob_lit = ir::NdVar { n: rbuf_opt };
-        return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [ob_lit]), el::cl(e, "OpAppendVector", [ob_lit, v.code, ir::NdInt { n: rrow_opt }]), ir::NdReturn { inner: ob_lit }] }, ir::TyNever);
+        return ex(ir::NdInsert { items: copy_view_into(e, ob_lit, v.code, rrow_opt) + [ir::NdReturn { inner: ob_lit }] }, ir::TyNever);
       }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -599,7 +624,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, rbuf, rrow) }, ir::TyNever);
               }
               b = ir::NdVar { n: rbuf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, v.code, ir::NdInt { n: rrow }]), ir::NdReturn { inner: b }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, b, v.code, rrow) + [ir::NdReturn { inner: b }] }, ir::TyNever);
             }
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
@@ -614,7 +639,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           lrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
           if !e.first_pass && !vars.vars[n].argument && el_types::base(el_vars::tp(vars, n)) is TyVector && lr1 >= 0 && vars.vars[lr1].argument && !el_types::deps(el_vars::tp(vars, n)).contains(lr1) && lrow >= 0 {
             lb = ir::NdVar { n: lr1 };
-            return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [lb]), el::cl(e, "OpAppendVector", [lb, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb }] }, ir::TyNever);
+            return ex(ir::NdInsert { items: copy_view_into(e, lb, v.code, lrow) + [ir::NdReturn { inner: lb }] }, ir::TyNever);
           }
           if (!vars.vars[n].argument || e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(el_vars::tp(vars, n)) is TyVector || (e.first_pass && el_types::is_unknown(el_vars::tp(vars, n)))) {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
@@ -635,7 +660,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
               e.b.data.definitions[e.context].returned = [el_types::with_deps(dpr, [dba])];
             }
             b = ir::NdVar { n: buf };
-            return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, v.code, ir::NdInt { n: row }]), ir::NdReturn { inner: b }] }, ir::TyNever);
+            return ex(ir::NdInsert { items: copy_view_into(e, b, v.code, row) + [ir::NdReturn { inner: b }] }, ir::TyNever);
           }
         },
         // early-vector-return.md: a field of a PARAMETER (`return s.vals`) is copied into the
@@ -668,7 +693,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 e.b.data.definitions[e.context].returned = [if fret is TyOptional { ir::TyOptional { inner: fdel } } else { fdel }];
               }
               fb = ir::NdVar { n: fbuf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [fb]), el::cl(e, "OpAppendVector", [fb, v.code, ir::NdInt { n: frow }]), ir::NdReturn { inner: fb }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, fb, v.code, frow) + [ir::NdReturn { inner: fb }] }, ir::TyNever);
             }
           }
           // `return wrapg().inner.es`: `OpGetField` over an `"inline ref copy"` block (`164` `d7`).
@@ -714,7 +739,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                 e.b.data.definitions[e.context].returned = [if tret is TyOptional { ir::TyOptional { inner: tdel } } else { tdel }];
               }
               tb = ir::NdVar { n: tbuf };
-              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [tb]), el::cl(e, "OpAppendVector", [tb, v.code, ir::NdInt { n: trow }]), ir::NdReturn { inner: tb }] }, ir::TyNever);
+              return ex(ir::NdInsert { items: copy_view_into(e, tb, v.code, trow) + [ir::NdReturn { inner: tb }] }, ir::TyNever);
             }
           }
         },

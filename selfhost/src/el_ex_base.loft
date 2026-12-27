@@ -905,6 +905,28 @@ pub fn calls_a_fnref_parameter(vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// `Parser::copy_view_into`: the statements that copy `view`, a vector another place holds, into
+// the return buffer `to`.  A result declared `vector<T>?` answers null where the view is absent
+// (`@FR-L-Null`): `OpReplaceVector` carries the absence over, which a clear and an append turned
+// into an empty vector.
+pub fn copy_view_into(e: el::El, to: ir::Node, view: ir::Node, row: integer) -> vector<ir::Node> {
+  if (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional {
+    return [el::cl(e, "OpReplaceVector", [to, view, ir::NdInt { n: row }])];
+  }
+  [el::cl(e, "OpClearVector", [to]), el::cl(e, "OpAppendVector", [to, view, ir::NdInt { n: row }])]
+}
+
+// `Parser::views_a_parameter`: is `n` a by-value parameter the source names, or a member read
+// out of one?
+pub fn views_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  r = match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr } => if def_nr >= 0 && projection_op(el::def(e, def_nr).name) { place_root(e, el_ir::unspan(n)) } else { -1 },
+    _ => -1
+  };
+  r >= 0 && r < len(vars.vars) && vars.vars[r]!.argument && !hidden_param(e, vars, r)
+}
+
 // Is `v` a parameter the program declares as `vector<T>?`?  Its value is copied into a buffer
 // only where it is present (`OpReplaceVector`), so an absent one stays absent.
 pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {

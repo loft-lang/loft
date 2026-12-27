@@ -1139,6 +1139,11 @@ pub fn null_sentinel_tail(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
+// The operators `copy_view_into` fills the return buffer by.
+fn copies_in(name: text) -> boolean {
+  name == "OpAppendVector" || name == "OpReplaceVector"
+}
+
 // The vector parameters an early exit copies into the buffer `buf` (`OpAppendVector(buf, p, …)`).
 // A result delivered through a record buffer: a struct, or a struct enum that is not nullable
 // (a `-> E?` variant is built in a store of its own).
@@ -1187,9 +1192,9 @@ pub fn returned_params(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, bu
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if len(args) == 3 && el::def(e, def_nr).name == "OpAppendVector" && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+        if len(args) == 3 && copies_in(el::def(e, def_nr).name) && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
           match el_ir::unspan(args[1]) {
-            NdVar { n } => { if whole && vars.vars[n].argument && !r.contains(n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { r += [n]; } },
+            NdVar { n } => { if whole && vars.vars[n].argument && !(el_vars::tp(vars, n) is TyOptional) && !r.contains(n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { r += [n]; } },
             // (A field of a parameter, `return s.vals`, borrows the parameter.)
             NdCall { def_nr: rfd } => {
               fr = place_root(e, el_ir::unspan(args[1]));
@@ -1216,7 +1221,7 @@ pub fn field_copy_returns(e: el::El, ops: vector<ir::Node>, buf: integer) -> boo
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if len(args) == 3 && el::def(e, def_nr).name == "OpAppendVector" && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+        if len(args) == 3 && copies_in(el::def(e, def_nr).name) && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
           if match el_ir::unspan(args[1]) { NdCall { def_nr: rfd } => el::def(e, rfd).name == "OpGetField", _ => false } {
             return true;
           }
@@ -1376,7 +1381,7 @@ pub fn const_view_deliveries(e: el::El, ops: vector<ir::Node>, buf: integer) -> 
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if el::def(e, def_nr).name == "OpAppendVector" && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
+        if copies_in(el::def(e, def_nr).name) && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
           r += 1;
         }
       },
