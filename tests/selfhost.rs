@@ -82,6 +82,7 @@ selfhost_files! {
     the_selfhost_cgen_reltable_tests_pass => "cgen_reltable_test.loft",
     the_selfhost_fix_choice_tests_pass => "fix_choice_test.loft",
     the_selfhost_type_shape_tests_pass => "type_shape_test.loft",
+    the_selfhost_test_target_tests_pass => "test_target_test.loft",
     the_selfhost_started_program_tests_pass => "started_program_test.loft",
     the_selfhost_scope_check_tests_pass => "scope_check_test.loft",
     the_selfhost_store_records_tests_pass => "store_records_test.loft",

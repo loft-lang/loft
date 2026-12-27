@@ -241,6 +241,71 @@ fn test_the_commit_a_branch_is_at() {
   assert(lil_registry_cache::raw_address("https://mirror.example/o/r/main/index.json").path == "", "a mirror is read as given");
 }
 
+// A host in the minutes after a push: through the branch it serves the old index beside the new
+// signature, and by the commit the new pair.  `gone` is not there; `down` does not answer.
+struct Host { listed: boolean, gone: text, down: text, asked: vector<text> }
+
+const AT_BRANCH = "https://raw.githubusercontent.com/o/r/main/index.json";
+const LIST = "https://github.com/o/r.git/info/refs?service=git-upload-pack";
+
+fn answer(h: &Host, url: text) -> lil_registry_cache::Answer {
+  h.asked += [url];
+  commit = "a".concat(9);
+  at_commit = "https://raw.githubusercontent.com/o/r/{commit}/index.json";
+  if url == h.down { return lil_registry_cache::Answer { bytes: [], problem: "timed out reading {url}", absent: false }; }
+  there = if url == h.gone { null }
+    else if url == LIST && h.listed { line("# service=git-upload-pack\n") + lil_registry_cache::bytes_of("0000") + line("{commit} refs/heads/main\n") + lil_registry_cache::bytes_of("0000") }
+    else if url == AT_BRANCH { lil_registry_cache::bytes_of("old index") }
+    else if url == at_commit { lil_registry_cache::bytes_of("new index") }
+    else if url == "{AT_BRANCH}.sig" || url == "{at_commit}.sig" { lil_registry_cache::bytes_of("new signature") }
+    else { null };
+  if there == null { return lil_registry_cache::Answer { bytes: [], problem: "HTTP error: {url}: status code 404", absent: true }; }
+  lil_registry_cache::Answer { bytes: there!, problem: "", absent: false }
+}
+
+fn read_from(h: &Host, url: text) -> lil_registry_cache::Fetched {
+  lil_registry_cache::fetch_by(url, |at, _| { answer(h, at) })
+}
+
+#test
+fn test_the_index_and_its_signature_are_of_one_moment() {
+  commit = "a".concat(9);
+  at_commit = "https://raw.githubusercontent.com/o/r/{commit}/index.json";
+  h = Host { listed: true, gone: "", down: "", asked: [] };
+  f = read_from(h, AT_BRANCH);
+  assert(text_from_bytes(f.content) == "new index" && text_from_bytes(f.raw) == "new signature" && f.commit == commit, "{f}");
+  assert(h.asked == [LIST, at_commit, "{at_commit}.sig", "{at_commit}.sig2"], "{h.asked}");
+  // An address that names a commit needs no list; one of a host that lists none is read as given.
+  h.asked = [];
+  f = read_from(h, at_commit);
+  assert(f.commit == commit && h.asked == [at_commit, "{at_commit}.sig", "{at_commit}.sig2"], "{h.asked}");
+  for down in ["", LIST] {
+    h = Host { listed: down != "", gone: "", down: down, asked: [] };
+    f = read_from(h, AT_BRANCH);
+    assert(text_from_bytes(f.content) == "old index" && f.commit == "" && f.problem == "", "{f}");
+    assert(h.asked == [LIST, AT_BRANCH, "{AT_BRANCH}.sig", "{AT_BRANCH}.sig2"], "{h.asked}");
+  }
+}
+
+#test
+fn test_what_is_missing_at_the_commit_is_not_taken_from_the_branch() {
+  at_commit = "https://raw.githubusercontent.com/o/r/{"a".concat(9)}/index.json";
+  h = Host { listed: true, gone: at_commit, down: "", asked: [] };
+  f = read_from(h, AT_BRANCH);
+  assert(f.problem.starts_with("fetching {AT_BRANCH}: ") && f.absent && len(f.content) == 0, f.problem);
+  assert(!h.asked.contains(AT_BRANCH), "{h.asked}");
+  // A signature that is not there is an empty one; one that did not come is no answer at all.
+  h = Host { listed: true, gone: "{at_commit}.sig", down: "", asked: [] };
+  f = read_from(h, AT_BRANCH);
+  assert(f.problem == "" && len(f.raw) == 0 && text_from_bytes(f.content) == "new index", "{f}");
+  for listed in [true, false] {
+    down = if listed { "{at_commit}.sig" } else { "{AT_BRANCH}.sig" };
+    h = Host { listed: listed, gone: "", down: down, asked: [] };
+    f = read_from(h, AT_BRANCH);
+    assert(f.problem == "fetching {AT_BRANCH}.sig: timed out reading {down}" && len(f.content) == 0, f.problem);
+  }
+}
+
 fn concat(self: text, times: integer) -> text {
   out = self;
   for _ in 0..39 { if times > 0 { out += self; } }

@@ -40,6 +40,7 @@ use lil_per_file;
 use lil_registry;
 use lil_package;
 use lil_targets;
+use test_target;
 use lil_interactive;
 use loft_version::LOFT_VERSION;
 
@@ -50,19 +51,6 @@ fn is_output_path(s: text) -> boolean {
 fn env_on(name: text) -> boolean {
   v = env_variable(name) ?? "";
   v == "1" || v == "true"
-}
-
-fn resolve_test_target(raw: text) -> text {
-  if raw == "" || exists(raw) || raw.find("/") != null || raw.find("::") != null || raw.ends_with(".loft") {
-    return raw;
-  }
-  if exists("tests/{raw}.loft") {
-    return "tests/{raw}.loft";
-  }
-  if exists("tests/{raw}") {
-    return "tests/{raw}";
-  }
-  raw
 }
 
 // Climb from `start` up to 8 parents looking for `<root>/default/01_code.loft` + `<root>/src/c/loft_rt.h`.
@@ -182,10 +170,12 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
     err_code = 2;
     return null;
   }
+  // (`LOFT_NO_CACHE` turns off what a run keeps for the next; the images loft came with are not that.)
+  keeps = !no_std_cache && (env_variable("LOFT_NO_CACHE") ?? "") == "";
   cdir = cache_dir() ?? "{temp_dir() ?? "/tmp"}/loft-cache";
   _ = mkdir_all(cdir);
   cached_store = lil_library_image::path(cdir, def_dir, "{program_directory()}/loft", w32);
-  if !no_std_cache && exists(cached_store) {
+  if keeps && exists(cached_store) {
     loaded_c = load::load(cached_store);
     if loaded_c != null {
       err_code = 0;
@@ -198,7 +188,7 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
     err_code = 3;
     return null;
   }
-  if !no_std_cache {
+  if keeps {
     _ = load::save(e.b, cached_store);
   }
   err_code = 0;
@@ -805,7 +795,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       test_subcommand = true;
       if i < len(raw_args) && !raw_args[i]!.starts_with("-") {
         first_t = raw_args[i]!;
-        ttarget = resolve_test_target(first_t);
+        ttarget = test_target::resolved(first_t);
         test_target_given = true;
         i += 1;
         extra: vector<text> = [];
@@ -988,7 +978,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("loft test: one target per run, but two were given (`{tests_dir}`, `{file_name}`).\nRun them one at a time, or name a directory to run everything under it.");
       return 1;
     }
-    tests_dir = if test_subcommand { resolve_test_target(file_name) } else { file_name };
+    tests_dir = if test_subcommand { test_target::resolved(file_name) } else { file_name };
     file_name = "";
   }
 

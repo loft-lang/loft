@@ -44,6 +44,7 @@ use el_diag;
 use post_scope_lints;
 use scope_by_index;
 use sandbox;
+use sandbox_policy;
 use lil_test_ann;
 use lil_test_diag;
 use lil_stage_wire;
@@ -318,7 +319,7 @@ fn elaborate_one_spec(
   } else {
     ""
   };
-  sb_cfg = sandbox::sandbox_policy_for(f, eff_proj);
+  sb_cfg = sandbox_policy::sandbox_policy_for(f, eff_proj);
   if sb_cfg.active {
     row.sb_seen = true;
   }
