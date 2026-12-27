@@ -846,7 +846,7 @@ static void loft_run_until(loft_cx *cx, loft_words *w, const char *in, size_t in
 /* ── Started programs and line cursors, by the handle the library holds ── */
 
 typedef struct { int64_t h; loft_pid pid; } loft_started;
-typedef struct { int64_t h, code; } loft_ended;
+typedef struct { loft_word h, code; } loft_ended;
 LOFT_STATE loft_started *loft_started_tab LOFT_INIT(0);
 LOFT_STATE size_t loft_nstarted LOFT_INIT(0);
 LOFT_STATE int64_t loft_next_started LOFT_INIT(1);
@@ -865,7 +865,7 @@ static void loft_started_drop(loft_cx *cx, loft_started *s) {
 }
 
 /* The code of a program let go of, asked for once: 1 and `*code` when `h` is one. */
-static int loft_ended_take(loft_cx *cx, int64_t h, int64_t *code) {
+static int loft_ended_take(loft_cx *cx, loft_word h, loft_word *code) {
     for (size_t i = 0; i < loft_nended; i++) {
         if (loft_ended_tab[i].h != h) continue;
         *code = loft_ended_tab[i].code;
@@ -1232,7 +1232,7 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
             return;
         }
         loft_started *s = loft_started_find(cx, h);
-        int64_t left = 0;
+        loft_word left = 0;
         if (!s && loft_ended_take(cx, h, &left)) {
             char code[32];
             snprintf(code, sizeof code, "%lld", (long long) left);
@@ -1257,7 +1257,7 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
     } else if (LOFT_OP("stop")) {
         loft_started *s = loft_proc_number(cx, w, 0, &h) ? loft_started_find(cx, h) : 0;
         char code[32];
-        int64_t left = 0;
+        loft_word left = 0;
         if (!s && loft_ended_take(cx, h, &left)) {
             snprintf(code, sizeof code, "%lld", (long long) left);
             loft_proc_say(cx, a, 1, code, 0);

@@ -217,6 +217,13 @@ impl Parser {
         }
     }
 
+    /// The package this parse loads is a library a consumer uses, not the author's own program:
+    /// its manifest is not judged.  A worker loads a placed library this way, and a finding
+    /// only the library's author can cure must not decide whether the consumer runs.
+    pub(crate) fn load_for_a_consumer(&mut self) {
+        self.judged_own_manifest = true;
+    }
+
     /// The manifest of the package the program lies in, held against the list of names
     /// ([`crate::manifest_names`]), once.  Its author is the one reader who can change it, so a
     /// package reached by `use` is never judged, and neither is a published release in the
