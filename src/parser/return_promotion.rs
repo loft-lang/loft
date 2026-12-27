@@ -2337,7 +2337,14 @@ impl Parser {
                 // is NOT already backed by __ref_1 (dep does not contain ref1_var),
                 // inject OpAppendVector to copy the elements into __ref_1 and return
                 // __ref_1 instead.
-                if let Type::Vector(elm_tp, dep) = &t {
+                //
+                // A `vector<T>?` is delivered here where it is a view of a parameter — the
+                // parameter itself or a member of it (`return w`, `return t.xs`); every other
+                // nullable value has its own delivery at the end of the body
+                // (`deliver_mid_vector_returns`).
+                if let Type::Vector(elm_tp, dep) = t.base()
+                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames
                     // the signature-time `__retbuf` placeholder.  When a function
@@ -2452,21 +2459,13 @@ impl Parser {
                             }
                             return;
                         }
-                        let rec_tp = self.append_elem_tp(&elm);
                         // Clear first: delivery REPLACES the buffer content
                         // (a caller's loop reuses the same fn-scoped buffer;
                         // without the clear each iteration's elements pile
                         // on top of the previous ones).
-                        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
-                        let append = self.cl(
-                            "OpAppendVector",
-                            &[Value::Var(buf_var), v, Value::Int(rec_tp)],
-                        );
-                        *val = Value::Insert(vec![
-                            clear,
-                            append,
-                            Value::Return(Box::new(Value::Var(buf_var))),
-                        ]);
+                        let mut seq = self.copy_view_into(buf_var, v, &elm);
+                        seq.push(Value::Return(Box::new(Value::Var(buf_var))));
+                        *val = Value::Insert(seq);
                         // #437 — finalize the return-type dep to {__retbuf}, the step
                         // the implicit-tail path does (fwd_copy_409, ~825) and this
                         // explicit path omitted.  An arg / struct-field return
