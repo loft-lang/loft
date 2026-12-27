@@ -2864,6 +2864,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       r.imprecise = true;
       StepOut { st: clone_state(st_in), val: val_unknown() }
     }
+    NdParallel { arms } => {
+      store_records_ends::par_arms(r, arms);
+      StepOut { st: clone_state(st_in), val: val_null() }
+    }
     _ => {
       st = clone_state(st_in);
       tgt = if v is NdNull { TGT_NULL } else { TGT_UNKNOWN };

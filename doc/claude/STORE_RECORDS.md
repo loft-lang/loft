@@ -412,7 +412,9 @@ A `par` row (`n_parallel_buf_get_ref`) of a worker answering its element (summar
 record of the vector the loop's `n_parallel_queue_ref` names, until `n_parallel_buf_drop_ref`: a
 free of the row ends that vector.  Which loops a path is inside is part of its state
 (`State::par_open`, every result kind), so an exit reached with one's results standing is a leak
-(`LOFT_NO_PAR_EXIT_DROP=1` lowers such exits).  A row of a worker answering a store of its own lives in the
+(`LOFT_NO_PAR_EXIT_DROP=1` lowers such exits).  Of an arm of a `parallel` block the records follow
+its `par` loops alone (`Run::par_arms`, `LOFT_NO_PAR_ARM_DROP=1`), as what the arm mints ends with its
+worker.  A row of a worker answering a store of its own lives in the
 par buffer, which the records do not follow, and stays unknown.
 A write through a `&fn` parameter hands the closure on, and outside a loop a later read of the
 link names it (`LOFT_RECORDS_NO_LINK_READS_WRITE=1`), so `OpFnRefDetachShared(old, new)` nulls
