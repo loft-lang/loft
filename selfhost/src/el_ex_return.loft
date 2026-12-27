@@ -1478,6 +1478,20 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: rename_var(v.code, arm_ref, buf) }, ir::TyNever);
     }
   }
+  // A struct enum's branch with a named local among its arms: the local is a variant's record, no
+  // shape the buffer can be renamed onto, so each arm is copied into the buffer once it is chosen
+  // (`RetPromotion::Bind`, `materialize_view_arms`).
+  if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
+    copied = enum_arms_into(e, vars, v.code, buf, result);
+    if copied != null {
+      el_trace::retpromo(e, vars, first_arm_local(vars, x), "Bind");
+      ea = attr_nr(el::def(e, d), "__retbuf");
+      if ea >= 0 {
+        borrow_attrs(e, [ea]);
+      }
+      return ex(ir::NdReturn { inner: if e.first_pass { v.code } else { copied! } }, ir::TyNever);
+    }
+  }
   // A branch whose every arm answers a record local of the body, or a call's fresh record in
   // that call's own work ref, is handed back as it is; the first pass renamed the buffer onto
   // the first arm's local or work ref.
@@ -1566,6 +1580,58 @@ pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: in
     NdNull => true,
     NdCall { def_nr, args } => (len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel") || (calls && own_ref_arg(vars, args)),
     _ => false
+  }
+}
+
+// The branch `n` with each arm's answer copied into the buffer `rb`, a null one left the sentinel:
+// a local where the arm ends, a call once its own work ref holds the answer (`return_source`).
+// Null where an arm answers anything else.
+fn enum_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = enum_arms_into(e, vars, inner, rb, result);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdIf { cond, t, f } => {
+      a = enum_arms_into(e, vars, t, rb, result);
+      b = enum_arms_into(e, vars, f, rb, result);
+      if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
+    },
+    NdVar { n: av } => if vars.vars[av].argument { null } else { copy_into_buffer(e, vars, n, av, rb, result) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 {
+        return null;
+      }
+      last = bl.operators[-1]!;
+      match el_ir::unspan(last) {
+        NdBlock { block: joined } => {
+          own = joined[0];
+          held = match el_ir::unspan(own.operators[-1] ?? ir::NdNull) { NdVar { n: hv } => hv, _ => -1 };
+          if own.name != "join-arm-owner" || len(own.operators) != 2 || held < 0 {
+            return null;
+          }
+          copy = copy_into_buffer(e, vars, ir::NdVar { n: held }, held, rb, result);
+          if copy == null {
+            return null;
+          }
+          own.operators = own.operators[..1];
+          own.result = [ir::TyVoid];
+          bl.operators[-1] = el_ir::respan(last, ir::NdBlock { block: [own] });
+          bl.result = [ir::TyVoid];
+          el_ir::v_block([ir::NdBlock { block: [bl] }, copy!], el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]), "return_source")
+        },
+        _ => {
+          tail = enum_arms_into(e, vars, last, rb, result);
+          if tail == null {
+            return null;
+          }
+          bl.operators[-1] = tail!;
+          ir::NdBlock { block: [bl] }
+        }
+      }
+    },
+    _ => null
   }
 }
 

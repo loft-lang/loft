@@ -1433,6 +1433,8 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
         match el_ir::unspan(inner) {
           // (One its own `return` delivered answers the buffer, `built_return_first`.)
           NdBlock { block } => { if literal_backing_store(block[0]) >= 0 && !literal_delivered(block[0]) { r += 1; } },
+          // (A branch of literals names no store either: each arm is copied into the buffer.)
+          NdIf { cond: _ } => { if literal_arms(inner) { r += 1; } },
           _ => {}
         }
       },
@@ -1441,6 +1443,15 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     r += literal_returns(el_ir::children(op));
   }
   r
+}
+
+// Does every arm of `n` end in a fresh literal no delivery has copied yet?
+fn literal_arms(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => literal_arms(t) && literal_arms(f),
+    NdBlock { block } => if literal_backing_store(block[0]) >= 0 { !literal_delivered(block[0]) } else { len(block[0].operators) > 0 && literal_arms(block[0].operators[-1]!) },
+    _ => false
+  }
 }
 
 // The literal block ends copying itself into a buffer: it answers the buffer, not its accumulator.
