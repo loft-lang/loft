@@ -2768,7 +2768,7 @@ fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
   match n {
     NdSet { var: t, inner: made } => if t == jt {
       arms: vector<ir::Node> = [];
-      scope_witness::value_tails(made, arms);
+      scope_fn::value_tails(made, arms);
       for a in arms {
         match a {
           NdVar { n: h } => if h != jt { out += [h]; },
