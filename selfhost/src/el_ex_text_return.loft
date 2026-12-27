@@ -410,6 +410,21 @@ pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, kept)];
 }
 
+// Does `n` hold a `return` of a call that is handed a hidden buffer of its own?
+fn returns_a_call(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => match el_ir::unspan(inner) {
+      NdCall { args } => match el_ir::unspan(args[-1] ?? ir::NdNull) { NdVar { n: w } => !vars.vars[w].argument && starts_with(el_vars::label(vars, w), "__ref_"), _ => false },
+      _ => false
+    },
+    NdBlock { block } => len([for o in block[0].operators if returns_a_call(vars, o) { 1 }]) > 0,
+    NdLoop { block } => len([for o in block[0].operators if returns_a_call(vars, o) { 1 }]) > 0,
+    NdInsert { items } => len([for o in items if returns_a_call(vars, o) { 1 }]) > 0,
+    NdIf { cond: _, t, f } => returns_a_call(vars, t) || returns_a_call(vars, f),
+    _ => false
+  }
+}
+
 // `RetPromotion::Rename`: the `__retbuf` attribute takes the returned variable's name, the
 // placeholder `__retbuf` stops being an argument, the variable becomes one, and the result's deps
 // name the attribute.  Taken for a tail that is a plain local struct record bound once by a
@@ -428,6 +443,16 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   inner_tail = el_expressions::user_block_tail(tail);
   if inner_tail is NdIf || inner_tail is NdCall || match inner_tail { NdBlock { block: ib } => ib[0].name == "scalar_match" || ib[0].name == "match", _ => false } {
     tail = inner_tail;
+  }
+  // (An earlier `return f(…)` of a vector took the buffer, `RetPromotion::Bind` at a mid-body
+  // return: the tail's call is handed it in its turn, `unread_call_chain`, and nothing is renamed.)
+  if e.first_pass && tail is NdCall {
+    mret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+    mops = match code { NdBlock { block: mrb } => mrb[0].operators, _ => [] };
+    if mret is TyVector && len([for mop in mops[..-1] if returns_a_call(vars, mop) { 1 }]) > 0 {
+      e.b.data.definitions[e.context].returned = [el_types::with_deps(mret, el_types::deps(mret) + [attr_nr(el::def(e, e.context), "__retbuf")])];
+      return;
+    }
   }
   // The first pass keeps a record match's arms in a `scalar_match` block around the chain.
   was_match = false;

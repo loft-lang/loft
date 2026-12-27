@@ -1687,6 +1687,20 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         built = merge_join_params(e, vars, code, []);
         if_copied = built != null;
       }
+      // (`RetPromotion::Bind` with `substitute`: the first arm that calls a function the first pass
+      // had not read when it read this one builds into the buffer; the other arms' calls keep
+      // their own work refs, `SkipJoinArm`.)
+      if !e.first_pass && body_tail(code) is NdIf {
+        urf = unread_arm_buffer(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
+        if urf >= 0 {
+          code = el_ex_base::rename_var(code, urf, rb);
+          if built != null {
+            built = el_ex_base::rename_var(built!, urf, rb);
+          }
+          el_vars::unregister_work_ref(vars, urf);
+          el_trace::retpromo(e, vars, urf, "Bind");
+        }
+      }
       kind = el_ex_copy::tail_kind(e, vars, code);
       // A tail already refused is no second refusal.
       if built != null && if_copied {
@@ -2062,6 +2076,17 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
     NdVar { n: pv } => if vars.vars[pv].argument && attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) >= 0 { -3 } else if !vars.vars[pv].argument && !starts_with(el_vars::label(vars, pv), "_") && !el_ex_tail_view::ls_views_local(e, vars, [pv]) && el_ex_copy::views_an_argument(vars, pv) { -4 } else { rename_candidate(e, vars, code, n) },
     _ => rename_candidate(e, vars, code, n)
   }
+}
+
+// The first work ref the joined tail type `tp` names, where the first pass met it as the hidden
+// buffer of a call to a function it had not read yet (`Parser::unread_call_buffers`); -1 for none.
+fn unread_arm_buffer(e: el::El, vars: el_vars::Vars, tp: ir::TypeT) -> integer {
+  for v in el_types::deps(tp) {
+    if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && work_ref(vars, v) {
+      return if e.pass1_unresolved_binds.contains("{e.context}:{v}") { v } else { -1 };
+    }
+  }
+  -1
 }
 
 // The hidden buffer a call of this function itself is handed in a pass-1 match arm, the first
