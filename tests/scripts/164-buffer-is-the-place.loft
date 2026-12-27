@@ -65,11 +65,10 @@ fn two_exits(n: integer) -> vector<integer> {
 }
 fn maybe(n: integer) -> vector<integer>? { if n < 0 { null } else { mkints(n) } }
 
-// d7 — the callee MINTS a record into its buffer instead of filling it: a projection chain
-// lowers to `OpDatabase(__retbuf, GIn)` on the buffer PARAMETER, so handing it the destination
-// would have it mint over the place.  `(R-Place)` names this decline and three sampled callees
-// suggested it was vacuous; it is not, and the corpus is what said so (1152).  A returned vector
-// LITERAL mints a `main_vector<T>` wrapper, which on a place answers the place (`a4`).
+// d7 — the callee answers a projection chain: it copies the call's record into a store of its own
+// and fills its buffer from it, so it may be handed the destination.  Minted into the buffer
+// PARAMETER, the record would land over the place: `(R-Place)` declines a callee that does.  A
+// returned vector LITERAL mints a `main_vector<T>` wrapper, which on a place answers it (`a4`).
 struct GIn { es: vector<Pt> }
 struct GW { k: integer, inner: GIn }
 fn wrapg() -> GW { GW { k: 5, inner: GIn { es: [Pt { x: 1, y: 1 }, Pt { x: 2, y: 2 }] } } }
@@ -130,7 +129,7 @@ fn main() {
   g9 = Grouped { es: [], by_x: [] }; d6(g9, 3);
   ok("d6 linked group      ", "{len(g9.es)},{len(g9.by_x)},{g9.by_x[2]?.y}", "3,3,4");
   g7 = Grouped { es: [], by_x: [] }; d7(g7);
-  ok("d7 callee mints buffer", "{len(g7.es)},{len(g7.by_x)},{g7.by_x[2]?.y}", "2,2,2");
+  ok("d7 callee projects a call", "{len(g7.es)},{len(g7.by_x)},{g7.by_x[2]?.y}", "2,2,2");
   sh8: Shape = ShSome { sa: [], sb: [] }; d8(sh8);
   ok("d8 enum variant field ", "{len(sh8.sa)},{len(sh8.sb)}", "2,2");
 
