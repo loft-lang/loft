@@ -722,9 +722,6 @@ pub fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, re
   if e.first_pass {
     if unrenamed && !el_expressions::buffer_bound(e) && !enum_result {
       rename_onto(e, vars, rb, w);
-      if !e.view_renamed.contains(d) {
-        e.view_renamed += [d];
-      }
     } else {
       if !enum_result {
         el_trace::retpromo(e, vars, w, "Bind");

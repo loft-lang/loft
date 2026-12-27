@@ -1534,25 +1534,6 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if e.first_pass {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
-  // A literal returned once the buffer is renamed onto a local of the body (`bound_already`)
-  // keeps the store it was built in: it is handed back as it is.  A buffer renamed onto a call's
-  // hidden `__ref_N` (a chain, `chain_return_buffer_var`) takes the literal: not carried here.
-  onto_local = false;
-  for ha in el::def(e, d).attributes {
-    if ha.hidden && el_types::base(ha.typedef[0]) is TyReference && !starts_with(own::attr_label(ha), "__") {
-      onto_local = true;
-    }
-  }
-  if !unrenamed && (onto_local || el_ex_assign::returns_projection(e, vars.body)) {
-    match x {
-      NdBlock { block } => {
-        if block[0].name == "Object" {
-          return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
-        }
-      },
-      _ => {}
-    }
-  }
   // `RetPromotion::Bind` of a branch: the buffer kept its own name (a callee not read yet), so the
   // first call among the arms is handed the buffer in place of its own work ref.
   if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
@@ -1840,9 +1821,6 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     if e.first_pass {
       if unrenamed && !el_expressions::buffer_bound(e) {
         rename_onto_at_return(e, vars, rb, mw);
-        if !e.view_renamed.contains(d) {
-          e.view_renamed += [d];
-        }
       } else {
         el_trace::retpromo(e, vars, mw, "Bind");
         el_vars::unregister_work_ref(vars, mw);
@@ -1927,11 +1905,6 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       // (A struct enum's buffer is bound, never renamed: `wrong_shape_for_buffer`.)
       if unrenamed && !el_expressions::buffer_bound(e) && !el_convert::struct_enum(el_types::base(result)) {
         rename_onto_at_return(e, vars, rb, pw);
-        // (A fn-ref parameter's answer is copied as a view is: the buffer renamed onto the copy
-        // takes no literal exit, `view_renamed`.)
-        if fnref_src && !e.view_renamed.contains(d) {
-          e.view_renamed += [d];
-        }
       } else {
         el_vars::unregister_work_ref(vars, pw);
         if unrenamed && el_convert::struct_enum(el_types::base(result)) {
@@ -1957,9 +1930,6 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       } else {
         rename_onto_at_return(e, vars, rb, pw);
         unrenamed = false;
-        if fnref_src && !e.view_renamed.contains(d) {
-          e.view_renamed += [d];
-        }
       }
     }
     mb = return_buffer(e, vars);

@@ -631,9 +631,6 @@ pub struct El {
   // The functions whose body tail the first pass could not type (a struct declared below them):
   // the second pass's body block keeps no deps for a vector answer, as Rust's does (rv6).
   pub p1_untyped_tail: vector<integer>,
-  // The functions whose return buffer the first pass renamed onto a `MaterializeView` work ref
-  // (`view_tail`) rather than a call's own buffer: a mid-body literal there keeps its work ref.
-  pub view_renamed: vector<integer>,
   // `Parser::param_copy_binds` (`@FR-R-Rebind`, U4, the bind form): `context * 65536 + p` for each
   // function whose returned local the first pass proved bound once, by a whole copy of parameter
   // `p` (`syn_param_copy_bind`).  The second pass lowers `r = p` into the buffer only for these.
@@ -1085,7 +1082,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     owed_buffer: [],
     registry: el_ask_registry::nobody(),
     p1_untyped_tail: [],
-    view_renamed: [],
     param_copy_binds: [],
     lit_unbound: -1,
     lit_why: "",
