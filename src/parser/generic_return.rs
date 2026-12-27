@@ -537,9 +537,15 @@ impl Parser {
                 // A view only the nested calls made one: a local taken out of a tuple this frame
                 // keeps (`(a, b) = pair(x, y); b`).
                 let n = bl.operators.len();
-                if (0..n).any(|i| self.has_view_leaf(&bl.operators[i], i + 1 == n)) {
+                let mut yielded = Vec::new();
+                for (i, op) in bl.operators.iter().enumerate() {
+                    self.returned_params(op, i + 1 == n, &mut yielded);
+                }
+                if !yielded.is_empty()
+                    || (0..n).any(|i| self.has_view_leaf(&bl.operators[i], i + 1 == n))
+                {
                     let owned = ret.without_deps();
-                    self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &[], true);
+                    self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, true);
                 }
             } else {
                 let n = bl.operators.len();
@@ -741,13 +747,10 @@ impl Parser {
             }
             _ => false,
         };
-        let copied = |p: &mut Self, x: Value| {
-            let tmp = p.create_unique("__ret_param", ret);
-            p.vars.defined(tmp);
-            (crate::data::v_set(tmp, x), tmp)
-        };
+        // One buffer for the view and the parameter: two owners, each kept for the return, were
+        // each freed by the block the other arm stood in, before it was handed up.
         if tail
-            && self.is_view_leaf(node)
+            && (self.is_view_leaf(node) || is_param(self, node))
             && let Some(td) = ret.base().heap_def_nr()
         {
             let w = self.held_copy(td, held);
@@ -756,20 +759,7 @@ impl Parser {
         }
         match node {
             Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail, held),
-            Value::Return(inner) => {
-                if is_param(self, inner) {
-                    let x = std::mem::replace(&mut **inner, Value::Null);
-                    let (set, tmp) = copied(self, x);
-                    *node = Value::Insert(vec![set, Value::Return(Box::new(Value::Var(tmp)))]);
-                } else {
-                    self.copy_returned_params(inner, ret, true, held);
-                }
-            }
-            Value::Var(_) if tail && is_param(self, node) => {
-                let x = std::mem::replace(node, Value::Null);
-                let (set, tmp) = copied(self, x);
-                *node = Value::Insert(vec![set, Value::Var(tmp)]);
-            }
+            Value::Return(inner) => self.copy_returned_params(inner, ret, true, held),
             Value::If(_, t, e) => {
                 self.copy_returned_params(t, ret, tail, held);
                 self.copy_returned_params(e, ret, tail, held);
@@ -1427,6 +1417,41 @@ impl Parser {
         self.views_kept_store(v)
             || (!matches!(v.unspan(), Value::Var(_))
                 && crate::use_analysis::projection_container_var(&self.data, v).is_some())
+    }
+
+    /// The visible parameters `node` answers as they are, each once: the leaves
+    /// [`Self::has_view_leaf`] walks.
+    fn returned_params(&self, node: &Value, tail: bool, out: &mut Vec<u16>) {
+        match node.unspan() {
+            Value::Return(inner) => self.returned_params(inner, true, out),
+            Value::If(_, t, e) => {
+                self.returned_params(t, tail, out);
+                self.returned_params(e, tail, out);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let last = match node.unspan() {
+                    Value::Block(_) => b.operators.len().wrapping_sub(1),
+                    _ => usize::MAX,
+                };
+                for (i, op) in b.operators.iter().enumerate() {
+                    self.returned_params(op, tail && i == last, out);
+                }
+            }
+            Value::Insert(ops) => {
+                for (i, op) in ops.iter().enumerate() {
+                    self.returned_params(op, tail && i + 1 == ops.len(), out);
+                }
+            }
+            Value::Var(x)
+                if tail
+                    && self.vars.is_argument(*x)
+                    && !self.vars.label(*x).starts_with("__")
+                    && !out.contains(x) =>
+            {
+                out.push(*x);
+            }
+            _ => {}
+        }
     }
 
     /// Does `node` hold a return leaf [`Self::is_view_leaf`] takes?  The tail when `tail`, and

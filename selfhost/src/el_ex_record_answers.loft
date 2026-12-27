@@ -436,7 +436,9 @@ fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tail: boolean, held: &vector<integer>) -> ir::Node {
   td = heap_def(ret);
-  if tail && td >= 0 && el_ex_generic::is_view_return_leaf(e, vars, n) {
+  // One buffer for the view and the parameter: two owners, each kept for the return, were each
+  // freed by the block the other arm stood in, before it was handed up.
+  if tail && td >= 0 && (el_ex_generic::is_view_return_leaf(e, vars, n) || is_record_param_leaf(vars, n)) {
     w = held_copy(vars, td, held);
     copied = el_ex_copy::copy_arms(e, vars, n, w, td, ir::TyReference { n: td, dep: [w] });
     if copied == null {
@@ -447,22 +449,7 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
   }
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_params_in(e, vars, inner, ret, tail, held) },
-    NdReturn { inner } => {
-      if is_record_param_leaf(vars, inner) {
-        tmp = el_vars::create_unique(vars, "__ret_param", ret);
-        el_vars::set_defined(vars, tmp);
-        return ir::NdInsert { items: [el_ir::v_set(tmp, inner), ir::NdReturn { inner: ir::NdVar { n: tmp } }] };
-      }
-      ir::NdReturn { inner: copy_returned_params_in(e, vars, inner, ret, true, held) }
-    },
-    NdVar { n: _ } => {
-      if tail && is_record_param_leaf(vars, n) {
-        tmp = el_vars::create_unique(vars, "__ret_param", ret);
-        el_vars::set_defined(vars, tmp);
-        return ir::NdInsert { items: [el_ir::v_set(tmp, n), ir::NdVar { n: tmp }] };
-      }
-      n
-    },
+    NdReturn { inner } => ir::NdReturn { inner: copy_returned_params_in(e, vars, inner, ret, true, held) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_params_in(e, vars, t, ret, tail, held), f: copy_returned_params_in(e, vars, f, ret, tail, held) },
     NdBlock { block } => {
       bl = block[0];
@@ -480,6 +467,27 @@ fn copy_returned_params_in(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir:
       ir::NdInsert { items: [for o in items { copy_returned_params_in(e, vars, o, ret, tail && o#index + 1 == k, held) }] }
     },
     _ => n
+  }
+}
+
+// The visible parameters `n` answers as they are, each once.
+fn returned_params(vars: el_vars::Vars, n: ir::Node, tail: boolean, out: &vector<integer>) {
+  match n {
+    NdSpan { pos: _, inner } => { returned_params(vars, inner, tail, out); },
+    NdReturn { inner } => { returned_params(vars, inner, true, out); },
+    NdIf { cond: _, t, f } => { returned_params(vars, t, tail, out); returned_params(vars, f, tail, out); },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for o in ops { returned_params(vars, o, tail && o#index + 1 == len(ops), out); }
+    },
+    NdLoop { block } => { for o in block[0]!.operators { returned_params(vars, o, false, out); } },
+    NdInsert { items } => { for o in items { returned_params(vars, o, tail && o#index + 1 == len(items), out); } },
+    NdVar { n: x } => {
+      if tail && vars.vars[x]!.argument && !starts_with(el_vars::label(vars, x), "__") && !out.contains(x) {
+        out += [x];
+      }
+    },
+    _ => {}
   }
 }
 
@@ -506,8 +514,12 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
         bl.operators = [for o in bl.operators { bind_handed_views(e, vars, o, rebound) }];
         // A view only the nested calls made one: a local taken out of a tuple this frame keeps
         // (`(a, b) = pair(x, y); b`).
-        if len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
-          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(rb), [], true);
+        yielded: vector<integer> = [];
+        for o in bl.operators {
+          returned_params(vars, o, o#index + 1 == k, yielded);
+        }
+        if len(yielded) > 0 || len([for o in bl.operators if el_ex_generic::has_view_return_leaf(e, vars, o, o#index + 1 == k) { 1 }]) > 0 {
+          bl = el_ex_instance_rewrite::fill_return_copy(e, vars, bl, el_types::without_deps(rb), yielded, true);
         }
       } else {
         held: vector<integer> = [];
