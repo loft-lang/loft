@@ -108,5 +108,6 @@ the C writer leaves out the whole-program rewrites (`(R-ValueRecord)` on a signa
 copy variant) the interpreter applies, and the census would compare two different programs.
 
 A new arm on either side is added to the table it belongs in, with the rule that settles it.
-The nightly `Lowering census` job runs the whole suite; `tests/bind_census.rs` holds one
+The C is written, never compiled: the rows are printed while it is written, so the census sets
+`LOFT_CC=true`.  The nightly `Lowering census` job runs the whole suite; `tests/bind_census.rs` holds one
 program on every PR and proves the check can fail.

@@ -1,13 +1,13 @@
 # Memcheck suppressions for scripts/valgrind-sweep.sh — the release's valgrind gate.
 #
-# One entry, and it names a DELIBERATE allocation: a declared text field default is interned
+# Two entries.  The first names a DELIBERATE allocation: a declared text field default is interned
 # for the life of the process by an intentional, bounded `Box::leak` in
 # `typedef::fold_declared_default` — one allocation per field that declares a text default,
 # never one per read — because `Content::Str` is a raw `{ptr, len}` with no owning variant.
 # The function carries `#[inline(never)]` so this frame keeps its name; the ASan leak gate
 # names the same frame in .github/lsan_suppressions.txt for the same reason.
 #
-# Nothing else is suppressed here on purpose.  The LSan file also suppresses the four text
+# No other leak is suppressed here, on purpose.  The LSan file also suppresses the four text
 # construction entry points (`append_text`, `format_text`, `format_long`, `text_tl_fmt`) on
 # the premise that they leak only on a FAULT path; measured 2026-09-04 under this sweep, 14
 # of the 22 scripts losing an `append_text` block carried no fault at all (loft#1338, then
@@ -19,4 +19,15 @@
    match-leak-kinds: definite
    ...
    fun:*fold_declared_default*
+}
+
+# `compact::call(v, op)` answers `Some` where `v` is a call AND its operator is `op`.  The compiler
+# tests the second half first, so for a node of another kind it compares four bytes that kind never
+# wrote; the kind is tested after it and decides alone, so no answer depends on them.  Safe Rust, one
+# function of a few lines, matched as the innermost frame: only its own comparisons are hidden.  It carries
+# `#[inline(never)]` so this frame keeps its name.
+{
+   a-call-of-one-operator-is-tested-operator-first
+   Memcheck:Cond
+   fun:*4loft7compact4call*
 }

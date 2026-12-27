@@ -278,6 +278,8 @@ fn prepended(place: Value, g: Value, elem_tp: i32, t: u16, original: Vec<Value>,
 
 // ── the matcher ─────────────────────────────────────────────────────────────────────────
 
+// Never inlined, for its name: `scripts/valgrind.supp` names this frame.
+#[inline(never)]
 pub(crate) fn call(v: &Value, op: u32) -> Option<&[Value]> {
     match v.unspan() {
         Value::Call(d, args) if *d == op => Some(args),

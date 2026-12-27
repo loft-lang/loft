@@ -208,7 +208,7 @@ pub fn args_lib_dirs(source: &str, file: &Path) -> Vec<String> {
     out
 }
 
-/// The names the files import with a top-level `use <name>;`.
+/// The names the files import with a top-level `use`, whatever follows the name.
 fn imported_names(files: &[PathBuf]) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for f in files {
@@ -216,11 +216,13 @@ fn imported_names(files: &[PathBuf]) -> std::collections::BTreeSet<String> {
             continue;
         };
         for line in text.lines() {
-            if let Some(rest) = line.trim_start().strip_prefix("use ")
-                && let Some(name) = rest.trim().strip_suffix(';')
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                out.insert(name.to_string());
+            // `use lib;`, `use lib as l;`, `use lib::*;`, `use lib::(a, b);`.
+            if let Some(rest) = line.trim_start().strip_prefix("use ") {
+                let rest = rest.trim_start();
+                let end = rest
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(rest.len());
+                out.insert(rest[..end].to_string());
             }
         }
     }

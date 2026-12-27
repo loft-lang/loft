@@ -749,7 +749,9 @@ A job that nears its limit is cut, never given a higher one: the C sweep reuses 
 program's C result while its unit, links, compiler and flags are unchanged
 (`LOFT_CSWEEP_CACHE`, restored and saved per shard), so an ordinary commit recompiles only
 what changed, and its six shards are dealt by measured time (`scripts/c_sweep_costs.tsv`) so
-a sweep where every result misses still fits; the ASan leak gate scans the corpus file by
+a sweep where every result misses still fits; the lowering census writes each program's C and
+compiles none; the macOS sweep is four jobs, not more, because the wait for a macOS machine is
+what ends a job there, and a shard without the shared loft builds its own; the ASan leak gate scans the corpus file by
 file only when it is already red; an Android guard the emulator lost (no exit status, or an
 exit with nothing written) is run once more before it counts.
 
