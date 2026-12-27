@@ -766,6 +766,10 @@ both sides were null (#3232).
 `c = if stop { x.t } else { wrap(c) }`, where `c` could later borrow from another place too, the
 call built its answer over its own argument, and the result was wrong without a message (#3247).
 
+**`(a() ?? b()) ?? c()` no longer frees its record twice.**  Bound to a name, a `??` chain in
+brackets with one more default after it, and a default after a value that is always there
+(`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).

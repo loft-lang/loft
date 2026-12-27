@@ -2006,9 +2006,56 @@ pub fn op_expr(p: Syntax) -> integer? {
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [l: or_expr, (r: coalesce_tail)?] => if r == null { l } else { add(p, SBin { at: at, op: "??", l: l, r: r }) },
+    [l: or_expr, (r: coalesce_tail)?] => {
+      if r == null { return l; }
+      // A chain in brackets with a default after it is read without the brackets, so
+      // `(x ?? y) ?? d` is `x ?? (y ?? d)` as well: the same operand answers.
+      chain = in_brackets(p, l);
+      if goes_on(p, chain) { chain_with(p, chain, at + 1, r) } else { add(p, SBin { at: at, op: "??", l: l, r: r }) }
+    },
     _ => null
   }
+}
+
+// What the brackets `n` hold, through any that hold nothing but brackets; -1 for no brackets.
+fn in_brackets(p: Syntax, n: integer) -> integer {
+  match p.nodes[n] {
+    SParen { e } => {
+      held = e ?? -1;
+      inner = if held < 0 { -1 } else { in_brackets(p, held) };
+      if inner < 0 { held } else { inner }
+    },
+    _ => -1
+  }
+}
+
+// Is `n` a `??` chain that can take one more default?  After a `return`, a `break` or a
+// `continue` it cannot: the default would become part of that jump.
+fn goes_on(p: Syntax, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match p.nodes[n] {
+    SBin { op, r } => op == "??" && !(p.nodes[r] is SJump) && (goes_on(p, r) || !is_chain(p, r)),
+    _ => false
+  }
+}
+
+fn is_chain(p: Syntax, n: integer) -> boolean {
+  match p.nodes[n] {
+    SBin { op } => op == "??",
+    _ => false
+  }
+}
+
+// The chain `n`, which starts at token `at`, with `d` as its last default.
+fn chain_with(p: Syntax, n: integer, at: integer, d: integer) -> integer {
+  match p.nodes[n] {
+    SBin { op, l, r } => if op == "??" {
+      more = chain_with(p, r, p.ends[l] + 1, d);
+      return add(p, SBin { at: at, op: op, l: l, r: more });
+    },
+    _ => {}
+  }
+  add(p, SBin { at: at, op: "??", l: n, r: d })
 }
 
 fn coalesce_tail(p: Syntax) -> integer? {
