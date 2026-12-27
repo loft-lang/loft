@@ -3038,7 +3038,7 @@ impl Parser {
         // what `open_world` names: whole-program rewrites (`@FR-R-ValueRecord`,
         // `@FR-R-InlineLeaf`) leave its signatures and calls as written.
         self.data.open_world = true;
-        if Self::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return ParseResult::NeedMore;
         }
         let pre_defs = self.data.definitions();

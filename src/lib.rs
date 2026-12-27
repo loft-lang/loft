@@ -553,6 +553,7 @@ pub mod self_update;
 pub mod ship_tier;
 /// @PLN229 — the name a source file is printed and written under (reproducible builds).
 pub mod source_name;
+pub mod source_scan;
 mod stack;
 pub mod store_guard;
 pub mod timeout;

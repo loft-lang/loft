@@ -3344,7 +3344,7 @@ impl ReplSession {
                 diagnostics: Vec::new(),
             };
         }
-        if crate::script::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return ReplOutcome {
                 context: "top",
                 more: true,
@@ -3834,7 +3834,7 @@ impl ReplSession {
     /// Because execution runs on a throwaway clone of the database, the session
     /// itself survives such a panic when the caller wraps this in `catch_unwind`.
     pub fn eval(&mut self, input: &str) -> Eval {
-        if crate::script::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return Eval::NeedMore;
         }
         if Parser::starts_top_level_def(input) {
@@ -5167,7 +5167,7 @@ impl ReplSession {
     /// # Errors
     /// Returns the diagnostics when the input does not parse or the run faults.
     pub fn eval_value(&mut self, input: &str) -> Result<Option<String>, Vec<DiagEntry>> {
-        if crate::script::statement_incomplete(input) {
+        if crate::source_scan::statement_incomplete(input) {
             return Ok(None);
         }
         // A bare name with a store-resident value: answer from the store, no
