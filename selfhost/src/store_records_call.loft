@@ -706,8 +706,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
   store_records_unbuilt::buffer_held(r, d, args, st);
 
   // An append moves its source's elements and their lease; so does the adoption of a returned answer
-  // into the caller's buffer (loft#2984).
-  if (nm == "OpAppendVector" || nm == "OpAdoptVector") && len(args) > 1 {
+  // into the caller's buffer (loft#2984), and a whole write of a list a temporary carries
+  // (`OpReplaceVector(b.v, __p154_rhs_N)`).
+  if (nm == "OpAppendVector" || nm == "OpAdoptVector" || nm == "OpReplaceVector") && len(args) > 1 {
     for sk in stores_of(copy_source_pts(st, args[1]!)) {
       st.dropped = iset_add(st.dropped, sk);
       st.owed = iset_rem(st.owed, sk);
@@ -729,6 +730,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       // An ELEMENT copied out of a vector takes that element's lease alone (loft#3008).
       if !element_of_a_vector(r, st, args[0]!, sk) {
         st.dropped = iset_add(st.dropped, sk);
+        st.owed = iset_rem(st.owed, sk);
       }
       if carried == null {
         carried = lease_get(st.lease_copied, sk);
@@ -2103,7 +2105,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   // So does a literal's, whose bare free after the append releases no element.  A local that a
   // branch inside the value chooses is no move: it still releases the elements it named, which the
   // destination now holds too (`k += r ?? []`, loft#3097).
-  if nm == "OpAppendVector" && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
+  if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) > 1 && lease_on() && any_drop_hook_of(r.b) {
     into_v = holder_root(r, args[0]!);
     for arm in appended_arms(args[1]!) {
       av = tail_var(arm.value);
@@ -2305,9 +2307,17 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       nk = fresh_store(s, site);
       Val { pts: [pt_store(nk)], corr: [nk] }
     } else if nm.starts_with("Op") && len(def.attributes) > 0 && (binds::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyText) {
+      // A parse (`OpCastVectorFromText(text, tp, checked)`) answers a store of its own.  A checked
+      // one answers null for a text that does not fit, its store freed by the parse; what it does
+      // answer is a value, its variant's tag set.
       site = add_site(r, call_nid, OR_CALL, d);
       nk = fresh_store(s, site);
-      Val { pts: [pt_store(nk)], corr: [nk] }
+      if len(args) > 2 && match binds::unspan_node(args[2]!) { NdInt { n: chk } => chk == 1, _ => false } {
+        s.tagged = iset_add(s.tagged, nk);
+        Val { pts: [pt_store(nk), pt_null()], corr: [nk] }
+      } else {
+        Val { pts: [pt_store(nk)], corr: [nk] }
+      }
     } else if nm.starts_with("Op") {
       if len(vals) > 0 { vals[0]! } else { val_unknown() }
     } else if nm == "n_parallel_buf_get_ref" {

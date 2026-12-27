@@ -1340,14 +1340,17 @@ impl Scopes<'_> {
                         // (`delivered_binding`).  A binding whose scope has ended ran that hook
                         // at its own end and emptied the vector (the scope-end clause above), so
                         // the buffer runs none here: the hook would name a local outside its
-                        // block.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
+                        // block.  Nor where the walk has not reached the binding yet, an exit in
+                        // front of the call that fills the buffer (`if c { return []; } return
+                        // f() ?? [R {}];`): nothing was delivered.  `LOFT_NO_BUFFER_HOOK_SCOPE=1`.
                         let binding_ended = !crate::env_once!(
                             std::env::var_os("LOFT_NO_BUFFER_HOOK_SCOPE").is_some()
                         ) && matches!(function.tp(v).base(), Type::Vector(_, _))
                             && super::drops::delivered_binding(function, v).is_some_and(|b| {
-                                self.var_scope
-                                    .get(&b)
-                                    .is_some_and(|s| *s != self.scope && !self.stack.contains(s))
+                                self.var_scope.get(&b).map_or_else(
+                                    || !function.is_argument(b),
+                                    |s| *s != self.scope && !self.stack.contains(s),
+                                )
                             });
                         if !is_buffer
                             && !binding_ended

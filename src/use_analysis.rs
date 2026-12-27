@@ -4147,10 +4147,16 @@ pub fn borrowing_unwrap(node: &Value) -> Option<&Value> {
     }
 }
 
-/// An `if`, or a value block that ends in one (a `??`, a `match`).
+/// An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
+/// it are not the value: the scan writes the null of a literal arm's temporary there
+/// (`LOFT_NO_SPLICED_CHOICE=1`).
 fn is_value_choice(node: &Value) -> bool {
     match node.unspan() {
         Value::If(..) => true,
+        Value::Insert(ops) => {
+            ops.last().is_some_and(is_value_choice)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_SPLICED_CHOICE").is_some())
+        }
         Value::Block(bl) => bl.operators.last().is_some_and(is_value_choice),
         _ => false,
     }
