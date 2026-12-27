@@ -3362,6 +3362,10 @@ pub(super) fn capture_attr_is_cascade_relevant(data: &Data, record: u32, a: usiz
 /// ([`join_arm_holders`]).  At the build the holder that names the capture's store gives it to
 /// the owner slot and is reset, so the frame and the record release it once between them,
 /// whichever outlives the other, and a view the capture holds is released by neither.
+///
+/// A record that borrows for the struct it is built in ([`handed_host_records`]) takes nothing
+/// here either: the frame outlives it and keeps each holder's release.  Nor does one over a local
+/// the frame releases by its own name (loft#3239).
 pub(super) fn owner_slot_takes(
     data: &Data,
     function: &Function,
@@ -3369,6 +3373,14 @@ pub(super) fn owner_slot_takes(
     record: u32,
     c: u16,
 ) -> bool {
+    // @FR-O-Proxy asks free — a capture that owns what it holds keeps the frame's own release, and
+    // one with a witness leaves that to the witness.
+    let frees_itself = function.proxy_says_owned(c)
+        && function.owner_witness(c).is_none()
+        && function.join_owners(c).is_empty();
+    if frees_itself || builds.handed_host.contains(&record) && crate::keys::handed_host_borrows() {
+        return false;
+    }
     let name = function.name(c);
     let a = super::capture_builds::capture_slot(data, function, record, name);
     a != usize::MAX

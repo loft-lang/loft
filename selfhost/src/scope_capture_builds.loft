@@ -18,6 +18,7 @@ use scope_handles;
 use opt_vr_leaves;
 use ir_pass_tree;
 use scope_arm_binds;
+use scope_inline_returns;
 
 // The `__ref_N` an inline record literal
 // built and answers, -1 for none.
@@ -984,13 +985,19 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
   if !rebound {
     c = join_capture_witness(b, f, builds, v);
-    if c < 0 {
-      return slots;
+    if c >= 0 && !name_ended(s, c) && !adoption_build_is_conditional(f, builds, c) {
+      c = -1;
     }
-    // The local of a block that has ended names nothing any more (loft#3198).
-    at = scope_scan::get(s.var_scope, c);
-    ended = at >= 0 && at != s.scope && !scope_fn::has(s.stack, at);
-    if !ended && !adoption_build_is_conditional(f, builds, c) {
+    if c < 0 {
+      // The buffer of a literal the capture took: a local that is still there answers for it, and
+      // one whose block has ended cannot (loft#3239).
+      for p in scope_scan::list_of(builds.buffer_adopted, v) {
+        if c < 0 && name_ended(s, p % 65536) && captured_adopter_released(b, f, builds, p % 65536) {
+          c = p % 65536;
+        }
+      }
+    }
+    if c < 0 {
       return slots;
     }
   }
@@ -1012,6 +1019,12 @@ pub fn join_capture_slots(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
     }
   }
   slots
+}
+
+// Has the block of local `c` ended at this exit?  It names nothing any more (loft#3198).
+fn name_ended(s: scope_scan::Scopes, c: integer) -> boolean {
+  at = scope_scan::get(s.var_scope, c);
+  at >= 0 && at != s.scope && !scope_fn::has(s.stack, at)
 }
 
 // Release `v`, one arm of a join, unless a record of `slots` (`join_capture_slots`) was built and
@@ -1741,8 +1754,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
       }
     }
   }
-  bufs: vector<integer> = [];
-  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), bufs);
+  minted: vector<integer> = [];
+  adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), minted);
+  // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the local is
+  // that store's one name (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  bufs = [for m in minted if !scope_fn::has(moved, m) { m }];
   if len(bufs) == 0 {
     list_remove(w.minted, v);
   } else {
@@ -1889,7 +1906,14 @@ fn join_arm_stores(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<inte
       out += [a];
     }
   }
-  out
+  // A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
+  // the bind, and the destination owns whichever store ran (loft#3239).
+  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  for a in out {
+    if !scope_fn::has(moved, a) { return out; }
+  }
+  none: vector<integer> = [];
+  none
 }
 
 fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
