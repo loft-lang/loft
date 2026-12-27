@@ -2165,13 +2165,15 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   push = el_ex_literal::push_op(in_t);
   // A body that does not vary with the loop variable IS a fill (loft#884):
-  // `try_const_fill_comprehension`, carried for a local bound to `[for _ in lo..hi { K }]`:
-  // the constant pushed once and copied `till - from` times (`OpAppendCopy`).
+  // `try_const_fill_comprehension`, carried for a plain value or local bound to
+  // `[for _ in lo..hi { K }]` that does not read itself: the constant pushed once and copied
+  // `till - from` times (`OpAppendCopy`).
   fill_count = -1;
   fill_lo = -1;
   fill_incl = false;
   fill_zero = false;
-  if v >= 0 && !as_value && !starts_with(el_vars::label(vars, v), "_") && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
+  can_fill_dest = v >= 0 && !append && (as_value || (!starts_with(el_vars::label(vars, v), "_") && !el_ex_closure::mentions_name(e, n, el_vars::name_of(vars, v))));
+  if can_fill_dest && push != "" && ranged && filter == null && constant_body(e, b.code, b.tp) {
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         if lo != null && hi != null {
