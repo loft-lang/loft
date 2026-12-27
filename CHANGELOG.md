@@ -710,6 +710,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
+lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
+without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
+error, which says how to write it: each list on one line, `mods = ["a.loft", "b.loft"]`.
+
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
 went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their

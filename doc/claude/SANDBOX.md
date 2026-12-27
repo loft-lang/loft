@@ -112,6 +112,10 @@ plug = ["src/oplog.loft"]     # every function in a file — `*`, `**`, `?` allo
 allow = ["io#append"]         # the grants live HERE; under `[sandbox]` they are ignored
 ```
 
+Each line is read on its own: a list stands on one line, with its texts in double quotes.  A line of
+the policy that is not read whole refuses the program (`sandbox::read_whole`), since what it means to
+guard would run unguarded.
+
 ⚠⚠ **`plug` is a name you chose, and every key under `[sandbox]` reads as
 `<profile> = [selectors]`.** Call it `ui` or `mods` and the two lines change with
 it — what must not change is that the profile it names has a `[profile.<name>]`
