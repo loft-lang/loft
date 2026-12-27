@@ -23,6 +23,7 @@
 #   `.loft/` still in use       its files older than --days go one by one — every cache entry
 #                               is its own file, and a probe directory in daily use otherwise
 #                               keeps every binary it ever built
+#                               (its empty directories by the same age)
 #   a worktree of this checkout through `git worktree remove`, and only when it is clean, its
 #                               commits are held by a branch, a tag or a remote, and no live
 #                               agent has it locked — a lock naming a dead process is lifted
@@ -114,7 +115,9 @@ gone_old_files() { # <dir>
       $(((before - after) / 1024)) "$1" "$days"
   else
     find "$1" ! -type d ! -mtime "-$days" -exec rm -f -- {} + 2>/dev/null
-    find "$1" -mindepth 1 -depth -type d -empty -exec rmdir -- {} + 2>/dev/null
+    # An empty directory goes by the same age: a build in progress makes one and fills it minutes
+    # later.  One this sweep emptied reads as touched now, and goes with a later sweep.
+    find "$1" -mindepth 1 -depth -type d -empty ! -mtime "-$days" -exec rmdir -- {} + 2>/dev/null
     after=$(size_kb "$1")
     [ "$after" -lt "$before" ] && any=1
   fi
@@ -269,6 +272,7 @@ self_test() {
   echo x > "$r/old.store"; echo x > "$r/new.store"
   echo x > "$r/probes/.loft/cache/native-1"; echo x > "$r/probes/.loft/log.txt"
   echo x > "$r/live/.loft/cache/native-old"; echo x > "$r/live/.loft/cache/native-new"
+  mkdir -p "$r/live/.loft/job-new" "$r/live/.loft/job-old"
   echo x > "$r/pkg/native-auto/lib_old.so"
   echo x > "$r/used/native-auto/lib_old.so"; echo x > "$r/used/native-auto/.fp"
   echo x > "$r/keepme/k.bin"; echo x > "$r/data/deep/precious.bin"; echo x > "$r/data/other.bin"
@@ -276,7 +280,7 @@ self_test() {
   git -C "$r/vendor/lib" init -q . ; echo x > "$r/vendor/lib/v.txt"
   # not ignored at all
   echo x > "$r/notes.txt"
-  old "$r/old.store" "$r/probes" "$r/live/.loft/cache/native-old" "$r/pkg" \
+  old "$r/old.store" "$r/probes" "$r/live/.loft/cache/native-old" "$r/live/.loft/job-old" "$r/pkg" \
       "$r/used/native-auto/lib_old.so" "$r/keepme" "$r/data" "$r/state/x.json" "$r/forced/b.bin" \
       "$r/vendor" "$r/notes.txt" "$r/src/a.txt" "$r/gen"
   # worktrees: a clean one on a branch, a detached one whose commit no ref holds, a dirty one,
@@ -300,6 +304,7 @@ self_test() {
   check_kept() {
     expect present new.store "an ignored file written today"
     expect present live/.loft/cache/native-new "a fresh entry of a cache in use"
+    expect present live/.loft/job-new "an empty directory made today: a build is about to fill it"
     expect present used/native-auto/lib_old.so "a directory with one fresh file stays whole"
     expect present keepme/k.bin "the keep-list names the directory"
     expect present data/other.bin "an ignored directory holding a kept path stays whole"
@@ -331,6 +336,7 @@ self_test() {
   expect absent old.store "an ignored file nothing wrote for days"
   expect absent probes/.loft "a cache directory nothing wrote for days goes whole"
   expect absent live/.loft/cache/native-old "an old entry of a cache in use"
+  expect absent live/.loft/job-old "an empty directory nothing touched for days"
   expect absent pkg/native-auto "an ignored directory nothing wrote for days"
   expect absent state/x.json "an old ignored file beside a tracked one"
   expect absent forced/b.bin "an old ignored file beside a force-added one"

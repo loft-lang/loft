@@ -25,6 +25,7 @@ registered	@FR-H-WriteOOB	Store runtime code (the store table, its native entry 
 registered	@FR-I-For	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-I-Position	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-L-Null	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-N-Cast	The text parse of a running program, which the port runs on the shared C runtime and has no function for.
 registered	@FR-Path-Case	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Path-Name	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Path-Refuse	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.

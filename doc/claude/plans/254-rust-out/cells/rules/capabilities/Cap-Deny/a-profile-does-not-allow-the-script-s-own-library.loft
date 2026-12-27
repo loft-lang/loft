@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Cap-Deny`: a profile that allows the library its own script stands in would let the script's
+// undesignated helpers do anything, so it is refused; the cure for a helper is to designate it.
+//
+// CHANNEL: the refusals at load; the policy is in the `loft.toml` beside this file.
+//
+// @EXPECT_ERROR: cannot vet itself
+struct S { v: vector<integer> }
+
+fn push(s: S, x: integer) { s.v += [x]; }
+
+fn out_vets(n: integer) -> S { out = S { v: [] }; for i in 0..n { push(out, i); } out }

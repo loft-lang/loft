@@ -6694,11 +6694,26 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // (`RefVar`) and an argument are the caller's.
     let mut returns_text_local = false;
     let vars = &def.variables;
+    // The value may stand at the end of a block or in an arm: `return s[i..] ?? ""` answers the
+    // temporary of the `??`, which is a local of that value's own block (loft#3144).
+    // So does a call that fills a hidden buffer: the buffer is this frame's, though the callee
+    // may answer an argument on another path.
+    fn yields(e: &Value, data: &Data, local: &dyn Fn(u16) -> bool) -> bool {
+        match e.unspan() {
+            Value::Var(v) => local(*v),
+            Value::Call(d, _) => data.def(*d).text_work_buffers() > 0,
+            Value::Block(b) => b.operators.last().is_some_and(|x| yields(x, data, local)),
+            Value::Insert(ops) => ops.last().is_some_and(|x| yields(x, data, local)),
+            Value::If(_, a, b) => yields(a, data, local) || yields(b, data, local),
+            _ => false,
+        }
+    }
     let is_text_local = |e: &Value| {
-        matches!(e.unspan(), Value::Var(v)
-            if !vars.is_argument(*v)
-                && !matches!(vars.tp(*v), Type::RefVar(_))
-                && matches!(vars.tp(*v).base(), Type::Text(_)))
+        yields(e, data, &|v| {
+            !vars.is_argument(v)
+                && !matches!(vars.tp(v), Type::RefVar(_))
+                && matches!(vars.tp(v).base(), Type::Text(_))
+        })
     };
     if let Some(tail) = fn_body_tail(&def.code) {
         returns_text_local |= is_text_local(tail);

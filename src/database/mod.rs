@@ -784,6 +784,9 @@ pub struct Stores {
     /// loft#2079 — the first non-null enum FIELD the running text parse left with no value
     /// (`Stores::write_absent_value`): `record_from_text` answers null for it.
     pub parse_unfilled: Option<String>,
+    /// `@FR-N-Cast?` — the running text parse is `text as T?`: a name no variant has is a value
+    /// that does not fit wherever it stands, where an unchecked parse reads an element as null.
+    pub parse_checked: bool,
     /// The interpreter's context while it executes (`parallel::ParallelCtx`: its bytecode,
     /// native table and program), set by `State::execute()` and read back by its `par`
     /// natives.  Opaque here: the store a compiled program links never reads it.
@@ -1076,6 +1079,7 @@ impl Clone for Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             parallel_ctx: None,
             par_buffer_stack: Vec::new(),
             par_text_buffer_stack: Vec::new(),
@@ -1979,6 +1983,7 @@ impl Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             parallel_ctx: None,
             par_buffer_stack: Vec::new(),
             par_text_buffer_stack: Vec::new(),

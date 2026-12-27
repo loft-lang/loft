@@ -878,8 +878,9 @@ fn ncc_text_preinits(node: &Value, function: &Function) -> Vec<Value> {
 /// arm (it runs on only some paths).  Descends through expression constructs
 /// (`Call`/`If`/`Insert`/…).  At an `ncc`-named value-block it collects that block's own
 /// subject temp and does NOT descend further: a nested `??` is an inner ncc block, freed by
-/// its own `convert`.  It STOPS at any other `Block`/`Loop` too: those run their own
-/// `convert` and free their own temps, so descending would double-free.  A bare
+/// its own `convert`.  At any other `Block`/`Loop` it takes only what a text block ANSWERS
+/// (`collect_answered_ncc_text`): those run their own `convert` and free the temps they
+/// consumed, so descending further would double-free.  A bare
 /// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
 /// ncc block) is deliberately NOT matched — only the value-block's presence counts,
 /// which is why the ncc block's own `convert` attributes no free (its statement is
@@ -916,7 +917,7 @@ fn collect_consumed_ncc_text(
                     out.push((*v, under_arm));
                 }
             }
-            // Do NOT recurse INTO this ncc block: a nested `??` (`a ?? b ?? c`)
+            // Do NOT recurse into its assignments: a nested `??` (`a ?? b ?? c`)
             // lowers to an ncc block whose Set value is ANOTHER ncc block, and
             // that inner block gets its OWN `convert` (and thus its own in-place
             // free pass) when it is scanned.  Recursing here would ALSO collect
@@ -926,10 +927,53 @@ fn collect_consumed_ncc_text(
             // Non-ncc structures (call args, if-branches) are still descended
             // through by the `_` arm below, so sibling / nested-in-expression ncc
             // blocks are reached exactly once.
+            // What the block ANSWERS is another matter: the default of `a ?? (b ?? c)` is a `??`
+            // block at its tail, whose temp the block's own `convert` leaves to the reader.
+            if let Some(tail) = bl.operators.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
+        }
+        // A block that answers a text leaves the temp its answer lives in to whoever reads the
+        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
+        Value::Block(bl) if matches!(bl.result.base(), Type::Text(_)) => {
+            if let Some(tail) = bl.operators.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
         }
         Value::Block(_) | Value::Loop(_) => {}
         _ => node.for_each_child(&mut |c| collect_consumed_ncc_text(c, function, under_arm, out)),
     }
+}
+
+/// The temps the text a block answers lives in: a `??` at the end of the block, of a nested
+/// block or of an arm.  What the tail only reads on the way (a condition, an argument) the
+/// block's own `convert` releases, so nothing else is descended into.
+fn collect_answered_ncc_text(
+    node: &Value,
+    function: &Function,
+    under_arm: bool,
+    out: &mut Vec<(u16, bool)>,
+) {
+    match node.unspan() {
+        Value::If(_, t, e) => {
+            collect_answered_ncc_text(t, function, true, out);
+            collect_answered_ncc_text(e, function, true, out);
+        }
+        Value::Insert(ops) => {
+            if let Some(tail) = ops.last() {
+                collect_answered_ncc_text(tail, function, under_arm, out);
+            }
+        }
+        block @ Value::Block(_) => collect_consumed_ncc_text(block, function, under_arm, out),
+        _ => {}
+    }
+}
+
+/// Does the text `node` answers live in a `??` temp of this frame, on some path?
+pub(super) fn answers_ncc_text(node: &Value, function: &Function) -> bool {
+    let mut temps = Vec::new();
+    collect_answered_ncc_text(node, function, false, &mut temps);
+    !temps.is_empty()
 }
 
 /// The arms of a `parallel` block, each followed by the release of every text it wrote — on

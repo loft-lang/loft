@@ -1070,10 +1070,16 @@ impl Parser {
         self.decide_loop_walks();
         crate::timeout::checkpoint_phase("parse/tret-promotion");
         self.force_tret.clear();
-        self.report_tret_promotions();
-        if !self.force_tret.is_empty() {
-            self.targeted_tret_promotion();
+        self.report_tret_promotions(None);
+        let mut promoted = crate::fxhash::FxHashSet::default();
+        while !self.force_tret.is_empty() {
+            // A function that answers a call to one just promoted now answers a text of its own
+            // frame: its callers are asked again, until nothing gains a buffer (loft#3144).
+            let callers = self.targeted_tret_promotion();
+            promoted.extend(self.force_tret.drain());
+            self.report_tret_promotions(Some(&callers));
         }
+        self.force_tret = promoted;
         // `@FR-R-WorkBuffer` — after the text promotion, whose `a == v` renumbering settles
         // the argument order this reads, and before the store-text instances below clone
         // their function's final signature.

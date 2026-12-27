@@ -103,9 +103,11 @@ use sha2::{Digest, Sha256};
 /// 23 — `Definition` carries whether the compiler made it (C23-R7, `made` at byte 221):
 /// a warm load without it filed a lambda under the name a program writes.
 ///
-/// 24 — `DbField` carries the declared range of a number (`range` at byte 36, `nullable` moved
+/// 24 — a program manifest names what decided its releases (`rlsd`, loft#3173): one without the
+/// line would answer after the lock has changed.
+/// 25 — `DbField` carries the declared range of a number (`range` at byte 36, `nullable` moved
 /// 36 → 40, stride 40 → 48).
-const CACHE_FORMAT_VERSION: u8 = 24;
+const CACHE_FORMAT_VERSION: u8 = 25;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

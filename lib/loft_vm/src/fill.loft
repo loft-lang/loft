@@ -1939,8 +1939,9 @@ pub fn op_length_sorted(s: state::State) {
 
 pub fn op_cast_vector_from_text(s: state::State) {
   db_tp = s.code_u16();
+  checked = s.code_u8();
   val = s.get_stack_str();
-  new_value: state::DbRef? = s.db_from_text(val, db_tp);
+  new_value: state::DbRef? = s.db_from_text(val, db_tp, checked != 0);
   s.put_stack_dbref(new_value);
 }
 

@@ -307,7 +307,9 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // A text to a vector (`"[1.0, 2.0]" as vector<float>`): `Parser::cast`'s two-parameter
   // `OpCast`, `OpCastVectorFromText(text, <the vector's known type>)` — the vector definition
   // registered first (`check_vector`, where the lexer stands after the type), on the second
-  // pass only.  The cast allocates, so it answers the vector as written (`cast_allocated`).
+  // pass only.  Its last operand says the cast is checked, `as T?` or `as T ?? d` (`@FR-N-Cast?`):
+  // null as soon as a value in the text does not fit.  The cast allocates, so it answers the
+  // vector as written (`cast_allocated`).
   match el_types::base(to) {
     TyVector { inner: cvi } => {
       if el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
@@ -335,6 +337,14 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           el_schema::make_vector_def(e, cvi, cnm, ctp_at, true);
         }
         cvd = if narrow { -1 } else { el::def_nr(e, "vector<{cnm}>") };
+        // (Nothing else in the program may have made this vector's row: the cast registers it, as
+        // `check_vector` does.)
+        if cvd >= 0 && el::def(e, cvd).known_type == el_schema::NO_TYPE {
+          cvk = el_schema::content_type(e, cvi);
+          if cvk >= 0 && cvk != el_schema::NO_TYPE {
+            e.b.data.definitions[cvd].known_type = el_schema::vector_type(e, cvk);
+          }
+        }
         // A narrow element is stored at its width: the row is the element's, not its name's.  The
         // range its numbers are held to is the wrapper's (`@FR-L-Narrow-Spare`).
         ckt = if narrow { el_schema::vector_type(e, el_schema::content_type(e, cvi)) } else if cvd < 0 { el_schema::NO_TYPE } else { el::def(e, cvd).known_type };
@@ -346,7 +356,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         unfilled_cast(e, cvt, coalesced, cast_at);
-        return ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: ckt }]), cvt);
+        return ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: ckt }, ir::NdInt { n: if coalesced || to is TyOptional { 1 } else { 0 } }]), cvt);
       }
     },
     _ => {}
@@ -365,7 +375,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     }
     prt = if el::def(e, ptd).def_type == el::DT_ENUM { ir::TyEnum { n: ptd, is_ref: true, dep: [] } } else { ir::TyReference { n: ptd, dep: [] } };
     unfilled_cast(e, prt, coalesced, cast_at);
-    return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }]) }, prt);
+    return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }, ir::NdInt { n: if coalesced || to is TyOptional { 1 } else { 0 } }]) }, prt);
   }
   match to {
     // The checked `as τ?` casts the value's BASE: a nullable scalar's null rides in band — NaN
@@ -417,7 +427,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
       ctd = match inner { TyReference { n: crn } => if el::def(e, crn).def_type == el::DT_STRUCT { crn } else { -1 }, TyEnum { n: cen, is_ref } => if is_ref { cen } else { -1 }, _ => -1 };
       if src is TyText && ctd >= 0 {
         crt = if el::def(e, ctd).def_type == el::DT_ENUM { ir::TyEnum { n: ctd, is_ref: true, dep: [] } } else { ir::TyReference { n: ctd, dep: [] } };
-        return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ctd).known_type }]) }, crt);
+        return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ctd).known_type }, ir::NdInt { n: 1 }]) }, crt);
       }
       el::refuse(e, "a checked narrowing cast");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

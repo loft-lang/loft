@@ -3275,6 +3275,7 @@ impl Stores {
             child_releases: Vec::new(),
             child_release_depth: 0,
             parse_unfilled: None,
+            parse_checked: false,
             // The worker inherits the parent's program context, so a `par`
             // inside a `par` worker can dispatch in turn.  Without it the
             // nested dispatch finds no context and aborts the run

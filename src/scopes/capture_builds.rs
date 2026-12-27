@@ -1482,7 +1482,7 @@ pub(super) fn join_capture_slots(
     }
     let Some(c) = rebound.or_else(|| {
         join_capture_witness(data, function, built_with, v)
-            .filter(|&c| adoption_build_is_conditional(built_with, c))
+            .filter(|&c| adoption_build_is_conditional(function, built_with, c))
     }) else {
         return Vec::new();
     };
@@ -1833,7 +1833,7 @@ fn record_takes_over(
     if !is_record_local(function, w) {
         return false;
     }
-    let Type::Reference(record, _) = function.tp(w) else {
+    let Type::Reference(record, _) = function.tp(w).base() else {
         return false;
     };
     let record = *record;
@@ -2178,8 +2178,14 @@ pub(super) fn captures_rebound_in_a_loop(
 /// local is this one and which no closure captured by name.  A backing of ANY of the capture's
 /// builds: a record let go of in an arm asks by the capture's name (`ArmLetsGo`), so the frame
 /// must answer for the store of each of them (loft#3120).
-pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> bool {
+pub(super) fn adoption_build_is_conditional(
+    function: &Function,
+    builds: &CaptureBuilds,
+    v: u16,
+) -> bool {
     builds.built_conditionally.contains(&v)
+        || (builds.built_conditionally.iter())
+            .any(|&c| viewed_without_a_backing(function, builds, c, v))
         || builds
             .backing
             .iter()
@@ -2188,6 +2194,20 @@ pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> b
             .backings_at_builds
             .iter()
             .any(|(c, all)| all.contains(&v) && builds.built_conditionally.contains(c))
+}
+
+/// Is `v` what capture `c` views, by its type?  A bind that names no root (`m = many(7)[0]!`)
+/// records no backing, and [`backs_an_adopted_capture`] reads the type for it.
+pub(super) fn viewed_without_a_backing(
+    function: &Function,
+    builds: &CaptureBuilds,
+    c: u16,
+    v: u16,
+) -> bool {
+    c < function.count()
+        && !builds.backing.contains_key(&c)
+        && !builds.join_arms_at_build.contains_key(&c)
+        && backing_chain(function, c).contains(&v)
 }
 
 /// Release `v`'s store unless the closure record in `record` was built.

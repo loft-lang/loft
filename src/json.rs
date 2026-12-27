@@ -164,7 +164,7 @@ fn render_path(stack: &[String]) -> String {
 }
 
 /// Convert a byte offset into 1-based (line, column).  Line
-/// counts `\n`; column counts bytes since the last newline + 1.
+/// counts `\n`; column counts characters since the last newline + 1.
 /// Out-of-range offsets clamp to the input length.
 #[must_use]
 pub fn line_col_of(input: &str, byte_offset: usize) -> (usize, usize) {
@@ -178,7 +178,9 @@ pub fn line_col_of(input: &str, byte_offset: usize) -> (usize, usize) {
             col_start = i + 1;
         }
     }
-    (line, cap - col_start + 1)
+    // A character starts at every byte that continues none.
+    let before = bytes[col_start..cap].iter();
+    (line, before.filter(|b| **b & 0xC0 != 0x80).count() + 1)
 }
 
 /// Format a [`ParseError`] into a human-readable diagnostic with
@@ -1418,6 +1420,7 @@ mod tests {
         assert_eq!(line_col_of("a\nbc", 2), (2, 1));
         assert_eq!(line_col_of("a\nbc", 3), (2, 2));
         assert_eq!(line_col_of("a\nb\nc", 4), (3, 1));
+        assert_eq!(line_col_of("é中😀x", 9), (1, 4));
     }
 
     #[test]

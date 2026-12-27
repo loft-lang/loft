@@ -1956,6 +1956,15 @@ pub fn emptied_by_name() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_EMPTIED_BY_NAME"))
 }
 
+/// `@FR-L-CapOwn`, **DEFAULT ON**, both backends: in a loop, a captured local of an inner block is
+/// declared where the local that holds the closure is, so both end with the pass (loft#3137).
+/// `LOFT_NO_CAPTURE_SPAN=1` leaves it in its block: the closure reads a released store, and a drop
+/// hook runs ahead of its last reader.
+pub fn capture_span() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_SPAN"))
+}
+
 /// `@FR-O-Owner`, `@FR-L-CapOwn`, **DEFAULT ON**, both backends: what a droppable vector is bound to
 /// ahead of the closure that captures it is a local of its own, moved in where the closure is built,
 /// so one producer stands behind the store the closure takes (loft#2983).

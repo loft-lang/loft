@@ -537,7 +537,11 @@ impl Scopes<'_> {
                 && !multi_first_writes_out_off()
                 && every_arm_tail_is_var(value))
             || (data.type_owns_droppable_anywhere(function.tp(v))
-                && !self.arm_source_outlives_loop(value, function)))
+                && !self.arm_source_outlives_loop(value, function))
+            // The holder of a `??` whose store the bound local takes (`@FR-H-Move`) is the one
+            // owner of what each arm makes: bound as one value, a call through a function value
+            // keeps an owner of its own beside it (loft#3177).
+            || function.is_join_moved(v))
             && Self::is_value_branch(value)
             && !matches!(function.tp(v), Type::RefVar(_))
             // Written out, a call arm's owner block becomes `v = call`: the binding is then the
@@ -3879,13 +3883,8 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
                 }
             }
             Value::Block(b) => {
-                // The block's first `Set` binds the subject (a release of the temp's earlier
-                // store may stand ahead of it).
                 let subject = if b.name == "ncc" {
-                    b.operators.iter().find_map(|o| match o.unspan() {
-                        Value::Set(t, _) => Some(*t),
-                        _ => None,
-                    })
+                    super::witness::coalesce_holder(b)
                 } else {
                     None
                 }
@@ -3925,11 +3924,28 @@ fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
             }
             Value::Block(b) => {
                 if b.name == "ncc"
-                    && let Some(Value::Set(t, _)) = b.operators.first().map(Value::unspan)
-                    && function.is_join_moved(*t)
+                    && let Some(t) = super::witness::coalesce_holder(b)
+                    && function.is_join_moved(t)
                 {
-                    out.push(*t);
-                    out.extend(Scopes::ncc_fallback_holders(b).into_iter().filter(|&h| {
+                    out.push(t);
+                    // The buffers of a literal the subject's own arms build move with it, as a
+                    // default's do (loft#3177).
+                    let mut holders = Scopes::ncc_fallback_holders(b);
+                    for op in &b.operators {
+                        op.walk(&mut |n| {
+                            if let Value::Set(x, made) = n
+                                && *x == t
+                            {
+                                let mut arms = Vec::new();
+                                super::witness::value_tails(made, &mut arms);
+                                holders.extend(arms.into_iter().filter_map(|a| match a {
+                                    Value::Var(h) if *h != t => Some(*h),
+                                    _ => None,
+                                }));
+                            }
+                        });
+                    }
+                    out.extend(holders.into_iter().filter(|&h| {
                         function.label(h).starts_with("__") && !function.is_skip_free(h)
                     }));
                 }
