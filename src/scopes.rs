@@ -161,7 +161,7 @@ mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
-pub(crate) use witness::witnessed_mix_locals;
+pub(crate) use witness::{coalesce_holder, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;

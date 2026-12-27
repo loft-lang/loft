@@ -765,6 +765,10 @@ were not: they wrote into the record they came from, or read one that was alread
 - a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
   the program stopped, as a store was freed twice.
 
+**A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
+with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
+an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
+
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 
