@@ -364,6 +364,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | Order | What is missing | Seen |
 |---|---|---|
 | 8 | `drop_in` takes a range's lower bound for the held release, so it keeps a deprecated release that carries that very number (loft#3023) | read |
+| 9 | Under `--native` a test that leaves a store behind is neither told nor, with `LOFT_LEAK_CHECK=1`, failed: the driver does not ask the compiled test and does not read what it writes on stderr.  The interpreter runner does both (`lil_test_leaks`) | read |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim

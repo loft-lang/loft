@@ -51,6 +51,7 @@ use loft::parser;
 use loft::platform;
 use loft::platform::process::{Program, Spawn, Tree};
 use loft::scopes;
+mod test_leaks;
 mod test_runner;
 mod unit_times;
 
