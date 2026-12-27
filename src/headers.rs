@@ -1872,7 +1872,13 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
         return declaration(def);
     }
     let mut whole = def.clone();
-    if let Some((code, vars)) = data.parse_bodies.get(&d) {
+    // A placed function's body is no part of its declaration here: it waits apart
+    // ([`note_bodies`]), and a header holds it all the same.
+    if let Some((code, vars)) = data
+        .parse_bodies
+        .get(&d)
+        .or_else(|| data.bodies_elsewhere.get(&d))
+    {
         whole.code = code.clone();
         whole.variables = vars.clone();
     }
