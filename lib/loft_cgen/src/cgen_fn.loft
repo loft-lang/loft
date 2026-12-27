@@ -3731,7 +3731,8 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 
 // `note_site`: a line marker sets the line the statements after it come from; a statement
 // that calls into a frame first records that line as its frame's call site, the callee
-// frame's `line` in a stack trace (STACKTRACE.md).
+// frame's `line` in a stack trace (STACKTRACE.md).  A wrapped statement leaves it to the one it
+// wraps, which is written as one of its own.
 fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   match loop_shape::unspan(v) {
     NdLine { n } => w.cur_line = n,
@@ -3747,10 +3748,7 @@ fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
 
 #long "inherited"
 fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
-  // A marker span (line 0: `opt_below_len`, `opt_version`) locates nothing: the statement it
-  // wraps notes its own site.
-  marker_span = match v { NdSpan { pos, inner: _ } => pos.line == 0, _ => false };
-  if !marker_span {
+  if !(v is NdSpan) {
     note_site(x, w, v, ind);
   }
   // `@FR-R-Cold`: a variable only an outlined arm uses is the arm's own — its frees go with it.
