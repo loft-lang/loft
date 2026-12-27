@@ -7,7 +7,7 @@
 // CHANNEL: the types answered.
 // @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_syntax/src
 use ir;
-use ir_pass_tree;
+use ir_type_deps;
 use scope_fn;
 
 fn words(at: vector<integer>) -> ir::TypeT {
@@ -15,7 +15,7 @@ fn words(at: vector<integer>) -> ir::TypeT {
 }
 
 fn moved(t: ir::TypeT) -> text {
-  "{ir_pass_tree::renumber_type(t, 2, 99)}"
+  "{ir_type_deps::renumber_type(t, 2, 99)}"
 }
 
 fn same(got: text, want: ir::TypeT) {
@@ -51,9 +51,9 @@ fn test_a_signature_is_left_alone() {
 // Two variables change places by way of a number neither has.
 fn test_two_variables_change_places() {
   t: ir::TypeT = ir::TyTuple { elems: [words([1]), words([2]), words([1, 2])] };
-  t = ir_pass_tree::renumber_type(t, 1, 70000);
-  t = ir_pass_tree::renumber_type(t, 2, 1);
-  t = ir_pass_tree::renumber_type(t, 70000, 2);
+  t = ir_type_deps::renumber_type(t, 1, 70000);
+  t = ir_type_deps::renumber_type(t, 2, 1);
+  t = ir_type_deps::renumber_type(t, 70000, 2);
   same("{t}", ir::TyTuple { elems: [words([2]), words([1]), words([2, 1])] });
 }
 
