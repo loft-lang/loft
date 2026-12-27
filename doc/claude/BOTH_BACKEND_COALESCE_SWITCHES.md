@@ -23,7 +23,7 @@ or more operands.  A chain the AUTHOR parenthesised with a default after it is
 read without its brackets (`Parser::open_coalesce_group`), so it is the same chain; the same switch
 keeps them.  One with a `return`, `break` or `continue` in it keeps its brackets, and any other
 chain that hands the parser a hoisted subject is right-associated in the SCOPES pass
-(**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's destination gate, the bisect step for that).  A hoist that holds a whole LOCAL rather
+(**`LOFT_NO_COALESCE_REASSOC=1`** keeps the destination gate (`@FR-G-Assoc`), the bisect step for that).  A hoist that holds a whole LOCAL rather
 than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
 as that local, so the destination copies it as `(B-Copy)` says
 (`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
