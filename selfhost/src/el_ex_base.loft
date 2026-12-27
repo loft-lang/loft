@@ -3044,6 +3044,7 @@ pub fn elem_size(t: ir::TypeT) -> integer {
     TyText { dep: _ } => 4,
     TyBoolean => 1,
     TyCharacter => 4,
+    TyFunction { args: _ } => 4,
     TyIterator { step: _ } => 12,
     TyEnum { n: _, is_ref } => if is_ref { -2 } else { 1 },
     // A nullable struct enum is its enum's record (null the zero tag).
@@ -3134,6 +3135,9 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its
 // range's start (`@FR-H-Stride`).
 pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
+  if el_types::base(t) is TyFunction {
+    return el_ir::v_block([el::cl(e, "OpGetInt4", [get, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(el_types::base(t)), "fn_ref_field_read");
+  }
   args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
   match t {
     TyInteger { spec } => {

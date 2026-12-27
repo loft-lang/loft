@@ -39,7 +39,7 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
     TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
     // A function value is its definition number: named by `i32`.
-    TyFunction { args: _ } => el::def_nr(e, "i32"),
+    TyFunction { args: _ } => el::source_nr(e, 0, "i32"),
     // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
     TyTuple { elems } => el_types::tuple_def_of(e, elems),
     TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
