@@ -68,7 +68,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
     return false;
   }
   plain_enum = match b { TyEnum { n: _, is_ref } => !is_ref, _ => false };
-  el_ex_generic::scalar_type(b) || b is TyText || plain_enum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple
+  el_ex_generic::scalar_type(b) || b is TyText || plain_enum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction
 }
 
 // `element_write_destination`'s `is_element_read`: an element read, or a call of a `-> &T`
@@ -105,6 +105,10 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
           _ => ir::NdNull
         };
         if !(elem is NdNull) {
+          if cb0 is TyFunction {
+            fw0 = el_ex_object::fn_number_write(e, vars, elem, ir::NdInt { n: 0 }, a2[0]!, concrete);
+            if fw0 != null { return fw0!; }
+          }
           return primitive_setter(e, concrete, elem, a2[0]!);
         }
       }
@@ -265,6 +269,9 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       if tw_el != null {
         out += [tw_el!];
       }
+    } else if cb is TyFunction {
+      fw_el = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, src, concrete);
+      out += [fw_el ?? primitive_setter(e, concrete, at, src)];
     } else {
       out += [primitive_setter(e, concrete, at, src)];
     }
