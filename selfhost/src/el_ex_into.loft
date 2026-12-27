@@ -1169,8 +1169,8 @@ pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   }
   xc = el_ir::unspan(x.code);
   // (A nullable place — a `τ?` local or field — is replaced in as a dense one is: an absent
-  // source copies nothing.  A nullable call's answer is not carried.)
-  if x.tp is TyOptional && !(xc is NdVar || calls(e, xc, "OpGetField")) {
+  // source copies nothing.  So is a nullable call's answer, `h: may(i)`: it leaves the place null.)
+  if x.tp is TyOptional && !(xc is NdVar || xc is NdCall) {
     return -1;
   }
   if xc is NdVar || calls(e, xc, "OpGetField") || xc is NdIf || xc is NdBlock {

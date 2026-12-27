@@ -2206,7 +2206,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a record is, inside a `tuple_elem_set` block.)
   made_d = match in_t {
     TyReference { n: mdn, dep: _ } => if el::def(e, mdn).def_type == el::DT_STRUCT && (!el::def(e, mdn).name.starts_with("__") || el::def(e, mdn).name.starts_with("__tuple<")) { mdn } else { -1 },
-    TyEnum { n: men, is_ref: mer, dep: _ } => if mer && !is_nullable_wrapper(e, in_t) { men } else { -1 },
+    // (`@FR-L-Null-Tag`: an element read back is a slot already, copied tag and payload.)
+    TyEnum { n: men, is_ref: mer, dep: _ } => if mer && tag_syn < 0 { men } else { -1 },
     _ => -1
   };
   // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord` —
@@ -2395,7 +2396,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       if el::def(e, made_d).name.starts_with("__tuple<") { el_ir::v_block([mcp], ir::TyVoid, "tuple_elem_set") } else { mcp }
     };
     // (A record body answers its record: the body's block is typed without the work ref.)
-    body_code = if made_narrow { cbody_code } else { b_code };
+    // (A body that is a null alone answers the null record: every slot is absent.)
+    body_code = if made_narrow { cbody_code } else if tag_syn >= 0 && b.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { b_code };
     if made_d >= 0 {
       match b_code {
         NdBlock { block } => {

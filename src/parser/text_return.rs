@@ -292,13 +292,24 @@ impl Parser {
     /// **Every site that builds a text-returning `CallRef` must mint through here.**  The
     /// trim is computed from the same count, so a site that mints fewer has a REAL buffer
     /// trimmed away, and the callee then reads its `__closure` from the wrong offset — a
-    /// corrupt `DbRef` rather than a diagnostic.  Minting happens on BOTH passes so the
-    /// work-variable numbering does not shift across the pass boundary;
+    /// corrupt `DbRef` rather than a diagnostic.
+    ///
+    /// The count grows between the passes where a wider function stands below this body, so
+    /// only the FIRST buffer draws from the numbering the two passes share, on both of them.
+    /// The others are pass 2's own ([`crate::variables::Function::work_text_p2`]): drawn from
+    /// `__work_N`, they shifted it, and a buffer pass 1 had made this function's own `&text`
+    /// return buffer was handed on as a text.
     /// [`Self::push_fnref_text_buffers`] builds the argument blocks on pass 2.
     pub(crate) fn fnref_text_buffer_vars(&mut self, params: usize, ret: &Type) -> Vec<u16> {
-        (0..self.data.fnref_text_buffers(params, ret))
-            .map(|_| self.vars.work_text(&mut self.lexer))
-            .collect()
+        let n = self.data.fnref_text_buffers(params, ret);
+        let mut out = Vec::with_capacity(n);
+        if n > 0 {
+            out.push(self.vars.work_text(&mut self.lexer));
+        }
+        if !self.first_pass {
+            out.extend((1..n).map(|_| self.vars.work_text_p2(&mut self.lexer)));
+        }
+        out
     }
 
     /// Append one `OpCreateStack` argument block per buffer from
