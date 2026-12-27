@@ -97,6 +97,7 @@ pub fn check(b: ir::Bundle, from: integer, observes_entries: boolean = false) ->
 pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Intervals>, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
+  b.scoped = true;
   ops = scope_scan::ops_of(b);
   iops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, iops);

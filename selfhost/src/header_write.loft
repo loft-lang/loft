@@ -80,8 +80,68 @@ pub struct ParseBody {
   pub variables: ir::Function,
 }
 
+// The facts of function `d` as its body was parsed (`Data::parse_facts`).
+pub struct ParseFacts {
+  pub d: integer,
+  pub facts: vector<scope_placed_facts::FactPair>,
+}
+
+// What a header carries of the program as the parse left it: empty where no header is written.
+pub struct AsParsed {
+  pub bodies: hash<ParseBody[d]>,
+  pub facts: hash<ParseFacts[d]>,
+}
+
+// `placed_facts::snapshot_parse_facts`, taken before the scope pass changes a body.
+pub fn as_parsed(b: ir::Bundle, st: per_file::PlacedState) -> AsParsed {
+  out = AsParsed { bodies: [], facts: [] };
+  if per_file::write_dir() == "" && per_file::check_dir() == "" {
+    return out;
+  }
+  out.bodies = parse_bodies(b);
+  walk = fact_walk(b, st);
+  for d in b.data.definitions {
+    if d.def_type == 1 && d.rust == "" && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+      facts = facts_at(b, walk, d#index);
+      if len(facts) > 0 {
+        out.facts += [ParseFacts { d: d#index, facts: facts }];
+      }
+    }
+  }
+  out
+}
+
+// What the facts of every function are read with, kept over one walk of the program.
+struct FactWalk {
+  program: scope_placed_facts::ProgramFacts,
+  proof: opt_non_sentinel::Proof,
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>,
+}
+
+fn fact_walk(b: ir::Bundle, st: per_file::PlacedState) -> FactWalk {
+  walk = FactWalk {
+    program: scope_placed_facts::program_facts(b, st),
+    proof: opt_non_sentinel::new_proof(b),
+    cw_done: scope_call_writes::memo_done(b),
+    cw_mask: scope_call_writes::memo_mask(b),
+  };
+  // What a function placed from its header hands on is what the header says.
+  for d in b.data.definitions {
+    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
+      scope_call_writes::seed_hand_on(walk.cw_mask, d#index, p);
+    }
+  }
+  walk
+}
+
+// The facts of function `d` as its body stands.
+fn facts_at(b: ir::Bundle, walk: FactWalk, d: integer) -> vector<scope_placed_facts::FactPair> {
+  scope_placed_facts::facts_of_fn(b, walk.program, walk.proof, scope_call_writes::hand_ons(b, d, walk.cw_done, walk.cw_mask), d)
+}
+
 // The bodies of `b` a header carries, taken before the scope pass changes them.
-pub fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
+fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
   out: hash<ParseBody[d]> = [];
   for d in b.data.definitions {
     if len(d.code) > 0 && per_file::body_carried(b, d#index) {
@@ -810,14 +870,11 @@ fn note_static_callees(n: ir::Node, out: &vector<integer>) {
   }
 }
 
-pub fn write_header_for_source(
+fn write_header_for_source(
   b: ir::Bundle,
-  bodies: hash<ParseBody[d]>,
+  parsed: AsParsed,
   st: per_file::PlacedState,
-  program: scope_placed_facts::ProgramFacts,
-  proof: opt_non_sentinel::Proof,
-  cw_done: vector<boolean>,
-  cw_mask: vector<integer>,
+  walk: FactWalk,
   source: integer,
   hdr_path: text
 ) -> boolean {
@@ -843,7 +900,7 @@ pub fn write_header_for_source(
   held = held_types(b, source);
   shared: vector<per_file::SharedAttr> = [];
   for d_nr in own_defs {
-    collect_refs_def(declared_with(b, bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
+    collect_refs_def(declared_with(b, parsed.bodies, d_nr), per_file::body_carried(b, d_nr), nums, ref_defs, ref_tps);
     // With the first declaration: a file that declares nothing has no body to hold one.
     if d_nr#index == 0 {
       for t in held.vectors + held.keyed {
@@ -862,7 +919,7 @@ pub fn write_header_for_source(
   rows = type_rows::row_args(b);
   body_tps: vector<integer> = [];
   for d_nr in own_defs {
-    def = declared_with(b, bodies, d_nr);
+    def = declared_with(b, parsed.bodies, d_nr);
     if per_file::body_carried(b, d_nr) {
       for c in def.code { type_rows::collect(c, rows, body_tps); }
     }
@@ -953,7 +1010,7 @@ pub fn write_header_for_source(
   names = per_file::storing_names(home, src_file);
   hdr_defs: vector<ir::Definition> = [];
   for d_nr in own_defs {
-    hdr_defs += [declaration_copy(b, bodies, d_nr, dm, tm, names, rows, row_to, nums)];
+    hdr_defs += [declaration_copy(b, parsed.bodies, d_nr, dm, tm, names, rows, row_to, nums)];
   }
   for sd in stub_defs {
     stub = make_stub(tn, b, sd, dm, tm);
@@ -1118,7 +1175,8 @@ pub fn write_header_for_source(
         shown += " closure {cp.p}:{cp.bits}";
       }
 
-      for fp in scope_placed_facts::facts_of_fn(b, program, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
+      was = parsed.facts[d_nr];
+      for fp in scope_placed_facts::with_parsed(facts_at(b, walk, d_nr), if was == null { [] } else { was!.facts }) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
         shown += " {fp.name}={stamped_answer(fp.name, scope_placed_facts::renumber_defs(fp.answer, from_defs, to_keys))}";
@@ -1152,7 +1210,7 @@ pub fn write_header_for_source(
     fact_lines += [for t in held.keyed { "@keyed {type_json::to_text(remap_type(t, dm))}" }];
   }
 
-  stamp = api_stamp(b, bodies, st, tn, source, own_defs, shown_facts, names, rows, nums);
+  stamp = api_stamp(b, parsed.bodies, st, tn, source, own_defs, shown_facts, names, rows, nums);
   klines += ["@api {stamp}"];
   if len(bodied_ix) > 0 {
     klines += ["@bodied {bodied_ix.join(" ")}"];
@@ -1183,7 +1241,7 @@ pub fn written_sources(b: ir::Bundle, st: per_file::PlacedState) -> vector<integ
 }
 
 // Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
-pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState) -> text {
+pub fn write_or_check_headers(b: ir::Bundle, parsed: AsParsed, st: per_file::PlacedState) -> text {
   wdir = per_file::write_dir();
   cdir = per_file::check_dir();
   if wdir == "" && cdir == "" {
@@ -1198,21 +1256,12 @@ pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per
     return "";
   }
   layouts = if wdir != "" { program_layouts::layouts_text(b, st) } else { "" };
-  program = scope_placed_facts::program_facts(b, st);
-  proof = opt_non_sentinel::new_proof(b);
-  // What a function placed from its header hands on is what the header says.
-  cw_done = scope_call_writes::memo_done(b);
-  cw_mask = scope_call_writes::memo_mask(b);
-  for d in b.data.definitions {
-    for p in scope_placed_facts::placed_params(st, d#index, scope_placed_facts::FACT_HANDS_ON) ?? [] {
-      scope_call_writes::seed_hand_on(cw_mask, d#index, p);
-    }
-  }
+  walk = fact_walk(b, st);
   for s in sources {
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, bodies, st, program, proof, cw_done, cw_mask, s, hp) {
+      if !write_header_for_source(b, parsed, st, walk, s, hp) {
         return "cannot write header {hp}";
       }
       if !file(program_layouts::layouts_file(hp)).write(layouts).ok() {

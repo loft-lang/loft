@@ -598,6 +598,8 @@ pub(crate) const BUNDLE_PACKAGE_SOURCES: u32 = DATA_STRIDE + 64;
 /// loft-written passes answers under `LOFT_PIN_RETURN_CLASS`.
 pub(crate) const BUNDLE_RETURN_CLASSES: u32 = DATA_STRIDE + 68;
 pub(crate) const BUNDLE_PARSED_CLASSES: u32 = DATA_STRIDE + 72;
+/// `Data::scoped`: which answer the loft-written passes read of a placed function's fact.
+pub(crate) const BUNDLE_SCOPED: u32 = DATA_STRIDE + 79;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
 pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 80;
 
@@ -2110,6 +2112,7 @@ mod tests {
         assert_eq!(pos(ids.bundle, "package_sources"), BUNDLE_PACKAGE_SOURCES);
         assert_eq!(pos(ids.bundle, "return_classes"), BUNDLE_RETURN_CLASSES);
         assert_eq!(pos(ids.bundle, "parsed_classes"), BUNDLE_PARSED_CLASSES);
+        assert_eq!(pos(ids.bundle, "scoped"), BUNDLE_SCOPED);
         assert_eq!(
             u32::from(stores.size(ids.image_sql_plan)),
             IMAGESQLPLAN_STRIDE

@@ -935,6 +935,7 @@ pub fn materialize_bundle(
     Record::new(root).set_field_bool(stores, ds::BUNDLE_CWD, cwd);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_OPEN_WORLD, data.open_world);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_PER_FILE, data.per_file);
+    Record::new(root).set_field_bool(stores, ds::BUNDLE_SCOPED, data.scoped);
     if data.per_file {
         let mut callees: Vec<u32> = data.copied_callees.iter().copied().collect();
         callees.sort_unstable();

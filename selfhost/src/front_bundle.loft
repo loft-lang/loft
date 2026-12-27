@@ -72,6 +72,8 @@ pub fn lint_snapshot(b: ir::Bundle) -> ir::Bundle {
   snap.data.params_elsewhere = [for n in b.data.params_elsewhere { n }];
   snap.data.facts_elsewhere = [for f in b.data.facts_elsewhere { f }];
   snap.return_classes = [for c in b.return_classes { c }];
+  // The lints read a placed function as the scope pass and what follows it do.
+  snap.scoped = true;
   snap
 }
 

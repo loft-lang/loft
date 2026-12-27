@@ -1446,9 +1446,12 @@ fn tail_of_block_exists(n: ir::Node) -> boolean {
 
 pub struct St {
   pub ops: Ops,
-  // `ret_memo`: a function and its class.
-  pub memo_d: vector<integer>,
-  pub memo_own: vector<Own>,
+  // `ret_memo`: the class of each function whose answer does not hang on who asked; and beside it
+  // those read under a cut (`min_cut`), which hold for the question being answered alone.
+  pub memo: hash<KnownClass[d]>,
+  pub cut: vector<KnownClass>,
+  // The outermost frame a back edge reached since the innermost open one began, `NO_CUT` for none.
+  pub min_cut: integer,
   pub visiting: vector<integer>,
   pub visiting_vars: vector<integer>,
   // `frames`: the function and the class its self call answers.
@@ -1456,29 +1459,47 @@ pub struct St {
   pub frame_own: vector<Own>,
 }
 
+// A function and its class.
+pub struct KnownClass {
+  pub d: integer,
+  pub class: Own,
+}
+
+// Above any frame number.
+const NO_CUT = 1 << 30;
+
 // A classifier with nothing memoised.
 pub fn new_state(ops: Ops) -> St {
-  St { ops: ops, memo_d: [], memo_own: [], visiting: [], visiting_vars: [], frame_d: [], frame_own: [] }
+  St { ops: ops, memo: [], cut: [], min_cut: NO_CUT, visiting: [], visiting_vars: [], frame_d: [], frame_own: [] }
 }
 
 fn memo_get(st: St, d: integer) -> Own? {
-  for x in st.memo_d {
-    if x == d {
-      return st.memo_own[x#index];
+  k = st.memo[d];
+  if k != null {
+    return k!.class;
+  }
+  for c in st.cut {
+    if c.d == d {
+      // It was read under a cut to a frame of another path, so what reads it now hangs on who
+      // asked too.
+      st.min_cut = 0;
+      return c.class;
     }
   }
   null
 }
 
 fn memo_put(st: St, d: integer, c: Own) {
-  for x in st.memo_d {
-    if x == d {
-      st.memo_own[x#index] = c;
-      return;
-    }
+  if st.memo[d] == null {
+    st.memo += [KnownClass { d: d, class: c }];
   }
-  st.memo_d += [d];
-  st.memo_own += [c];
+}
+
+// Begin a question of its own on a classifier that answered others: a class read under a cut is
+// the last question's (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+fn ask_anew(st: St) {
+  st.cut = [];
+  st.min_cut = NO_CUT;
 }
 
 fn remove_value(v: vector<integer>, x: integer) {
@@ -1572,6 +1593,7 @@ pub const BUFFER_LIVE_OR_NULL = 2;
 
 // The class and the delivery of function `d_nr`, read off its body.
 pub fn answer_of(b: ir::Bundle, st: St, d_nr: integer) -> Answer {
+  ask_anew(st);
   out = Answer { kind: 0, base: 0, delivery: delivery_code(b.data.definitions[d_nr]!), never_mints: false, buffers: 0 };
   match return_ownership(b, st, d_nr) {
     Owned => {},
@@ -1606,11 +1628,11 @@ pub fn placed_answer(b: ir::Bundle, d: integer) -> Answer? {
 }
 
 // The `@fact` `name` of function `d` as its header says it: null where `d` is not placed from one
-// (ask its body), `ABSENT` where the header holds no such line, else the answer.  `parsed` asks
-// what the body answered as parsed, which is what a reader before the scope pass reads there.
+// (ask its body), `ABSENT` where the header holds no such line, else the answer.  Before the scope
+// pass (`Bundle.scoped`) it is what the body answered as parsed, where that differs.
 pub const ABSENT = "\x01absent";
 
-pub fn placed_fact(b: ir::Bundle, d: integer, name: text, parsed: boolean = false) -> text? {
+pub fn placed_fact(b: ir::Bundle, d: integer, name: text) -> text? {
   if (b.data.answers_elsewhere[d] ?? 0) <= 0 {
     return null;
   }
@@ -1618,7 +1640,7 @@ pub fn placed_fact(b: ir::Bundle, d: integer, name: text, parsed: boolean = fals
   if lines == null {
     return ABSENT;
   }
-  if parsed {
+  if !b.scoped {
     was = fact_line(lines!.name, "{name}@p");
     if was != ABSENT {
       return if was.starts_with("=") { was[1..was.size()] } else { ABSENT };
@@ -1732,9 +1754,16 @@ pub fn unpin_return_classes(b: ir::Bundle, from: integer) {
 // By definition number: the class of each function from `from` on that has a body here, packed.
 fn classes_from(b: ir::Bundle, from: integer) -> vector<integer> {
   st = new_state(ops_of(b));
-  [for d in b.data.definitions {
-    if d#index >= from && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) { pack_class(return_ownership(b, st, d#index)) } else { 0 }
-  }]
+  out: vector<integer> = [];
+  for d in b.data.definitions {
+    class = 0;
+    if d#index >= from && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+      ask_anew(st);
+      class = pack_class(return_ownership(b, st, d#index));
+    }
+    out += [class];
+  }
+  out
 }
 
 // The class of what function `d_nr` returns, memoised.
@@ -1809,11 +1838,22 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   }
   if has(st.visiting, d_nr) {
     n = len(st.frame_d);
+    // The class of every function opened above the frame this edge reaches hangs on the path here.
+    at = 0;
+    for f in st.frame_d {
+      if f == d_nr {
+        at = f#index;
+      }
+    }
+    st.min_cut = min(st.min_cut, at);
     if n > 0 && st.frame_d[n - 1] == d_nr {
       return st.frame_own[n - 1]!;
     }
     return Borrowed { base: MAX };
   }
+  depth = len(st.frame_d);
+  outer_cut = st.min_cut;
+  st.min_cut = NO_CUT;
   so_far = not_yet();
   // The fixpoint: null until two rounds agree.
   fixed: Own? = null;
@@ -1832,7 +1872,14 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   } else {
     fixed!
   };
-  memo_put(st, d_nr, class);
+  // A cut at this function's own frame or deeper is its own recursion, which a question about it
+  // alone meets too; one above it is the asker's.
+  if st.min_cut >= depth {
+    memo_put(st, d_nr, class);
+  } else {
+    st.cut += [KnownClass { d: d_nr, class: class }];
+  }
+  st.min_cut = min(outer_cut, st.min_cut);
   class
 }
 

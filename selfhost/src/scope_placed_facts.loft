@@ -65,8 +65,11 @@ pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
 pub const FACT_TUPLE_READS = "tuple_reads";
 
+// The suffix of a fact's answer for the body as parsed, carried beside the final body's where the two
+// differ (`own::placed_fact`): `=<answer>`, or `-` for the absent one.
 pub const PARSED_SUFFIX = "@p";
 
+// In the order a header writes them (`placed_facts::FACTS`).
 pub const ALL_FACT_NAMES = [
   "sub_rule_pure",
   "appends_only",
@@ -78,25 +81,25 @@ pub const ALL_FACT_NAMES = [
   "compound",
   "dead_at",
   "stored_pairs",
-  "par_write",
-  "removes",
   "reassigns_ref",
   "frame_records",
   "buffer_complete",
   "return_class",
   "rebind_safe",
   "writes_buffer",
-  "keeps_closure",
-  "hands_on",
-  "returns_non_sentinel",
+  "keeps_offered",
   "host_answers",
   "vector_writes",
-  "keeps_offered",
   "walk_effects",
   "buffer_exits",
   "fills_buffer",
-  "c_refuses",
+  "returns_non_sentinel",
   "tuple_reads",
+  "keeps_closure",
+  "hands_on",
+  "removes",
+  "par_write",
+  "c_refuses",
 ];
 
 pub struct FactPair {
@@ -382,5 +385,31 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
   add_answer(out, FACT_REMOVES, program.removes, d);
   add_answer(out, FACT_PAR_WRITE, program.par_write, d);
   add_answer(out, FACT_C_REFUSES, program.c_refuses, d);
+  out
+}
+
+fn answer_named(facts: vector<FactPair>, name: text) -> text? {
+  for f in facts {
+    if f.name == name {
+      return f.answer;
+    }
+  }
+  null
+}
+
+// `placed_facts::facts_of`: the facts `last` of a function's final body, each with the answer `parsed`
+// holds of its body as parsed before it where that is another.
+pub fn with_parsed(last: vector<FactPair>, parsed: vector<FactPair>) -> vector<FactPair> {
+  out: vector<FactPair> = [];
+  for name in ALL_FACT_NAMES {
+    was = answer_named(parsed, name);
+    now = answer_named(last, name);
+    if was != now {
+      out += [FactPair { name: "{name}{PARSED_SUFFIX}", answer: if was == null { "-" } else { "={was!}" } }];
+    }
+    if now != null {
+      out += [FactPair { name: name, answer: now! }];
+    }
+  }
   out
 }

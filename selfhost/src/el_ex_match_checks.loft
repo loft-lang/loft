@@ -383,7 +383,7 @@ fn check_subrule_wellformedness(e: el::El) {
       continue;
     }
     visited: vector<integer> = [];
-    if !scope_par_safety::walk_sub_rule_pure(e.b, edge.callee, visited, pure_memo, true) {
+    if !scope_par_safety::walk_sub_rule_pure(e.b, edge.callee, visited, pure_memo) {
       rname = rule_display_name(e, edge.callee);
       el::diag_error(e, edge.at, "sub-rule `{rname}` is not pure — a cursor `match` may invoke it speculatively (even when its arm is not taken) and backtrack over it, so its side effects would be observable; a sub-rule must only advance the cursor and return (no I/O, host mutation, or randomness)");
     } else {

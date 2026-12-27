@@ -1055,6 +1055,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t112, "return_classes", vec_return_classes);
     let vec_parsed_classes = db.vector(t0);
     db.field(t112, "parsed_classes", vec_parsed_classes);
+    db.field(t112, "scoped", t4);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);

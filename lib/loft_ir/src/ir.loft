@@ -582,6 +582,9 @@ pub struct Bundle {
   // its header carries (`@fact return_class`).
   pub return_classes: vector<integer>,
   pub parsed_classes: vector<integer>,
+  // `Data::scoped`: the scope pass has started, so a fact of a function placed from its header is
+  // read as its final body answers it (`own::placed_fact`).
+  pub scoped: boolean,
 }
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
