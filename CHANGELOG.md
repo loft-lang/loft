@@ -223,6 +223,14 @@ is refused wherever a tuple type is written.  It used to compile and then read w
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
 integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
 
+**A struct's pattern means the same in parentheses and among alternatives.**  Inside another
+pattern, `W { s: (S { a: 1 } | S { a: 2 }) }` compared the fields it leaves out with zero, so it
+missed an `S { a: 1, b: 7 }`, and `(S)` took only a record of zeros.  Nothing said so.  Such an arm
+now takes the values it names, and a `_` after an arm that takes them all is refused as elsewhere.
+`[(S)]`, `[(S { a: 1 } | S { a: 2 })]` and `[(x: S)]`, refused in 2026.12.0, are accepted.  A
+pattern that names another struct, `s: T` where the field holds an `S`, was accepted and is refused
+now.  Remove that arm, or name the right struct.
+
 **An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
 or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
 absent vector, `false` does not take an absent `boolean`, and a struct pattern does not take an

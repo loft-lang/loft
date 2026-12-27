@@ -223,6 +223,10 @@ for every program: a trace is ported with its switch, its format and its points.
 as the twins are written.  The conventions a ported trace follows are
 [plans/91-self-host/port-debug-output.md](plans/91-self-host/port-debug-output.md).
 
+**Owed: the other tests of the kernels.**  `cgen_tidy_test` and `cgen_tail_test` pass the port
+check; `selfhost/tests/lower_test.loft` does not: its interpreter half ends in `oracle-fail` (exit
+1) and its compiled half in a `fault timeout`.  Neither is diagnosed.
+
 ## Beside it
 
 - `selfhost/bench/lil_check.py` — the gate: which programs fail, not why.  Its `FAIL` lines end
