@@ -7,7 +7,7 @@
 // the loop is refused, and so is returning it where the loop gives the captured local another
 // closure: the build shares the captured closure's record with the frame and with the passes beside
 // it, so which of them releases it last is a fact of the run.  A closure the caller passed in is the
-// caller's to release and is never refused.  `@C216`, `@FR-L-CapOnce` (loft#3075): a name another closure
+// caller's to release and is never refused.  `@C218`, `@FR-L-CapOnce` (loft#3075): a name another closure
 // captured is not bound again, and a name given a closure over a closure is bound once
 // (`rebound_closure_refusals`).  `@C217`, `@FR-L-CapName` (loft#3224): a captured name holds the closure of
 // one owner (`unowned`).  Part of the scope and lifetime tracker (`@I60`).

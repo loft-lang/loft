@@ -1,4 +1,4 @@
-// @PLN239 P5 S8, `@FR-L-CapOnce` (`@C216`) — refused: `f` is captured by another closure and is given
+// @PLN239 P5 S8, `@FR-L-CapOnce` (`@C218`) — refused: `f` is captured by another closure and is given
 // a new closure.  With a name of its own for each closure the program runs.
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }

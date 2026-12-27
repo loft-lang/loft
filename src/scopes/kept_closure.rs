@@ -14,7 +14,7 @@
 //!
 //! `LOFT_NO_KEPT_CLOSURE_REFUSAL=1` withholds the refusal.
 //!
-//! `@C216`, `@FR-L-CapOnce` (loft#3075) — a name another closure captured is not bound again, and a name
+//! `@C218`, `@FR-L-CapOnce` (loft#3075) — a name another closure captured is not bound again, and a name
 //! given a closure over a closure is bound once ([`rebound_closure_refusals`]).
 //!
 //! `@C217`, `@FR-L-CapName` (loft#3224) — a captured name holds the closure of one owner: lambdas of this

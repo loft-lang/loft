@@ -221,7 +221,7 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  names the caller's record, which the caller releases.
   (L-CapOnce)    a name whose closure another closure captured is not bound again, and a name
                  that is given a closure over a closure is bound ONCE.  Either further bind is
-                 REFUSED (@C216): in a sequence, in a branch, in a later pass of a loop where
+                 REFUSED (@C218): in a sequence, in a branch, in a later pass of a loop where
                  the name was first bound ahead of that loop, and in another block of the
                  function that spells the name the same.  A loop that binds both names anew in
                  each pass binds each once.  A parameter counts as bound by its caller.  The

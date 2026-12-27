@@ -716,7 +716,7 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
-## C216 — A closure over a closure has one name, and so has the closure it calls
+## C218 — A closure over a closure has one name, and so has the closure it calls
 
 **Decision.** After `sent = fn() { price() + 2 }`, `price` is not given another closure, and
 `sent` is not given one either.  The refusal names the other closure and the cure: a name of its
@@ -733,7 +733,7 @@ in blocks that never run together.  The libraries, the games and the compiler's 
 none.
 **Revisit when.** A program has no plain way to give the second closure a name of its own.
 Decided 2026-12-27 (owner, loft#3075).
-**Holds at:** `@C216` — `src/scopes/kept_closure.rs` (`rebound_closure_refusals`); `(L-CapOnce)` in
+**Holds at:** `@C218` — `src/scopes/kept_closure.rs` (`rebound_closure_refusals`); `(L-CapOnce)` in
 [formal/closures.md](formal/closures.md); switch `LOFT_NO_REBOUND_CLOSURE_REFUSAL=1`; guard
 `loft-suite/rules/closures/L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.
 **Catalogue:** `formal/closures.md` `(L-CapOnce)` · narrows `(L-CapKeep)`.
