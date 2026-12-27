@@ -707,6 +707,12 @@ release refuses it and says so, rather than reading it wrong.
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
 
+**An `upgrade` routine is asked when a stored field loses its `?`.**  A store of an older release
+that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
+routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
+routine whose `old` struct declares the field with its `?` now gives it a value
+(`item.i = old.i ?? -1`).  A store read without such a routine loads as before (#3148).
+
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
 depending on what the memory had held before (#3155).

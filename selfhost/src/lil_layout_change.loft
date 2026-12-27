@@ -32,6 +32,8 @@ struct Walk {
   // The pairs met, as `old:new`, and the structs a routine reads that were looked at.
   met: vector<text>,
   projected: vector<text>,
+  // The next pair is of a value known not to be null (`@FR-L-Upgrade-Null`).
+  present: boolean,
 }
 
 // A value and how it is held: in place, in a record of its own (`@FR-L-OutOfLine`), or in the payload
@@ -191,6 +193,8 @@ fn readable(k: const lil_layout_text::Kind) -> boolean {
 // taken as it is.
 fn pair(w: Walk, o: integer, n: integer, at: text, whole: boolean) -> boolean {
   key = "{o}:{n}";
+  present = w.present;
+  w.present = false;
   if whole && w.met.contains(key) {
     return true;
   }
@@ -203,14 +207,15 @@ fn pair(w: Walk, o: integer, n: integer, at: text, whole: boolean) -> boolean {
     token = if ok.placement == "" { "1" } else { ok.placement };
     return refuse(w, at, "the store's {word(ok)} was written by a build that lays it out differently (placement {token}), which this build cannot read");
   }
-  w.met += [key];
+  // Another field of these types holds its nulls: it is judged for itself.
+  if !present { w.met += [key]; }
   if ok.name == nk.name && (whole || is_leaf(ok)) && all_of(w.old, "old", o) == all_of(w.new, "new", n) {
     return true;
   }
-  converted(w, o, n, at)
+  converted(w, o, n, at, present)
 }
 
-fn converted(w: Walk, o: integer, n: integer, at: text) -> boolean {
+fn converted(w: Walk, o: integer, n: integer, at: text, present: boolean) -> boolean {
   ok = w.old.kinds[o]!;
   nk = w.new.kinds[n]!;
   if (ok.form == nk.form && ["struct", "enumvalue", "enum"].contains(ok.form)) && !same_type(ok.name, nk.name) {
@@ -250,10 +255,10 @@ fn converted(w: Walk, o: integer, n: integer, at: text) -> boolean {
   if ok.form == "dbref12" && nk.form == "dbref12" {
     return true;
   }
-  number(w, ok, nk, at)
+  number(w, ok, nk, at, present)
 }
 
-fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text) -> boolean {
+fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::Kind, at: text, present: boolean) -> boolean {
   was = range_of(ok);
   now = range_of(nk);
   if was == null || now == null {
@@ -264,7 +269,8 @@ fn number(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text::K
     return refuse(w, at, "narrows from `{ok.name}` to `{nk.name}`: a stored value may not fit");
   }
   if was!.nullable && !now!.nullable {
-    return refuse(w, at, "`{nk.name}` cannot hold null, and the stored `{ok.name}` can");
+    // Reported where the field lost its `?`.
+    return present || refuse(w, at, "`{nk.name}` cannot hold null, and the stored `{ok.name}` can");
   }
   say(w, "{at}: widened from `{ok.name}` to `{nk.name}`");
   true
@@ -348,6 +354,23 @@ fn variants(w: Walk, ok: const lil_layout_text::Kind, nk: const lil_layout_text:
   true
 }
 
+// Whether the routine of `item` reads the stored `field` as a value that may be null
+// (`@FR-L-Upgrade-Null`): its struct declares it with a `?`.
+fn routine_reads_null(w: const Walk, item: text, field: text) -> boolean {
+  old = routine_of(w, item);
+  if old == "" {
+    return false;
+  }
+  reads = lil_layout_text::named(w.new, old);
+  if reads < 0 {
+    return false;
+  }
+  for f in w.new.kinds[reads]!.parts {
+    if f.name == field && f.nullable && lil_layout_text::part_is_data(f) { return true; }
+  }
+  false
+}
+
 fn routine_of(w: const Walk, item: text) -> text {
   for r in w.routines { if r.item == item { return r.old; } }
   ""
@@ -387,14 +410,21 @@ fn data_part(parts: const vector<lil_layout_text::Part>, name: text) -> integer 
   -1
 }
 
-// The first field that holds the records of field `at` and that the store has; -1 when that is itself,
-// or none: a record filed in one collection of a group is in all of them (`@FR-Col-Group`).
-fn filed_through(old: const vector<lil_layout_text::Part>, new: const vector<lil_layout_text::Part>, at: integer) -> integer {
+// The field that holds the records of field `at` and that the store has, a vector before a keyed
+// collection, because it owns them, and then the first; -1 when that is itself, or none: a record filed
+// in one collection of a group is in all of them (`@FR-Col-Group`).
+fn filed_through(l: const lil_layout_text::Layout, old: const vector<lil_layout_text::Part>, new: const vector<lil_layout_text::Part>, at: integer) -> integer {
   first = -1;
+  best = 0;
   all = [at];
   for g in new[at]!.group { all += [g]; }
   for m in all {
-    if m >= 0 && m < len(new) && data_part(old, new[m]!.name) >= 0 && (first < 0 || m < first) { first = m; }
+    if m < 0 || m >= len(new) || data_part(old, new[m]!.name) < 0 { continue; }
+    rank = m + if new[m]!.tp >= 0 && word(l.kinds[new[m]!.tp]!) == "a vector" { 0 } else { len(new) };
+    if first < 0 || rank < best {
+      first = m;
+      best = rank;
+    }
   }
   if first == at { -1 } else { first }
 }
@@ -412,7 +442,7 @@ fn came_and_went(w: Walk, name: text, old: const vector<lil_layout_text::Part>, 
   }
   for f in new {
     if !came.contains(f.name) || !lil_layout_text::part_is_data(f) { continue; }
-    from = filed_through(old, new, f#index);
+    from = filed_through(w.new, old, new, f#index);
     say(w, if from < 0 { "{name}.{f.name} added: filled with its default" } else { "{name}.{f.name} added: built from the records {name}.{new[from]!.name} holds" });
   }
   for f in went { say(w, "{name}.{f} removed: its values are not kept"); }
@@ -429,9 +459,12 @@ fn record(w: Walk, o: integer, n: integer, at: text) -> boolean {
   ok = true;
   for f in new {
     was = data_part(old, f.name);
-    if !lil_layout_text::part_is_data(f) || was < 0 || filed_through(old, new, f#index) >= 0 { continue; }
+    if !lil_layout_text::part_is_data(f) || was < 0 || filed_through(w.new, old, new, f#index) >= 0 { continue; }
     from = old[was]!;
     here = "{at}.{f.name}";
+    asked = from.nullable && !f.nullable && routine_reads_null(w, name, f.name);
+    if asked { say(w, "{name}.{f.name} holds no null: a stored one takes its default, and its `upgrade` routine is asked"); }
+    w.present = asked;
     if from.tp >= 0 && w.old.kinds[from.tp]!.form == "dbref12" && !same_target(w, name, from, f, here) {
       ok = false;
     } else if !pair(w, from.tp, f.tp, here, len(f.group) == 0) {
@@ -460,7 +493,7 @@ pub fn between(old: lil_layout_text::Layout, new: lil_layout_text::Layout, roots
     o = lil_layout_text::named(old, r);
     n = lil_layout_text::named(new, r);
     if o < 0 || n < 0 { continue; }
-    w = Walk { old: old, new: new, routines: routines, out: Changes { made: [], refused: [] }, met: [], projected: [] };
+    w = Walk { old: old, new: new, routines: routines, out: Changes { made: [], refused: [] }, met: [], projected: [], present: false };
     _ = pair(w, o, n, r, true);
     for m in w.out.made { if !all.made.contains(m) { all.made += [m]; } }
     all.refused += w.out.refused;

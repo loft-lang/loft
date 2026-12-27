@@ -523,6 +523,13 @@ build is refused by this rule or converted by the upgrade map
                       conversion a carried field takes; a field of O the stored record lacks
                       takes the value a constructor gives an omitted field (O's default),
                       never a value from another field.  O holds no reference.
+  (L-Upgrade-Null)    a field T declares without `?`, stored with one, that O declares with
+                      `?`: a stored value is carried, a stored null leaves T's default for the
+                      field, and the routine, which reads the null in old, is asked.  This holds
+                      too where the two layouts are otherwise equal (`integer?` and `integer`
+                      are one layout): such a store is converted, not read raw.  A field O does
+                      not declare so, or a store no routine runs on, is judged by its layout
+                      alone.
   (L-Upgrade-Source)  a project baseline records, per computed field (a default that reads
                       the record), the stored fields it reads — through nested structs too —
                       and the release that first recorded that line, carried across later
@@ -585,7 +592,7 @@ falsifier ([@PLN97](../plans/97-layout-contract/README.md)):
   spanning every storage kind. Any change is a red diff; proven to fail on a #477-class
   perturbation. The **coverage audit** (exhaustive over `Parts`) keeps a new storage kind from
   slipping in unpinned.
-- **`L-Release` / `L-Upgrade-Routine` / `L-Upgrade-Old`** — `tests/store_upgrade.rs`, the
+- **`L-Release` / `L-Upgrade-Routine` / `L-Upgrade-Old` / `L-Upgrade-Null`** — `tests/store_upgrade.rs`, the
   `cell_a_*` step-9 cells: a store two releases back converted through the routine on every
   element and on the root, read by `store_load` and after `loft layout upgrade`, both backends;
   the same change refused without a routine, naming the release; a store that already took a
