@@ -414,6 +414,11 @@ fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
 // the same program, each generator's stopped-frame drop routines (`install_gen_drops`).
 pub fn install_overrides(b: ir::Bundle, s: state::State) {
   install_gen_drops(b, s);
+  if len(b.upgrades) > 0 {
+    s.load_table();
+  }
+  natives::install_upgrades(b, s.ptold);
+  s.sidecar_ix = [];
   s.ov_tps = [];
   s.ov_fns = [];
   s.ov_plans = [];

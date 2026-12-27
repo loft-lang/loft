@@ -650,6 +650,20 @@ fn c_set_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: integ
 #c "loft_crt_set_child_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_sidecar_add(tp: integer, hash: integer, walks: integer, before: text, blen: integer, after: text, alen: integer, dump: text, dlen: integer, oldest: text, olen: integer, bridge: text, brlen: integer) -> integer;
 #c "loft_crt_sidecar_add" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_upgrades_reset();
+#c "loft_crt_upgrades_reset" "void(void)"
+fn c_upgrade_begin(tp: integer, desc: text, dlen: integer, count: integer, ver: text, vlen: integer) -> integer;
+#c "loft_crt_upgrade_begin" "int64_t(int64_t, const char*, int64_t, int64_t, const char*, int64_t)"
+fn c_upgrade_item(uix: integer, k: integer, name: text, nlen: integer, id: integer);
+#c "loft_crt_upgrade_item" "void(int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_upgrade_owed_next() -> integer;
+#c "loft_crt_upgrade_owed_next" "int64_t(void)"
+fn c_upgrade_owed_finish() -> integer;
+#c "loft_crt_upgrade_owed_finish" "int64_t(void)"
+fn c_upgrade_owed_ref(which: integer, out: vector<integer>);
+#c "loft_crt_upgrade_owed_ref" "void(int64_t, int64_t*, int64_t)"
+fn c_upgrade_routine(tp: integer, old: integer, version: integer);
+#c "loft_crt_upgrade_routine" "void(int64_t, int64_t, int64_t)"
 fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
@@ -1279,6 +1293,34 @@ pub fn set_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: int
 // A persisted type's sidecar added to the run's table (`RunSidecar`); its index.
 pub fn sidecar_add(tp: integer, hash: integer, walks: boolean, before: text, after: text, dump: text, oldest: text, bridge: text) -> integer {
   c_sidecar_add(tp, hash, if walks { 1 } else { 0 }, before, before.size(), after, after.size(), dump, dump.size(), oldest, oldest.size(), bridge, bridge.size())
+}
+
+pub fn upgrades_reset() {
+  c_upgrades_reset();
+}
+
+pub fn upgrade_begin(tp: integer, desc: text, count: integer, ver: text) -> integer {
+  c_upgrade_begin(tp, desc, desc.size(), count, ver, ver.size())
+}
+
+pub fn upgrade_item(uix: integer, k: integer, name: text, id: integer) {
+  c_upgrade_item(uix, k, name, name.size(), id);
+}
+
+pub fn upgrade_owed_next() -> integer {
+  c_upgrade_owed_next()
+}
+
+pub fn upgrade_owed_finish() -> boolean {
+  c_upgrade_owed_finish() != 0
+}
+
+pub fn upgrade_owed_ref(which: integer, out: vector<integer>) {
+  c_upgrade_owed_ref(which, out);
+}
+
+pub fn upgrade_routine(tp: integer, old: integer, version: integer) {
+  c_upgrade_routine(tp, old, version);
 }
 
 // `store_persist_copy(r, path)` with sidecar `sc`: whether the image was written.

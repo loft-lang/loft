@@ -179,7 +179,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       crt::poke_u8(ebase, zi, 0);
     }
   }
-  src_dir = lil_stage_wire::parent_dir(f);
+  src_dir = lil_stage_wire::parent_dir(lil_stage_wire::canonical_path(f));
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
   why_c = lil_shim::load(b);
@@ -532,7 +532,7 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
     return 3;
   }
   bgen_image::install(b!, img, nats, st);
-  src_dir = lil_stage_wire::parent_dir(prog_path);
+  src_dir = lil_stage_wire::parent_dir(lil_stage_wire::canonical_path(prog_path));
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
   why_c = lil_shim::load(b!);
