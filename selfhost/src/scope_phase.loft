@@ -691,7 +691,7 @@ fn whole_value_hoists_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vect
 fn par_row_binds(n: ir::Node, row: integer, whole: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => {
-      if reads_par_row(inner, row) && !scope_fn::has(whole, v) {
+      if scope_fn::reads_par_row(inner, row) && !scope_fn::has(whole, v) {
         whole += [v];
       }
     },
@@ -702,15 +702,12 @@ fn par_row_binds(n: ir::Node, row: integer, whole: vector<integer>) {
   }
 }
 
-// `@FR-H-Drop`, loft#3053 — the variables bound to a row of a `par` loop that owns its rows (the row
-// count is all they view) and whose type runs a hook at its end.  A worker's answer that is the
-// caller's own record views that record too, and the caller releases it.
-// `LOFT_NO_PAR_ROW_HOOK=1` finds none.
+// `@FR-H-Drop`, loft#3053 — the rows of a `par` loop whose hook the scope pass runs at their round's
+// end.  `LOFT_NO_PAR_ROW_HOOK=1` finds none.
 fn hooked_par_rows(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, row: integer) {
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => {
-      ds = scope_fn::deps(f, v);
-      if reads_par_row(inner, row) && len(ds) == 1 && scope_fn::fn_label(f, ds[0]!).starts_with("_par_len_") && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != opt_names::NONE {
+      if scope_fn::owns_par_row(f, v, inner, row) && scope_drops::release_cascade_nr(s, b, scope_fn::tp(f, v)) != opt_names::NONE {
         scope_scan::set_add(s.par_hooked, v);
       }
     },
@@ -718,15 +715,6 @@ fn hooked_par_rows(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
   }
   for c in scope_fn::children(n) {
     hooked_par_rows(s, b, c, f, row);
-  }
-}
-
-// Does `n` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
-// collection its result record holds?
-fn reads_par_row(n: ir::Node, row: integer) -> boolean {
-  match scope_fn::unspan(n) {
-    NdCall { def_nr, args } => def_nr == row || (len(args) > 0 && reads_par_row(args[0]!, row)),
-    _ => false
   }
 }
 

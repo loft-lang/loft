@@ -1156,6 +1156,7 @@ fn run_fn(
     }
   };
 
+  store_records_unbuilt::par_rows_unhooked(r, body);
   r.pairs = store_records_pairs::pair_places(r, body);
   seen_init: vector<integer> = [];
   for p in params {

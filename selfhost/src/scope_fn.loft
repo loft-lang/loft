@@ -1171,3 +1171,20 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
     _ => false
   }
 }
+
+// Does `n` read a whole row of a `par` queue (`row` is `n_parallel_buf_get_ref`), itself or the
+// collection its result record holds?
+pub fn reads_par_row(n: ir::Node, row: integer) -> boolean {
+  match unspan(n) {
+    NdCall { def_nr, args } => def_nr == row || (len(args) > 0 && reads_par_row(args[0]!, row)),
+    _ => false
+  }
+}
+
+// `@FR-H-Drop` — is `v`, bound to `value`, a row of a `par` loop that owns its rows (the row count is
+// all it views)?  A worker's answer that is the caller's own record views that record too, and the
+// caller releases it.
+pub fn owns_par_row(f: ir::Function, v: integer, value: ir::Node, row: integer) -> boolean {
+  ds = deps(f, v);
+  reads_par_row(value, row) && len(ds) == 1 && fn_label(f, ds[0]!).starts_with("_par_len_")
+}

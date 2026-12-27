@@ -13,6 +13,11 @@ A cell's failed assertion counts as the run's fault (`own_sweep.py --wrong`): a 
 often a wrong answer no store detector sees (a generator frame released under its holder), and
 the records reporting it before the run is the catch.
 
+A cell whose cure guards no store's lifetime (a loop that uses up the store table while it frees
+every store) says so beside the claim, with what does catch it, and is held by the run alone:
+
+    // @caught-by: LOFT_NO_<CURE> — <what fails, and why no lifetime is wrong>
+
     scripts/catches_records.py                # check every pair against the baseline
     scripts/catches_records.py --update       # write today's non-CAUGHT verdicts as the baseline
     scripts/catches_records.py --loft BIN     # the loft binary (default target/release/loft)
@@ -33,13 +38,16 @@ BASELINE = os.path.join(HERE, "tests", "catches_records.baseline")
 # remove the defect on their own, so only with both off does it come back.
 CATCHES = re.compile(r"^// @catches: (LOFT_NO_[A-Z0-9_]+(?:\+LOFT_NO_[A-Z0-9_]+)*)", re.M)
 
+CAUGHT_BY = re.compile(r"^// @caught-by: (LOFT_NO_[A-Z0-9_]+(?:\+LOFT_NO_[A-Z0-9_]+)*) — \S", re.M)
+
 
 def suite_dir():
     return os.environ.get("LOFT_SUITE_DIR", os.path.join(HERE, "..", "loft-suite"))
 
 
 def pairs(suite):
-    """(cell relative to the suite, switch) for every `@catches` line under rules/."""
+    """(cell relative to the suite, switch) for every `@catches` line under rules/ whose cell
+    does not name another catch (`@caught-by`)."""
     out = []
     for root, _, files in os.walk(os.path.join(suite, "rules")):
         for f in sorted(files):
@@ -47,8 +55,9 @@ def pairs(suite):
                 continue
             path = os.path.join(root, f)
             with open(path, encoding="utf-8") as fh:
-                for sw in CATCHES.findall(fh.read()):
-                    out.append((os.path.relpath(path, suite), sw))
+                text = fh.read()
+            for sw in set(CATCHES.findall(text)) - set(CAUGHT_BY.findall(text)):
+                out.append((os.path.relpath(path, suite), sw))
     return sorted(set(out))
 
 

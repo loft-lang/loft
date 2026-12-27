@@ -859,7 +859,8 @@ into one store; guard `loft-suite/rules/concurrency/C-Adopt/3048-…`.
 runs no `operator drop` for the rows of a `par` loop.  The cure is `Scopes::hooked_par_rows`: a
 round's end runs the hook of its row, as the end of an ordinary loop's body does for the local
 `r = worker(x)`, and where the loop ends `Scopes::par_unreached` runs those of the rows no round
-reached.  The store itself stays the queue's, so the records see no fault with the switch on; guard
+reached.  The store itself stays the queue's, so no store leaks with the switch on; the records
+report the lost hook of each row the body only reads (`Run::par_rows_unhooked`).  Guard
 `loft-suite/rules/heap/H-Drop/3053-…`.
 
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**

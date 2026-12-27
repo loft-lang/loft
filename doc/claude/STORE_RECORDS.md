@@ -851,7 +851,8 @@ a defect found by any route: a failing run, the sweep, an issue, a consumer's re
 CI holds all three on every PR, in the required `store lifetime scan` job: every program over
 `tests/scripts`, `selfhost/front/cells` and the suite reads clean (`scripts/lifetime_scan.py`),
 and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that cure off
-(`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
+(`scripts/catches_records.py`; a cell whose cure guards no lifetime says in a `@caught-by:` line
+what does catch it, and the cures whose defect the records cannot see yet are listed in
 `tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
 
