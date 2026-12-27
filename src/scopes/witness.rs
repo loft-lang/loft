@@ -9,7 +9,7 @@ use super::backings::delivered_work_ref;
 use super::call;
 use super::capture_builds::{capture_build_backings, has_owner_slot};
 use super::disturbance::Disturbance;
-use crate::data::{Data, Type, Value, v_set};
+use crate::data::{Block, Data, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -1364,6 +1364,23 @@ pub(super) fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
         }
         other => out.push(other),
     }
+}
+
+/// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
+/// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
+/// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names
+/// no variable is read by its first `Set`; with neither it answers none, and the caller then
+/// treats the block as one that holds nothing.
+pub(crate) fn coalesce_holder(b: &Block) -> Option<u16> {
+    if let Some(Value::If(_, present, _)) = b.operators.last().map(Value::unspan)
+        && let Value::Var(t) = present.unspan()
+    {
+        return Some(*t);
+    }
+    b.operators.iter().find_map(|op| match op.unspan() {
+        Value::Set(t, _) => Some(*t),
+        _ => None,
+    })
 }
 
 /// The subject temp of a `??` value (`{#ncc __ncc_N = subject; if __ncc_N { __ncc_N } else { … } }`)

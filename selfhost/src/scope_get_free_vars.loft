@@ -164,7 +164,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     if w >= 0 {
       // @FR-L-CapOwn, loft#1464 — a witnessed local a closure record adopted under a CONDITIONAL
       // build: released unless the record was built, by identity against the witness.
-      if scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+      if scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
         records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
         if len(records) > 0 {
           guarded += [scope_capture_builds::free_unless_record_built(s, v, records, w, null)];
@@ -641,7 +641,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run that skips it
   // leaves the release with the frame, as for a captured struct.
   if may_free && adopted && env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") == null
-    && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+    && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
@@ -918,7 +918,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       }
     }
     guarded += [scope_capture_builds::free_unless_leaver_holds(s, v, owners, rets, captors, owner_hook(s, b, f, v, exited, guarded_hooks))];
-  } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  } else if !emit && captured_ref && stands_in && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       // loft#2835 — a local the loop binds again holds a store of its own each pass: the record
@@ -1123,7 +1123,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
 // read `v` after its scope, on a run that never wrote it as well, and a loop would lose the elements
 // of every pass but the last.
 fn unbuilt_capture_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, exited: vector<integer>) -> vector<ir::Node> {
-  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || !scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, v) {
+  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || !scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
     return [];
   }
   slots: vector<integer> = [];

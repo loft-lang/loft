@@ -6072,7 +6072,9 @@ impl Parser {
                 let deps = bl.result.depend();
                 !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
             }
-            other => self.every_tail_is_an_owned_call(other),
+            other => {
+                self.every_tail_is_an_owned_call(other) || self.branch_mints_on_every_arm(other)
+            }
         }
     }
 
@@ -6110,7 +6112,7 @@ impl Parser {
         matches!(
             lhs_type.base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
-        ) && self.every_tail_is_an_owned_call(code)
+        ) && (self.every_tail_is_an_owned_call(code) || self.branch_mints_on_every_arm(code))
     }
 
     /// Is every value `code` can answer a loft call's (or a fn-ref call's) result?  A value
@@ -6158,6 +6160,39 @@ impl Parser {
                     .is_some_and(|t| self.every_tail_is_an_owned_call(t))
             }
             _ => false,
+        }
+    }
+
+    /// Is `code` a branch that mints on every path, an arm being a literal this frame builds?
+    /// `(if c { R { … } } else { g() }) ?? d` holds a store of its own as a branch of calls does
+    /// (`@FR-O-Complete`); left out, the holder viewed two stores and each was released again
+    /// beside it (loft#3177).
+    fn branch_mints_on_every_arm(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
+            Value::Block(bl) if bl.name != "ncc" => bl
+                .operators
+                .last()
+                .is_some_and(|t| self.branch_mints_on_every_arm(t)),
+            _ => false,
+        }
+    }
+
+    /// Does the arm `code` of a branch hand on a store this frame mints — a literal, an owned
+    /// call, or a branch of them — or none at all (`null`)?  The fallback is `false`: a local or
+    /// a place is not minted.
+    fn arm_mints(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Null | Value::Enum(..) => true,
+            Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => true,
+            Value::Block(bl) if bl.name == "Object" || bl.name == "EnumUnitLit" => true,
+            // The first pass writes a literal with no buffer (`default_is_owned`).
+            Value::Insert(_) if self.first_pass => true,
+            Value::If(_, a, b) => self.arm_mints(a) && self.arm_mints(b),
+            Value::Block(bl) if bl.name != "ncc" => {
+                bl.operators.last().is_some_and(|t| self.arm_mints(t))
+            }
+            other => self.every_tail_is_an_owned_call(other),
         }
     }
 

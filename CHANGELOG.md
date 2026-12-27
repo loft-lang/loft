@@ -733,6 +733,16 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure and the frame share a part of a value that has no name, where the part is bound once.**
+In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
+a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
+a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
+
+**A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
+lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
+without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
+error, which says how to write it: each list on one line, `mods = ["a.loft", "b.loft"]`.
+
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
 went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their
@@ -777,6 +787,10 @@ were not: they wrote into the record they came from, or read one that was alread
 - `x = k.o; x.n = 3; x = k.q ?? o`, which wrote 3 into `k.o`;
 - a part of a call's answer (`x = at(v, 0).o`), where the name takes another place in a second bind:
   the program stopped, as a store was freed twice.
+
+**A default over a choice releases its record once.**  `r = (if c { f(a) } else { g(b) }) ?? R { n: 9 }`,
+with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
+an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
 
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
