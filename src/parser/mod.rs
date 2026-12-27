@@ -2254,6 +2254,10 @@ pub struct Parser {
     /// names two values and no place at all.  Read at the assignment dispatcher, which
     /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
+    /// Where that postfix discharge was `x!`: the halt naming `x`.  A compound assignment
+    /// through it runs the halt where the place is absent, as reading `x!` does
+    /// (`@FR-E-Asgn-Discharge`).
+    pub(crate) last_place_halt: Option<Value>,
     /// The operand that last ended in a postfix `?`: where it starts, where its `?` stands,
     /// where the next token stands, and the type it took ([`Parser::refuse_defaulted_divisor`]).
     pub(crate) defaulted: Option<(Position, Position, Position, Type)>,
@@ -3189,6 +3193,7 @@ impl Parser {
             tuple_self_snapshot: None,
             ncc_default_end: None,
             last_place_discharge: false,
+            last_place_halt: None,
             defaulted: None,
             divided_place: String::new(),
             pass2_bodies: std::collections::HashSet::new(),

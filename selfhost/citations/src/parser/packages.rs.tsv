@@ -8,3 +8,4 @@ registered	PKG_REGISTRY.md	The failure path that names the declaring package's r
 registered	loft#2755	A `--lib` copy inside the package root is no stray module; the port asks for that copy first and returns it unchecked.
 registered	loft#789	the port owes it: an unknown function gets no hint that a published package exports one of that name
 registered	loft#3022	The versions a package under no lock joins are chosen where a release is.	selfhost/src/lil_release.loft
+registered	loft#3228	What only looks at a project asks the registry with nothing to record.	selfhost/src/lil_auto_install.loft

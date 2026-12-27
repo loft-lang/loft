@@ -234,37 +234,18 @@ fn place_field_check(e: el::El, host: integer, to: ir::Node) -> vector<ir::Node>
 fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   vars.last_place = [];
   vars.place_setup = [];
-  had_bang = match e.p.nodes[target] { SPostfix { op: bpop0, e: bpin0 } => bpop0 == "!" && bpin0 != null, _ => false };
   x = place_assignment_to(e, vars, op, target, rhs);
   if len(vars.place_setup) > 0 {
     x = ex(ir::NdInsert { items: vars.place_setup + [x.code] }, x.tp);
     vars.place_setup = [];
-    if had_bang && op != "=" && !e.first_pass {
-      dseeded0 = el_ex_bind::discharge_seeded(e, x.code);
-      if dseeded0 != null {
-        return ex(dseeded0!, x.tp);
-      }
-    }
     return x;
   }
   if e.first_pass || len(vars.last_place) == 0 {
-    if had_bang && op != "=" && !e.first_pass {
-      dseeded1 = el_ex_bind::discharge_seeded(e, x.code);
-      if dseeded1 != null {
-        return ex(dseeded1!, x.tp);
-      }
-    }
     return x;
   }
   to = vars.last_place[0]!;
   vars.last_place = [];
   out = fix_place_before_value(e, vars, x.code, to);
-  if had_bang && op != "=" && !e.first_pass {
-    dseeded2 = el_ex_bind::discharge_seeded(e, out);
-    if dseeded2 != null {
-      return ex(dseeded2!, x.tp);
-    }
-  }
   ex(out, x.tp)
 }
 

@@ -270,18 +270,24 @@ fn bound_rhs(code: &Value, dst: u16) -> Option<&Value> {
 /// The SUBJECT a NULL DISCHARGE was applied to — `e` in `e?`, `e ?? d`, `e ?? return` — when
 /// `v` is one, and `None` when it is not.
 ///
-/// ONE home for the two shapes the discharge lowering produces, because two questions read it
+/// ONE home for the shapes the discharge lowering produces, because two questions read it
 /// and each used to carry its own matcher: which variable a place ROOTED in a discharge writes
 /// through ([`lhs_base_var`], so `const` still binds through `h.i?.x = …`), and which place a
 /// discharge that IS the target was reading ([`Parser::peel_place_discharge`], `@FR-E-Asgn-Discharge`).
 /// A non-trivial subject is bound to a `__ncc_N` / `ncr_N` temp by the block's own head
 /// statement; a bare VARIABLE subject can be read twice for free, so it lowers to a plain `if`
-/// with no temp and the subject stands in the then arm.
+/// with no temp and the subject stands in the then arm — or, where the other arm never answers
+/// (`n!`), to that arm's test ahead of the variable.
 fn null_discharge_subject<'a>(v: &'a Value, data: &crate::parser::Data) -> Option<&'a Value> {
     match v.unspan() {
         Value::Block(bl) if bl.name == "ncc" || bl.name == "ncr" => {
             match bl.operators.first().map(Value::unspan) {
                 Some(Value::Set(_, subject)) => Some(subject),
+                // `n!` on a bare variable: the halt where it is absent, then the variable.
+                Some(Value::If(..)) => bl
+                    .operators
+                    .last()
+                    .filter(|tail| matches!(tail.unspan(), Value::Var(_))),
                 _ => None,
             }
         }
@@ -12099,6 +12105,7 @@ use a separate collection or add after the loop"
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
+        let outer_halt = self.last_place_halt.take();
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
@@ -12128,6 +12135,7 @@ use a separate collection or add after the loop"
             }
         }
         self.last_place_discharge = outer_discharge;
+        self.last_place_halt = outer_halt;
         if !self.first_pass
             && let Value::Set(v, _) = code.unspan()
         {
@@ -12192,6 +12200,7 @@ use a separate collection or add after the loop"
         // loft#1205 — only a discharge built by THIS left-hand side may be peeled below,
         // so the flag starts clear rather than carrying an earlier statement's answer.
         self.last_place_discharge = false;
+        self.last_place_halt = None;
         let vars_before_lhs = self.vars.next_var();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
         // `@C183` — a whole write of a present head-node local writes its field, which can
@@ -13186,11 +13195,18 @@ use a separate collection or add after the loop"
                 // is null), so there the read is discharged explicitly by the seed built
                 // below the F2 hoist.  `i? += 3` on a null `i` is 3, which is what the `?`
                 // said; without the seed it would be null, and the `?` would be noise.
+                //
+                // `place! op= e` says the value is there, so nothing is seeded: an absent place
+                // halts naming it, whatever its type, as reading `place!` does.  A plain `=` reads
+                // nothing and asks nothing.
                 let mut seed_wanted = false;
+                let mut halt = None;
                 if self.last_place_discharge
                     && let Some(place) = Self::peel_place_discharge(&to, &self.data)
                 {
+                    halt = self.last_place_halt.take().filter(|_| op != "=");
                     seed_wanted = op != "="
+                        && halt.is_none()
                         && !crate::parser::vectors::is_collection(f_type.base())
                         && (crate::data::is_scalar(f_type.base())
                             || matches!(f_type.base(), Type::Text(_)));
@@ -13429,7 +13445,12 @@ use a separate collection or add after the loop"
                 // seed built above instead: two calls, the value read from element 0 and
                 // written to element 1, silently.  Through `_place` it is one call, which is
                 // the whole point of the hoist and `(E-Asgn-Compound)`.
-                let discharge_seed = if seed_wanted && !self.first_pass {
+                let discharge_seed = if let Some(halt) = halt.filter(|_| !self.first_pass) {
+                    let base = f_type.base().clone();
+                    let present = self.coalesce_not_null(&to, &base);
+                    let absent = self.cl("OpNot", &[present]);
+                    Some(v_if(absent, halt, Value::Insert(Vec::new())))
+                } else if seed_wanted && !self.first_pass {
                     let base = f_type.base().clone();
                     self.discharge_seed(&to, &base)
                 } else {

@@ -5435,6 +5435,7 @@ impl Parser {
         let is_postfix = self.pending_default_src.is_some() || self.pending_default_rhs.is_some();
         self.build_null_coalesce_default_inner(var_tp, code, precedence, ctp, lhs_type);
         self.last_place_discharge = is_postfix;
+        self.last_place_halt = None;
     }
 
     #[allow(clippy::too_many_arguments)] // the wrapper's list, unchanged from before the split
@@ -6458,8 +6459,9 @@ impl Parser {
         let base = ctp.peel_link().clone();
         *ctp = base;
         let lhs_type = ctp.clone();
-        self.pending_default_rhs = Some((halt, Type::Void));
+        self.pending_default_rhs = Some((halt.clone(), Type::Void));
         self.build_null_coalesce_default(var_tp, code, OPERATORS.len(), ctp, &lhs_type);
+        self.last_place_halt = Some(halt);
     }
 
     /// The discriminant of `target` when `src as target` casts a struct-enum value to one of

@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**`place! += e` stops the program where the place is absent.**  Reading `r.n!` always did; a compound
+assignment through it went on from the type's default, so `r.n! += 1` on an absent `n` gave 1.  It halts
+with "r.n is null" now, for a number, a text, an element, a collection and a record, and `n! += 1` on a
+local, which was refused, means the same.  Write `r.n? += 1` to start from the default (#3236).
+
 **A number in a JSON text that the field's `limit` excludes does not fit.**  With
 `p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
 itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too

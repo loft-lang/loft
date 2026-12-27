@@ -2378,7 +2378,7 @@ mod look_only_tests {
         let run = p.use_options(&scope, false);
         assert_eq!((run.lock_path, run.skip_lockfile), (lock.clone(), false));
         p.looks_only = true;
-        let look = p.use_options(&scope, false);
-        assert_eq!((look.lock_path, look.skip_lockfile), (lock, true));
+        let seen = p.use_options(&scope, false);
+        assert_eq!((seen.lock_path, seen.skip_lockfile), (lock, true));
     }
 }

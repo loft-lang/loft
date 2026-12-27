@@ -2416,6 +2416,20 @@ fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) 
 }
 
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
+  // `@FR-E-Asgn-Discharge`: `place! op= e` says the value is there — `place!` is read first, as Rust
+  // parses it, and its halt runs ahead of the assignment to the place itself.  A plain `=` through a
+  // variable's `!` reads nothing.
+  if rhs != null && var_override < 0 {
+    match e.p.nodes[target_in] {
+      SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
+        if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
+        present = el_ex_null::postfix(e, vars, bat, "!", bin!);
+        done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
+        return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present.code, done.code), done.tp) };
+      },
+      _ => {}
+    }
+  }
   target = target_in;
   via_link = -1;
   v = -1;
