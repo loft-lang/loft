@@ -404,7 +404,8 @@ pub fn with_parsed(last: vector<FactPair>, parsed: vector<FactPair>) -> vector<F
   for name in ALL_FACT_NAMES {
     was = answer_named(parsed, name);
     now = answer_named(last, name);
-    if was != now {
+    // The return class is the body's as parsed, and has no other answer.
+    if was != now && name != FACT_RETURN_CLASS {
       out += [FactPair { name: "{name}{PARSED_SUFFIX}", answer: if was == null { "-" } else { "={was!}" } }];
     }
     if now != null {

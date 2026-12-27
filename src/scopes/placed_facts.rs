@@ -450,7 +450,8 @@ pub(crate) fn facts_of(cx: &mut FactCx, d: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in FACTS {
         let answer = answer_of(cx, f, d);
-        if cx.data.parse_facts_taken {
+        // The return class is the body's as parsed, and has no other answer.
+        if cx.data.parse_facts_taken && f.name != FACT_RETURN_CLASS {
             let parsed = cx.data.parse_facts.get(&(d, f.name));
             if parsed != answer.as_ref() {
                 let p = parsed.map_or_else(|| "-".to_string(), |a| format!("={a}"));
