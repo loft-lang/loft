@@ -2502,59 +2502,15 @@ pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> Field
   }
 }
 
-// `Parser::holder_type`: the schema type a field-access base evaluates to — a record local's
-// type, the type a nested field read names as its third operand, or a vector ELEMENT's type —
-// a record of the vector's element type, its key owner; -1 for any other base.
-// loft#1367: a `vector<S?>` element read is matched through its present arm to find the holder.
+// `Parser::holder_type` of an expression of the function being read
+// (`el_walk_places::holder_type`).
 pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
-  match el_walk_places::through_null_arm(e, base) {
-    NdVar { n } => {
-      d = match el_types::base(el_vars::tp(vars, n)) {
-        TyReference { n: r } => r,
-        TyRefVar { inner } => match el_types::base(inner) { TyReference { n: r } => r, _ => -1 },
-        _ => -1
-      };
-      kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
-      if kt == el::NO_TYPE { -1 } else { kt }
-    },
-    NdCall { def_nr, args } => {
-      hnm = el::def(e, def_nr).name;
-      if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
-        helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
-        return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
-      }
-      if hnm != "OpGetField" {
-        return -1;
-      }
-      match el_ir::unspan(args[2] ?? ir::NdNull) {
-        NdInt { n } => if n >= 0 && n != el::NO_TYPE { n } else { -1 },
-        _ => -1
-      }
-    },
-    _ => -1
-  }
+  el_walk_places::holder_type(e, vars.vars, base)
 }
 
-// `Parser::vector_element_type`: the schema type of the ELEMENT of a vector expression — a
-// local's, or a vector field's reached through `holder_type`; -1 for any other.
+// `Parser::vector_element_type` of an expression of the function being read.
 pub fn vector_element_type(e: el::El, vars: el_vars::Vars, vec: ir::Node) -> integer {
-  match el_walk_places::through_null_arm(e, vec) {
-    NdVar { n } => match el_types::base(el_vars::tp(vars, n)) {
-      TyVector { inner } => {
-        vd = el_ex_substitute::type_def_nr(e, el_types::base(inner));
-        if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
-      },
-      _ => -1
-    },
-    NdCall { def_nr } => {
-      if el::def(e, def_nr).name != "OpGetField" {
-        return -1;
-      }
-      vt = holder_type(e, vars, vec);
-      if vt < 0 { -1 } else { el_schema::element_of(e, vt) }
-    },
-    _ => -1
-  }
+  el_walk_places::vector_element_type(e, vars.vars, vec)
 }
 
 // `Stores::keyed_group_members`: the field at `off` of struct `s` and the members its

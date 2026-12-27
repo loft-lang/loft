@@ -508,10 +508,36 @@ pub fn is_made_for_calls(def: ir::Definition) -> boolean {
   is_instance(def) || def.synthetic == "lambda_instance" || (def.name.starts_with("n_") && def.name.find("@st") != null)
 }
 
-// A function's copy for one call shape (`n_two@st1`, `rewrite@cp4`): its origin's header does not
-// hold it, and a program that calls that shape makes its own.
+// A function's copy a pass made (`n_two@st1`, `rewrite@cp4`, `n_keep@mv1`): its origin's header
+// does not hold it, and a program that needs it makes its own.  An instance's `@` names its
+// template's library.
 pub fn is_call_twin(def: ir::Definition) -> boolean {
-  def.def_type == 1 && (def.name.find("@st") != null || def.name.find("@cp") != null)
+  def.def_type == 1 && !is_instance(def) && def.name.find("@") != null
+}
+
+// `Twins::origin_of`: the function the file declares that `d` is a copy of, or `d` itself.
+pub fn origin_of(b: ir::Bundle, d: integer) -> integer {
+  def = b.data.definitions[d] ?? return d;
+  if !is_call_twin(def) {
+    return d;
+  }
+  at = def.name.find("@")!;
+  name = def.name[..at];
+  for o in b.data.definitions {
+    if o.name == name && o.source == def.source {
+      return o#index;
+    }
+  }
+  d
+}
+
+// Is `d` the cascade of a vector: made where the program holds one, and declared by no file?
+pub fn is_vector_cascade(b: ir::Bundle, d: integer) -> boolean {
+  if !is_synthesized_cascade(b, d) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  len(def.attributes) > 0 && unwrapped(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyVector
 }
 
 // `Data::is_synthesized_cascade`: a drop or copy cascade the compiler wrote.

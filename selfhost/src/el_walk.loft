@@ -21,6 +21,7 @@ use el_rows;
 use binds;
 use per_file;
 use syntax::*;
+use lex;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
 pub const AT = 4294967296;
@@ -232,6 +233,11 @@ fn groups(edges: vector<vector<integer>>) -> vector<integer> {
   comp
 }
 
+// Is `t` the word `test`, which a `#` before it makes a test's mark?
+fn names_test(t: lex::Tok) -> boolean {
+  match t { Ident { name } => name == "test", _ => false }
+}
+
 // `Parser::note_walk_item`: the header sweep read item `item`, the `seq`-th of its file; if it is
 // a function the sweep declared, index it, by where it starts: at its marks or its `pub`, or after
 // the `pub` of the file's first definition (`opens`), which the `use` region reads.
@@ -251,6 +257,10 @@ pub fn note_item(e: el::El, item: integer, seq: integer, opens: boolean) {
           },
           _ => {}
         }
+      }
+      // A `#test` before the function is no mark of its node, and the item starts there.
+      if start > 1 && names_test(e.p.src[start - 1]!) && (e.p.src[start - 2] is lex::Hash) {
+        start -= 2;
       }
       f = e.swept_fns["{e.source}\t{at}"];
       if f != null && e.walk_fns[f!.def] == null {

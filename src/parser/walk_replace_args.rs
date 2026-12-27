@@ -59,7 +59,7 @@ fn local_binds(code: &Value, vars: &Function, parser: &Parser) -> HashMap<u16, V
                 || vars.is_place_argument_link(*lhs))
             && !matches!(rhs.unspan(), Value::Null)
             && !is_walk_copy(rhs, vars)
-            && let Some(target) = parser.replace_place_of(rhs)
+            && let Some(target) = parser.replace_place_in(vars, rhs)
             && target.root != *lhs
         {
             let list = out.entry(*lhs).or_default();

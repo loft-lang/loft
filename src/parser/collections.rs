@@ -1498,6 +1498,11 @@ impl Parser {
     }
 
     pub(crate) fn keyed_field_site(&self, coll: &Value) -> Option<(u16, u16)> {
+        self.keyed_field_site_in(&self.vars, coll)
+    }
+
+    /// [`Self::keyed_field_site`] of an expression of the function whose variables are `vars`.
+    pub(crate) fn keyed_field_site_in(&self, vars: &Function, coll: &Value) -> Option<(u16, u16)> {
         let Value::Call(gf_nr, gf_args) =
             crate::use_analysis::through_null_arm(&self.data, coll).unspan()
         else {
@@ -1509,11 +1514,11 @@ impl Parser {
         let Value::Int(byte_off) = gf_args.get(1)?.unspan() else {
             return None;
         };
-        Some((self.holder_type(gf_args.first()?)?, *byte_off as u16))
+        Some((self.holder_type(vars, gf_args.first()?)?, *byte_off as u16))
     }
 
     /// The database type of the struct a field-access BASE evaluates to.
-    fn holder_type(&self, base: &Value) -> Option<u16> {
+    fn holder_type(&self, vars: &Function, base: &Value) -> Option<u16> {
         // An element of a `vector<S?>` is READ as `if <present> { payload } else { nullref }`
         // (loft#1367), so the walk meets an `If` where the schema names a record.  The read
         // answers as its present arm — `use_analysis::through_null_arm` is that question's one
@@ -1522,7 +1527,7 @@ impl Parser {
         // under its key.
         match crate::use_analysis::through_null_arm(&self.data, base).unspan() {
             Value::Var(v) => {
-                let d_nr = match self.vars.tp(*v).base() {
+                let d_nr = match vars.tp(*v).base() {
                     Type::Reference(d, _) => *d,
                     Type::RefVar(inner) => match inner.base() {
                         Type::Reference(d, _) => *d,
@@ -1544,7 +1549,7 @@ impl Parser {
                 {
                     return Some(*tp as u16);
                 }
-                let outer = self.holder_type(args.first()?)?;
+                let outer = self.holder_type(vars, args.first()?)?;
                 let Value::Int(off) = args.get(1)?.unspan() else {
                     return None;
                 };
@@ -1558,7 +1563,7 @@ impl Parser {
                     "OpVectorRef" | "OpVectorRefNullable" | "OpGetVector" | "OpGetVectorNullable"
                 ) =>
             {
-                let elem = self.vector_element_type(args.first()?)?;
+                let elem = self.vector_element_type(vars, args.first()?)?;
                 Some(self.database.key_owner(elem))
             }
             _ => None,
@@ -1567,10 +1572,10 @@ impl Parser {
 
     /// The database type of the ELEMENT of a vector expression — a local, or a struct field
     /// reached through [`Self::holder_type`].
-    fn vector_element_type(&self, vec: &Value) -> Option<u16> {
+    fn vector_element_type(&self, vars: &Function, vec: &Value) -> Option<u16> {
         match crate::use_analysis::through_null_arm(&self.data, vec).unspan() {
             Value::Var(v) => {
-                let Type::Vector(inner, _) = self.vars.tp(*v).base() else {
+                let Type::Vector(inner, _) = vars.tp(*v).base() else {
                     return None;
                 };
                 let d = self.data.type_def_nr(inner.base());
@@ -1581,7 +1586,7 @@ impl Parser {
                 (tp != u16::MAX).then_some(tp)
             }
             Value::Call(nr, args) if self.data.def(*nr).name() == "OpGetField" => {
-                let vec_tp = self.holder_type(vec)?;
+                let vec_tp = self.holder_type(vars, vec)?;
                 let _ = (nr, args);
                 let elem = self.database.content(vec_tp);
                 (elem != u16::MAX).then_some(elem)

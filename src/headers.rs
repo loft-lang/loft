@@ -1575,7 +1575,7 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
             continue;
         }
         let mut callees: Vec<u32> = Vec::new();
-        written_callees(data, d, data.def(d).code(), &mut Vec::new(), &mut callees);
+        written_callees(data, d, d, (&mut Vec::new(), &mut Vec::new()), &mut callees);
         // An operator has no body, so no edges past it: it is left out.
         let named: Vec<String> = callees
             .iter()
@@ -1595,18 +1595,29 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<Stri
     out
 }
 
-/// The functions `code`, a body of `d` or of a twin of it, calls as `d` was written: a twin
+/// The functions the body of `of`, `d` or a twin of it, calls as `d` was written: a twin
 /// `d`'s body was moved into (`f@hs`, `R-HostStore`'s split) is read in place, and a call of a
-/// twin of another function, or back to `d`'s own, is one of the function it is a twin of.  A
-/// twin is no declaration of the file and has no line of its own, so an edge to it would end
-/// there and hide the call cycle through it.
-fn written_callees(data: &Data, d: u32, code: &Value, twins: &mut Vec<u32>, out: &mut Vec<u32>) {
-    code.walk(&mut |v| {
+/// twin of another function, or back to `d` or to a twin still being read (`open`; `read` are
+/// all those met), is one of the function it is a twin of.  A twin is no declaration of the
+/// file and has no line of its own, so an edge to it would end there and hide the call cycle
+/// through it.
+fn written_callees(
+    data: &Data,
+    d: u32,
+    of: u32,
+    (open, read): (&mut Vec<u32>, &mut Vec<u32>),
+    out: &mut Vec<u32>,
+) {
+    data.def(of).code().walk(&mut |v| {
         let Value::Call(c, _) = v else { return };
         let origin = data.twins.origin_of(*c);
-        if origin == d && *c != d && !twins.contains(c) {
-            twins.push(*c);
-            written_callees(data, d, data.def(*c).code(), twins, out);
+        if origin == d && *c != d && !open.contains(c) {
+            if !read.contains(c) {
+                read.push(*c);
+                open.push(*c);
+                written_callees(data, d, *c, (&mut *open, &mut *read), out);
+                open.pop();
+            }
         } else if !out.contains(&origin) {
             out.push(origin);
         }

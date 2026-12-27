@@ -38,6 +38,12 @@ impl Parser {
     /// call answers a fresh or computed value, not an assignable place in a frame variable, so no
     /// `=` write can replace it.
     pub(crate) fn replace_place_of(&self, node: &Value) -> Option<ReplacePlace> {
+        self.replace_place_in(&self.vars, node)
+    }
+
+    /// [`Self::replace_place_of`] for an expression of the function whose variables are `vars`:
+    /// a field's struct is the declared type of the variable it is read through.
+    pub(crate) fn replace_place_in(&self, vars: &Function, node: &Value) -> Option<ReplacePlace> {
         let inner = crate::use_analysis::through_null_arm(&self.data, node).unspan();
         // `@FR-I-Position` — `x!` lowers to `{#ncr _ncr = x; if !_ncr panic; _ncr }`, whose
         // value on the path that goes on is `x` itself: the unwrap names `x`'s place, so a
@@ -49,15 +55,15 @@ impl Parser {
             && matches!(test.unspan(), Value::If(_, _, e) if matches!(e.unspan(), Value::Null))
             && matches!(tail.unspan(), Value::Var(tv) if tv == tmp)
         {
-            return self.replace_place_of(rhs);
+            return self.replace_place_in(vars, rhs);
         }
         // The unwrap of a whole local checks the local itself and binds no temp.
         if let Some(local) = crate::use_analysis::discharged_variable(inner) {
-            return self.replace_place_of(local);
+            return self.replace_place_in(vars, local);
         }
         // `x?` reads the local where it is present and a value of its own where it is not.
         if let Some(local) = crate::use_analysis::defaulted_local(&self.data, inner) {
-            return self.replace_place_of(local);
+            return self.replace_place_in(vars, local);
         }
         match inner {
             // A field of an OPEN instance, deferred to each monomorph (`Parser::TV_FIELD`): the
@@ -67,7 +73,7 @@ impl Parser {
                 let [Value::Int(open), Value::Int(f_nr), receiver] = bl.operators.as_slice() else {
                     return None;
                 };
-                let mut p = self.replace_place_of(receiver)?;
+                let mut p = self.replace_place_in(vars, receiver)?;
                 p.steps.push(PlaceStep::OpenField {
                     open: u32::try_from(*open).ok()?,
                     f_nr: u16::try_from(*f_nr).ok()?,
@@ -89,13 +95,14 @@ impl Parser {
             Value::Call(d, args) if !args.is_empty() => {
                 let name = self.data.def(*d).name();
                 if matches!(name, "OpVarRef" | "OpCreateStack") {
-                    return self.replace_place_of(&args[0]);
+                    return self.replace_place_in(vars, &args[0]);
                 }
                 if matches!(name, "OpGetField" | "OpGetDbRef") {
-                    let mut p = self.replace_place_of(&args[0])?;
+                    let mut p = self.replace_place_in(vars, &args[0])?;
                     let offset = const_u16(args.get(1))?;
                     let struct_tp = if name == "OpGetField" {
-                        self.keyed_field_site(inner).map_or(u16::MAX, |(st, _)| st)
+                        self.keyed_field_site_in(vars, inner)
+                            .map_or(u16::MAX, |(st, _)| st)
                     } else {
                         u16::MAX
                     };
@@ -110,7 +117,7 @@ impl Parser {
                         | "OpVectorRefNullable"
                         | "OpGetRecord"
                 ) {
-                    let mut p = self.replace_place_of(&args[0])?;
+                    let mut p = self.replace_place_in(vars, &args[0])?;
                     p.steps.push(PlaceStep::Element);
                     return Some(p);
                 }
@@ -658,7 +665,7 @@ impl Parser {
         let full_code = &def.code;
         let vars = &def.variables;
         let fnref_targets = collect_fnref_targets(full_code);
-        let clos_builds = collect_closure_builds(full_code, &self.data, self);
+        let clos_builds = collect_closure_builds(full_code, &self.vars, &self.data, self);
         let mut found = Vec::new();
         let empty_links = HashMap::default();
         let links_map = links.unwrap_or(&empty_links);
@@ -1003,7 +1010,7 @@ impl Parser {
     ) -> Vec<(u32, ReplacePlace)> {
         let def = self.data.def(d_nr);
         let fnref_targets = collect_fnref_targets(code);
-        let clos_builds = collect_closure_builds(code, &self.data, self);
+        let clos_builds = collect_closure_builds(code, &self.vars, &self.data, self);
         let mut out = Vec::new();
 
         walk_lined_ir(code, def.position.line, &mut |node, line| {
@@ -1734,7 +1741,7 @@ pub(crate) fn collect_local_links(
             && matches!(vars.tp(*lhs).base(), Type::RefVar(_))
             && !matches!(rhs.unspan(), Value::Null)
         {
-            let target = parser.replace_place_of(rhs);
+            let target = parser.replace_place_in(vars, rhs);
             out.entry(*lhs)
                 .and_modify(|prev| {
                     if *prev != target {
@@ -1774,7 +1781,9 @@ pub(super) fn collect_local_view_aliases(
                 Value::Block(bl) if bl.name == "iter next" => bl.operators.last().unwrap_or(rhs),
                 _ => &**rhs,
             };
-            let target = parser.replace_place_of(read).filter(|p| p.root != *lhs);
+            let target = parser
+                .replace_place_in(vars, read)
+                .filter(|p| p.root != *lhs);
             out.entry(*lhs)
                 .and_modify(|prev| {
                     if *prev != target {
@@ -2018,6 +2027,7 @@ fn handed_closure_replaces(
 
 pub(crate) fn collect_closure_builds(
     code: &Value,
+    vars: &Function,
     data: &Data,
     parser: &Parser,
 ) -> HashMap<u16, HashMap<u16, ReplacePlace>> {
@@ -2030,7 +2040,7 @@ pub(crate) fn collect_closure_builds(
             && let Value::Var(clos) = args[0].unspan()
             && let Value::Int(off) = args[1].unspan()
             && let Ok(off_u16) = u16::try_from(*off)
-            && let Some(pl) = parser.replace_place_of(&args[2])
+            && let Some(pl) = parser.replace_place_in(vars, &args[2])
         {
             out.entry(*clos).or_default().entry(off_u16).or_insert(pl);
         }

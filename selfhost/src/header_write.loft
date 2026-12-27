@@ -175,7 +175,7 @@ pub fn own_of(b: ir::Bundle, source: integer) -> vector<integer> {
     }
     // Skip what the program makes for its own calls — spelled types, their variants and cascades,
     // a generic's instance, a copy for one call shape — and DT_VECTOR (6) and DT_UNKNOWN (0).
-    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || per_file::is_call_twin(d) || per_file::is_cascade_of_spelled_type(b, d#index) || d.def_type == 6 || d.def_type == 0 {
+    if is_spelled_def(d) || is_spelled_variant(b, d) || per_file::is_instance(d) || per_file::is_call_twin(d) || per_file::is_cascade_of_spelled_type(b, d#index) || per_file::is_vector_cascade(b, d#index) || d.def_type == 6 || d.def_type == 0 {
       continue;
     }
     out += [d#index];
@@ -477,6 +477,33 @@ pub fn variant_key(b: ir::Bundle, label: text, def: ir::Definition) -> text {
 // The key prefix of a generic's instance.
 pub const INSTANCE = "instance:";
 
+// `headers::written_callees`: the functions the body of `of`, `d` or a copy of it, calls as `d`
+// was written, added to `out`.  A copy `d`'s body was moved into is read in place, and a call of
+// another function's copy, or back to `d` or to a copy still being read (`open`; `read` are all
+// those met), is one of the function it is a copy of.
+#recursive "a copy enters `read` before its body is read, and is read once"
+fn written_callees(b: ir::Bundle, d: integer, of: integer, open: vector<integer>, read: &vector<integer>, out: &vector<integer>) {
+  for n in b.data.definitions[of]!.code {
+    for c in call_groups::callees_of(n) {
+      o = per_file::origin_of(b, c);
+      if o == d && c != d && !open.contains(c) {
+        if !read.contains(c) {
+          read += [c];
+          written_callees(b, d, c, open + [c], read, out);
+        }
+      } else if !out.contains(o) {
+        out += [o];
+      }
+    }
+  }
+}
+
+// The key a `@calls` line names function `d_nr` by (`Keys::def`).
+fn callee_key(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer) -> text {
+  def = b.data.definitions[d_nr] ?? return "";
+  variant_key(b, lib_ids::label_of_source(tn, b, def.source), def)
+}
+
 // `headers::instance_template`: the template generic instance `def` was made from
 // (`i_<LEN><bindings>_<template>`, a library's with `@<library>` in its bindings), -1 for none.
 fn instance_template(tn: lib_ids::TypeNames, b: ir::Bundle, def: ir::Definition) -> integer {
@@ -517,7 +544,7 @@ fn make_stub(tn: lib_ids::TypeNames, b: ir::Bundle, d_nr: integer, dm: hash<DefM
   st.name = stub_key_of(tn, b, d_nr);
   st.source = STUB_SOURCE;
   st.code = [];
-  st.known_type = remap_tp_nr(tm, orig.known_type);
+  st.known_type = 65535;
   // A variant of a made enum is found under the enum its reader makes.
   // An instance keeps its parameter types and names its template, which its reader makes it from.
   template = instance_template(tn, b, orig);
@@ -953,7 +980,10 @@ fn write_header_for_source(
     rd = ref_defs[idx]!;
     idx += 1;
     if rd >= 0 && rd < len(b.data.definitions) && !own_defs.contains(rd) && is_spelled_def(b.data.definitions[rd]!) {
-      collect_refs_def(b.data.definitions[rd]!, false, nums, ref_defs, ref_tps);
+      // Its key names the stub, so its own type number is not written (`headers::stub`).
+      named = b.data.definitions[rd]!;
+      named.known_type = 65535;
+      collect_refs_def(named, false, nums, ref_defs, ref_tps);
       of = nullable_of(b, b.data.definitions[rd]!);
       if of >= 0 && !ref_defs.contains(of) {
         ref_defs += [of];
@@ -1099,7 +1129,8 @@ fn write_header_for_source(
     fact_lines += ["@value {values.join(" ")}"];
   }
   // The generics' type variables.  A reader needs no line to know one: its declaration says it.
-  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) { "{d#index}" }];
+  // A closure that captures nothing has a record without fields too, which is no type variable.
+  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) && !b.data.definitions[d]!.name.starts_with("__closure") { "{d#index}" }];
   if len(holders) > 0 {
     fact_lines += ["@holders {holders.join(" ")}"];
   }
@@ -1129,13 +1160,16 @@ fn write_header_for_source(
         fact_lines += ["@writes {i} {[for p in ws { "{p}" }].join(" ")}"];
       }
       // `@calls <i> <own_key> <callee_keys...>` (@PLN249 B18 step 1): direct non-operator callees.
-      own_fk = lib_ids::fn_key(tn, b, d_nr);
+      own_fk = callee_key(tn, b, d_nr);
       callees: vector<text> = [];
-      for cd in call_groups::callees_of(def.code[0]!) {
+      called: vector<integer> = [];
+      read_copies: vector<integer> = [];
+      written_callees(b, d_nr, d_nr, [], read_copies, called);
+      for cd in called {
         if cd >= 0 && cd < len(b.data.definitions) {
           cdef = b.data.definitions[cd]!;
           if cdef.def_type == 1 && !cdef.name.starts_with("Op") {
-            cfk = lib_ids::fn_key(tn, b, cd);
+            cfk = callee_key(tn, b, cd);
             if cfk != "" && !callees.contains(cfk) {
               callees += [cfk];
             }

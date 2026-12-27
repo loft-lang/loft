@@ -6,8 +6,11 @@ reads each at the site named; loft in loft is brought to the same.  A line is do
 written AND read there.
 
 `own::placed_fact(b, d, name)` answers a `@fact` line from the bundle, so any pass can ask:
-null for a function that is not placed, `ABSENT` where the header is silent, else the answer.  The
-elaborator asks with `parsed` set, for the body as it was before the scope pass.
+null for a function that is not placed, `ABSENT` where the header is silent, else the answer.
+
+A fact is about the final body.  Where the body as parsed answered otherwise, the header has a
+second line, `@fact <i> <name>@p =<answer>` (`-` for no answer), and a pass before the scope pass
+reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no such line.
 
 ## Checks
 
@@ -29,7 +32,7 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 | `vector_writes` | `scopes/args.rs` | written and read | |
 | `fills_buffer`, `returns_non_sentinel`, `c_refuses` | `opt/`, `c/emit_per_file` | written and read | |
 | `disturbs`, `removes` | `scopes/disturbance.rs` | written and read | `scopes_disturbance` |
-| `walk_effects` | `parser/walk_position.rs` | written and read; loft in loft names the struct a field sits in (`g0=F8.Acc`) where Rust writes the offset alone (`g0=F8`): Rust's pass over the whole program resolves a place without its function's variables. The two match alike, an unnamed struct taking the other side's, so no answer hangs on it; Rust is to name it too | `parser_walk_position` |
+| `walk_effects` | `parser/walk_position.rs` | written and read; a field step names the struct it sits in (`g0=F8.Acc`), read from the variables of the function the place is in | `parser_walk_position` |
 | `keeps_closure` | `parser/closure_flow.rs` | written and read | `parser_closure_flow` |
 | `compound` | `parser/compound_place.rs` | written and read | `parser_compound_place` |
 | `frame_records` | `capture_takeover.rs` | written and read | `capture_takeover` |
@@ -58,3 +61,13 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 | `@swept` | open, step 3f |
 | `@components` | a fixed 0: loft in loft binds no native component (`[native] component`), so no header of it can be out of date for one; it is written with that support |
 | the optimiser's `loft_defined` questions (`opt_vr_disturb`, `opt_append_twin`, `opt_range`) | settled: each asks as Rust's does; what `out_of_sight` answers is step 5k |
+
+## Open
+
+Differences between the two halves' headers over the language suite's programs, each placed as a
+library.  The two switches of step 4 change none of them.
+
+- `@swept`: step 3f.
+- A literal vector of records: Rust answers it from a constant (`OpConstRef`), loft in loft builds
+  it, so the function's return class and the type keys of its file differ (`(R-Const)`).
+- `@fact par_write`: a refusal through a generic's instance is worded by its instance.

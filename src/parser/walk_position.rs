@@ -281,7 +281,12 @@ impl Parser {
                 if crate::env_once!(std::env::var_os("LOFT_NO_WALK_CLOSURE_BUILDS").is_some()) {
                     HashMap::default()
                 } else {
-                    collect_closure_builds(&code_snapshot, &self.data, self)
+                    collect_closure_builds(
+                        &code_snapshot,
+                        &self.data.def(d_nr).variables,
+                        &self.data,
+                        self,
+                    )
                 };
             let def = self.data.def(d_nr);
             let is_coroutine = matches!(def.returned.base(), Type::Iterator(..));
@@ -500,11 +505,11 @@ impl Parser {
         // The places as the call writes them, when they share a root there: their record is
         // typed through the variables the call names.  Otherwise through every alias.
         let written = |v: &Value| {
-            self.replace_place_of(v)
+            self.replace_place_in(vars, v)
                 .map(|raw| resolve_place_links(&raw, links))
         };
         let full = |v: &Value| {
-            self.replace_place_of(v)
+            self.replace_place_in(vars, v)
                 .map(|raw| resolve_full_place(&raw, links, aliases))
         };
         let (pa, pb) = match (written(a), written(b)) {
@@ -876,7 +881,7 @@ impl Parser {
                         let places = args
                             .iter()
                             .map(|a| {
-                                self.replace_place_of(a)
+                                self.replace_place_in(&def.variables, a)
                                     .filter(|p| def.variables.is_argument(p.root))
                             })
                             .collect();
@@ -1186,7 +1191,7 @@ impl Parser {
                                 && let Some(v) = cargs.first()
                             {
                                 has_walk = true;
-                                if let Some(raw) = self.replace_place_of(v) {
+                                if let Some(raw) = self.replace_place_in(&def.variables, v) {
                                     let d1 = resolve_place_links(&raw, &links).steps.len();
                                     let named = named.get_or_insert_with(|| {
                                         collect_definition_places(&def.code, &def.variables, self)
@@ -1286,6 +1291,7 @@ impl Parser {
             let mut moves = Vec::new();
             let mut grows = Vec::new();
             self.collect_direct_node_effects(
+                &def.variables,
                 &def.code,
                 links,
                 aliases,
@@ -1328,6 +1334,7 @@ impl Parser {
                 let links = fn_links.get(&d_nr);
                 let aliases = fn_aliases.get(&d_nr);
                 let (cr, cm, cg) = self.collect_call_effects(
+                    &def.variables,
                     d_nr,
                     &def.code,
                     &reorder_map,
@@ -1387,6 +1394,7 @@ impl Parser {
 
     fn collect_direct_node_effects(
         &self,
+        vars: &Function,
         subtree: &Value,
         links: &HashMap<u16, ReplacePlace>,
         aliases: &HashMap<u16, ReplacePlace>,
@@ -1400,7 +1408,7 @@ impl Parser {
             };
             if is_stdlib_reorder_fn(&self.data, *d) {
                 if let Some(arg0) = args.first()
-                    && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                    && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                 {
                     push_unique(reorders, p.clone());
                     push_unique(moves, p);
@@ -1411,7 +1419,7 @@ impl Parser {
             match name {
                 "OpSortVector" | "OpReverseVector" => {
                     if let Some(arg0) = args.first()
-                        && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                        && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                     {
                         push_unique(reorders, p.clone());
                         push_unique(moves, p);
@@ -1421,7 +1429,7 @@ impl Parser {
                 | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove"
                 | "OpClearKeyed" | "OpSetKeyed" => {
                     if let Some(arg0) = args.first()
-                        && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                        && let Some(p) = self.resolve_vec_place(vars, arg0, links, aliases)
                     {
                         push_unique(moves, p.clone());
                         push_unique(grows, p);
@@ -1429,7 +1437,7 @@ impl Parser {
                 }
                 "OpRemove" => {
                     if let Some(arg1) = args.get(1)
-                        && let Some(p) = self.resolve_vec_place(arg1, links, aliases)
+                        && let Some(p) = self.resolve_vec_place(vars, arg1, links, aliases)
                     {
                         push_unique(moves, p.clone());
                         push_unique(grows, p);
@@ -1444,7 +1452,7 @@ impl Parser {
                     || name == "OpAppendTextBytes"
                     || name.starts_with("OpPush") =>
                 {
-                    if let Some(p) = self.resolve_op_vec_place(name, args, links, aliases) {
+                    if let Some(p) = self.resolve_op_vec_place(vars, name, args, links, aliases) {
                         push_unique(grows, p);
                     }
                 }
@@ -1459,6 +1467,7 @@ impl Parser {
     )]
     fn collect_call_effects(
         &self,
+        vars: &Function,
         d_nr: u32,
         subtree: &Value,
         reorder_map: &EffectMap,
@@ -1479,7 +1488,7 @@ impl Parser {
             (&env.fnref_targets, &env.clos_builds)
         } else {
             own_refs = collect_fnref_targets(&def.code);
-            own_builds = collect_closure_builds(&def.code, &self.data, self);
+            own_builds = collect_closure_builds(&def.code, &def.variables, &self.data, self);
             (&own_refs, &own_builds)
         };
         let empty = HashMap::default();
@@ -1497,6 +1506,7 @@ impl Parser {
                     (grow_map, &mut cg),
                 ] {
                     self.map_callee_effects(
+                        vars,
                         *callee,
                         args,
                         u16::MAX,
@@ -1526,6 +1536,7 @@ impl Parser {
                             (grow_map, &mut cg),
                         ] {
                             self.map_callee_effects(
+                                vars,
                                 t,
                                 &[],
                                 clos_var,
@@ -1562,6 +1573,7 @@ impl Parser {
                             (grow_map, &mut cg),
                         ] {
                             self.map_callee_effects(
+                                vars,
                                 target_d,
                                 args,
                                 clos_var,
@@ -1586,6 +1598,7 @@ impl Parser {
     )]
     fn map_callee_effects(
         &self,
+        vars: &Function,
         callee: u32,
         args: &[Value],
         clos_var: u16,
@@ -1610,7 +1623,7 @@ impl Parser {
                     push_unique(out, composed);
                 }
             } else if let Some(arg) = args.get(*slot as usize)
-                && let Some(base) = self.replace_place_of(arg)
+                && let Some(base) = self.replace_place_in(vars, arg)
             {
                 let composed = resolve_full_place(&base.with_suffix_slice(steps), links, aliases);
                 push_unique(out, composed);
@@ -1620,22 +1633,24 @@ impl Parser {
 
     fn resolve_vec_place(
         &self,
+        vars: &Function,
         expr: &Value,
         links: &HashMap<u16, ReplacePlace>,
         aliases: &HashMap<u16, ReplacePlace>,
     ) -> Option<ReplacePlace> {
-        let raw = self.replace_place_of(expr)?;
+        let raw = self.replace_place_in(vars, expr)?;
         Some(resolve_full_place(&raw, links, aliases))
     }
 
     fn resolve_op_vec_place(
         &self,
+        vars: &Function,
         name: &str,
         args: &[Value],
         links: &HashMap<u16, ReplacePlace>,
         aliases: &HashMap<u16, ReplacePlace>,
     ) -> Option<ReplacePlace> {
-        let mut p = self.resolve_vec_place(args.first()?, links, aliases)?;
+        let mut p = self.resolve_vec_place(vars, args.first()?, links, aliases)?;
         if matches!(name, "OpNewRecord" | "OpNewRecordNP")
             && let Some(Value::Int(ptp)) = args.get(1).map(Value::unspan)
             && let Some(Value::Int(fld)) = args.get(2).map(Value::unspan)
@@ -2173,6 +2188,7 @@ impl Parser {
         let mut dummy_m = Vec::new();
         let mut dummy_g = Vec::new();
         self.collect_direct_node_effects(
+            &self.vars,
             stmt,
             &env.links,
             &env.aliases,
@@ -2181,6 +2197,7 @@ impl Parser {
             &mut dummy_g,
         );
         let (cr, _, _) = self.collect_call_effects(
+            &self.vars,
             env.d_nr,
             stmt,
             env.reorder_map,
@@ -2681,7 +2698,7 @@ impl Parser {
         let insert = self.data.def_nr("OpInsertVector");
         let remove = self.data.def_nr("OpRemoveVector");
         let reaches = |arg: Option<&Value>| {
-            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+            arg.and_then(|a| self.resolve_vec_place(&self.vars, a, &env.links, &env.aliases))
                 .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
         };
         let mut ok = true;
@@ -2741,7 +2758,7 @@ impl Parser {
         if !ok || inserts != set_inserts {
             return None;
         }
-        let hp = self.resolve_vec_place(&Value::Var(*h), &env.links, &env.aliases)?;
+        let hp = self.resolve_vec_place(&self.vars, &Value::Var(*h), &env.links, &env.aliases)?;
         is_strict_holder_prefix(&hp, src_places, &self.database).then_some((*h, hp))
     }
 
@@ -2853,6 +2870,7 @@ impl Parser {
         let mut call_grows = Vec::new();
         for s in body_stmts {
             let (_, cm, cg) = self.collect_call_effects(
+                &self.vars,
                 env.d_nr,
                 s,
                 env.reorder_map,
@@ -2938,7 +2956,7 @@ impl Parser {
                     && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == own_iter_var);
                 if !is_own_whole_remove
                     && let Some(arg1) = args.get(1)
-                    && let Some(p) = self.resolve_vec_place(arg1, &env.links, &env.aliases)
+                    && let Some(p) = self.resolve_vec_place(&self.vars, arg1, &env.links, &env.aliases)
                 {
                     push_unique(moves, p.clone());
                     push_unique(grows, p);
@@ -2963,7 +2981,7 @@ impl Parser {
                 | "OpClearKeyed"
                 | "OpSetKeyed" => {
                     if let Some(arg0) = args.first()
-                        && let Some(p) = self.resolve_vec_place(arg0, &env.links, &env.aliases)
+                        && let Some(p) = self.resolve_vec_place(&self.vars, arg0, &env.links, &env.aliases)
                     {
                         push_unique(moves, p.clone());
                         push_unique(grows, p);
@@ -2979,7 +2997,7 @@ impl Parser {
                     || name.starts_with("OpPush") =>
                 {
                     if let Some(p) =
-                        self.resolve_op_vec_place(name, args, &env.links, &env.aliases)
+                        self.resolve_op_vec_place(&self.vars, name, args, &env.links, &env.aliases)
                     {
                         push_unique(grows, p);
                     }
@@ -3279,7 +3297,7 @@ impl Parser {
         let insert = self.data.def_nr("OpInsertVector");
         let remove = self.data.def_nr("OpRemoveVector");
         let reaches = |arg: Option<&Value>| {
-            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+            arg.and_then(|a| self.resolve_vec_place(&self.vars, a, &env.links, &env.aliases))
                 .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
         };
         let mut ok = true;
@@ -3416,7 +3434,7 @@ impl Parser {
                     && let Some(vector) = args.first().map(Value::unspan)
                     && !out.contains(vector)
                     && self
-                        .resolve_vec_place(vector, &env.links, &env.aliases)
+                        .resolve_vec_place(&self.vars, vector, &env.links, &env.aliases)
                         .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
                     && self.names_exactly(vector, vec_expr, body, env)
                 {
@@ -3487,7 +3505,7 @@ impl Parser {
             let walked: Vec<Value> = args
                 .iter()
                 .filter(|a| {
-                    self.resolve_vec_place(a, &env.links, &env.aliases)
+                    self.resolve_vec_place(&self.vars, a, &env.links, &env.aliases)
                         .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
                         && self.names_exactly(a, vec_expr, body, env)
                 })
@@ -3557,7 +3575,7 @@ impl Parser {
             return !slice && super::walk_follow::names_walked(args.first(), names);
         }
         args.first()
-            .and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+            .and_then(|a| self.resolve_vec_place(&self.vars, a, &env.links, &env.aliases))
             .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
     }
 
@@ -4249,7 +4267,9 @@ fn collect_places(
             && !super::walk_replace::is_walk_copy(rhs, vars)
             && (plain_binds || !crate::scopes::plain_bind(vars, *lhs, rhs))
         {
-            let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
+            let target = parser
+                .replace_place_in(vars, rhs)
+                .filter(|p| p.root != *lhs);
             out.entry(*lhs)
                 .and_modify(|prev| {
                     if *prev != target {
