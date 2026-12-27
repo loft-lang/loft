@@ -702,6 +702,12 @@ now.
 
 ### New
 
+**`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
+exists, so a program that saves had to delete the old file first, and a stop between the two left none.
+With `over: true` the new file takes the place of the old one by the rename of the operating system.
+Without it nothing changes, and a directory is never replaced.  `move` passed as a function value has three
+parameters now: where a `fn(text, text) -> FileResult` is wanted, write a function that calls it (#3237).
+
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
 too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
 `#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to

@@ -281,6 +281,8 @@
         const to = under(toFd, toPtr, toLen);
         if (from === null || to === null) return BADF;
         if (!pageFS.exists(from)) return NOENT;
+        // The page's files move; a directory does not, and is not replaced by a file.
+        if (pageFS.isDirectory(from) || pageFS.isDirectory(to)) return ISDIR;
         pageFS.move(from, to);
         persist();
         return 0;

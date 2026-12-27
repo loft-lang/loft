@@ -180,6 +180,8 @@ class LoftPageFS {
   move(from, to) {
     const bytes = this.read(from);
     if (bytes === null) throw new Error(`not found: ${from}`);
+    // A file moved to where it lies stays: written and then deleted, it would be gone.
+    if (this.resolve(from) === this.resolve(to)) return;
     this.write(to, bytes);
     this.delete(from);
   }

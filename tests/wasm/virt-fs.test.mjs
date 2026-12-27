@@ -55,6 +55,17 @@ test('move renames file', () => {
   assert(fs.readText('/new.txt') === 'content');
 });
 
+test('move replaces a file, and a file moved to where it lies stays', () => {
+  const fs = new VirtFS();
+  fs.writeText('/save.txt', 'old');
+  fs.writeText('/save.new', 'new');
+  fs.move('/save.new', '/save.txt');
+  assert(!fs.exists('/save.new'));
+  assert(fs.readText('/save.txt') === 'new');
+  fs.move('/save.txt', '/save.txt');
+  assert(fs.readText('/save.txt') === 'new');
+});
+
 test('mkdir fails without parent', () => {
   const fs = new VirtFS();
   assert.throws(() => fs.mkdir('/a/b/c'));
