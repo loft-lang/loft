@@ -93,6 +93,38 @@ impl Parser {
         (self.element_value_type(&stored) != stored).then_some(stored)
     }
 
+    /// The element a literal is built for where `expected` is the `vector<T?>` of a template being
+    /// called ([`Parser::open_literal`]): its items say what `T` is, the parameter that each of
+    /// them may be absent.  `None` for every other type.
+    pub(crate) fn open_literal_element(&self, expected: &Type) -> Option<Type> {
+        let Type::Vector(elem, _) = expected.base() else {
+            return None;
+        };
+        let holds = match elem.base() {
+            Type::Reference(holder, _) => self.data.element_holder_var(*holder).is_some(),
+            _ => self.open_literal_element(elem).is_some(),
+        };
+        (holds && !self.seeds_vector_hint(expected)).then(|| (**elem).clone())
+    }
+
+    /// The type an item typed `item` gives the element `open` of such a literal: the element a
+    /// written `vector<τ?>` has where `open` is the template's `T?`, else `item` itself.
+    pub(crate) fn open_literal_item(&mut self, open: Option<&Type>, item: &Type) -> Type {
+        match open.map(Type::base) {
+            Some(Type::Reference(..)) if !item.is_unknown() => {
+                // A variant's literal is a value of its enum.
+                let value = match item.base() {
+                    Type::Reference(v, _) if self.data.def(*v).def_type == DefType::EnumValue => {
+                        Type::Enum(self.data.def(*v).parent, true, Deps::none())
+                    }
+                    other => other.without_deps(),
+                };
+                self.data.element_binding(&mut self.lexer, value)
+            }
+            _ => item.clone(),
+        }
+    }
+
     /// The type of the VALUE an element of type `elem` holds: `S?` for one stored tagged
     /// (`@FR-L-Null-Tag`), `T?` for a template's (`Self::element_type`), else `elem` itself.
     pub(crate) fn element_value_type(&self, elem: &Type) -> Type {

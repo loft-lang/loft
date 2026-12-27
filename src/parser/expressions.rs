@@ -6553,7 +6553,7 @@ use a separate collection or add after the loop"
             };
             loop {
                 if self
-                    .parse_item(elm, &mut item_tp, true, &mut items)
+                    .parse_item(elm, &mut item_tp, true, None, &mut items)
                     .is_some()
                 {
                     // The item ended the literal, its `]` read.

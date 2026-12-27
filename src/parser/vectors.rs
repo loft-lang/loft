@@ -1285,7 +1285,11 @@ impl Parser {
             // A literal that is the RECEIVER of a chain (`[1, 2].map(…)`) is not the value the
             // expected type describes, so it takes none (`Lexer::peek_literal_receiver`); a
             // scan that cannot tell keeps the hint.
-            let hint = if is_collection(&self.expected)
+            let open = self
+                .open_literal_element(&self.expected)
+                .filter(|_| self.lexer.peek_literal_receiver() != Some(true));
+            let hint = if open.is_none()
+                && is_collection(&self.expected)
                 && (self.lexer.peek_token("]") || is_keyed(&self.expected))
             {
                 self.expected.without_deps()
@@ -1427,6 +1431,7 @@ impl Parser {
             } else {
                 &*parent_tp
             };
+            self.open_literal = open.filter(|_| elem_tp.is_unknown());
             let t = self.parse_vector(elem_tp, val, lit_parent);
             // The field half of the post-parse recognition: record it for pass 2, and mint
             // the accumulator pass 2 will build in, so both passes number their temps alike.
@@ -4835,6 +4840,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         block: bool,
         parent_tp: &Type,
     ) -> Type {
+        let open = self.open_literal.take();
         // The same question `parse_vector` asks of this type before handing it over: is the
         // element type the destination's (a typed local, a field, a parameter, a return) or
         // still to be inferred from the body?
@@ -5158,10 +5164,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
         elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
+        let body_known =
+            !elem_type.is_unknown() && !crate::data::Data::type_has_unresolved(&elem_type);
         // `@FR-L-Null-Tag`, `@FR-I-Comp` — a comprehension no type was declared for is a vector of
         // what its body yields: a body that yields `S?` fills the element a written `vector<S?>`
         // has, as `integer?` fills its own.  Kept dense, a null became an `S` of zeroes.
-        let (nullable_hint, value_tp) = match self.nullable_record_element(&elem_type) {
+        let stored = if open.is_some() && body_known {
+            let stored = self.open_literal_item(open.as_ref(), &elem_type);
+            elem_type = Type::optional(elem_type);
+            (self.element_value_type(&stored) != stored).then_some(stored)
+        } else {
+            self.nullable_record_element(&elem_type)
+        };
+        let (nullable_hint, value_tp) = match stored {
             Some(stored) if !declared => {
                 *in_t = stored;
                 (true, elem_type.without_deps())
@@ -5500,23 +5515,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         )
     }
 
-    /// `@FR-T-Record` — `_comp_N` holds a comprehension body's tuple for the step before its
+    /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
+    ///
+    /// `@FR-T-Record` — it holds a tuple for the step before its
     /// members are copied into `_elm_N`.  `text` members stay dep-free like `in_t`
     /// (`tuple_owns_text` is false on compiler temporaries), while store-backed members keep any
     /// frame borrow from `body_tp` so `tuple_owned_elem_frees` does not release a body work-ref or
     /// outer local at iteration end.
-    fn comprehension_tuple_slot_type(in_t: &Type, body_tp: &Type) -> Type {
+    fn comprehension_slot_type(in_t: &Type, body_tp: &Type) -> Type {
         match in_t {
-            Type::Optional(inner) => {
-                Type::optional(Self::comprehension_tuple_slot_type(inner, body_tp))
-            }
+            Type::Optional(inner) => Type::optional(Self::comprehension_slot_type(inner, body_tp)),
             Type::Tuple(in_elems) => match body_tp.base() {
                 Type::Tuple(body_elems) if in_elems.len() == body_elems.len() => Type::Tuple(
                     in_elems
                         .iter()
                         .zip(body_elems.iter())
                         .map(|(ie, be)| match ie.base() {
-                            Type::Tuple(_) => Self::comprehension_tuple_slot_type(ie, be),
+                            Type::Tuple(_) => Self::comprehension_slot_type(ie, be),
                             Type::Text(_) => ie.clone(),
                             Type::Reference(_, d) if d.is_pointer_marker() => ie.clone(),
                             _ if !be.depend().is_empty() => ie.with_deps_of(be),
@@ -5526,6 +5541,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 ),
                 _ => in_t.clone(),
             },
+            // `@FR-B-Copy` — a declared element type states no borrow, so the slot takes the one
+            // its value has: read as an owner, it released the source's own element.
+            Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+                if in_t.depend().is_empty() =>
+            {
+                in_t.with_deps_of(body_tp)
+            }
             _ => in_t.clone(),
         }
     }
@@ -5620,7 +5642,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Value::Block(bl) => {
                 let raw = bl.result.clone().unrewritten();
                 if slot_tp == *in_t {
-                    Self::comprehension_tuple_slot_type(&slot_tp, &raw)
+                    Self::comprehension_slot_type(&slot_tp, &raw)
                 } else {
                     slot_tp.with_deps_of(&raw)
                 }
@@ -5873,97 +5895,113 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             _ => body,
         };
         lp.push(v_set(comp_var, body));
-        lp.push(v_set(
-            elm,
-            self.cl(
-                "OpNewRecord",
-                &[vec_expr.clone(), known.clone(), fld.clone()],
-            ),
-        ));
-        // A NESTED comprehension's body is a vector (a 12-byte
-        // DbRef handle).  The scalar `set_field(usize::MAX)` path emits `OpSetInt4`
-        // (4 of 12 bytes) → eval-stack skew → garbage rec-id into the locked
-        // CONST_STORE.  Deep-copy the inner record instead.  Scalar elements keep
-        // `set_field`.  @FR-N-Shape: the shape is asked of the peeled element, so a
-        // `vector<vector<T>?>` body takes this arm too — asked of `Optional(Vector)` it fell
-        // to `set_field`, which stored the DbRef as a 4-byte int.
-        if let (Type::Vector(_, _), nullable) = in_t.peel_optional() {
-            lp.push(self.cl(
-                "OpSetInt4",
-                &[Value::Var(elm), Value::Int(0), Value::Int(0)],
-            ));
-            // The ELEMENT type of the outer vector — one derivation, shared with
-            // the `+=` append and the slice.  Deriving it as
-            // `vector(db_type(inner))` re-entered `db_type`'s scalar arm, which
-            // sizes a narrow int as if it were nullable (`u8` -> 2, `u16` -> 4 ->
-            // plain `integer`) and so named a DIFFERENT row than the one the
-            // element was written into (loft#624 nested).
-            let type_nr = Value::Int(i32::from(
-                self.data
-                    .vector_element_type(in_t, &mut self.database)
-                    .unwrap_or(u16::MAX),
-            ));
-            let copy = self.cl(
-                "OpCopyRecord",
-                &[Value::Var(comp_var), Value::Var(elm), type_nr],
-            );
-            if nullable {
-                // A null body leaves the element ABSENT (`DbRef::ABSENT_REC`, what the
-                // literal and `v[i] = null` write), not the empty vector the zeroed handle is.
-                #[allow(clippy::cast_possible_wrap)]
-                let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
-                let is_null = self.cl("OpVectorIsNull", &[Value::Var(comp_var)]);
-                let mark = self.cl("OpSetInt4", &[Value::Var(elm), Value::Int(0), absent]);
-                lp.push(v_if(is_null, mark, copy));
-            } else {
-                lp.push(copy);
-            }
-        } else if self.is_type_var_element(in_t) {
-            // @FR-G-Mono — a TYPE VARIABLE's element is written in the shape the append
-            // `v += [x]` writes it, which each monomorph re-lowers at its concrete element
-            // (`rewrite_vector_write_triplets`); `set_field` below wraps the destination in a
-            // field read the rewrite does not match.  So `filter(v, f)` and `map(v, f)` inside a
-            // generic kept a RECORD copy per element at every scalar instance: the interpreter
-            // panicked ("DbRef store_nr … out of range", `text`: SIGSEGV) and `--native` did
-            // not compile.  The slice materialisation had the same fault.
-            let row = i32::from(self.data.def(ed_nr).known_type())
-                | i32::from(crate::keys::COPY_FRESH_DEST);
-            lp.push(self.cl(
-                "OpCopyRecord",
-                &[Value::Var(comp_var), Value::Var(elm), Value::Int(row)],
-            ));
-        } else if !stored
-            && let Type::Enum(syn, true, _) = in_t
-            && self.data.is_nullable_wrapper(in_t)
-        {
-            lp.push(self.nullable_slot_write_from(*syn, &Value::Var(elm), comp_var, true));
-        } else if let Some(op) = self.narrow_elm_set(in_t, elm, &Value::Var(comp_var)) {
-            // A NARROW element gets the store op for its own width (`@FR-H-Stride`) — the third site
-            // `narrow_elm_set` exists for, beside the `+=` append and the slice.
-            // `set_field` below dispatches on the element DEF, and a narrow integer is
-            // an ALIAS of `integer`, so it picked the wide 8-byte `OpSetInt` for a
-            // 4-byte slot: every element overwrote the next, and past the initial
-            // allocation the write reached the vector's own bookkeeping and
-            // `vector_add` stopped terminating. `[for i in 0..13 { i as i32 }]` hung
-            // while 12 returned instantly, and the `+=` loop — already routed here —
-            // was fine at any size.
-            lp.push(op);
+        if let Some(kt) = self.link_word_elem_kt(in_t) {
+            // `@C182` — a link word is filled as the append fills one: an absent slot, then the
+            // value through its field place.
+            let (push, field) = self.link_word_push(vec_expr, kt);
+            lp.push(push);
+            lp.push(self.out_of_line_set(field, kt, &Value::Var(comp_var)));
         } else {
-            // The element was minted just above: a record copy into it has no previous value
-            // to release (`COPY_FRESH_DEST`) — its bytes are not zero by any promise.
-            let mut write =
-                vec![self.set_field(ed_nr, usize::MAX, 0, Value::Var(elm), Value::Var(comp_var))];
-            self.mark_copies_fresh(&mut write);
-            lp.extend(write);
-        }
-        lp.push(self.cl(
-            "OpFinishRecord",
-            &[vec_expr.clone(), Value::Var(elm), known, fld],
-        ));
-        // @PLN157 § V-m — the comprehension's per-element triple fuses exactly as
-        // `new_record`'s does; `fld` is `u16::MAX` here, so `vec_expr` IS the vector.
-        if !self.first_pass && crate::keys::fused_append_enabled() && !self.keyed_local_kind(vec) {
-            self.fuse_scalar_append(&mut lp, elm, vec_expr);
+            lp.push(v_set(
+                elm,
+                self.cl(
+                    "OpNewRecord",
+                    &[vec_expr.clone(), known.clone(), fld.clone()],
+                ),
+            ));
+            // A NESTED comprehension's body is a vector (a 12-byte
+            // DbRef handle).  The scalar `set_field(usize::MAX)` path emits `OpSetInt4`
+            // (4 of 12 bytes) → eval-stack skew → garbage rec-id into the locked
+            // CONST_STORE.  Deep-copy the inner record instead.  Scalar elements keep
+            // `set_field`.  @FR-N-Shape: the shape is asked of the peeled element, so a
+            // `vector<vector<T>?>` body takes this arm too — asked of `Optional(Vector)` it fell
+            // to `set_field`, which stored the DbRef as a 4-byte int.
+            if let (Type::Vector(_, _), nullable) = in_t.peel_optional() {
+                lp.push(self.cl(
+                    "OpSetInt4",
+                    &[Value::Var(elm), Value::Int(0), Value::Int(0)],
+                ));
+                // The ELEMENT type of the outer vector — one derivation, shared with
+                // the `+=` append and the slice.  Deriving it as
+                // `vector(db_type(inner))` re-entered `db_type`'s scalar arm, which
+                // sizes a narrow int as if it were nullable (`u8` -> 2, `u16` -> 4 ->
+                // plain `integer`) and so named a DIFFERENT row than the one the
+                // element was written into (loft#624 nested).
+                let type_nr = Value::Int(i32::from(
+                    self.data
+                        .vector_element_type(in_t, &mut self.database)
+                        .unwrap_or(u16::MAX),
+                ));
+                let copy = self.cl(
+                    "OpCopyRecord",
+                    &[Value::Var(comp_var), Value::Var(elm), type_nr],
+                );
+                if nullable {
+                    // A null body leaves the element ABSENT (`DbRef::ABSENT_REC`, what the
+                    // literal and `v[i] = null` write), not the empty vector the zeroed handle is.
+                    #[allow(clippy::cast_possible_wrap)]
+                    let absent = Value::Int(crate::keys::DbRef::ABSENT_REC as i32);
+                    let is_null = self.cl("OpVectorIsNull", &[Value::Var(comp_var)]);
+                    let mark = self.cl("OpSetInt4", &[Value::Var(elm), Value::Int(0), absent]);
+                    lp.push(v_if(is_null, mark, copy));
+                } else {
+                    lp.push(copy);
+                }
+            } else if self.is_type_var_element(in_t) {
+                // @FR-G-Mono — a TYPE VARIABLE's element is written in the shape the append
+                // `v += [x]` writes it, which each monomorph re-lowers at its concrete element
+                // (`rewrite_vector_write_triplets`); `set_field` below wraps the destination in a
+                // field read the rewrite does not match.  So `filter(v, f)` and `map(v, f)` inside a
+                // generic kept a RECORD copy per element at every scalar instance: the interpreter
+                // panicked ("DbRef store_nr … out of range", `text`: SIGSEGV) and `--native` did
+                // not compile.  The slice materialisation had the same fault.
+                let row = i32::from(self.data.def(ed_nr).known_type())
+                    | i32::from(crate::keys::COPY_FRESH_DEST);
+                lp.push(self.cl(
+                    "OpCopyRecord",
+                    &[Value::Var(comp_var), Value::Var(elm), Value::Int(row)],
+                ));
+            } else if !stored
+                && let Type::Enum(syn, true, _) = in_t
+                && self.data.is_nullable_wrapper(in_t)
+            {
+                lp.push(self.nullable_slot_write_from(*syn, &Value::Var(elm), comp_var, true));
+            } else if let Some(op) = self.narrow_elm_set(in_t, elm, &Value::Var(comp_var)) {
+                // A NARROW element gets the store op for its own width (`@FR-H-Stride`) — the third site
+                // `narrow_elm_set` exists for, beside the `+=` append and the slice.
+                // `set_field` below dispatches on the element DEF, and a narrow integer is
+                // an ALIAS of `integer`, so it picked the wide 8-byte `OpSetInt` for a
+                // 4-byte slot: every element overwrote the next, and past the initial
+                // allocation the write reached the vector's own bookkeeping and
+                // `vector_add` stopped terminating. `[for i in 0..13 { i as i32 }]` hung
+                // while 12 returned instantly, and the `+=` loop — already routed here —
+                // was fine at any size.
+                lp.push(op);
+            } else {
+                // The element was minted just above: a record copy into it has no previous value
+                // to release (`COPY_FRESH_DEST`) — its bytes are not zero by any promise.
+                let mut write = vec![self.set_field(
+                    ed_nr,
+                    usize::MAX,
+                    0,
+                    Value::Var(elm),
+                    Value::Var(comp_var),
+                )];
+                self.mark_copies_fresh(&mut write);
+                lp.extend(write);
+            }
+            lp.push(self.cl(
+                "OpFinishRecord",
+                &[vec_expr.clone(), Value::Var(elm), known, fld],
+            ));
+            // @PLN157 § V-m — the comprehension's per-element triple fuses exactly as
+            // `new_record`'s does; `fld` is `u16::MAX` here, so `vec_expr` IS the vector.
+            if !self.first_pass
+                && crate::keys::fused_append_enabled()
+                && !self.keyed_local_kind(vec)
+            {
+                self.fuse_scalar_append(&mut lp, elm, vec_expr);
+            }
         }
         // A keyed source's snapshot (`keyed_snapshot`) is released as soon as the walk ends,
         // as a `for` statement's epilogue releases it: a comprehension evaluated once per
@@ -6065,6 +6103,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         reason = "the literal's every shape (empty, keyed, comprehension, repeat, the walk offer) meets here"
     )]
     fn parse_vector_inner(&mut self, var_tp: &Type, val: &mut Value, parent_tp: &Type) -> Type {
+        let open = self.open_literal.take();
         if self.lexer.peek_token("]") {
             self.settle_vector_literal(&[]); // `[]` fits a `vector<Handle>`
         }
@@ -6188,6 +6227,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // Handle [for n in range [if cond] { body }] vector comprehension
             if self.lexer.peek_token("for") {
                 self.lexer.has_token("for");
+                self.open_literal = open;
                 let tp = self
                     .parse_vector_for(vec, elm, &mut in_t, val, is_var, is_field, block, parent_tp);
                 if self.lexer.peek_token(",") {
@@ -6199,7 +6239,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
                 return tp;
             }
-            if let Some(early) = self.collect_vector_items(elm, &mut in_t, declared, &mut res) {
+            if let Some(early) =
+                self.collect_vector_items(elm, &mut in_t, declared, open.as_ref(), &mut res)
+            {
                 return early;
             }
         }
@@ -6390,13 +6432,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         elm: u16,
         in_t: &mut Type,
         declared: bool,
+        open: Option<&Type>,
         res: &mut Vec<Value>,
     ) -> Option<Type> {
         // Each element's abstract alias: one alias throughout is a `vector<Handle>`.
         let mut aliases = Vec::new();
         loop {
             self.operand_fact = crate::data::AliasFact::Plain;
-            if let Some(value) = self.parse_item(elm, in_t, declared, res) {
+            if let Some(value) = self.parse_item(elm, in_t, declared, open, res) {
                 return Some(value);
             }
             let fact = std::mem::take(&mut self.operand_fact);
@@ -6417,6 +6460,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         self.settle_vector_literal(&aliases);
+        if open.is_some() && in_t.is_unknown() && res.iter().any(|v| *v == Value::Null) {
+            *in_t = Type::Null;
+        }
         None
     }
 
@@ -8345,6 +8391,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         elm: u16,
         in_t: &mut Type,
         declared: bool,
+        open: Option<&Type>,
         res: &mut Vec<Value>,
     ) -> Option<Type> {
         // `elm` is offered as an in-place construction target so a struct element
@@ -8377,7 +8424,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // at the one moment the decision has to be made.  A parenthesised struct
         // literal `[(S { … })]` loses the in-place build and takes the allocate-then-
         // copy path every non-first member already takes; it stays correct.
-        let mut p = if elem_is_tuple || self.lexer.peek_token("(") {
+        // An item that settles the element of an open literal is read before the slot's form is
+        // known, so it is built apart.
+        let settles = open.is_some() && in_t.is_unknown();
+        let mut p = if elem_is_tuple || settles || self.lexer.peek_token("(") {
             Value::Null
         } else {
             Value::Var(elm)
@@ -8418,6 +8468,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // loft#2731 — a generic literal as an element builds the declared element's
                 // instance (`xs: vector<Idx<Tag>> = [Idx { n: 1 }]`).
                 self.expected = instance;
+            } else if let Some(nested) = open
+                && matches!(nested.base(), Type::Vector(..))
+            {
+                self.expected = nested.clone();
             }
             let item_pos = *self.lexer.peek_pos();
             let parsed = self.parse_operators(&in_t.clone(), &mut p, &mut parent_tp, 0);
@@ -8458,6 +8512,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         if let Type::Rewritten(tp) = t {
             t = *tp.clone();
         }
+        // A `null` says nothing of `T`: it is stored once another item has.
+        if settles && t == Type::Null {
+            res.push(Value::Null);
+            return None;
+        }
         if in_t.is_unknown() {
             // A record element is a slot of the vector's own store, whatever the first item
             // borrowed: its type names no frame variable (one would leak into the shared
@@ -8477,6 +8536,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 Type::Tuple(_) => crate::data::Data::tuple_member_stored(&t),
                 _ => t.clone(),
             };
+            if settles && !crate::data::Data::type_has_unresolved(in_t) {
+                *in_t = self.open_literal_item(open, in_t);
+                let tagged = self.data.is_nullable_wrapper(in_t);
+                for earlier in res.iter_mut() {
+                    if tagged {
+                        *earlier = Value::Insert(Vec::new());
+                    } else {
+                        self.convert(earlier, &Type::Null, in_t);
+                    }
+                }
+            }
         }
         if t.is_unknown() {
             t = in_t.clone();
@@ -8668,8 +8738,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         self.data.written_type_name(in_t)
                     );
                 }
-            } else if self.widen_literal_items(elm, in_t, &t, res) {
-                *in_t = t.clone();
+            } else if let wide = self.open_literal_item(open, &t)
+                && self.widen_literal_items(elm, in_t, &wide, res)
+            {
+                *in_t = wide;
             } else {
                 diagnostic!(
                     self.lexer,

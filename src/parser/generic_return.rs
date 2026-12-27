@@ -888,26 +888,42 @@ impl Parser {
             minted: bool,
             view: bool,
         }
+        fn hoisted(node: &Value, x: u16) -> Option<&Value> {
+            match node.unspan() {
+                Value::Set(v, subject) if *v == x => Some(subject),
+                Value::Block(bl) => bl.operators.iter().find_map(|op| hoisted(op, x)),
+                Value::Insert(ops) => ops.iter().find_map(|op| hoisted(op, x)),
+                Value::If(_, t, f) => hoisted(t, x).or_else(|| hoisted(f, x)),
+                _ => None,
+            }
+        }
         fn walk(
             node: &Value,
+            tail: &Value,
             data: &crate::data::Data,
             vars: &crate::variables::Function,
             seen: &mut Leaves,
         ) {
             match node.unspan() {
                 Value::If(_, then, els) => {
-                    walk(then, data, vars, seen);
-                    walk(els, data, vars, seen);
+                    walk(then, tail, data, vars, seen);
+                    walk(els, tail, data, vars, seen);
                 }
                 Value::Block(bl) => {
                     if let Some(last) = bl.operators.last() {
-                        walk(last, data, vars, seen);
+                        walk(last, tail, data, vars, seen);
                     }
                 }
                 Value::Var(x) if vars.is_argument(*x) => seen.borrowed = true,
                 // A local in a leaf owns what it holds: the join's arm owner
-                // (`{ __ref = call; __ref }`) holds a call's result.
-                Value::Var(_) => seen.minted = true,
+                // (`{ __ref = call; __ref }`) holds a call's result.  A temp the branch itself
+                // hoists its subject into (`v[0] ?? d`, `v[0]!`) is that subject.
+                Value::Var(x) => match hoisted(tail, *x) {
+                    Some(subject) if !matches!(subject.unspan(), Value::Var(y) if y == x) => {
+                        walk(subject, tail, data, vars, seen);
+                    }
+                    _ => seen.minted = true,
+                },
                 // A VIEW into a parameter (`v[0]`) is neither: binding it into the owned local
                 // aliases it on native, where only a return buffer's copy would make it fresh
                 // (loft#1880).
@@ -926,7 +942,7 @@ impl Parser {
             return false;
         }
         let mut seen = Leaves::default();
-        walk(tail, &self.data, &self.vars, &mut seen);
+        walk(tail, tail, &self.data, &self.vars, &mut seen);
         seen.borrowed && seen.minted && !seen.view
     }
 

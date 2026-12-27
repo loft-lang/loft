@@ -15113,23 +15113,24 @@ impl Data {
             .filter(|(holder, _)| !bindings.iter().any(|(tv, _)| tv == holder))
             .collect();
         held.into_iter()
-            .map(|(holder, bound)| {
-                let element = if self.is_nullable_wrapper(&bound) {
-                    bound
-                } else {
-                    match self.nullable_element(lexer, bound.base().clone()) {
-                        // A written `vector<…>?` carries its `?` from its own spelling.  A
-                        // tuple's says what no declaration can (`Parser::undeclarable_part`).
-                        tp @ (Type::Vector(..) | Type::Tuple(_)) => Type::Optional(Box::new(tp)),
-                        tp if matches!(&tp, Type::Reference(d, _) if self.is_tuple_def(*d)) => {
-                            Type::Optional(Box::new(tp))
-                        }
-                        tp => tp,
-                    }
-                };
-                (holder, element)
-            })
+            .map(|(holder, bound)| (holder, self.element_binding(lexer, bound)))
             .collect()
+    }
+
+    /// The element of `vector<T?>` where `T` is `bound` ([`Self::element_bindings`]).
+    pub(crate) fn element_binding(&mut self, lexer: &mut Lexer, bound: Type) -> Type {
+        if self.is_nullable_wrapper(&bound) {
+            return bound;
+        }
+        match self.nullable_element(lexer, bound.base().clone()) {
+            // A written `vector<…>?` carries its `?` from its own spelling.  A tuple's says
+            // what no declaration can (`Parser::undeclarable_part`).
+            tp @ (Type::Vector(..) | Type::Tuple(_)) => Type::Optional(Box::new(tp)),
+            tp if matches!(&tp, Type::Reference(d, _) if self.is_tuple_def(*d)) => {
+                Type::Optional(Box::new(tp))
+            }
+            tp => tp,
+        }
     }
 
     /// The holder of `T?` as a vector ELEMENT: the type variable an element of `vector<T?>` is

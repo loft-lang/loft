@@ -1509,6 +1509,9 @@ pub struct Parser {
     /// destination.  Keyed by the variable alone, `b: vector<integer> = []` lost its
     /// declared type on pass 2 because a LATER `b = [1, 2][0..1]` was a receiver (loft#1923).
     literal_chain_lhs: std::collections::HashSet<(u32, u16, u32, u32)>,
+    /// `@FR-T-Chk-Vec`, `@FR-G-Mono` — the element of the `vector<T?>` parameter the next vector
+    /// literal is handed to, taken by that literal ([`Self::open_literal_element`]).
+    open_literal: Option<Type>,
     /// @PLN125 — every bound-method stub built on pass 1, as
     /// `(stub, the interface method it stands in for, the holder that replaced `Self`)`.
     /// Consumed by `refresh_bound_method_stubs` between the passes, where a forward-
@@ -2963,6 +2966,7 @@ impl Parser {
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
+            open_literal: None,
             bound_method_stubs: Vec::new(),
             stub_origin: std::collections::HashMap::new(),
             reverse_iterator: false,
