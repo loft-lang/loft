@@ -162,11 +162,11 @@ impl Namer<'_> {
                 if matches!(def.name(), "OpAppendText" | "OpFormatText") {
                     return Some(Type::Void);
                 }
-                (is_scalar(result) || matches!(result, Type::Void) && self.data.loft_defined(*d))
+                (is_scalar(result) || matches!(result.base(), Type::Void) && self.data.loft_defined(*d))
                     .then(|| result.without_deps())
             }
             Value::CallRef(f, _) => match self.vars.tp(*f).base() {
-                Type::Function(_, ret, ..) if is_scalar(ret) || matches!(**ret, Type::Void) => {
+                Type::Function(_, ret, ..) if is_scalar(ret) || matches!(ret.base(), Type::Void) => {
                     Some(ret.without_deps())
                 }
                 _ => None,
