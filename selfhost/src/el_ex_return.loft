@@ -1092,12 +1092,22 @@ pub fn settle_vector_borrows(e: el::El, vars: el_vars::Vars) {
   stale: vector<integer> = [];
   for a in vars.mid_vec_whole {
     nm = el::def(e, e.context).attributes[a]!.name;
-    named = match e.p.nodes[t] { SName { name } => name == nm, _ => false };
+    named = tail_answers(e, t, nm);
     if !named && !tail_deps.contains(el_vars::var(vars, nm)) {
       stale += [a];
     }
   }
   e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, [for a in el_types::deps(ret) if !stale.contains(a) { a }])];
+}
+
+// Does the tail expression `t` answer the name `nm`, itself or in an arm of its `if`?
+fn tail_answers(e: el::El, t: integer, nm: text) -> boolean {
+  match e.p.nodes[t] {
+    SName { name } => name == nm,
+    SBlock => { last = el_ex_deliver::last_stmt_syntax(e, t); last >= 0 && tail_answers(e, last, nm) },
+    SIf { then, other } => tail_answers(e, then, nm) || (other != null && tail_answers(e, other!, nm)),
+    _ => false
+  }
 }
 
 // `r`, the delivery of the value `code` at its `return`, with the value's source position around
@@ -1155,6 +1165,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
   x = el_ir::unspan(v.code);
+  // A branch borrows every parameter one of its arms answers, from the first pass on
+  // (`MergeAttr`): the body's own type, taken when the second pass begins, names them.
+  if branch_value(x) && el::def(e, d).def_type != el::DT_GENERIC {
+    borrow_attrs(e, [for bp in el_ex_deliver::arm_params(x, []) if vars.vars[bp]!.argument && !hidden_param(e, vars, bp) && attr_nr(el::def(e, d), el_vars::name_of(vars, bp)) >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, bp)) }]);
+  }
   // A `??` borrowing visible parameters alone is returned as that view (`MergeAttr`): the
   // signature borrows them, nothing is delivered into the buffer.
   // (Not one over a stored reference, `h.link ?? S { … }`: copied, `materialised_return`.)
@@ -1476,7 +1491,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // `RetPromotion::Bind` of a branch: the buffer kept its own name (a callee not read yet), so the
   // first call among the arms is handed the buffer in place of its own work ref.
   if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) < 0 && first_arm_local(vars, x) < 0 && !answers_a_param(e, vars, x) {
-    arm_ref = first_arm_ref(vars, x);
+    // (A literal arm hands nothing over here: it is built into the buffer once every exit is
+    // judged, `literal_exits_into_buffer`.)
+    call_refs = el_ex_deliver::arm_call_refs(e, vars, x);
+    arm_ref = if len(call_refs) > 0 { call_refs[0]! } else { -1 };
     if arm_ref >= 0 && arm_ref != buf && !vars.vars[arm_ref]!.argument && starts_with(el_vars::label(vars, arm_ref), "__ref_") {
       el_trace::retpromo(e, vars, arm_ref, "Bind");
       el_vars::unregister_work_ref(vars, arm_ref);
