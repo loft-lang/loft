@@ -401,10 +401,7 @@ fn binding_call(b: ir::Bundle, op: ir::Node, v: integer, wide: boolean) -> BindC
       }
       match tail_node(val) {
         NdCall { def_nr: f, args } => {
-          if len(args) == 0 {
-            return null;
-          }
-          buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+          buf = binds::answer_buffer(b, f, args);
           if buf < 0 || buf == v {
             return null;
           }
@@ -487,11 +484,11 @@ fn is_null_node(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-fn has_call_bind(n: ir::Node, v: integer, buf: integer) -> boolean {
+fn has_call_bind(b: ir::Bundle, n: ir::Node, v: integer, buf: integer) -> boolean {
   match n {
     NdSet { var: sv, inner: val } => if sv == v {
       match tail_node(val) {
-        NdCall { args } => if len(args) > 0 && is_var(args[len(args) - 1]!, buf) {
+        NdCall { def_nr: f, args } => if binds::answer_buffer(b, f, args) == buf {
           return true;
         },
         _ => {}
@@ -500,7 +497,7 @@ fn has_call_bind(n: ir::Node, v: integer, buf: integer) -> boolean {
     _ => {}
   }
   for ch in scope_fn::children(n) {
-    if has_call_bind(ch, v, buf) {
+    if has_call_bind(b, ch, v, buf) {
       return true;
     }
   }
@@ -516,7 +513,7 @@ fn walk_pair_writes(b: ir::Bundle, n: ir::Node, top_idx: integer, opening: integ
   if binds::writes_slot_here(b, n, v, false) {
     ok_v = match n {
       NdSet { inner: val } => is_null_node(b, val) || match tail_node(val) {
-        NdCall { args } => len(args) > 0 && is_var(args[len(args) - 1]!, buf),
+        NdCall { def_nr: f, args } => binds::answer_buffer(b, f, args) == buf,
         _ => false
       },
       NdCall { def_nr: op, args } => op == guarded && len(args) == 2 && is_var(args[0]!, v) && is_var(args[1]!, buf),
@@ -553,7 +550,7 @@ fn pair_writes_ok(b: ir::Bundle, code: ir::Node, guarded: integer, v: integer, b
       top = block[0]!.operators;
       opening = -1;
       for st in top {
-        if opening < 0 && has_call_bind(st, v, buf) {
+        if opening < 0 && has_call_bind(b, st, v, buf) {
           opening = st#index;
         }
       }
@@ -648,11 +645,11 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
   remove_at_indices(ops, gone)
 }
 
-fn collect_call_buffers(n: ir::Node, out: &vector<integer>) {
+fn collect_call_buffers(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
   match n {
     NdSet { inner: val } => match tail_node(val) {
-      NdCall { args } => if len(args) > 0 {
-        buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+      NdCall { def_nr: f, args } => {
+        buf = binds::answer_buffer(b, f, args);
         if buf >= 0 && !scope_fn::has(out, buf) {
           out += [buf];
         }
@@ -662,7 +659,7 @@ fn collect_call_buffers(n: ir::Node, out: &vector<integer>) {
     _ => {}
   }
   for ch in scope_fn::children(n) {
-    collect_call_buffers(ch, out);
+    collect_call_buffers(b, ch, out);
   }
 }
 
@@ -706,7 +703,7 @@ fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<
     match n {
       NdSet { var: sv, inner: val } => match tail_node(val) {
         NdCall { def_nr: f, args } => if len(args) > 0 && !ir_pass_tree::def_name(b, f).starts_with("Op") {
-          buf = ir_pass_tree::var_of(args[len(args) - 1]!) ?? -1;
+          buf = binds::answer_buffer(b, f, args);
           reads_buf = false;
           for k in 0..len(args) - 1 {
             if reads_var(args[k]!, buf) {
@@ -802,7 +799,7 @@ fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<
 fn drop_live_buffer(b: ir::Bundle, code: ir::Node, guarded: integer, cnt: Count) -> ir::Node {
   wide = !env_set("LOFT_NO_BUFFER_AT_CALL");
   buffers: vector<integer> = [];
-  collect_call_buffers(code, buffers);
+  collect_call_buffers(b, code, buffers);
   answer_slots: vector<integer> = [];
   if wide && !env_set("LOFT_NO_ANSWER_SLOT_GUARDS") {
     found0: vector<LiveBinding> = [];
