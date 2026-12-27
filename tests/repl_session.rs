@@ -2522,3 +2522,28 @@ fn a_binding_that_becomes_null_keeps_its_type_and_not_its_old_value() {
         "every name can be listed"
     );
 }
+
+/// `@FR-B-Scope`: at a stop a name is the stopped function's, also where the session has one of the
+/// same name; a name only the session has still answers, and the session keeps its own (loft#3222).
+#[test]
+fn a_name_at_a_stop_is_the_stopped_functions() {
+    let mut s = session();
+    for line in [
+        "n = 77",
+        "w = 5",
+        "m = \"sess\"",
+        "fn say(n: integer, m: text) -> integer {\n  n + len(m)\n}",
+    ] {
+        assert!(matches!(s.eval(line), Eval::Ran), "{line}");
+    }
+    s.debug_stepping(true);
+    s.add_breakpoint("say");
+    assert!(matches!(s.eval("say(3, \"in\")"), Eval::Paused));
+    assert_eq!(s.debug_eval("n").as_deref(), Some("3"));
+    assert_eq!(s.debug_eval("n + 100").as_deref(), Some("103"));
+    assert_eq!(s.debug_eval("m").as_deref(), Some("\"in\""));
+    assert_eq!(s.debug_eval("w").as_deref(), Some("5"), "the session's");
+    assert!(!s.debug_continue());
+    assert_eq!(s.value_of("n").as_deref(), Some("77"));
+    assert_eq!(s.value_of("m").as_deref(), Some("\"sess\""));
+}

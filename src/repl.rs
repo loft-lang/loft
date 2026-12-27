@@ -2163,6 +2163,7 @@ impl ReplSession {
         if !json
             && self.store_observe
             && let Some(name) = self.store_resident_name(expr)
+            && !self.frame_has_local(&name)
             && let Some(v) = self.env_value(&name)
         {
             return Some(v);
@@ -2174,6 +2175,14 @@ impl ReplSession {
             Capture::Done(lit) => Some(lit),
             Capture::Skip | Capture::Failed(_) => None,
         }
+    }
+
+    /// Is `name` a local of the function the session is stopped in?  It hides a variable of the
+    /// session with the same name, as a function's own name does in a program (`@FR-B-Scope`).
+    fn frame_has_local(&self, name: &str) -> bool {
+        self.paused
+            .as_deref()
+            .is_some_and(|s| s.frame_local_state(name, &self.parser.data).is_some())
     }
 
     /// Serialise `expr` to JSON via loft's inbuilt `.to_json()` method, captured as
