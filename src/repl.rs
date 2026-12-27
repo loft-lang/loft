@@ -2280,7 +2280,18 @@ impl ReplSession {
         let flag_lib_dirs = std::mem::take(&mut self.parser.flag_lib_dirs);
         self.parser = Parser::open_program(&self.stdlib_dir, &lib_dirs)?;
         self.parser.flag_lib_dirs = flag_lib_dirs;
-        let loaded = self.load_program_str(&src, path);
+        self.parser
+            .set_sandbox_config(crate::sandbox::policy_of(path));
+        let mut loaded = self.load_program_str(&src, path);
+        let refused = Self::refused_by_the_policy(&self.parser, path);
+        if loaded.is_ok() && !refused.is_empty() {
+            // Nothing of a refused program stays in the session.
+            let lib_dirs = std::mem::take(&mut self.parser.lib_dirs);
+            let flag_lib_dirs = std::mem::take(&mut self.parser.flag_lib_dirs);
+            self.parser = Parser::open_program(&self.stdlib_dir, &lib_dirs)?;
+            self.parser.flag_lib_dirs = flag_lib_dirs;
+            loaded = Err(refused);
+        }
         // Libraries run compiled, as in a plain run; a routine the debugger wants
         // runs interpreted (`Debugger::wants`).
         if loaded.is_ok() {
@@ -2301,6 +2312,38 @@ impl ReplSession {
             }
         }
         Ok(loaded)
+    }
+
+    /// `@FR-Cap-Deny` — what the package's `[sandbox]` policy refuses in the program `parser`
+    /// has read from `path`: a debugged program is admitted as a run of it is.
+    fn refused_by_the_policy(parser: &Parser, path: &str) -> Vec<DiagEntry> {
+        if !parser.has_sandboxed_defs() {
+            return Vec::new();
+        }
+        parser
+            .sandbox_admission_errors()
+            .into_iter()
+            .map(|e| {
+                // Each refusal opens with its own place, `<file>:<line>:<col>: `.
+                let place = e.split_once(": ").and_then(|(at, said)| {
+                    let mut parts = at.rsplitn(3, ':');
+                    let col = parts.next()?.parse().ok()?;
+                    let line = parts.next()?.parse().ok()?;
+                    Some((parts.next()?.to_string(), line, col, said))
+                });
+                let (file, line, col, said) = place.unwrap_or((path.to_string(), 1, 1, &e));
+                DiagEntry {
+                    level: Level::Error,
+                    message: format!("sandboxed code rejected: {said}"),
+                    file,
+                    line,
+                    col,
+                    code: None,
+                    suggestion: None,
+                    fixes: Vec::new(),
+                }
+            })
+            .collect()
     }
 
     /// Run the program's own functions compiled under the debugger
@@ -2382,6 +2425,7 @@ impl ReplSession {
             }
         }
         parser.parse_stdlib(&self.stdlib_dir)?;
+        parser.set_sandbox_config(crate::sandbox::policy_of(&abs));
         let pre_diag = parser.diagnostics.entries().len();
         let parse_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             parser.parse(&abs, false);
@@ -2394,8 +2438,10 @@ impl ReplSession {
                 line: 1,
             }]);
         }
+        let refused = Self::refused_by_the_policy(&parser, path);
         let errors: Vec<DiagEntry> = parser.diagnostics.entries()[pre_diag..]
             .iter()
+            .chain(&refused)
             .filter(|d| {
                 matches!(
                     d.level,
