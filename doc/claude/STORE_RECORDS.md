@@ -581,7 +581,7 @@ run on the freed record.  A `match` of lambdas carries every
 arm's closure record in its deps, as the `if` twin does (`arm_join_type`);
 `LOFT_NO_MATCH_ARM_RECORD_DEP=1` keeps only the first arm's, and the fn-ref's release then pairs
 with that record alone.  A template arm's record is its builder's (`__fmt_N`), so the join
-borrows it there too (loft#3205); `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` makes the join its owner, and
+borrows it there too; `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` makes the join its owner, and
 the binding and the builder both release it.  A collection
 coalesce read inline (`(g ?? nr_h(i))[i]`) lifts its fallback call into a `__lift_N` inside the
 arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consumes it;
