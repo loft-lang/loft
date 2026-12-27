@@ -630,6 +630,7 @@ pub fn member_converts(from: ir::TypeT, to: ir::TypeT) -> boolean {
       TyCharacter => true,
       TyText { dep: _ } => true,
       TyEnum { n: _ } => true,
+      TyReference { n: _ } => true,
       _ => false
     },
     TyCharacter => fb is TyInteger,
@@ -2231,6 +2232,14 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       return null;
     }
     return convert_cursor_keeps(e, code, src, should);
+  }
+  // (A flag is asked of a text or a record as it is of a scalar: `OpConvBoolFromText`, `…FromRef`.)
+  if el_types::base(should) is TyBoolean {
+    sfb = el_types::base(src);
+    flag_op = if sfb is TyText { "OpConvBoolFromText" } else if sfb is TyReference || struct_enum(sfb) { "OpConvBoolFromRef" } else { "" };
+    if flag_op != "" {
+      return el::cl(e, flag_op, [code]);
+    }
   }
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };
