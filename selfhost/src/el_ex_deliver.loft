@@ -229,12 +229,13 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // (A dense vector's `null` tail the same: Rust answers the sentinel, nothing promoted.)
     // (…and so does one ending in `return null`, whose block is typed by the `return`.)
     ntail = match tail { NdReturn { inner: nri } => el_ir::unspan(nri), _ => tail };
-    null_tail = (result is TyOptional || el_types::base(result) is TyVector) && (el_ir::is_null(ntail) || match ntail { NdCall { def_nr: ntd, args: nta } => len(nta) == 0 && el::def(e, ntd).name == "OpNullRefSentinel", _ => false });
+    halt_t = el_ex_copy::halt_tail(e, ntail);
+    null_tail = (result is TyOptional || el_types::base(result) is TyVector) && (halt_t || el_ir::is_null(ntail) || match ntail { NdCall { def_nr: ntd, args: nta } => len(nta) == 0 && el::def(e, ntd).name == "OpNullRefSentinel", _ => false });
     // `@FR-N-Road` — a `-> vector<T>?` whose tail is `null` publishes its buffer: every exit
     // answers it (a null exit marked absent), so the signature names the buffer as the vector
     // return's does (`LOFT_NO_NULL_TAIL_DELIVERY=1` leaves the declared deps).
     nta = attr_nr(el::def(e, d), "__retbuf");
-    if null_tail && !e.first_pass && result is TyOptional && nta >= 0 && env_variable("LOFT_NO_NULL_TAIL_DELIVERY") == null {
+    if null_tail && !halt_t && !e.first_pass && result is TyOptional && nta >= 0 && env_variable("LOFT_NO_NULL_TAIL_DELIVERY") == null {
       match el_types::base(result) {
         TyVector { inner: nte } => {
           e.b.data.definitions[d].returned = [ir::TyOptional { inner: ir::TyVector { inner: nte, dep: [nta] } }];
@@ -1081,6 +1082,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if stepped != null {
       return stepped!;
     }
+    if el_ex_copy::halt_tail(e, ctail) {
+      return code;
+    }
     el::refuse(e, "a function returning a nullable vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
@@ -1276,8 +1280,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     }
     return code;
   }
-  // A `null` tail answers the sentinel and delivers nothing into the buffer.
-  if el_ex_copy::null_sentinel_tail(e, code) {
+  // A `null` or diverging (`@FR-C-Never`) tail answers the sentinel and delivers nothing into the buffer.
+  if el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, tail) {
     return code;
   }
   // A body ending in a `return` that delivered into the buffer itself (`return q ?? […]`:

@@ -798,7 +798,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     // (Minted on the second pass alone, after the body's own work refs — only when the tail
     // itself yields a tuple; an explicit `return (…)` was already boxed by `return_expr`.)
-    already_boxed = tail_is_boxed_tuple_return(code);
+    already_boxed = tail_is_boxed_tuple_return(code) || el_ex_copy::halt_tail(e, body_tail(code));
     bw = if e.first_pass || (b.tp is TyNever) || already_boxed { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
     match code {
       NdBlock { block } => {
@@ -1458,8 +1458,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         built = el_materialize::materialize_join_tail(e, vars, code, rb, result);
         view_answer = built != null;
       }
-      // A `null` tail answers the sentinel and delivers nothing into the buffer.
-      if built == null && (was_null_tail || el_ex_copy::null_sentinel_tail(e, code)) {
+      // A `null` or diverging (`@FR-C-Never`) tail answers the sentinel and delivers nothing into the buffer.
+      if built == null && (was_null_tail || el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, body_tail(code))) {
         built = code;
         // (A struct enum's bound buffer an earlier exit copied into: the body answers it, typed
         // as borrowing it, as the result names it.)
