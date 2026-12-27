@@ -690,6 +690,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
+`k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
+the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`
+now lives as long as `k`, as it already did outside a loop (#3137).
+
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
 error frame".  The message now carries the reason, with the file and the line.

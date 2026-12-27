@@ -203,3 +203,4 @@ registered	@FR-H-Copy	cited where the port stages the source, not in a switch ta
 registered	loft#3040	the port reads the switch where the local is split, not in a switch table	selfhost/src/scope_loop_names.loft
 registered	@FR-T-Cons	cited on a switch; the port reads it where it copies the member	selfhost/src/el_ex_tuple.loft
 registered	loft#3079	the port reads both switches where the closure records are classed, not in a switch table	selfhost/src/scope_closure_keep.loft
+registered	loft#3137	the port reads the switch where the local is declared, not in a switch table	selfhost/src/scope_capture_span.loft

@@ -438,6 +438,7 @@ pub(super) fn run_scan_phase(
         data,
         d_nr,
         &scopes.views_to_materialise,
+        &scopes.null_led_first,
     );
     for &v in &witness_locals {
         if !crate::keys::owner_witness_enabled() {

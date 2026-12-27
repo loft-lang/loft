@@ -1833,7 +1833,7 @@ fn record_takes_over(
     if !is_record_local(function, w) {
         return false;
     }
-    let Type::Reference(record, _) = function.tp(w) else {
+    let Type::Reference(record, _) = function.tp(w).base() else {
         return false;
     };
     let record = *record;

@@ -2501,6 +2501,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         _ => {}
       }
       twin = store_records_pairs::pairs_bound(r, s, x, val);
+      store_records_pairs::pairs_fn_ref_bound(r, s, x);
       if twin != null && copied == null && copy_alias() {
         q = twin!;
         lo = if q < x { q } else { x };
@@ -2704,7 +2705,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         if fe.fn_var == g { wv = fe.rec_var; }
       }
       if wv != null {
-        for sk in stores_of(held_by_record(s, wv!, null)) {
+        for sk in stores_of(store_records_pairs::held_by_called(s, g, wv!)) {
           site = skey_site(sk);
           if site >= 0 && site < len(r.sites) {
             sr = r.sites[site]!;

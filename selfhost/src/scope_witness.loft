@@ -215,7 +215,8 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   cap_witnesses: vector<integer> = [];
   if any_capture {
     for v in scope_phase::multi_assigned_in(code) {
-      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
+      // A null written ahead of the one bind, in the same pass, displaces nothing.
+      if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && !scope_fn::has(s.null_led_first, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
         scope_scan::set_add(cap_witnesses, v);
       }
     }

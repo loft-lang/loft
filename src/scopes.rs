@@ -92,6 +92,7 @@ mod capture_adoption;
 mod capture_binds;
 mod capture_copy;
 mod capture_home;
+mod capture_span;
 mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
@@ -958,6 +959,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // anything reads closures or places a release.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_scope(data, &fresh);
+    // `@FR-L-CapOwn` — in a loop, a captured local lives as long as what holds the closure.
+    capture_span::declare_with_holder(data, &fresh);
     // `@FR-L-CapOwn` — a droppable vector a closure captures, with one producer behind it.
     capture_binds::bind_apart(data, &fresh);
     // `@FR-O-Owner` — a droppable vector's branch, bound where each arm makes its value.
