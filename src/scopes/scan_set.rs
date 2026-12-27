@@ -3934,7 +3934,7 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     }
 }
 
-fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
+pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
     fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {

@@ -636,6 +636,10 @@ pub(crate) fn capture_build_backings(
             }
             let mut bufs = Vec::new();
             adopted_work_refs(rhs, function, data, &mut bufs);
+            // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the
+            // local is that store's one name (loft#3239).
+            let moved = super::scan_set::moved_join_holders(rhs, function);
+            bufs.retain(|b| !moved.contains(b));
             if bufs.is_empty() {
                 minted.remove(v);
             } else {
@@ -1493,6 +1497,17 @@ pub(super) fn join_capture_slots(
     let Some(c) = rebound.or_else(|| {
         join_capture_witness(data, function, built_with, v)
             .filter(|&c| ended(c) || adoption_build_is_conditional(function, built_with, c))
+            .or_else(|| {
+                // The buffer of a literal the capture took: a local that is still there answers
+                // for it (`pair_literal_buffers`), and one whose block has ended cannot
+                // (loft#3239).
+                built_with
+                    .buffer_adopted
+                    .get(&v)?
+                    .iter()
+                    .map(|&(_, c)| c)
+                    .find(|&c| ended(c) && captured_adopter_released(data, function, built_with, c))
+            })
     }) else {
         return Vec::new();
     };
@@ -1569,6 +1584,9 @@ pub(super) fn rebound_capture_slots(
 /// loft#1721), else a value branch's per-arm constructions ([`construction_work_refs`]).
 /// Read off the assignment, so it stays true of the build it reaches however often the
 /// destination is assigned afterwards.  loft#1725.
+///
+/// A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
+/// the bind, and the destination owns whichever store ran (loft#3239).
 fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     rhs.walk(&mut |node: &Value| {
@@ -1596,6 +1614,10 @@ fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
         if (branch || !out.is_empty()) && !out.contains(&a) {
             out.push(a);
         }
+    }
+    let moved = super::scan_set::moved_join_holders(rhs, function);
+    if out.iter().all(|a| moved.contains(a)) {
+        out.clear();
     }
     out
 }

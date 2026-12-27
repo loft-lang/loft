@@ -1220,9 +1220,6 @@ pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, t
       ir::NdInsert { items: omitting_ops(items, r, f, tp, release) }
     },
     _ => {
-      if arm_value_delivers_record(op, r, f, release.code) {
-        return op;
-      }
       out = scope_arm_release::arm_ops(release, op, f);
       if len(out) == 0 {
         return op;
@@ -1241,7 +1238,7 @@ fn omitting_ops(ops: vector<ir::Node>, r: integer, f: ir::Function, tp: ir::Type
   k = len(ops);
   last = ops[k - 1]!;
   out: vector<ir::Node> = [for o in ops[0..k - 1] { o }];
-  if arm_value_delivers_record(last, r, f, release.code) {
+  if arm_value_delivers_record(last, r, f, release.code) && scope_arm_release::chosen_closure(last, f, release.code) < 0 {
     out += [free_record_in_omitting_arms(last, r, f, tp, release)];
   } else {
     out += scope_arm_release::arm_ops(release, last, f);
@@ -3021,7 +3018,18 @@ fn frame_owns_capture_store(f: ir::Function, start: integer) -> boolean {
 
 // loft#2131, loft#2132: the build hands capture `c` to
 // the record's OWNER slot (the record borrows `c` but the frame's holder of it is handed over).
+// A record that borrows for the struct it is built in takes nothing, nor does one over a local the
+// frame releases by its own name (loft#3239).
+// @FR-O-Proxy asks free — a capture that owns what it holds keeps the frame's own release, and one
+// with a witness leaves that to the witness.
 pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, c: integer) -> boolean {
+  ow = scope_fn::owner_witness(f, c);
+  if scope_fn::proxy_says_owned(f, c) && (ow < 0 || ow == scope_fn::NONE) && len(scope_fn::join_owners(f, c)) == 0 {
+    return false;
+  }
+  if scope_fn::has(builds.handed_host, record) && env_variable("LOFT_NO_HANDED_HOST_BORROW") == null {
+    return false;
+  }
   nm = scope_fn::name(f, c);
   a = scope_capture_builds::capture_slot(b, f, record, nm);
   w = scope_fn::owner_witness(f, c);

@@ -880,7 +880,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
   // subject temp and the temps holding its defaults are reset behind the bind.
-  moved_joins = moved_join_holders(value, f);
+  moved_joins = scope_inline_returns::moved_join_holders(value, f);
   if len(moved_joins) > 0 {
     unmoved: vector<integer> = [];
     for vt in viewed {
@@ -1850,7 +1850,7 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   adopted: vector<integer> = [];
   scope_capture_builds::adopted_work_refs(b, unspanned, f, s.ops.database, adopted);
   // `@FR-H-Move` — a work-ref an owned-join bind took is reset behind it: never paired.
-  moved_joins = moved_join_holders(rhs, f);
+  moved_joins = scope_inline_returns::moved_join_holders(rhs, f);
   for av in adopted {
     if av == v || scope_fn::has(moved_joins, av) {
       continue;
@@ -2759,70 +2759,6 @@ fn has_fn_value(n: ir::Node) -> boolean {
     }
   }
   false
-}
-
-// The compiler temps of each owned-join `??` in `value`
-// a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
-fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
-  out: vector<integer> = [];
-  moved_join_walk(value, f, out);
-  out
-}
-
-// The variables the binds of holder `jt` in `n` hand on, added to `out`.
-fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
-  match n {
-    NdSet { var: t, inner: made } => if t == jt {
-      arms: vector<ir::Node> = [];
-      scope_fn::value_tails(made, arms);
-      for a in arms {
-        match a {
-          NdVar { n: h } => if h != jt { out += [h]; },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    arm_holders(c, jt, out);
-  }
-}
-
-fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
-  match scope_fn::unspan(val) {
-    NdIf { t, f: e } => {
-      moved_join_walk(t, f, out);
-      moved_join_walk(e, f, out);
-    },
-    NdInsert { items } => if len(items) > 0 {
-      moved_join_walk(items[len(items) - 1]!, f, out);
-    },
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "ncc" && len(bl.operators) > 0 {
-        jt = binds::coalesce_holder(bl.operators);
-        if jt >= 0 && scope_fn::is_join_moved(f, jt) {
-          out += [jt];
-          // The buffers of a literal the subject's own arms build move with it, as a default's
-          // do (loft#3177).
-          holders = scope_inline_returns::ncc_fallback_holders(bl.operators);
-          for op in bl.operators {
-            arm_holders(op, jt, holders);
-          }
-          for h in holders {
-            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
-              out += [h];
-            }
-          }
-        }
-      }
-      if len(bl.operators) > 0 {
-        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
-      }
-    },
-    _ => {}
-  }
 }
 
 // Is the pair (`a`, `x`) one of the flat pairs in `pairs`?

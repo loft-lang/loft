@@ -24,8 +24,8 @@ pub struct SlotRule {
   pub keeps: boolean
 }
 
-// What releasing record `v` takes in an arm: nothing where the arm may hand out one of
-// `holders`, which hold the record as a capture.
+// What releasing record `v` takes in an arm: nothing where the arm hands out the record or one of
+// `holders`, which hold it as a capture.
 pub struct ArmRelease {
   pub v: integer,
   pub holders: vector<integer>,
@@ -36,44 +36,126 @@ pub struct ArmRelease {
   pub code: ir::Node,
   pub set_dbref: integer,
   pub null_ref: integer,
-  pub free_ref: integer
+  pub free_ref: integer,
+  pub distinct: integer,
+  pub fn_closure: integer
 }
 
 // The statements that release the record in the arm whose value is `arm`.
 pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::Node> {
-  out: vector<ir::Node> = [];
+  chosen = chosen_closure(arm, f, rel.code);
+  taking: vector<integer> = [];
   for h in rel.holders {
     if scope_capture_adoption::arm_value_delivers_record(arm, h, f, rel.code) {
-      return out;
+      taking += [h];
     }
   }
-  out += rel.captors;
+  if scope_capture_adoption::arm_value_delivers_record(arm, rel.v, f, rel.code) {
+    taking += [rel.v];
+  }
+  if len(taking) > 0 && chosen < 0 {
+    return [];
+  }
+  ops: vector<ir::Node> = [];
   for sl in rel.slots {
-    if !slot_released(rel, sl, arm, f) {
-      out += [ir::NdCall { def_nr: rel.set_dbref, args: [ir::NdVar { n: rel.v }, ir::NdInt { n: sl.off }, ir::NdCall { def_nr: rel.null_ref, args: [] }] }];
+    let_go = ir::NdCall { def_nr: rel.set_dbref, args: [ir::NdVar { n: rel.v }, ir::NdInt { n: sl.off }, ir::NdCall { def_nr: rel.null_ref, args: [] }] };
+    av = ir_pass_tree::var_of(arm);
+    if (sl.known && !sl.keeps) || (!sl.known && rel.shared) || (sl.known && av != null && av! == sl.c) {
+      ops += [let_go];
+    } else if sl.known {
+      others = [for o in sl.others if scope_capture_adoption::arm_value_delivers_record(arm, o, f, rel.code) { o }];
+      if len(others) > 0 && chosen < 0 {
+        ops += [let_go];
+      } else {
+        // Each record that may take the capture along: the one the run hands out, by store.
+        for o in others {
+          ops += [ir::NdIf { cond: is_not(rel, o, chosen), t: ir::NdNull, f: let_go }];
+        }
+      }
     }
   }
-  out += [ir::NdCall { def_nr: rel.free_ref, args: [ir::NdVar { n: rel.v }] }];
+  ops += [ir::NdCall { def_nr: rel.free_ref, args: [ir::NdVar { n: rel.v }] }];
+  // Released here or handed out, it is no captor's any more.
+  out: vector<ir::Node> = [for op in rel.captors { op }];
+  if chosen < 0 || len(taking) == 0 {
+    out += ops;
+    return out;
+  }
+  release: ir::Node = ir::NdInsert { items: ops };
+  for o in taking {
+    release = ir::NdIf { cond: is_not(rel, o, chosen), t: release, f: ir::NdNull };
+  }
+  out += [release];
   out
 }
 
-fn slot_released(rel: ArmRelease, sl: SlotRule, arm: ir::Node, f: ir::Function) -> boolean {
-  if !sl.known {
-    return !rel.shared;
+// Does fn local `v` hold another closure than the one in record `r`?
+fn is_not(rel: ArmRelease, r: integer, v: integer) -> ir::Node {
+  ir::NdCall { def_nr: rel.distinct, args: [ir::NdVar { n: r }, ir::NdCall { def_nr: rel.fn_closure, args: [ir::NdVar { n: v }] }] }
+}
+
+// The fn local an arm hands out where the text cannot say which of several closures it holds
+// (`s2 = if p { fn… } else { s1 }; return s2`), -1 for any other arm.  Which one leaves is a fact
+// of the run, so each release of the arm is told apart from it by store.
+pub fn chosen_closure(leaf: ir::Node, f: ir::Function, code: ir::Node) -> integer {
+  match scope_fn::unspan(leaf) {
+    NdVar { n: v } => if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && captured_record(f, code, v) < 0 && len(possible_records(f, code, v)) > 1 { v } else { -1 },
+    _ => -1
   }
-  if !sl.keeps {
-    return false;
-  }
-  av = ir_pass_tree::var_of(arm);
-  if av != null && av! == sl.c {
-    return false;
-  }
-  for o in sl.others {
-    if scope_capture_adoption::arm_value_delivers_record(arm, o, f, rel.code) {
-      return false;
+}
+
+// Does the exit that answers fn local `v` settle every record of this frame `v` may hold: the text
+// names the one that leaves, or the arm tells them apart by store (`chosen_closure`)?
+pub fn answer_settles_records(f: ir::Function, code: ir::Node, v: integer) -> boolean {
+  captured_record(f, code, v) >= 0 || chosen_closure(ir::NdVar { n: v }, f, code) >= 0
+}
+
+// The closure records fn local `c` may hold where the text names every one: each value it, and
+// each local it was given, ever takes is a lambda of this frame or one without captures.  Empty
+// where a call's answer or a parameter is among them.
+pub fn records_behind(f: ir::Function, code: ir::Node, c: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  work: vector<integer> = [c];
+  // Each local joins once, so the table bounds the walk.
+  for k in 0..scope_fn::count(f) {
+    if k >= len(work) {
+      break;
+    }
+    v = work[k]!;
+    if v < 0 || v >= scope_fn::count(f) || scope_fn::is_argument(f, v) || !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) {
+      return [];
+    }
+    rhs: vector<ir::Node> = [];
+    binds_of(code, v, rhs);
+    for bound in rhs {
+      if !closure_leaves(bound, out, work) {
+        return [];
+      }
     }
   }
-  true
+  out
+}
+
+// The lambda records and fn locals `v` ends in; false where one of its ends is neither.
+fn closure_leaves(v: ir::Node, records: vector<integer>, names: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) {
+    NdNull => true,
+    NdInt { n: _ } => true,
+    NdIf { t, f: e } => closure_leaves(t, records, names) && closure_leaves(e, records, names),
+    NdBlock { block } => len(block[0]!.operators) == 0 || closure_leaves(block[0]!.operators[-1]!, records, names),
+    NdInsert { items } => len(items) == 0 || closure_leaves(items[-1]!, records, names),
+    NdFnRef { var: w } => {
+      if w != scope_fn::NONE {
+        scope_scan::set_add(records, w);
+      }
+      true
+    },
+    NdVar { n } => {
+      scope_scan::set_add(names, n);
+      true
+    },
+    _ => false
+  }
 }
 
 // The release of record `v` with the slots `offs` its builds write, for each arm to ask.
@@ -95,7 +177,7 @@ pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopte
       }
     }
   }
-  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, captors: captors_let_go(s, b, f, v, scope_fn::NONE, [for e in released { e.v }]), code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref }
+  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, captors: captors_let_go(s, b, f, v, scope_fn::NONE, [for e in released { e.v }]), code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref, distinct: s.ops.distinct_store, fn_closure: s.ops.fn_ref_closure }
 }
 
 fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, o: integer, released: vector<scope_scan::VarList>, in_scope: vector<integer>, held: vector<HeldClosure>, slots: vector<SlotRule>) {
