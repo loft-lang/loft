@@ -4083,7 +4083,7 @@ impl Parser {
         let arg_tp = self.expression(&mut arg_expr);
         self.lexer.token(")");
         // `T.parse(…)` answers a T, so a field the parse can leave without a value
-        // (a bare enum with no default, `@FR-D-NoEnumF`) is refused here as `text as T` is.
+        // (an enum with no default, `@FR-D-Enum`) is refused here as `text as T` is.
         if !self.first_pass {
             let target = if self.data.def_type(d_nr) == DefType::Enum {
                 Type::Enum(d_nr, true, crate::data::Deps::none())
@@ -10309,6 +10309,8 @@ impl Parser {
             return;
         }
         let mut omitted: Vec<String> = Vec::new();
+        // What each omitted enum field holds.
+        let mut variants: Vec<String> = Vec::new();
         // The fix spells a default for the first omitted field, in the program's own names.
         let mut example: Option<String> = None;
         for a_nr in 0..self.data.attributes(td_nr) {
@@ -10323,13 +10325,10 @@ impl Parser {
                 continue;
             }
             let tp = self.data.attr_type(td_nr, a_nr);
-            if matches!(tp, Type::Routine(_)) {
-                continue;
-            }
             // A nullable field is exempt: absence is a value it can hold, and the author wrote
             // the `?` that says so. Both spellings reach here — the `Optional` marker, and the
             // synthetic `__nullable<S>` enum a nullable struct field is rewritten to.
-            if matches!(tp, Type::Optional(_))
+            if matches!(tp, Type::Routine(_) | Type::Optional(_))
                 || matches!(&tp, Type::Enum(e, true, _)
                     if self.data.def(*e).name.starts_with("__nullable<"))
             {
@@ -10346,13 +10345,16 @@ impl Parser {
             {
                 continue;
             }
-            // @FR-D-NoEnumF — an omitted BARE enum field has no zero to take: its 0 is its null,
-            // so the literal is refused below, and an advice that it "takes the type's zero"
-            // beside that error says the opposite of what happens.  The same test the refusal
-            // makes: a real enum, not a synthetic `__…` one.
-            if matches!(tp.base(), Type::Enum(e, _, _) if !self.data.def(*e).name.starts_with("__"))
+            // @FR-D-Enum — an omitted enum field takes a variant, which the advice names; one of
+            // an enum without a default is refused below, and an advice about the value it takes
+            // would say the opposite of what happens.
+            if let Type::Enum(e, _, _) = tp.base()
+                && !self.data.def(*e).name.starts_with("__")
             {
-                continue;
+                let Some(v) = self.data.default_variant(*e) else {
+                    continue;
+                };
+                variants.push(format!("`{nm}` is `{}`", self.data.attr_name(*e, v)));
             }
             // A collection or text field is exempt, and the reason is the FIX rather than the
             // hazard: their zero is the identity — empty — and the only default an author could
@@ -10389,13 +10391,18 @@ impl Parser {
         let list = omitted.join("`, `");
         let plural = if omitted.len() == 1 { "" } else { "s" };
         let takes = if omitted.len() == 1 { "takes" } else { "take" };
+        let value = if variants.is_empty() {
+            "zero".to_string()
+        } else {
+            format!("default ({})", variants.join(", "))
+        };
         diagnostic_at!(
             self.lexer,
             at,
             Level::Advice,
             code = "omitted-field-zero",
             "`{type_name}` literal omits the field{plural} `{list}`, which {takes} the type's \
-             zero — nothing in the declaration chose that value"
+             {value} — nothing in the declaration chose that value"
         );
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
@@ -10652,39 +10659,30 @@ impl Parser {
                 self.object_init(list, tp, pos + fld, code, &HashSet::new(), &HashSet::new());
                 continue;
             } else if default == Value::Null {
-                // @PLN116 — a BARE (non-`Optional`) enum field cannot be silently
-                // zero-filled: an enum's 0 is its null/undefined value (variants are
-                // 1-based), so filling a NON-null enum field with 0 puts null into a
-                // non-null slot — a contradiction the null model otherwise forbids (a
-                // scalar's 0 is a valid value; an enum's 0 is the absence of one).  The
-                // record author must make an explicit choice — provide the field, give it
-                // `= <variant>`, or type it `E?` (where null IS allowed).  So an OMITTED
-                // bare enum field is a compile error.  The synthetic `__nullable<…>` field
-                // was skipped above; a genuinely `Optional` enum field is `Optional(Enum)`
-                // here (not `Enum`), so it null-fills correctly through `to_default` below.
-                // This is the `S{}` half of the one `has_default` rule `x?` enforces.
-                // `@FR-D-Json`: a `JsonValue` field is the one enum with a stated zero — `JNull`,
-                // JSON's own absence, the first variant — so an omitted one takes it.
-                // The nullability question spelled: an `Optional` JsonValue stays null.
-                if !matches!(tp, Type::Optional(_))
-                    && let Type::Enum(e, _, _) = tp.base()
-                    && self.data.def(*e).name == "JsonValue"
-                {
-                    // Built as the literal `JNull` is: a record of the variant (`EnumUnitLit`),
-                    // copied into the field.
-                    let e = *e;
-                    self.emit_variant_value(e, "JNull", &mut default);
-                } else if let Type::Enum(e, _, _) = &tp
+                // @FR-D-Enum — a BARE (non-`Optional`) enum field takes the variant its enum
+                // defaults to, never its zero, which is its null (variants are 1-based).  Built
+                // as the literal of that variant is: the discriminant, or a record of the
+                // variant (`EnumUnitLit`) copied into the field.  An enum with no default
+                // refuses the omission — the `S{}` half of the one `has_default` rule `x?`
+                // enforces.  The synthetic `__nullable<…>` field was skipped above; a genuinely
+                // `Optional` enum field is `Optional(Enum)` here (not `Enum`), so it null-fills
+                // correctly through `to_default` below.
+                if let Type::Enum(e, _, _) = &tp
                     && !self.data.def(*e).name.starts_with("__")
-                    && !self.first_pass
                 {
-                    let tn = tp.source_name(&self.data);
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "field `{nm}: {tn}` is an enum with no default — specify it in the \
-                         constructor, give it `= <variant>`, or make it `{tn}?` (defaults null)"
-                    );
+                    let e = *e;
+                    if let Some(v) = self.data.default_variant(e) {
+                        let name = self.data.attr_name(e, v);
+                        self.emit_variant_value(e, &name, &mut default);
+                    } else if !self.first_pass {
+                        let tn = tp.source_name(&self.data);
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "field `{nm}: {tn}` is an enum with no default — specify it in the \
+                             constructor, give it `= <variant>`, or make it `{tn}?` (defaults null)"
+                        );
+                    }
                 }
                 // LOFT.md § constructors: an omitted field gets "the zero
                 // value for its type" — numerics default to 0 (NOT null;

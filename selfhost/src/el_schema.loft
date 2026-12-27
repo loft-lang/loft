@@ -14,6 +14,8 @@ use ir;
 use el;
 use el_types;
 use el_diag;
+use el_default;
+use el_ir;
 use el_dispatch;
 use diagnostics;
 use program_layouts;
@@ -186,6 +188,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   record_reference_targets(e);
+  el_default::record_default_variants(e);
   for ld in start_def..len(e.b.data.definitions) {
     lkt = el::def(e, ld).known_type;
     if lkt != NO_TYPE && element_is_link_word(e, ld) {
@@ -2378,10 +2381,56 @@ fn range_default(e: el::El, tp: ir::TypeT, content: integer) -> integer? {
   }
 }
 
-// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-NoEnumF`)
+// The tag the literal of a unit variant writes (`OpSetEnum`).
+fn unit_literal_tag(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpSetEnum" && len(args) > 0 {
+          return fold_declared_default(e, args[-1]!);
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The constant a function's body answers, where only the clearing of its locals precedes it.
+fn body_answer(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for i in 0..len(ops) - 1 {
+    clears = match el_ir::unspan(ops[i]!) { NdSet { var: _, inner } => inner is NdNull, _ => false };
+    if !clears {
+      return null;
+    }
+  }
+  if len(ops) == 0 { null } else { fold_declared_default(e, ops[-1]!) }
+}
+
+// `typedef::fold_late_defaults`: the fields whose declared default is known to be constant only
+// after the second pass, such as one that names a variant of an enum declared further down.
+pub fn fold_late_defaults(e: el::El) {
+  for df in e.b.data.definitions {
+    if df.known_type == NO_TYPE || !(df.def_type == el::DT_STRUCT || df.def_type == el::DT_ENUM_VALUE) {
+      continue;
+    }
+    for a in df.attributes {
+      if len(a.value) > 0 && el_ir::unspan(a.value[0]!) is NdCall {
+        dc = fold_declared_default(e, a.value[0]!);
+        fnr = field_nr(e, df.known_type, a.name);
+        if dc != null && fnr >= 0 {
+          set_field_default(e, df.known_type, fnr, dc!);
+        }
+      }
+    }
+  }
+  el_default::record_default_variants(e);
+}
+
+// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-Rec`)
 // when it is a literal, else null: a constant default is part of the type, a computed one part
 // of construction (LOFT.md).  An enum default is its 1-based discriminant (loft#2079).
-fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
+pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
   match val {
     NdSpan { inner } => fold_declared_default(e, inner),
     NdInt { n } => ir::DcLong { v: n },
@@ -2391,6 +2440,18 @@ fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
     NdFloat { f } => ir::DcFloat { v: f },
     NdSingle { f } => ir::DcSingle { v: f },
     NdText { s } => ir::DcStr { v: s },
+    // A default lowered into a function of its own, because the enum is declared further down or
+    // the field narrows it (`u8? = 3`), is as constant as its body.
+    NdCall { def_nr, args: _ } if starts_with(ir::def_label(el::def(e, def_nr)), "n___dflt_") => {
+      body = el::def(e, def_nr).code;
+      if len(body) == 0 { null } else { fold_declared_default(e, body[0]!) }
+    },
+    // A struct enum's unit variant, built as a record: the tag it is given.  A function's body:
+    // what it answers, when nothing comes before that but the clearing of its locals.
+    NdBlock { block } => {
+      if block[0].name == "EnumUnitLit" { unit_literal_tag(e, block[0].operators) } else if block[0].name == "block" { body_answer(e, block[0].operators) } else { null }
+    },
+    NdReturn { inner } => fold_declared_default(e, inner),
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") {

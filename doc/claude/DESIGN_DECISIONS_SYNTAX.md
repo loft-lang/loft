@@ -421,7 +421,7 @@ inline and has no null to hold.  A null written there — a bare `null`, or a `�
 `(N-Store)`'s warning — is the slot type's default, `construct_default(τ)`: what `e?` gives and
 what the literal `S { rec: null }` already gave.  The default is the SLOT's type, so a `Circle?`
 written into a `Shape` field takes `Shape`'s first-declared variant.  A type with no default
-(`has_default` false: a record with a bare enum field and no `= <variant>`) refuses the store
+(`has_default` false: a record with a `reference<T>` field) refuses the store
 at compile time, as it refuses `e?`.  A keyed collection's element is outside it: absence
 under a key is a state the collection has (`(Col-Remove)`).  The warning stays: the program still stored a value that
 can be null into a slot that cannot.  **Why.** Most loft types have a default, and a slot that

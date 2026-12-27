@@ -3817,6 +3817,9 @@ pub struct Type {
     pub(super) linked: bool,
     pub(super) size: u16,
     pub(super) align: u8,
+    /// `@FR-D-Enum` — for an enum, the tag of the variant it defaults to
+    /// (`Data::stored_default_variant`); 0 for one that has no default, and for any other type.
+    pub default_tag: u8,
     /// Linked-field groups on this type's `Parts::Struct` /
     /// `Parts::EnumValue` field list — a tuple's elements.  Empty for plain
     /// user structs.
@@ -3920,6 +3923,7 @@ impl Type {
             linked,
             size,
             align,
+            default_tag: 0,
             field_groups,
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -3997,6 +4001,7 @@ impl Type {
             linked: false,
             size,
             align: size as u8,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),
@@ -4019,6 +4024,7 @@ impl Type {
             linked: false,
             size: 4,
             align: 4,
+            default_tag: 0,
             field_groups: Vec::new(),
             facts: TypeFacts::default(),
             prefill: PrefillImage::default(),

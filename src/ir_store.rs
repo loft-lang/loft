@@ -704,6 +704,7 @@ fn write_db_type(stores: &mut Stores, r: &Record, t: &SchemaType) {
     r.set_field_int(stores, ds::DBTYPE_ALIGN, i64::from(t.align_bytes()));
     r.set_field_bool(stores, ds::DBTYPE_COMPLEX, t.is_complex());
     r.set_field_bool(stores, ds::DBTYPE_LINKED, t.is_linked_flag());
+    r.set_field_byte(stores, ds::DBTYPE_DEFAULT_TAG, t.default_tag);
     // parts: single Parts -> one-element vector<DbParts> (box-of-one).
     let pr = r
         .field_recvec(ds::DBTYPE_PARTS, ds::DBPARTS_STRIDE)

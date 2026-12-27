@@ -1161,7 +1161,7 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         })
         .collect();
     let field_groups = read_field_groups_at(stores, r, ds::DBTYPE_FIELD_GROUPS);
-    SchemaType::from_stored(
+    let mut tp = SchemaType::from_stored(
         r.field_str(stores, ds::DBTYPE_NAME).to_string(),
         parts,
         keys,
@@ -1170,7 +1170,9 @@ fn read_db_type(stores: &Stores, r: Record) -> SchemaType {
         r.field_int(stores, ds::DBTYPE_SIZE) as u16,
         r.field_int(stores, ds::DBTYPE_ALIGN) as u8,
         field_groups,
-    )
+    );
+    tp.default_tag = r.field_byte(stores, ds::DBTYPE_DEFAULT_TAG);
+    tp
 }
 
 /// Read one `DbParts` record into a native `database::Parts`.

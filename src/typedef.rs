@@ -96,46 +96,55 @@ pub(crate) fn declared_range(tp: &Type, database: &Stores, content: u16) -> Opti
 /// leak and nothing else.
 #[inline(never)]
 pub(crate) fn fold_declared_default(data: &Data, value: &Value) -> Option<Content> {
-    match value.unspan() {
-        Value::Int(i) => Some(Content::Long(i64::from(*i))),
-        Value::Long(i) => Some(Content::Long(*i)),
+    let (constant, negated) = data.constant_default(value)?;
+    let folded = match constant.unspan() {
+        Value::Int(i) => Content::Long(i64::from(*i)),
+        Value::Long(i) => Content::Long(*i),
         // An enum field's `= <variant>` is a constant too: its 1-based discriminant, which the
         // store writes back by the variant's NAME (`Stores::write_declared_default`).  It
         // folded to nothing, so an omitted `tint: Colour = Blue` read null (loft#2079).
-        Value::Enum(n, _) if *n > 0 => Some(Content::Long(i64::from(*n))),
+        Value::Enum(n, _) => Content::Long(i64::from(*n)),
         // A boolean field is a byte holding 0/1; `Content` has no boolean spelling and
         // the walker reads this back through the field's own content type.
-        Value::Boolean(b) => Some(Content::Long(i64::from(*b))),
-        Value::Float(f) => Some(Content::Float(*f)),
-        Value::Single(f) => Some(Content::Single(*f)),
+        Value::Boolean(b) => Content::Long(i64::from(*b)),
+        Value::Float(f) => Content::Float(*f),
+        Value::Single(f) => Content::Single(*f),
         // `Str` is the schema's interned spelling; a declared default outlives the parse
         // exactly like a type name does. `Content::Str` is a raw `{ptr, len}` with no
         // owning variant, so the spelling is interned by an intentional, BOUNDED
         // `Box::leak` — one allocation per field that declares a text default, never one
         // per read — exactly as the IR/schema/snapshot readers do for the same type.
-        Value::Text(s) => Some(Content::Str(Str::new(Box::leak(
-            s.clone().into_boxed_str(),
-        )))),
-        // `= -1` is a literal to the reader and a NEGATION of one to the parser
-        // (`OpMinSingleInt(1)`), so a negative default folded to nothing and the cast
-        // wrote the type's zero where the literal wrote `-1`.  A negated numeric literal
-        // is a constant; a negation of anything else stays computed.
-        Value::Call(d_nr, args)
-            if args.len() == 1
-                && matches!(
-                    data.def(*d_nr).name.as_str(),
-                    "OpMinSingleInt" | "OpMinSingleFloat" | "OpMinSingleSingle"
-                ) =>
-        {
-            match fold_declared_default(data, &args[0])? {
-                Content::Long(n) => n.checked_neg().map(Content::Long),
-                Content::Float(f) => Some(Content::Float(-f)),
-                Content::Single(f) => Some(Content::Single(-f)),
-                Content::Str(_) => None,
+        Value::Text(s) => Content::Str(Str::new(Box::leak(s.clone().into_boxed_str()))),
+        _ => return None,
+    };
+    match folded {
+        c if !negated => Some(c),
+        Content::Long(n) => n.checked_neg().map(Content::Long),
+        Content::Float(f) => Some(Content::Float(-f)),
+        Content::Single(f) => Some(Content::Single(-f)),
+        Content::Str(_) => None,
+    }
+}
+
+/// Give the fields whose declared default is known to be constant only now their row's default
+/// ([`fold_declared_default`]): a default that names a variant of an enum declared further down
+/// has its value in the second pass, after the types were laid out.  What an enum defaults to
+/// is read again, since it may rest on such a field.
+pub(crate) fn fold_late_defaults(data: &Data, database: &mut Stores) {
+    for d in 0..data.definitions() {
+        let kt = data.def(d).known_type;
+        if kt == u16::MAX || !matches!(data.def_type(d), DefType::Struct | DefType::EnumValue) {
+            continue;
+        }
+        for a in data.def(d).attributes() {
+            if matches!(a.value.unspan(), Value::Call(..))
+                && let Some(c) = fold_declared_default(data, &a.value)
+            {
+                database.set_field_default(kt, &a.name, c);
             }
         }
-        _ => None,
     }
+    record_default_variants(data, database);
 }
 
 /// The files whose parse stopped short of their end, taken BEFORE the unresolved stubs are
@@ -921,8 +930,26 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
         register_keyed(data, database, &tp);
     }
     record_reference_targets(data, database);
+    record_default_variants(data, database);
     report_unknown_key_fields(data, lexer);
     false
+}
+
+/// `@FR-D-Enum` — give every enum's type the tag of the variant it defaults to
+/// ([`crate::database::Type::default_tag`]), which the run time writes wherever a value that may
+/// not be null is given none.  Done once every type of the parse has its row, because a variant
+/// may hold a type declared after it.
+fn record_default_variants(data: &Data, database: &mut Stores) {
+    for d in 0..data.definitions() {
+        let kt = data.def(d).known_type;
+        if kt != u16::MAX
+            && data.def_type(d) == DefType::Enum
+            && !data.def(d).name.starts_with("__")
+        {
+            database.types[kt as usize].default_tag =
+                data.stored_default_variant(d).map_or(0, |v| v as u8 + 1);
+        }
+    }
 }
 
 /// `@FR-E-Eq`, @C91 — give every stored `reference<T>` field its target's known type

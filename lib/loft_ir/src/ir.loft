@@ -519,6 +519,9 @@ pub struct DbType {
   pub size: integer,
   pub align: integer,
   pub field_groups: vector<LinkedFieldGroup>,
+  // For an enum, the tag of the variant it defaults to (`@FR-D-Enum`); 0 for one that has no
+  // default, and for any other type.
+  pub default_tag: u8,
 }
 
 // `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put

@@ -470,6 +470,9 @@ fn write_type(out: &mut String, t: &Type) {
         t.complex, t.linked, t.size, t.align
     );
     write_field_groups(out, &t.field_groups);
+    if t.default_tag != 0 {
+        let _ = write!(out, ",\"default_tag\":{}", t.default_tag);
+    }
     out.push('}');
 }
 
@@ -503,6 +506,10 @@ fn type_from(p: &Parsed) -> Result<Type, SchemaDecodeError> {
         linked: as_bool(field(p, "linked")?)?,
         size: as_u16(field(p, "size")?)?,
         align: as_u8(field(p, "align")?)?,
+        default_tag: field(p, "default_tag")
+            .ok()
+            .and_then(|v| as_u8(v).ok())
+            .unwrap_or(0),
         field_groups,
         facts: super::types::TypeFacts::default(),
         prefill: super::types::PrefillImage::default(),

@@ -2888,10 +2888,11 @@ void loft_crt_ptype_prefill(int64_t tp, const uint8_t *img, int64_t n) {
 }
 
 /* An enum row's variants: their record types; the names follow, one `loft_crt_ptype_vname` each. */
-void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n) {
+void loft_crt_ptype_enum(int64_t tp, const int64_t *vt, int64_t n, int64_t dflt) {
     loft_cx *cx = &loft_main_cx;
     loft_ptype *r = loft_crt_prow(cx, tp);
     if (!r) return;
+    r->dflt = (uint8_t) dflt;
     uint16_t *types = (uint16_t *) calloc((size_t) (n > 0 ? n : 1), sizeof *types);
     /* The names by value from 1, as the emitter's `loft_enum{tp}`: slot 0 the empty name. */
     const char **vn = (const char **) calloc((size_t) n + 1, sizeof *vn);

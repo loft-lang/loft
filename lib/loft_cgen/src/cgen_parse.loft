@@ -170,7 +170,9 @@ fn parse_field(x: Cx, f: ir::DbField, group: text) -> text {
   if len(f.default) > 0 {
     match f.default[0]! {
       DcLong { v } => {
-        vals = match x.b.types[f.content].parts[0] {
+        // (A variant of an enum held out of line is written by name too.)
+        held = match x.b.types[f.content].parts[0] { PtChildRec { content } => content, _ => f.content };
+        vals = match x.b.types[held].parts[0] {
           PtEnum { values } => values,
           _ => [],
         };
@@ -317,7 +319,7 @@ pub fn parse_table(x: Cx) -> text {
           vt = [for v in values { "{v.nr}" }].join(", ");
           out += "static const uint16_t loft_pv{tp}[] = {{ {if vt == "" { "0" } else { vt }} }};\n";
           strict = !ir::declared_name(t.name).starts_with("__") && t.name != "JsonValue";
-          ".kind = LOFT_P_ENUM, .n = {len(values)}, .vnames = {cgen_tables::enum_name(x, tp)}, .vtypes = loft_pv{tp}, .strict_enum = {flag(strict)}{nullable_some(x, tp, values)}"
+          ".kind = LOFT_P_ENUM, .n = {len(values)}, .vnames = {cgen_tables::enum_name(x, tp)}, .vtypes = loft_pv{tp}, .strict_enum = {flag(strict)}, .dflt = {t.default_tag}{nullable_some(x, tp, values)}"
         },
         PtByte { start, nullable } => narrow("LOFT_P_BYTE", start, nullable),
         PtShort { start, nullable } => narrow("LOFT_P_SHORT", start, nullable),

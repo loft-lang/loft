@@ -706,8 +706,8 @@ fn c_ptype_set(tp: integer, kind: integer, size: integer, elem: integer, mn: int
 #c "loft_crt_ptype_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_prefill(tp: integer, img: vector<u8>);
 #c "loft_crt_ptype_prefill" "void(int64_t, const uint8_t*, int64_t)"
-fn c_ptype_enum(tp: integer, vt: vector<integer>);
-#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t)"
+fn c_ptype_enum(tp: integer, vt: vector<integer>, dflt: integer);
+#c "loft_crt_ptype_enum" "void(int64_t, const int64_t*, int64_t, int64_t)"
 fn c_ptype_vname(tp: integer, k: integer, name: text, nlen: integer);
 #c "loft_crt_ptype_vname" "void(int64_t, int64_t, const char*, int64_t)"
 fn c_ptype_fields(tp: integer, n: integer);
@@ -1423,9 +1423,10 @@ pub fn ptype_prefill(tp: integer, img: vector<u8>) {
   c_ptype_prefill(tp, img);
 }
 
-// An enum row's variants: their record types, and their names by value from 1.
-pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>) {
-  c_ptype_enum(tp, vt);
+// An enum row's variants: their record types, and their names by value from 1; `dflt` is the tag
+// it defaults to.
+pub fn ptype_enum(tp: integer, vt: vector<integer>, names: vector<text>, dflt: integer) {
+  c_ptype_enum(tp, vt, dflt);
   for k in 0..len(names) {
     c_ptype_vname(tp, k + 1, names[k] ?? "", (names[k] ?? "").size());
   }

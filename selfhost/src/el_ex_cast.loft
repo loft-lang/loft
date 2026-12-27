@@ -123,7 +123,7 @@ fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
 }
 
 // `Parser::cast`'s `text as T` arm over `Data::parse_unfillable` — `@FR-N-Cast` with
-// `@FR-D-NoEnumF`: `text as T` asserts the parse produces a T, and a field it can leave without
+// `@FR-D-Enum`: `text as T` asserts the parse produces a T, and a field it can leave without
 // a value (a bare enum with no default) makes that unprovable, so the asserting cast is refused
 // and the checked `as T?` named.  A `?? d` after the cast is that form, and passes.
 fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean, cast_at: integer) {

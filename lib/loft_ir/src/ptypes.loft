@@ -316,7 +316,8 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
     if has_default(f) {
       match f.default[0]! {
         DcLong { v } => {
-          ev = match ts[f.content]?.parts[0] {
+          held = match ts[f.content]?.parts[0] { PtChildRec { content } => content, _ => f.content };
+          ev = match ts[held]?.parts[0] {
             PtEnum { values } => if v > 0 && v <= len(values) { values[v - 1]?.name } else { null },
             _ => null,
           };
@@ -393,5 +394,5 @@ fn enum_row(ts: vector<ir::DbType>, tp: integer, values: vector<ir::EnumPair>, r
     names += [v.name];
     vt += [v.nr];
   }
-  crt::ptype_enum(tp, vt, names);
+  crt::ptype_enum(tp, vt, names, ts[tp]!.default_tag);
 }

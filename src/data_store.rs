@@ -553,6 +553,7 @@ pub(crate) const DBTYPE_KEYS: u32 = 24; // vector<Key>
 pub(crate) const DBTYPE_FIELD_GROUPS: u32 = 28; // vector<LinkedFieldGroup>
 pub(crate) const DBTYPE_COMPLEX: u32 = 32;
 pub(crate) const DBTYPE_LINKED: u32 = 33;
+pub(crate) const DBTYPE_DEFAULT_TAG: u32 = 34; // the tag an enum defaults to (1 byte)
 
 /// `Bundle { data: Data, types: vector<DbType>, cwd: boolean }` — the saved-bundle store root
 /// (D2a step 4): `Data` inlined at offset 0, the schema vector at `BUNDLE_TYPES`, and whether
@@ -1383,6 +1384,21 @@ impl Record {
             .set_single(self.rec.rec, self.rec.pos + off, v);
     }
 
+    /// Read the `u8` field at `off`.
+    #[must_use]
+    pub fn field_byte(&self, stores: &Stores, off: u32) -> u8 {
+        stores
+            .store(&self.rec)
+            .get_byte(self.rec.rec, self.rec.pos + off, 0) as u8
+    }
+
+    /// Write the `u8` field at `off`.
+    pub fn set_field_byte(&self, stores: &mut Stores, off: u32, v: u8) {
+        stores
+            .store_mut(&self.rec)
+            .set_byte(self.rec.rec, self.rec.pos + off, 0, i32::from(v));
+    }
+
     /// Read the `boolean` field at `off`.
     #[must_use]
     pub fn field_bool(&self, stores: &Stores, off: u32) -> bool {
@@ -2072,6 +2088,7 @@ mod tests {
         assert_eq!(pos(ids.db_type, "field_groups"), DBTYPE_FIELD_GROUPS);
         assert_eq!(pos(ids.db_type, "complex"), DBTYPE_COMPLEX);
         assert_eq!(pos(ids.db_type, "linked"), DBTYPE_LINKED);
+        assert_eq!(pos(ids.db_type, "default_tag"), DBTYPE_DEFAULT_TAG);
 
         // Bundle root (Data inlined at 0 + the schema vector).
         assert_eq!(u32::from(stores.size(ids.bundle)), BUNDLE_STRIDE);

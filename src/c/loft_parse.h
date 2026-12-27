@@ -70,7 +70,8 @@ typedef struct {
     const loft_pfield *fields;
     const char *const *vnames;   /* an enum's variant names, by value from 1 */
     const uint16_t *vtypes;      /* their record types, 0xFFFF for a unit variant */
-    uint8_t strict_enum;         /* a non-null field of it the text leaves absent fills nothing */
+    uint8_t strict_enum;         /* an enum a program declares: no `__nullable<S>`, no `JsonValue` */
+    uint8_t dflt;                /* the tag an enum defaults to, 0 for one with no default (`Type::default_tag`) */
     uint8_t zero_default;        /* its default is all zero bytes */
     const uint8_t *prefill;      /* a record's prefill image (`Stores::set_default_value`) */
     uint8_t variant;             /* a record that is an enum's variant (`Parts::EnumValue`) */
@@ -252,12 +253,19 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
         if (!nullable && final) loft_set_text(cx, rec, 0, loft_lit(cx, "", 0));
         else loft_p_u32(cx, rec, 0);
         return;
-    case LOFT_P_ENUM:
+    case LOFT_P_ENUM: {
         /* A struct-enum's slot is written whole: its null is tested on more than the tag
-         * (loft#2189). */
-        if (t->size > 1) memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
-        *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = !nullable && loft_p_is_json(cx, w, tp) ? LOFT_P_JNULL : 0;
+         * (loft#2189).  One that may not be null defaults to a variant (`@FR-D-Enum`); a prefill,
+         * which the caller overwrites, writes only `JNull`. */
+        uint8_t tag = !nullable && (final || loft_p_is_json(cx, w, tp)) ? t->dflt : 0;
+        if (t->size > 1) {
+            memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
+            uint16_t vt = tag ? t->vtypes[tag - 1] : 0xFFFF;
+            if (vt != 0xFFFF && w->P[vt].size > 1) loft_pw_default(cx, w, vt, 0, final, rec);
+        }
+        *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = tag;
         return;
+    }
     /* The value that stays is 0, or the value nearest to it that the slot can code
      * (`@FR-E-Uncomp-NN`); a prefill, which the caller overwrites, is the zero byte. */
     case LOFT_P_BYTE:
@@ -307,7 +315,19 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
         loft_p_bytes(cx, rec, z, 12);
         return;
     }
-    case LOFT_P_CHILD: loft_p_u32(cx, rec, 0); return;
+    case LOFT_P_CHILD: {
+        /* `@FR-L-OutOfLine`: a value held in a record of its own gets that record. */
+        uint32_t nr = 0;
+        if (!nullable && final && t->elem != 0xFFFF && (w->P[t->elem].kind != LOFT_P_ENUM || w->P[t->elem].dflt)) {
+            uint32_t words = 1 + (w->P[t->elem].size + 7u) / 8u;
+            nr = loft_claim(cx, loft_store_of(cx, rec), words);
+            loft_ref held = { rec.store_nr, nr, 8, 0 };
+            memset(loft_at(cx, loft_store_of(cx, rec), nr, 8), 0, (words - 1) * 8);
+            loft_pw_default(cx, w, t->elem, 0, final, held);
+        }
+        loft_p_u32(cx, rec, nr);
+        return;
+    }
     case LOFT_P_VECTOR:
     case LOFT_P_KEYED:
         /* An absent `vector<T>?` a parse hands out is the absent collection (loft#917). */
@@ -330,8 +350,9 @@ static void loft_pw_absent(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec_tp
         *loft_at(cx, loft_store_of(cx, slot), slot.rec, slot.pos) = LOFT_P_JNULL;
         return;
     }
-    /* `@FR-D-NoEnumF`: a non-null enum field has no value to take; the parse made none. */
-    if (!nullable && !w->unfilled && tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum)
+    /* `@FR-D-Enum`: a non-null field of an enum that has no default has no value to take; the
+     * parse made none. */
+    if (!nullable && !w->unfilled && tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum && !w->P[tp].dflt)
         w->unfilled = w->P[rec_tp].fields[field].name;
     if (field == 0xFFFF) loft_pw_absent_element(cx, w, tp, slot);
     else loft_pw_default(cx, w, tp, nullable, 1, slot);
@@ -639,12 +660,23 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
     return 1;
 }
 
+/* `is_strict_enum_field`: a field of an enum that may not be null and declares no value, so that
+ * a `null` the text writes for it does not fit (`@FR-N-Cast?`). */
+static int loft_pw_strict_enum_field(const loft_pw *w, uint16_t tp, uint16_t rec_tp, uint16_t field) {
+    if (rec_tp == 0xFFFF || field == 0xFFFF || w->P[rec_tp].kind != LOFT_P_RECORD || field >= w->P[rec_tp].n) return 0;
+    const loft_pfield *f = &w->P[rec_tp].fields[field];
+    if (f->nullable || f->dkind) return 0;
+    if (w->P[tp].kind == LOFT_P_CHILD) tp = w->P[tp].elem;
+    return tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum;
+}
+
 /* `walk_parsed_into`: tree `v` into the `tp` at `to`; 0 with the misfit in `errs`. */
 static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, uint16_t rec_tp, uint16_t field, loft_ref to,
                         size_t at, loft_werrs *errs) {
     if (v->kind == LOFT_JV_NULL) {
+        int misfit = w->checked && loft_pw_strict_enum_field(w, tp, rec_tp, field);
         loft_pw_absent_at(cx, w, tp, rec_tp, field, to);
-        return 1;
+        return misfit ? LOFT_PW_MISFIT(errs, at) : 1;
     }
     const loft_ptype *t = &w->P[tp];
     int64_t n;
