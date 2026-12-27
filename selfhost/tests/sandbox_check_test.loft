@@ -75,3 +75,27 @@ fn test_a_refusal_says_where_what_and_both_ways_to_allow_it() {
   s = checked("\"fn:f\"", "", "fn push(n: integer) -> integer {{ n }}\nfn f() -> integer {{ push(1) }}\n");
   assert(s.code == 1 && s.out.contains("\"fn:push\"") && s.out.contains("do NOT"), "a helper of its own: {s.out}");
 }
+
+// The nearest `loft.toml` at or above a program judges it, and that one alone: a package without a
+// policy does not ask the one it lies in.
+fn test_the_nearest_package_judges_a_program() {
+  d = "{temp_dir() ?? "."}/loft-sandbox-package-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/src/deep");
+  _ = mkdir_all("{d}/own/src");
+  _ = file("{d}/loft.toml").write("[sandbox]\nmod = [\"fn:f\"]\n[profile.mod]\nallow_libs = [\"code\"]\n");
+  _ = file("{d}/own/loft.toml").write("[package]\nname = \"own\"\n");
+  for place in ["", "src/", "src/deep/", "own/", "own/src/"] {
+    prog = "{d}/{place}mod.loft";
+    _ = file(prog).write("fn f() -> integer {{ mtime(\"x\") }}\nfn main() {{ println(\"{{f()}}\"); }}\n");
+    c: process::Command = "{process::path(beside())} sandbox-check {process::path(prog)}";
+    r = c.run(timeout: 60000);
+    said = "{r.stdout}{r.stderr}";
+    if place.starts_with("own") {
+      assert(r.code == 0 && said.contains("own/loft.toml has no [sandbox] policy"), "{place}: {said}");
+    } else {
+      assert(r.code == 1 && said.contains("fs#read"), "{place}: {said}");
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
