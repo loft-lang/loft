@@ -9,7 +9,6 @@
 use ir;
 use own;
 use binds;
-use lower;
 use opt_names;
 use opt_lease;
 use opt_vr_leaves;
@@ -95,7 +94,7 @@ fn find_var_idx(f: ir::Function, nm: text) -> integer {
 }
 
 pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
-  lower::is_free(r.b, op)
+  own::is_release_statement(r.b, op)
 }
 
 // The statement a value answers through its blocks: a block's last statement that is not a void

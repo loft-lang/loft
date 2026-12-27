@@ -1490,8 +1490,12 @@ fn remove_value(v: vector<integer>, x: integer) {
   }
 }
 
-// Is `op` a release: a free, a drop cascade, a guarded one, or an insert
-// of releases with resets.
+// Is `op` a release: a free, a drop cascade, a guarded one (`if <holds> <release> else null`, or
+// `if <a record holds it> null else <release>`), or a release with its reset (`{ OpFreeRef(w); w =
+// OpNullRefSentinel() }`, an owner witness's)?  The one reading the bytecode writer, the C writer,
+// the scope pass and the store records share of which statement of a block is no value.  Every
+// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
+// contract is stated over this notion.
 pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
   match bare(op) {
     NdCall { def_nr: d, args: _ } => {
