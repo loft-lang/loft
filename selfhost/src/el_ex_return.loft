@@ -267,7 +267,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // delivery (`vector_return`) copies it into the buffer, and refuses a `return` anywhere
     // else in the body.
     renamed = match el_ir::unspan(v.code) { NdVar { n } => hidden_param(e, vars, n), _ => false };
-    if el_types::base(result) is TyVector {
+    // (A branch with a call arm binds the buffer alone: its parameter arms are copied in below.)
+    call_branch = el_types::base(result) is TyVector && branch_value(el_ir::unspan(v.code)) && len(el_ex_deliver::arm_call_refs(e, vars, v.code)) > 0;
+    if el_types::base(result) is TyVector && !call_branch {
       merge_vector_params(e, vars, v);
     }
     // (`return f(…)` of a call delivering into a buffer of its own, from a `vector<T>?` function:
