@@ -1731,9 +1731,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
           }
         }
-      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+      } else if (el_ex_deliver_exit::peel_tail_blocks(body_tail(code)) is NdCall || match el_ex_deliver_exit::peel_tail_blocks(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
         // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` / owned `"ncr"` block
-        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is; the scope
+        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is, also at
+        // the end of a bare block (`{ { may(i)! } }`); the scope
         // pass delivers it (`__ret_N` / `__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
