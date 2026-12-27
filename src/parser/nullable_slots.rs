@@ -31,6 +31,8 @@ fn arm_holders(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) -> b
         {
             args.first().is_some_and(|v| arm_holders(v, data, out))
         }
+        // The absent arm of a slot read through its tag is no record, so nobody holds one.
+        Value::Call(d, _) => data.def(*d).name() == "OpNullRefSentinel",
         _ => false,
     }
 }

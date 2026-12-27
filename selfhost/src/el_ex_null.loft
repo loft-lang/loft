@@ -111,6 +111,15 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // on a `p: &integer?`, `got ?? "<null>"` on a `&text?`).
   x = peel_coalesce_link(e, x0);
   d = peel_coalesce_link(e, d0);
+  // `@FR-L-Null-Which` (loft#3232): a default that is a tagged slot (`v[0] ?? v[1]` over a
+  // `vector<S?>`, an `S?` field) is read through its tag, as the subject is (`coalesce`).
+  if env_variable("LOFT_NO_COALESCE_DEFAULT_TAG") == null {
+    dr = el_ex_into::read_through_tag(e, vars, d);
+    if dr == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    d = dr!;
+  }
   if el_types::is_unknown(x.tp) || el_types::is_unknown(d.tp) {
     // `build_null_coalesce_default` holds a subject that is no local in a `__ncc_N` whatever
     // its type, so a call to a function declared below mints it on the first pass too: it

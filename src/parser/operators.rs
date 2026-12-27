@@ -5616,6 +5616,13 @@ impl Parser {
             self.null_coalesce_exit(code, ctp, lhs_type, halt);
             return;
         }
+        // `@FR-L-Null-Which` (loft#3232) — a default that is a tagged slot (`v[0] ?? v[1]` over a
+        // `vector<S?>`, an `S?` field) is read through its tag, as the subject is above: read as
+        // the record alone, an absent one was a present record of zeroes.
+        let mut rhs_type = rhs_type;
+        if !crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_DEFAULT_TAG").is_some()) {
+            self.read_through_tag(&mut rhs, &mut rhs_type);
+        }
         // loft#1003 — the default's END, for the `redundant-coalesce` deletion span.
         // Taken HERE and not at the caller's tail: by then the cursor has moved past the
         // statement terminator, and a span that swallows the `;` is a rewrite that

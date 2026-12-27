@@ -2868,6 +2868,8 @@ fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
     NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
     NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
     NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
+    // The absent arm of a slot read through its tag is no record, so nobody holds one.
+    NdCall { def_nr: hd } if el::def(e, hd).name == "OpNullRefSentinel" => true,
     NdCall { def_nr: hd, args: ha } => len(ha) > 0 && ["OpGetField", "OpGetVector", "OpVectorRef", "OpGetRecord", "OpRefFromChildRec", "OpGetDbRef"].contains(el::def(e, hd).name) && arm_holders(e, ha[0]!, out),
     _ => false
   }

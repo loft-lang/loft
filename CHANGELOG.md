@@ -758,6 +758,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`a ?? b` is null when `b` is a null list element or a null field.**  `v[0] ?? v[1]` over a
+`vector<R?>`, and `h.r ?? k.r` over `R?` fields, answered a record with every field at zero where
+both sides were null (#3232).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).
