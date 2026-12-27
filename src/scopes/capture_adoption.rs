@@ -1326,7 +1326,7 @@ impl ArmLetsGo {
                 ));
                 if c != u16::MAX
                     && !matches!(function.tp(c).base(), Type::Function(..))
-                    && (super::capture_builds::adoption_build_is_conditional(builds, c)
+                    && (super::capture_builds::adoption_build_is_conditional(function, builds, c)
                         || super::capture_builds::rebound_join_capture(builds, c))
                 {
                     out.frame.push(a);
@@ -2112,6 +2112,7 @@ fn slot_takes_store_of(
         None => {
             function.name(v) == attr
                 || super::capture_builds::may_take_backing(builds, local, named, v)
+                || super::capture_builds::viewed_without_a_backing(function, builds, named, v)
         }
     }
 }
