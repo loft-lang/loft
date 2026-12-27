@@ -1129,8 +1129,8 @@ fn write_header_for_source(
     fact_lines += ["@value {values.join(" ")}"];
   }
   // The generics' type variables.  A reader needs no line to know one: its declaration says it.
-  // A closure that captures nothing has a record without fields too, which is no type variable.
-  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) && !b.data.definitions[d]!.name.starts_with("__closure") { "{d#index}" }];
+  // A record the compiler makes may have no fields either (`__fn_record`), and is no type variable.
+  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) && !b.data.definitions[d]!.name.starts_with("__") { "{d#index}" }];
   if len(holders) > 0 {
     fact_lines += ["@holders {holders.join(" ")}"];
   }

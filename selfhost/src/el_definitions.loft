@@ -3184,6 +3184,15 @@ fn note_mentions(e: el::El, at: integer, body: integer) {
                 names = note_name(names, name);
               }
             },
+            // (The cursor holds `>=` and `>>` as two tokens, the source as one: `>=` is named as
+            // it is written, and `>>` only in the header, where it closes two types.)
+            Gt => {
+              glued = e.p.src[k + 1];
+              if !spec && !(glued is GtGlued && k >= body_at) {
+                names = note_name(names, if glued is AssignGlued { ">=" } else { ">" });
+              }
+            },
+            GtGlued => {},
             _ => {
               if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
                 names = note_name(names, lex::spell(tk));
