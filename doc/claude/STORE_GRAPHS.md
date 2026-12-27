@@ -61,7 +61,8 @@ most of them — an unknown local draws no finding, so this too only drops findi
   a test whose arms are such statements — leaves the block's value as it was (the cleanup a
   coalesce block runs after its value, as the records' `seq` keeps it);
 - a block's end forgets the locals scoped to it, so two graphs that differ only in a dead
-  temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them);
+  temp are one (`LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them).  An inlined call's body carries
+  the scope of the block it stands in, and ends none;
 - a local tuple's members are locals of their own (the records' `member_key`): a tuple
   literal binds each from its element, `TuplePut` binds one, and `c.0` is read, freed and
   passed as a local is;

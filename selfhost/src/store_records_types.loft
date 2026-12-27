@@ -1014,6 +1014,9 @@ pub struct Run {
   pub keyed_ended: vector<integer> = [],
   pub field_views: vector<integer> = [],
   pub escape_moved: vector<integer> = [],
+  // The scope of the block or loop being read.  An inlined call's body carries the scope of the
+  // block it stands in, so its end is no scope's.
+  pub block_scope: integer = -1,
   pub distinct_guards: vector<integer>,
   // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
   pub buffer: integer,
