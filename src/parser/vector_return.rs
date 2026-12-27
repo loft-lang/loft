@@ -254,18 +254,24 @@ impl Parser {
         }
     }
 
-    /// The work-ref that holds the record a member is read out of, for a member of a record no
-    /// variable names (`boxed(i)!.w`, `boxed(i)!.s.v`: `Parser::hold_member_of_temp`).
+    /// The local that holds the record a member is read out of, for a member of a record no
+    /// variable names (`boxed(i)!.w`, `boxed(i)!.s.v`: `Parser::hold_member_of_temp`), or a copy of
+    /// its part (`boxed(i).s.v`), or the local an element is checked in (`many(i)[0]!.s.v`).
     pub(super) fn held_record_root(&self, read: &Value) -> Option<u16> {
         match read.unspan() {
             Value::Return(inner) => self.held_record_root(inner),
             Value::Call(d, args) if self.data.def(*d).name() == "OpGetField" => {
                 self.held_record_root(args.first()?)
             }
-            Value::Block(bl) if bl.name == "inline ref" => match bl.operators.last()?.unspan() {
-                Value::Var(w) => Some(*w),
-                _ => None,
-            },
+            Value::Block(bl)
+                if matches!(bl.name, "inline ref" | "inline ref copy")
+                    || (bl.name == "ncr" && !bl.result.depend().is_empty()) =>
+            {
+                match bl.operators.last()?.unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
