@@ -2035,6 +2035,12 @@ fn narrowing_cures(e: el::El, code: ir::Node, dst_tp: ir::TypeT, dst: text) -> t
   out
 }
 
+// Is a text or a record stored where a `boolean` is declared?  It is read as a flag there.
+pub fn asks_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hb = el_types::base(have);
+  el_types::base(want) is TyBoolean && (hb is TyText || hb is TyReference || struct_enum(hb))
+}
+
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
@@ -2234,12 +2240,8 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     return convert_cursor_keeps(e, code, src, should);
   }
   // (A flag is asked of a text or a record as it is of a scalar: `OpConvBoolFromText`, `…FromRef`.)
-  if el_types::base(should) is TyBoolean {
-    sfb = el_types::base(src);
-    flag_op = if sfb is TyText { "OpConvBoolFromText" } else if sfb is TyReference || struct_enum(sfb) { "OpConvBoolFromRef" } else { "" };
-    if flag_op != "" {
-      return el::cl(e, flag_op, [code]);
-    }
+  if asks_flag(src, should) {
+    return el::cl(e, if el_types::base(src) is TyText { "OpConvBoolFromText" } else { "OpConvBoolFromRef" }, [code]);
   }
   if !plain_scalar(src) || !plain_scalar(should) {
     return if el_types::is_equal(e, src, should) { code } else { null };

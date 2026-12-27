@@ -926,7 +926,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   converted = false;
   // A function body's tail is a store into its result (`convert_store`): converted to it, and
   // the body typed as the result even where the two are equal (a `u8` tail of `-> integer`).
-  if context == "return from block" && len(l) > 0 && el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t)) {
+  if context == "return from block" && len(l) > 0 && el_convert::plain_scalar(el_types::base(result)) && (el_convert::plain_scalar(el_types::base(t)) || el_convert::asks_flag(t, result) || (el_types::base(result) is TyBoolean && el_convert::plain_enum(el_types::base(t)))) {
     if el_types::is_equal(e, result, t) {
       // `convert`'s discharge guard is asked of an equal store too (`range_guard_inside_discharge`).
       g: ir::Node? = null;
@@ -1017,7 +1017,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
-  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(t, result) {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {

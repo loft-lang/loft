@@ -23,7 +23,8 @@ fn ran(mode: text, production: boolean, src: text) -> text {
   _ = mkdir_all(d);
   _ = file("{d}/log.conf").write("[log]\nfile = \"{d}/log.txt\"\nlevel = info\nproduction = {production}\n");
   _ = file("{d}/prog.loft").write(src);
-  run: process::Command = "{process::path(beside())} {process::flag(mode)} {process::path("{d}/prog.loft")}";
+  // (Compiled, this test was itself handed the directory of its source, which would win over the program's.)
+  run: process::Command = "env -u LOFT_SOURCE_DIR {process::path(beside())} {process::flag(mode)} {process::path("{d}/prog.loft")}";
   r = run.run(timeout: 120000);
   out = "{r.stdout}{r.stderr.split('\n')[0] ?? ""}\nexit {r.code}\n";
   for l in (file("{d}/log.txt").content() ?? "").split('\n') {
