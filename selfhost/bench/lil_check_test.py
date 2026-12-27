@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -92,6 +93,54 @@ class SlowPrograms(unittest.TestCase):
             env = {**os.environ, "LOFT_CHECK_MEMORY": gib}
             p = subprocess.run([sys.executable, "-c", code], env=env, cwd=os.path.dirname(lil_check.__file__))
             self.assertEqual(p.returncode, rc, f"{gib} GiB")
+
+    def test_a_test_of_the_compiler_is_in_no_warm_up_batch(self):
+        """One of them kept a batch, and the check of every program behind it, for 17 minutes."""
+        at = lambda n: lil_check._reads_the_compiler(os.path.join(lil_check.ROOT, n))
+        self.assertTrue(at("selfhost/tests/types_test.loft"))
+        self.assertTrue(at("lib/loft_ir/tests/loft_ir_test.loft"))
+        self.assertFalse(at("lib/process/tests/lines.loft"))
+        self.assertFalse(at("../loft-suite/rules/heap/H-Drop/a.loft"))
+
+
+class CutOff(unittest.TestCase):
+    """A run that takes too long says how far it came."""
+
+    def test_past_the_budget_nothing_starts_and_a_running_command_ends(self):
+        budget = lil_check.Budget()
+        with mock.patch.object(lil_check, "BUDGET", budget):
+            budget.start(0)
+            self.assertFalse(budget.over())
+            self.assertEqual(budget.bound(300), 300)
+            budget.start(1)
+            begun = time.monotonic()
+            self.assertEqual(lil_check._proc_untimed(["sleep", "20"], dict(os.environ), 300), (-9, "", "timeout"))
+            self.assertEqual(lil_check._proc_untimed(["sleep", "20"], dict(os.environ), 300), (-9, "", "timeout"))
+            self.assertLess(time.monotonic() - begun, 10)
+            self.assertEqual(lil_check.check(__file__, "", "", "", "", "", {}, 300), ("not reached", "not reached"))
+
+    def test_the_line_names_what_has_run_for_a_minute(self):
+        said = lil_check.Progress("programs checked", 9)
+        said.done = 4
+        now = time.monotonic()
+        with mock.patch.dict(lil_check.RUNNING, {"long.loft": now - 125, "short.loft": now - 3}, clear=True):
+            self.assertEqual(said.line(), "0 min: 4 of 9 programs checked; at long.loft for 125 s")
+
+    def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
+        steps = lil_check.step_timings
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(steps, "_ON", True), \
+                mock.patch.object(steps, "_ROWS", []):
+            path = os.path.join(d, "t", "steps.tsv")
+            steps.stream(path)
+            steps.record(["cc", "-O1"], 2.0, 0, start=steps._T0 + 9)
+            steps.record(["lil_vm"], 1.0, 0, start=steps._T0 + 5)
+            with open(path, encoding="utf-8") as fh:
+                live = fh.read().splitlines()
+            steps.write(path)
+            with open(path, encoding="utf-8") as fh:
+                done = fh.read().splitlines()
+        self.assertEqual([ln.split("\t")[2] for ln in live], ["step", "cc -O1", "lil_vm"])
+        self.assertEqual([ln.split("\t")[2] for ln in done], ["step", "lil_vm", "cc -O1"])
 
 
 if __name__ == "__main__":
