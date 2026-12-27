@@ -1958,24 +1958,17 @@ impl ViewWalk<'_> {
     /// (`__ref_3 = keep; … OpCopyRecord(__ref_3, n.lib.payload)`), so a source is read through
     /// such a binding to the variable it names.
     fn note_temp_names(&mut self, stmt: &Value) {
-        let mut sets: Vec<(u16, Option<u16>)> = Vec::new();
+        let (function, temp_names) = (self.function, &mut self.temp_names);
         stmt.walk(&mut |n| {
             if let Value::Set(t, val) = n
-                && self.function.is_compiler_generated(*t)
+                && function.is_compiler_generated(*t)
             {
-                let named = match val.unspan() {
-                    Value::Var(k) => Some(*k),
-                    _ => None,
+                match val.unspan() {
+                    Value::Var(k) => temp_names.insert(*t, *k),
+                    _ => temp_names.remove(t),
                 };
-                sets.push((*t, named));
             }
         });
-        for (t, named) in sets {
-            match named {
-                Some(k) => self.temp_names.insert(t, k),
-                None => self.temp_names.remove(&t),
-            };
-        }
     }
 
     /// `view-written-back` (`@FR-B-View`, `@FR-B-Disturb`): first the views `stmt` copies back

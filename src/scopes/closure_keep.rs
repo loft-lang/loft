@@ -2373,6 +2373,11 @@ pub(super) fn records_ended_by_call(
     function: &Function,
     code: &Value,
 ) -> HashSet<u32> {
+    // Asked of every function on every compile, and most build no closure: answered before any of
+    // the walk's sets is built.
+    if !(0..function.count()).any(|v| function.label(v).starts_with("___clos_")) {
+        return HashSet::default();
+    }
     let mut walk = confinement_walk(data, function);
     walk.walk(code, usize::MAX);
     walk.argument_builds

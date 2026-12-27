@@ -587,6 +587,16 @@ fn ends_with_call(b: ir::Bundle, f: ir::Function, ab: const ArgumentBuild, recor
 // loft#3079 — the closure record types built only as an argument of a call that is the last thing
 // to use them: no later statement finds one alive.
 pub fn records_ended_by_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  // Asked of every function: most build no closure.
+  any = false;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
+      any = true;
+    }
+  }
+  if !any {
+    return [];
+  }
   w = make_cwalk(b, f);
   cwalk(b, w, code, -1);
   out: vector<integer> = [];
