@@ -702,6 +702,18 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A tuple returned with a text, a record or a collection holds its declared types.**  Such a tuple
+was not checked: `-> (integer, text) { (1, 5) }` compiled and then stopped or printed something
+else (#3151), `-> (float, text) { (n, "t") }` read the integer `n` as a float (#3153), and
+`-> (u8, text) { (300, "t") }` gave 0 (#3157).  The first and the last are now refused, as in
+every other tuple, and the integer is converted.  A member that may not fit needs a fallback or a
+mask: `(v & 255, "t")`.
+
+**A keyed field in a struct literal takes what an assignment to it takes.**  `H { items: 5 }`, with
+`items` a `hash`, `sorted`, `index` or `spatial`, compiled and read corrupt memory; it is now
+refused, as `h.items = 5` is.  `H { items: h }` with `h` a `&hash` parameter, which stopped the
+program, now copies the hash (#3150).
+
 **In a loop, a closure keeps what it captured in an inner block until the pass ends.**  With
 `k = f0; if c { q = D { n: i }; k = fn() { q.n }; } k()` in a loop, `q` was released at the end of
 the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`

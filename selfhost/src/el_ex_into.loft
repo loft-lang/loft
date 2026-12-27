@@ -1189,12 +1189,32 @@ pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   }
 }
 
-// Is `t` a plain vector of the records `elem` names?
+// Is `t` a plain vector of the records `elem` names, or of the enum whose variant it is (a list of
+// variants is typed by their enum)?
 fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   match el_types::base(t) {
-    TyVector { inner } => !(t is TyOptional) && struct_ref(e, el_types::base(inner)) == elem,
+    TyVector { inner } => {
+      listed = el_types::struct_enum_def(inner);
+      !(t is TyOptional) && (struct_ref(e, el_types::base(inner)) == elem || (listed >= 0 && el::def(e, elem).def_type == el::DT_ENUM_VALUE && el::def(e, elem).parent == listed))
+    },
     _ => false
   }
+}
+
+// `Parser::keyed_field_takes` and its refusal (loft#3150), of the value `x` written at node `n` for
+// a keyed field of type `at`: the field takes what its assignment does, and a hash of the same
+// element under another key.  `decl` is the type as declared, `?` and all.
+fn keyed_refused(e: el::El, x: Ex, at: ir::TypeT, decl: ir::TypeT, n: integer) -> boolean {
+  if e.first_pass || x.tp is TyNever || x.tp is TyNull || el_types::is_unknown(x.tp) {
+    return false;
+  }
+  xb = el_types::without_deps(el_types::peel_link(x.tp));
+  same = el_types::is_equal(e, xb, el_types::without_deps(at)) || (xb is TyHash && at is TyHash && el_types::keyed_elem(xb) == el_types::keyed_elem(at));
+  if same || vector_of(e, xb, el_types::keyed_elem(at)) {
+    return false;
+  }
+  el_convert::field_store_refusal(e, x.tp, decl, "", e.p.nodes[n].at);
+  true
 }
 
 // `referenced_record_local` — record `(context, v)`
@@ -1544,6 +1564,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         // A nullable KEYED field likewise: written as its dense twin, a `null` priming the header
         // where the field stands (a group member's was primed with its group's) and marking it
         // absent.
+        declared = at;
         if at is TyOptional && keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
           if e.p.nodes[fe!] is SNull {
             kp0 = field_position(e, d, fname);
@@ -1658,6 +1679,13 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           if e.first_pass {
             found += [fname];
             continue;
+          }
+          if keyed_refused(e, kx, at, declared, fe!) {
+            found += [fname];
+            continue;
+          }
+          if kx.tp is TyRefVar {
+            kx = ex(kx.code, el_types::peel_link(kx.tp));
           }
           if len(vars.lit_place) == 1 {
             primed_place_check(e, vars, fname, v, kx.code);
@@ -4665,6 +4693,12 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           kx = el_ex_assign::expression(e, vars, fe!);
           vars.expect_node = -1;
           vars.expect = ir::TyVoid;
+          if keyed_refused(e, kx, el_types::base(at), at, fe!) {
+            continue;
+          }
+          if kx.tp is TyRefVar {
+            kx = ex(kx.code, el_types::peel_link(kx.tp));
+          }
           kbit = keyed_source(e, kx, el_types::base(at));
           if kbit >= 0 {
             out += [el::cl(e, "OpReplaceKeyed", [kx.code, kplace, ir::NdInt { n: knr + kbit }])];

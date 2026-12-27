@@ -995,6 +995,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
     t = result;
   }
+  if context == "return from block" && len(l) > 0 && !keep_ref_ret && el_ex_tuple::returned_tuple_misfit(e, vars, t, result, context, stmts[-1] ?? n) {
+    t = result;
+  }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::report_same_named_pair(e, result, t, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
     t = result;
   }
@@ -1022,6 +1025,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // (A tuple tail is a store into the result's members: `narrow_tuple_members`.)
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(result) is TyTuple {
     l = l[..-1] + [el_convert::narrow_tuple_store(e, vars, l[-1]!, t, result)];
+  } else if !e.first_pass && context == "return from block" && len(l) > 0 && !keep_ref_ret && el_types::base(t) is TyTuple {
+    l = l[..-1] + [el_ex_tuple::store_returned_members(e, vars, l[-1]!, t, result)];
   }
   // …and takes the declared result's range (`guard_declared_range`) where no conversion ran.
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
