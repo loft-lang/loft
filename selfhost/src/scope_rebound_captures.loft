@@ -535,14 +535,42 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
     },
     _ => {}
   }
-  if build == null {
-    return [];
-  }
-  released: vector<integer> = [];
-  collect_released_offs(build!, rb, released);
   out: vector<SlotLocal> = [];
-  collect_written_slots(build!, rb, released, out);
+  if build != null {
+    written_by_build(build!, rb, out);
+  } else if u is not NdBlock && env_variable("LOFT_NO_ARGUMENT_REBUILD_RELEASE") == null {
+    builds_in_value(u, rb, out);
+  }
   out
+}
+
+fn written_by_build(build: ir::Node, rb: Rebound, out: vector<SlotLocal>) {
+  released: vector<integer> = [];
+  collect_released_offs(build, rb, released);
+  collect_written_slots(build, rb, released, out);
+}
+
+// `@FR-L-CapKeep` — the builds a statement's own value holds, `each(fn(…) { … })` among them.
+// A block or loop is not stepped into, its statements being asked themselves, nor an `if`'s arm,
+// where the build may not run.
+fn builds_in_value(n: ir::Node, rb: Rebound, out: vector<SlotLocal>) {
+  match scope_fn::unspan(n) {
+    // (A capture with an owner slot is released by the build itself.)
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+      written: vector<SlotLocal> = [];
+      written_by_build(n, rb, written);
+      for p in written {
+        if owner_of(rb.owners, p.s.record, p.c) == null {
+          out += [p];
+        }
+      }
+    },
+    NdLoop => {},
+    NdIf { cond } => builds_in_value(cond, rb, out),
+    _ => for ch in scope_fn::children(scope_fn::unspan(n)) {
+      builds_in_value(ch, rb, out);
+    }
+  }
 }
 
 fn collect_released_offs(n: ir::Node, rb: Rebound, released: vector<integer>) {
@@ -596,7 +624,7 @@ fn collect_written_slots(n: ir::Node, rb: Rebound, released: vector<integer>, ou
   }
 }
 
-fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
+fn release_unless_named(s: Slot, c: integer, rb: Rebound, asked: vector<Slot>) -> ir::Node {
   old = slot_read(s, rb);
   others: vector<ir::Node> = [ir::NdVar { n: c }];
   for bk in backings_for(rb.backings, c) {
@@ -614,7 +642,7 @@ fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
   j = len(ss) - 1;
   while j >= 0 {
     o = ss[j]!;
-    if !same_slot(o, s) {
+    if !same_slot(o, s) && !has_slot(asked, o) {
       same = v_if(
         ir::NdCall { def_nr: rb.op_distinct, args: [old, slot_read(o, rb)] },
         ir::NdBoolean { b: false },
@@ -663,8 +691,11 @@ fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
 fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
+    // Of two records that share a store and are both rebuilt here, the last one asked releases it.
+    asked: vector<Slot> = [];
     for p in slots_written_by(op, rb) {
-      out += [release_unless_named(p.s, p.c, rb)];
+      out += [release_unless_named(p.s, p.c, rb, asked)];
+      asked += [Slot { record: p.s.record, off: p.s.off }];
     }
     out += [op];
   }
@@ -702,7 +733,7 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_sc
               for entry in rb.slots {
                 for s in entry.ss {
                   if s.record == w! && has_slot(rb.confined, s) {
-                    extra += [release_unless_named(s, entry.c, rb)];
+                    extra += [release_unless_named(s, entry.c, rb, [])];
                   }
                 }
               }

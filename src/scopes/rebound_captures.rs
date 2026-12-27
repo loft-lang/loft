@@ -479,18 +479,51 @@ fn after_outer_loops(code: &mut Value, pick: &mut dyn FnMut(&Value) -> Vec<Value
 /// (`g = { OpDatabase(W); OpSetDbRef(W, off, c); …; FnRef }`) or a fn field's
 /// (`fn_ref_field_set`), each `(slot, captured local)`.
 fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)> {
-    let build = match op.unspan() {
-        Value::Set(_, rhs) => match rhs.unspan() {
-            Value::Block(b) if b.name == "fn_ref_with_closure" => rhs.unspan(),
-            _ => return Vec::new(),
-        },
-        Value::Block(b)
-            if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) =>
+    let mut out = Vec::new();
+    match op.unspan() {
+        Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Block(b) if b.name == "fn_ref_with_closure") =>
         {
-            op.unspan()
+            written_by_build(rhs.unspan(), facts, data, &mut out);
         }
-        _ => return Vec::new(),
-    };
+        build @ Value::Block(b) => {
+            if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) {
+                written_by_build(build, facts, data, &mut out);
+            }
+        }
+        value => {
+            if !crate::env_once!(crate::keys::env_set("LOFT_NO_ARGUMENT_REBUILD_RELEASE")) {
+                builds_in_value(value, facts, data, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// `@FR-L-CapKeep` — the builds a statement's own value holds, `each(fn(…) { … })` among them.
+/// A block or loop is not stepped into, its statements being asked themselves, nor an `if`'s
+/// arm, where the build may not run.
+fn builds_in_value(n: &Value, facts: &Rebound, data: &Data, out: &mut Vec<(Slot, u16)>) {
+    match n.unspan() {
+        build @ Value::Block(b) => {
+            if b.name == "fn_ref_with_closure" {
+                let mut written = Vec::new();
+                written_by_build(build, facts, data, &mut written);
+                // (A capture with an owner slot is released by the build itself.)
+                out.extend(
+                    written
+                        .into_iter()
+                        .filter(|(s, c)| !facts.owners.contains_key(&(s.record, *c))),
+                );
+            }
+        }
+        Value::Loop(_) => {}
+        Value::If(cond, _, _) => builds_in_value(cond, facts, data, out),
+        other => other.for_each_child(&mut |ch| builds_in_value(ch, facts, data, out)),
+    }
+}
+
+/// The slots the build block `build` writes and does not release itself.
+fn written_by_build(build: &Value, facts: &Rebound, data: &Data, out: &mut Vec<(Slot, u16)>) {
     let set_dbref = data.def_nr("OpSetDbRef");
     let get_dbref = data.def_nr("OpGetDbRef");
     let frees = [data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct")];
@@ -509,7 +542,6 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
         }
         false
     });
-    let mut out = Vec::new();
     build.any_node(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
@@ -532,7 +564,6 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
         }
         false
     });
-    out
 }
 
 /// Let-go point 2 — the REBUILD of a record (each run of the build is its own record,
@@ -542,16 +573,27 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
 /// names the previous run's record.
 fn release_on_rebuild(code: &mut Value, facts: &Rebound, data: &Data) {
     insert_in_loops(code, false, &mut |op| {
-        slots_written_by(op, facts, data)
-            .into_iter()
-            .map(|(s, c)| release_unless_named(s, c, facts, data))
+        let written = slots_written_by(op, facts, data);
+        // Of two records that share a store and are both rebuilt here, the last one asked
+        // releases it.
+        (0..written.len())
+            .map(|k| {
+                let (s, c) = written[k];
+                release_unless_named(s, c, facts, data, &written[..k])
+            })
             .collect()
     });
 }
 
 /// Free the store slot `s` of a live record holds unless another name still holds it — the
 /// captured local `c`, one of its backings, or another record's slot for it.
-fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value {
+fn release_unless_named(
+    s: Slot,
+    c: u16,
+    facts: &Rebound,
+    data: &Data,
+    asked: &[(Slot, u16)],
+) -> Value {
     let distinct = data.def_nr("OpDistinctStore");
     let held = data.def_nr("OpConvBoolFromRef");
     let live = data.def_nr("OpStoreLive");
@@ -578,7 +620,7 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value 
     }
     // …and from every other record's slot for the same local.
     for o in facts.slots.get(&c).into_iter().flatten().rev() {
-        if *o == s {
+        if *o == s || asked.iter().any(|(a, _)| a == o) {
             continue;
         }
         let same = v_if(
@@ -633,7 +675,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
         for (c, ss) in &facts.slots {
             for s in ss {
                 if s.record == *w && facts.confined.contains(s) {
-                    out.push(release_unless_named(*s, *c, facts, data));
+                    out.push(release_unless_named(*s, *c, facts, data, &[]));
                 }
             }
         }
