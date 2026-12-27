@@ -5316,7 +5316,29 @@ impl Parser {
             *ctp = lhs_type.clone();
             return;
         }
-        let tmp = self.create_unique("ncr", lhs_type);
+        // `@FR-H-FreeAll` — a call answering a KEYED collection is handed no buffer, so its
+        // store has no holder but this temp: it is bound as an inline container is
+        // (`bind_inline_container`), a work-ref the frame releases, and the block's type names
+        // it, so what binds, returns or indexes the value copies out of it or views it.  A
+        // plain temp was the block's answer and released by nobody, and released ahead of the
+        // read in a `match` around two such arms.  A record's or a vector's call has its buffer.
+        // `LOFT_NO_KEYED_DISCHARGE_OWNER=1` binds a plain temp.
+        let owner = crate::data::is_keyed(lhs_type)
+            && matches!(code.unspan(), Value::Call(d, _)
+                if !self.data.def(*d).returned_ref
+                    // A callee that may answer its argument leaves the caller's store here.
+                    && !self.data.def(*d).returns_borrowed_view()
+                    && (self.data.loft_defined(*d) || *d == self.context))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_DISCHARGE_OWNER").is_some());
+        let tmp = if owner {
+            let w = self
+                .vars
+                .work_refs_p2(&lhs_type.without_deps(), &mut self.lexer);
+            self.vars.mark_inline_ref(w);
+            w
+        } else {
+            self.create_unique("ncr", lhs_type)
+        };
         let set_tmp = v_set(tmp, code.clone());
         // `@FR-N-Coal` — "is it present" has ONE home, the one the value-default `??` asks:
         // a struct-enum by its discriminant, a record by its reference, a tuple by its
@@ -5337,7 +5359,9 @@ impl Parser {
         // which has no code until its first pass ends while its return borrows are already
         // inferred from the arms above the call: asked `is_loft_defined` alone, pass 1 kept
         // the borrows, the local stayed a view and the owned answer leaked once per discharge.
-        let block_tp = if matches!(
+        let block_tp = if owner {
+            lhs_type.without_deps().depending(tmp)
+        } else if matches!(
             lhs_type.base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
         ) && matches!(code.unspan(), Value::Call(d, _)

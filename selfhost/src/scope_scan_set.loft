@@ -569,14 +569,20 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // Arms of a value branch that end in buffer-delivering calls: each arm's buffer is `v`'s
   // witness (@PLN157 § V-af, `@FR-O-Buffer` per path under `@FR-O-Complete`).  The block a
   // diverging `??` lowers to delivers its call's answer the same way (loft#2219).
-  branch = unspanned is NdIf;
   arm_calls: vector<ir::Node> = [];
+  // The calls from here on are the ones a block that may leave delivers.
+  may_leave_from = 0;
   if record_shaped && !publishes_through_ref {
-    arm_calls = if branch { scope_buffers::tail_calls(unspanned) } else { scope_buffers::coalesce_tail_calls(unspanned) };
+    if unspanned is NdIf {
+      arm_calls = scope_buffers::tail_calls(unspanned);
+      may_leave_from = len(arm_calls);
+    }
+    arm_calls += scope_buffers::coalesce_tail_calls(unspanned);
   }
   if len(arm_calls) > 0 {
     v_scope = scope_of(s, v);
     for c in arm_calls {
+      may_leave = c#index >= may_leave_from;
       match c {
         NdCall { def_nr: fn_nr, args } => {
           d = b.data.definitions[fn_nr];
@@ -593,9 +599,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               continue;
             }
             av_scope = scope_of(s, av);
-            same_scope_coalesce = !branch && v_scope == av_scope;
+            same_scope_coalesce = may_leave && v_scope == av_scope;
             if v_scope <= av_scope && v_scope != scope_fn::NONE && !same_scope_coalesce {
-              if branch {
+              if !may_leave {
                 scope_scan::put_if_absent(s.paired_witness, av, v);
               }
             } else if v_scope != scope_fn::NONE && av_scope != scope_fn::NONE && v_scope >= av_scope {

@@ -1170,8 +1170,8 @@ pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   }
   xc = el_ir::unspan(x.code);
   // (A nullable place — a `τ?` local or field — is replaced in as a dense one is: an absent
-  // source copies nothing.  A nullable call's answer is not carried.)
-  if x.tp is TyOptional && !(xc is NdVar || calls(e, xc, "OpGetField")) {
+  // source copies nothing.  So is a nullable call's answer, `h: may(i)`: it leaves the place null.)
+  if x.tp is TyOptional && !(xc is NdVar || xc is NdCall) {
     return -1;
   }
   if xc is NdVar || calls(e, xc, "OpGetField") || xc is NdIf || xc is NdBlock {
@@ -2732,6 +2732,16 @@ pub fn linked_offsets(e: el::El, d: integer) -> vector<integer> {
   }
   out.sort();
   out
+}
+
+// `Data::slot_value_type`: the `S?` a value has that is read from a slot typed `__nullable<S>`;
+// any other type is answered as it is (`@FR-L-Null`).
+pub fn slot_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  if !(t is TyEnum) || !is_nullable_wrapper(e, t) || env_variable("LOFT_NO_LAMBDA_ANSWERS_VALUE") != null {
+    return t;
+  }
+  sd = nullable_payload(e, el_types::struct_enum_def(t));
+  if sd < 0 { t } else { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } } }
 }
 
 // `nullable_payload_struct`: the struct a `__nullable<S>` holds in its `Some`, or -1.

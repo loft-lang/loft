@@ -890,6 +890,19 @@ generic that hands it back.  It is a copy now, as in the same function written a
 `read(x, { w = "{n}"; (n, w) })` the text of `x` was released during the call, and `x` had lost it
 afterwards.
 
+**`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
+`map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
+wrong answer (#3229).
+
+**A closure built in a loop over a local that is bound again leaves nothing behind.**  Built as
+the argument of a call whose answer is used, `t = each(i, fn(n: integer) -> integer { rows[0]!.id + n })`,
+it kept one store per pass until the program ended (#3189).  A `return` out of such a loop stopped the
+program with "a store was freed twice" (#3190).
+
+**A function that joins the texts of two callbacks no longer crashes on the interpreter.**
+`fn both(a: fn(integer) -> text, b: fn(integer) -> text) -> text { a(1) + b(2) }` crashed when
+another function below it had the same parameters and needed more room for its text (#3186).
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
@@ -1242,6 +1255,38 @@ without a method of its own and the rest of the file read right, as does what yo
 **A constant works wherever its type is declared.**  With `ONE = Pk { a: 3 }` written above
 `struct Pk`, a function above both that printed `{ONE}` or a list of `Pk` printed nothing, and
 `ROWS[1]!.a` there was refused.  Such a constant now reads the same from anywhere in the file.
+
+**`x = { f()! }` no longer stops the program.**  Where `f` answers a record that may be absent, a
+`f()!` or `f() ?? return` that ended a block, an arm of an `if` or `match` or the body of a
+comprehension stopped with *a store was freed twice* on both backends.
+
+**`f()!` over a `hash`, `sorted` or `index` releases what `f` built.**  `x = f()!` and
+`f() ?? return` kept one collection in memory for every call, and a `match` with such an arm could
+stop the program.
+
+**`h += { [ … ] }` adds to a keyed collection.**  Written directly, `h += [K { … }]` added the
+element.  Inside a block or an arm (`h += if c { [K { … }] } else { [] }`) the same literal
+replaced everything `h` held, and could stop the program.  It adds now.  `h += f()!`, with `f`
+answering a whole `hash`, is refused as `h += f()` is: it replaced `h` too.
+
+**A vector of records that may be absent keeps which ones are.**  With `pick` answering an `R?`,
+`v = [pick(0), pick(1)]`, `[for i in 0..3 { pick(i) }]` and `v.map(pick)` made a `vector<R>`: an
+absent record became one with every field at its zero, and nothing said so.  The vector is a
+`vector<R?>` now, and `v[i]` answers null where `pick` did.  Storing it in a `vector<R>` warns; use
+`pick(i)!` or `pick(i) ?? …` for a vector without absent records.
+
+**`f(1)!` through a function value gives its memory back** where the function answers a `hash`,
+`sorted` or `index`; it kept one collection for each call.
+
+**`"{len(o.g(2))}"` compiles where `o.g` answers a `hash`, `index`, `trie` or `spatial`.**
+It ran with the interpreter, and `--native` refused it.
+
+**A closure may use a vector you took from a field that is written later.**  With `vs = b.ds[0]!.vs`,
+a closure that reads `vs`, and then a write to `b`, the program stopped at the end with a memory error.
+
+**`(a, b) = (mk(1), mk(2))` works where `mk` answers a `hash`, `sorted` or `index`.**  Each member
+was released twice, which stopped the program, and a swap `(a, b) = (b, a)` kept both collections
+in memory.  Each name now has a collection of its own, as `a = t.0` gives.
 
 **`any`, `all` and `count_if` take a vector of a library's private type.**  As `filter` does, they
 hand each element to your function and never look at it.  A `map` over a keyed collection that

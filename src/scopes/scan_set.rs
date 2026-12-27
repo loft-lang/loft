@@ -1361,14 +1361,22 @@ impl Scopes<'_> {
             || !crate::keys::join_buffer_witness_enabled()
         {
             Vec::new()
-        } else if branch {
-            tail_calls(unspanned_value)
         } else {
-            coalesce_tail_calls(unspanned_value)
+            // Each call with whether a block that may leave delivers it.
+            let mut calls: Vec<(&Value, bool)> = Vec::new();
+            if branch {
+                calls.extend(tail_calls(unspanned_value).into_iter().map(|c| (c, false)));
+            }
+            calls.extend(
+                coalesce_tail_calls(unspanned_value)
+                    .into_iter()
+                    .map(|c| (c, true)),
+            );
+            calls
         };
         if !arm_calls.is_empty() {
             let v_scope = self.var_scope.get(&v).copied().unwrap_or(u16::MAX);
-            for call in arm_calls {
+            for (call, may_leave) in arm_calls {
                 let Value::Call(fn_nr, args) = call else {
                     continue;
                 };
@@ -1388,13 +1396,13 @@ impl Scopes<'_> {
                     // function's top) takes `v`-side guard as well: `v`'s free declines while it
                     // names the buffer, whose own free then releases it once.  Unguarded, both
                     // freed it (`@FR-H-FreeTwice`).  `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1`.
-                    let same_scope_coalesce = !branch
+                    let same_scope_coalesce = may_leave
                         && v_scope == av_scope
                         && !crate::env_once!(
                             std::env::var_os("LOFT_NO_COALESCE_SAME_SCOPE_WITNESS").is_some()
                         );
                     if v_scope <= av_scope && v_scope != u16::MAX && !same_scope_coalesce {
-                        if branch {
+                        if !may_leave {
                             self.paired_witness.entry(*av).or_insert(v);
                         }
                     } else if v_scope != u16::MAX && av_scope != u16::MAX && v_scope >= av_scope {

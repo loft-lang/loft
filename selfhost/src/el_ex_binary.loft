@@ -326,7 +326,7 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op_at: integer, op: text
 pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   b = el_types::base(x.tp);
   record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
-  vec = b is TyVector;
+  vec = b is TyVector || keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
   // A struct enum is tested by its own null test (`null_test`'s enum arm), as `!` tests it.
@@ -342,10 +342,11 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
+    held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) {
-      _ = el_vars::create_unique(vars, "ncr", b);
+      held1 = el_ex_null::ncr_temp(e, vars, x.code, b);
     }
-    return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
+    return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
   code = if record || senum || vec { nullable_getter(e, x.code) } else if txt { x.code } else { nullable_arith(e, x.code, true) };
   held = -1;
@@ -353,7 +354,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   match code {
     NdVar { n: _ } => {},
     _ => {
-      held = el_vars::create_unique(vars, "ncr", b);
+      held = el_ex_null::ncr_temp(e, vars, code, b);
       subject = ir::NdVar { n: held };
     }
   }
@@ -372,7 +373,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     ops += [el_ir::v_set(held, code)];
   }
   ops += [test, subject];
-  bt = el_ex_null::ncr_type(e, x.code, b);
+  bt = el_ex_null::ncr_type(e, x.code, b, held);
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
 }
 

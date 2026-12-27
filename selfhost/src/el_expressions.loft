@@ -1163,7 +1163,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A body whose type borrows nothing — a fresh call, a join of one and a null — answers the
   // collection as it is.)
   if !e.first_pass && keyed_kind(el_types::base(result)) && !kparam && !kcopied && len(el_types::deps(b.tp)) > 0 {
-    ktail_peeled = el_ex_deliver_exit::peel_tail_blocks(body_tail(code));
+    // (A discharged call, `f(n - 1)!`, ends in the work ref that holds its answer.)
+    ktail_peeled = match el_ex_deliver_exit::peel_tail_blocks(body_tail(code)) {
+      NdBlock { block: kncr } => if kncr[0].name == "ncr" && len(kncr[0].operators) > 0 { el_ir::unspan(el_ir::last(kncr[0].operators)) } else { ir::NdNull },
+      ktp: _ => ktp
+    };
     kv = match ktail_peeled { NdVar { n } => if !vars.vars[n].argument && keyed_kind(el_types::base(el_vars::tp(vars, n))) { n } else { -1 }, _ => -1 };
     // (…and a join whose every leaf is such a local or a keyed literal: each arm hands up its own
     // store, the body typed without a borrow and each arm keeping its own.)
@@ -1758,9 +1762,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
           }
         }
-      } else if (el_ir::unspan(body_tail(code)) is NdCall || match el_ir::unspan(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+      } else if (el_ex_deliver_exit::peel_tail_blocks(body_tail(code)) is NdCall || match el_ex_deliver_exit::peel_tail_blocks(body_tail(code)) { NdBlock { block: irc_t } => irc_t[0].name == "inline ref copy" || irc_t[0].name == "ncr", _ => false }) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
         // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` / owned `"ncr"` block
-        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is; the scope
+        // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is, also at
+        // the end of a bare block (`{ { may(i)! } }`); the scope
         // pass delivers it (`__ret_N` / `__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
