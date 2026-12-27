@@ -23,6 +23,13 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**`text as T?` is null when a value in the text does not fit.**  It answered a record with the
+type's defaults in the places that did not fit, so a text that was no JSON at all gave a record
+too.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers `d`.  A name the
+enum has no variant for and the text `null` count as well: neither was reported.  Without the
+`?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
+After a null, `json_errors()` says what did not fit.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

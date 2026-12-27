@@ -970,11 +970,21 @@ impl Stores {
     /// well-formed document with values that do not fit their fields keeps every value
     /// that does; a field whose value did not fit holds the type's default, and
     /// `#errors` names each such value — as the staged `T.parse(JsonValue)` form reads it.
-    pub fn record_from_text(&mut self, text: &str, tp: u16) -> DbRef {
+    ///
+    /// `checked` is `text as T?` (`@FR-N-Cast?`): a text that is no `T` as it stands, malformed
+    /// or with a value that does not fit, is null, and only `json_errors()` says why.
+    pub fn record_from_text(&mut self, text: &str, tp: u16, checked: bool) -> DbRef {
         self.last_json_errors.clear();
         self.parse_unfilled = None;
+        // The text `null` is no `T`, and no fault to name either.
+        if checked && text.trim_ascii() == "null" {
+            return DbRef::NULL;
+        }
         let mut into = self.text_target(tp);
-        let mut errs = match self.read_text(text, tp, &into) {
+        self.parse_checked = checked;
+        let read = self.read_text(text, tp, &into);
+        self.parse_checked = false;
+        let mut errs = match read {
             Ok(()) => Vec::new(),
             Err(TextErr::Misfit(msgs)) => msgs,
             Err(TextErr::Malformed(msg)) => {
@@ -995,6 +1005,10 @@ impl Stores {
             return DbRef::NULL;
         }
         self.last_json_errors.extend(errs.iter().cloned());
+        if checked && !errs.is_empty() {
+            self.free(&into);
+            return DbRef::NULL;
+        }
         self.set_parse_errors(&into, tp, errs);
         into
     }

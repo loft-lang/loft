@@ -197,6 +197,10 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                as u8` errors — provably can't fit.)
   (N-Cast?)    Γ ⊢ (e as τ?) ⇒ τ?    the CHECKED cast — value if it fits, else null.  Always
                legal; NEVER yields an out-of-range value.  (`b as u8? ⇒ u8?`.)
+               For `e : text` and τ a record, a struct enum or a `vector`, it fits if every value
+               the text holds fits its place: one that does not, at any depth, makes the whole
+               answer null, and `json_errors()` names it.  A field the text leaves out is no
+               misfit where its type has a default.  `e as τ ?? d` is this form.
 
   elimination (discharge — REQUIRED; there is NO implicit  τ? ⤳ τ: a value leaves `τ?` by
   `??`, `?`, `!` or `match`, and a variable reads as `τ` where a guard proved it, (N-Guard))

@@ -3111,11 +3111,11 @@ static void loft_crt_ptypes_dump(loft_cx *cx) {
 }
 
 /* `t as vector<T>` / a record from text (`loft_record_from_text`) as type `tp`: its reference. */
-int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, int64_t len, int64_t tp) {
+int64_t loft_crt_record_from_text(int64_t *out, int64_t no, const char *text, int64_t len, int64_t tp, int64_t checked) {
     loft_cx *cx = &loft_main_cx;
     const char *d = getenv("LOFT_CRT_PTYPES");
     if (d && *d == '1') loft_crt_ptypes_dump(cx);
-    loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp));
+    loft_crt_put_ref(cx, out, no, loft_record_from_text(cx, loft_crt_ptypes, loft_crt_str(cx, text, len), (uint16_t) tp, checked != 0));
     return 0;
 }
 
