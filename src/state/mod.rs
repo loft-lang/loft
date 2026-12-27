@@ -7299,9 +7299,9 @@ impl State {
         // `code_pos == u32::MAX` the loop condition reads.
         if self.worker_lean_ok() {
             if Self::no_hot() {
-                self.lean_register_loop::<false, false>(bytecode_len);
+                self.lean_register_loop::<false, false, true>(bytecode_len);
             } else {
-                self.lean_register_loop::<true, false>(bytecode_len);
+                self.lean_register_loop::<true, false, true>(bytecode_len);
             }
             return;
         }
@@ -7390,8 +7390,17 @@ impl State {
     /// `State` is brought up to the registers before anything else reads it — the stop path,
     /// and the loop's end.  Every other operator writes them into `State` itself on entry
     /// (`State::regs_in`).  Answers whether a frame yield hands control back to the host.
+    ///
+    /// `WORKER` is a `par` worker's frame (`run_to_return`).  It decides the stop path, and it
+    /// gives the workers machine code of their own.  A browser compiles this loop on the
+    /// operators it has seen called and throws the code away for every thread when another
+    /// one turns up; the main run and a worker see different ones, so in one shared loop each
+    /// keeps undoing the other's.
     #[inline(never)]
-    fn lean_register_loop<const HOT: bool, const PROF: bool>(&mut self, bytecode_len: u32) -> bool {
+    fn lean_register_loop<const HOT: bool, const PROF: bool, const WORKER: bool>(
+        &mut self,
+        bytecode_len: u32,
+    ) -> bool {
         let reg_ops = crate::fill::OPERATORS_REG;
         let mut r = self.regs_out();
         // The profiler's per-op state lives in locals while the loop runs — a call through
@@ -7447,7 +7456,7 @@ impl State {
                 .load(std::sync::atomic::Ordering::Relaxed)
             {
                 self.regs_in(r);
-                match self.lean_stop() {
+                match self.lean_stop(WORKER) {
                     LeanStop::Continue => r = self.regs_out(),
                     LeanStop::Return => {
                         if PROF {
@@ -7570,9 +7579,13 @@ impl State {
     /// in their order, then re-derive the flag from the events themselves.  It is a cache,
     /// never cleared past an event still pending: a halted run keeps it for every loop it
     /// returns to, and an attached debugger keeps it while it is attached.
+    ///
+    /// Only the main run hands a frame to the host.  A `worker` that asks for one goes on
+    /// with its element (`@FR-R-WorkerLean`): nothing resumes a worker, so leaving here would
+    /// hand back whatever its stack held.
     #[cold]
     #[inline(never)]
-    fn lean_stop(&mut self) -> LeanStop {
+    fn lean_stop(&mut self, worker: bool) -> LeanStop {
         if Self::headroom_verify() {
             self.verify_frame_room();
         }
@@ -7582,7 +7595,7 @@ impl State {
             let d_nr = self.call_stack.last().map_or(u32::MAX, |f| f.d_nr);
             crate::timeout::stop_at_deadline(d_nr);
         }
-        if self.database.frame_yield {
+        if self.database.frame_yield && !worker {
             // The host's resume clears `frame_yield`; the next op re-derives the flag.
             return LeanStop::Return;
         }
@@ -8386,10 +8399,10 @@ impl State {
             );
             if self.fast_stack && !Self::no_register_table() {
                 let yielded = match (Self::no_hot(), prof) {
-                    (true, false) => self.lean_register_loop::<false, false>(bytecode_len),
-                    (false, false) => self.lean_register_loop::<true, false>(bytecode_len),
-                    (true, true) => self.lean_register_loop::<false, true>(bytecode_len),
-                    (false, true) => self.lean_register_loop::<true, true>(bytecode_len),
+                    (true, false) => self.lean_register_loop::<false, false, false>(bytecode_len),
+                    (false, false) => self.lean_register_loop::<true, false, false>(bytecode_len),
+                    (true, true) => self.lean_register_loop::<false, true, false>(bytecode_len),
+                    (false, true) => self.lean_register_loop::<true, true, false>(bytecode_len),
                 };
                 if yielded {
                     return Dispatch::Suspended;
@@ -8410,7 +8423,7 @@ impl State {
                         .dispatch_stop
                         .load(std::sync::atomic::Ordering::Relaxed)
                     {
-                        match self.lean_stop() {
+                        match self.lean_stop(false) {
                             LeanStop::Continue => {}
                             LeanStop::Return => return Dispatch::Suspended,
                             LeanStop::Leave => break,
