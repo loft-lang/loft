@@ -1406,6 +1406,7 @@ mod ncrate_manifest_tests {
 /// A kept image of the program answers only while this is what it was (loft#3173).  Its sources
 /// cannot tell: another lock, or a newer release beside the one that was read, changes none of
 /// them.
+#[cfg(feature = "mmap")]
 fn resolved_by<'a>(script_path: &str, sources: impl Iterator<Item = &'a str>) -> String {
     let lock = match crate::resolution_scope::resolution_scope(script_path).governing_lock() {
         Some(path) => {
@@ -1423,7 +1424,7 @@ fn resolved_by<'a>(script_path: &str, sources: impl Iterator<Item = &'a str>) ->
 }
 
 /// Every release in the registry cache of the packages `sources` lie in, `name-version` each.
-#[cfg(feature = "registry")]
+#[cfg(all(feature = "mmap", feature = "registry"))]
 fn releases_beside<'a>(sources: impl Iterator<Item = &'a str>) -> String {
     let cache = crate::file_access::plain_canonical(&crate::registry_index::cache_dir());
     let read: std::collections::BTreeSet<String> = sources
@@ -1454,7 +1455,7 @@ fn releases_beside<'a>(sources: impl Iterator<Item = &'a str>) -> String {
     beside.join(" ")
 }
 
-#[cfg(not(feature = "registry"))]
+#[cfg(all(feature = "mmap", not(feature = "registry")))]
 fn releases_beside<'a>(_sources: impl Iterator<Item = &'a str>) -> String {
     String::new()
 }
