@@ -29,6 +29,13 @@ itself cannot store there.  The field now takes its default, and `#errors` names
 big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
 numbers are right.
 
+**A package's sandbox policy judges its programs wherever they lie.**  `[sandbox]` in a `loft.toml` held
+for a program beside that file only: one in `src/`, where a package keeps its own, ran unjudged, though
+`loft test` did judge it.  A run, a build, `loft check`, `loft sandbox-check` and `loft debug` now take the
+policy of the nearest `loft.toml` at or above the program.  A program that breaks it stops with what it
+reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
+test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.

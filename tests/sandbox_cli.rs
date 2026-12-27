@@ -587,3 +587,97 @@ fn a_policy_line_that_is_not_read_whole_refuses_the_program() {
     let _ = fa::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `@FR-Cap-Deny` — the policy that judges a program is that of the package it lies in, the
+/// nearest `loft.toml` at or above its directory, whichever way the program is run, built, tested
+/// or checked and wherever the command stands.  That one alone: a package of its own inside, with
+/// no policy, is judged by none.
+///
+/// @falsified-at: c58bc468e9 — a program in `src/` or two levels down ran unjudged on both
+/// backends, was built and was admitted by `sandbox-check`, and `debug` ran every one of them.
+#[test]
+fn a_program_is_judged_by_the_policy_of_its_package() {
+    let dir = std::env::temp_dir().join(format!("loft_sbroot_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    let policy = "[package]\nname = \"game\"\nversion = \"0.1.0\"\n[sandbox]\nmods = [\"mod.loft\"]\n[profile.mods]\n";
+    for d in ["src", "a/b", "own/src", "elsewhere"] {
+        fa::create_dir_all(dir.join(d)).unwrap();
+    }
+    fa::write(dir.join("loft.toml"), policy).unwrap();
+    fa::write(
+        dir.join("own/loft.toml"),
+        "[package]\nname = \"own\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let prog = "fn main() {\n  t = mtime(\"x\") ?? 0;\n  println(\"RAN {t < 0}\");\n}\n\
+                fn test_it() { assert((mtime(\"x\") ?? 0) >= 0, \"t\"); }\n";
+    let out_c = dir.join("elsewhere/out.c");
+    let out_html = dir.join("elsewhere/out.html");
+    let ways: [&[&str]; 8] = [
+        &["--interpret"],
+        &["--native"],
+        &["--native-emit", out_c.to_str().unwrap()],
+        &["--html", out_html.to_str().unwrap()],
+        &["--check"],
+        &["sandbox-check"],
+        &["debug"],
+        &["test"],
+    ];
+    let mut wrong = Vec::new();
+    for (place, judged) in [("", true), ("src", true), ("a/b", true), ("own/src", false)] {
+        let file = dir.join(place).join("mod.loft");
+        fa::write(&file, prog).unwrap();
+        let whole = file.to_string_lossy().into_owned();
+        let from_root = if place.is_empty() {
+            "mod.loft".to_string()
+        } else {
+            format!("{place}/mod.loft")
+        };
+        let calls = [
+            (dir.join("elsewhere"), whole),
+            (dir.clone(), from_root),
+            (dir.join(place), "mod.loft".to_string()),
+        ];
+        for way in ways {
+            // One call shows a build, which does not depend on where the command stands, and
+            // a test, whose bare name means a file in `tests/`.
+            let calls = if way.len() > 1 || way == ["test"] {
+                &calls[..1]
+            } else {
+                &calls[..]
+            };
+            for (cwd, named) in calls {
+                let target = if way[0] == "debug" {
+                    format!("{named}:2")
+                } else {
+                    named.clone()
+                };
+                let mut cmd = loft::platform::process::harness_command(loft_bin());
+                cmd.args(way)
+                    .arg(target)
+                    .env("LOFT_TIMEOUT", "60")
+                    .current_dir(cwd)
+                    .stdin(std::process::Stdio::null());
+                let out = cmd.output().expect("failed to invoke loft binary");
+                let said = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let refused = said.contains("`mtime`") && !said.contains("RAN");
+                if refused != judged {
+                    wrong.push(format!("{way:?} {named} in {}: {said}", cwd.display()));
+                }
+                if way[0] == "sandbox-check" && !judged {
+                    let read = dir.join("own").join("loft.toml");
+                    let read = fa::plain_canonical(&read);
+                    if !said.contains(&format!("{} has no [sandbox] policy", read.display())) {
+                        wrong.push(format!("{way:?} names no loft.toml: {said}"));
+                    }
+                }
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n---\n"));
+}

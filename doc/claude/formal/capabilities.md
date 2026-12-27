@@ -38,6 +38,9 @@ gated.
 
 - **`P`** — the active profile: `P.allow` (granted `group#right` tokens) and `P.libs`
   (libraries allowed wholesale). The host owns it; a script cannot grant itself (@PLN86 §1).
+  It is read from the `loft.toml` of the package the program lies in: the nearest one at or above
+  the program's directory, and no other.  A run on either backend, a build, a check, a test and
+  the debugger all judge by that one.
 - **`ctx`** ∈ `{restricted, trusted}` — `restricted` inside a sandbox-designated def,
   `trusted` everywhere else.
 - **`P ; ctx ⊢ e ✓`** — "under profile `P` in context `ctx`, operation `e` is **admitted**."

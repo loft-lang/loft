@@ -552,14 +552,7 @@ pub fn compile_bundle_with_placed(
   active_src = if des.ok { des.source } else { raw_src };
   rep.is_script = des.ok || ann.script;
   libs = resolve_libs(f, cli_libs, cli_project, ann);
-  eff_proj = if ann.project != "" {
-    resolve_dir_for(f, ann.project)
-  } else if cli_project != "" {
-    resolve_dir_for(f, cli_project)
-  } else {
-    ""
-  };
-  sb_cfg = sandbox::sandbox_policy_for(f, eff_proj);
+  sb_cfg = sandbox::policy_of(f);
   if sb_cfg.active {
     rep.sandbox_policy_seen = true;
   }
@@ -1086,10 +1079,9 @@ pub fn worse_exit_code(a: integer, b: integer) -> integer {
 
 // Whether a `[sandbox]` policy governs `prog_path`, asked before the build is chosen: a sandboxed
 // program is built whole, from the bodies admission judges (`@FR-Cap-Deny`).
-pub fn is_sandboxed(prog_path: text, cli_project: text) -> boolean {
-  proj = if cli_project != "" { resolve_dir_for(prog_path, cli_project) } else { "" };
+pub fn is_sandboxed(prog_path: text) -> boolean {
   // The policy is looked for upwards from the program, which a bare file name gives no start.
-  sandbox::sandbox_policy_for(canonical_path(prog_path), proj).active
+  sandbox::policy_of(canonical_path(prog_path)).active
 }
 
 pub fn compile_for_cli(
@@ -1459,7 +1451,7 @@ pub fn run_sandbox_check(std: ir::Bundle, prog_path: text, cli_libs: vector<text
     for r in refused { eprintln(r); }
     return 1;
   }
-  println(if rep.sandbox_checked { "Admitted: no admission violations.\n{rep.complexity}" } else { "Admitted: no sandboxed code is designated (check the [sandbox] policy in loft.toml)." });
+  println(if rep.sandbox_checked { "Admitted: no admission violations.\n{rep.complexity}" } else { sandbox::nothing_designated(canonical_path(prog_path)) });
   0
 }
 

@@ -9441,7 +9441,7 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    // @PLN86 — load the program's `[sandbox]` policy (loft.toml next to the file)
+    // @PLN86 — load the program's `[sandbox]` policy (`loft::sandbox::policy_file`)
     // BEFORE the per-file and warm-load decisions.  A whole-program warm load restores the IR
     // WITHOUT re-parsing, so the per-def designations (`def_sandbox`) would never
     // form and admission — AND the force-interpret guard — would be silently
@@ -9451,11 +9451,7 @@ fn main() {
     // A per-file build is the same case: a library placed from its header has no bodies for
     // admission to judge (`@FR-Cap-Deny`), so a sandboxed program is built whole.
     // The host owns this policy — a script cannot designate itself.
-    if let Some(dir) = std::path::Path::new(&abs_file).parent()
-        && let Ok(content) = fa::read_to_string(dir.join("loft.toml"))
-    {
-        p.set_sandbox_config(loft::sandbox::parse_sandbox_config(&content));
-    }
+    p.set_sandbox_config(loft::sandbox::policy_of(&abs_file));
     // @PLN249 — the semantics build of a native program is per file (the default;
     // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
     // apart lose the inlining across them, and a hot loop that calls into the runtime or a
@@ -9980,10 +9976,7 @@ fn main() {
                 println!("Admitted: no admission violations.");
                 println!("{}", p.sandbox_complexity_report());
             } else {
-                println!(
-                    "Admitted: no sandboxed code is designated (check the [sandbox] \
-                     policy in loft.toml)."
-                );
+                println!("{}", loft::sandbox::nothing_designated(&abs_file));
             }
             std::process::exit(0);
         }
