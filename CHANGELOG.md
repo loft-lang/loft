@@ -847,6 +847,10 @@ were not: they wrote into the record they came from, or read one that was alread
 with the arms fields, literals or calls, could stop the program with "a store was freed twice", or run
 an `operator drop` twice; the same over a `match`, and in a loop, a return or an argument (#3177).
 
+**A `!` over a choice of a stored record and a call releases what the call made.**  In
+`y = (if c { s.v[0] } else { maybe(3) })!`, where the record has an `operator drop`, the hook of the
+record `maybe` made never ran and the record stayed behind; `?? return` did the same (#3192).
+
 **`e = x?.sub[0]` no longer releases its record twice.**  The program stopped, or read released memory,
 where `e` and `x` had the same type.  The same held for `x!.sub[0]`.
 

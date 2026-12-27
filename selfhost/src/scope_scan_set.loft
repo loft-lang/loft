@@ -157,6 +157,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     // it (`@FR-O-Complete`).  A witnessed local's witness releases what it mints (`@FR-O-Witness`).
     // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
     && (!scope_fn::is_skip_free(f, v) || scope_fn::owner_witness(f, v) >= 0 || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
+    // The holder of a `!` or a `?? return` that views a place on one arm is the same: what stands
+    // around its block borrows it, and nothing releases for it.
+    && (!scope_args::is_discharge_hoist(f, v) || len(own::tp_depend(f, v)) == 0 || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
   // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind
