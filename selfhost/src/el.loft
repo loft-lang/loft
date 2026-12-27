@@ -554,6 +554,18 @@ pub struct SiteName {
   pub name: text,
 }
 
+// What the second pass read a node of the tree as, kept where `El::telling` asks: the function it stands
+// in, the variable a name is (-1 where it is none) and the type.
+pub struct ReadNode {
+  pub node: integer,
+  pub owner: integer,
+  pub nr: integer,
+  pub tp: ir::TypeT,
+}
+
+// The function a lambda at token `at` became.
+pub struct ReadLambda { pub at: integer, pub def_nr: integer }
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -718,6 +730,15 @@ pub struct El {
   pub unproved_whiles: vector<UnprovedWhile> = [],
   // Bodies refused as nested too deep and emptied, so that no later walk descends them.
   pub cut_bodies: vector<integer> = [],
+  // An editor asks what stood where; nothing else pays for it.
+  pub telling: boolean = false,
+  pub told: hash<ReadNode[node]> = [],
+  pub told_lambdas: vector<ReadLambda> = [],
+  // The tree of a program read in memory (-1 for none), whether its second pass ran, and, for a script,
+  // the line of its source each line of the tree is.
+  pub tree: integer = -1,
+  pub reached: boolean = false,
+  pub line_map: vector<integer> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,
   pub in_field_attr: integer = -1,
@@ -1004,6 +1025,8 @@ pub struct LoftOp {
 }
 
 pub const STD_SOURCE = 0;
+// The function a debugger compiles beside a stopped program, to ask or to write.
+pub const ASKED = "dbg_at_a_stop__";
 pub const MAIN_SOURCE = 1;
 // `u32::MAX`, the "no definition" sentinel the image stores.
 pub const NONE = 4294967295;
@@ -2526,6 +2549,10 @@ pub fn op_family_member(name: text, op: text) -> boolean {
   c = name[len(op)];
   c >= 'A' && c <= 'Z'
 }
+
+// Is stub `d` one a definition met now may give its body: the standard library's own only while that
+// library is read.
+pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
 
 // `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {

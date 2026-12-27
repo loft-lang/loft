@@ -435,7 +435,7 @@ fn top_item(e: el::El, it: integer) {
     SAlias { at, name, tp, size } => { el_def_types::parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { el_def_types::parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { el_def_types::parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test, marks } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, cap, body, annots, test, marks } => {
       // @PLN244 — the deviation markers above it are kept on its node; each carries its reason
       for m in marks {
         match e.p.nodes[m] {
@@ -445,6 +445,8 @@ fn top_item(e: el::El, it: integer) {
       }
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
+      // What a restricted caller must be granted to call it: read on each pass, so set as written.
+      if cap != null && key != "" && el::def_nr(e, key) >= 0 { e.b.data.definitions[el::def_nr(e, key)].cap = syntax::cap_text(e.p, cap!); }
       // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
       if test && key != "" && el::def_nr(e, key) >= 0 {
         if is_op || len(params) > 0 {
@@ -960,7 +962,7 @@ fn publish(e: el::El, it: integer, before: integer) {
     // (The stub adopted may be another file's — a module this one imports constructed the type
     // above it, loft#797 — and keeps that file's source: it is published all the same.)
     t = el::source_nr(e, e.source, nm);
-    if t >= 0 && el::def(e, t).source != el::STD_SOURCE && el::def(e, t).def_type != el::DT_UNKNOWN {
+    if t >= 0 && el::may_adopt(e, t) && el::def(e, t).def_type != el::DT_UNKNOWN {
       e.b.data.definitions[t].pub_visible = true;
     }
   }

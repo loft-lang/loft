@@ -672,7 +672,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
           // A stub a construction above the enum left for the name (`B { v: n }`, loft#1046) is
           // adopted in place, keeping its number, as a struct adopts one.
           ex0 = el::def_nr(e, name);
-          if ex0 >= 0 && el::def(e, ex0).def_type == el::DT_UNKNOWN && el::def(e, ex0).source != el::STD_SOURCE && (el::def(e, ex0).returned[0] ?? ir::TyUnknown { n: 0 }) is TyUnknown {
+          if ex0 >= 0 && el::def(e, ex0).def_type == el::DT_UNKNOWN && el::may_adopt(e, ex0) && (el::def(e, ex0).returned[0] ?? ir::TyUnknown { n: 0 }) is TyUnknown {
             v = ex0;
             e.b.data.definitions[v].def_type = el::DT_ENUM_VALUE;
             e.b.data.definitions[v].position = el::pos_at(e, at + 1);
@@ -797,7 +797,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
     if e.first_pass {
       d = el::add_def(e, name, ipos, el::DT_INTERFACE);
     }
-  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source != el::STD_SOURCE {
+  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
     e.b.data.definitions[d].def_type = el::DT_INTERFACE;
     e.b.data.definitions[d].position = ipos;
   } else if e.first_pass {
@@ -902,7 +902,8 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
                   dv = dval!;
                 }
                 ma = el::attribute(an, pt!);
-                ma.value_const = fixed;
+                // (An operand of an operator that answers a value is read-only, as in its definitions.)
+                ma.value_const = fixed || (kind == "operator" && holds_operand_const(e, method, an, pt!));
                 ma.value = [dv];
                 sig += [ma];
               },

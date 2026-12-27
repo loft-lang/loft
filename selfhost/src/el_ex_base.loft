@@ -3459,7 +3459,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
   // pass, which knows every definition (`Parser::call_op_as`).  Either side counts, so one such
   // use hides no other error of the file.
-  if e.first_pass && len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0 {
+  // The standard library compares by conversions it declares further down.
+  if e.first_pass && (e.default || len([for t in types if programs_own_type(e, t) >= 0 { 1 }]) > 0) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // An operand poisoned by a reported error: the error named the cause, and this would name a

@@ -1355,7 +1355,44 @@ pub fn expression(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   e.at = if first > 0 { first } else { e.p.nodes[n].at };
   x = expression_node(e, vars, n);
   e.at = outer;
+  if e.telling && !e.first_pass { tell_node(e, vars, n, x.tp); }
   x
+}
+
+fn tell_node(e: el::El, vars: el_vars::Vars, n: integer, tp: ir::TypeT) {
+  nr = match e.p.nodes[n] {
+    SName { name, member, made } => if member == "" && !made { el_vars::program_var(vars, name) } else { -1 },
+    SLet { name } => el_vars::program_var(vars, name),
+    _ => -1
+  };
+  e.told[n] = null;
+  e.told += [el::ReadNode { node: n, owner: e.context, nr: nr, tp: tp }];
+  match e.p.nodes[n] {
+    SAssign { target } => { tell_place(e, vars, target); },
+    SDestructure { places } => { for p in places { tell_place(e, vars, p); } },
+    _ => {}
+  }
+}
+
+// A place written to is not read as an expression: the variable it starts at is told here.
+fn tell_place(e: el::El, vars: el_vars::Vars, place: integer) {
+  n = place;
+  #ends "each step goes to a node beneath, made before it"
+  while n >= 0 && e.told[n] == null {
+    n = match e.p.nodes[n] {
+      SName { name, member } => {
+        v = if member == "" { el_vars::program_var(vars, name) } else { -1 };
+        if v >= 0 { e.told += [el::ReadNode { node: n, owner: e.context, nr: v, tp: el_vars::tp(vars, v) }]; }
+        -1
+      },
+      SMember { e: x } => x ?? -1,
+      SIndex { e: x } => x ?? -1,
+      STupleGet { e: x } => x ?? -1,
+      SPostfix { e: x } => x ?? -1,
+      SParen { e: x } => x ?? -1,
+      _ => -1
+    };
+  }
 }
 
 #long "inherited"
@@ -2888,6 +2925,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
       if (op == "=" && attr == "format" || op.ends_with("=") && rhs != null && (attr == "after" || attr == "size")) && arg == null && tp == null && fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
         return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!, op: op, target: target);
+      }
+    },
+    // The position's own field, as `File.seek` writes it, is `f#after`.
+    SMember { e: fe, name: fname, call: fcall } => {
+      if fname == "next" && !fcall && fe != null && op.ends_with("=") && rhs != null {
+        fv = match e.p.nodes[fe!] { SName { name: vn, member: vm } => if vm == "" { el_vars::var(vars, vn) } else { -1 }, _ => -1 };
+        if fv >= 0 && el_ex_literal::is_file(e, el_vars::tp(vars, fv)) {
+          return el_ex_null::file_attr_set(e, vars, fv, "after", rhs!, op: op, target: target);
+        }
       }
     },
     _ => {}
