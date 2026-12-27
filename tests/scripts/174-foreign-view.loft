@@ -155,6 +155,6 @@ fn main() {
   for y13 in s13 par(r14 = fv_dbl(y13), 2) { q13 += r14; }
   println("v13 {p13} {q13}");
 
-  assert(delete(fp), "cleanup");
+  assert(delete(fp).ok(), "cleanup");
   println("foreign view ok");
 }
