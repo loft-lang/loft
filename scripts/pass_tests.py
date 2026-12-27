@@ -41,6 +41,7 @@ PER_MACHINE = 1800
 ANSWERED = {
     "build": "loft", "fmt": "quick", "rule tags": "quick", "o_proxy": "quick",
     "receipts review": "quick", "feature coverage": "quick", "doc gate": "quick",
+    "c runtime": "quick",
     "quality-rows": "quick", "doc drift": "documents", "cargo check": "clippy", "clippy": "clippy",
     "clippy tests": "clippy", "optional-ratchet": "census", "rewrite-census": "census",
     "allocation pins": "pins", "platform census": "tests", "ownership-drop-gate": "tests",

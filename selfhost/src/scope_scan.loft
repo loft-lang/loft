@@ -135,11 +135,14 @@ fn any_closure_drop(b: ir::Bundle) -> boolean {
   false
 }
 
-// The hook of the row a `par` loop's index names (`Scopes.par_unreached`).
+// The hook of the row a `par` loop's index names (`Scopes.par_unreached`): `cascade` on that row,
+// read as `reads` says (`scope_drops::row_reads`).  In numbers, for a node in the state would be
+// one more list of nodes that a scan grows, and every walk over nodes would lose its proof.
 pub struct ParUnreached {
   pub len: integer,
   pub index: integer,
-  pub hook: ir::Node
+  pub cascade: integer,
+  pub reads: vector<integer>
 }
 
 // The scope pass's state: the fields of Rust's `Scopes` this port carries.

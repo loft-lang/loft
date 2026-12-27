@@ -90,6 +90,11 @@ It is now refused.  Write the source by its own name in the closure (`s = 7`, `o
 count the closure keeps to itself, copy it first (`c = q`) and count in `c`.  Links to records and
 collections write through as before.
 
+**Emptying a list ends the links into it.**  After `c = &v[0]`, a new value for `v` was refused
+while `c` was still in use, but `v = []` was accepted, and a write through `c` was lost.  It is now
+refused too.  Move the `v = []` after the last use of `c`, or bind without the `&` (`c = v[0]!`) to
+work on a copy.
+
 **An object that refers to a record of a loop may not be kept past the loop.**  A graphics
 material refers to the shader it was made from.  In
 
