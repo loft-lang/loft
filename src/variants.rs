@@ -1125,8 +1125,8 @@ fn decide_copy(
         return Err("the callee has no return buffer");
     }
     // `@FR-O-Move`: `copy_body` writes the exit of a record answer alone.  A vector or keyed
-    // answer viewing the parameter (`return t.xs`) would leave uncopied while the variant's
-    // return no longer named the parameter, and the caller would release the parameter's store.
+    // answer viewing the parameter (`return t.xs`) would leave uncopied from a variant whose
+    // return names no parameter, and the caller would release the parameter's store.
     if copied_record(def.returned()).is_none() {
         return Err("the answer is not a record");
     }
