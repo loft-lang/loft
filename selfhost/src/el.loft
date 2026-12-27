@@ -872,6 +872,8 @@ pub struct El {
   pub key_checks: vector<KeyCheck>,
   // The forward references' stubs a declaration adopted this pass (`Data::adopted_stubs`).
   pub adopted: vector<integer>,
+  // A `limit(…)` of the alias being read was refused: its `size(…)` is not judged as well.
+  pub limit_refused: boolean = false,
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
   // reported on their own — the construction's second pass does.
   pub speculative: vector<integer>,

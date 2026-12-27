@@ -352,6 +352,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     return;
   }
   // `= Type`: read with the alias as the definition it is on, and its result on pass 1.
+  e.limit_refused = false;
   if tp != null {
     was = e.context;
     e.context = d;
@@ -373,7 +374,9 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
       },
       _ => {}
     }
-    check_declared_size(e, d, width, sat);
+    if !e.limit_refused {
+      check_declared_size(e, d, width, sat);
+    }
     if width == 1 || width == 2 || width == 4 || width == 8 {
       e.b.data.definitions[d].forced_size = width;
     }
