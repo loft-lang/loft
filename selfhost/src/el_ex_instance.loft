@@ -622,18 +622,7 @@ fn unbox_boxed_callback_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed
       v0 = unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false);
       was = is_unbox(inner);
       if !was && is_unbox(v0) {
-        match el_types::base(el_vars::tp(vars, var)) {
-          TyTuple { elems } => {
-            w = match el_ir::unspan(v0) {
-              NdBlock { block } => match el_ir::unspan(block[0]!.operators[0] ?? ir::NdNull) { NdSet { var: uw } => uw, _ => -1 },
-              _ => -1
-            };
-            if w >= 0 {
-              el_vars::set_var_type(vars, var, ir::TyTuple { elems: [for m in elems { if heap_def(m) >= 0 { el_types::with_deps(m, [w]) } else { m } }] });
-            }
-          },
-          _ => {}
-        }
+        retype_from_unbox(vars, var, v0);
       }
       ir::NdSet { var: var, inner: v0 }
     },
@@ -671,6 +660,27 @@ fn unbox_boxed_callback_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed
     NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false) },
     NdIter { var, create, next, init } => ir::NdIter { var: var, create: unbox_boxed_callback_calls(e, vars, create, boxed, ret_td, false), next: unbox_boxed_callback_calls(e, vars, next, boxed, ret_td, false), init: unbox_boxed_callback_calls(e, vars, init, boxed, ret_td, false) },
     _ => n
+  }
+}
+
+// `unboxed_member_types`, `@FR-B-View`: the tuple local `v`, whose value `unbox` became an unbox,
+// reads the record the unbox's work-ref keeps — every member with a heap store, a list or a keyed
+// collection as much as a record.
+fn retype_from_unbox(vars: el_vars::Vars, v: integer, unbox: ir::Node) {
+  if env_variable("LOFT_NO_UNBOX_MEMBER_DEPS") != null {
+    return;
+  }
+  w = match el_ir::unspan(unbox) {
+    NdBlock { block } => match el_ir::unspan(block[0]!.operators[0] ?? ir::NdNull) { NdSet { var } => var, _ => -1 },
+    _ => -1
+  };
+  match el_types::base(el_vars::tp(vars, v)) {
+    TyTuple { elems } => {
+      if w >= 0 {
+        el_vars::set_var_type(vars, v, ir::TyTuple { elems: [for m in elems { if own::has_heap_dep(m) { el_types::with_deps(m, [w]) } else { m } }] });
+      }
+    },
+    _ => {}
   }
 }
 
@@ -2014,18 +2024,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       was_ub = is_unbox(inner);
       ninner = lower_tv_blocks(e, vars, inner, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds);
       if !was_ub && is_unbox(ninner) {
-        match el_types::base(el_vars::tp(vars, var)) {
-          TyTuple { elems: ube } => {
-            ubw = match el_ir::unspan(ninner) {
-              NdBlock { block: ubb2 } => match el_ir::unspan(ubb2[0]!.operators[0] ?? ir::NdNull) { NdSet { var: uw2 } => uw2, _ => -1 },
-              _ => -1
-            };
-            if ubw >= 0 {
-              el_vars::set_var_type(vars, var, ir::TyTuple { elems: [for m in ube { if heap_def(m) >= 0 { el_types::with_deps(m, [ubw]) } else { m } }] });
-            }
-          },
-          _ => {}
-        }
+        retype_from_unbox(vars, var, ninner);
       }
       ir::NdSet { var: var, inner: ninner }
     },
