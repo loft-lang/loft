@@ -2266,7 +2266,7 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
   } else {
     display_type_name(e, ret_base)
   };
-  why_sub = why.replace("{tau}", tau);
+  why_sub = why.replace("{{tau}}", tau);
   fn_name = el_dispatch::original_name(def.name);
   sp = match leaf { NdSpan { pos } => pos, _ => def.position };
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
