@@ -710,6 +710,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
+stopped at the call and the loop got what it had computed so far, without a word.  Only the main
+program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
+
 **A closure and the frame share a part of a value that has no name, where the part is bound once.**
 In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own that both change.  Where
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
