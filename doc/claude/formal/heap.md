@@ -212,7 +212,8 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    takes a COPY of it ((B-View-Base), (H-WriteLocked-Static)).  It holds what
                    such an element can hold: a field that holds a record or a collection, or a
                    value known only at run time, is refused at the declaration, with a function
-                   of no arguments named as the cure.  A use above the declaration reads it as
+                   of no arguments named as the cure.  A variant with fields (`A { n: 3 }`) is no
+                   struct, and is refused there too.  A use above the declaration reads it as
                    one below does.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
