@@ -8471,7 +8471,8 @@ impl Stores {
     /// while a Sorted element copies from `8 + i·esize` in the source vector into
     /// a slot at a different local position. Handles: text / vector<scalar> (flat
     /// sub-record copy), inline nested struct (recurse, deeper base), vector<struct>
-    /// (copy inner + recurse each element). Inline scalars are already correct.
+    /// (copy inner + recurse each element). Inline scalars are already correct, and a null
+    /// list names no record: its slot stays as it was copied.
     #[cfg(paged_store)]
     #[allow(clippy::too_many_arguments)] // dst/src (rec,base) + reader + tp + store — all essential
     fn relocate_ptr_fields<P: crate::paged_reader::PageProvider>(
@@ -8528,7 +8529,7 @@ impl Stores {
                     && reader.str_bytes(src_sub) == [0];
                 if legacy_null {
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, 0);
-                } else if src_sub != 0 {
+                } else if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     // `text` is one byte per unit; a vector<scalar> is its element.
                     let esz = if ftp == 5 {
                         1
@@ -8552,7 +8553,7 @@ impl Stores {
             } else if let Parts::Vector(elem_tp) = self.types[ftp as usize].parts {
                 // vector<struct>: copy the inner record + recurse each element.
                 let src_sub = self.src_ptr(reader, dst_rec, dst_off, src_rec, src_off, store_nr);
-                if src_sub != 0 {
+                if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     let new_sub = self.copy_vector_of_struct(reader, src_sub, elem_tp, store_nr);
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, new_sub);
                 }
@@ -8595,7 +8596,7 @@ impl Stores {
                 self.collect_sub_records(dst_rec, dst_off, variant, store_nr, out);
             } else if ftp == 5 || matches!(self.types[ftp as usize].parts, Parts::Vector(_)) {
                 let sub = self.allocations[store_nr as usize].get_u32_raw(dst_rec, dst_off);
-                if sub != 0 {
+                if sub != 0 && sub != DbRef::ABSENT_REC {
                     out.push((u64::from(sub) * 8, 8));
                 }
             }

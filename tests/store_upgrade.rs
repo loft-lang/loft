@@ -1766,6 +1766,39 @@ fn cell_a_null_the_routine_does_not_read_is_refused() {
     }
 }
 
+/// @FR-S-Sound — a store that holds a null collection, of each kind, is read back by the program
+/// that wrote it (loft#3188).
+/// @falsified-at 176fbba813 (refused: vector record 4294967295 is not a record)
+#[test]
+fn a_null_collection_is_read_back() {
+    let program = |main: &str| {
+        format!(
+            "struct E {{ k: integer, t: text, v: integer }}\nstruct F {{ k: integer, v: integer }}\nstruct H {{ k: integer, v: integer }}\nstruct T {{ id: integer, a: vector<integer>?, b: vector<text>?, c: hash<E[k]>?, d: sorted<F[k]>?, e: index<H[v]>?, f: vector<vector<integer>?> }}\nstruct G {{ ts: vector<T> }}\nfn main() {{\n{main}\n}}\n"
+        )
+    };
+    let name = "null_lists";
+    let dir = write_store(
+        name,
+        &program(
+            "  g = G { ts: [T { id: 1, a: [4], b: [], c: null, d: null, e: null, f: [null, [3]] }, T { id: 2, a: null, b: null, c: [E { k: 1, t: \"u\", v: 2 }], d: [F { k: 3, v: 4 }], e: [H { k: 5, v: 6 }], f: [] }] };\n  println(\"saved {store_persist_copy(g, \\\"a.store\\\")}\");",
+        ),
+    );
+    loft::file_access::write(
+        dir.join("b.loft"),
+        program(
+            "  g = G { ts: [] };\n  println(\"{store_load(g, \\\"a.store\\\")}\");\n  for t in g.ts { println(\"{t.a == null} {t.b == null} {t.c == null} {t.d == null} {t.e == null} {t.f}\"); }",
+        ),
+    )
+    .unwrap();
+    reads(
+        name,
+        &dir,
+        "true\nfalse false true true true [null,[3]]\ntrue true false false false []\n",
+        "store_load",
+    );
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
 /// @FR-L-Upgrade-Null — `integer?` and `integer` are one layout, so nothing but the lost `?`
 /// says the store differs: the routine is asked of an older store and of no other.
 /// @falsified-at c9ba869746 (the routine is not asked: `true 4 null`)

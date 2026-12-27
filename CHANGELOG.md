@@ -716,6 +716,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A store that holds a null list can be read back.**  Where a field declared `vector<T>?`, or a hash,
+a sorted list or an index with a `?`, held null, `store_load` refused the file it had written itself.
+The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
+as an empty one; it is null there too.
+
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
 went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their

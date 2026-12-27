@@ -197,7 +197,8 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Sound)   ONE walk says whether the numbers INSIDE a store hold, followed from a value
               under its type, each checked before it is followed:
                 - a record number names a block of the chain that is claimed and STARTS there
-                  (0 names none; a text's number above 2^31 − 1 is null);
+                  (0 names none; a text's number above 2^31 − 1 is null, as is a collection's
+                  2^32 − 1);
                 - a vector's, a sorted's or an array's length times its element size, a text's
                   length, a child record's and a table's size lie inside the block that holds
                   them;

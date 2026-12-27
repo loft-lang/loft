@@ -2304,9 +2304,11 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     case LOFT_T_STRUCT:
         loft_vc_fields(cx, T, nt, tp, r, problems);
         return;
+    /* Every collection's slot holds 0 for an empty one and 0xFFFFFFFF for a null one, and neither
+     * names a record. */
     case LOFT_T_VECTOR: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("vector record %u is not a record", cur);
@@ -2379,7 +2381,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * (`loft_vc_hash_entries`): every entry it names then lies inside a record, and an insert
          * after the load writes only where the layout says. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t room = loft_vc_block(cx, s, cur);
         if (!room) {
             LOFT_VC_BAD("hash table record %u is not a record", cur);
@@ -2401,7 +2403,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
     }
     case LOFT_T_ORDERED: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("array record %u is not a record", cur);
@@ -2433,7 +2435,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * before a node of it is believed, and every record a leaf names — and the record a
          * trie keeps for its null key — is then a record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("tree record %u is not a record", cur);
@@ -2483,7 +2485,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
          * whole before a node of it is believed, and every record a leaf names is then a
          * record that holds an element, walked as one. */
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        if (cur == 0) return;
+        if (cur == 0 || cur == 0xFFFFFFFFu) return;
         uint32_t words = loft_vc_block(cx, s, cur);
         if (!words) {
             LOFT_VC_BAD("index arena %u is not a record", cur);
