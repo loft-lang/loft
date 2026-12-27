@@ -1287,7 +1287,11 @@ pub fn serve(wire_path: &Path, pkg_dir: &Path, stdlib_dir: &Path) -> ! {
             // is how the caller reports it against the library's name.
             wire.set_store_base(0);
             let mut f = Frame::new(wire.payload());
-            let _ = f.put_u32(RESP_ERR) && f.put_fault(&Fault::from(e.to_string()));
+            // Both arena sizes stand before the fault, as `read_answer_header` reads them.
+            let _ = f.put_u32(RESP_ERR)
+                && f.put_u32(0)
+                && f.put_u32(0)
+                && f.put_fault(&Fault::from(e.to_string()));
             wire.send_response(1);
             std::process::exit(0);
         }

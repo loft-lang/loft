@@ -3059,9 +3059,11 @@ struct WalkHazard {
   rsteps: vector<PlaceStep>
 }
 
+// `read`: how many of `list` its callers have taken over already (`inherit_walk_hazards`).
 struct FnHazards {
   d: integer,
-  list: vector<WalkHazard>
+  list: vector<WalkHazard>,
+  read: integer
 }
 
 // The places a local LINK may name: one bound in several statements names any of them.
@@ -3113,6 +3115,16 @@ fn hazards_of(all: vector<FnHazards>, d: integer) -> vector<WalkHazard> {
   []
 }
 
+// The hazards of `d` its callers have not taken over yet.
+fn hazards_from(all: vector<FnHazards>, d: integer) -> vector<WalkHazard> {
+  for h in all {
+    if h.d == d {
+      return h.list[h.read..];
+    }
+  }
+  []
+}
+
 fn has_hazard(all: vector<FnHazards>, d: integer, hz: WalkHazard) -> boolean {
   for x in hazards_of(all, d) {
     if hazard_equal(x, hz) {
@@ -3135,7 +3147,7 @@ fn add_hazard(all: &vector<FnHazards>, d: integer, hz: WalkHazard) -> boolean {
       return true;
     }
   }
-  all += [FnHazards { d: d, list: [hz] }];
+  all += [FnHazards { d: d, list: [hz], read: 0 }];
   true
 }
 
@@ -3342,14 +3354,40 @@ struct FnLocalBinds {
   binds: vector<LocalBind>
 }
 
+// What a parameter of the function in hand may share its store with (`store_sharing_params`).
+struct SharedWith {
+  p: integer,
+  others: vector<integer>
+}
+
+fn may_share(e: el::El, d: integer, p: integer, q: integer, sharing: &vector<SharedWith>) -> boolean {
+  for s in sharing {
+    if s.p == p {
+      return s.others.contains(q);
+    }
+  }
+  others = el_walk_places::store_sharing_params(e, d, p);
+  answer = others.contains(q);
+  sharing += [SharedWith { p: p, others: others }];
+  answer
+}
+
 // `inherit_walk_hazards`: one round of the least fixpoint — a function that hands two of its own
 // parameters to a callee with a hazard, where they reach its walked and its replaced place,
 // takes that hazard over its own parameters.  Answers whether any function gained one.
+//
+// The lists only grow, and what a hazard gives a caller does not depend on the others.  So a
+// round reads the hazards the round before it added, each list from its `read`; the ones ahead
+// of it gave their callers all they have.
 fn inherit_walk_hazards(e: el::El, fn_binds: vector<FnLocalBinds>, hazards: &vector<FnHazards>) -> boolean {
   gained: vector<FnHazards> = [];
   for fb in fn_binds {
     def = el::def(e, fb.d);
-    inherit_in(e, fb.d, def.variables, def.code[0]!, hazards, fb.binds, gained);
+    sharing: vector<SharedWith> = [];
+    inherit_in(e, fb.d, def.variables, def.code[0]!, hazards, fb.binds, sharing, gained);
+  }
+  for h in hazards {
+    hazards[h#index].read = len(h.list);
   }
   changed = false;
   for g in gained {
@@ -3362,16 +3400,16 @@ fn inherit_walk_hazards(e: el::El, fn_binds: vector<FnLocalBinds>, hazards: &vec
   changed
 }
 
-fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vector<FnHazards>, binds: vector<LocalBind>, gained: &vector<FnHazards>) {
-  match n { NdSpan { inner } => { inherit_in(e, d, f, inner, hazards, binds, gained); return; }, _ => {} }
+fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vector<FnHazards>, binds: vector<LocalBind>, sharing: &vector<SharedWith>, gained: &vector<FnHazards>) {
+  match n { NdSpan { inner } => { inherit_in(e, d, f, inner, hazards, binds, sharing, gained); return; }, _ => {} }
   match n {
     NdCall { def_nr: callee, args } => {
-      list = hazards_of(hazards, callee);
+      list = hazards_from(hazards, callee);
       if len(list) > 0 {
         cf = el::def(e, callee).variables;
         for hz in list {
           for pr in hazard_places(e, cf, f, args, hz, binds) {
-            if pr.walked.root == pr.repl.root || param_slot(f, pr.walked.root) < 0 || param_slot(f, pr.repl.root) < 0 || len(pr.walked.steps) > MAX_HAZARD_STEPS || len(pr.repl.steps) > MAX_HAZARD_STEPS || !el_walk_places::store_sharing_params(e, d, pr.walked.root).contains(pr.repl.root) {
+            if pr.walked.root == pr.repl.root || param_slot(f, pr.walked.root) < 0 || param_slot(f, pr.repl.root) < 0 || len(pr.walked.steps) > MAX_HAZARD_STEPS || len(pr.repl.steps) > MAX_HAZARD_STEPS || !may_share(e, d, pr.walked.root, pr.repl.root, sharing) {
               continue;
             }
             own_hz = WalkHazard { walked: pr.walked.root, wsteps: pr.walked.steps, repl: pr.repl.root, rsteps: pr.repl.steps };
@@ -3381,15 +3419,15 @@ fn inherit_in(e: el::El, d: integer, f: ir::Function, n: ir::Node, hazards: vect
           }
         }
       }
-      for c in args { inherit_in(e, d, f, c, hazards, binds, gained); }
+      for c in args { inherit_in(e, d, f, c, hazards, binds, sharing, gained); }
     },
-    NdSet { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdReturn { inner } => inherit_in(e, d, f, inner, hazards, binds, gained),
-    NdDrop { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdYield { inner } => inherit_in(e, d, f, inner, hazards, binds, gained), NdTuplePut { inner } => inherit_in(e, d, f, inner, hazards, binds, gained),
-    NdIf { cond, t, f: fb } => { inherit_in(e, d, f, cond, hazards, binds, gained); inherit_in(e, d, f, t, hazards, binds, gained); inherit_in(e, d, f, fb, hazards, binds, gained); },
-    NdIter { create, next, init } => { inherit_in(e, d, f, create, hazards, binds, gained); inherit_in(e, d, f, next, hazards, binds, gained); inherit_in(e, d, f, init, hazards, binds, gained); },
-    NdCallRef { args } => { for c in args { inherit_in(e, d, f, c, hazards, binds, gained); } },
-    NdInsert { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdTuple { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdParallel { arms } => { for c in arms { inherit_in(e, d, f, c, hazards, binds, gained); } },
-    NdBlock { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, gained); } }, NdLoop { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, gained); } },
+    NdSet { inner } => inherit_in(e, d, f, inner, hazards, binds, sharing, gained), NdReturn { inner } => inherit_in(e, d, f, inner, hazards, binds, sharing, gained),
+    NdDrop { inner } => inherit_in(e, d, f, inner, hazards, binds, sharing, gained), NdYield { inner } => inherit_in(e, d, f, inner, hazards, binds, sharing, gained), NdTuplePut { inner } => inherit_in(e, d, f, inner, hazards, binds, sharing, gained),
+    NdIf { cond, t, f: fb } => { inherit_in(e, d, f, cond, hazards, binds, sharing, gained); inherit_in(e, d, f, t, hazards, binds, sharing, gained); inherit_in(e, d, f, fb, hazards, binds, sharing, gained); },
+    NdIter { create, next, init } => { inherit_in(e, d, f, create, hazards, binds, sharing, gained); inherit_in(e, d, f, next, hazards, binds, sharing, gained); inherit_in(e, d, f, init, hazards, binds, sharing, gained); },
+    NdCallRef { args } => { for c in args { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } },
+    NdInsert { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } }, NdTuple { items } => { for c in items { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } }, NdParallel { arms } => { for c in arms { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } },
+    NdBlock { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } }, NdLoop { block } => { for c in block[0]!.operators { inherit_in(e, d, f, c, hazards, binds, sharing, gained); } },
     _ => {}
   }
 }

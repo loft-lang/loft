@@ -92,20 +92,19 @@ fn the_switch_restores_the_buffer_store_the_copy_and_the_free() {
 
 /// The declines that keep the copy. `d1` is true BY CONSTRUCTION — the callee clears its buffer
 /// before reading its arguments, so an argument reaching the destination would read an emptied
-/// vector. The other two the CORPUS taught, after this unit shipped a first cut without them:
+/// vector. `d8` is a field of a struct-ENUM VARIANT, whose place exists only if the enum holds
+/// that variant, so it does not unconditionally EXIST as the rule requires.
 ///
-/// * `d7` — a callee that MINTS a record into its buffer rather than filling it: a projection
-///   chain lowers to `OpDatabase` on the buffer PARAMETER, so it would mint over the
-///   destination.  Three sampled callees suggested `(R-Place)`'s decline for this was vacuous.
-///   It is not.  A vector LITERAL's wrapper mint is the exception — on a place it answers the
-///   place (`a4`, below).
-/// * `d8` — a field of a struct-ENUM VARIANT, whose place exists only if the enum holds that
-///   variant, so it does not unconditionally EXIST as the rule requires.
+/// `(R-Place)`'s third decline, a callee that MINTS a record into its buffer, has no cell: no
+/// callee does so for a vector answer.  A projection chain (`d7`, below) and a view out of a
+/// call, in a branch, an early `return`, a match arm, a generic or a `vector<T>?`, build the
+/// record in a store of their own and fill the buffer from it; a vector LITERAL's wrapper mint
+/// answers the place it is handed (`a4`).  The compiler keeps the decline for a lowering that
+/// mints there again.
 #[test]
 fn a_place_or_callee_the_rule_declines_keeps_the_copy() {
     for (func, why) in [
         ("d1", "an argument that reaches the destination"),
-        ("d7", "a callee that mints into its buffer"),
         ("d8", "a field of an enum variant"),
     ] {
         let body = ir(func, &[]);
@@ -128,6 +127,22 @@ fn a_literal_callee_is_handed_the_destination() {
     assert!(
         !body.contains("OpAppendVector") && body.contains("= OpGetField(h2(0)"),
         "a literal callee is handed the destination as its buffer:\n{body}"
+    );
+}
+
+/// A callee that answers a projection chain (`wrapg().inner.es`) copies the call's record into a
+/// store of its own and FILLS its buffer from it, so it may be handed the destination.
+#[test]
+fn a_projection_callee_is_handed_the_destination() {
+    let body = ir("d7", &[]);
+    assert!(
+        !body.contains("OpAppendVector") && body.contains("= OpGetField(h2(0)"),
+        "a projection callee is handed the destination as its buffer:\n{body}"
+    );
+    let callee = ir("mkproj", &[]);
+    assert!(
+        callee.contains("OpClearVector(__retbuf(0))") && !callee.contains("OpDatabase(__retbuf"),
+        "the callee fills its buffer and mints nothing there:\n{callee}"
     );
 }
 

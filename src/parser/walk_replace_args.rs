@@ -109,7 +109,7 @@ impl Parser {
         if hazards.is_empty() {
             return;
         }
-        while self.inherit_walk_hazards(&mut hazards) {}
+        self.inherit_walk_hazards(&mut hazards);
         let mut out: Vec<(crate::lexer::FileName, u32, String)> = Vec::new();
         let mut seen: HashSet<(u32, u32, u32)> = HashSet::default();
         for d_nr in 0..self.data.definitions() {
@@ -196,55 +196,91 @@ impl Parser {
         out
     }
 
-    /// One round of the least fixpoint: a function that hands two of its own parameters to a
-    /// callee with a hazard, where they reach its walked and its replaced place, takes that
-    /// hazard over its own parameters.  Answers whether any function gained one.
-    fn inherit_walk_hazards(&self, hazards: &mut HashMap<u32, Vec<Hazard>>) -> bool {
-        let mut gained: Vec<(u32, Hazard)> = Vec::new();
-        for d_nr in 0..self.data.definitions() {
-            let def = self.data.def(d_nr);
-            if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
-                continue;
+    /// The least fixpoint: a function that hands two of its own parameters to a callee with a
+    /// hazard, where they reach its walked and its replaced place, takes that hazard over its
+    /// own parameters.
+    ///
+    /// The lists only grow, and what a hazard gives a caller does not depend on the others.  So
+    /// a round reads the hazards the round before it added, each list from the length `read`
+    /// holds; the ones ahead of it gave their callers all they have.
+    fn inherit_walk_hazards(&self, hazards: &mut HashMap<u32, Vec<Hazard>>) {
+        let frames: Vec<(u32, HashMap<u16, Vec<ReplacePlace>>)> = (0..self.data.definitions())
+            .filter(|&d| {
+                let def = self.data.def(d);
+                matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
+            })
+            .map(|d| {
+                let def = self.data.def(d);
+                (d, local_binds(&def.code, &def.variables, self))
+            })
+            .collect();
+        let mut known: HashSet<(u32, Hazard)> = hazards
+            .iter()
+            .flat_map(|(&d, list)| list.iter().map(move |hz| (d, hz.clone())))
+            .collect();
+        let mut read: HashMap<u32, usize> = HashMap::default();
+        loop {
+            let mut gained: Vec<(u32, Hazard)> = Vec::new();
+            for (d_nr, binds) in &frames {
+                self.hazards_from_calls(*d_nr, binds, hazards, &read, &mut |hz| {
+                    let own = (*d_nr, hz);
+                    if !known.contains(&own) {
+                        known.insert(own.clone());
+                        gained.push(own);
+                    }
+                });
             }
-            let vars = &def.variables;
-            let binds = local_binds(&def.code, vars, self);
-            def.code.walk(&mut |node| {
-                let Value::Call(callee, args) = node else {
-                    return;
-                };
-                let Some(list) = hazards.get(callee) else {
-                    return;
-                };
-                for (walked, repl) in list
-                    .iter()
-                    .flat_map(|hz| self.hazard_places(args, hz, &binds))
+            if gained.is_empty() {
+                return;
+            }
+            read = hazards.iter().map(|(&d, l)| (d, l.len())).collect();
+            for (d_nr, hz) in gained {
+                hazards.entry(d_nr).or_default().push(hz);
+            }
+        }
+    }
+
+    /// The hazards `d_nr` takes over from the callees it hands two of its parameters to, of
+    /// those past the length `read` gives for the callee.
+    fn hazards_from_calls(
+        &self,
+        d_nr: u32,
+        binds: &HashMap<u16, Vec<ReplacePlace>>,
+        hazards: &HashMap<u32, Vec<Hazard>>,
+        read: &HashMap<u32, usize>,
+        take: &mut dyn FnMut(Hazard),
+    ) {
+        let def = self.data.def(d_nr);
+        let vars = &def.variables;
+        let mut sharing: HashMap<u16, Vec<u16>> = HashMap::default();
+        def.code.walk(&mut |node| {
+            let Value::Call(callee, args) = node else {
+                return;
+            };
+            let Some(list) = hazards.get(callee) else {
+                return;
+            };
+            let from = read.get(callee).copied().unwrap_or(0);
+            for (walked, repl) in list[from..]
+                .iter()
+                .flat_map(|hz| self.hazard_places(args, hz, binds))
+            {
+                if walked.root != repl.root
+                    && param_slot(vars, walked.root).is_some()
+                    && param_slot(vars, repl.root).is_some()
+                    && walked.steps.len() <= MAX_HAZARD_STEPS
+                    && repl.steps.len() <= MAX_HAZARD_STEPS
+                    && sharing
+                        .entry(walked.root)
+                        .or_insert_with(|| {
+                            crate::data::store_sharing_params(&self.data, d_nr, walked.root)
+                        })
+                        .contains(&repl.root)
                 {
-                    if walked.root == repl.root
-                        || param_slot(vars, walked.root).is_none()
-                        || param_slot(vars, repl.root).is_none()
-                        || walked.steps.len() > MAX_HAZARD_STEPS
-                        || repl.steps.len() > MAX_HAZARD_STEPS
-                        || !crate::data::store_sharing_params(&self.data, d_nr, walked.root)
-                            .contains(&repl.root)
-                    {
-                        continue;
-                    }
-                    let own = (walked.root, walked.steps, repl.root, repl.steps);
-                    if !hazards.get(&d_nr).is_some_and(|l| l.contains(&own)) {
-                        gained.push((d_nr, own));
-                    }
+                    take((walked.root, walked.steps, repl.root, repl.steps));
                 }
-            });
-        }
-        let mut changed = false;
-        for (d_nr, hz) in gained {
-            let list = hazards.entry(d_nr).or_default();
-            if !list.contains(&hz) {
-                list.push(hz);
-                changed = true;
             }
-        }
-        changed
+        });
     }
 
     /// The caller's places for a hazard's two arguments, each pair the walked place and the

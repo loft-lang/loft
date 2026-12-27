@@ -697,6 +697,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A library that runs in a process of its own says why it does not load.**  With
+`placement = "process"`, a library that could not be loaded stopped the program with "malformed
+error frame".  The message now carries the reason, with the file and the line.
+
 **An append reads its list before a function value in it runs.**  With `f = count`,
 `c.items += [f(c), f(c)]` gave the second call a list that already held the first item; both
 calls now see the list as it was, as they do when `count` is called by its name (#3123).

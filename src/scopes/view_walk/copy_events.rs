@@ -847,18 +847,20 @@ pub(in crate::scopes) fn frame_writes(
     if !crate::keys::copy_rule() {
         return written;
     }
-    let names = Names::of(code, function, data);
+    // Most bodies have none of the three events: the names are read at the first one.
+    let names = std::cell::OnceCell::new();
+    let names = || names.get_or_init(|| Names::of(code, function, data));
     code.walk(&mut |n| match n {
         Value::Set(v, rhs)
             if matches!(function.tp(*v).base(), Type::RefVar(_))
                 && !super::link_set_repoints(data, function, *v, rhs) =>
         {
-            written.extend(names.vars_of(*v, false));
+            written.extend(names().vars_of(*v, false));
         }
         Value::Yield(_) => {
-            written.extend(&names.given);
+            written.extend(&names().given);
         }
-        _ if runs_foreign_code(n, data) => written.extend(names.foreign.iter().copied()),
+        _ if runs_foreign_code(n, data) => written.extend(names().foreign.iter().copied()),
         _ => {}
     });
     written

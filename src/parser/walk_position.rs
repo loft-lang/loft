@@ -4165,14 +4165,14 @@ fn is_stdlib_sort_fn(data: &Data, d_nr: u32) -> bool {
     let def = data.def(d_nr);
     matches!(def.def_type, DefType::Function)
         && def.position.file.as_str().ends_with("01_code.loft")
-        && matches!(def.original_name().as_str(), "sort" | "sort_by")
+        && matches!(def.source_name(), "sort" | "sort_by")
 }
 
 fn is_stdlib_reorder_fn(data: &Data, d_nr: u32) -> bool {
     let def = data.def(d_nr);
     matches!(def.def_type, DefType::Function | DefType::Generic)
         && def.position.file.as_str().ends_with("01_code.loft")
-        && matches!(def.original_name().as_str(), "sort" | "sort_by" | "reverse")
+        && matches!(def.source_name(), "sort" | "sort_by" | "reverse")
 }
 
 fn prepend_stmt_once(code: &mut Value, stmt: Value, guard_op: u32) {
