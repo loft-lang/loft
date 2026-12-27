@@ -1245,13 +1245,16 @@ now.  Cell r1, pin `a_mint_left_on_its_templates_is_still_a_growth`.
 
 **The counter clause.**  In `for i in 0..len(v)` — the range's end read from `v`'s length in
 the statement before the loop, its counter seeded at the start, the body assigning no counter —
-with `v` held for the loop, so its length is fixed there, every counter value lies in
+with `v` held for the loop and its length fixed there, every counter value lies in
 `[0, len(v))`, and an element read or field read of `v` at a counter takes no index test:
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
 index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
 covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
-guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
+guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  Held is not
+fixed: a header taken again after a statement of the loop that hands `v` out ((R-Refresh)) says
+the length changed, for a callee may remove as well as grow, and every access keeps its test
+(`FnWriter::length_fixed`, which the split clause asks too).  A read or
 write of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length — except in the stretch the split clause
 below proves.  zttext `locate` with the field clause
