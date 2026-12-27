@@ -391,6 +391,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
         memcpy(out + o, parts, used - 1);
         o += used - 1;
     }
+    /* Nothing left of a relative name is the working directory, as `PathText` spells it. */
+    if (o == 0) out[o++] = '.';
     out[o] = 0;
     LOFT_NORM_END();
 #undef LOFT_NORM_END
@@ -995,6 +997,8 @@ static uint8_t loft_file_format(loft_cx *cx, loft_ref f) {
 
 /* The path's kind (1 file, 4 directory, 5 neither, 0 absent) and its size. */
 static int loft_stat(loft_cx *cx, const char *path, int64_t *size) {
+    /* The empty path names nothing; WASI's library reads it as the working directory. */
+    if (!*path) return 0;
 #if defined(LOFT_POSIX)
     struct stat st;
     if (stat(path, &st) != 0) return 0;
@@ -1312,12 +1316,11 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
     char *path = loft_resolve(cx, raw);
     if (!path) return LOFT_FS_OTHER;
     int64_t code = LOFT_FS_OTHER;
-    /* A path that resolves to nothing (`.`, `q/..` or "" under `#cwd`) is the working
-     * directory, as the interpreter reads it: the walks below start one past the path's first
-     * character, so they are given that directory's own name.  An empty name makes no single
-     * directory, as the interpreter answers it. */
+    /* The empty path under `#cwd` is the working directory where parents are made too, as the
+     * interpreter reads it: the walks below start one past the path's first character, so they
+     * are given that directory's own name.  It makes no single directory. */
     if (!path[0]) {
-        if (!raw.len && !all) {
+        if (!all) {
             loft_path_free(cx, path);
             return loft_fs_code(cx, ENOENT);
         }
@@ -1376,11 +1379,17 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
     return code;
 }
 
+static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n);
+
 /* OpRmdir: the EMPTY directory goes. */
 static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     if (!path) return LOFT_FS_OTHER;
     int64_t code = LOFT_FS_OTHER;
+    if (!*path) {
+        loft_path_free(cx, path);
+        return LOFT_FS_NOT_FOUND;
+    }
 #if defined(LOFT_POSIX) || defined(_WIN32)
 #if defined(LOFT_POSIX)
     if (rmdir(path) == 0) code = LOFT_FS_OK;
@@ -1390,6 +1399,16 @@ static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     else if (errno == ENOENT) code = LOFT_FS_NOT_FOUND;
     else if (errno == EACCES || errno == EPERM) code = LOFT_FS_PERMISSION_DENIED;
     else if (errno == ENOTEMPTY || errno == EEXIST) code = LOFT_FS_NOT_EMPTY;
+    else {
+        /* The system refuses `.` by its name, whatever it holds: the entries answer. */
+        size_t n = 0;
+        char **names = loft_dir_names(cx, path, &n);
+        if (n > 0) code = LOFT_FS_NOT_EMPTY;
+        if (names) {
+            for (size_t i = 0; i < n; i++) free(names[i]);
+            free(names);
+        }
+    }
 #endif
     loft_path_free(cx, path);
     return code;
@@ -1443,6 +1462,7 @@ static char **loft_dir_names(loft_cx *cx, const char *dir, size_t *n) {
     char **names = 0;
     size_t cap = 0;
     *n = 0;
+    if (!*dir) return 0;
 #if defined(LOFT_POSIX)
     DIR *d = opendir(dir);
     if (!d) return 0;
@@ -1491,14 +1511,17 @@ static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size
     if (!dir) return 0;
     size_t n = 0;
     char **names = loft_dir_names(cx, dir, &n);
-    size_t dl = strlen(dir);
+    /* An entry's path is `PathText::join`'s: its bare name in the working directory, and one
+     * `/` under a root. */
+    size_t dl = strcmp(dir, ".") == 0 ? 0 : strlen(dir);
+    int slash = dl > 0 && dir[dl - 1] != '/';
     for (size_t i = 0; i < n; i++) {
         size_t nl = strlen(names[i]);
         char *full = (char *) malloc(dl + nl + 2);
         if (!full) { fputs("loft: out of memory\n", stderr); abort(); }
         memcpy(full, dir, dl);
-        full[dl] = '/';
-        memcpy(full + dl + 1, names[i], nl + 1);
+        if (slash) full[dl] = '/';
+        memcpy(full + dl + slash, names[i], nl + 1);
         loft_ref el = loft_vec_append(cx, v, size);
         if (el.rec != 0) {
             loft_set_text(cx, el, 24, loft_lit(cx, full, strlen(full)));

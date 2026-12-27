@@ -842,6 +842,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
+answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
+said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
+
 **A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
 session and the stopped function have answered the session's value, and so did a trace point.
 
