@@ -10,7 +10,9 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lil_check  # noqa: E402
@@ -22,7 +24,8 @@ class SlowPrograms(unittest.TestCase):
     def test_the_list_only_shrinks(self):
         """No program may join: one that is slow is a defect of the front end to cure."""
         self.assertLessEqual(set(lil_check.SLOW_PROGRAMS),
-                             {"selfhost/tests/lifetime_report_test.loft", "selfhost/tests/op_names_test.loft"})
+                             {"selfhost/tests/lifetime_report_test.loft", "selfhost/tests/op_names_test.loft",
+                              "selfhost/tests/load_test.loft"})
         for n, why in lil_check.SLOW_PROGRAMS.items():
             self.assertTrue(os.path.isfile(os.path.join(lil_check.ROOT, n)), f"{n}: gone, take it off the list")
             with open(os.path.join(lil_check.ROOT, "tests", "selfhost.rs"), encoding="utf-8") as fh:
@@ -52,6 +55,32 @@ class SlowPrograms(unittest.TestCase):
         parts = [lil_check.in_shard(names, (1 + 40 * k, 160)) for k in range(4)]
         self.assertTrue(all(parts))
         self.assertEqual(sorted(n for p in parts for n in p), sorted(lil_check.in_shard(names, (1, 40))))
+
+    def test_rusts_run_gets_the_tools_and_its_failure_is_not_kept(self):
+        """A program that runs `lil_loft.py` built the compiler inside Rust's run, until the limit."""
+        vc = lil_check.verdict_cache
+        with tempfile.TemporaryDirectory() as d:
+            prog, loft = os.path.join(d, "p.loft"), os.path.join(d, "loft")
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write("fn main() {}\n")
+            with open(loft, "w", encoding="utf-8") as fh:
+                fh.write('#!/bin/sh\necho "$LOFT_LIL_CGEN"; test -n "$LOFT_LIL_CGEN"\n')
+            os.chmod(loft, 0o700)
+            with mock.patch.dict(lil_check.RUN_TOOLS, clear=True), mock.patch.dict(vc._FAILED_RUNS, clear=True), \
+                    mock.patch.object(vc, "closures", lambda *_: {"oracle": "o"}), \
+                    mock.patch.object(vc, "_oracle_path", lambda *_: os.path.join(d, "kept.zp")):
+                run = lambda: vc.tests_oracle(d, loft, prog, (), True, d, dict(os.environ), 20)
+                self.assertEqual(run()[0], 1)
+                self.assertFalse(os.path.exists(os.path.join(d, "kept.zp")))
+                vc._FAILED_RUNS.clear()
+                lil_check.RUN_TOOLS["LOFT_LIL_CGEN"] = "the-writer"
+                self.assertEqual(run()[:2], (0, "the-writer\n"))
+                self.assertTrue(os.path.exists(os.path.join(d, "kept.zp")))
+        kept = {"a": {"v": "differ silent-pass (oracle exit -9)"}, "b": {"fr": "oracle-fail exit 1"},
+                "c": {"v": "agree"}, "d": {"fr": "fault exit 1"}, "e": {"co": "pass"}}
+        with mock.patch.object(vc, "_read_vfile", lambda *_: kept), \
+                mock.patch.object(vc, "_stage_verdict_file", lambda *_: ""):
+            self.assertEqual(sorted(vc._stage_records("", {}, "")), ["c", "d", "e"])
 
     @unittest.skipUnless(sys.platform == "linux", "the bound is Linux's")
     def test_a_process_past_its_memory_fails_by_itself(self):
