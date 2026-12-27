@@ -5158,6 +5158,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
         elem_type = crate::data::Data::normalize_stored_tuple_type(&elem_type);
+        // `@FR-L-Null-Tag`, `@FR-I-Comp` — a comprehension no type was declared for is a vector of
+        // what its body yields: a body that yields `S?` fills the element a written `vector<S?>`
+        // has, as `integer?` fills its own.  Kept dense, a null became an `S` of zeroes.
+        let (nullable_hint, value_tp) = match self.nullable_record_element(&elem_type) {
+            Some(stored) if !declared => {
+                *in_t = stored;
+                (true, elem_type.without_deps())
+            }
+            _ => (nullable_hint, value_tp),
+        };
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);

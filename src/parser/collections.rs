@@ -8975,11 +8975,14 @@ use #count instead"
     /// The element `map` collects for a callback that returns `ret`: a tuple a function
     /// hands back boxed (`fn(..) -> (integer, text)`) is the tuple in the vector, as the
     /// comprehension that collects it types it — on both passes, so a bind keeps one type.
-    fn map_element(&self, ret: &Type) -> Type {
+    fn map_element(&mut self, ret: &Type) -> Type {
         let boxed = match ret.base() {
             Type::Reference(d, _) => self.data.boxed_tuple(*d),
             _ => None,
         };
+        if let Some(stored) = self.nullable_record_element(ret) {
+            return stored;
+        }
         crate::data::Data::normalize_stored_tuple_type(&boxed.unwrap_or_else(|| ret.clone()))
     }
 
