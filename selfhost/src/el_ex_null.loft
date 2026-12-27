@@ -130,6 +130,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   if x.tp is TyNull {
     return d;
   }
+  if !e.first_pass && lhs is TyVector && (el_convert::vectors_apart(d.tp, lhs) || (el_types::base(d.tp) is TyVector && el_convert::apart(e, d.tp, lhs))) {
+    return coalesce_mismatch(e, vars, d, lhs);
+  }
   fallback_nullable = (el_ir::unspan(d.code) is NdNull && d.tp is TyNull) || d.tp is TyOptional;
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {
@@ -228,8 +231,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
     if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
-      el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
-      el_vars::register_work_ref(vars, held);
+      el_ex_binary::view_holder(vars, held);
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
         // `build_null_coalesce_default_inner` asks it.)
@@ -256,8 +258,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     unbuf_own_call = match el_ir::unspan(x.code) { NdCall { def_nr: ucd } => ucd >= 0 && len(el_types::deps(lhs)) == 0 && !starts_with(el::def(e, ucd).name, "Op"), _ => false };
     value_call = owned_value_call(vars, x.code);
     // A generator's step hands its vector over (`@FR-G-Own`); a look views the cursor's.
-    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call || el_ex_base::calls(e, x.code, "OpCoroutineNext");
-    if !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call || unbuf_own_call || el_ex_base::calls(e, x.code, "OpCoroutineNext") || el_ex_base::calls(e, x.code, "OpCastVectorFromText");
+    // A cast of a text builds its vector too.  The first pass leaves its code as the text it reads
+    // (`cast_expr`), so there a local typed as text is such a cast, and what else stands here is
+    // judged by the second pass, which sees the operator.
+    text_local = match x.code { NdVar { n: tlv } => e.first_pass && el_types::base(el_vars::tp(vars, tlv)) is TyText, _ => false };
+    if !e.first_pass && !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native && !is_ncc {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -268,7 +274,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       el::refuse(e, "a vector local bound from a later-declared function's vector result (own_fresh_binds' pass order)");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    if !(x.code is NdVar) {
+    if !(x.code is NdVar) || text_local {
       held = el_vars::create_unique(vars, "_ncc", lhs);
       ht = el_types::with_deps(el_types::without_deps(lhs), [held]);
       // (A loft call whose result borrows nothing — not even the buffer it was handed — is a
@@ -294,13 +300,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
-        el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+        el_ex_binary::view_holder(vars, held);
       }
       if fresh {
-        el_vars::register_work_ref(vars, held);
-        // (`build_null_coalesce_default_inner` marks the holder an inline ref for an OWNED vector
-        // subject only — above; a native result borrowing a store of another stays nulled at the
-        // head.)
+        if owned_vector {
+          el_vars::register_work_ref(vars, held);
+        }
         el_vars::set_var_type(vars, held, el_types::without_deps(lhs));
         // (The default's arm is chosen on the subject's type as read — a native result that
         // borrows takes the backed arm — as `build_null_coalesce_default_inner` is handed it.)
@@ -340,8 +345,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
       el_vars::set_skip_free(vars, kheld, "build_null_coalesce_default_inner");
-      // (No work ref: `build_null_coalesce` registers a record's or a borrowed vector's hoist
-      // for the preamble's null (loft#319), not a keyed one's.)
       // (`build_null_coalesce_default_inner` marks a keyed hoist `skip_free` and only that: its
       // null init mints no store because a skip-free `__ncc_N` is an overwritten view
       // (`keyed_null_mints`), not because it is an inline ref.)

@@ -1545,7 +1545,7 @@ fn slot_takes_store_of(f: ir::Function, builds: scope_capture_builds::CaptureBui
       return c == v;
     }
   }
-  scope_fn::name(f, v) == attr || (named >= 0 && scope_capture_builds::may_take_backing(builds, local, named, v))
+  scope_fn::name(f, v) == attr || (named >= 0 && (scope_capture_builds::may_take_backing(builds, local, named, v) || scope_capture_builds::viewed_without_a_backing(f, builds, named, v)))
 }
 
 // The closure-record locals whose cascade

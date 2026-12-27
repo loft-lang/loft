@@ -451,6 +451,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                self.pairs_fn_ref_bound(&mut st, *x);
                 Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
@@ -616,7 +617,7 @@ impl Run<'_> {
                 }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
-                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
+                    let held: Vec<SKey> = Self::stores_of(&Self::held_by_called(&s, *g, w));
                     for k in held {
                         self.sites[k.site as usize]
                             .uses

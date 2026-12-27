@@ -1774,7 +1774,8 @@ impl Parser {
                 && !matches!(is_type, Type::Optional(_))
                 && !matches!(should, Type::Optional(_))
                 && src_elems.iter().zip(dst_elems.iter()).any(|(s, d)| {
-                    self.changes_representation(s, d) || Self::member_owes_range_guard(code, s, d)
+                    self.member_changes_representation(s, d)
+                        || Self::member_owes_range_guard(code, s, d)
                 })
             {
                 let tmp = self.create_unique("_tconv", is_type);
@@ -2468,12 +2469,19 @@ impl Parser {
     }
 
     /// Cast a type to another type when possible
-    /// Returns false when impossible.
+    /// Returns false when impossible.  `checked` is the form that may miss, `as T?` or `as T ?? d`
+    /// (`@FR-N-Cast?`).
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per source and target type pair the cast admits"
     )]
-    pub(super) fn cast(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+    pub(super) fn cast(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+        checked: bool,
+    ) -> bool {
         if Self::cast_allocates(is_type, should) {
             self.cast_allocated(should);
         }
@@ -2517,11 +2525,16 @@ impl Parser {
             return true;
         }
         if matches!(is_type, Type::Text(_))
-            && matches!(should, Type::Enum(_, true, _) | Type::Reference(_, _))
+            && (matches!(should, Type::Enum(_, true, _) | Type::Reference(_, _))
+                || (matches!(should, Type::Vector(_, _)) && should_kt != u16::MAX))
         {
             *code = self.cl(
                 "OpCastVectorFromText",
-                &[code.clone(), Value::Int(i32::from(should_kt))],
+                &[
+                    code.clone(),
+                    Value::Int(i32::from(should_kt)),
+                    Value::Int(i32::from(checked)),
+                ],
             );
             return true;
         }
@@ -2783,6 +2796,19 @@ impl Parser {
         should: &Type,
         pos: &Position,
     ) {
+        if !self.first_pass && !self.can_convert(test_type, should) {
+            self.refuse_convert(context, test_type, should, pos);
+        }
+    }
+
+    /// The refusal of [`Self::validate_convert`], for a caller that asked the question itself.
+    pub(super) fn refuse_convert(
+        &mut self,
+        context: &str,
+        test_type: &Type,
+        should: &Type,
+        pos: &Position,
+    ) {
         // The block CONTEXT doubles as the internal name `parse_block` and `block_result`
         // key on, so the one that reads as a token gets a reader's spelling here — the
         // message says *"on a match arm"* beside the twin's *"on else"*, and the keying
@@ -2792,71 +2818,69 @@ impl Parser {
         } else {
             context
         };
-        if !self.first_pass && !self.can_convert(test_type, should) {
-            // Plan-07 phase 6 (partial) — "expected E, got G on context"
-            // reads the same direction as English ("we expected this,
-            // we got that"); the old shape "G should be E on context"
-            // forced a mental flip and confused users new to the
-            // language.  `pos` is the offending value's start, captured at
-            // parse time — the lexer cursor has drifted to the `;` by now.
-            let want = should.source_name(&self.data);
-            let have = test_type.source_name(&self.data);
-            // Two DIFFERENT definitions can render the same name — loft#1094: a package
-            // declaring `Frame` while a module beside it wildcard-imports a dependency
-            // that also has one.  Then "expected Frame, got Frame" names the two types
-            // identically and the reader has nothing to go on; the collision is exactly
-            // what they need told, and it is the one case where the position of a TYPE
-            // (rather than of the value) is the useful fact.
-            //
-            // The two can sit INSIDE a former as well — `vector<Fill>` against `vector<Fill>`
-            // when two modules each declare a `Fill` (loft#2435) — so the pair is the first
-            // two declared types, in the same place in both, that differ under one name.
-            let pair = if want == have {
-                self.same_named_pair(should, test_type)
+        // Plan-07 phase 6 (partial) — "expected E, got G on context"
+        // reads the same direction as English ("we expected this,
+        // we got that"); the old shape "G should be E on context"
+        // forced a mental flip and confused users new to the
+        // language.  `pos` is the offending value's start, captured at
+        // parse time — the lexer cursor has drifted to the `;` by now.
+        let want = should.source_name(&self.data);
+        let have = test_type.source_name(&self.data);
+        // Two DIFFERENT definitions can render the same name — loft#1094: a package
+        // declaring `Frame` while a module beside it wildcard-imports a dependency
+        // that also has one.  Then "expected Frame, got Frame" names the two types
+        // identically and the reader has nothing to go on; the collision is exactly
+        // what they need told, and it is the one case where the position of a TYPE
+        // (rather than of the value) is the useful fact.
+        //
+        // The two can sit INSIDE a former as well — `vector<Fill>` against `vector<Fill>`
+        // when two modules each declare a `Fill` (loft#2435) — so the pair is the first
+        // two declared types, in the same place in both, that differ under one name.
+        let pair = if want == have {
+            self.same_named_pair(should, test_type)
+        } else {
+            None
+        };
+        if let Some((want_nr, have_nr)) = pair {
+            // The pair is the whole type (`Fill`, `Fill?`), or the type a former holds,
+            // named on its own after the former the reader wrote.
+            let (named, former) = if want_nr == self.data.type_def_nr(should) {
+                (want, String::new())
             } else {
-                None
+                (
+                    self.data.def(want_nr).name().to_string(),
+                    format!("`{want}` with "),
+                )
             };
-            if let Some((want_nr, have_nr)) = pair {
-                // The pair is the whole type (`Fill`, `Fill?`), or the type a former holds,
-                // named on its own after the former the reader wrote.
-                let (named, former) = if want_nr == self.data.type_def_nr(should) {
-                    (want, String::new())
-                } else {
-                    (
-                        self.data.def(want_nr).name().to_string(),
-                        format!("`{want}` with "),
-                    )
-                };
-                // @C101 — the program's type shadows a standard-library one wherever the bare
-                // name is written; `std::` names the standard library's.
-                let std_cure = if self.data.def(have_nr).source == crate::data::STD_SOURCE
-                    || self.data.def(want_nr).source == crate::data::STD_SOURCE
-                {
-                    format!(
-                        "; the program's `{named}` shadows the standard library's — write \
-                         `std::{named}` where the standard library's is meant"
-                    )
-                } else {
-                    String::new()
-                };
-                diagnostic_at!(
-                    self.lexer,
-                    pos,
-                    Level::Error,
-                    "expected {former}the `{named}` declared at {}, got the one declared at {} \
-                     — two different types share this name on {context}{std_cure}",
-                    self.data.def(want_nr).position(),
-                    self.data.def(have_nr).position()
-                );
+            // @C101 — the program's type shadows a standard-library one wherever the bare
+            // name is written; `std::` names the standard library's.
+            let std_cure = if self.data.def(have_nr).source == crate::data::STD_SOURCE
+                || self.data.def(want_nr).source == crate::data::STD_SOURCE
+            {
+                format!(
+                    "; the program's `{named}` shadows the standard library's — write \
+                     `std::{named}` where the standard library's is meant"
+                )
             } else {
-                let cure = self.enum_number_cure(test_type, should);
-                diagnostic_at!(
-                    self.lexer,
-                    pos,
-                    Level::Error,
-                    "expected {want}, got {have} on {context}{cure}"
-                );
-            }
+                String::new()
+            };
+            diagnostic_at!(
+                self.lexer,
+                pos,
+                Level::Error,
+                "expected {former}the `{named}` declared at {}, got the one declared at {} \
+                 — two different types share this name on {context}{std_cure}",
+                self.data.def(want_nr).position(),
+                self.data.def(have_nr).position()
+            );
+        } else {
+            let cure = self.enum_number_cure(test_type, should);
+            diagnostic_at!(
+                self.lexer,
+                pos,
+                Level::Error,
+                "expected {want}, got {have} on {context}{cure}"
+            );
         }
     }
 }

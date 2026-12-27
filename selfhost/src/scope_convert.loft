@@ -653,6 +653,19 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
             _ => {}
           }
         }
+        // The default of `a ?? (b ?? c)` is a `??` block at this one's tail: its temp is left to
+        // the reader too.
+        n_ncc = len(block[0].operators);
+        if n_ncc > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ncc - 1]!, f, under_arm, vs, arms);
+        }
+      } else if scope_fn::base(block[0].result[0] ?? ir::TyVoid) is TyText {
+        // A block that answers a text leaves the temp its answer lives in to whoever reads the
+        // answer (`x = { …; s[k..] ?? "" }`): that is this statement (loft#3144).
+        n_ops = len(block[0].operators);
+        if n_ops > 0 {
+          collect_answered_ncc_text(block[0].operators[n_ops - 1]!, f, under_arm, vs, arms);
+        }
       }
     },
     NdLoop => {},
@@ -662,6 +675,34 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
       }
     }
   }
+}
+
+// The temps the text a block answers lives in: a `??` at the end of the block, of a nested block
+// or of an arm.  What the tail only reads on the way (a condition, an argument) the block itself
+// releases, so nothing else is descended into.
+fn collect_answered_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
+  match scope_fn::unspan(n) {
+    NdIf { t, f: e } => {
+      collect_answered_ncc_text(t, f, true, vs, arms);
+      collect_answered_ncc_text(e, f, true, vs, arms);
+    },
+    NdInsert { items } => {
+      n_ops = len(items);
+      if n_ops > 0 {
+        collect_answered_ncc_text(items[n_ops - 1]!, f, under_arm, vs, arms);
+      }
+    },
+    NdBlock => collect_consumed_ncc_text(scope_fn::unspan(n), f, under_arm, vs, arms),
+    _ => {}
+  }
+}
+
+// Does the text `n` answers live in a `??` temp of this frame, on some path?
+pub fn answers_ncc_text(n: ir::Node, f: ir::Function) -> boolean {
+  vs: vector<integer> = [];
+  arms: vector<boolean> = [];
+  collect_answered_ncc_text(n, f, false, vs, arms);
+  len(vs) > 0
 }
 
 // Each `parallel` arm frees, on its worker, the texts it

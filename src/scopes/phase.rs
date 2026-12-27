@@ -438,6 +438,7 @@ pub(super) fn run_scan_phase(
         data,
         d_nr,
         &scopes.views_to_materialise,
+        &scopes.null_led_first,
     );
     for &v in &witness_locals {
         if !crate::keys::owner_witness_enabled() {
@@ -1141,7 +1142,9 @@ pub(crate) fn null_led_in(node: &Value, data: &Data) -> HashSet<u16> {
 /// inside a loop body, which `(B-Scope)` makes the spelling of a local an arm assigns and a
 /// later statement reads.  Two nulls that do not qualify: one written only OUTSIDE the loop
 /// the real bind sits in (the second pass's bind displaces the first pass's store), and one in
-/// a sibling arm (the path through the other arm reaches the bind without it).
+/// a sibling arm (the path through the other arm reaches the bind without it).  A record literal
+/// is a null and then an `OpDatabase` that fills the local in place, with no second `Set`: the
+/// bind after `c = Rec { … }` displaces that record, so such a local is not one of these either.
 ///
 /// Stricter than [`null_led_in`], which counts binds and reads no position.
 pub(crate) fn null_led_first_binds_in(node: &Value, data: &Data) -> HashSet<u16> {
@@ -1160,9 +1163,11 @@ pub(crate) fn null_led_first_binds_in(node: &Value, data: &Data) -> HashSet<u16>
         reals: usize,
         led: bool,
         null_after_real: bool,
+        filled_in_place: bool,
     }
     struct Walk<'a> {
         data: &'a Data,
+        database: u32,
         regions: Regions,
         next: usize,
         out: HashMap<u16, Binds>,
@@ -1193,6 +1198,12 @@ pub(crate) fn null_led_first_binds_in(node: &Value, data: &Data) -> HashSet<u16>
                 _ => {}
             }
             node.unspan().for_each_child(&mut |c| self.node(c));
+            if let Value::Call(d, args) = node.unspan()
+                && *d == self.database
+                && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+            {
+                self.out.entry(*v).or_default().filled_in_place = true;
+            }
             if let Value::Set(v, value) = node.unspan() {
                 let here = self.regions.clone();
                 let e = self.out.entry(*v).or_default();
@@ -1214,6 +1225,7 @@ pub(crate) fn null_led_first_binds_in(node: &Value, data: &Data) -> HashSet<u16>
     }
     let mut w = Walk {
         data,
+        database: data.def_nr("OpDatabase"),
         regions: Vec::new(),
         next: 0,
         out: HashMap::default(),
@@ -1221,7 +1233,7 @@ pub(crate) fn null_led_first_binds_in(node: &Value, data: &Data) -> HashSet<u16>
     w.node(node);
     w.out
         .into_iter()
-        .filter(|(_, b)| b.reals == 1 && b.led && !b.null_after_real)
+        .filter(|(_, b)| b.reals == 1 && b.led && !b.null_after_real && !b.filled_in_place)
         .map(|(v, _)| v)
         .collect()
 }

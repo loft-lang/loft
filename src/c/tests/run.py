@@ -21,8 +21,9 @@ CC = os.environ.get("CC", "cc")
 CHECKED = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
 
 # What a test file is built with, beside the default: the switches that turn one policy of the
-# allocator off, and the poison that makes a stale address loud.
+# allocator off, the poison that makes a stale address loud, and the build that checks its proofs.
 SETTINGS = {
+    "replay": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_VERIFY"]],
     "store": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"], ["-DLOFT_POISON"]],
 }
 # Tests over sockets and child processes as Unix has them.

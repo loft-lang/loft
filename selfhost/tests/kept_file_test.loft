@@ -72,3 +72,28 @@ fn test_another_builds_file_stays() {
   assert(lil_kept_file::keep("{d}/first", "{d}/kept", "a") && lil_kept_file::keep("{d}/second", "{d}/kept", "b"), "both answer");
   assert(file("{d}/kept").content() == "one", "the first stays");
 }
+
+// Of two builds that want one object only the one that claims it compiles; a build that fails keeps
+// nothing and gives its claim back, so the next compiles; and what was kept is taken by the one after it.
+#test
+fn test_one_build_makes_what_two_want() {
+  d = room();
+  _ = file("{d}/built").write("object");
+  first = crt::claim("{d}/kept.claim", 0);
+  assert(first != crt::CLAIMED_ELSEWHERE, "the first has it");
+  if first >= 0 {
+    before = ticks();
+    assert(crt::claim("{d}/kept.claim", 0) == crt::CLAIMED_ELSEWHERE, "a second is told so");
+    assert(crt::claim("{d}/kept.claim", 60) == crt::CLAIMED_ELSEWHERE && ticks() - before >= 50000, "also after waiting");
+    crt::unclaim(first, "{d}/kept.claim");
+    assert(!lil_kept_file::take("{d}/kept", "{d}/to"), "it failed: nothing is kept");
+    next = crt::claim("{d}/kept.claim", 0);
+    assert(next >= 0, "the next compiles");
+    assert(lil_kept_file::keep("{d}/built", "{d}/kept", "t"), "and keeps it");
+    crt::unclaim(next, "{d}/kept.claim");
+    assert(!exists("{d}/kept.claim"), "no claim is left lying");
+    assert(lil_kept_file::take("{d}/kept", "{d}/to") && file("{d}/to").content() == "object", "the one after it takes it");
+  }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}

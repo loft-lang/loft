@@ -436,9 +436,14 @@ refused.  The one-step `Type.parse(text)`, the `text as T` cast and the staged
 `Type.parse(json_parse(text))` all fill it; `json_errors()` carries the same mismatches as one
 text.  A field with no default cannot be left out: a record whose bare enum field declares no
 `= <variant>` is refused by `text as T` and `T.parse(…)` (`text-parse-may-leave-a-field-unfilled`)
-— except a `JsonValue` field, which takes `JNull` (`@FR-D-Json`, STDLIB.md § JsonValue surface),
-and the checked `text as T?` answers null when the text leaves that field out, sets it to
-`null`, or names a variant the enum does not have.  Guards:
+— except a `JsonValue` field, which takes `JNull` (`@FR-D-Json`, STDLIB.md § JsonValue surface).
+
+The checked `text as T?` answers null as soon as one value in the text does not fit (`@FR-N-Cast?`),
+at any depth: a wrong kind of value, a name the enum has no variant for, no JSON at all, or a bare
+enum field left out.  `text as vector<T>?` is null for one bad row, and `text as T ?? d` answers
+`d` for the same texts.  A null holds no `#errors`: `json_errors()` says why.  A missing field that
+has a default takes it, an extra one is ignored, and `[]` is an empty vector.  Guards:
+`loft-suite/rules/types/N-Cast/3122-a-checked-cast-of-a-text-is-null-when-a-value-does-not-fit.loft`,
 `loft-suite/rules/types/D-NoEnumF/a-checked-parse-answers-null-for-an-enum-field-it-cannot-fill.loft`,
 `loft-suite/attic/scripts/a-record-errors-read-answers-for-its-own-parse.loft`,
 `loft-suite/attic/scripts/a-vector-errors-read-answers-for-its-own-parse.loft`.

@@ -538,3 +538,52 @@ fn a_gated_generic_instance_is_held_to_its_gate() {
         "stderr: {err}"
     );
 }
+
+/// `@FR-Cap-Deny` (loft#3175) — a line of the policy that is not read whole guards nothing, so it
+/// refuses the program: read as it stood, a list over several lines was a file named `[` and the
+/// program ran unguarded.  Interpreted, `--native` and `sandbox-check` say the same.
+///
+/// @falsified-at: f143d11656 — eleven of the policies ran the program and `sandbox-check` admitted
+/// it, on both backends; the last three passed over the line and judged without it.
+#[test]
+fn a_policy_line_that_is_not_read_whole_refuses_the_program() {
+    let on = "[sandbox]\nmod = [\"prog.loft\"]\n[profile.mod]\n";
+    let policies = [
+        "[sandbox]\nmod = [\n  \"prog.loft\"\n]\n[profile.mod]\n".to_string(),
+        "[sandbox]\nmod = [\n  \"a.loft\", # one\n  \"prog.loft\",\n]\n".to_string(),
+        "[sandbox]\nmod = [\"a.loft\",\n  \"prog.loft\"]\n".to_string(),
+        "[sandbox]\r\nmod = [\r\n  \"prog.loft\"\r\n]\r\n".to_string(),
+        "[sandbox]\nmod = ['prog.loft']\n".to_string(),
+        "[sandbox]\nmod = ['a.loft', 'prog.loft']\n".to_string(),
+        "[sandbox]\nmod = [\"prog.loft\"\n".to_string(),
+        "[sandbox]\nmod = [[\"prog.loft\"]]\n".to_string(),
+        "[sandbox]\nmod [\"prog.loft\"]\n".to_string(),
+        "[sandbox\nmod = [\"prog.loft\"]\n".to_string(),
+        "[sandbox]\nmod = \"prog.loft\" and more\n".to_string(),
+        format!("{on}allow = [\n  \"fs#read\"\n]\n"),
+        format!("{on}allow = [\"fs#read\"]\ndata_budget = \"lots\"\n"),
+        format!("{on}allow = [\"fs#read\"]\nnative_ffi = yes\n"),
+    ];
+    let dir = std::env::temp_dir().join(format!("loft_sbwhole_{}", std::process::id()));
+    fa::create_dir_all(&dir).unwrap();
+    let prog = "fn main() { t = mtime(\"x\") ?? 0; assert(t < 0, \"it ran\"); }\n";
+    fa::write(dir.join("prog.loft"), prog).unwrap();
+    let mut wrong = Vec::new();
+    for toml in &policies {
+        fa::write(dir.join("loft.toml"), toml).unwrap();
+        for way in ["--interpret", "--native", "sandbox-check"] {
+            let out = loft::platform::process::harness_command(loft_bin())
+                .args([way, "prog.loft"])
+                .env("LOFT_TIMEOUT", "60")
+                .current_dir(&dir)
+                .output()
+                .expect("failed to invoke loft binary");
+            let said = String::from_utf8_lossy(&out.stderr);
+            if out.status.success() || !said.contains("this line of the sandbox policy") {
+                wrong.push(format!("{way} of\n{toml}\nsaid {said}"));
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

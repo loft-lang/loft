@@ -4153,7 +4153,7 @@ impl Parser {
                 let known_tp = self.data.def(d_nr).known_type();
                 *code = self.cl(
                     "OpCastVectorFromText",
-                    &[text_expr, Value::Int(i32::from(known_tp))],
+                    &[text_expr, Value::Int(i32::from(known_tp)), Value::Int(0)],
                 );
             }
         }
@@ -4193,7 +4193,7 @@ impl Parser {
             let vec_kt = self.database.vector(elem_kt);
             let parse_call = self.cl(
                 "OpCastVectorFromText",
-                &[text_expr, Value::Int(i32::from(vec_kt))],
+                &[text_expr, Value::Int(i32::from(vec_kt)), Value::Int(0)],
             );
             // `@FR-H-View` — the parse answers the vector itself, the one field of the store
             // it minted, at that store's root: the call IS the value and whoever binds it
@@ -10803,6 +10803,26 @@ impl Parser {
         }
     }
 
+    /// Does a value of type `value` go into the keyed `field` of a literal (loft#3150)?  What its
+    /// assignment takes does, read through a link: the field's own type, or a vector of its
+    /// element.  So do two that are placed record by record: a hash of the same element under
+    /// another key, and a list of the enum whose variant the field holds, which is how a list of
+    /// variants is typed.
+    fn keyed_field_takes(&mut self, field: &Type, value: &Type) -> bool {
+        let value = value.peel_link();
+        let listed = if let Type::Vector(elem, _) = value
+            && let Type::Enum(e, true, _) = elem.base()
+        {
+            let variant = self.data.type_def_nr(&field.base().content());
+            variant != u32::MAX
+                && self.data.def_type(variant) == DefType::EnumValue
+                && self.data.def(variant).parent == *e
+        } else {
+            matches!((value, field.base()), (Type::Hash(v, ..), Type::Hash(f, ..)) if v == f)
+        };
+        listed || !self.field_store_mismatch("=", u16::MAX, field, value)
+    }
+
     // Eight with `self`, and the list is two groups that are already named: the FIELD being
     // handled (`td_nr` / `field` / `value` / `exp_tp`) and where its output goes (`code` /
     // `list` / `sinks`, of which `sinks` is itself the bundle for the literal-level
@@ -10944,8 +10964,16 @@ impl Parser {
             // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field write
             // that said nothing.
             self.n_store_violation(exp_tp, &td, "the field", value_at);
-            //
-            // the same holds for any non-Insert vector-typed
+            // Asked before the ways a value is lowered part: a record literal comes as an insert
+            // list, as a list literal does.
+            if !self.first_pass
+                && crate::parser::vectors::is_keyed(&td_base)
+                && !matches!(value, Value::Null)
+                && !self.keyed_field_takes(&td, exp_tp)
+            {
+                self.field_store_refusal(exp_tp, &td, None);
+            }
+            // The same holds for any non-Insert vector-typed
             // expression (e.g. `C { v: build() }` where `build` returns a
             // vector).  Before this was a plain push, which left the field
             // uninitialised.
@@ -11092,7 +11120,7 @@ impl Parser {
                 // header prime in `parse_object_field` has already zeroed the slot (and
                 // `group_primed` zeroed the whole linked group's), so there is nothing in
                 // the destination to replace.
-                if crate::parser::vectors::is_keyed(exp_tp) {
+                if crate::parser::vectors::is_keyed(exp_tp.peel_link()) {
                     // A member of a linked group is rewritten to the group's fill once the
                     // whole body is read (`group_keyed_member_writes`).
                     list.push(self.cl(

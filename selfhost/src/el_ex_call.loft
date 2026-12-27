@@ -939,7 +939,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
       conv += [arg];
     } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
@@ -980,7 +980,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         conv += [td_arg!];
       } else if !e.first_pass {
         if td_errs1 == td_errs0 {
-          el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
+          el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
         }
         conv += [arg];
       } else {
@@ -998,13 +998,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
+      el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
       conv += [arg];
     } else if cursor_vector_mismatch(e, ex(arg, at), pt) {
       conv += [arg];
+    } else if !(el_types::base(pt) is TyFunction && plain_kind(at)) && el_convert::refuse_apart(e, at, pt, "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}", -1) {
+      conv += [arg];
     } else {
       if !e.first_pass && el_types::base(pt) is TyFunction && plain_kind(at) {
-        el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{hidden_function(e, vars, arg)}");
+        el::diag_error(e, -1, "expected {el_convert::source_type_name(e, pt)}, got {el_convert::source_type_name(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}{hidden_function(e, vars, arg)}");
         return null;
       }
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");

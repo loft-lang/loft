@@ -305,6 +305,9 @@ impl Scopes<'_> {
         }
         let (link_pre, links, link_post) = self.closure_keep_links(function);
         let mut out = link_pre;
+        // `@FR-H-Drop` — each release with where its fn-ref was declared: the last declared goes
+        // first, as at every scope's end.  An inline closure was made after them all.
+        let mut releases: Vec<(usize, Value)> = Vec::new();
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
         // A record that moved to its fn-ref is released through it, below.
         let records = if self.closure_keep.one_name {
@@ -384,7 +387,8 @@ impl Scopes<'_> {
             for &t in &built_for {
                 release.push(v_set(t, Value::Null));
             }
-            out.push(v_if(
+            let at = built_for.iter().map(|&t| self.declared_at(t)).max();
+            let release = v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(r)]),
                 Self::closure_keep_unless_shared(
                     &Value::Var(r),
@@ -395,18 +399,29 @@ impl Scopes<'_> {
                     data,
                 ),
                 Value::Null,
-            ));
+            );
+            releases.push((at.unwrap_or(usize::MAX), release));
         }
         for &t in &dead {
-            out.extend(self.closure_keep_stand_down(t, function, data));
-            if data.any_closure_drop() {
-                out.push(call("OpDropFnRef", t, data));
+            let at = self.declared_at(t);
+            for down in self.closure_keep_stand_down(t, function, data) {
+                releases.push((at, down));
             }
-            out.push(call("OpFreeRef", t, data));
-            out.push(v_set(t, Value::Null));
+            if data.any_closure_drop() {
+                releases.push((at, call("OpDropFnRef", t, data)));
+            }
+            releases.push((at, call("OpFreeRef", t, data)));
+            releases.push((at, v_set(t, Value::Null)));
         }
+        releases.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        out.extend(releases.into_iter().map(|(_, release)| release));
         out.extend(link_post);
         out
+    }
+
+    /// Where local `v` stands among the frame's locals, in declaration order.
+    fn declared_at(&self, v: u16) -> usize {
+        self.var_order.iter().rposition(|x| *x == v).unwrap_or(0)
     }
 
     /// loft#2961, `@FR-L-CapOwn` — what goes ahead of `frees`, the releases at the end of a loop

@@ -42,6 +42,7 @@ use binds;
 use own;
 use lower;
 use ir_pass_tree;
+use ir_type_deps;
 use scope;
 use walk_view;
 use opt_text_borrow;
@@ -1620,12 +1621,12 @@ fn redep(tp: ir::TypeT, map: vector<integer>) -> ir::TypeT {
   t = tp;
   for to in map {
     if to >= 0 {
-      t = ir_pass_tree::renumber_type(t, to#index, held + to#index);
+      t = ir_type_deps::renumber_type(t, to#index, held + to#index);
     }
   }
   for to in map {
     if to >= 0 {
-      t = ir_pass_tree::renumber_type(t, held + to#index, to);
+      t = ir_type_deps::renumber_type(t, held + to#index, to);
     }
   }
   t

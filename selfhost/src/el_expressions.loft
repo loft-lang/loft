@@ -123,7 +123,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -147,6 +147,13 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   match el_ir::unspan(n) {
     NdTuple { items } => { members = items; },
     NdVar { n: tv } => {
+      // (A `&(…)` link to a record of this same tuple, `_ => w` in what is written through `w`: the
+      // record it names is copied.)
+      ltd = match el_vars::tp(vars, tv) { TyRefVar { inner: li } => match el_types::base(li) { TyReference { n: lrn } => lrn, _ => -1 }, _ => -1 };
+      if ltd == td && tv != w && !e.first_pass {
+        lkt = ir::NdInt { n: def.known_type };
+        return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, lkt]), el::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, lkt]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
+      }
       match el_vars::tp(vars, tv) {
         TyTuple { elems } => {
           for m in elems {
@@ -163,6 +170,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
           members += [el_ex_base::field_get(e, vtd, va#index, ir::NdVar { n: tv }) ?? ir::NdNull];
           member_tps += [va.typedef[0] ?? ir::TyVoid];
         }
+      }
+    },
+    NdTupleGet { var: gv, idx: gi } => {
+      gm = match el_types::base(el_vars::tp(vars, gv)) { TyTuple { elems: gt } => gt[gi] ?? ir::TyVoid, _ => ir::TyVoid };
+      match el_types::base(gm) {
+        TyTuple { elems } => {
+          tup_tp = el_types::with_deps(gm, [gv]);
+          tmp = el_vars::work_ref(vars, tup_tp);
+          if !e.first_pass {
+            el_vars::set_var_type(vars, tmp, tup_tp);
+          }
+          stash_ops += [el_ir::v_set(tmp, n)];
+          for m in elems {
+            members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+          }
+          member_tps = elems;
+        },
+        _ => {}
       }
     },
     NdCallRef { var: fv, args: _ } => {
