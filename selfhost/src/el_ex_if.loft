@@ -45,9 +45,11 @@ use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
 
-// `kept` with every user-named local of `all` put back, in `all`'s order.
+// `kept` with every user-named local of `all` put back, in `all`'s order, and the record a template
+// builds into (`c: Cmd = if q { "a{n}" } else { "b{n}" }`): `__fmt_N` owns it for the whole frame and
+// releases it, so an arm that answers it lends it, where a literal's `__ref_p2_N` hands its record over.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
-  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "_")) { d }]
+  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && (!starts_with(el_vars::label(vars, d), "_") || starts_with(el_vars::label(vars, d), "__fmt_"))) { d }]
 }
 
 // `Parser::parse_if_expecting`: the condition (a boolean, which `convert_condition` leaves as it

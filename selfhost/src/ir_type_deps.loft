@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The variables a type borrows from, renamed when a frame variable moves: one home for the passes
+// that merge, copy or renumber a variable.  It reads no pass and no layout, so a program that asks about a
+// type compiles this alone.
+
+use ir;
+
+fn moved_deps(dep: vector<integer>, from: integer, to: integer) -> vector<integer> {
+  [for d in dep { if d == from { to } else { d } }]
+}
+
+// Variable `from` renamed `to` in every dep list a type carries, through its element, `&`, `τ?`
+// and tuple members.  Every list is renumbered, attribute lists too: the variable renamed is a
+// local — a lift `@FR-R-LiftReuse` merges, a text return's buffer — and a local numbers after
+// the arguments, so no attribute index equals it.
+pub fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved_deps(dep, from, to) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps(dep, from, to) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps(dep, from, to) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps(dep, from, to) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps(dep, from, to) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps(dep, from, to) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type(inner, from, to), dep: moved_deps(dep, from, to) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps(dep, from, to), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type(inner, from, to) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type(inner, from, to) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type(inner, from, to) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type(step, from, to), inner: renumber_type(inner, from, to) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type(x, from, to) }] },
+    _ => t
+  }
+}
+
+pub fn mapped_v(v: integer, map: vector<integer>) -> integer {
+  if v >= 0 && v < len(map) { map[v]! } else { v }
+}
+
+fn moved_deps_map(dep: vector<integer>, map: vector<integer>) -> vector<integer> {
+  [for d in dep { mapped_v(d, map) }]
+}
+
+pub fn renumber_type_map(t: ir::TypeT, map: vector<integer>) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: moved_deps_map(dep, map) },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: moved_deps_map(dep, map) },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: moved_deps_map(dep, map) },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: keys, dep: moved_deps_map(dep, map) },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: keys, dep: moved_deps_map(dep, map) },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: names, dep: moved_deps_map(dep, map) },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: moved_deps_map(dep, map) },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: names, dep: moved_deps_map(dep, map) },
+    TyVector { inner, dep } => ir::TyVector { inner: renumber_type_map(inner, map), dep: moved_deps_map(dep, map) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: moved_deps_map(dep, map), consts: consts },
+    TyRefVar { inner } => ir::TyRefVar { inner: renumber_type_map(inner, map) },
+    TyRewritten { inner } => ir::TyRewritten { inner: renumber_type_map(inner, map) },
+    TyOptional { inner } => ir::TyOptional { inner: renumber_type_map(inner, map) },
+    TyIterator { step, inner } => ir::TyIterator { step: renumber_type_map(step, map), inner: renumber_type_map(inner, map) },
+    TyTuple { elems } => ir::TyTuple { elems: [for x in elems { renumber_type_map(x, map) }] },
+    _ => t
+  }
+}
