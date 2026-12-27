@@ -182,6 +182,18 @@ fn c_strict_count() -> integer;
 fn c_strict_take(out: vector<integer>) -> integer;
 #c "loft_crt_strict_take" "int64_t(int64_t*, int64_t)"
 
+fn c_heap_watch(on: boolean);
+#c "loft_crt_heap_watch" "void(int64_t)"
+
+fn c_heap_peak(out: vector<integer>) -> integer;
+#c "loft_crt_heap_peak" "int64_t(int64_t*, int64_t)"
+
+fn c_profile_signals();
+#c "loft_crt_profile_signals" "void()"
+
+fn c_profile_asked() -> integer;
+#c "loft_crt_profile_asked" "int64_t()"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -463,6 +475,32 @@ pub fn strict_take(out: vector<integer>) -> boolean {
   c_strict_take(out) != 0
 }
 
+// Remember, from here on or no longer, where the program's heap is at its largest (`heap_peak`).  Each
+// operator must tell its position before it runs (`watch_step`).
+pub fn heap_watch(on: boolean) {
+  c_heap_watch(on);
+}
+
+// The most bytes the program's stores held, the bytes held when that was last looked at, and then of
+// each place where stores were made four numbers: its position, their type, bytes and number.
+pub fn heap_peak() -> vector<integer> {
+  none: vector<integer> = [];
+  room = c_heap_peak(none);
+  out = [for _ in 0..room { 0 }];
+  _ = c_heap_peak(out);
+  out
+}
+
+// A profiled program answers SIGUSR1, SIGINT and SIGTERM with a report (`profile_asked`).
+pub fn profile_signals() {
+  c_profile_signals();
+}
+
+// What a signal asked since the last question: 0 nothing, 1 a report, else a report and this exit code.
+pub fn profile_asked() -> integer {
+  c_profile_asked()
+}
+
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
 pub fn lock_constant(store: integer) {
   c_lock_constant(store);
@@ -650,6 +688,20 @@ fn c_set_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: integ
 #c "loft_crt_set_child_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_sidecar_add(tp: integer, hash: integer, walks: integer, before: text, blen: integer, after: text, alen: integer, dump: text, dlen: integer, oldest: text, olen: integer, bridge: text, brlen: integer) -> integer;
 #c "loft_crt_sidecar_add" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_sidecar_upgrade(sc: integer, desc: text, dlen: integer, version: text, vlen: integer);
+#c "loft_crt_sidecar_upgrade" "void(int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_sidecar_upgrade_name(sc: integer, name: text, nlen: integer, tp: integer);
+#c "loft_crt_sidecar_upgrade_name" "void(int64_t, const char*, int64_t, int64_t)"
+fn c_type_name(tp: integer, name: text, nlen: integer);
+#c "loft_crt_type_name" "void(int64_t, const char*, int64_t)"
+fn c_upgrade_owed_next() -> integer;
+#c "loft_crt_upgrade_owed_next" "int64_t()"
+fn c_upgrade_owed_finish() -> integer;
+#c "loft_crt_upgrade_owed_finish" "int64_t()"
+fn c_upgrade_owed_ref(which: integer, out: vector<integer>) -> integer;
+#c "loft_crt_upgrade_owed_ref" "int64_t(int64_t, int64_t*, int64_t)"
+fn c_upgrade_routine(tp: integer, old: integer, version: integer);
+#c "loft_crt_upgrade_routine" "void(int64_t, int64_t, int64_t)"
 fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
@@ -1280,6 +1332,26 @@ pub fn set_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: int
 pub fn sidecar_add(tp: integer, hash: integer, walks: boolean, before: text, after: text, dump: text, oldest: text, bridge: text) -> integer {
   c_sidecar_add(tp, hash, if walks { 1 } else { 0 }, before, before.size(), after, after.size(), dump, dump.size(), oldest, oldest.size(), bridge, bridge.size())
 }
+
+// Sidecar `sc`'s description of the program's own layout, for a load that converts, and the release
+// the program is; then every name in it with the program's number of that type.
+pub fn sidecar_upgrade(sc: integer, desc: text, version: text) { c_sidecar_upgrade(sc, desc, desc.size(), version, version.size()); }
+
+pub fn sidecar_upgrade_name(sc: integer, name: text, tp: integer) { c_sidecar_upgrade_name(sc, name, name.size(), tp); }
+
+// The name of type `tp`, told in order from 0 on; that one forgets an earlier program's.
+pub fn type_name(tp: integer, name: text) { c_type_name(tp, name, name.size()); }
+
+// The next thing a converting load owes the program: its key, -1 when there is none; the record it is
+// for (`which` 0), the old fields (1) and the release the store came from (2); and the end of it.
+pub fn upgrade_owed_next() -> integer { c_upgrade_owed_next() }
+
+pub fn upgrade_owed_ref(which: integer, out: vector<integer>) { _ = c_upgrade_owed_ref(which, out); }
+
+pub fn upgrade_owed_finish() -> boolean { c_upgrade_owed_finish() != 0 }
+
+// An `upgrade` routine of the program, by the types it takes.
+pub fn upgrade_routine(tp: integer, old: integer, version: integer) { c_upgrade_routine(tp, old, version); }
 
 // `store_persist_copy(r, path)` with sidecar `sc`: whether the image was written.
 pub fn image_write(s: integer, r: integer, p: integer, path: text, sc: integer) -> boolean {
@@ -3039,6 +3111,81 @@ fn c_error_is_terminal() -> integer;
 #c "loft_crt_error_is_terminal" "int64_t(void)"
 
 pub fn error_is_terminal() -> boolean { c_error_is_terminal() != 0 }
+
+// The next byte of this program's input, waited for; -1 at its end.
+pub fn input_byte() -> integer;
+#c "loft_crt_input_byte" "int64_t(void)"
+
+fn c_input_waiting() -> integer;
+#c "loft_crt_input_waiting" "int64_t(void)"
+
+// Is there input to be read, or its end, without a wait?  (On Windows: when it is a pipe.)
+pub fn input_waiting() -> boolean { c_input_waiting() != 0 }
+
+fn c_hold_output() -> integer;
+#c "loft_crt_hold_output" "int64_t(void)"
+
+// From here on what is written to the output, by this program or by one it runs, is held back for
+// `held_output`; whether it is.
+pub fn hold_output() -> boolean { c_hold_output() != 0 }
+
+fn c_held_take(out: vector<u8>) -> integer;
+#c "loft_crt_held_take" "int64_t(char*, int64_t)"
+
+// What was written since the last time this was asked.
+pub fn held_output() -> text {
+  none: vector<u8> = [];
+  n = c_held_take(none);
+  if n <= 0 { return ""; }
+  buf = room(n);
+  n = c_held_take(buf);
+  text_from_byte_range(buf, 0, n)
+}
+
+fn c_tell_past(t: text, n: integer);
+#c "loft_crt_tell_past" "void(const char*, int64_t)"
+
+// Written to the output itself, past what holds it back.
+pub fn tell_past(t: text) { c_tell_past(t, t.size()); }
+
+pub const NOT_KEPT = 0;
+pub const GOES_ON = 1;
+pub const CAME_BACK = 2;
+
+// Keep this moment of the whole program, the last `most` of them: `GOES_ON`; and `CAME_BACK` when it is
+// stepped back to, with what that told in `woken`.  `NOT_KEPT` where it cannot be: on Windows, and
+// while a store lies in a mapped file.
+pub fn keep_moment(most: integer) -> integer;
+#c "loft_crt_keep_moment" "int64_t(int64_t)"
+
+fn c_step_back(t: text, n: integer) -> integer;
+#c "loft_crt_step_back" "int64_t(const char*, int64_t)"
+
+// Everything as it was at the last moment kept, which is told `t`.  This comes back only where there is
+// none.
+pub fn step_back(t: text) { _ = c_step_back("{t}\n", t.size() + 1); }
+
+fn c_woken(out: vector<u8>) -> integer;
+#c "loft_crt_woken" "int64_t(char*, int64_t)"
+
+pub fn woken() -> text {
+  none: vector<u8> = [];
+  n = c_woken(none);
+  if n <= 1 { return ""; }
+  buf = room(n);
+  _ = c_woken(buf);
+  text_from_byte_range(buf, 0, n - 1)
+}
+
+// The columns of the terminal this program is typed at; 0 when it is not typed at one.
+pub fn input_columns() -> integer;
+#c "loft_crt_input_columns" "int64_t(void)"
+
+fn c_input_keys(on: integer) -> integer;
+#c "loft_crt_input_keys" "int64_t(int64_t)"
+
+// Take each key as it is pressed, or give the terminal back as it was; whether that is so.
+pub fn input_keys(on: boolean) -> boolean { c_input_keys(if on { 1 } else { 0 }) != 0 }
 
 fn c_fault_chain(lines: text, len: integer);
 #c "loft_crt_fault_chain" "void(const char*, int64_t)"

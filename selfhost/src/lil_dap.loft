@@ -1,0 +1,396 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — the debug adapter (`loft dap`): an editor's debugger, over the Debug Adapter Protocol
+// (doc/claude/DAP_ADVANCED.md).  Each request is asked of `lil_rpc`, which knows one frame's locals as
+// names and texts; the tree an editor opens is made of those here.
+use ir;
+use crt;
+use lil_debug;
+use lil_rpc;
+use lil_wire;
+
+const THREAD = 1;
+const FIRST_FRAME = 1000;
+const FIRST_HANDLE = 1000;
+
+// Something an editor can open: a value, by the place a program names it with; or a caller's locals.
+struct Handle { nr: integer, value: JsonValue?, place: text, names: vector<text>, values: vector<text> }
+
+struct Adapter {
+  engine: lil_rpc::Engine,
+  program: text,
+  // Every message has a number of its own, and so has everything that can be opened: none is given twice,
+  // so that what is asked of an earlier stop is found to be gone.
+  seq: integer,
+  handles: integer,
+  stop_on_entry: boolean,
+  entering: boolean,
+  stands: boolean,
+  names: vector<text>,
+  values: vector<text>,
+  locals: integer,
+  open: hash<Handle[nr]>,
+  // The functions the program is in, as the last `stackTrace` found them.
+  stack: vector<lil_debug::Frame>,
+  // Messages that came while the program ran.
+  waiting: vector<text>,
+}
+
+fn said(t: text) -> text { json_string(t).to_json() }
+
+fn listed(all: const vector<text>) -> text {
+  held = all.join(",");
+  "[{held}]"
+}
+
+// ── What is told ──
+
+fn answer(a: Adapter, id: integer, command: text, ok: boolean, body: text, why: text = "") {
+  a.seq += 1;
+  told = if why == "" { "" } else { ",\"message\":{said(why)}" };
+  held = if body == "" { "" } else { ",\"body\":{body}" };
+  lil_wire::send("{{\"seq\":{a.seq},\"type\":\"response\",\"request_seq\":{id},\"success\":{ok},\"command\":{said(command)}{told}{held}}}");
+}
+
+fn event(a: Adapter, name: text, body: text) {
+  a.seq += 1;
+  lil_wire::send("{{\"seq\":{a.seq},\"type\":\"event\",\"event\":\"{name}\",\"body\":{body}}}");
+}
+
+// ── Asking ──
+
+fn ask(a: Adapter, request: text) -> vector<text> {
+  a.engine.note = "{a.seq},{a.handles}";
+  leaving = false;
+  out = lil_rpc::drive(a.engine, request, leaving);
+  if a.engine.came_back {
+    // Everything here is as it was then, and the editor has heard more since.
+    parts = [for x in a.engine.note.split(',') { x as integer ?? 0 }];
+    a.seq = max(a.seq, parts[0] ?? 0);
+    a.handles = max(a.handles, parts[1] ?? 0);
+    a.waiting = [];
+  }
+  a.waiting += lil_rpc::heard(a.engine);
+  out
+}
+
+// The answer to a request: the object, or null with why.
+fn asked(a: Adapter, request: text, why: &text) -> JsonValue? {
+  for m in ask(a, request) {
+    v = json_parse(m);
+    if v.has_field("id") {
+      if v.field("ok").as_bool() ?? false { return v; }
+      why = v.field("error").as_text() ?? "request failed";
+      return null;
+    }
+  }
+  why = "no response from the debug engine";
+  null
+}
+
+// ── Running ──
+
+fn forget(a: Adapter) {
+  a.stands = false;
+  a.names = [];
+  a.values = [];
+  a.open = [];
+  a.stack = [];
+}
+
+fn new_handle(a: Adapter) -> integer {
+  a.handles += 1;
+  FIRST_HANDLE + a.handles
+}
+
+// The program run on by `request`, and what then happens told.
+fn run_on(a: Adapter, request: text) {
+  forget(a);
+  for m in ask(a, request) {
+    v = json_parse(m);
+    match v.field("event").as_text() ?? "" {
+      "output" => {
+        kind = if v.field("category").as_text() == "trace" { "console" } else { "stdout" };
+        line = said((v.field("text").as_text() ?? "") + "\n");
+        event(a, "output", "{{\"category\":\"{kind}\",\"output\":{line}}}");
+      }
+      "stopped" => {
+        // A pause is answered before what it did.
+        rest: vector<text> = [];
+        for w in a.waiting { if lil_wire::asks_pause(w) { paused(a, json_parse(w)); } else { rest += [w]; } }
+        a.waiting = rest;
+        forget(a);
+        a.stands = true;
+        a.locals = new_handle(a);
+        take_locals(a, v.field("frame"));
+        reason = v.field("reason").as_text() ?? "breakpoint";
+        shown = if a.entering { "entry" } else if reason == "watch" { "data breakpoint" } else { reason };
+        a.entering = false;
+        event(a, "stopped", "{{\"reason\":\"{shown}\",\"threadId\":{THREAD},\"allThreadsStopped\":true}}");
+      }
+      "terminated" => {
+        forget(a);
+        event(a, "exited", "{{\"exitCode\":0}}");
+        event(a, "terminated", "{{}}");
+      }
+      _ => {}
+    }
+  }
+}
+
+fn paused(a: Adapter, m: const JsonValue) { answer(a, m.field("seq").as_long() ?? 0, "pause", true, ""); }
+
+fn take_locals(a: Adapter, f: const JsonValue) {
+  a.names = [];
+  a.values = [];
+  all = f.field("locals");
+  if all.kind() != "JArray" { return; }
+  for k in 0..all.len() {
+    a.names += [all.item(k).field("name").as_text() ?? ""];
+    a.values += [all.item(k).field("value").as_text() ?? ""];
+  }
+}
+
+// ── Looking ──
+
+// A value as it is shown: a text without its quotes, anything else as JSON.
+fn shown(v: const JsonValue) -> text { if v.kind() == "JString" { v.as_text() ?? "" } else { v.to_json() } }
+
+fn has_parts(v: const JsonValue) -> boolean { (v.kind() == "JObject" || v.kind() == "JArray") && v.len() > 0 }
+
+fn variable(name: text, value: text, handle: integer) -> text { "{{\"name\":{said(name)},\"value\":{said(value)},\"type\":\"\",\"variablesReference\":{handle}}}" }
+
+// A number to open `v` by, which the program calls `place`; 0 for what has no parts.
+fn handle_of(a: Adapter, v: const JsonValue, place: text) -> integer {
+  if !has_parts(v) { return 0; }
+  nr = new_handle(a);
+  a.open += [Handle { nr: nr, value: json_parse(v.to_json()), place: place, names: [], values: [] }];
+  nr
+}
+
+fn value_of(a: Adapter, e: text) -> JsonValue {
+  why = "";
+  v = asked(a, "{{\"id\":0,\"req\":\"eval\",\"expr\":{said(e)}}}", why);
+  if v == null { json_null() } else { json_parse(v!.field("value").to_json()) }
+}
+
+fn variables(a: Adapter, nr: integer) -> vector<text> {
+  out: vector<text> = [];
+  if !a.stands { return out; }
+  if nr == a.locals {
+    names = a.names;
+    for n in names {
+      h = handle_of(a, value_of(a, n), n);
+      out += [variable(n, a.values[n#index] ?? "", h)];
+    }
+    return out;
+  }
+  if a.open[nr] == null { return out; }
+  x = a.open[nr]!;
+  if x.value == null { return [for n in x.names { variable(n, x.values[n#index] ?? "", 0) }]; }
+  v = x.value!;
+  if v.kind() == "JObject" {
+    for k in v.keys() {
+      part = v.field(k);
+      out += [variable(k, shown(part), handle_of(a, part, "{x.place}.{k}"))];
+    }
+  } else {
+    for i in 0..v.len() {
+      part = v.item(i);
+      out += [variable("[{i}]", shown(part), handle_of(a, part, "{x.place}[{i}]"))];
+    }
+  }
+  out
+}
+
+fn look_at_stack(a: Adapter) {
+  a.stack = [];
+  if !a.stands { return; }
+  why = "";
+  v = asked(a, "{{\"id\":0,\"req\":\"stackTrace\"}}", why);
+  if v == null { return; }
+  all = v!.field("frames");
+  for k in 0..all.len() {
+    f = all.item(k);
+    locals = f.field("locals");
+    a.stack += [lil_debug::Frame {
+      function: f.field("function").as_text() ?? "",
+      line: f.field("line").as_long() ?? 0,
+      names: [for i in 0..locals.len() { locals.item(i).field("name").as_text() ?? "" }],
+      values: [for i in 0..locals.len() { locals.item(i).field("value").as_text() ?? "" }]
+    }];
+  }
+}
+
+// ── The requests ──
+
+fn greeting() -> text {
+  // (Windows keeps no moment to step back to.)
+  "{{\"supportsConfigurationDoneRequest\":true,\"supportsConditionalBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsSetVariable\":true,\"supportsDataBreakpoints\":true,\"supportsStepBack\":{!crt::windows()}}}"
+}
+
+// Answers one request; false when the editor is done.
+fn request(a: Adapter, m: const JsonValue) -> boolean {
+  id = m.field("seq").as_long() ?? 0;
+  command = m.field("command").as_text() ?? "";
+  args = m.field("arguments");
+  why = "";
+  match command {
+    "initialize" => {
+      answer(a, id, command, true, greeting());
+      event(a, "initialized", "{{}}");
+    }
+    "launch" => {
+      a.program = args.field("program").as_text() ?? "";
+      a.stop_on_entry = args.field("stopOnEntry").as_bool() ?? false;
+      a.engine.enters = if a.stop_on_entry { ["main"] } else { [] };
+      ok = asked(a, "{{\"id\":{id},\"req\":\"launch\",\"file\":{said(a.program)}}}", why) != null;
+      answer(a, id, command, ok, "", why);
+    }
+    "setBreakpoints" => {
+      path = args.field("source").field("path").as_text() ?? "";
+      all = args.field("breakpoints");
+      wanted: vector<text> = [];
+      if all.kind() == "JArray" {
+        for k in 0..all.len() {
+          c = all.item(k).field("condition").as_text();
+          when = if c == null { "" } else { ",\"condition\":{said(c!)}" };
+          line = all.item(k).field("line").as_long() ?? 0;
+          wanted += ["{{\"line\":{line}{when}}}"];
+        }
+      }
+      v = asked(a, "{{\"id\":{id},\"req\":\"setBreakpoints\",\"file\":{said(path)},\"breakpoints\":{listed(wanted)}}}", why);
+      held = if v == null { "[]" } else { v!.field("breakpoints").to_json() };
+      answer(a, id, command, true, "{{\"breakpoints\":{held}}}");
+    }
+    "configurationDone" => {
+      answer(a, id, command, true, "");
+      a.entering = a.stop_on_entry;
+      _ = ask(a, "{{\"id\":0,\"req\":\"setReverse\",\"on\":true}}");
+      run_on(a, "{{\"id\":0,\"req\":\"run\",\"entry\":\"main\"}}");
+    }
+    "threads" => { answer(a, id, command, true, "{{\"threads\":[{{\"id\":{THREAD},\"name\":\"main\"}}]}}"); }
+    "stackTrace" => {
+      look_at_stack(a);
+      source = "{{\"path\":{said(a.program)},\"name\":{said(a.program.basename())}}}";
+      frames = [for f in a.stack { "{{\"id\":{FIRST_FRAME + f#index},\"name\":{said(f.function)},\"line\":{f.line},\"column\":1,\"source\":{source}}}" }];
+      answer(a, id, command, true, "{{\"stackFrames\":{listed(frames)},\"totalFrames\":{len(frames)}}}");
+    }
+    "scopes" => {
+      depth = (args.field("frameId").as_long() ?? FIRST_FRAME) - FIRST_FRAME;
+      nr = 0;
+      if depth == 0 {
+        nr = if a.stands { a.locals } else { 0 };
+      } else if depth > 0 && depth < len(a.stack) {
+        nr = new_handle(a);
+        a.open += [Handle { nr: nr, value: null, place: "", names: a.stack[depth]!.names, values: a.stack[depth]!.values }];
+      }
+      answer(a, id, command, true, "{{\"scopes\":[{{\"name\":\"Locals\",\"variablesReference\":{nr},\"expensive\":false}}]}}");
+    }
+    "variables" => { answer(a, id, command, true, "{{\"variables\":{listed(variables(a, args.field("variablesReference").as_long() ?? 0))}}}"); }
+    "continue" => {
+      answer(a, id, command, true, "{{\"allThreadsContinued\":true}}");
+      run_on(a, "{{\"id\":0,\"req\":\"continue\"}}");
+    }
+    "next" | "stepIn" | "stepOut" => {
+      step = if command == "next" { "stepOver" } else { command };
+      answer(a, id, command, true, "");
+      run_on(a, "{{\"id\":0,\"req\":\"{step}\"}}");
+    }
+    "stepBack" => {
+      answer(a, id, command, true, "");
+      run_on(a, "{{\"id\":0,\"req\":\"stepBack\"}}");
+    }
+    "reverseContinue" => {
+      answer(a, id, command, true, "{{\"allThreadsContinued\":true}}");
+      run_on(a, "{{\"id\":0,\"req\":\"stepBack\",\"all\":true}}");
+    }
+    "evaluate" => {
+      seen = said(args.field("expression").as_text() ?? "");
+      v = asked(a, "{{\"id\":{id},\"req\":\"eval\",\"expr\":{seen}}}", why);
+      found = if v == null { "" } else { said(shown(v!.field("value"))) };
+      answer(a, id, command, v != null, if v == null { "" } else { "{{\"result\":{found},\"variablesReference\":0}}" }, why);
+    }
+    "setVariable" | "setExpression" => {
+      target = args.field("name").as_text() ?? args.field("expression").as_text() ?? "";
+      value = args.field("value").as_text() ?? "";
+      v = asked(a, "{{\"id\":{id},\"req\":\"setValue\",\"target\":{said(target)},\"value\":{said(value)}}}", why);
+      now = value;
+      if v != null {
+        take_locals(a, v!.field("frame"));
+        for n in a.names { if n == target { now = a.values[n#index] ?? value; } }
+      }
+      answer(a, id, command, v != null, if v == null { "" } else { "{{\"value\":{said(now)},\"variablesReference\":0}}" }, why);
+    }
+    "dataBreakpointInfo" => {
+      name = args.field("name").as_text() ?? "";
+      over = args.field("variablesReference").as_long() ?? 0;
+      dot = if name.starts_with("[") { "" } else { "." };
+      place = if over == a.locals { name } else if a.open[over] == null || a.open[over]!.value == null { "" } else { "{a.open[over]!.place}{dot}{name}" };
+      no = said("cannot watch {name}");
+      answer(a, id, command, true, if place == "" { "{{\"dataId\":null,\"description\":{no}}}" } else { "{{\"dataId\":{said(place)},\"description\":{said(place)},\"accessTypes\":[\"write\"]}}" });
+    }
+    "setDataBreakpoints" => {
+      _ = ask(a, "{{\"id\":0,\"req\":\"clearWatch\"}}");
+      all = args.field("breakpoints");
+      out: vector<text> = [];
+      if all.kind() == "JArray" {
+        for k in 0..all.len() {
+          place = all.item(k).field("dataId").as_text();
+          if place != null {
+            ok = asked(a, "{{\"id\":{id},\"req\":\"setWatch\",\"expr\":{said(place!)}}}", why) != null;
+            out += ["{{\"verified\":{ok}}}"];
+          }
+        }
+      }
+      answer(a, id, command, true, "{{\"breakpoints\":{listed(out)}}}");
+    }
+    // (While the program stands still there is nothing to pause.)
+    "pause" => { paused(a, m); }
+    "disconnect" | "terminate" => {
+      _ = ask(a, "{{\"id\":{id},\"req\":\"disconnect\"}}");
+      answer(a, id, command, true, "");
+      return false;
+    }
+    _ => { answer(a, id, command, false, "", "unsupported request: {command}"); }
+  }
+  true
+}
+
+// Answers an editor until it is done or goes away.
+pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
+  a = Adapter {
+    engine: lil_rpc::begin(std, libs, project),
+    program: "",
+    seq: 0,
+    handles: 0,
+    stop_on_entry: false,
+    entering: false,
+    stands: false,
+    names: [],
+    values: [],
+    locals: 0,
+    open: [],
+    stack: [],
+    waiting: []
+  };
+  a.engine.listening = true;
+  #ends "a message of the input is taken for each round, and its end answers"
+  while true {
+    m: text? = null;
+    if len(a.waiting) > 0 {
+      m = a.waiting[0]!;
+      a.waiting.remove(0);
+    } else {
+      m = lil_wire::next_message();
+    }
+    if m == null { break; }
+    v = json_parse(m!);
+    // (What is no message has nobody to answer.)
+    if v.kind() == "JObject" && !request(a, v) { break; }
+  }
+  lil_rpc::finish(a.engine);
+  0
+}

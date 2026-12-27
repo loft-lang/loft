@@ -39,7 +39,11 @@ pub fn synth_upgrade_drain(e: el::El) {
   }
   if drain < 0 {
     synth_upgrade_fills(e);
-    for r in upgrade_routines(e) { synth_upgrade_routine(e, r); }
+    e.b.upgrade_types = [];
+    for r in upgrade_routines(e) {
+      synth_upgrade_routine(e, r);
+      e.b.upgrade_types += [el::def(e, r.item).known_type, el::def(e, r.old).known_type, el::def(e, r.version).known_type];
+    }
     drain = drain_fn(e);
   }
   register = el::made_nr(e, "n___upgrade_register");

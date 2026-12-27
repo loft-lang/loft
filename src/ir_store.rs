@@ -978,20 +978,7 @@ pub fn materialize_bundle(
         ds::BUNDLE_SIDECARS,
         &facts.sidecars,
     );
-    let ups = Record::new(root).field_recvec(ds::BUNDLE_UPGRADES, ds::IMAGEUPGRADE_STRIDE);
-    for u in &facts.upgrades {
-        let r = ups.push(stores);
-        r.set_field_int(stores, ds::IMAGEUPGRADE_TP, i64::from(u.tp));
-        r.set_field_str(stores, ds::IMAGEUPGRADE_DESC, &u.desc);
-        let names = r.field_recvec(ds::IMAGEUPGRADE_NAMES, 4);
-        for n in &u.names {
-            names.push(stores).set_field_str(stores, 0, n);
-        }
-        let ids = r.field_recvec(ds::IMAGEUPGRADE_IDS, 8);
-        for &id in &u.ids {
-            ids.push(stores).set_field_int(stores, 0, i64::from(id));
-        }
-    }
+    materialize_upgrades(stores, root, ds::BUNDLE_UPGRADES, &facts.upgrades);
     let uts = Record::new(root).field_recvec(ds::BUNDLE_UPGRADE_TYPES, 8);
     for &t in &facts.upgrade_types {
         uts.push(stores).set_field_int(stores, 0, i64::from(t));
@@ -1097,6 +1084,30 @@ pub struct UpgradeShape {
     pub ids: Vec<u16>,
 }
 
+/// Each of the persisted roots `sidecars` with the program's own description of it, which a load
+/// of a store of another layout converts by; the `old` structs of its `upgrade` routines with it.
+fn upgrade_shapes(
+    data: &Data,
+    program: &Stores,
+    sidecars: &[RunSidecarShape],
+) -> Vec<UpgradeShape> {
+    let routines = crate::parser::Parser::upgrade_routines(data);
+    sidecars
+        .iter()
+        .map(|c| {
+            let mut roots = vec![c.tp];
+            roots.extend(routines.values().map(|r| r.old));
+            let desc = program.layout_descriptor(&roots);
+            UpgradeShape {
+                tp: c.tp,
+                desc: format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts()),
+                names: desc.names.values().cloned().collect(),
+                ids: desc.names.keys().copied().collect(),
+            }
+        })
+        .collect()
+}
+
 /// [`BundleFacts`] for `data` laid out in `program`, with the C libraries' facts `clibs` and
 /// the host's `host` — both resolved by the C layer above this one (`c::c_library_facts`,
 /// `c::host_facts`), which the caller asks.
@@ -1113,20 +1124,7 @@ pub fn bundle_facts(
     for (item, r) in &routines {
         upgrade_types.extend([*item, r.old, r.version]);
     }
-    let upgrades = sidecars
-        .iter()
-        .map(|c| {
-            let mut roots = vec![c.tp];
-            roots.extend(routines.values().map(|r| r.old));
-            let desc = program.layout_descriptor(&roots);
-            UpgradeShape {
-                tp: c.tp,
-                desc: format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts()),
-                names: desc.names.values().cloned().collect(),
-                ids: desc.names.keys().copied().collect(),
-            }
-        })
-        .collect();
+    let upgrades = upgrade_shapes(data, program, &sidecars);
     let release = program.release();
     BundleFacts {
         clibs,
@@ -1278,6 +1276,25 @@ pub fn save_bundle_identified(
     Ok(identity_of_image)
 }
 
+/// Each persisted root's description for a converting load, written into the field at `off`: a
+/// bundle's for the C writer, a run image's for the runner.
+fn materialize_upgrades(stores: &mut Stores, root: DbRef, off: u32, upgrades: &[UpgradeShape]) {
+    let ups = Record::new(root).field_recvec(off, ds::IMAGEUPGRADE_STRIDE);
+    for u in upgrades {
+        let r = ups.push(stores);
+        r.set_field_int(stores, ds::IMAGEUPGRADE_TP, i64::from(u.tp));
+        r.set_field_str(stores, ds::IMAGEUPGRADE_DESC, &u.desc);
+        let names = r.field_recvec(ds::IMAGEUPGRADE_NAMES, 4);
+        for n in &u.names {
+            names.push(stores).set_field_str(stores, 0, n);
+        }
+        let ids = r.field_recvec(ds::IMAGEUPGRADE_IDS, 8);
+        for &id in &u.ids {
+            ids.push(stores).set_field_int(stores, 0, i64::from(id));
+        }
+    }
+}
+
 /// The RUN image (the run-image handoff under doc/claude/plans/91-self-host/): the
 /// bytecode the Rust writer produced (`compile::byte_code`), stored as it was written so the
 /// loft runner executes it in place — no IR, no lowering on the run path.
@@ -1308,7 +1325,8 @@ fn materialize_run_image(
     store_insts: &[i64],
     workers: &[RunWorkerShape],
     sidecars: &[RunSidecarShape],
-    release: (&str, &str, &str),
+    upgrades: &[UpgradeShape],
+    release: (&str, &str, &str, &str),
     library_names: &crate::fxhash::FxHashMap<String, u16>,
     schema: &[SchemaType],
     main: i64,
@@ -1425,6 +1443,8 @@ fn materialize_run_image(
     rec.set_field_str(stores, ds::RUNIMG_OLDEST, release.0);
     rec.set_field_str(stores, ds::RUNIMG_BRIDGE, release.1);
     rec.set_field_str(stores, ds::RUNIMG_SOURCE, release.2);
+    materialize_upgrades(stores, root, ds::RUNIMG_UPGRADES, upgrades);
+    rec.set_field_str(stores, ds::RUNIMG_VERSION, release.3);
     crate::vector::pre_alloc_vector(
         &slot(ds::RUNIMG_TYPES),
         count(schema.len()),
@@ -2389,6 +2409,7 @@ pub fn save_run_image(
             rec,
             pos: ds::IR_ROOT_POS,
         };
+        let sidecars = run_image_sidecars(data, program);
         materialize_run_image(
             &mut stores,
             root,
@@ -2401,11 +2422,13 @@ pub fn save_run_image(
             &run_image_shared(data, library_names),
             &run_image_store_insts(data),
             &run_image_workers(data, program),
-            &run_image_sidecars(data, program),
+            &sidecars,
+            &upgrade_shapes(data, program, &sidecars),
             (
                 &program.release().oldest,
                 &program.release().bridge,
                 &crate::file_access::given(&program.source_dir),
+                &program.release().version,
             ),
             library_names,
             &program.types,

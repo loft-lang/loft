@@ -201,10 +201,9 @@ pub fn prose(lines: const vector<text>) -> text {
   out
 }
 
-// The comment of a `pub` item as paragraphs: empty lines part them, and a backtick that is not closed is
-// a backtick.
-pub fn paragraphs(doc: const vector<text>) -> text {
-  out = "";
+// The comment of an item as paragraphs: empty lines part them.
+pub fn paragraphs_of(doc: const vector<text>) -> vector<text> {
+  out: vector<text> = [];
   para = "";
   for l in without_citations(doc) + [""] {
     t = l.trim_end();
@@ -212,11 +211,14 @@ pub fn paragraphs(doc: const vector<text>) -> text {
       if t != "" { para += if para == "" { t } else { " {t}" }; }
       continue;
     }
-    if para != "" { out += "<p>{spans(para)}</p>\n"; }
+    if para != "" { out += [para]; }
     para = "";
   }
   out
 }
+
+// The same for a page.  A backtick that is not closed is a backtick.
+pub fn paragraphs(doc: const vector<text>) -> text { [for p in paragraphs_of(doc) { "<p>{spans(p)}</p>\n" }].join("") }
 
 fn spans(t: text) -> text {
   parts = t.split('`');

@@ -43,6 +43,8 @@ pub struct ConstTexts {
   pub stacks: vector<u32>,
   pub types: vector<u32>,
   pub vars: vector<u32>,
+  pub scopes: vector<u32>,
+  pub stores: vector<u32>,
 }
 
 // `State::code_add::<u8>` and its wider forms: little-endian, as the runner reads them.
@@ -157,6 +159,10 @@ pub struct Gen {
   stacks: vector<u32>,
   types: vector<u32>,
   vars: vector<u32>,
+  // What a debugger asks of a frame (`State::frame_view`), as triples of a start, an end and a
+  // number: where each block's scope is open, and where each local's store is written.
+  scopes: vector<u32>,
+  stores: vector<u32>,
   why: text,
 }
 
@@ -183,6 +189,26 @@ pub fn note_var_at(g: Gen, pos: integer, v: integer) {
   }
 }
 
+// `State::record_scope_span`: the block written from `from` on is where scope `scope` is open.
+// One that wrote nothing, or has no number, tells a debugger nothing.
+fn note_scope(g: Gen, from: integer, scope: integer) {
+  if g.dbg_on && scope >= 0 && scope != 65535 && len(g.o.code) > from {
+    g.scopes += [(g.fn_start + from) as u32, (g.fn_start + len(g.o.code)) as u32, scope as u32];
+  }
+}
+
+// `State::record_store_span`: the code written from `from` on gave local `v` its value, which a
+// pause at or past its end may read.
+pub fn note_store(g: Gen, from: integer, v: integer) {
+  note_store_to(g, from, len(g.o.code), v);
+}
+
+pub fn note_store_to(g: Gen, from: integer, till: integer, v: integer) {
+  if g.dbg_on && v >= 0 && till > from {
+    g.stores += [(g.fn_start + from) as u32, (g.fn_start + till) as u32, v as u32];
+  }
+}
+
 pub fn note_type(g: Gen, tp: integer) {
   if g.dbg_on && tp >= 0 && tp < 65535 {
     note_pair(g.types, g.fn_start + len(g.o.code), tp);
@@ -195,7 +221,7 @@ fn note_type_at(g: Gen, pos: integer, tp: integer) {
   }
 }
 
-fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
+pub fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match base(tp) {
     TyInteger { spec } => if spec.max - spec.min > 4294967296 { 1 } else { 0 },
     TySingle => 2,
@@ -1718,7 +1744,7 @@ fn format_only_walk(n: ir::Node, v: integer) -> boolean {
 }
 
 // `State::mark_text_views` (`@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
-fn mark_text_views(b: ir::Bundle, d: integer) -> vector<boolean> {
+pub fn mark_text_views(b: ir::Bundle, d: integer) -> vector<boolean> {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;
   count = len(vars);
@@ -3162,20 +3188,32 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
       ir::TyVoid
     }
     NdCall { def_nr, args } => call(g, def_nr, args),
-    NdBlock { block: bl } => block(g, bl[0]!, top),
+    NdBlock { block: bl } => {
+      from = len(g.o.code);
+      tp = block(g, bl[0]!, top);
+      note_scope(g, from, bl[0]!.scope);
+      tp
+    }
     NdReturn { inner } => {
       returned_value(g, inner);
       add_return_at(g, g.fn_start + len(g.o.code), true);
       ir::TyVoid
     }
     NdSet { var, inner } => {
+      from = len(g.o.code);
       if !adopted_bind(g, var, inner) {
         assign(g, var, inner);
       }
+      note_store(g, from, var);
       ir::TyVoid
     }
     NdIf { cond, t, f } => branch(g, cond, t, f),
-    NdLoop { block: bl } => bgen_loop::loop_of(g, bl[0]!),
+    NdLoop { block: bl } => {
+      from = len(g.o.code);
+      tp = bgen_loop::loop_of(g, bl[0]!);
+      note_scope(g, from, bl[0]!.scope);
+      tp
+    }
     NdBreak { n } => leave(g, n, true),
     NdContinue { n } => leave(g, n, false),
     NdDrop { inner } => {
@@ -3256,7 +3294,12 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     }
     NdTuple { items } => bgen_tuple::value(g, items),
     NdTupleGet { var, idx } => bgen_tuple::get(g, var, idx),
-    NdTuplePut { var, idx, inner } => bgen_tuple::put(g, var, idx, inner),
+    NdTuplePut { var, idx, inner } => {
+      from = len(g.o.code);
+      tp = bgen_tuple::put(g, var, idx, inner);
+      note_store(g, from, var);
+      tp
+    }
     NdFnRefDnr { n } => {
       init_slot(g, n, "OpVarInt");
       ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } }
@@ -3557,7 +3600,7 @@ fn adopted_bind(g: Gen, v: integer, value: ir::Node) -> boolean {
 // `State::def_code` for definition `d`: its bytes, or null for a function this writer does
 // not write yet (`why[0]` says what stopped it).  `starts` and `natives` are the image's.
 pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>) -> vector<u8>? {
-  texts = ConstTexts { mode: 0, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [] };
+  texts = ConstTexts { mode: 0, next_rec: 101, bytes: [], lines: [], dbg_on: false, stacks: [], types: [], vars: [], scopes: [], stores: [] };
   function_texts(b, ops, d, starts, natives, why, texts)
 }
 
@@ -3567,7 +3610,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   ret = def.returned[0] ?? ir::TyVoid;
   fn_start = (starts[d] ?? 0) as integer;
   tviews = mark_text_views(b, d);
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], why: "" };
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
   if !body_null(def) {
     // The ownership oracle's whole-function walk, done once for the body rather than once per
     // question the writer asks (loft#1697).
@@ -3669,6 +3712,8 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
           texts.stacks += g.stacks;
           texts.types += g.types;
           texts.vars += g.vars;
+          texts.scopes += g.scopes;
+          texts.stores += g.stores;
         }
         return g.o.code;
       }
@@ -3740,6 +3785,8 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     texts.stacks += g.stacks;
     texts.types += g.types;
     texts.vars += g.vars;
+    texts.scopes += g.scopes;
+    texts.stores += g.stores;
   }
   texts.next_rec = g.text_rec;
   g.o.code

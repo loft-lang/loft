@@ -95,7 +95,7 @@ pub fn binding(x: Cx, d: integer) -> Written {
   // A wasm module opens no library: only a package whose own C is built into it can be called
   // (PACKAGES_C_BINDING.md § The wasm and browser targets).  Refused here, where the function and its
   // package have a name; at the link neither has.
-  if x.b.target != ir::HOST {
+  if x.b.target == ir::WASM || x.b.target == ir::PAGE {
     pkg = owner_pkg(x.b, def.position.file);
     built = len([for l in x.b.c_libraries if pkg != "" && l.pkg_dir == pkg && l.shim != "" { l#index }]) > 0;
     if !built {

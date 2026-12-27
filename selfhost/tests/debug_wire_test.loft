@@ -1,0 +1,457 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — the debugger of the loft this test runs on, asked by a program: a line of JSON for each
+// request (`loft debug --rpc`), and an editor's Debug Adapter Protocol (`loft dap`).
+//
+// CHANNEL: the protocols themselves, their messages in a pipe and their answers read back whole.
+//
+// The test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+fn shell() -> boolean {
+  c: process::Command = "bash --version";
+  c.run().ok
+}
+
+// The loft beside this program, or the one that is installed.
+fn beside(name: text) -> text {
+  for at in [program_directory(), "{program_directory()}/../../release"] {
+    if exists("{at}/{name}") { return "\"{at}/{name}\""; }
+  }
+  ""
+}
+
+fn quoted(t: text) -> text { json_string(t).to_json() }
+
+fn scratch() -> text {
+  d = "{temp_dir() ?? "."}/loft-debug-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  d
+}
+
+fn bash(script: text, dir: text) -> process::Run {
+  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", dir])}";
+  r = c.run(timeout: 280000);
+  away: process::Command = "rm -rf {process::path(dir)}";
+  _ = away.run();
+  r
+}
+
+fn holds(whole: text, part: text) { assert(whole.contains(part), "{part} in\n{whole}"); }
+
+fn lacks(whole: text, part: text) { assert(!whole.contains(part), "{part} in\n{whole}"); }
+
+// ── A line of JSON for each request ──
+
+// A program debugged by `requests`: each is what follows its number, and `FILE` is the program.
+fn wire_in(dir: text, source: text, requests: vector<text>) -> text {
+  _ = file("{dir}/p.loft").write(source);
+  asked = "";
+  for q in requests { asked += "{{\"id\":{q#index + 1},\"req\":{q.replace("FILE", "{dir}/p.loft")}}}\n"; }
+  _ = file("{dir}/in").write(asked);
+  own = beside("loft");
+  loft = if own == "" { "loft" } else { own };
+  r = bash("cd \"$1\"; {loft} --lib \"$1\" debug --rpc < in 2> err; cat err >&2", dir);
+  for l in r.stdout.split('\n') { assert(l == "" || (l.starts_with("{{") && l.ends_with("}}")), "no JSON: {l}\n{r.stderr}"); }
+  r.stdout
+}
+
+fn wire(source: text, requests: vector<text>) -> text { wire_in(scratch(), source, requests) }
+
+fn stops(out: text) -> vector<text> {
+  told: vector<text> = [];
+  for l in out.split('\n') {
+    if l.contains("\"event\":\"stopped\"") {
+      f = json_parse(l).field("frame");
+      told += ["{f.field("function").as_text() ?? "?"}:{f.field("line").as_long() ?? 0}"];
+    }
+  }
+  told
+}
+
+const LAUNCH = "\"launch\",\"file\":\"FILE\"";
+const RUN = "\"run\"";
+const GO = "\"continue\"";
+const END = "\"disconnect\"";
+
+fn break_at(lines: text) -> text { "\"setBreakpoints\",\"file\":\"FILE\",\"breakpoints\":[{lines}]" }
+
+fn asks(e: text) -> text { "\"eval\",\"expr\":{quoted(e)}" }
+
+fn test_a_program_stops_is_asked_and_goes_on() {
+  if !shell() { return; }
+  out = wire("fn helper(n: integer) -> integer {{\n  n * 2\n}}\nfn main() {{\n  a = helper(21);\n  print(\"a={{a}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}}"), RUN, asks("n"), GO, END]);
+  holds(out, "\"id\":1,\"ok\":true");
+  assert("{stops(out)}" == "[\"helper:2\"]", out);
+  holds(out, "\"id\":4,\"ok\":true,\"value\":21");
+  holds(out, "\"category\":\"stdout\",\"text\":\"a=42\"");
+  holds(out, "\"event\":\"terminated\"");
+}
+
+fn test_a_frame_that_holds_a_vector_is_asked_and_changed() {
+  if !shell() { return; }
+  out = wire("fn main() {{\n  v: vector<integer> = [10, 20, 30];\n  x = 5;\n  print(\"len={{len(v)}} x={{x}}\")\n}}\n", [
+    LAUNCH,
+    break_at("{{\"line\":4}}"),
+    RUN,
+    asks("2 + 2"),
+    asks("len(v)"),
+    asks("v[1] + x"),
+    "\"setValue\",\"target\":\"x\",\"value\":\"42\"",
+    GO,
+    END
+  ]);
+  holds(out, "\"id\":4,\"ok\":true,\"value\":4");
+  holds(out, "\"id\":5,\"ok\":true,\"value\":3");
+  holds(out, "\"id\":6,\"ok\":true,\"value\":25");
+  holds(out, "\"id\":7,\"ok\":true");
+  holds(out, "\"category\":\"stdout\",\"text\":\"len=3 x=42\"");
+}
+
+fn test_a_frame_that_holds_a_keyed_collection_is_asked() {
+  if !shell() { return; }
+  out = wire("struct HRec {{ name: text, v: integer }}\nfn main() {{\n  h: hash<HRec[name]> = [];\n  h += [HRec{{name: \"a\", v: 7}}];\n  h += [HRec{{name: \"b\", v: 9}}];\n  x = 5;\n  r = h[\"a\"].v;\n  print(\"r={{r}} x={{x}}\")\n}}\n", [
+    LAUNCH,
+    break_at("{{\"line\":7}}"),
+    RUN,
+    asks("h[\"a\"].v"),
+    asks("h[\"b\"].v + x"),
+    asks("len(h)"),
+    asks("h[\"a\"]"),
+    asks("h[\"zz\"]"),
+    GO,
+    END
+  ]);
+  holds(out, "\"id\":4,\"ok\":true,\"value\":7");
+  holds(out, "\"id\":5,\"ok\":true,\"value\":14");
+  holds(out, "\"id\":6,\"ok\":true,\"value\":2");
+  holds(out, "\"id\":7,\"ok\":true,\"value\":{{\"name\":\"a\",\"v\":7}}");
+  // An absent key is absent, no record of zeros.
+  holds(out, "\"id\":8,\"ok\":true,\"value\":null");
+  holds(out, "\"category\":\"stdout\",\"text\":\"r=7 x=5\"");
+}
+
+fn test_a_break_on_a_condition_and_values_as_json() {
+  if !shell() { return; }
+  out = wire("struct Point {{ x: integer, y: integer }}\nfn use_pt(p: Point) -> integer {{\n  p.x + p.y\n}}\nfn main() {{\n  ps = [Point {{ x: 1, y: 2 }}, Point {{ x: 9, y: 2 }}];\n  nums = [10, 20, 30];\n  use_pt(ps[0]);\n  use_pt(ps[1]);\n  print(\"{{len(nums)}}\")\n}}\n", [
+    LAUNCH,
+    break_at("{{\"line\":3,\"condition\":\"p.x == 9\"}},{{\"line\":10}}"),
+    RUN,
+    asks("p.x"),
+    asks("p"),
+    GO,
+    asks("nums"),
+    asks("ps"),
+    GO,
+    END
+  ]);
+  assert("{stops(out)}" == "[\"use_pt:3\",\"main:10\"]", out);
+  holds(out, "\"id\":4,\"ok\":true,\"value\":9");
+  holds(out, "\"id\":5,\"ok\":true,\"value\":{{\"x\":9,\"y\":2}}");
+  holds(out, "\"id\":7,\"ok\":true,\"value\":[10,20,30]");
+  holds(out, "\"id\":8,\"ok\":true,\"value\":[{{\"x\":1,\"y\":2}},{{\"x\":9,\"y\":2}}]");
+  holds(out, "\"event\":\"terminated\"");
+}
+
+const COUNTS = "fn main() {{\n  a = 1;\n  a = a + 1;\n  a = a + 2;\n  print(\"a={{a}}\")\n}}\n";
+
+fn test_a_step_is_taken_back() {
+  if !shell() { return; }
+  start = [LAUNCH, break_at("{{\"line\":3}}"), "\"setReverse\",\"on\":true", RUN, "\"stepOver\"", "\"stepBack\""];
+  out = wire(COUNTS, start + [END]);
+  assert("{stops(out)}" == "[\"main:3\",\"main:4\",\"main:3\"]", out);
+  last = [for l in out.split('\n') if l.contains("\"event\":\"stopped\"") { l }];
+  holds(last[1]!, "\"name\":\"a\",\"value\":\"2\"");
+  holds(last[2]!, "\"name\":\"a\",\"value\":\"1\"");
+  holds(last[2]!, "\"reason\":\"step\"");
+  lacks(out, "\"event\":\"terminated\"");
+  // And the program goes on from there.
+  on = wire(COUNTS, start + [break_at(""), GO, END]);
+  holds(on, "\"category\":\"stdout\",\"text\":\"a=4\"");
+}
+
+fn test_the_functions_a_program_is_in() {
+  if !shell() { return; }
+  out = wire("fn inner(z: integer) -> integer {{\n  z * 2\n}}\nfn middle(y: integer) -> integer {{\n  inner(y + 1)\n}}\nfn main() {{\n  r = middle(10);\n  print(\"r={{r}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}}"), RUN, "\"stackTrace\"", END]);
+  holds(out, "\"frame\":{{\"function\":\"inner\"");
+  held = "";
+  for l in out.split('\n') { if l.contains("\"id\":4") { held = l; } }
+  holds(held, "\"frames\":[{{\"function\":\"inner\",\"line\":2");
+  holds(held, "{{\"function\":\"middle\",\"line\":5");
+  holds(held, "{{\"function\":\"main\",");
+}
+
+fn test_a_watched_local() {
+  if !shell() { return; }
+  out = wire("fn main() {{\n  x = 1;\n  x = 2;\n  x = 3;\n  print(\"x={{x}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":3}}"), RUN, "\"setWatch\",\"expr\":\"x\"", GO, END]);
+  holds(out, "\"id\":4,\"ok\":true");
+  holds(out, "\"event\":\"stopped\",\"reason\":\"watch\"");
+  holds(out, "\"watch\":{{\"label\":\"x\",\"old\":\"1\",\"new\":\"2\"}}");
+  // Its place is another's once its function is left.
+  gone = wire("fn helper() -> integer {{\n  h = 5;\n  h + 0\n}}\nfn main() {{\n  a = helper();\n  b = a + 10;\n  print(\"a={{a}} b={{b}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":3}}"), RUN, "\"setWatch\",\"expr\":\"h\"", GO, END]);
+  holds(gone, "\"id\":4,\"ok\":true");
+  lacks(gone, "\"reason\":\"watch\"");
+  holds(gone, "\"event\":\"terminated\"");
+}
+
+fn test_breaks_say_whether_they_are_there() {
+  if !shell() { return; }
+  out = wire("fn main() {{\n  a = 1;\n  print(\"a={{a}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":2}},{{\"line\":99}}"), "\"setBreakpoints\",\"file\":\"/no/such/dir/other.loft\",\"breakpoints\":[{{\"line\":2}}]", END]);
+  holds(out, "\"id\":2,\"ok\":true,\"breakpoints\":[{{\"line\":2,\"verified\":true}},{{\"line\":99,\"verified\":false}}]");
+  holds(out, "\"id\":3,\"ok\":true,\"breakpoints\":[{{\"line\":2,\"verified\":false}}]");
+}
+
+fn test_a_break_that_tells_and_goes_on() {
+  if !shell() { return; }
+  out = wire("fn main() {{\n  a = 10;\n  for n in 0..3 {{\n    a += n;\n    print(\"n={{n}}\")\n  }}\n}}\n", [LAUNCH, break_at("{{\"line\":5,\"log\":\"n\",\"stop\":false}}"), RUN, END]);
+  holds(out, "\"category\":\"trace\",\"text\":\"n = 0\"");
+  holds(out, "\"category\":\"trace\",\"text\":\"n = 2\"");
+  lacks(out, "\"event\":\"stopped\"");
+  holds(out, "\"event\":\"terminated\"");
+}
+
+fn test_what_is_wrong_with_a_program_or_a_line() {
+  if !shell() { return; }
+  out = wire("fn main() {{\n  X = 5;\n  print(\"{{X}}\")\n}}\n", ["\"compile\",\"file\":\"FILE\"", END]);
+  holds(out, "\"id\":1,\"ok\":true");
+  holds(out, "\"event\":\"diagnostics\"");
+  holds(out, "\"line\":2,\"col\":6,\"level\":\"advice\"");
+  wrong = wire("fn main() {{\n  no_such_function()\n}}\n", ["\"compile\",\"file\":\"FILE\"", END]);
+  holds(wrong, "\"event\":\"diagnostics\"");
+  holds(wrong, "\"level\":\"error\"");
+  typed = wire("", ["\"replEval\",\"input\":\"nosuchvar + 1\"", END]);
+  holds(typed, "\"file\":\"<repl>\"");
+  holds(typed, "\"line\":1,");
+}
+
+fn test_what_ended_a_run_that_failed() {
+  if !shell() { return; }
+  for line in [2, 4] {
+    out = wire("fn main() {{\n  n = 4;\n  assert(n > 5, \"too few\");\n  print(\"{{n}}\")\n}}\n", [LAUNCH, break_at("{{\"line\":{line}}}"), RUN, GO]);
+    assert(len(out.split_text("too few")) == 2, "line {line}: {out}");
+    holds(out, "\"category\":\"stderr\"");
+  }
+}
+
+fn test_a_library_is_stopped_in_and_stepped_into() {
+  if !shell() { return; }
+  d = scratch();
+  assert(mkdir_all("{d}/plain/src").ok(), d);
+  _ = file("{d}/plain/loft.toml").write("[package]\nname = \"plain\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/plain.loft\"\n");
+  _ = file("{d}/plain/src/plain.loft").write("pub fn helper(n: integer) -> integer {{\n  n + 1\n}}\n\npub fn weigh(n: integer) -> integer {{\n  w = 0;\n  for i in 0..n {{ w += helper(i) * 2; }}\n  w\n}}\n\npub fn twice(n: integer) -> integer {{\n  t = weigh(n);\n  t * 2\n}}\n");
+  out = wire_in(d, "use plain;\nfn main() {{\n  a = plain::twice(4);\n  b = plain::helper(40);\n  println(\"a {{a}} {{b}}\");\n}}\n", [LAUNCH, break_at("{{\"line\":3}}"), RUN, "\"stepIn\"", "\"stepIn\"", asks("n"), "\"stepOver\"", GO, END]);
+  assert("{stops(out)}" == "[\"main:3\",\"twice:12\",\"weigh:6\",\"weigh:7\"]", out);
+  holds(out, "\"id\":6,\"ok\":true,\"value\":4");
+  holds(out, "a 40 41");
+}
+
+// ── An editor's protocol ──
+
+// What a session is sent, a message a line.  `!` before one: the program runs on by it, and is waited for
+// until it stops or ends.  `~`: nothing is waited for.  In a message `@name@` is the number the thing of
+// that name was last given to be opened by.
+fn editor(source: text, start: vector<text>, then: vector<text>) -> vector<text> {
+  d = scratch();
+  _ = file("{d}/p.loft").write(source);
+  own_start = len([for m in start if m.starts_with("~configurationDone") { 1 }]) > 0;
+  begins: vector<text> = if own_start { [] } else { ["!configurationDone {{}}"] };
+  sent = ["initialize {{}}"] + start + begins + then + ["disconnect {{}}"];
+  _ = file("{d}/in").write([for m in sent { m.replace("FILE", "{d}/p.loft") }].join("\n") + "\n");
+  own = beside("loft-dap");
+  loft = beside("loft");
+  runs = if own != "" { own } else if loft != "" { "{loft} dap" } else { "loft dap" };
+  script = "cd \"$1\"; export LC_ALL=C; : > out; seen() {{ grep -o '\"event\":\"\\(stopped\\|terminated\\)\"' out | wc -l; }}; n=0; ";
+  script += "while read -r how body; do n=$((n+1)); wait=1; run=; case $how in !*) run=1; how=${{how#!}};; ~*) wait=; how=${{how#?}};; pause) sleep 0.3;; esac; ";
+  script += "while [[ $body =~ @([^@]*)@ ]]; do k=${{BASH_REMATCH[1]}}; nr=$(grep -o \"\\\"name\\\":\\\"$k\\\".*\" out | tail -1 | grep -o 'variablesReference\":[0-9]*' | head -1); body=${{body/@$k@/${{nr##*:}}}}; done; ";
+  script += "was=$(seen); m=\"{{\\\"seq\\\":$n,\\\"type\\\":\\\"request\\\",\\\"command\\\":\\\"$how\\\",\\\"arguments\\\":$body}}\"; printf 'Content-Length: %s\\r\\n\\r\\n%s' ${{#m}} \"$m\"; ";
+  script += "if [ -n \"$wait\" ]; then for k in $(seq 600); do grep -q \"\\\"request_seq\\\":$n[,}}]\" out && break; sleep 0.05; done; fi; ";
+  script += "if [ -n \"$run\" ]; then for k in $(seq 1200); do [ $(seen) -gt $was ] && break; sleep 0.05; done; fi; ";
+  script += "done < in | HOME=\"$1\" {runs} 2> err > out; cat out";
+  r = bash(script, d);
+  out: vector<text> = [];
+  for part in r.stdout.split_text("Content-Length: ") {
+    head = part.find("\r\n\r\n") ?? continue;
+    size = part[0..head].trim() as integer ?? 0;
+    body = part[head + 4..part.size()];
+    assert(body.size() == size, "a message of {size} bytes holds {body.size()}: {body}");
+    out += [body];
+  }
+  out
+}
+
+// The answers to `command`, each its body as JSON.
+fn answers(all: const vector<text>, command: text) -> vector<text> {
+  told: vector<text> = [];
+  for m in all {
+    j = json_parse(m);
+    if j.field("type").as_text() == "response" && j.field("command").as_text() == command {
+      assert(j.field("success").as_bool() ?? false, m);
+      told += [j.field("body").to_json()];
+    }
+  }
+  told
+}
+
+// The events told, by name and what they say.
+fn events(all: const vector<text>, name: text, part: text) -> text {
+  told: vector<text> = [];
+  for m in all {
+    j = json_parse(m);
+    if j.field("event").as_text() == name { told += [if part == "" { name } else { j.field("body").field(part).as_text() ?? "?" }]; }
+  }
+  told.join(" ").trim()
+}
+
+// The values of a `variables` answer: `name=value`, and a `+` after what can be opened.
+fn values(body: text) -> text {
+  told: vector<text> = [];
+  all = json_parse(body).field("variables");
+  for i in 0..all.len() {
+    v = all.item(i);
+    if (v.field("name").as_text() ?? "") != "" {
+      told += ["{v.field("name").as_text() ?? ""}={v.field("value").as_text() ?? ""}{if (v.field("variablesReference").as_long() ?? 0) > 0 { "+" } else { "" }}"];
+    }
+  }
+  told.join(" ")
+}
+
+fn frames(body: text) -> text {
+  all = json_parse(body).field("stackFrames");
+  told = [for i in 0..all.len() { "{all.item(i).field("name").as_text() ?? "?"}:{all.item(i).field("line").as_long() ?? 0}" }];
+  told.join(" ")
+}
+
+const OPEN = "launch {{\"program\":\"FILE\"}}";
+
+fn marks(lines: text) -> text { "setBreakpoints {{\"source\":{{\"path\":\"FILE\"}},\"breakpoints\":[{lines}]}}" }
+
+const NEXT = "!next {{\"threadId\":1}}";
+const ON = "!continue {{\"threadId\":1}}";
+const STACK = "stackTrace {{\"threadId\":1}}";
+const SCOPES = "scopes {{\"frameId\":1000}}";
+
+fn look(name: text) -> text { "variables {{\"variablesReference\":@{name}@}}" }
+
+fn test_an_editor_is_told_what_can_be_done_and_a_program_runs() {
+  if !shell() { return; }
+  all = editor("fn main() {{\n  print(\"hello-dap\")\n}}\n", ["bogusRequest {{}}", OPEN], []);
+  can = json_parse(answers(all, "initialize")[0]!);
+  for k in ["supportsConfigurationDoneRequest", "supportsConditionalBreakpoints", "supportsDataBreakpoints", "supportsStepBack"] { assert(can.field(k).as_bool() ?? false, "{k} in {can}"); }
+  holds(all[1]!, "\"event\":\"initialized\"");
+  holds(all[2]!, "\"success\":false");
+  assert(events(all, "output", "output") == "hello-dap", "{all}");
+  assert(events(all, "output", "category") == "stdout", "{all}");
+  assert(events(all, "exited", "") == "exited" && events(all, "terminated", "") == "terminated", "{all}");
+}
+
+fn test_an_editor_stops_at_the_entry_and_at_breaks() {
+  if !shell() { return; }
+  all = editor("fn main() {{\n  a = 1;\n  print(\"a={{a}}\")\n}}\n", ["launch {{\"program\":\"FILE\",\"stopOnEntry\":true}}"], ["pause {{\"threadId\":1}}", ON]);
+  // (And a pause while it stands still is answered, and stops nothing.)
+  assert(events(all, "stopped", "reason") == "entry", "{all}");
+  assert(events(all, "output", "output") == "a=1", "{all}");
+  hit = editor("fn helper(n: integer) -> integer {{\n  n * 2\n}}\nfn main() {{\n  a = helper(21);\n  print(\"a={{a}}\")\n}}\n", [OPEN, marks("{{\"line\":2}},{{\"line\":99}}")], [STACK]);
+  held = json_parse(answers(hit, "setBreakpoints")[0]!).field("breakpoints");
+  assert((held.item(0).field("verified").as_bool() ?? false) && !(held.item(1).field("verified").as_bool() ?? true), "{hit}");
+  assert(events(hit, "stopped", "reason") == "breakpoint", "{hit}");
+  assert(frames(answers(hit, "stackTrace")[0]!).starts_with("helper:2 main:5"), "{hit}");
+}
+
+fn test_an_editor_reads_steps_and_changes_locals() {
+  if !shell() { return; }
+  all = editor("fn main() {{\n  a = 21;\n  b = a + 1;\n  print(\"b={{b}}\")\n}}\n", [OPEN, marks("{{\"line\":3}}")], [
+    "threads {{}}",
+    STACK,
+    SCOPES,
+    look("Locals"),
+    "evaluate {{\"expression\":\"a + 100\",\"context\":\"repl\"}}",
+    "setVariable {{\"variablesReference\":@Locals@,\"name\":\"a\",\"value\":\"5\"}}",
+    SCOPES,
+    look("Locals"),
+    NEXT,
+    STACK,
+    ON,
+    look("Locals")
+  ]);
+  assert(json_parse(answers(all, "threads")[0]!).field("threads").item(0).field("id").as_long() == 1, "{all}");
+  seen = answers(all, "variables");
+  holds(values(seen[0]!), "a=21");
+  assert(json_parse(answers(all, "evaluate")[0]!).field("result").as_text() == "121", "{all}");
+  assert(json_parse(answers(all, "setVariable")[0]!).field("value").as_text() == "5", "{all}");
+  holds(values(seen[1]!), "a=5");
+  assert(events(all, "stopped", "reason") == "breakpoint step", "{all}");
+  assert(frames(answers(all, "stackTrace")[1]!) == "main:4", "{all}");
+  assert(events(all, "output", "output").ends_with("b=6"), "{all}");
+  // What was opened at a stop is gone once the program went on.
+  assert(values(seen[2]!) == "", "{all}");
+}
+
+fn test_an_editor_opens_what_a_value_is_made_of() {
+  if !shell() { return; }
+  all = editor("struct Point {{ x: integer, y: integer }}\nstruct Squad {{ members: vector<integer>, lead: Point }}\nfn main() {{\n  n = 7;\n  sq = Squad {{ members: [10, 20, 30], lead: Point {{ x: 9, y: 2 }} }};\n  total = n + sq.lead.x;\n  print(\"total={{total}}\")\n}}\n", [OPEN, marks("{{\"line\":6}}")], [STACK, SCOPES, look("Locals"), look("sq"), look("members"), look("lead"), ON, look("sq")]);
+  seen = [for b in answers(all, "variables") { values(b) }];
+  holds(seen[0]!, "n=7");
+  lacks(seen[0]!, "n=7+");
+  assert(len(json_parse(answers(all, "variables")[1]!).field("variables").to_json()) > 2, "{all}");
+  holds(seen[1]!, "members=[10,20,30]+");
+  holds(seen[1]!, "lead=");
+  assert(seen[2] == "[0]=10 [1]=20 [2]=30", "{seen}");
+  assert(seen[3] == "x=9 y=2", "{seen}");
+  assert(seen[4] == "", "{seen}");
+}
+
+fn test_an_editor_reads_the_callers_too() {
+  if !shell() { return; }
+  all = editor("fn inner(z: integer) -> integer {{\n  w = z * 2;\n  w\n}}\nfn middle(y: integer) -> integer {{\n  m = inner(y + 1);\n  m\n}}\nfn main() {{\n  a = 10;\n  r = middle(a);\n  print(\"r={{r}}\")\n}}\n", [OPEN, marks("{{\"line\":2}}")], [STACK, SCOPES, look("Locals"), "scopes {{\"frameId\":1001}}", look("Locals")]);
+  assert(frames(answers(all, "stackTrace")[0]!) == "inner:2 middle:6 main:11", "{all}");
+  seen = answers(all, "variables");
+  holds(values(seen[0]!), "z=11");
+  holds(values(seen[1]!), "y=10");
+}
+
+fn test_an_editor_watches_a_local() {
+  if !shell() { return; }
+  all = editor("fn main() {{\n  x = 1;\n  x = 2;\n  x = 3;\n  print(\"x={{x}}\")\n}}\n", [OPEN, marks("{{\"line\":3}}")], [
+    STACK,
+    SCOPES,
+    "dataBreakpointInfo {{\"variablesReference\":@Locals@,\"name\":\"x\"}}",
+    "dataBreakpointInfo {{\"variablesReference\":999999,\"name\":\"nope\"}}",
+    "setDataBreakpoints {{\"breakpoints\":[{{\"dataId\":\"x\"}}]}}",
+    ON
+  ]);
+  about = answers(all, "dataBreakpointInfo");
+  assert(json_parse(about[0]!).field("dataId").as_text() == "x", "{all}");
+  assert(json_parse(about[1]!).field("dataId").kind() == "JNull", "{all}");
+  holds(answers(all, "setDataBreakpoints")[0]!, "\"verified\":true");
+  assert(events(all, "stopped", "reason") == "breakpoint data breakpoint", "{all}");
+}
+
+fn test_an_editor_steps_back() {
+  if !shell() { return; }
+  seen_at = [STACK, SCOPES, look("Locals")];
+  all = editor(COUNTS, [OPEN, marks("{{\"line\":3}}")], [NEXT] + seen_at + ["!stepBack {{\"threadId\":1}}"] + seen_at + [NEXT, NEXT] + seen_at + ["!reverseContinue {{\"threadId\":1}}"] + seen_at);
+  at = [for b in answers(all, "stackTrace") { frames(b) }].join(" ");
+  assert(at == "main:4 main:3 main:5 main:3", "{at}: {all}");
+  held = [for b in answers(all, "variables") { values(b) }];
+  for want in ["a=2", "a=1", "a=4", "a=1"] { holds(held[want#index]!, want); }
+  assert(events(all, "stopped", "reason") == "breakpoint step step step step step", "{all}");
+}
+
+fn test_an_editor_pauses_a_program_that_runs() {
+  if !shell() { return; }
+  source = "fn main() {{\n  n = 0;\n  for i in 0..20000000 {{ n += i % 7; }}\n  println(\"done {{n}}\");\n}}\n";
+  d = editor_paused(source);
+  said = [for m in d if m.contains("\"command\":\"pause\"") || m.contains("\"event\":\"stopped\"") { if m.contains("\"event\"") { "stopped" } else { "answered" } }];
+  // Answered before what it did, and once.
+  assert(said.join(" ") == "answered stopped", "{d}");
+  assert(events(d, "stopped", "reason") == "pause", "{d}");
+  // sum(i % 7 for i in 0..20_000_000), computed outside loft.
+  assert(events(d, "output", "output") == "done 59999997", "{d}");
+}
+
+// `configurationDone` starts the program, so the pause is what waits for its stop.
+fn editor_paused(source: text) -> vector<text> {
+  editor(source, [OPEN, "~configurationDone {{}}", "pause {{\"threadId\":1}}", "!continue {{\"threadId\":1}}"], [])
+}

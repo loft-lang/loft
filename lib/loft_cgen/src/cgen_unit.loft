@@ -601,7 +601,7 @@ pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer,
     if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
-    is_fill = d.made && (d.name.starts_with("n___upgrade_fill_") || d.name.starts_with("n___upgrade_routine_"));
+    is_fill = d.name.starts_with("n___fill_") || (d.name.starts_with("n___upgrade_") && !d.made);
     is_callable = (per_file::callable_elsewhere(b, st, dnr) || (per_file::is_synthesized_cascade(b, dnr) && !per_file::is_cascade_of_spelled_type(b, dnr))) && d.source != own_src;
     if is_callable || is_fill {
       out += [dnr];

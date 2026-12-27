@@ -1,0 +1,598 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — `loft lsp`, the language server: an editor asks over standard input and is answered on standard
+// output, each message behind a `Content-Length` header (the Language Server Protocol, JSON-RPC 2.0).
+// What the answers say is made elsewhere (`lang_buffer`, `lang_names`, `lang_workspace`, `lang_extract`,
+// `lang_overview`); here is the protocol.  Its lines and characters count from 0, theirs from 1.
+//
+// A file is read again when it is asked about after a change, and once for all questions until the next.
+use catalogue;
+use diagnostics;
+use el;
+use fix_choice;
+use ir;
+use lang_buffer;
+use lang_construct;
+use lang_extract;
+use lang_names;
+use lang_overview;
+use lang_tags;
+use lang_workspace;
+use lil_wire;
+use lil_fix;
+use fmt;
+use lil_install;
+use lil_test_run;
+use loft_version;
+
+const CODES = "https://github.com/loft-lang/loft/blob/main/doc/claude/DIAGNOSTICS.md#the-codes";
+const OVERVIEW = "source.loft.overview";
+const COMMAND = "loft.overview";
+const OVERVIEW_TITLE = "loft: what can I use here?";
+
+struct Document { uri: text, source: text }
+
+pub struct Server {
+  std: ir::Bundle,
+  // The directory that holds `default/`.
+  root: text,
+  libs: vector<text>,
+  project: text,
+  documents: hash<Document[uri]>,
+  // The document `read` is of, "" for none.
+  current: text,
+  read: el::El?,
+  seen: vector<lang_names::Seen>,
+  workspace: lang_workspace::Workspace,
+  tags: lang_tags::Index,
+  entries: vector<catalogue::Entry>,
+  asked: integer,
+  leaving: boolean,
+}
+
+// ── JSON ──
+
+fn said(t: text) -> text { json_string(t).to_json() }
+
+fn listed(all: const vector<text>) -> text { "[{all.join(",")}]" }
+
+fn position(line: integer, col: integer) -> text { "{{\"line\":{line},\"character\":{col}}}" }
+
+fn spread(line: integer, from: integer, to_line: integer, upto: integer) -> text { "{{\"start\":{position(line, from)},\"end\":{position(to_line, upto)}}}" }
+
+fn range(line: integer, from: integer, upto: integer) -> text { spread(line, from, line, upto) }
+
+fn markup(t: text) -> text { "{{\"kind\":\"markdown\",\"value\":{said(t)}}}" }
+
+fn edit(place: text, new: text) -> text { "{{\"range\":{place},\"newText\":{said(new)}}}" }
+
+fn changes(uri: text, edits: const vector<text>) -> text { "{{\"changes\":{{{said(uri)}:{listed(edits)}}}}}" }
+
+fn send(body: text) { lil_wire::send(body); }
+
+fn answer(id: text, result: text) { send("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"); }
+
+fn refuse(id: text, code: integer, why: text) { send("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":{said(why)}}}}}"); }
+
+// ── The documents ──
+
+fn lines_of(source: text) -> vector<text> { [for l in source.split('\n') { if l.ends_with("\r") { l[0..l.size() - 1] } else { l } }] }
+
+fn source_of(s: Server, uri: text) -> text {
+  d = s.documents[uri];
+  if d == null { "" } else { d!.source }
+}
+
+fn is_open(s: Server, uri: text) -> boolean { s.documents[uri] != null }
+
+fn put(s: Server, uri: text, source: text) {
+  if s.documents[uri] != null { s.documents[uri] = null; }
+  s.documents += [Document { uri: uri, source: source }];
+  forget(s);
+}
+
+fn forget(s: Server) {
+  s.current = "";
+  s.read = null;
+  s.seen = [];
+}
+
+// Reads the document `uri`, unless it is the one that was read last.
+fn look(s: Server, uri: text) {
+  if s.current == uri { return; }
+  path = lang_workspace::path_of(uri);
+  s.read = lil_test_run::read_in_memory(s.std, source_of(s, uri), path, s.libs, s.project, telling: true);
+  s.seen = lang_names::all(s.read!);
+  s.current = uri;
+}
+
+fn overlays(s: Server) -> vector<lang_workspace::Open> { [for d in s.documents { lang_workspace::Open { file: lil_test_run::canonical_path(lang_workspace::path_of(d.uri)), source: d.source } }] }
+
+// ── What is wrong with a document ──
+
+fn word_size(lines: const vector<text>, line: integer, col: integer) -> integer {
+  cs = [for c in (lines[line] ?? "").char_slice(max(col, 0), (lines[line] ?? "").len()) { c }];
+  n = 0;
+  #decreases len(cs) - n
+  while n < len(cs) && lang_buffer::in_word(cs[n]!) { n += 1; }
+  max(n, 1)
+}
+
+fn severity(level: integer) -> integer {
+  if level >= diagnostics::DG_ERROR { 1 } else if level == diagnostics::DG_WARNING { 2 } else if level == diagnostics::DG_ADVICE { 4 } else { 3 }
+}
+
+fn door_page(s: Server, door: text) -> text {
+  at = door.find("@");
+  if at == null { return ""; }
+  e = catalogue::by_tag(s.entries, door[at!..door.size()].trim());
+  if e == null { "" } else { " {catalogue::page(e!)}" }
+}
+
+// The name a message says to write instead.
+fn suggested(d: const diagnostics::DiagEntry) -> text {
+  mark = match d.code { "unknown-function" | "unknown-variable" | "unknown-field" => "did you mean '", "superseded-call" => "use `", _ => "" };
+  at = if mark == "" { null } else { d.message.find(mark) };
+  if at == null { return ""; }
+  rest = d.message[at! + mark.size()..d.message.size()];
+  rest[0..rest.find(if mark == "use `" { "`" } else { "'" }) ?? 0]
+}
+
+fn found_wrong(s: Server, uri: text, lines: const vector<text>, d: const diagnostics::DiagEntry) -> text {
+  line = max(d.line - 1, 0);
+  col = max(d.col - 1, 0);
+  place = range(line, col, col + word_size(lines, line, col));
+  out = "{{\"range\":{place},\"severity\":{severity(d.level)},\"source\":\"loft\",\"message\":{said(d.message)}";
+  if d.code != "" { out += ",\"code\":{said(d.code)},\"codeDescription\":{{\"href\":{said(CODES)}}}"; }
+  if len(d.fixes) > 0 {
+    related = [for f in d.fixes {
+      words = "fix: {f.title}{if f.condition == "" { "" } else { " — only if {f.condition}" }}  [{f.door}]{door_page(s, f.door)}";
+      "{{\"location\":{{\"uri\":{said(uri)},\"range\":{place}}},\"message\":{said(words)}}}"
+    }];
+    out += ",\"relatedInformation\":{listed(related)}";
+  }
+  // What a later `codeAction` offers; the editor hands it back.
+  fixes: vector<text> = [];
+  for f in d.fixes {
+    for x in f.edit {
+      condition = if f.condition == "" { "" } else { ",\"condition\":{said(f.condition)}" };
+      concept = (f.door.split_text(" · ")[0] ?? "").trim();
+      fixes += ["{{\"title\":{said(f.title)},\"range\":{range(max(x.line - 1, 0), max(x.col - 1, 0), max(x.col - 1, 0) + x.len)},\"newText\":{said(x.text)},\"mechanical\":{f.condition == ""},\"concept\":{said(concept)}{condition}}}"];
+    }
+  }
+  data: vector<text> = [];
+  word = suggested(d);
+  if word != "" { data += ["\"suggestion\":{said(word)}"]; }
+  if len(fixes) > 0 { data += ["\"fixes\":{listed(fixes)}"]; }
+  if len(data) > 0 { out += ",\"data\":{{{data.join(",")}}}"; }
+  "{out}}}"
+}
+
+fn publish(uri: text, all: const vector<text>) { send("{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{{\"uri\":{said(uri)},\"diagnostics\":{listed(all)}}}}}"); }
+
+fn judge(s: Server, uri: text) {
+  look(s, uri);
+  lines = lines_of(source_of(s, uri));
+  out = [for d in s.read!.diags.entries if d.level >= diagnostics::DG_ADVICE { found_wrong(s, uri, lines, d) }];
+  lang_tags::refresh(s.tags, s.workspace.root);
+  for t in lang_tags::all(lines) {
+    if lang_tags::is_broken(s.tags, t.name) {
+      out += ["{{\"range\":{range(t.line - 1, t.from, t.upto)},\"severity\":2,\"source\":\"loft-tag\",\"message\":{said("broken tracker reference {t.name} — no matching issue/plan (per the index)")}}}"];
+    }
+  }
+  publish(uri, out);
+}
+
+// ── What is asked of one document ──
+
+fn outline(s: Server, uri: text) -> text {
+  look(s, uri);
+  lines = lines_of(source_of(s, uri));
+  listed([for x in lang_buffer::outline(s.read!) {
+    bare = x.name[(x.name.rfind(".") ?? -1) + 1..x.name.size()];
+    l = lines[x.line - 1] ?? "";
+    at = l.find(bare);
+    from = if at == null { max(x.col - 1, 0) } else { l[0..at!].len() };
+    place = range(max(x.line - 1, 0), from, from + if at == null { 1 } else { bare.len() });
+    kind = match x.kind { "struct" => 23, "enum" => 10, "method" => 6, "constant" => 14, "interface" => 11, "operator" => 25, "typedef" => 5, _ => 12 };
+    "{{\"name\":{said(x.name)},\"kind\":{kind},\"range\":{place},\"selectionRange\":{place}}}"
+  }])
+}
+
+fn colours(s: Server, uri: text) -> text {
+  look(s, uri);
+  line = 0;
+  col = 0;
+  out: vector<text> = [];
+  for c in lang_buffer::colours(s.read!, s.seen) {
+    down = max(c.line - 1 - line, 0);
+    out += ["{down},{if down == 0 { max(c.col - 1 - col, 0) } else { c.col - 1 }},{c.size},{c.kind},0"];
+    line = c.line - 1;
+    col = c.col - 1;
+  }
+  "{{\"data\":{listed(out)}}}"
+}
+
+fn hints(s: Server, uri: text) -> text {
+  look(s, uri);
+  listed([for h in lang_buffer::hints(s.read!, s.seen, lines_of(source_of(s, uri))) { "{{\"position\":{position(h.line - 1, h.col - 1)},\"label\":{said(h.label)},\"kind\":1}}" }])
+}
+
+fn offers(s: Server, uri: text, line: integer, col: integer) -> text {
+  lines = lines_of(source_of(s, uri));
+  tag = lang_tags::begun(lines[line - 1] ?? "", col);
+  if tag != "" {
+    lang_tags::refresh(s.tags, s.workspace.root);
+    return listed([for o in lang_tags::offers(s.tags, tag) { "{{\"label\":{said(o.label)},\"kind\":{o.kind},\"detail\":{said(o.detail)}}}" }]);
+  }
+  look(s, uri);
+  listed([for o in lang_buffer::offers(s.read!, lines, line, col) { "{{\"label\":{said(o.label)},\"kind\":{o.kind},\"detail\":{said(o.detail)},\"data\":{{\"uri\":{said(uri)}}}}}" }])
+}
+
+// The offer the editor shows, with what it is.
+fn resolved(s: Server, item: const JsonValue) -> text {
+  label = item.field("label").as_text() ?? "";
+  uri = item.field("data").field("uri").as_text() ?? "";
+  words = "";
+  if item.field("kind").as_long() == 14 {
+    e = catalogue::by_key(s.entries, lang_construct::of_keyword(label));
+    if e != null { words = catalogue::card(e!); }
+  } else if is_open(s, uri) {
+    look(s, uri);
+    for c in lang_buffer::every(s.read!, lines_of(source_of(s, uri)), s.root, label) {
+      if words != "" { break; }
+      words = "```loft\n{c.signature}\n```";
+      if len(c.doc) > 0 { words += "\n\n" + c.doc.join("\n"); }
+    }
+  }
+  as_it_is = item.to_json();
+  if words == "" || !as_it_is.ends_with("}}") { as_it_is } else { "{as_it_is[0..as_it_is.size() - 1]},\"documentation\":{markup(words)}}}" }
+}
+
+// The name of the type of what stands at `col`, without its parameters.
+fn kind_at(s: Server, lines: const vector<text>, line: integer, col: integer) -> text {
+  t = lang_names::type_name(s.read!, s.seen, line, col);
+  if t != "" { return t; }
+  w = lang_buffer::word_at(lines, line, col);
+  if w != null && el::def_nr(s.read!, w!.name) >= 0 { w!.name } else { "" }
+}
+
+fn construct(s: Server, lines: const vector<text>, line: integer, col: integer) -> text {
+  l = lines[line - 1] ?? "";
+  key = lang_construct::at(l, col, fn(c: integer) -> text { kind_at(s, lines, line, c) });
+  if key == "" { return ""; }
+  e = catalogue::by_key(s.entries, key);
+  if e == null { return ""; }
+  head = "";
+  if ["op:arith", "op:compare", "op:compound"].contains(key) {
+    signs = lang_construct::operator_at(l, col);
+    left = l.char_slice(0, signs.from).trim_end().len();
+    caps = lang_overview::capabilities(s.read!, kind_at(s, lines, line, left));
+    made = if caps == null { "" } else { lang_overview::operator_named(caps!, signs.name) };
+    if made != "" { head = "```loft\n{made}\n```\n\n"; }
+  }
+  "{head}{catalogue::card(e!)}"
+}
+
+// The card of the library a `use` names, when the cursor is on its name.
+fn used(lines: const vector<text>, line: integer, col: integer, path: text) -> text {
+  l = lines[line - 1] ?? "";
+  w = lang_buffer::word_at(lines, line, col);
+  if w == null || !l.trim_start().starts_with("use ") || col - 1 >= w!.upto || l.char_slice(0, w!.from).trim() != "use" { return ""; }
+  dir = lang_overview::library_dir(w!.name, path);
+  if dir == "" { "" } else { lang_overview::library_card(dir) }
+}
+
+// The library a file of the registry's cache is of.
+fn library_over(place: text) -> text {
+  cache = "/.loft/registry/";
+  at = place.find(cache);
+  if at == null { return ""; }
+  rest = place[at! + cache.size()..place.size()];
+  lang_overview::library_card("{place[0..at! + cache.size()]}{rest.split('/')[0] ?? ""}")
+}
+
+fn hover(s: Server, uri: text, line: integer, col: integer) -> text {
+  lines = lines_of(source_of(s, uri));
+  for t in lang_tags::in_line(lines[line - 1] ?? "", line) {
+    if col - 1 < t.from || col - 1 >= t.upto { continue; }
+    lang_tags::refresh(s.tags, s.workspace.root);
+    a = lang_tags::about(s.tags, t.name);
+    if a != null { return "{{\"contents\":{markup(lang_tags::markdown(a!))},\"range\":{range(line - 1, t.from, t.upto)}}}"; }
+  }
+  card = used(lines, line, col, lang_workspace::path_of(uri));
+  if card != "" { return "{{\"contents\":{markup(card)}}}"; }
+  look(s, uri);
+  about = construct(s, lines, line, col);
+  here = (lines[line - 1] ?? "").char_slice(col - 1, col);
+  on_word = here != "" && lang_buffer::in_word(here[0]!);
+  what = if about != "" && !on_word { null } else { lang_buffer::under(s.read!, s.seen, lines, s.root, line, col) };
+  body = about;
+  if what != null {
+    body = lang_buffer::markdown(what!);
+    more = if about == "" { library_over(what!.place) } else { about };
+    if more != "" { body += "\n\n---\n\n{more}"; }
+  }
+  if body == "" { "null" } else { "{{\"contents\":{markup(body)}}}" }
+}
+
+fn definition(s: Server, uri: text, line: integer, col: integer) -> text {
+  look(s, uri);
+  c = lang_buffer::under(s.read!, s.seen, lines_of(source_of(s, uri)), s.root, line, col);
+  if c == null { return "null"; }
+  place = if c!.place == "" { uri } else { lang_workspace::uri_of(lil_test_run::canonical_path(c!.place)) };
+  from = max(c!.col - 1, 0);
+  bare = c!.name[(c!.name.rfind(".") ?? -1) + 1..c!.name.size()];
+  "{{\"uri\":{said(place)},\"range\":{range(max(c!.line - 1, 0), from, from + bare.len())}}}"
+}
+
+fn formatted(s: Server, uri: text) -> text {
+  source = source_of(s, uri);
+  look(s, uri);
+  // (A file that does not parse is left as it is.)
+  new = if s.read!.tree < 0 { source } else { fmt::format(source) };
+  if new == source { "[]" } else { listed([edit(whole(source), new)]) }
+}
+
+fn whole(source: text) -> text {
+  lines = source.split('\n');
+  spread(0, 0, len(lines) - 1, lines[len(lines) - 1]!.len())
+}
+
+fn links(s: Server, uri: text) -> text {
+  lang_tags::refresh(s.tags, s.workspace.root);
+  out: vector<text> = [];
+  for t in lang_tags::all(lines_of(source_of(s, uri))) {
+    a = lang_tags::about(s.tags, t.name);
+    if a != null && a!.url != "" { out += ["{{\"range\":{range(t.line - 1, t.from, t.upto)},\"target\":{said(a!.url)}}}"]; }
+  }
+  listed(out)
+}
+
+// ── A name in every file ──
+
+struct Uses { places: vector<lang_workspace::Place>, name: text, problem: text, local: boolean }
+
+// Where the name at the cursor stands: a local in its function, a method where it is called, anything else
+// wherever it is spelled.
+fn uses(s: Server, uri: text, line: integer, col: integer) -> Uses {
+  source = source_of(s, uri);
+  lines = lines_of(source);
+  path = lil_test_run::canonical_path(lang_workspace::path_of(uri));
+  w = lang_buffer::word_at(lines, line, col);
+  if w == null { return Uses { places: [], name: "", problem: "the cursor is not on an identifier", local: false }; }
+  look(s, uri);
+  own = lang_names::local_places(s.seen, lines, line, col);
+  if len(own) > 0 { return Uses { places: [for p in own { lang_workspace::Place { file: path, line: p.line, col: p.col } }], name: w!.name, problem: "", local: true }; }
+  Uses { places: lang_workspace::reached(s.read!, s.workspace, overlays(s), path, w!.name, line), name: w!.name, problem: "", local: false }
+}
+
+fn references(s: Server, uri: text, line: integer, col: integer) -> text {
+  u = uses(s, uri, line, col);
+  at = lang_names::at(s.seen, line, col);
+  if u.problem == "" && !u.local && at != null && at!.kind == lang_names::METHOD {
+    key = el::def(s.read!, at!.def_nr).name;
+    u.places = lang_workspace::calls(s.std, s.workspace, overlays(s), u.name, key, s.libs, s.project);
+  }
+  listed([for p in u.places { "{{\"uri\":{said(lang_workspace::uri_of(p.file))},\"range\":{range(p.line - 1, p.col - 1, p.col - 1 + u.name.len())}}}" }])
+}
+
+fn renamable(s: Server, uri: text, line: integer, col: integer) -> text {
+  w = lang_buffer::word_at(lines_of(source_of(s, uri)), line, col);
+  if w == null || lang_workspace::of_std(s.std, w!.name) { return "null"; }
+  "{{\"range\":{range(line - 1, w!.from, w!.upto)},\"placeholder\":{said(w!.name)}}}"
+}
+
+fn rename(s: Server, id: text, uri: text, line: integer, col: integer, new: text) {
+  if !is_open(s, uri) { refuse(id, -32803, "document is not open"); return; }
+  u = uses(s, uri, line, col);
+  why = u.problem;
+  if why == "" && !lang_workspace::is_name(new) { why = "`{new}` is not a valid identifier"; }
+  if why == "" && !u.local && new != u.name {
+    if lang_workspace::of_std(s.std, u.name) { why = "`{u.name}` is a standard-library symbol — refusing to rename it"; }
+    std_dir = "{lil_test_run::canonical_path(s.root)}/default/";
+    if why == "" && len([for p in u.places if p.file.starts_with(std_dir) { 1 }]) > 0 { why = "`{u.name}` is used by the standard library — refusing to rename it"; }
+    if why == "" && len(u.places) == 0 { why = "no references to `{u.name}` in the workspace"; }
+  }
+  if why != "" { refuse(id, -32803, why); return; }
+  if new == u.name { answer(id, "null"); return; }
+  files: vector<text> = [];
+  for p in u.places { if !files.contains(p.file) { files += [p.file]; } }
+  all = [for f in files {
+    edits = [for p in u.places if p.file == f { edit(range(p.line - 1, p.col - 1, p.col - 1 + u.name.len()), new) }];
+    "{said(lang_workspace::uri_of(f))}:{listed(edits)}"
+  }];
+  answer(id, "{{\"changes\":{{{all.join(",")}}}}}");
+}
+
+// ── What can be done here ──
+
+fn action(title: text, kind: text, diagnostic: text, preferred: text, made: text) -> text {
+  about = if diagnostic == "" { "" } else { ",\"diagnostics\":[{diagnostic}],\"isPreferred\":{preferred}" };
+  "{{\"title\":{said(title)},\"kind\":{said(kind)}{about},\"edit\":{made}}}"
+}
+
+// The repairs a diagnostic came with.
+fn repairs(uri: text, d: const JsonValue) -> vector<text> {
+  out: vector<text> = [];
+  fixes = d.field("data").field("fixes");
+  if fixes.kind() != "JArray" || fixes.len() == 0 {
+    word = d.field("data").field("suggestion");
+    if word.kind() == "JString" { out += [action("Change to `{word.as_text()}`", "quickfix", d.to_json(), "true", changes(uri, [edit(d.field("range").to_json(), word.as_text() ?? "")]))]; }
+    return out;
+  }
+  for i in 0..fixes.len() {
+    f = fixes.item(i);
+    if f.field("newText").kind() != "JString" { continue; }
+    sure = f.field("mechanical").as_bool() ?? false;
+    condition = f.field("condition").as_text() ?? "";
+    title = "{f.field("title").as_text()}{if sure || condition == "" { "" } else { " — only if {condition}" }}";
+    out += [action(title, "quickfix", d.to_json(), "{sure}", changes(uri, [edit(f.field("range").to_json(), f.field("newText").as_text() ?? "")]))];
+  }
+  out
+}
+
+fn actions(s: Server, params: const JsonValue) -> text {
+  uri = params.field("textDocument").field("uri").as_text() ?? "";
+  if uri == "" { return "[]"; }
+  out: vector<text> = [];
+  told = params.field("context").field("diagnostics");
+  if told.kind() == "JArray" { for i in 0..told.len() { out += repairs(uri, told.item(i)); } }
+  source = source_of(s, uri);
+  first = params.field("range").field("start").field("line").as_long() ?? 0;
+  start = params.field("range").field("start").field("character").as_long() ?? 0;
+  last = params.field("range").field("end").field("line").as_long() ?? first;
+  if is_open(s, uri) {
+    look(s, uri);
+    if len(fix_choice::candidate_fixes(s.read!.diags)) > 0 {
+      report: vector<lil_fix::AppliedFix> = [];
+      new = lil_fix::apply_fixes_to_source(s.std, source, lang_workspace::path_of(uri), s.libs, s.project, report);
+      n = len([for r in report if r.written { 1 }]);
+      if new != source { out += [action("Apply {n} verified fix(es)", "source.fixAll", "", "", changes(uri, [edit(whole(source), new)]))]; }
+    }
+    if last != first {
+      // (A selection that ends before the first character of a line does not hold that line.)
+      upto = if (params.field("range").field("end").field("character").as_long() ?? 0) == 0 && last > first { last } else { last + 1 };
+      lines = lines_of(source);
+      x = lang_extract::function(s.read!, lines, "extracted", first + 1, upto);
+      if x != null {
+        end = position(len(lines) - 1, lines[len(lines) - 1]!.len());
+        there = edit(spread(x!.first - 1, 0, x!.last - 1, (lines[x!.last - 1] ?? "").len()), x!.call);
+        out += [action("Extract to function", "refactor.extract", "", "", changes(uri, [there, edit("{{\"start\":{end},\"end\":{end}}}", "\n{x!.made}\n")]))];
+      }
+    }
+  }
+  if wanted(params.field("context").field("only"), OVERVIEW) {
+    out += ["{{\"title\":{said(OVERVIEW_TITLE)},\"kind\":\"{OVERVIEW}\",\"command\":{{\"title\":{said(OVERVIEW_TITLE)},\"command\":\"{COMMAND}\",\"arguments\":[{said(uri)},{first},{start}]}}}}"];
+  }
+  listed(out)
+}
+
+fn wanted(only: const JsonValue, kind: text) -> boolean {
+  if only.kind() != "JArray" { return true; }
+  for i in 0..only.len() {
+    k = only.item(i).as_text() ?? "";
+    if k != "" && (kind == k || kind.starts_with("{k}.")) { return true; }
+  }
+  false
+}
+
+// Writes the overview and asks the editor to open it: at the type under the cursor, else its first page.
+fn overview(s: Server, id: text, params: const JsonValue) {
+  if params.field("command").as_text() != COMMAND { refuse(id, -32602, "unknown command"); return; }
+  args = params.field("arguments");
+  uri = if args.kind() == "JArray" && args.len() > 0 { args.item(0).as_text() ?? "" } else { "" };
+  caps: lang_overview::Caps? = null;
+  if is_open(s, uri) && args.len() > 2 {
+    look(s, uri);
+    w = lang_buffer::word_at(lines_of(source_of(s, uri)), (args.item(1).as_long() ?? 0) + 1, (args.item(2).as_long() ?? 0) + 1);
+    if w != null { caps = lang_overview::capabilities(s.read!, w!.name); }
+  }
+  o = lang_overview::site(s.root, lang_workspace::path_of(uri), caps);
+  if o.problem != "" { refuse(id, -32603, o.problem); return; }
+  answer(id, "null");
+  s.asked += 1;
+  send("{{\"jsonrpc\":\"2.0\",\"id\":{s.asked},\"method\":\"window/showDocument\",\"params\":{{\"uri\":{said(lang_workspace::uri_of(o.page))},\"takeFocus\":true}}}}");
+}
+
+// ── The messages ──
+
+fn greeting() -> text {
+  kinds = listed([for c in lang_buffer::COLOURS { said(c) }]);
+  "{{\"capabilities\":{{\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"documentSymbolProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.extract\",\"source.fixAll\",\"{OVERVIEW}\"]}},\"executeCommandProvider\":{{\"commands\":[\"{COMMAND}\"]}},\"inlayHintProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\"@\"],\"resolveProvider\":true}},\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{kinds},\"tokenModifiers\":[]}},\"full\":true}},\"renameProvider\":{{\"prepareProvider\":true}},\"documentFormattingProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}}}},\"serverInfo\":{{\"name\":\"loft-lsp\",\"version\":{said(lil_install::running_version(loft_version::LOFT_VERSION))}}}}}"
+}
+
+// What needs no answer.
+fn notice(s: Server, method: text, params: const JsonValue) {
+  uri = params.field("textDocument").field("uri").as_text() ?? "";
+  if method == "textDocument/didSave" { lang_workspace::stale(s.workspace); }
+  if uri == "" { return; }
+  match method {
+    "textDocument/didOpen" => {
+      if params.field("textDocument").field("text").kind() == "JString" {
+        put(s, uri, params.field("textDocument").field("text").as_text() ?? "");
+        judge(s, uri);
+      }
+    },
+    "textDocument/didChange" => {
+      all = params.field("contentChanges");
+      // (Whole texts: the last is how the document stands.)
+      if all.kind() == "JArray" && all.len() > 0 && all.item(all.len() - 1).field("text").kind() == "JString" {
+        put(s, uri, all.item(all.len() - 1).field("text").as_text() ?? "");
+        judge(s, uri);
+      }
+    },
+    "textDocument/didClose" => {
+      if is_open(s, uri) { s.documents[uri] = null; }
+      forget(s);
+      publish(uri, []);
+    },
+    _ => {}
+  }
+}
+
+fn request(s: Server, id: text, method: text, params: const JsonValue) {
+  uri = params.field("textDocument").field("uri").as_text() ?? "";
+  open = is_open(s, uri);
+  at = params.field("position");
+  placed = open && at.has_field("line") && at.has_field("character");
+  line = (at.field("line").as_long() ?? 0) + 1;
+  col = (at.field("character").as_long() ?? 0) + 1;
+  match method {
+    "initialize" => {
+      root = params.field("rootUri").as_text() ?? "";
+      s.workspace = lang_workspace::over(if root == "" { params.field("rootPath").as_text() ?? "" } else { lang_workspace::path_of(root) });
+      answer(id, greeting());
+    },
+    "shutdown" => { s.leaving = true; answer(id, "null"); },
+    "textDocument/documentSymbol" => { answer(id, if open { outline(s, uri) } else { "[]" }); },
+    "textDocument/codeAction" => { answer(id, actions(s, params)); },
+    "textDocument/semanticTokens/full" => { answer(id, if open { colours(s, uri) } else { "{{\"data\":[]}}" }); },
+    "textDocument/inlayHint" => { answer(id, if open { hints(s, uri) } else { "[]" }); },
+    "textDocument/completion" => { answer(id, if placed { offers(s, uri, line, col) } else { "[]" }); },
+    "completionItem/resolve" => { answer(id, resolved(s, params)); },
+    "textDocument/formatting" => { answer(id, if open { formatted(s, uri) } else { "[]" }); },
+    "textDocument/hover" => { answer(id, if placed { hover(s, uri, line, col) } else { "null" }); },
+    "textDocument/definition" => { answer(id, if placed { definition(s, uri, line, col) } else { "null" }); },
+    "textDocument/references" => { answer(id, if placed { references(s, uri, line, col) } else { "[]" }); },
+    "textDocument/prepareRename" => { answer(id, if placed { renamable(s, uri, line, col) } else { "null" }); },
+    "textDocument/rename" => { rename(s, id, uri, line, col, params.field("newName").as_text() ?? ""); },
+    "textDocument/documentLink" => { answer(id, if open { links(s, uri) } else { "[]" }); },
+    "workspace/executeCommand" => { overview(s, id, params); },
+    _ => { refuse(id, -32601, "method not found"); }
+  }
+}
+
+// Answers until the editor says `exit` or goes away; `root` is the directory that holds `default/`.
+pub fn serve(std: ir::Bundle, root: text, libs: vector<text>, project: text) -> integer {
+  s = Server {
+    std: std,
+    root: root,
+    libs: libs,
+    project: project,
+    documents: [],
+    current: "",
+    read: null,
+    seen: [],
+    workspace: lang_workspace::over(""),
+    tags: lang_tags::none(),
+    entries: catalogue::entries(root),
+    asked: 0,
+    leaving: false
+  };
+  #ends "a message of the input is taken for each round, and its end answers"
+  while true {
+    body = lil_wire::next_message();
+    if body == null { return 0; }
+    m = json_parse(body!);
+    if m.kind() != "JObject" { continue; }
+    method = m.field("method").as_text() ?? "";
+    if method == "exit" { return if s.leaving { 0 } else { 1 }; }
+    // (Without a method it answers a question of this side.)
+    if method == "" { continue; }
+    if m.has_field("id") { request(s, m.field("id").to_json(), method, m.field("params")); } else { notice(s, method, m.field("params")); }
+  }
+  0
+}

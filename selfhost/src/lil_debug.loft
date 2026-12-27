@@ -1,0 +1,1349 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — a program run under a debugger (`loft debug <file>:<line>`): stopped at a line, stepped by
+// line, looked into and changed while it stands still.
+//
+// What is typed at a stop is loft, compiled beside the program: a function added to the end of its
+// file whose parameters are the locals it names, run on a stack of its own over the program's own
+// stores.  So an expression is what the program would have made of it, for a value of any type, and an
+// assignment is one the program could have written.  The locals arrive as they are, never through their
+// text.
+use ir;
+use crt;
+use state;
+use bgen_image;
+use fill_run;
+use native_table;
+use frame;
+use binds;
+use diagnostics;
+use lil_complete;
+use lil_test_ann;
+use lil_test_run;
+use lil_literal;
+use lil_frame;
+use lil_wire;
+use lil_shim;
+use per_file;
+
+pub const INTO = 0;
+pub const OVER = 1;
+pub const OUT = 2;
+pub const ON = 3;
+
+// A program ready to run: its image and the writer's debug tables.
+pub struct Program {
+  pub b: ir::Bundle,
+  pub img: ir::RunImage,
+  pub st: bgen_image::Stream,
+}
+
+pub struct Break {
+  pub pc: integer,
+  pub label: text,
+  // Stops only where this holds; "" for always.
+  pub condition: text,
+  // What it writes as it is passed, in place of stopping; empty for a stop.
+  pub told: vector<text>,
+  pub asked: boolean,
+  // Whether it stops too after it wrote that.
+  pub stops: boolean = false,
+}
+
+struct Watch {
+  label: text,
+  // Where the value lies and how many bytes; the frame it is a local of (-1: none).
+  to: Place,
+  size: integer,
+  depth: integer,
+  base: integer,
+  last: vector<integer>,
+  shown: text,
+}
+
+// An edit made at a stop: the place, what it held and what it was given, both as source.
+struct Edit {
+  place: text,
+  before: text,
+  after: text,
+  depth: integer,
+  base: integer,
+  // The place itself where it lies in a record, which outlives the frame; no type for one that does
+  // not, or that no `&` can name.
+  to: Place,
+}
+
+// A place a `&` names, and the type of what lies there: no type for no place.
+struct Place {
+  at: state::DbRef,
+  type_def: vector<ir::TypeT>,
+}
+
+// A piece of typed source compiled beside the program, kept for the next time it is asked: a
+// condition is asked at every pass of its line.
+struct Asked {
+  source: text,
+  p: Program,
+  d: integer,
+  line: integer,
+}
+
+pub struct Session {
+  pub std: reference<ir::Bundle>,
+  pub path: text,
+  pub src: text,
+  pub lib_dirs: vector<text>,
+  pub project: text,
+  pub p: Program,
+  pub s: state::State,
+  pub ctx: fill_run::StepCtx,
+  pub entry: fill_run::DefEntryFrame,
+  pub breaks: vector<Break>,
+  pub watches: vector<Watch>,
+  pub undo: vector<Edit>,
+  pub redo: vector<Edit>,
+  // The edits the last step left without their place: the place, and why.
+  pub dropped: vector<text>,
+  pub asked: vector<Asked>,
+  pub running: boolean,
+  // What the last resume has to tell: trace points passed, a watch that fired.
+  pub notes: vector<text>,
+  // Where the run counts as over with everything it made still there, -1 for the program's own end
+  // (`end_at`).
+  pub end: integer,
+  // The line of the source that is line 1 of what was typed.
+  pub from: integer,
+  // The watch that ended the last resume: its place, what it held and what it holds.
+  pub hit: vector<text>,
+  // While the program runs, messages on the input are read (`lil_wire`), so that one can ask for a pause;
+  // what came is in `heard`, and `interrupted` is whether the last resume was ended by one.
+  pub listening: boolean,
+  pub heard: vector<text>,
+  pub interrupted: boolean,
+  // How many moments are kept to step back to, 0 for none; and whether the last resume ended by coming back
+  // to where it began.
+  pub reverse: integer,
+  pub came_back: boolean,
+}
+
+// ── Compiling ──
+
+// `src` as the program of file `path`, with its debug tables; null with why in `why`.
+fn made(std: ir::Bundle, path: text, src: text, lib_dirs: vector<text>, project: text, why: &text, wrong: &vector<diagnostics::DiagEntry>) -> Program? {
+  rep = lil_test_run::program_report(path);
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  ann = lil_test_ann::parse_annotations(src);
+  // An open world: a later line may call any function, and every call stays one a step can enter
+  // (`leaf_inline` folds none away).
+  placed = per_file::empty_placed_state();
+  b = lil_test_run::compile_bundle_with_placed(std, std, path, src, ann, lil_test_ann::parse_selector(path), lib_dirs, project, true, false, bases, rep, placed, true);
+  for e in rep.found {
+    if e.level >= diagnostics::DG_ERROR {
+      wrong += [e];
+      why += "{if why == "" { "" } else { "\n" }}{e.message}";
+    }
+  }
+  if why == "" && len(rep.refusals) > 0 {
+    why = rep.refusals.join("\n");
+  }
+  if why == "" && b == null {
+    why = if rep.stop_reason != "" { rep.stop_reason } else { "the program does not compile" };
+  }
+  if why != "" {
+    return null;
+  }
+  nats = native_table::of(b!);
+  img = ir::empty_run_image();
+  st = bgen_image::stream_debug(b!, nats, true);
+  if st.why != "" {
+    why = "not carried by the bytecode writer in loft: {st.why}";
+    return null;
+  }
+  bgen_image::install(b!, img, nats, st);
+  img.source = lil_test_run::parent_dir(path);
+  Program { b: b!, img: img, st: st }
+}
+
+// ── The run ──
+
+// The program of `path` compiled and entered, standing before its first instruction; null with
+// what is wrong in `why`.
+pub fn open(std: ir::Bundle, path: text, lib_dirs: vector<text>, project: text, why: &text, entry: text = "main") -> Session? {
+  at = lil_test_run::canonical_path(path);
+  src = file(at).content();
+  if src == null {
+    why = "cannot read {path}";
+    return null;
+  }
+  wrong: vector<diagnostics::DiagEntry> = [];
+  open_source(std, at, src!, lib_dirs, project, why, wrong, entry)
+}
+
+// The same of a source that is in no file, which goes by the name `at`; what the compiler has against it
+// is in `wrong`.
+pub fn open_source(std: ir::Bundle, at: text, src: text, lib_dirs: vector<text>, project: text, why: &text, wrong: &vector<diagnostics::DiagEntry>, entry: text = "main") -> Session? {
+  path = at;
+  p = made(std, at, src, lib_dirs, project, why, wrong);
+  if p == null {
+    return null;
+  }
+  if entry != "main" {
+    p!.img.main = -1;
+    for def in p!.b.data.definitions {
+      if def.def_type == DT_FUNCTION && def.name == "n_{entry}" && def.position.file == at && len(def.attributes) == 0 { p!.img.main = def#index; }
+    }
+    if p!.img.main < 0 {
+      why = "{path} has no function `{entry}()` to run";
+      return null;
+    }
+  } else if p!.img.main < 0 || !(p!.b.data.definitions[p!.img.main]?.name ?? "").starts_with("n_main") {
+    why = "{path} has no `main()` to run under the debugger";
+    return null;
+  }
+  no_c = lil_shim::load(p!.b);
+  if no_c != "" {
+    why = no_c;
+    return null;
+  }
+  ses = Session {
+    std: std,
+    path: at,
+    src: src,
+    lib_dirs: lib_dirs,
+    project: project,
+    p: p!,
+    s: state::new_state(p!.img, 1 << 16),
+    ctx: fill_run::new_step_ctx(p!.img),
+    breaks: [],
+    watches: [],
+    undo: [],
+    redo: [],
+    dropped: [],
+    asked: [],
+    running: false,
+    notes: [],
+    end: -1,
+    from: 1,
+    hit: [],
+    listening: false,
+    heard: [],
+    interrupted: false,
+    reverse: 0,
+    came_back: false,
+  };
+  crt::clear_args();
+  crt::enter_source_dir(ses.p.img.source, !ses.p.b.cwd);
+  crt::log_reset();
+  crt::test_arm(true);
+  crt::program_run(true);
+  ses.entry = fill_run::prepare_def(ses.p.b, ses.p.img, ses.s, ses.p.img.main);
+  ses.running = ses.entry.ok;
+  ses
+}
+
+pub fn close(ses: Session) {
+  if ses.running {
+    fill_run::release_halted_frames(ses.p.b, ses.s);
+    ses.running = false;
+  }
+  ses.s.free_state();
+  crt::test_arm(false);
+  crt::leave_source_dir();
+  crt::program_run(false);
+}
+
+// The definition the innermost frame runs, and where that frame's arguments start.
+fn top(ses: Session) -> state::CallFrame {
+  ses.s.frame_at(ses.s.depth - 1)
+}
+
+pub fn line(ses: Session) -> integer {
+  lil_frame::line_at(ses.p.st, ses.s.code_pos)
+}
+
+pub fn function_name(ses: Session, d: integer) -> text {
+  def = ses.p.b.data.definitions[d]!;
+  n = if def.instance_of >= 0 { ses.p.b.data.definitions[def.instance_of]!.name } else { def.name };
+  ir::source_name_of_key(n)
+}
+
+// ── Break points ──
+
+fn in_file(ses: Session, d: integer, name: text) -> boolean {
+  def = ses.p.b.data.definitions[d]!;
+  def.def_type == DT_FUNCTION && def.position.file.basename() == name.basename()
+}
+
+// The lines of file `name` a program can be stopped at, in order.
+pub fn breakable(ses: Session, name: text) -> vector<integer> {
+  found: sorted<Line[nr]> = [];
+  for d in 0..len(ses.p.b.data.definitions) {
+    if !in_file(ses, d, name) {
+      continue;
+    }
+    ls = lil_frame::lines_of(ses.p.st, d);
+    for i in 0..len(ls) / 2 {
+      nr = ls[2 * i + 1]!;
+      if found[nr] == null {
+        found += [Line { nr: nr }];
+      }
+    }
+  }
+  [for l in found { l.nr }]
+}
+
+struct Line { nr: integer }
+
+// A break where line `nr` of file `name` starts; false when no code starts there.
+pub fn break_at(ses: Session, name: text, nr: integer, condition: text, told: const vector<text>) -> boolean {
+  for d in 0..len(ses.p.b.data.definitions) {
+    if !in_file(ses, d, name) {
+      continue;
+    }
+    ls = lil_frame::lines_of(ses.p.st, d);
+    for i in 0..len(ls) / 2 {
+      if ls[2 * i + 1] == nr {
+        ses.breaks += [Break { pc: ls[2 * i]!, label: "{name.basename()}:{nr}", condition: condition, told: told, asked: false }];
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// A break at the first line of function `name`'s body, past what lays out its frame, or at its line
+// `nr`.
+pub fn break_in(ses: Session, name: text, nr: integer, condition: text, told: vector<text>) -> boolean {
+  for d in 0..len(ses.p.b.data.definitions) {
+    def = ses.p.b.data.definitions[d]!;
+    if def.def_type != DT_FUNCTION || def.name != "n_{name}" {
+      continue;
+    }
+    ls = lil_frame::lines_of(ses.p.st, d);
+    for i in 0..len(ls) / 2 {
+      if nr <= 0 || ls[2 * i + 1] == nr {
+        ses.breaks += [Break { pc: ls[2 * i]!, label: if nr <= 0 { name } else { "{name}:{nr}" }, condition: condition, told: told, asked: false }];
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn break_of(ses: Session, pc: integer) -> integer {
+  for x in ses.breaks {
+    if x.pc == pc {
+      return x#index;
+    }
+  }
+  -1
+}
+
+// Let the run count as over where line `nr` of function `name` starts, in place of at its end.
+pub fn end_at(ses: Session, name: text, nr: integer) -> boolean {
+  before = len(ses.breaks);
+  if !break_in(ses, name, nr, "", []) {
+    return false;
+  }
+  ses.end = ses.breaks[before]!.pc;
+  ses.breaks.remove(before);
+  true
+}
+
+pub fn at_the_end(ses: Session) -> boolean { ses.running && ses.s.code_pos == ses.end }
+
+// ── Stepping ──
+
+// One instruction of `s`.
+fn one(p: Program, s: state::State, ctx: fill_run::StepCtx) {
+  op = s.code_u8();
+  if op == 255 {
+    op = 255 + s.code_u8();
+  }
+  _ = fill_run::exec_fetched_op(p.img, s, op, ctx);
+}
+
+// On until `mode` says to stop, a break point is reached or a watched value changes; whether it
+// stopped, for the run is over otherwise.
+fn go(ses: Session, mode: integer) -> boolean {
+  from = line(ses);
+  depth = ses.s.depth;
+  first = true;
+  fired = false;
+  turns = 0;
+  #ends "the program run ends, stops at a fault, or is stopped here; a program that never ends is ended by whoever runs it"
+  while ses.s.code_pos != ses.entry.end_pc && !ses.s.stopped {
+    if !first {
+      pc = ses.s.code_pos;
+      stop = fired || pc == ses.end || break_of(ses, pc) >= 0;
+      if !stop && mode != ON {
+        d = ses.s.depth;
+        here = lil_frame::line_at(ses.p.st, pc);
+        stop = if mode == INTO {
+          // Into a call: at the callee's first line, past the code that lays out its frame.
+          (d > depth && lil_frame::starts_line(ses.p.st, pc)) || d < depth || (d == depth && here != from)
+        } else if mode == OVER {
+          d < depth || (d == depth && here != from)
+        } else {
+          d < depth
+        };
+      }
+      if stop {
+        return true;
+      }
+    }
+    first = false;
+    turns += 1;
+    if ses.listening && turns % HEAR_EVERY == 0 && hears(ses) {
+      return true;
+    }
+    one(ses.p, ses.s, ses.ctx);
+    if len(ses.watches) > 0 && !fired {
+      fired = changed(ses);
+    }
+  }
+  ses.running = false;
+  if ses.s.fault == "" {
+    fill_run::finish_def(ses.p.b, ses.s, ses.p.img.main, ses.entry);
+  }
+  false
+}
+
+const HEAR_EVERY = 4096;
+
+// Takes the messages that wait; whether one of them asks for a pause, or the input has ended (which is
+// heard as "").
+fn hears(ses: Session) -> boolean {
+  #ends "each round takes a message that is there"
+  while !ses.interrupted && crt::input_waiting() {
+    m = lil_wire::next_message();
+    if m == null { ses.listening = false; }
+    ses.heard += [m ?? ""];
+    ses.interrupted = m == null || lil_wire::asks_pause(m!);
+  }
+  ses.interrupted
+}
+
+// Run on from here and stand still again, or end: a break point whose condition does not hold and a
+// trace point are passed.  What was passed is in `notes`.
+pub fn resume(ses: Session, mode: integer) -> boolean {
+  ses.notes = [];
+  ses.dropped = [];
+  ses.hit = [];
+  ses.interrupted = false;
+  ses.came_back = false;
+  if ses.reverse > 0 && ses.running && crt::keep_moment(ses.reverse + 1) == crt::CAME_BACK {
+    ses.came_back = true;
+    return true;
+  }
+  how = mode;
+  #ends "each round runs the program on; it ends with the run, or at a stop that is a real one"
+  while ses.running {
+    if !go(ses, how) {
+      return false;
+    }
+    if ses.s.code_pos == ses.end { return true; }
+    if ses.interrupted { break; }
+    how = ON;
+    k = break_of(ses, ses.s.code_pos);
+    if k < 0 || len(ses.notes) > 0 && ses.notes[len(ses.notes) - 1]!.starts_with(WATCHED) {
+      break;
+    }
+    x = ses.breaks[k]!;
+    if x.condition != "" {
+      why = "";
+      v = ask(ses, x.condition, why);
+      if v == "true" {
+        // It holds: go on to what this break does.
+      } else if why == "" {
+        continue;
+      } else {
+        if !x.asked {
+          ses.breaks[k].asked = true;
+          ses.notes += ["{TRACED}breakpoint condition `{x.condition}` cannot be evaluated here — stopping anyway so it is not silently never hit; check the names are in scope at this line (`:vars`)"];
+        }
+        break;
+      }
+    }
+    if len(x.told) == 0 {
+      break;
+    }
+    for a in x.told {
+      why = "";
+      v = ask(ses, a, why);
+      ses.notes += ["{TRACED}{a} = {if why == "" { v } else { "?" }}"];
+    }
+    if x.stops { break; }
+  }
+  settle_edits(ses);
+  true
+}
+
+const DT_FUNCTION = 1;
+const DT_ENUM = 3;
+const DT_VARIANT = 4;
+const DT_STRUCT = 5;
+const DT_TYPE = 7;
+const TRACED = "⤳ ";
+const WATCHED = "⏯ ";
+
+// ── Asking ──
+
+pub fn names_in(t: text) -> vector<text> {
+  out: vector<text> = [];
+  cur = "";
+  for c in "{t} " {
+    if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (cur != "" && c >= '0' && c <= '9') {
+      cur += "{c}";
+    } else {
+      if cur != "" && !out.contains(cur) {
+        out += [cur];
+      }
+      cur = "";
+    }
+  }
+  out
+}
+
+fn locals(ses: Session) -> vector<lil_frame::Local> {
+  f = top(ses);
+  lil_frame::view(ses.p.b, ses.p.st, f.d_nr, f.args_base, ses.s.code_pos)
+}
+
+// The local `name` of the frame: the one in scope where two carry it, null for none.
+fn local(ses: Session, name: text) -> lil_frame::Local? {
+  found: lil_frame::Local? = null;
+  for x in locals(ses) {
+    if x.name == name && (found == null || found!.state == lil_frame::ELSEWHERE) {
+      found = x;
+    }
+  }
+  found
+}
+
+// The locals `body` names that the frame holds and a parameter can carry.
+fn carried(ses: Session, body: text) -> vector<lil_frame::Local> {
+  d = top(ses).d_nr;
+  said = names_in(body);
+  out: vector<lil_frame::Local> = [];
+  for x in locals(ses) {
+    if x.state != lil_frame::HELD || !lil_frame::written(x) || !said.contains(x.name) {
+      continue;
+    }
+    t = binds::base(lil_frame::type_of(ses.p.b, d, x));
+    if t is TyTuple || t is TyFunction || t is TyIterator || t is TyRoutine {
+      continue;
+    }
+    out += [x];
+  }
+  out
+}
+
+// How local `x` is declared as a parameter.  `linked`: as a `&` onto its own slot, so that the body
+// writes it.  An integer kept wide is linked as a wide one, whatever its range; a text the frame only
+// has a view of cannot be written through its slot.
+fn parameter(ses: Session, x: const lil_frame::Local, linked: boolean) -> text {
+  t = lil_frame::type_of(ses.p.b, top(ses).d_nr, x);
+  main_source = ses.p.b.data.definitions[ses.p.img.main]!.source;
+  written = lil_literal::type_source(ses.p.b, t, main_source);
+  if !linked || (t is TyRefVar) || (binds::base(t) is TyText && x.view) {
+    return "{x.name}: {written}";
+  }
+  if binds::base(t) is TyInteger && !x.linked {
+    written = if written.ends_with("?") { "integer?" } else { "integer" };
+  }
+  "{x.name}: &{written}"
+}
+
+fn push(ses: Session, s: state::State, x: const lil_frame::Local, linked: boolean) {
+  t = lil_frame::type_of(ses.p.b, top(ses).d_nr, x);
+  b = binds::base(t);
+  if !(t is TyRefVar) && linked && !(b is TyText && x.view) {
+    s.put_stack_dbref(state::DbRef { store_nr: ses.s.stk, rec: 1, pos: 8 + x.at });
+    return;
+  }
+  if b is TyText && !(t is TyRefVar) {
+    s.ensure_stack(16);
+    from = x.at;
+    if !x.view {
+      // Its view, made in the free room above the stopped program's top.
+      ses.s.ensure_stack(16);
+      from = ses.s.stack_pos;
+      crt::stack_str_of_text(ses.s.stk, from, x.at);
+    }
+    crt::stack_code_bytes(s.stk, s.stack_pos, crt::stack_read_bytes(ses.s.stk, from, 16), 0, 16);
+    s.stack_pos += 16;
+    return;
+  }
+  if b is TyInteger && x.linked {
+    v = lil_frame::shown(ses.p.b, ses.s, top(ses).d_nr, x, lil_literal::glance());
+    s.put_stack_i64(v as integer?);
+    return;
+  }
+  w = frame::width(t, true);
+  s.ensure_stack(16);
+  crt::stack_code_bytes(s.stk, s.stack_pos, crt::stack_read_bytes(ses.s.stk, x.at, w), 0, w);
+  s.stack_pos += frame::stepped(w);
+}
+
+const ASKED = el::ASKED;
+
+// `body` compiled beside the program as a function over the locals it names; -1 with why, else its
+// number in `asked`.  Its last line stops it with everything it made still there.
+fn compiled(ses: Session, params: text, body: text, why: &text) -> integer {
+  source = "fn {ASKED}({params}) {{ {body}\n  dbg_end__ = 0;\n}}\n";
+  for a in ses.asked {
+    if a.source == source {
+      return a#index;
+    }
+  }
+  whole = "{ses.src}\n{source}";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  p = made(ses.std, ses.path, whole, ses.lib_dirs, ses.project, why, wrong);
+  if p == null {
+    return -1;
+  }
+  // A value crosses as it lies in its store, so a type has to be the one it was made with.
+  if len(p!.b.types) < len(ses.p.b.types) {
+    why = "the program compiles otherwise with this beside it";
+    return -1;
+  }
+  for t in ses.p.b.types {
+    if p!.b.types[t#index]!.name != t.name || p!.b.types[t#index]!.size != t.size {
+      why = "the program compiles otherwise with this beside it";
+      return -1;
+    }
+  }
+  d = fill_run::def_named(p!.b, "n_{ASKED}");
+  if d < 0 {
+    why = "nothing to run was made of it";
+    return -1;
+  }
+  if len(ses.asked) >= 8 {
+    ses.asked.remove(0);
+  }
+  ses.asked += [Asked { source: source, p: p!, d: d, line: len(whole.split('\n')) - 2 }];
+  len(ses.asked) - 1
+}
+
+// `body` with the locals it names as its parameters.
+fn over_locals(ses: Session, body: text, linked: boolean, why: &text) -> integer {
+  compiled(ses, [for x in carried(ses, body) { parameter(ses, x, linked) }].join(", "), body, why)
+}
+
+fn push_locals(ses: Session, body: text, linked: boolean, s: state::State) {
+  for x in carried(ses, body) {
+    push(ses, s, x, linked);
+  }
+}
+
+// A state for `asked[k]` with room for its arguments, which come next.
+fn started(ses: Session, k: integer) -> state::State {
+  a = ses.asked[k]!;
+  s = state::new_state(a.p.img, 1 << 16);
+  fill_run::install_overrides(a.p.b, s);
+  s.load_table();
+  s.code_pos = len(a.p.img.code);
+  s
+}
+
+// `asked[k]` called with the arguments on `s` from `base`, up to its last line or a fault: everything
+// it made is still there for the caller to read and `finish_asked` to release.
+fn run_asked(ses: Session, k: integer, s: state::State, base: integer, why: &text) {
+  a = ses.asked[k]!;
+  end = s.code_pos;
+  ctx = fill_run::new_step_ctx(a.p.img);
+  s.fn_call(a.d, s.stack_pos - base, (a.p.st.starts[a.d] ?? 0) as integer);
+  #ends "the added function reaches its last line, ends or faults; one that never ends is ended by whoever runs it"
+  while s.code_pos != end && !s.stopped && !at_end(a, s) {
+    one(a.p, s, ctx);
+  }
+  if s.fault != "" {
+    why = s.fault;
+    crt::test_arm(true);
+  }
+}
+
+fn at_end(a: const Asked, s: state::State) -> boolean {
+  s.depth == 1 && lil_frame::starts_line(a.p.st, s.code_pos) && lil_frame::line_at(a.p.st, s.code_pos) >= a.line
+}
+
+// The added function run on to its end, which gives back what it made, and its stack released.
+fn finish_asked(ses: Session, k: integer, s: state::State) {
+  a = ses.asked[k]!;
+  end = len(a.p.img.code);
+  ctx = fill_run::new_step_ctx(a.p.img);
+  #ends "what is left of the added function are the releases of its own locals"
+  while s.code_pos != end && !s.stopped {
+    one(a.p, s, ctx);
+  }
+  s.free_state();
+}
+
+// Local `name` of the frame as source: its type and its value; null when the frame holds none.
+pub fn kept(ses: Session, name: text) -> vector<text>? {
+  x = local(ses, name);
+  if x == null || x!.state != lil_frame::HELD {
+    return null;
+  }
+  d = top(ses).d_nr;
+  t = lil_literal::type_source(ses.p.b, lil_frame::type_of(ses.p.b, d, x!), ses.p.b.data.definitions[d]!.source);
+  [t, lil_frame::shown(ses.p.b, ses.s, d, x!, lil_literal::whole(true))]
+}
+
+// The type of variable `name` of function `f`, as source; "" for none.
+pub fn declared(ses: Session, f: text, name: text) -> text {
+  d = fill_run::def_named(ses.p.b, "n_{f}");
+  if d < 0 { return ""; }
+  for v in ses.p.b.data.definitions[d]!.variables.variables {
+    if v.name == name {
+      return if v.type_def[0] == null { "" } else { lil_literal::type_source(ses.p.b, v.type_def[0]!, ses.p.b.data.definitions[d]!.source) };
+    }
+  }
+  ""
+}
+
+fn is_plain(name: text) -> boolean { names_in(name)[0] == name }
+
+// What the word under the cursor can be in function `f`: its variables, every function and type there is,
+// and behind a `.` a variable's fields and methods or an enum's variants.
+pub fn names(ses: Session, f: text, variables: const vector<text>) -> lil_complete::Names {
+  defs = ses.p.b.data.definitions;
+  all: sorted<Named[name]> = [];
+  members: vector<lil_complete::Members> = [];
+  for def in defs {
+    n = if def.def_type == DT_FUNCTION { if def.name.starts_with("n_") { def.name[2..def.name.size()] } else { "" } } else if def.def_type == DT_ENUM || def.def_type == DT_STRUCT || def.def_type == DT_TYPE { def.name } else { "" };
+    if n != f && is_plain(n) && all[n] == null { all += [Named { name: n }]; }
+    if def.def_type == DT_ENUM && is_plain(n) {
+      of: sorted<Named[name]> = [];
+      for v in defs { if v.def_type == DT_VARIANT && v.parent == def#index { of += [Named { name: v.name }]; } }
+      members += [lil_complete::Members { name: n, all: [for v in of { v.name }] }];
+    }
+  }
+  d = fill_run::def_named(ses.p.b, "n_{f}");
+  if d >= 0 {
+    for v in defs[d]!.variables.variables {
+      if variables.contains(v.name) && v.type_def[0] != null {
+        if all[v.name] == null { all += [Named { name: v.name }]; }
+        members += [lil_complete::Members { name: v.name, all: members_of(ses, binds::base(v.type_def[0]!)) }];
+      }
+    }
+  }
+  lil_complete::Names { names: [for n in all { n.name }], members: members }
+}
+
+struct Named { name: text }
+
+fn members_of(ses: Session, t: ir::TypeT) -> vector<text> {
+  defs = ses.p.b.data.definitions;
+  of = match t { TyReference { n, dep: _ } => n, TyEnum { n, is_ref: _, dep: _ } => n, _ => -1 };
+  written = lil_literal::type_source(ses.p.b, t, 1);
+  // A method is known by the type's name without its parameters.
+  name = if of >= 0 { defs[of]!.name } else { written[0..written.find("<") ?? written.size()] };
+  out: sorted<Named[name]> = [];
+  start = "t_{name.size()}{name}_";
+  for def in defs {
+    if def.def_type != DT_FUNCTION || !def.name.starts_with(start) { continue; }
+    m = def.name[start.size()..def.name.size()];
+    // An operator is written as one, and what starts with `__` is the compiler's.
+    if is_plain(m) && !m.starts_with("__") && !(m.size() > 2 && m.starts_with("Op") && m.byte_at(2) >= 65 && m.byte_at(2) <= 90) { out += [Named { name: "{m}(" }]; }
+  }
+  if of >= 0 && defs[of]!.def_type == DT_STRUCT {
+    for a in defs[of]!.attributes { if !a.hidden && is_plain(a.name) { out += [Named { name: a.name }]; } }
+  }
+  [for m in out { m.name }]
+}
+
+// The functions of file `name`, `name -> type` each.
+pub fn functions_of(ses: Session, name: text) -> vector<text> {
+  out: vector<text> = [];
+  for def in ses.p.b.data.definitions {
+    if def.def_type == DT_FUNCTION && def.position.file == name && def.name.starts_with("n_") {
+      out += ["{def.name[2..def.name.size()]} -> {if def.returned[0] == null || def.returned[0]! is TyVoid { "void" } else { lil_literal::type_source(ses.p.b, def.returned[0]!, def.source) }}"];
+    }
+  }
+  out
+}
+
+fn made_local(ses: Session, k: integer, s: state::State, name: text, f: lil_literal::Form) -> text {
+  a = ses.asked[k]!;
+  fr = s.frame_at(0);
+  for x in lil_frame::view(a.p.b, a.p.st, a.d, fr.args_base, s.code_pos) {
+    if x.name == name {
+      return lil_frame::shown(a.p.b, s, a.d, x, f);
+    }
+  }
+  "null"
+}
+
+// The value of expression `e` at the frame, as a literal; "" with why when it has none.  A call that
+// answers nothing is made, and answers "".
+pub fn ask(ses: Session, e: text, why: &text) -> text { ask_as(ses, e, lil_literal::whole(false), why) }
+
+// The value of `e` as JSON; null for what has none.
+pub fn ask_json(ses: Session, e: text) -> text {
+  why = "";
+  v = ask_as(ses, e, lil_literal::as_json(), why);
+  // (`<type>` stands for a value of no form.)
+  if v == "" || v.starts_with("<") { "null" } else { v }
+}
+
+fn ask_as(ses: Session, e: text, f: lil_literal::Form, why: &text) -> text {
+  for x in locals(ses) {
+    if x.name == e && x.state == lil_frame::HELD && lil_frame::written(x) {
+      return lil_frame::shown(ses.p.b, ses.s, top(ses).d_nr, x, f);
+    }
+  }
+  body = "dbg_value__ = ({e});";
+  k = over_locals(ses, body, false, why);
+  if k >= 0 {
+    s = started(ses, k);
+    base = s.stack_pos;
+    push_locals(ses, body, false, s);
+    run_asked(ses, k, s, base, why);
+    v = if why == "" { made_local(ses, k, s, "dbg_value__", f) } else { "" };
+    finish_asked(ses, k, s);
+    return v;
+  }
+  if e.ends_with(")") {
+    again = "";
+    k = over_locals(ses, "{e};", false, again);
+    if k >= 0 {
+      why = "";
+      s = started(ses, k);
+      base = s.stack_pos;
+      push_locals(ses, e, false, s);
+      run_asked(ses, k, s, base, why);
+      finish_asked(ses, k, s);
+    }
+  }
+  ""
+}
+
+// ── Editing ──
+
+// The local an edit's place starts at: `v` of `v[1].x`.
+fn root(place: text) -> text {
+  (names_in(place))[0] ?? ""
+}
+
+// Place `place` given the value of `value`; false with why.  What it held and what it holds now are
+// answered as source, so that the edit can be made again either way.
+fn set(ses: Session, place: text, value: text, before: &text, after: &text, why: &text) -> boolean {
+  x = local(ses, root(place));
+  if x == null || x!.state != lil_frame::HELD {
+    why = if x == null { "" } else { lil_frame::reason(x!) };
+    return false;
+  }
+  d = top(ses).d_nr;
+  t = lil_frame::type_of(ses.p.b, d, x!);
+  bare = place == x!.name;
+  declared = lil_literal::type_source(ses.p.b, if t is TyRefVar { binds::base(t) } else { t }, ses.p.b.data.definitions[ses.p.img.main]!.source);
+  view = bare && binds::base(t) is TyText && x!.view && !(t is TyRefVar);
+  wanted = if bare && !(t is TyRefVar) { "dbg_wanted__: {declared} = ({value});" } else { "dbg_wanted__ = ({value});" };
+  if bare && value.trim() == "null" && !(t is TyOptional) {
+    return false;
+  }
+  if !bare && value.trim() == "null" {
+    wanted = "dbg_wanted__ = {place}; dbg_wanted__ = null;";
+  }
+  write = if view { "" } else { " {place} = dbg_wanted__; dbg_now__ = {place};" };
+  body = "dbg_was__ = {place}; {wanted}{write}";
+  k = over_locals(ses, body, true, why);
+  if k < 0 {
+    return false;
+  }
+  s = started(ses, k);
+  base = s.stack_pos;
+  push_locals(ses, body, true, s);
+  run_asked(ses, k, s, base, why);
+  ok = why == "";
+  if ok {
+    f = lil_literal::whole(true);
+    before = made_local(ses, k, s, "dbg_was__", f);
+    after = made_local(ses, k, s, "dbg_wanted__", f);
+    if view {
+      a = ses.asked[k]!;
+      for m in lil_frame::view(a.p.b, a.p.st, a.d, s.frame_at(0).args_base, s.code_pos) {
+        if m.name == "dbg_wanted__" {
+          crt::set_slot_arg(ses.s.stk, x!.at, if m.view { crt::stack_str(s.stk, m.at) } else { crt::slot_text(s.stk, m.at, false) });
+        }
+      }
+    } else {
+      // A write that did not arrive — an index past the end — is none.
+      ok = made_local(ses, k, s, "dbg_now__", f) == after;
+    }
+  }
+  finish_asked(ses, k, s);
+  ok
+}
+
+// The place `place` names, by a `&` onto it.
+fn place_of(ses: Session, place: text) -> Place {
+  out = Place { at: state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 }, type_def: [] };
+  why = "";
+  body = "dbg_place__ = &{place};";
+  k = over_locals(ses, body, true, why);
+  if k < 0 {
+    return out;
+  }
+  s = started(ses, k);
+  base = s.stack_pos;
+  push_locals(ses, body, true, s);
+  run_asked(ses, k, s, base, why);
+  a = ses.asked[k]!;
+  if why == "" {
+    for x in lil_frame::view(a.p.b, a.p.st, a.d, s.frame_at(0).args_base, s.code_pos) {
+      if x.name != "dbg_place__" {
+        continue;
+      }
+      match lil_frame::type_of(a.p.b, a.d, x) {
+        TyRefVar { inner } => {
+          out.at = s.ref_at(x.at);
+          out.type_def = [inner];
+        }
+        _ => {}
+      }
+    }
+  }
+  finish_asked(ses, k, s);
+  out
+}
+
+// The value of source `value` written at a place in a record; false where that cannot be.
+fn set_place(ses: Session, to: Place, value: text) -> boolean {
+  if len(to.type_def) == 0 || !crt::store_live(to.at.store_nr) {
+    return false;
+  }
+  kind = lil_literal::type_source(ses.p.b, to.type_def[0]!, ses.p.b.data.definitions[ses.p.img.main]!.source);
+  why = "";
+  k = compiled(ses, "dbg_place__: &{kind}", "dbg_place__ = {value};", why);
+  if k < 0 {
+    return false;
+  }
+  s = started(ses, k);
+  base = s.stack_pos;
+  s.put_stack_dbref(state::DbRef { store_nr: to.at.store_nr, rec: to.at.rec, pos: to.at.pos });
+  run_asked(ses, k, s, base, why);
+  finish_asked(ses, k, s);
+  why == ""
+}
+
+pub fn edit(ses: Session, place: text, value: text, why: &text) -> boolean {
+  before = "";
+  after = "";
+  if !set(ses, place, value, before, after, why) {
+    return false;
+  }
+  to = Place { at: state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 }, type_def: [] };
+  if place != root(place) {
+    to = place_of(ses, place);
+    if to.at.store_nr == ses.s.stk {
+      to.type_def = [];
+    }
+  }
+  ses.undo += [Edit { place: place, before: before, after: after, depth: ses.s.depth, base: top(ses).args_base, to: to }];
+  ses.redo = [];
+  true
+}
+
+// The last edit taken back, or with `redone` made again; false when there is none.
+pub fn revert(ses: Session, redone: boolean) -> boolean {
+  from = if redone { ses.redo } else { ses.undo };
+  n = len(from);
+  if n == 0 {
+    return false;
+  }
+  x = from[n - 1]!;
+  before = "";
+  after = "";
+  why = "";
+  value = if redone { x.after } else { x.before };
+  if !(if len(x.to.type_def) > 0 { set_place(ses, x.to, value) } else { set(ses, x.place, value, before, after, why) }) {
+    return false;
+  }
+  if redone {
+    ses.redo.remove(n - 1);
+    ses.undo += [x];
+  } else {
+    ses.undo.remove(n - 1);
+    ses.redo += [x];
+  }
+  true
+}
+
+// After a step: an edit whose frame has returned, or whose local's slot is another's now, can no
+// longer be taken back.  It is dropped, and why is told once.
+fn settle_edits(ses: Session) {
+  if len(ses.undo) + len(ses.redo) == 0 {
+    return;
+  }
+  settle(ses, ses.undo);
+  settle(ses, ses.redo);
+  for i in 0..len(ses.dropped) / 2 {
+    ses.notes += ["{TRACED}the edit to `{ses.dropped[2 * i]!}` is no longer undoable — {ses.dropped[2 * i + 1]!}"];
+  }
+}
+
+fn settle(ses: Session, list: vector<Edit>) {
+  i = 0;
+  #decreases len(list) - i
+  while i < len(list) {
+    x = list[i]!;
+    why = "";
+    if len(x.to.type_def) > 0 {
+      if !crt::store_live(x.to.at.store_nr) {
+        why = "the value it was made in is gone";
+      }
+    } else if ses.s.depth < x.depth || ses.s.frame_at(x.depth - 1).args_base != x.base {
+      why = "the frame it was made in has returned";
+    } else if ses.s.depth == x.depth {
+      name = root(x.place);
+      l = local(ses, name);
+      if l == null || l!.state == lil_frame::ELSEWHERE || l!.state == lil_frame::UNSET {
+        why = "`{name}` no longer holds that slot here";
+      } else if l!.state == lil_frame::REUSED {
+        why = "`{name}`'s stack slot is now `{l!.by}`'s";
+      }
+    }
+    if why == "" {
+      i += 1;
+    } else {
+      ses.dropped += [x.place, why];
+      list.remove(i);
+    }
+  }
+}
+
+// ── Watching ──
+
+fn bytes_at(w: const Watch) -> vector<integer> {
+  [for i in 0..w.size { crt::get_w(crt::W_BYTE, w.to.at.store_nr, w.to.at.rec, w.to.at.pos, i, 0) ?? 0 }]
+}
+
+// Watch the scalar at `place`: a field, an element or a local.  False for anything else.
+pub fn watch(ses: Session, place: text) -> boolean {
+  to = place_of(ses, place);
+  if len(to.type_def) == 0 {
+    return false;
+  }
+  inner = to.type_def[0]!;
+  plain = match binds::base(inner) {
+    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    _ => false
+  };
+  if !plain {
+    return false;
+  }
+  in_frame = to.at.store_nr == ses.s.stk;
+  shown = lil_frame::linked_value(ses.p.b, ses.s, inner, to.at, lil_literal::glance());
+  w = Watch {
+    label: place,
+    to: to,
+    size: lil_frame::kept_width(inner),
+    depth: if in_frame { ses.s.depth } else { -1 },
+    base: if in_frame { top(ses).args_base } else { -1 },
+    last: [],
+    shown: shown,
+  };
+  w.last = bytes_at(w);
+  ses.watches += [w];
+  true
+}
+
+pub fn watched(ses: Session) -> vector<text> {
+  [for w in ses.watches { w.label }]
+}
+
+// Did a watched value change with the last instruction?  One whose place is gone is no longer
+// watched.
+fn changed(ses: Session) -> boolean {
+  i = 0;
+  #decreases len(ses.watches) - i
+  while i < len(ses.watches) {
+    w = ses.watches[i]!;
+    gone = if w.depth >= 0 {
+      ses.s.depth < w.depth || ses.s.frame_at(w.depth - 1).args_base != w.base
+    } else {
+      !crt::store_live(w.to.at.store_nr)
+    };
+    if gone {
+      ses.watches.remove(i);
+      continue;
+    }
+    now = bytes_at(w);
+    if "{now}" != "{w.last}" {
+      // A local's slot is another's as soon as the local is no longer read.
+      if w.depth >= 0 && w.label == root(w.label) && ses.s.depth == w.depth {
+        l = local(ses, w.label);
+        if l == null || l!.state != lil_frame::HELD {
+          ses.watches.remove(i);
+          continue;
+        }
+      }
+      was = w.shown;
+      ses.watches[i].last = now;
+      shown = lil_frame::linked_value(ses.p.b, ses.s, w.to.type_def[0]!, w.to.at, lil_literal::glance());
+      ses.watches[i].shown = shown;
+      ses.hit = [w.label, was, shown];
+      ses.notes += ["{WATCHED}watchpoint: {w.label} changed {was} → {shown}"];
+      return true;
+    }
+    i += 1;
+  }
+  false
+}
+
+// ── The prompt ──
+
+pub struct Said {
+  // What the debugger tells, and the value asked for: the program's own output is neither.
+  pub told: text,
+  pub value: text,
+  pub quit: boolean,
+}
+
+fn telling(t: text) -> Said {
+  Said { told: "{t}\n", value: "", quit: false }
+}
+
+// A function the program is in, and its locals with their values.
+pub struct Frame {
+  pub function: text,
+  pub line: integer,
+  pub names: vector<text>,
+  pub values: vector<text>,
+}
+
+// The functions the program is in, the innermost first.
+pub fn frames(ses: Session) -> vector<Frame> {
+  out: vector<Frame> = [];
+  f = lil_literal::glance();
+  pc = ses.s.code_pos;
+  for k in rev(0..ses.s.depth) {
+    c = ses.s.frame_at(k);
+    if c.d_nr >= 0 {
+      x = Frame { function: function_name(ses, c.d_nr), line: lil_frame::line_at(ses.p.st, pc), names: [], values: [] };
+      for l in lil_frame::view(ses.p.b, ses.p.st, c.d_nr, c.args_base, pc) {
+        if l.state == lil_frame::ELSEWHERE || !lil_frame::written(l) { continue; }
+        m = lil_frame::marker(l);
+        x.names += [l.name];
+        x.values += [if m != "" { m } else { lil_frame::shown(ses.p.b, ses.s, c.d_nr, l, f) }];
+      }
+      out += [x];
+    }
+    // (Behind the call, whose line may be the next one's.)
+    pc = c.call_pos - 1;
+  }
+  out
+}
+
+// What the trace points that were passed wrote.
+pub fn traced(ses: Session) -> vector<text> { [for n in ses.notes if n.starts_with(TRACED) { n[TRACED.size()..n.size()] }] }
+
+// The frame as one line: the function and its locals, the compiler's own with `all`.
+pub fn paused(ses: Session, all: boolean) -> text {
+  d = top(ses).d_nr;
+  f = lil_literal::glance();
+  parts: vector<text> = [];
+  hidden = 0;
+  for x in locals(ses) {
+    if x.state == lil_frame::ELSEWHERE {
+      continue;
+    }
+    if !all && !lil_frame::written(x) {
+      hidden += 1;
+      continue;
+    }
+    m = lil_frame::marker(x);
+    // An instance's literal names its template; its type says which instance.
+    t = binds::base(lil_frame::type_of(ses.p.b, d, x));
+    of = match t { TyReference { n, dep: _ } => n, TyEnum { n, is_ref: _, dep: _ } => n, _ => -1 };
+    kind = if of >= 0 && ses.p.b.data.definitions[of]!.instance_of >= 0 { ": {lil_literal::type_source(ses.p.b, t, 1)}" } else { "" };
+    parts += ["{x.name}{kind} = {if m != "" { m } else { lil_frame::shown(ses.p.b, ses.s, d, x, f) }}"];
+  }
+  note = if hidden > 0 { "   (+{hidden} compiler temp(s) — `:vars all`)" } else { "" };
+  "⏸ paused in {function_name(ses, d)} | {parts.join(", ")}{note}"
+}
+
+// Where the run failed: the instruction that did is behind the position.
+pub fn fault_line(ses: Session) -> integer { lil_frame::line_at(ses.p.st, ses.s.code_pos - 1) }
+
+pub fn fault_place(ses: Session) -> text {
+  "{ses.p.b.data.definitions[top(ses).d_nr]!.position.file.basename()}:{max(fault_line(ses) - ses.from + 1, 1)}:1"
+}
+
+// What the last resume passed: a line for the trace points, one for each watch that fired.
+pub fn told(ses: Session) -> text {
+  out = "";
+  traces: vector<text> = [];
+  for n in ses.notes {
+    if n.starts_with(TRACED) { traces += [n[TRACED.size()..n.size()]]; }
+  }
+  if len(traces) > 0 {
+    out += "⤳ trace | {traces.join(", ")}\n";
+  }
+  for n in ses.notes {
+    if n.starts_with(WATCHED) { out += "{n}\n"; }
+  }
+  out
+}
+
+fn stepped(ses: Session, mode: integer) -> Said {
+  on = resume(ses, mode);
+  out = told(ses);
+  if on && !at_the_end(ses) {
+    out += "{paused(ses, false)}\n";
+  } else if ses.s.fault != "" {
+    out += "runtime error in the paused run: {ses.s.fault} at {fault_place(ses)}\n  the debug session ended — step/continue no longer apply; run `loft debug <file>:<line>` again to start a new one\n";
+  } else {
+    out += "▶ resumed — run finished\n";
+  }
+  Said { told: out, value: "", quit: false }
+}
+
+// `place = value`, the edit typed at a stop: a name, or a path from one.  Null for anything else, as
+// a comparison and `+=` are.
+fn assignment(t: text) -> vector<text>? {
+  at = t.find("=") ?? -1;
+  if at <= 0 {
+    return null;
+  }
+  place = t[0..at].trim();
+  value = t[at + 1..t.size()].trim();
+  if place == "" || value == "" || value.starts_with("=") {
+    return null;
+  }
+  for c in place {
+    if !(c == '_' || c == '.' || c == '[' || c == ']' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+      return null;
+    }
+  }
+  if place[0] == '.' || place[0] == '[' || (place[0] >= '0' && place[0] <= '9') { null } else { [place, value] }
+}
+
+const HELP = "paused: :step(:s) into  :next(:n) over  :finish(:o) out  :continue(:c)  :vars  :undo(:u) an edit  :redo(:r)  :watch <expr>  :break <line> [if <cond>]  :trace <line> <expr>,…  |  `name = <expr>` edits a local (scalar / text / enum / `pt.x` / `v[i]` / whole struct/vector)  |  any expression is evaluated at the frame  |  :quit";
+
+// One line typed at a stop.  A word without its colon is a command too, unless the frame has a local of
+// that name: then it is the local that was asked for.
+pub fn say(ses: Session, typed: text) -> Said {
+  t = typed.trim();
+  cmd = if t.starts_with(":") { t[1..t.size()] } else { t };
+  if !t.starts_with(":") {
+    x = local(ses, cmd);
+    if x != null && x!.state == lil_frame::HELD {
+      why = "";
+      return Said { told: "", value: ask(ses, cmd, why), quit: false };
+    }
+  }
+  sp = cmd.find(" ") ?? cmd.size();
+  word = cmd[0..sp];
+  rest = cmd[sp..cmd.size()].trim();
+  if word == "watch" {
+    return watch_said(ses, rest);
+  }
+  if word == "break" || word == "trace" {
+    return break_said(ses, word, rest);
+  }
+  if cmd == "quit" || cmd == "q" { return Said { told: "", value: "", quit: true }; }
+  if cmd == "step" || cmd == "s" { return stepped(ses, INTO); }
+  if cmd == "next" || cmd == "n" { return stepped(ses, OVER); }
+  if cmd == "finish" || cmd == "o" { return stepped(ses, OUT); }
+  if cmd == "continue" || cmd == "c" { return stepped(ses, ON); }
+  if cmd == "vars" { return telling(paused(ses, false)); }
+  if cmd == "vars all" { return telling(paused(ses, true)); }
+  if cmd == "help" || cmd == "h" { return telling(HELP); }
+  if cmd == "undo" || cmd == "u" {
+    if revert(ses, false) {
+      return telling(paused(ses, false));
+    }
+    return telling(if len(ses.dropped) > 0 {
+      "nothing to undo here — the edit to `{ses.dropped[0]!}` is no longer undoable ({ses.dropped[1]!})"
+    } else {
+      "no edits to undo at this pause — `:undo` reverts edits YOU made (`name = <expr>`), so plain stepping leaves nothing to undo; to move the program backwards, use reverse-stepping on the RPC surface (`stepBack`, depth via LOFT_REVERSE_DEPTH)"
+    });
+  }
+  if cmd == "redo" || cmd == "r" {
+    return telling(if revert(ses, true) { paused(ses, false) } else { "nothing to redo" });
+  }
+  a = assignment(t);
+  why = "";
+  if a != null {
+    place = a![0]!;
+    if edit(ses, place, a![1]!, why) {
+      return telling(paused(ses, false));
+    }
+    if why.starts_with("`{root(place)}` is ") {
+      return telling("can't set it: {why}");
+    }
+    return telling("couldn't set `{place}` — unknown local, or a value whose type doesn't match the local{because(why)}");
+  }
+  v = ask(ses, t, why);
+  if why == "" {
+    return Said { told: "", value: v, quit: false };
+  }
+  x = local(ses, t);
+  if x != null && x!.state != lil_frame::HELD {
+    return telling(lil_frame::reason(x!));
+  }
+  telling("couldn't evaluate `{t}` at the frame (:step/:next/:finish/:continue, `name = <expr>` to edit, :help){because(why)}")
+}
+
+fn because(why: text) -> text {
+  if why == "" { "" } else { "\n  {(why.split('\n'))[0] ?? ""}" }
+}
+
+fn watch_said(ses: Session, place: text) -> Said {
+  if place == "" {
+    ws = watched(ses);
+    return telling(if len(ws) == 0 { "no watchpoints (`:watch pt.x` / `:watch v[0]` to add)" } else { "watchpoints: {ws.join(", ")}" });
+  }
+  if place == "clear" {
+    ses.watches = [];
+    return telling("watchpoints cleared");
+  }
+  telling(if watch(ses, place) {
+    "watching {place} — :continue and the run stops when it changes"
+  } else {
+    "can't watch `{place}` — watch a scalar: a local, a struct field (`pt.x`) or a vector element (`v[i]`)"
+  })
+}
+
+// `:break <where> [if <cond>]` and `:trace <where> <expr>, …`.  Where is a line of the file, a function,
+// or `<fn>:<line>`.
+pub fn break_said(ses: Session, word: text, rest: text) -> Said {
+  if rest == "" {
+    return telling(if len(ses.breaks) == 0 { "no breakpoints (`:break <line>` / `<fn>` / `<fn>:<line>` to add)" } else { "breakpoints: {[for x in ses.breaks { x.label }].join(", ")}" });
+  }
+  if rest == "clear" {
+    ses.breaks = [];
+    return telling("breakpoints cleared");
+  }
+  sp = rest.find(" ") ?? rest.size();
+  at = rest[0..sp];
+  more = rest[sp..rest.size()].trim();
+  cond = if word == "break" && more.starts_with("if ") { more[3..more.size()].trim() } else { "" };
+  told: vector<text> = [];
+  if word == "trace" {
+    for e in more.split(',') {
+      told += [e.trim()];
+    }
+  }
+  colon = at.rfind(":") ?? -1;
+  nr = (if colon >= 0 { at[colon + 1..at.size()] } else { at }) as integer?;
+  ok = if nr != null && colon < 0 {
+    break_at(ses, ses.path, nr!, cond, told)
+  } else if nr != null {
+    break_in(ses, at[0..colon], nr!, cond, told) || break_at(ses, at[0..colon], nr!, cond, told)
+  } else {
+    break_in(ses, at, 0, cond, told)
+  };
+  telling(if ok { "{if word == "trace" { "tracepoint" } else { "breakpoint" }} set: {rest}" } else { "no code to stop at: {at}" })
+}

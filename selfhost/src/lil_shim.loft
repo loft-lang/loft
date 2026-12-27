@@ -404,7 +404,8 @@ pub fn host_spellings(name: text) -> vector<text> {
   spellings(name, if name.contains(".so") { host() } else { "" })
 }
 
-// The directory of the runtime's C headers: the one said, else the one of the tree this loft runs from.
+// The directory of the runtime's C headers: the one said, else the one of the tree this loft runs from
+// or of the prefix it is installed in.
 pub fn runtime_dir() -> text {
   said = env_variable("LOFT_RUNTIME_DIR") ?? "";
   if said != "" {
@@ -416,8 +417,10 @@ pub fn runtime_dir() -> text {
       if at == "" || at == "/" {
         break;
       }
-      if exists("{at}/src/c/loft_rt.h") {
-        return "{at}/src/c";
+      for root in ["{at}/share/loft", at] {
+        if exists("{root}/src/c/loft_rt.h") {
+          return "{root}/src/c";
+        }
       }
       at = at.dir();
     }

@@ -1,0 +1,328 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN217 — the 64-bit gate of a 32-bit device image (`--native-esp --width 32`).
+//
+// The ESP32-P4 has 32-bit registers and a floating-point unit for `single`: a `double` operation and a
+// 64-bit multiply, divide or shift are calls into the compiler's library.  A 32-bit build is to make none
+// beyond what the source declares `i64` / `f64`, so the linked image is read for those calls, and one that
+// makes them where nothing allows it is refused with each function named.
+//
+// Judged is loft's side of the image: the program, loft's runtime and the C of the libraries it uses.  The
+// archives of ESP-IDF are not loft's to change.
+//
+// An exception is a line of an allow file: a function, or a prefix that ends in `*`, and the reason 64 bits
+// are needed there.  Three kinds are read: loft's own (`src/c/esp_width64.allow`), the program's
+// (`esp-width64.allow` beside its entry file) and one of each library that ships C.
+
+// The allow file a program or a library keeps.
+pub const ALLOW_FILE = "esp-width64.allow";
+pub const RUNTIME_ALLOW = "loft's src/c/esp_width64.allow";
+
+pub struct Call {
+  pub helper: text,
+  pub times: integer,
+}
+
+// A function that calls a 64-bit helper: where it came from, and which it calls, by name.
+pub struct Wide {
+  pub name: text,
+  pub origin: text,
+  pub calls: sorted<Call[helper]>,
+}
+
+pub struct Allow {
+  pub name: text,
+  pub prefix: boolean,
+  pub reason: text,
+  pub from: text,
+}
+
+pub struct Allowed {
+  pub what: Wide,
+  pub by: Allow,
+}
+
+pub struct Verdict {
+  pub refused: vector<Wide>,
+  pub allowed: vector<Allowed>,
+  // The exceptions that allow nothing any more.
+  pub unused: vector<Allow>,
+}
+
+// The object each code section of the image came from, by the function in it.
+pub struct Origin {
+  name: text,
+  at: text,
+}
+
+pub struct Origins {
+  pub all: hash<Origin[name]>,
+}
+
+// `s` without `lead`, null where it does not start so.
+fn after(s: text, lead: text) -> text? {
+  if s.starts_with(lead) { s[lead.size()..s.size()] } else { null }
+}
+
+fn before(s: text, tail: text) -> text? {
+  if s.ends_with(tail) { s[0..s.size() - tail.size()] } else { null }
+}
+
+const DOUBLE_WORK = "add sub mul div neg eq ne lt le gt ge unord cmp";
+const LONG_WORK = "div mod udiv umod mul ashl ashr lshr neg cmp ucmp clz ctz popcount bswap";
+
+// What a library routine of the compiler does that the core has no instruction for: "double", "64-bit
+// integer", or "" for any other function.
+pub fn helper_kind(name: text) -> text {
+  body = after(name, "__") ?? return "";
+  // Conversions to and from a double.
+  if ["powidf2", "extendsfdf2", "truncdfsf2", "fixdfsi", "fixdfdi", "fixunsdfsi", "fixunsdfdi", "floatsidf", "floatdidf", "floatunsidf", "floatundidf"].contains(body) {
+    return "double";
+  }
+  if !body.ends_with("2") && !body.ends_with("3") {
+    return "";
+  }
+  stem = body[0..body.size() - 1];
+  op = before(stem, "df") ?? "";
+  if op != "" && DOUBLE_WORK.split(' ').contains(op) {
+    return "double";
+  }
+  op = before(stem, "di") ?? "";
+  if op != "" && LONG_WORK.split(' ').contains(op) { "64-bit integer" } else { "" }
+}
+
+// A function as the source names it: gcc writes a copy of `f` it made for one call as `f.isra.0`.
+fn source_name(symbol: text) -> text {
+  at = symbol.find(".") ?? return symbol;
+  symbol[0..at]
+}
+
+pub fn words(line: text) -> vector<text> {
+  [for w in line.replace("\t", " ").split(' ') if w != "" { w }]
+}
+
+// A section line of the linker's map: its section, address, size and object.  The linker puts all but a long
+// name on the next line.
+pub fn section_words(lines: const vector<text>, k: integer) -> vector<text> {
+  line = lines[k] ?? "";
+  if !line.starts_with(" .") {
+    return [];
+  }
+  out = words(line);
+  if len(out) == 1 {
+    out += words(lines[k + 1] ?? "");
+  }
+  if len(out) < 4 { [] } else { out }
+}
+
+// Where a section came from: the program's C (`loft_app.c`: the program's own functions are `n_` and `t_`,
+// the rest is loft's runtime), its packed files, a library's C file, or an archive of ESP-IDF.
+pub fn origin(object: text, section: text) -> text {
+  paren = object.rfind("(");
+  member = if paren == null { object } else { object[paren! + 1..object.size()].replace(")", "") };
+  member = before(member, ".obj") ?? member;
+  member = before(member, ".o") ?? member;
+  if member == "loft_app.c" {
+    f = function_of(section);
+    return if f.starts_with("n_") || f.starts_with("t_") { "the program (loft_app.c)" } else { "loft runtime (loft_app.c)" };
+  }
+  if object.contains("libmain.a") {
+    return member;
+  }
+  slash = object.rfind("/");
+  archive = if slash == null { object } else { object[slash! + 1..object.size()] };
+  end = archive.find("(") ?? return archive;
+  archive[0..end]
+}
+
+// The function a section holds: what is behind its second dot (`.text.n_main`), "" for none.
+pub fn function_of(section: text) -> text {
+  parts = section.split('.');
+  if len(parts) < 3 { "" } else { [for p in parts[2..len(parts)] { p }].join(".") }
+}
+
+pub fn origins(map: text) -> Origins {
+  out = Origins {};
+  lines = map.split('\n');
+  for k in 0..len(lines) {
+    w = section_words(lines, k);
+    section = w[0] ?? continue;
+    object = w[3] ?? continue;
+    name = after(section, ".text.") ?? after(section, ".iram1.") ?? after(section, ".flash.text.") ?? continue;
+    key = source_name(name);
+    out.all[key] = null;
+    out.all += [Origin { name: key, at: origin(object, section) }];
+  }
+  out
+}
+
+fn is_hex(s: text) -> boolean {
+  if s == "" {
+    return false;
+  }
+  for c in s {
+    if !"0123456789abcdefABCDEF".contains("{c}") {
+      return false;
+    }
+  }
+  true
+}
+
+// `4200a1c2 <n_main>:` opens a function: its name, "" for any other line.
+fn opened(line: text) -> text {
+  head = before(line, ">:") ?? return "";
+  at = head.find(" <") ?? return "";
+  if is_hex(head[0..at]) { head[at + 2..head.size()] } else { "" }
+}
+
+// The function a line of code calls, "" for none: `4200a1d0:  jal  ra,4201f3a8 <__muldi3>`, or a jump
+// through a register to a routine in ROM, which is named in a comment: `jalr 244(ra) # 4fc0 <__adddf3>`.
+fn called(line: text) -> text {
+  at = line.find(":\t") ?? line.find(": ") ?? return "";
+  insn = line[at + 2..line.size()];
+  op = words(insn)[0] ?? return "";
+  if !["jal", "jalr", "call", "tail", "j", "c.jal", "c.j", "c.jalr"].contains(op) {
+    return "";
+  }
+  open = insn.rfind("<") ?? return "";
+  callee = before(insn[open + 1..insn.size()], ">") ?? return "";
+  if callee.contains("+") { "" } else { callee }
+}
+
+// The functions of a disassembly (`objdump -d --no-show-raw-insn`) that call a 64-bit helper, in the order
+// they stand, the helpers themselves left out.
+pub fn wide_functions(disasm: text, from: const Origins) -> vector<Wide> {
+  out: vector<Wide> = [];
+  name = "";
+  fresh = false;
+  for line in disasm.split('\n') {
+    head = opened(line);
+    if head != "" {
+      name = source_name(head);
+      fresh = true;
+      continue;
+    }
+    callee = called(line);
+    if name == "" || helper_kind(name) != "" || callee == "" || helper_kind(callee) == "" {
+      continue;
+    }
+    if fresh {
+      out += [Wide { name: name, origin: from.all[name]?.at ?? "", calls: [] }];
+      fresh = false;
+    }
+    at = len(out) - 1;
+    if out[at]!.calls[callee] == null { out[at]!.calls += [Call { helper: callee, times: 0 }]; }
+    out[at]!.calls[callee]!.times += 1;
+  }
+  out
+}
+
+// The exceptions of an allow file, `from` its name in a message; `#` starts a comment.  An entry without a
+// reason is `wrong`: an exception says why it is one.
+pub fn read_allow(said: text, from: text, wrong: &text) -> vector<Allow> {
+  out: vector<Allow> = [];
+  lines = said.split('\n');
+  for k in 0..len(lines) {
+    line = (lines[k]!.split('#')[0] ?? "").replace("\t", " ").trim();
+    if line == "" {
+      continue;
+    }
+    at = line.find(" ") ?? line.size();
+    name = line[0..at];
+    reason = line[at..line.size()].trim();
+    if reason == "" {
+      if wrong == "" {
+        wrong = "{from}:{k + 1}: `{name}` is allowed 64-bit arithmetic without a reason — write why it needs 64 bits after the name";
+      }
+      return [];
+    }
+    stem = before(name, "*");
+    out += [Allow { name: stem ?? name, prefix: stem != null, reason: reason, from: from }];
+  }
+  out
+}
+
+// A loft function is written to C under its name and under those of its twins (`n_f__fr`): one exception
+// names them all.
+pub fn covers(a: const Allow, name: text) -> boolean {
+  if a.prefix { name.starts_with(a.name) } else { name == a.name || name.starts_with("{a.name}__") }
+}
+
+// Is a function from `at` loft's side of the image?  An archive of ESP-IDF (`libfreertos.a`) is not.
+fn judged(at: text) -> boolean { at != "" && !at.ends_with(".a") }
+
+pub fn judge(wide: const vector<Wide>, allow: const vector<Allow>) -> Verdict {
+  v = Verdict { refused: [], allowed: [], unused: [] };
+  used = [for _ in 0..len(allow) { false }];
+  for w in wide {
+    if !judged(w.origin) {
+      continue;
+    }
+    by = -1;
+    for a in allow {
+      if covers(a, w.name) {
+        by = a#index;
+        break;
+      }
+    }
+    if by < 0 {
+      v.refused += [w];
+    } else {
+      used[by] = true;
+      v.allowed += [Allowed { what: w, by: allow[by]! }];
+    }
+  }
+  for a in allow {
+    if !(used[a#index] ?? true) { v.unused += [a]; }
+  }
+  v
+}
+
+fn calls_of(w: const Wide) -> text {
+  [for c in w.calls { if c.times == 1 { c.helper } else { "{c.helper} x{c.times}" } }].join(", ")
+}
+
+// What a build stops with: each function with its origin and what it calls, then the two cures.  `own` is
+// the file a program's exception goes in.
+pub fn refusal(refused: const vector<Wide>, own: text) -> text {
+  n = len(refused);
+  out = "--native-esp: this 32-bit app does 64-bit arithmetic in {n} function{if n == 1 { "" } else { "s" }} — the ESP32-P4 runs a `double` and a 64-bit multiply, divide or shift as library calls:\n";
+  for w in refused { out += "  {w.name} ({w.origin}) calls {calls_of(w)}\n"; }
+  "{out}Where 32 bits are enough, declare the value `integer` or `single` (not `i64`, `f64` or a literal ending in `l` or `d`).  Where 64 bits are needed, allow the function by a line in {own}: its name, then the reason."
+}
+
+// The part of the build's report on what an exception allowed, and those that allow nothing any more.
+pub fn report(v: const Verdict) -> text {
+  out = "\n64-bit arithmetic in this 32-bit app\n";
+  if len(v.allowed) == 0 { out += "  none\n"; }
+  for a in v.allowed { out += "  {a.what.name} ({a.what.origin}) calls {calls_of(a.what)} — allowed: {a.by.reason}\n"; }
+  for a in v.unused {
+    out += "  an exception that allows nothing now, to remove from {a.from}: {a.name}{if a.prefix { "*" } else { "" }}\n";
+  }
+  out
+}
+
+pub struct Allowance {
+  pub from: text,
+  pub said: text,
+}
+
+// Judge an image by its disassembly and the linker's map: the report's part, or in `wrong` what the build
+// stops with.  `runtime` is what loft's own allow file says.
+pub fn gate(disasm: text, map: text, runtime: text, files: const vector<Allowance>, own: text, wrong: &text) -> text {
+  allow = read_allow(runtime, RUNTIME_ALLOW, wrong);
+  for f in files { allow += read_allow(f.said, f.from, wrong); }
+  if wrong != "" {
+    return "";
+  }
+  v = judge(wide_functions(disasm, origins(map)), allow);
+  if len(v.refused) > 0 {
+    wrong = refusal(v.refused, own);
+    return "";
+  }
+  // The runtime's exceptions are there for every app: a line for a function this one does not link is not stale.
+  kept: vector<Allow> = [for a in v.unused if a.from != RUNTIME_ALLOW { a }];
+  report(Verdict { refused: [], allowed: v.allowed, unused: kept })
+}

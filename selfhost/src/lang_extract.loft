@@ -1,0 +1,269 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — whole statements of a function made a function of their own.  What they read of the locals before
+// them becomes the parameters, what is read behind them of what they write is the answer.
+//
+// None is offered where that would not be the same program: a `return`, a `yield`, or a jump out of the
+// statements, and a local that is a link to a caller's.
+use el;
+use el_ex_base;
+use el_length;
+use el_types;
+use ir;
+use lang_names;
+use syntax::*;
+
+pub struct Extract {
+  pub made: text,
+  pub call: text,
+  pub first: integer,
+  pub last: integer,
+}
+
+// The locals met, by number, in the order they are met.
+struct Flow {
+  // Written on every way through.
+  sure: vector<integer>,
+  writes: vector<integer>,
+  // Read, or written on some ways only, before they are surely written.
+  needs: vector<integer>,
+  reads: vector<integer>,
+}
+
+fn note(all: &vector<integer>, v: integer) { if v >= 0 && !all.contains(v) { all += [v]; } }
+
+fn local(e: el::El, n: integer) -> integer {
+  t = e.told[n];
+  if t == null { -1 } else { t!.nr }
+}
+
+fn read(f: Flow, v: integer) {
+  note(f.reads, v);
+  if v >= 0 && !f.sure.contains(v) { note(f.needs, v); }
+}
+
+fn write(f: Flow, v: integer, sure: boolean) {
+  note(f.writes, v);
+  if sure { note(f.sure, v); } else if v >= 0 && !f.sure.contains(v) { note(f.needs, v); }
+}
+
+fn walk(e: el::El, f: Flow, n: integer, sure: boolean) {
+  match e.p.nodes[n] {
+    SName => { read(f, local(e, n)); },
+    SLet { e: v } => {
+      if v != null { walk(e, f, v!, sure); }
+      write(f, local(e, n), sure);
+    },
+    SAssign { op, target, e: v } => {
+      if v != null { walk(e, f, v!, sure); }
+      whole = e.p.nodes[target] is SName;
+      if !whole || op != "=" { walk(e, f, target, sure); }
+      if whole { write(f, local(e, target), sure); }
+    },
+    SDestructure { places, e: v } => {
+      if v != null { walk(e, f, v!, sure); }
+      for p in places { if e.p.nodes[p] is SName { write(f, local(e, p), sure); } else { walk(e, f, p, sure); } }
+    },
+    SIf { cond, then, other } => {
+      walk(e, f, cond, sure);
+      walk(e, f, then, false);
+      if other != null { walk(e, f, other!, false); }
+    },
+    SBin { op, l, r } => {
+      walk(e, f, l, sure);
+      walk(e, f, r, sure && !["&&", "||", "and", "or", "??"].contains(op));
+    },
+    _ => {
+      head = match e.p.nodes[n] { SFor { source } => source, SComprehension { source } => source, SMatch { subject } => subject, _ => -1 };
+      apart = head >= 0 || (match e.p.nodes[n] { SWhile => true, SArm => true, SLambda => true, _ => false });
+      for c in el_length::children_in(e.p, n) { walk(e, f, c, sure && (!apart || c == head)); }
+    }
+  }
+}
+
+fn flow(e: el::El, stmts: const vector<integer>) -> Flow {
+  f = Flow { sure: [], writes: [], needs: [], reads: [] };
+  for s in stmts { walk(e, f, s, true); }
+  f
+}
+
+fn leaves(e: el::El, n: integer, in_loop: boolean) -> boolean {
+  within = match e.p.nodes[n] {
+    SJump { kind } => {
+      if kind == "return" || !in_loop { return true; }
+      in_loop
+    },
+    SYield => { return true; },
+    SFor => true,
+    SWhile => true,
+    // A `return` of a lambda is its own.
+    SLambda => { return false; },
+    _ => in_loop
+  };
+  for c in el_length::children_in(e.p, n) { if leaves(e, c, within) { return true; } }
+  false
+}
+
+fn line_of(e: el::El, n: integer) -> integer { e.p.line[e.p.nodes[n].at] ?? 0 }
+
+fn last_line(e: el::El, n: integer) -> integer { e.p.line[max((e.p.ends[n] ?? 1) - 1, 0)] ?? 0 }
+
+// The block whose own statements `first` to `last` are whole, looked for from the outside in; -1 for none.
+fn block_with(e: el::El, n: integer, first: integer, last: integer) -> integer {
+  match e.p.nodes[n] {
+    SBlock { stmts } => { if len(chosen(e, stmts, first, last)) > 0 { return n; } },
+    _ => {}
+  }
+  for c in el_length::children_in(e.p, n) {
+    if !(e.p.nodes[c] is SLambda) {
+      b = block_with(e, c, first, last);
+      if b >= 0 { return b; }
+    }
+  }
+  -1
+}
+
+// The statements that stand on `first` to `last`; none where one of them stands there in part.
+fn chosen(e: el::El, stmts: const vector<integer>, first: integer, last: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for s in stmts {
+    from = line_of(e, s);
+    upto = last_line(e, s);
+    if upto < first || from > last { continue; }
+    if from < first || upto > last { return []; }
+    out += [s];
+  }
+  if len(out) > 0 && line_of(e, out[0]!) == first { out } else { [] }
+}
+
+fn body_at(e: el::El, line: integer) -> integer {
+  if e.tree < 0 { return -1; }
+  match e.p.nodes[e.tree] {
+    SFile { items } => {
+      for i in items {
+        if e.p.nodes[i] is SFn { body } {
+          if body != null && line_of(e, i) <= line && last_line(e, body!) >= line { return body!; }
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// Everything the function reads but for what stands before the chosen statements: a loop around them
+// comes back to what is in front of them too, so then it is all of it.
+fn read_behind(e: el::El, body: integer, block: integer, picked: const vector<integer>) -> vector<integer> {
+  if block != body {
+    f = Flow { sure: [], writes: [], needs: [], reads: [] };
+    around(e, f, body, picked);
+    return f.reads;
+  }
+  match e.p.nodes[block] {
+    SBlock { stmts } => {
+      past = [for s in stmts if s > picked[len(picked) - 1]! { s }];
+      flow(e, past).reads
+    },
+    _ => []
+  }
+}
+
+fn around(e: el::El, f: Flow, n: integer, picked: const vector<integer>) {
+  if picked.contains(n) { return; }
+  if e.p.nodes[n] is SBlock {
+    for c in el_length::children_in(e.p, n) { around(e, f, c, picked); }
+    return;
+  }
+  kids = el_length::children_in(e.p, n);
+  if len([for p in picked if holds(e, n, p) { 1 }]) == 0 {
+    walk(e, f, n, false);
+    return;
+  }
+  for c in kids { around(e, f, c, picked); }
+}
+
+fn holds(e: el::El, n: integer, x: integer) -> boolean {
+  n == x || len([for c in el_length::children_in(e.p, n) if holds(e, c, x) { 1 }]) > 0
+}
+
+// Lines `first` to `last` of the file `e` read, as a function `name` and the call that takes their place.
+pub fn function(e: el::El, lines: const vector<text>, name: text, first: integer, last: integer) -> Extract? {
+  if last < first || last > len(lines) || !e.reached || len(e.line_map) > 0 { return null; }
+  body = body_at(e, first);
+  if body < 0 { return null; }
+  block = block_with(e, body, first, last);
+  if block < 0 { return null; }
+  picked = match e.p.nodes[block] { SBlock { stmts } => chosen(e, stmts, first, last), _ => [] };
+  owner = -1;
+  for s in picked {
+    if leaves(e, s, false) { return null; }
+    if owner < 0 { owner = owner_of(e, s); }
+  }
+  // A block's last statement without a `;` is its answer, which a call in its place would have to be too.
+  if owner < 0 || is_answer(e, block, picked[len(picked) - 1]!) { return null; }
+  f = flow(e, picked);
+  vars = el::def(e, owner).variables.variables;
+  before = Flow { sure: [], writes: [], needs: [], reads: [] };
+  written_before(e, before, body, e.p.nodes[picked[0]!].at);
+  behind = read_behind(e, body, block, picked);
+  outs = [for v in f.writes if behind.contains(v) { v }];
+  // One that is answered and not surely written is answered as it was.
+  ins = [for v in f.needs if vars[v]!.argument || before.writes.contains(v) { v }];
+  for v in ins + outs { if el_types::base(vars[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar { return null; } }
+  typed = fn(v: integer) -> text { el_ex_base::display_type_name(e, vars[v]!.type_def[0] ?? ir::TyVoid) };
+  l = lines[first - 1]!;
+  pad = l[0..l.size() - l.trim_start().size()];
+  rebound = [for v in ins if f.writes.contains(v) { "{pad}{vars[v]!.name} = {vars[v]!.name}_in;\n" }].join("");
+  params = [for v in ins { "{vars[v]!.name}{if f.writes.contains(v) { "_in" } else { "" }}: {typed(v)}" }].join(", ");
+  args = [for v in ins { vars[v]!.name }].join(", ");
+  names = [for v in outs { vars[v]!.name }].join(", ");
+  types = [for v in outs { typed(v) }].join(", ");
+  several = len(outs) > 1;
+  answer = if len(outs) == 0 { "" } else if several { " -> ({types})" } else { " -> {types}" };
+  tail = if len(outs) == 0 { "" } else if several { "\n{pad}return ({names});" } else { "\n{pad}return {names};" };
+  bound = if len(outs) == 0 { "" } else if several { "({names}) = " } else { "{names} = " };
+  Extract {
+    made: "fn {name}({params}){answer} {{\n{rebound}{lines[first - 1..last].join("\n")}{tail}\n}}",
+    call: "{pad}{bound}{name}({args});",
+    first: first,
+    last: last
+  }
+}
+
+fn is_answer(e: el::El, block: integer, s: integer) -> boolean {
+  match e.p.nodes[block] {
+    SBlock { stmts } => stmts[len(stmts) - 1]! == s && (match e.p.nodes[s] { SStmt { semi, e: x } => !semi && x != null && !stands_alone(e, x!), _ => false }),
+    _ => false
+  }
+}
+
+fn stands_alone(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] { SFor => true, SWhile => true, SAssign => true, SLet => true, SDestructure => true, SIf { other } => other == null, _ => false }
+}
+
+fn owner_of(e: el::El, n: integer) -> integer {
+  t = e.told[n];
+  if t != null { return t!.owner; }
+  for c in el_length::children_in(e.p, n) {
+    o = owner_of(e, c);
+    if o >= 0 { return o; }
+  }
+  -1
+}
+
+// What is written ahead of the token `upto`.
+fn written_before(e: el::El, f: Flow, n: integer, upto: integer) {
+  for c in el_length::children_in(e.p, n) {
+    if e.p.nodes[c].at >= upto { continue; }
+    match e.p.nodes[c] {
+      SLet => { note(f.writes, local(e, c)); },
+      SAssign { target } => { note(f.writes, local(e, target)); },
+      SDestructure { places } => { for p in places { note(f.writes, local(e, p)); } },
+      SFor { binds, body } => { if body != null { for b in binds { note(f.writes, lang_names::variable_in(e, b, body!)); } } },
+      _ => {}
+    }
+    written_before(e, f, c, upto);
+  }
+}

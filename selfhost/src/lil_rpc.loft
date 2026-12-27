@@ -1,0 +1,412 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — a program debugged by another program (`loft debug --rpc`): a request a line, `{ "id", "req", … }`,
+// answered by `{ "id", "ok", … }` and by what then happens, `{ "event", … }`
+// (doc/claude/plans/16-debugger/PROTOCOL.md).  What the debugged program writes is told as an event too:
+// it never comes between the messages.
+//
+// The debug adapter for editors (`lil_dap`) asks its questions here, so both know one debugger.
+use ir;
+use crt;
+use diagnostics;
+use lil_debug;
+use lil_session;
+use lil_test_run;
+
+// A break point as it was asked for: it is set again in each run.
+struct Asked { file: text, line: integer, condition: text, log: vector<text>, stop: boolean }
+
+pub struct Engine {
+  std: reference<ir::Bundle>,
+  libs: vector<text>,
+  project: text,
+  // The program, "" before one is launched, and its run; `fresh` until that is begun.
+  file: text,
+  ses: lil_debug::Session?,
+  fresh: boolean,
+  breaks: vector<Asked>,
+  // Functions a run stops in as it enters them.
+  pub enters: vector<text>,
+  // How far can be stepped back, 0 while that is not asked for.
+  depth: integer,
+  prompt: lil_session::Prompt?,
+  // What the one that asks wants kept when everything is as it was: `came_back` tells that it is.
+  pub note: text,
+  pub came_back: boolean,
+  // Whether messages are read while the program runs (`lil_debug::Session.listening`).
+  pub listening: boolean,
+}
+
+const DEPTH = 200;
+
+pub fn begin(std: ir::Bundle, libs: vector<text>, project: text) -> Engine {
+  _ = crt::hold_output();
+  Engine { std: std, libs: libs, project: project, file: "", ses: null, fresh: false, breaks: [], enters: [], depth: 0, prompt: null, note: "", came_back: false, listening: false }
+}
+
+// ── What is said ──
+
+fn said(t: text) -> text { json_string(t).to_json() }
+
+fn yes(id: integer, more: text) -> text { "{{\"id\":{id},\"ok\":true{if more == "" { "" } else { ",{more}" }}}}" }
+
+fn no(id: integer, why: text) -> text { "{{\"id\":{id},\"ok\":false,\"error\":{said(why)}}}" }
+
+fn event(name: text, more: text) -> text { "{{\"event\":\"{name}\"{if more == "" { "" } else { ",{more}" }}}}" }
+
+fn output(category: text, t: text) -> text { event("output", "\"category\":\"{category}\",\"text\":{said(t)}") }
+
+fn frame_said(f: const lil_debug::Frame, bare: boolean) -> text {
+  locals = [for n in f.names { "{{\"name\":{said(n)},\"value\":{said(f.values[n#index] ?? "")}}}" }].join(",");
+  // (A caller's line comes before its locals, the innermost's behind them, as they always have.)
+  if bare { "{{\"function\":{said(f.function)},\"line\":{f.line},\"locals\":[{locals}]}}" } else { "{{\"function\":{said(f.function)},\"locals\":[{locals}],\"line\":{f.line}}}" }
+}
+
+fn stands(e: Engine) -> boolean { e.ses != null && !e.fresh && e.ses!.running }
+
+// The function the program stands still in.
+fn frame(e: Engine) -> text {
+  if !stands(e) { return "\"frame\":null"; }
+  all = lil_debug::frames(e.ses!);
+  if len(all) == 0 { "\"frame\":null" } else { "\"frame\":{frame_said(all[0]!, false)}" }
+}
+
+// What a run told, and where it stands or that it ended.
+fn report(e: Engine, why: text, out: &vector<text>) {
+  for l in crt::held_output().split('\n') {
+    if l != "" { out += [output("stdout", l)]; }
+  }
+  for t in lil_debug::traced(e.ses!) { out += [output("trace", t)]; }
+  if !stands(e) {
+    if e.ses!.s.fault != "" { out += [output("stderr", "Error: {e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")]; }
+    lil_debug::close(e.ses!);
+    out += [event("terminated", "")];
+    return;
+  }
+  hit = e.ses!.hit;
+  reason = if len(hit) > 0 { "watch" } else if e.ses!.interrupted { "pause" } else { why };
+  watched = if len(hit) > 0 { ",\"watch\":{{\"label\":{said(hit[0]!)},\"old\":{said(hit[1]!)},\"new\":{said(hit[2]!)}}}" } else { "" };
+  out += [event("stopped", "\"reason\":\"{reason}\",{frame(e)}{watched}")];
+}
+
+// ── Running ──
+
+// The program made ready to run, from `entry`; "" or what is wrong with it.
+fn open(e: Engine, entry: text) -> text {
+  if e.ses != null { lil_debug::close(e.ses!); }
+  why = "";
+  wrong: vector<diagnostics::DiagEntry> = [];
+  at = lil_test_run::canonical_path(e.file);
+  src = file(at).content();
+  if src == null {
+    e.ses = null;
+    return "cannot read file: {e.file}";
+  }
+  e.ses = lil_debug::open_source(e.std, at, src!, e.libs, e.project, why, wrong, entry);
+  if e.ses == null { return if len(wrong) == 0 { why } else { [for d in wrong { diagnostics::to_compact(d) }].join("; ") }; }
+  e.fresh = true;
+  for x in e.breaks { _ = set(e, x); }
+  for f in e.enters { _ = lil_debug::break_in(e.ses!, f, 0, "", []); }
+  ""
+}
+
+fn set(e: Engine, x: const Asked) -> boolean {
+  n = len(e.ses!.breaks);
+  if !lil_debug::break_at(e.ses!, x.file, x.line, x.condition, x.log) { return false; }
+  e.ses!.breaks[n].stops = x.stop;
+  true
+}
+
+fn on(e: Engine, mode: integer) {
+  e.fresh = false;
+  e.ses!.listening = e.listening;
+  _ = lil_debug::resume(e.ses!, mode);
+}
+
+// Runs on from where the program stands.  What is answered when the moment this began in is stepped back
+// to is the answer to that, `id` its own.
+fn go(e: Engine, id: integer, why: text, mode: integer) -> vector<text> {
+  out = [yes(id, "")];
+  if !stands(e) {
+    out += [event("terminated", "")];
+    return out;
+  }
+  e.ses!.reverse = e.depth;
+  on(e, mode);
+  if !e.ses!.came_back {
+    report(e, why, out);
+    return out;
+  }
+  back = json_parse(crt::woken());
+  // Once more, down to the first moment there is.
+  if back.field("all").as_bool() ?? false { crt::step_back(back.to_json()); }
+  e.came_back = true;
+  e.note = back.field("note").as_text() ?? "";
+  taken(e, back.field("breaks"));
+  e.ses!.watches = [];
+  for k in 0..back.field("watches").len() { _ = lil_debug::watch(e.ses!, back.field("watches").item(k).as_text() ?? ""); }
+  again = [yes(back.field("id").as_long() ?? 0, "\"moved\":true")];
+  report(e, "step", again);
+  again
+}
+
+fn back(e: Engine, id: integer, all: boolean) -> vector<text> {
+  if stands(e) {
+    breaks = [for x in e.breaks { "{{\"file\":{said(x.file)},\"line\":{x.line},\"condition\":{said(x.condition)},\"log\":[{[for l in x.log { said(l) }].join(",")}],\"stop\":{x.stop}}}" }].join(",");
+    watches = [for w in lil_debug::watched(e.ses!) { said(w) }].join(",");
+    crt::step_back("{{\"id\":{id},\"all\":{all},\"note\":{said(e.note)},\"breaks\":[{breaks}],\"watches\":[{watches}]}}");
+  }
+  // (There is nothing before this.)
+  out = [yes(id, "\"moved\":false")];
+  if e.ses == null {
+    out += [event("terminated", "")];
+  } else {
+    e.ses!.notes = [];
+    e.ses!.hit = [];
+    report(e, "step", out);
+  }
+  out
+}
+
+// ── Break points ──
+
+// The break points of a request in place of those there were; for each whether it can ever be met.
+fn taken(e: Engine, asked: const JsonValue) -> vector<text> {
+  e.breaks = [];
+  if e.ses != null { e.ses!.breaks = []; }
+  out: vector<text> = [];
+  if asked.kind() != "JArray" { return out; }
+  for k in 0..asked.len() {
+    b = asked.item(k);
+    nr = b.field("line").as_long();
+    if nr == null { continue; }
+    log = b.field("log");
+    x = Asked {
+      file: b.field("file").as_text() ?? "",
+      line: nr!,
+      condition: b.field("condition").as_text() ?? "",
+      log: if log.kind() == "JString" { [log.as_text() ?? ""] } else if log.kind() == "JArray" { [for i in 0..log.len() { log.item(i).as_text() ?? "" }] } else { [] },
+      stop: b.field("stop").as_bool() ?? true
+    };
+    e.breaks += [x];
+    out += ["{{\"line\":{nr},\"verified\":{e.ses != null && set(e, x)}}}"];
+  }
+  if e.ses != null {
+    for f in e.enters { _ = lil_debug::break_in(e.ses!, f, 0, "", []); }
+  }
+  out
+}
+
+// ── The rest ──
+
+fn level(l: integer) -> text { diagnostics::level_name(l).to_lowercase() }
+
+fn found(at: text, all: const vector<diagnostics::DiagEntry>) -> text {
+  items = [for d in all { "{{\"line\":{d.line},\"col\":{d.col},\"level\":\"{level(d.level)}\",\"code\":{if d.code == "" { "null" } else { said(d.code) }},\"message\":{said(d.message)}}}" }].join(",");
+  event("diagnostics", "\"file\":{said(at)},\"items\":[{items}]")
+}
+
+fn compile(e: Engine, id: integer, at: text) -> vector<text> {
+  src = file(lil_test_run::canonical_path(at)).content();
+  if src == null { return [no(id, "cannot read file: {at}")]; }
+  read = lil_test_run::read_in_memory(e.std, src!, at, e.libs, e.project, telling: true);
+  [yes(id, ""), found(at, read.diags.entries)]
+}
+
+// The entry a line of `diagnostics::to_compact` tells.
+fn entry_of(l: text) -> diagnostics::DiagEntry {
+  how = diagnostics::compact_level(l);
+  at = l.rfind(" at ") ?? -1;
+  tail: vector<text> = if at < 0 { [] } else { [for x in l[at + 4..l.size()].split(':') { x }] };
+  head = if at < 0 { l } else { l[0..at] };
+  from = head.find(": ") ?? -2;
+  open_at = head.find("[") ?? head.size();
+  n = len(tail);
+  diagnostics::DiagEntry {
+    level: if how < 0 { diagnostics::DG_ERROR } else { how },
+    code: if open_at < from { head[open_at + 1..from - 1] } else { "" },
+    message: head[from + 2..head.size()],
+    file: "",
+    line: if n < 3 { 1 } else { tail[n - 2]! as integer ?? 1 },
+    col: if n < 3 { 1 } else { tail[n - 1]! as integer ?? 1 }
+  }
+}
+
+// What is typed at a prompt: at the frame while the program stands still, in a session of its own
+// otherwise.
+fn typed(e: Engine, id: integer, input: text) -> vector<text> {
+  if stands(e) { return [yes(id, "\"context\":\"frame\",\"value\":{lil_debug::ask_json(e.ses!, input)}")]; }
+  _ = crt::held_output();
+  if e.prompt == null { e.prompt = lil_session::begin(e.std, e.libs, e.project); }
+  t = lil_session::Turn {};
+  made = lil_session::started(e.prompt!, input, t);
+  if made != null {
+    lil_session::run(e.prompt!, made!, t);
+    lil_debug::close(made!);
+  }
+  out = crt::held_output();
+  told = if t.how == lil_session::MORE { ",\"more\":true" } else { "" };
+  told += if out == "" { "" } else { ",\"output\":{said(out)}" };
+  answers = [yes(id, "\"context\":\"top\"{told}")];
+  if t.how == lil_session::WRONG { answers += [found("<repl>", [for l in t.told.split('\n') if l != "" { entry_of(l) }])]; }
+  answers
+}
+
+// The line of each function of `src`, by its name.
+fn line_of(src: text, name: text) -> integer {
+  for l in src.split('\n') {
+    if l.trim().starts_with("fn {name}(") || l.trim().starts_with("pub fn {name}(") { return l#index + 1; }
+  }
+  1
+}
+
+fn tests(e: Engine, id: integer, at: text) -> vector<text> {
+  path = lil_test_run::canonical_path(at);
+  src = file(path).content();
+  if src == null { return [no(id, "cannot read file: {at}")]; }
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  rep = lil_test_run::run_pure_file(e.std, path, e.libs, e.project, false, bases);
+  _ = crt::held_output();
+  out = [yes(id, "")];
+  passed = 0;
+  failed = 0;
+  for t in rep.outcomes {
+    if t.ignored { continue; }
+    if t.passed { passed += 1; } else { failed += 1; }
+    said_why = said(if t.message == "" { "runtime error" } else { t.message });
+    why_not = if t.passed { "" } else { ",\"message\":{said_why}" };
+    out += [event("testResult", "\"name\":{said(t.fn_name)},\"passed\":{t.passed},\"line\":{line_of(src!, t.fn_name)}{why_not}")];
+  }
+  if len(rep.outcomes) == 0 && rep.failed + rep.stop_code > 0 {
+    failed = 1;
+    first = if len(rep.found) > 0 { rep.found[0]!.line } else { 1 };
+    why = if len(rep.found) > 0 { [for d in rep.found if d.level >= diagnostics::DG_ERROR { diagnostics::to_compact(d) }].join("; ") } else { rep.stop_reason };
+    out += [event("testResult", "\"name\":\"(compile)\",\"passed\":false,\"line\":{first},\"message\":{said(why)}")];
+  }
+  out += [event("testSummary", "\"passed\":{passed},\"failed\":{failed}")];
+  out
+}
+
+// ── The requests ──
+
+// Answers one request; `leaving` when there are to be no more.
+pub fn drive(e: Engine, line: text, leaving: &boolean) -> vector<text> {
+  leaving = false;
+  e.came_back = false;
+  q = json_parse(line);
+  if q.kind() != "JObject" { return [no(0, "bad json: {json_errors()}")]; }
+  id = q.field("id").as_long() ?? 0;
+  req = q.field("req").as_text() ?? "";
+  at = q.field("file").as_text() ?? "";
+  match req {
+    "launch" => {
+      e.file = at;
+      wrong = open(e, "main");
+      [if wrong == "" { yes(id, "") } else { no(id, wrong) }]
+    }
+    "run" => {
+      entry = q.field("entry").as_text() ?? "main";
+      wrong = if e.file == "" { "no program is launched" } else if e.fresh && entry == "main" { "" } else { open(e, entry) };
+      if wrong != "" { return [no(id, wrong), event("terminated", "")]; }
+      out = [yes(id, "")];
+      // (There is nothing to step back to before a run's first stop.)
+      e.ses!.reverse = 0;
+      on(e, lil_debug::ON);
+      report(e, "breakpoint", out);
+      out
+    }
+    "continue" => go(e, id, "breakpoint", lil_debug::ON),
+    "stepIn" => go(e, id, "step", lil_debug::INTO),
+    "stepOver" => go(e, id, "step", lil_debug::OVER),
+    "stepOut" => go(e, id, "step", lil_debug::OUT),
+    "setReverse" => {
+      wanted = env_variable("LOFT_REVERSE_DEPTH") as integer? ?? DEPTH;
+      e.depth = if !(q.field("on").as_bool() ?? true) { 0 } else if wanted > 0 { wanted } else { DEPTH };
+      [yes(id, "")]
+    }
+    "stepBack" => back(e, id, q.field("all").as_bool() ?? false),
+    "setBreakpoints" => {
+      named: vector<text> = [];
+      all = q.field("breakpoints");
+      asked: vector<text> = [];
+      if all.kind() == "JArray" {
+        for k in 0..all.len() {
+          b = all.item(k).to_json();
+          asked += ["{b[0..b.size() - 1]},\"file\":{said(at)}}}"];
+        }
+      }
+      named = taken(e, json_parse("[{asked.join(",")}]"));
+      [yes(id, "\"breakpoints\":[{named.join(",")}]")]
+    }
+    "setWatch" => {
+      ok = stands(e) && lil_debug::watch(e.ses!, q.field("expr").as_text() ?? "");
+      [if ok { yes(id, "") } else { no(id, "not a watchable scalar region") }]
+    }
+    "clearWatch" => {
+      if e.ses != null { e.ses!.watches = []; }
+      [yes(id, "")]
+    }
+    "eval" => [yes(id, "\"value\":{if stands(e) { lil_debug::ask_json(e.ses!, q.field("expr").as_text() ?? "") } else { "null" }}")],
+    "setValue" => {
+      why = "";
+      ok = stands(e) && lil_debug::edit(e.ses!, q.field("target").as_text() ?? "", q.field("value").as_text() ?? "", why);
+      [if ok { yes(id, frame(e)) } else { no(id, "edit rejected") }]
+    }
+    "undo" => [if stands(e) && lil_debug::revert(e.ses!, false) { yes(id, frame(e)) } else { no(id, "nothing to do") }],
+    "redo" => [if stands(e) && lil_debug::revert(e.ses!, true) { yes(id, frame(e)) } else { no(id, "nothing to do") }],
+    "stackTrace" => {
+      all = if stands(e) { [for f in lil_debug::frames(e.ses!) { frame_said(f, true) }].join(",") } else { "" };
+      [yes(id, "{frame(e)},\"frames\":[{all}]")]
+    }
+    "replEval" => typed(e, id, q.field("input").as_text() ?? ""),
+    "compile" => compile(e, id, at),
+    "runTests" => tests(e, id, at),
+    "disconnect" => {
+      leaving = true;
+      [yes(id, "")]
+    }
+    _ => [no(id, "unknown request: {req}")]
+  }
+}
+
+// The messages that came while the program ran, handed over.
+pub fn heard(e: Engine) -> vector<text> {
+  if e.ses == null { return []; }
+  out = [for m in e.ses!.heard if m != "" { m }];
+  e.ses!.heard = [];
+  out
+}
+
+pub fn finish(e: Engine) {
+  if e.ses != null { lil_debug::close(e.ses!); }
+}
+
+// The next line of the input; null at its end.
+fn next_line() -> text? {
+  bytes: vector<u8> = [];
+  b = crt::input_byte();
+  if b < 0 { return null; }
+  #ends "a byte of the input is taken for each round"
+  while b >= 0 && b != 10 {
+    bytes += [(b & 255) as u8];
+    b = crt::input_byte();
+  }
+  text_from_bytes(bytes)
+}
+
+// `loft debug --rpc`: requests from the input until it ends or one says `disconnect`.
+pub fn serve(std: ir::Bundle, libs: vector<text>, project: text) -> integer {
+  e = begin(std, libs, project);
+  leaving = false;
+  #ends "a line of the input is taken for each round, and its end answers"
+  while !leaving {
+    line = next_line();
+    if line == null { break; }
+    if line!.trim() == "" { continue; }
+    for m in drive(e, line!, leaving) { crt::tell_past("{m}\n"); }
+  }
+  finish(e);
+  0
+}

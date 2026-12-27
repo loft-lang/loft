@@ -1,0 +1,332 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F51 — `loft debug <file>:<line>`, by the loft this test runs on: where the program stops, what its
+// frame shows, what an expression typed there answers, and what an edit does to the run that goes on.
+//
+// CHANNEL: the lines typed at the prompt and what each is answered.  An edit is judged by what the
+// program computes with it afterwards, not by the frame saying so.
+//
+// The test stops at its first line where there is no shell.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+// Program `src` run to line `line`, then every line of `typed`: all the debugger told, then the values it
+// answered, each written `= v`.
+fn drive(src: text, line: integer, typed: vector<text>) -> text {
+  drive_with(src, line, "", typed)
+}
+
+fn drive_with(src: text, line: integer, library: text, typed: vector<text>) -> text {
+  d = "{temp_dir() ?? "."}/loft-debug-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  assert(file("{d}/prog.loft").write(src).ok(), d);
+  assert(mkdir_all("{d}/lib").ok(), d);
+  if library != "" { assert(file("{d}/lib/debugged.loft").write(library).ok(), d); }
+  run: process::Command = "{process::path(beside())} debug {process::args(["{d}/prog.loft:{line}"])} --lib {process::path("{d}/lib")}";
+  r = run.run(input: "{typed.join("\n")}\n:quit\n", timeout: 120000);
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+  out = r.stderr;
+  for l in r.stdout.split('\n') {
+    if l != "" { out += "\n= {l}"; }
+  }
+  "{out}\n"
+}
+
+fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in:\n{whole}"); }
+
+fn hasnt(whole: text, part: text) { assert(!whole.contains(part), "`{part}` is in:\n{whole}"); }
+
+fn times(whole: text, part: text) -> integer { len(whole.split_text(part)) - 1 }
+
+const LOOP = "fn main() {{\n  total = 0;\n  for i in 0..4 {{\n    k = i + 1;\n    step = k * 10;\n    total = total + step;\n  }}\n  assert(total == 100, \"loop\")\n}}\n";
+
+const KINDS = "enum Hue {{ Red, Green }}\nenum Shape {{ Dot, Box {{ w: integer }} }}\nstruct In {{ v: integer }}\nstruct Pt {{ x: integer, y: integer, name: text, inner: In }}\nstruct Row {{ key: text, n: integer }}\nstruct Tab {{ rows: hash<Row[key]> }}\nfn adds(p: Pt) -> integer {{ p.x + p.y + p.inner.v }}\nfn main() {{\n  n = 7;\n  f = 1.0;\n  t = \"a{{n}}b\";\n  h = Green;\n  s = Box {{ w: 3 }};\n  p = Pt {{ x: 1, y: 2, name: \"p\", inner: In {{ v: 4 }} }};\n  v = [10, 20, 30];\n  tab = Tab {{ rows: [] }};\n  tab.rows += [Row {{ key: \"one\", n: 1 }}];\n  small: u8 = 9;\n  no: integer? = null;\n  got = \"{{n}} {{f}} {{t}} {{h}} {{s}} {{adds(p)}} {{p.name}} {{v}} {{tab.rows[\"one\"]?.n ?? 0}} {{small}} {{no ?? 5}}\";\n  print(got);\n  n += 1;\n}}\n";
+const BUMP = "struct Counter {{ n: integer }}\nfn bump(c: Counter) -> integer {{\n  c.n = c.n + 1;\n  c.n = c.n + 10;\n  c.n\n}}\nfn main() {{\n  c = Counter {{ n: 5 }};\n  r = bump(c);\n  assert(r == 16, \"{{r}}\");\n}}\n";
+const HEAP = "struct Pt {{ x: integer, y: integer }}\n\nfn bump(p: Pt) -> integer {{\n  inner = p.x + 1;\n  return inner;\n}}\n\nfn main() {{\n  pt = Pt {{ x: 5, y: 6 }};\n  a = bump(pt);\n  b = pt.x + a;\n  assert(b > 0, \"ok\")\n}}\n";
+const SMALL = "enum Col {{ Red, Blue }}\nstruct Tree {{ key: integer, left: Tree? }}\nstruct Row {{ k: integer }}\nfn add(a: integer, b: integer) -> integer {{\n  a + b\n}}\nfn pick(b: boolean) -> integer {{\n  if b {{ 111 }} else {{ 222 }}\n}}\nfn same(n: integer) -> integer {{\n  n\n}}\nfn depth(t: Tree) -> integer {{\n  m = t.key;\n  m * 0 + t.key + t.left!.key\n}}\nfn absent() -> integer {{\n  ni: integer? = null; vi: integer? = 42;\n  nc: character? = null; vc: character? = 'x';\n  nt: text? = null; et: text? = \"\";\n  ne: Col? = null; low: integer? = -9223372036854775807;\n  all = \"{{ni ?? 0}}{{vi ?? 0}}{{nc ?? '?'}}{{vc ?? '?'}}{{nt ?? \"\"}}{{et ?? \"\"}}{{ne ?? Red}}{{low ?? 0}}\";\n  size(all)\n}}\nfn upper(seed: text) -> text {{\n  s = seed;\n  a = s.to_uppercase();\n  b = a;\n  \"{{s}}{{a}}{{b}}\"\n}}\nfn main() {{\n  println(\"{{add(40, 2)}} {{pick(true)}} {{same(7)}}\");\n  println(\"{{depth(Tree {{ key: 1, left: Tree {{ key: 2 }} }})}}\");\n  println(\"{{absent()}} {{upper(\"world\")}}\");\n}}\n";
+const WHOLE = "struct Point {{ x: integer, y: integer }}\nstruct Line {{ a: Point, b: Point }}\nstruct Tagged {{ name: text, n: integer }}\nfn shapes(ln: Line, v: vector<integer>, t: Tagged, keep: Point) -> integer {{\n  ln.a.x + v[0] + t.n + keep.x\n}}\nfn swapped(pt: Point) -> integer {{\n  pt.x * 10 + pt.y\n}}\nfn target(x: integer) -> integer {{\n  x + 1\n}}\nfn apply(f: fn(integer) -> integer, n: integer) -> integer {{\n  f(n)\n}}\nfn main() {{\n  println(\"{{shapes(Line {{ a: Point {{ x: 1, y: 2 }}, b: Point {{ x: 3, y: 4 }} }}, [10, 20, 30], Tagged {{ name: \"a\", n: 5 }}, Point {{ x: 7, y: 8 }})}}\");\n  println(\"{{swapped(Point {{ x: 3, y: 4 }})}}\");\n  println(\"{{apply(target, 5)}}\");\n}}\n";
+const NULLABLES = "struct P {{ a: integer, b: text }}\nenum Col {{ Red, Green }}\nfn pick(a: integer?, f: float?, b: boolean?, c: character?, z: integer?) -> text {{\n  \"{{a ?? -1}}|{{f ?? -1.0}}|{{b ?? false}}|{{c ?? 'q'}}|{{z ?? -9}}\"\n}}\nfn probe() -> integer {{\n  nf: float? = null; vf: float? = 1.5; ns: single? = null; vs: single? = 2.5f;\n  nb: boolean? = null; vb: boolean? = true; vt: text? = \"hi\";\n  np: P? = null; vp: P? = P {{ a: 1, b: \"x\" }}; ve: Col? = Col.Green;\n  nh: hash<P[a]>? = null;\n  all = \"{{nf ?? 0.0}}{{vf ?? 0.0}}{{ns ?? 0.0f}}{{vs ?? 0.0f}}{{nb ?? false}}{{vb ?? false}}{{vt ?? \"\"}}{{(np ?? P {{}}).a}}{{(vp ?? P {{}}).a}}{{ve ?? Col.Red}}\";\n  size(all) + if nh == null {{ 0 }} else {{ 1 }}\n}}\nfn main() {{\n  println(\"{{pick(null, null, null, null, 5)}}\");\n  println(\"{{probe()}}\");\n}}\n";
+const CALLS = "fn f(n: integer) -> integer {{\n  n + 100\n}}\nfn main() {{\n  a = f(1);\n  a += f(2);\n  a += f(3);\n  a += f(4);\n  assert(a == 410, \"{{a}}\");\n}}\n";
+const LIB = "use debugged::*;\nfn local_double(n: integer) -> integer {{ return n * 2; }}\nfn main() {{\n  base = 5;\n  v = 0;\n  v = seven() + base;\n  assert(v == 12, \"lib call\")\n}}\n";
+const TEXTS = "fn say(who: text) -> text {{\n  hail = \"hi {{who}}\";\n  \"{{hail}}!\"\n}}\nfn main() {{\n  r = say(\"you\");\n  assert(r == \"hi you!\", \"said {{r}}\");\n}}\n";
+
+fn test_a_program_stops_at_the_line_and_runs_on() {
+  o = drive("fn helper(n: integer) -> integer {{\n  n * 2\n}}\nfn main() {{\n  a = helper(21);\n  assert(a == 42, \"ok\")\n}}\n", 2, ["n", "n + 1", ":continue"]);
+  has(o, "⏸ paused in helper | n = 21\n");
+  has(o, "▶ resumed — run finished\n");
+  has(o, "\n= 21\n= 22\n");
+}
+
+// The slots of one frame are shared: what a name says must be its own value or why there is none.
+fn test_a_frame_shows_what_it_holds() {
+  l5 = drive(LOOP, 5, []);
+  has(l5, "k = 1");
+  has(l5, "step = <unset>");
+  l6 = drive(LOOP, 6, ["k", "k = 42"]);
+  has(l6, "step = 10");
+  has(l6, "i = 0");
+  // A debugger that gives each local a slot of its own has the value still.
+  if l6.contains("k = <") {
+    has(l6, "k = <reused by step>");
+    has(l6, "slot was reused by `step`");
+    has(l6, "can't set it:");
+  } else {
+    has(l6, "k = 42");
+  }
+  l8 = drive(LOOP, 8, [":vars all", "i", "nosuchname"]);
+  has(l8, "total = 100");
+  hasnt(l8, "step ");
+  hasnt(l8, "k = ");
+  has(l8, "`i` is a local of this function but is not in scope at this line");
+  has(l8, "couldn't evaluate `nosuchname`");
+}
+
+fn test_a_value_of_every_kind() {
+  o = drive(KINDS, 20, ["p", "p.inner", "v", "v[1]", "s", "h", "adds(p)", "t", "small", "no", "f", "h == Red"]);
+  has(o, "n = 7");
+  has(o, "f = 1.0");
+  has(o, "t = \"a7b\"");
+  has(o, "h = Hue.Green");
+  has(o, "s = Box{{w:3}}");
+  has(o, "p = Pt{{x:1,y:2,name:\"p\",inner:In{{v:4}}}}");
+  has(o, "v = [10,20,30]");
+  has(o, "small = 9");
+  has(o, "no = null");
+  has(o, "= Pt{{x:1,y:2,name:\"p\",inner:In{{v:4}}}}");
+  has(o, "= In{{v:4}}");
+  has(o, "= 20");
+  has(o, "= 7");
+  has(o, "= 1.0");
+  has(o, "= false");
+}
+
+fn test_an_edit_is_what_the_program_goes_on_with() {
+  o = drive(KINDS, 20, ["n = 70", "f = 2.5", "t = \"x{{n}}\"", "h = Red", "p.x = 100", "p.inner.v = 1000", "v[1] = 21", "small = 200", "no = 6", ":next"]);
+  hasnt(o, "couldn't");
+  has(o, "got = \"70 2.5 x70 Red Box {{w:3}} 1102 p [10,21,30] 1 200 6\"");
+}
+
+// Nothing is written, and there is nothing to take back.
+fn test_an_edit_that_cannot_be_made() {
+  o = drive(KINDS, 20, ["n = \"a\"", "p.nope = 1", "v[9] = 1", "nope = 1", "h = Blue", "n = null", ":undo"]);
+  assert(times(o, "couldn't set") == 6, o);
+  has(o, "no edits to undo at this pause");
+}
+
+fn test_a_text_that_was_passed_and_one_that_was_made() {
+  o = drive(TEXTS, 2, ["who = \"me\"", ":finish", ":next", "r"]);
+  has(o, "= \"hi me!\"");
+  o2 = drive(TEXTS, 3, ["hail = \"hello\"", ":undo", ":redo", ":finish", ":next", "r"]);
+  has(o2, "= \"hello!\"");
+}
+
+// Into a call, out of it, over the next.
+fn test_stepping() {
+  o = drive(CALLS, 5, [":step", ":finish", ":next", ":next"]);
+  assert(times(o, "paused in main") == 4 && times(o, "paused in f") == 1, o);
+  has(o, "a = 101");
+  has(o, "a = 203");
+}
+
+// Does this loft take a break point at a stop, and write a text inside a record?  The debugger of the
+// Rust compiler does neither, and gets neither before it goes.
+fn takes_more() -> boolean { !drive(CALLS, 5, [":break f"]).contains("couldn't evaluate `:break f`") }
+
+fn test_an_edit_of_a_text_field_and_of_a_variant() {
+  if !takes_more() { return; }
+  o = drive(KINDS, 20, ["p.name = \"q\"", "s = Dot", "t = \"x\\\"{{n}}\"", ":next", "got", "tab.rows", "f / 2.0"]);
+  has(o, "x\\\"7 Green Dot 7 q [10,20,30]");
+  has(o, "= [Row{{key:\"one\",n:1}}]");
+  has(o, "= 0.5");
+}
+
+// One that cannot be answered stops, and says so once: passing by would be a break that never fires.
+fn test_a_condition_decides() {
+  if !takes_more() { return; }
+  yes = drive(LOOP, 2, [":break 6 if total == 10", ":continue"]);
+  has(yes, "total = 10");
+  hasnt(yes, "cannot be evaluated");
+  no = drive(LOOP, 2, [":break 6 if total == 999", ":continue"]);
+  assert(times(no, "paused") == 1, no);
+  hasnt(no, "cannot be evaluated");
+  bad = drive(LOOP, 2, [":break 6 if k == 2", ":continue"]);
+  assert(times(bad, "paused in main") == 2, bad);
+  has(bad, "cannot be evaluated");
+  one = drive(CALLS, 5, [":break f if n == 3", ":continue", "n", ":continue"]);
+  assert(times(one, "paused in f") == 1, one);
+  has(one, "= 3");
+  has(one, "run finished");
+}
+
+fn test_a_trace_tells_and_goes_on() {
+  if !takes_more() { return; }
+  o = drive(CALLS, 5, [":trace f n", ":continue"]);
+  assert(times(o, "paused") == 1, o);
+  has(o, "⤳ trace | n = 1, n = 2, n = 3, n = 4");
+}
+
+fn test_a_watch_stops_where_the_value_changes() {
+  o = drive(BUMP, 3, [":watch c", ":watch c.n", ":continue", ":continue", ":continue"]);
+  has(o, "can't watch `c`");
+  has(o, "⏯ watchpoint: c.n changed 5 → 6");
+  has(o, "⏯ watchpoint: c.n changed 6 → 16");
+  has(o, "run finished");
+  v = drive("fn edit(v: vector<integer>) -> integer {{\n  v[0] = 99;\n  v[0]\n}}\nfn main() {{\n  assert(edit([10, 20, 30]) == 99, \"edit\");\n}}\n", 2, [":watch v[0]", ":continue"]);
+  has(v, "⏯ watchpoint: v[0] changed 10 → 99");
+}
+
+fn test_an_undo_holds_as_long_as_the_place_does() {
+  c1 = drive(LOOP, 6, ["total = 99", ":next", ":undo"]);
+  has(c1, "total = 99");
+  assert(times(c1, "total = 0") >= 2, c1);
+  c2 = drive(LOOP, 5, ["k = 7", ":next", ":undo"]);
+  if c2.contains("stack slot is now") {
+    has(c2, "`k`'s stack slot is now `step`'s");
+    has(c2, "nothing to undo here");
+  } else {
+    assert(times(c2, "k = 1") >= 2, c2);
+  }
+  has(c2, "step = 70");
+  c6 = drive(LOOP, 5, ["i = 2", ":next", ":undo"]);
+  has(c6, "i = 2");
+  hasnt(c6, "no longer undoable");
+  assert(times(c6, "i = 0") >= 2, c6);
+}
+
+// A record stays where it is when the frame that wrote it is gone; a local does not.
+fn test_an_undo_of_a_field_outlives_the_step() {
+  c3 = drive(HEAP, 10, ["pt.x = 40", ":next", ":undo"]);
+  has(c3, "Pt{{x:40,y:6}}");
+  has(c3, "a = 41");
+  assert(times(c3, "Pt{{x:5,y:6}}") >= 2, c3);
+  c4 = drive(HEAP, 5, ["inner = 99", ":finish", ":undo"]);
+  has(c4, "inner = 99");
+  has(c4, "the frame it was made in has returned");
+  c5 = drive(HEAP, 5, ["p.x = 40", ":finish", ":undo"]);
+  hasnt(c5, "no longer undoable");
+  assert(times(c5, "Pt{{x:5,y:6}}") >= 1, c5);
+}
+
+fn test_a_library() {
+  o = drive_with(LIB, 6, "pub fn seven() -> integer {{ 7 }}\n", ["base", "local_double(base)", "seven()", "v = local_double(base)", "v = seven() + base"]);
+  hasnt(o, "couldn't");
+  has(o, "= 10");
+  has(o, "= 7");
+  has(o, "v = 10");
+  has(o, "v = 12");
+  gone = drive(LIB, 6, []);
+  hasnt(gone, "paused");
+  has(gone, "not found");
+}
+
+// A local called as a command is the local; the colon says which was meant.
+fn test_a_name_of_a_command() {
+  o = drive("fn main() {{\n  n = 4;\n  c = 5;\n  assert(n + c == 9, \"sum\");\n}}\n", 3, ["n", ":n"]);
+  has(o, "= 4");
+  has(o, "paused in main | n = 4, c = 5");
+}
+
+fn test_a_program_that_fails() {
+  o = drive("fn main() {{\n  n = 4;\n  assert(n > 5, \"too few\");\n}}\n", 2, [":continue"]);
+  has(o, "runtime error in the paused run:");
+  has(o, "too few");
+}
+
+fn test_what_cannot_be_debugged() {
+  has(drive("fn f() {{\n  println(\"f\");\n}}\n", 2, []), "has no `main()` to run under the debugger");
+  has(drive(LOOP, 1, []), "Breakable lines: 2, 3, 4, 5, 6, 8");
+  hasnt(drive("fn main() {{\n  nope();\n}}\n", 2, []), "break at");
+}
+
+// Every line a value is read on can be stopped at, with arithmetic on it or without.
+fn test_a_stop_in_any_function() {
+  o = drive(SMALL, 5, []);
+  has(o, "paused in add | a = 40, b = 2");
+  o1 = drive(SMALL, 8, []);
+  has(o1, "paused in pick | b = true");
+  o2 = drive(SMALL, 11, []);
+  has(o2, "paused in same | n = 7");
+  o3 = drive(SMALL, 28, []);
+  has(o3, "seed = \"world\"");
+  has(o3, "s = \"world\"");
+  has(o3, "a = \"WORLD\"");
+}
+
+// Absent reads `null`, never the type nor the bits that say so; the values next to those bits are values.
+fn test_absent_values() {
+  o = drive(SMALL, 23, []);
+  has(o, "ni = null");
+  has(o, "vi = 42");
+  has(o, "nc = null");
+  has(o, "vc = 'x'");
+  has(o, "nt = null");
+  has(o, "et = \"\"");
+  has(o, "ne = null");
+  has(o, "low = -9223372036854775807");
+}
+
+fn test_an_edit_inside_a_record_of_its_own_type() {
+  o = drive(SMALL, 14, ["t.left.key = 9", "t.nope.key = 1", "t.left.nope = 1", "m.key = 1", ":continue"]);
+  has(o, "left:Tree{{key:9");
+  has(o, "\n= 10\n");
+  assert(times(o, "couldn't set") == 3, o);
+}
+
+fn test_an_edit_of_an_element_that_cannot_be_made() {
+  o = drive(KINDS, 20, ["v[-1] = 9", "n[0] = 9", "v[0] = \"a\"", "v[0] = 42", ":next"]);
+  assert(times(o, "couldn't") == 3, o);
+  has(o, "[42,20,30] 1 9 5\"");
+}
+
+fn test_a_whole_record() {
+  o = drive(HEAP, 10, ["pt = Pt {{ x: 7, y: 8 }}", ":undo", ":redo", ":next", ":next"]);
+  has(o, "a = 8");
+  has(o, "b = 15");
+}
+
+// A whole value is written into the place it had: what lies beside it keeps its value.
+fn test_an_edit_of_a_whole_value() {
+  o = drive(WHOLE, 5, ["ln = Line {{ a: Point {{ x: 100, y: 2 }}, b: Point {{ x: 3, y: 4 }} }}", "v = [40, 50, 60]", "t = Tagged {{ name: \"hello\", n: 9 }}", "ln.a.x + 1", "v[2] + 1", "t.name", "keep.x + 1", ":continue"]);
+  hasnt(o, "couldn't");
+  has(o, "\n= 101\n= 61\n= \"hello\"\n= 8\n");
+  has(o, "\n= 156\n");
+}
+
+// The new value may be made of the old one; a value of another type writes nothing.
+fn test_a_whole_value_made_of_itself() {
+  o = drive(WHOLE, 8, ["pt = Point {{ x: pt.y, y: pt.x }}", "pt = nosuchlocal", "pt = 42", ":continue"]);
+  assert(times(o, "couldn't") == 2, o);
+  has(o, "\n= 43\n");
+}
+
+fn test_a_stop_in_a_function_called_through_a_value() {
+  o = drive(WHOLE, 11, []);
+  has(o, "paused in target | x = 5");
+}
+
+fn test_an_undo_and_a_redo_of_every_kind_of_place() {
+  o = drive(WHOLE, 5, ["v[0] = 99", ":undo", "v[0]", ":redo", "v[0]", "t.n = 77", ":undo", "t.n", ":redo", "t.n", "keep = Point {{ x: 11, y: 21 }}", ":undo", "keep.x", ":redo", "keep.x", "t.name"]);
+  has(o, "\n= 10\n= 99\n= 5\n= 77\n= 7\n= 11\n= \"a\"\n");
+}
+
+// Absent to present, present to absent, for each scalar; and one of the wrong type.
+fn test_an_edit_of_a_nullable() {
+  o = drive(NULLABLES, 4, ["a = 42", "f = 2.5", "b = true", "c = 'x'", "z = null", "a = \"t\"", ":continue"]);
+  assert(times(o, "couldn't") == 1, o);
+  has(o, "\n= 42|2.5|true|x|-9\n");
+}
+
+fn test_nullables_of_every_type() {
+  o = drive(NULLABLES, 12, ["nf", "vf", "ns", "vs", "nb", "vb", "vt", "np", "vp", "ve", "nh", "nosuch + 1"]);
+  has(o, "\n= null\n= 1.5\n= null\n= 2.5f\n= null\n= true\n= \"hi\"\n= null\n= P{{a:1,b:\"x\"}}\n= Col.Green\n");
+  has(o, "nh = null");
+  has(o, "couldn't evaluate `nosuch + 1`");
+}

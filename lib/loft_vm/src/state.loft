@@ -1160,7 +1160,7 @@ pub fn raise_recoverable(self: State, what: text) {
 }
 
 // The reference in the frame slot at byte `at`.
-fn ref_at(self: State, at: integer) -> DbRef {
+pub fn ref_at(self: State, at: integer) -> DbRef {
   // Three raw words of the slot, the store number its low 16 bits (`crt::place_ref`).
   DbRef { store_nr: crt::stack_get(4, self.stk, at) & 65535, rec: crt::stack_get(4, self.stk, at + 4), pos: crt::stack_get(4, self.stk, at + 8) }
 }

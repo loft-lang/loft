@@ -1,0 +1,441 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — what an editor asks of one file that is open in it: what stands under the cursor, what the file
+// declares, what a word can become, the type of a local that names none, the colour of a name.  Lines and
+// columns count from 1, columns in characters.
+use diagnostics;
+use doc_page;
+use el;
+use el_ex_base;
+use el_ex_substitute;
+use el_types;
+use ir;
+use lang_names;
+use lil_api_surface;
+use script;
+use syntax::*;
+
+// ── Lines and words ──
+
+pub fn in_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
+
+pub struct Word { pub name: text, pub from: integer, pub upto: integer }
+
+// The name at the cursor or just before it, with where it stands (from 0, in characters); null for none.
+pub fn word_at(lines: const vector<text>, line: integer, col: integer) -> Word? {
+  if line < 1 || line > len(lines) { return null; }
+  cs = [for c in lines[line - 1]! { c }];
+  if len(cs) == 0 { return null; }
+  at = min(max(col - 1, 0), len(cs) - 1);
+  if !in_word(cs[at]!) {
+    if at == 0 || !in_word(cs[at - 1]!) { return null; }
+    at -= 1;
+  }
+  from = at;
+  #decreases from
+  while from > 0 && in_word(cs[from - 1]!) { from -= 1; }
+  upto = at + 1;
+  #decreases len(cs) - upto
+  while upto < len(cs) && in_word(cs[upto]!) { upto += 1; }
+  Word { name: lines[line - 1]!.char_slice(from, upto), from: from, upto: upto }
+}
+
+fn last_part(name: text) -> text { name[(name.rfind(".") ?? -1) + 1..name.size()] }
+
+// ── What a definition is ──
+
+pub struct Card {
+  pub name: text,
+  pub signature: text,
+  pub doc: vector<text>,
+  // The file it is declared in, "" for the one that is open.
+  pub place: text,
+  pub line: integer,
+  pub col: integer,
+}
+
+fn marker(t: text) -> text {
+  i = 1;
+  #decreases t.size() - i
+  while i < t.size() && in_word(t[i]) { i += 1; }
+  t[1..i]
+}
+
+fn heads_a_routine(t: text) -> boolean { t.starts_with("#") && ["test", "recursive", "long", "unmeasured", "allocates"].contains(marker(t)) }
+
+// `// ── Names ──`: a heading of the file, not of what stands beneath it.
+fn is_heading(t: text) -> boolean {
+  if !t.starts_with("//") { return false; }
+  n = 0;
+  for c in t[2..t.size()].trim_start() {
+    if !"-─=━~*#".contains("{c}") { break; }
+    n += 1;
+  }
+  n > 1
+}
+
+// The comment above the declaration at `line`.  In the standard library only `///` is for its users.
+pub fn doc_above(lines: const vector<text>, line: integer, std: boolean) -> vector<text> {
+  i = min(line - 2, len(lines) - 1);
+  #decreases i + 1
+  while i >= 0 && (lines[i]!.trim() == "" || heads_a_routine(lines[i]!.trim())) { i -= 1; }
+  up: vector<text> = [];
+  #decreases i + 1
+  while i >= 0 {
+    t = lines[i]!.trim_start();
+    i -= 1;
+    if is_heading(t) || !t.starts_with("//") { break; }
+    if std && !t.starts_with("///") { continue; }
+    rest = t[if t.starts_with("///") { 3 } else { 2 }..t.size()];
+    up += [if rest.starts_with(" ") { rest[1..rest.size()] } else { rest }];
+  }
+  up.reverse();
+  from = 0;
+  #decreases len(up) - from
+  while from < len(up) && up[from]!.trim() == "" { from += 1; }
+  upto = len(up);
+  #decreases upto - from
+  while upto > from && up[upto - 1]!.trim() == "" { upto -= 1; }
+  [for l in up[from..upto] { l }]
+}
+
+fn heading(e: el::El, d: integer, k: const lil_api_surface::Kind) -> text {
+  body = lil_api_surface::signature(e.b, d, k.kind);
+  word = match k.kind {
+    "method" => "fn",
+    "typedef" => "type",
+    "constant" => "const",
+    _ => k.kind
+  };
+  if ["fn", "method", "operator", "constant"].contains(k.kind) { "{word} {k.name}{body}" } else { "{word} {k.name} {body}" }
+}
+
+fn is_open(e: el::El, d: integer) -> boolean { el::def(e, d).position.file == e.file }
+
+// `std` is the directory that holds `default/`.
+fn card_of(e: el::El, lines: const vector<text>, std: text, d: integer) -> Card? {
+  k = lil_api_surface::classify(e.b, d);
+  if k == null { return null; }
+  p = el::def(e, d).position;
+  open = is_open(e, d);
+  of_std = el::def(e, d).source == el::STD_SOURCE;
+  place = if open { "" } else if of_std { "{std}/{p.file[(p.file.rfind("default/") ?? 0)..p.file.size()]}" } else { p.file };
+  source = if open { [for l in lines { l }] } else { (file(place).content() ?? "").split('\n') };
+  col = (source[p.line - 1] ?? "").find(last_part(k!.name));
+  Card {
+    name: k!.name,
+    signature: heading(e, d, k!),
+    doc: doc_above(source, p.line, of_std),
+    place: place,
+    line: p.line,
+    col: if col == null { p.pos } else { (source[p.line - 1] ?? "")[0..col!].len() + 1 }
+  }
+}
+
+// What the name at the cursor is, by what it was read as.
+pub fn read_as(e: el::El, seen: const vector<lang_names::Seen>, lines: const vector<text>, std: text, line: integer, col: integer) -> Card? {
+  s = lang_names::at(seen, line, col);
+  if s == null { return null; }
+  if s!.kind == lang_names::GLOBAL || s!.kind == lang_names::METHOD { return card_of(e, lines, std, s!.def_nr); }
+  if s!.kind == lang_names::LOCAL {
+    v = el::def(e, s!.def_nr).variables.variables[s!.nr]!;
+    for o in seen {
+      if lang_names::same(o, s!) {
+        name = lines[o.line - 1]!.char_slice(o.col - 1, o.col - 1 + o.size);
+        return Card { name: name, signature: "{name}: {el_ex_base::display_type_name(e, v.type_def[0] ?? ir::TyVoid)}", doc: [], place: "", line: o.line, col: o.col };
+      }
+    }
+    return null;
+  }
+  of = el::def(e, s!.def_nr);
+  a = of.attributes[s!.nr]!;
+  Card {
+    name: a.name,
+    signature: "{of.name}.{a.name}: {el_ex_base::display_type_name(e, a.typedef[0] ?? ir::TyVoid)}",
+    doc: [],
+    place: if is_open(e, s!.def_nr) { "" } else if of.source == el::STD_SOURCE { "{std}/{of.position.file}" } else { of.position.file },
+    line: of.position.line,
+    col: of.position.pos
+  }
+}
+
+fn named(e: el::El, name: text) -> vector<integer> { [for d in [el::def_nr(e, "n_{name}"), el::def_nr(e, name)] if d >= 0 { d }] }
+
+// What a name is where nothing read it: a function, else a type; else the method this line declares.
+pub fn spelled_at(e: el::El, lines: const vector<text>, std: text, line: integer, col: integer) -> Card? {
+  w = word_at(lines, line, col);
+  if w == null { return null; }
+  ds = named(e, w!.name);
+  if len(ds) > 0 { return card_of(e, lines, std, ds[0]!); }
+  for x in e.b.data.definitions {
+    if x.source == el::MAIN_SOURCE && x.position.line == line {
+      k = lil_api_surface::classify(e.b, x#index);
+      if k != null && (k!.kind == "method" || k!.kind == "operator") && last_part(k!.name) == w!.name { return card_of(e, lines, std, x#index); }
+    }
+  }
+  null
+}
+
+pub fn under(e: el::El, seen: const vector<lang_names::Seen>, lines: const vector<text>, std: text, line: integer, col: integer) -> Card? {
+  c = read_as(e, seen, lines, std, line, col);
+  if c != null { return c; }
+  spelled_at(e, lines, std, line, col)
+}
+
+// All that `name` is: the function, the type, and each method and operator of that name.
+pub fn every(e: el::El, lines: const vector<text>, std: text, name: text) -> vector<Card> {
+  ds = [for d in named(e, name) if el::def(e, d).def_type != el::DT_DYNAMIC { d }];
+  for x in e.b.data.definitions {
+    k = lil_api_surface::classify(e.b, x#index);
+    if k != null && (k!.kind == "method" || k!.kind == "operator") && last_part(k!.name) == name && !ds.contains(x#index) { ds += [x#index]; }
+  }
+  out: vector<Card> = [];
+  for d in ds {
+    c = card_of(e, lines, std, d);
+    if c != null { out += [c!]; }
+  }
+  out
+}
+
+pub fn markdown(c: const Card) -> text {
+  "```loft\n{c.signature}\n```\n{[for p in doc_page::paragraphs_of(c.doc) { "\n{p}\n" }].join("")}".trim_end()
+}
+
+// ── What the file declares ──
+
+pub struct Symbol { pub name: text, pub kind: text, pub line: integer, pub col: integer }
+
+pub fn outline(e: el::El) -> vector<Symbol> {
+  out: vector<Symbol> = [];
+  for x in e.b.data.definitions {
+    if x.source != el::MAIN_SOURCE || !is_open(e, x#index) || x.made { continue; }
+    k = lil_api_surface::classify(e.b, x#index);
+    if k != null { out += [Symbol { name: k!.name, kind: k!.kind, line: x.position.line, col: x.position.pos }]; }
+  }
+  keyed = [for s in out { s.line * 100000 + s#index }];
+  keyed.sort();
+  [for n in keyed { out[n % 100000]! }]
+}
+
+// ── What a word can become ──
+
+// `kind` is the protocol's number.
+pub struct Offer { pub label: text, pub kind: integer, pub detail: text }
+
+struct Ranked { rank: integer, group: integer, offer: Offer }
+
+// The function whose head is the last above `line`; -1 for none.
+fn function_at(e: el::El, line: integer) -> integer {
+  best = -1;
+  for x in e.b.data.definitions {
+    if x.source == el::MAIN_SOURCE && x.def_type == el::DT_FUNCTION && !x.made && x.position.line <= line && (best < 0 || x.position.line >= el::def(e, best).position.line) {
+      best = x#index;
+    }
+  }
+  best
+}
+
+// How near `label` is to what is typed, 0 the nearest; -1 for too far.  A slip counts from four letters on.
+fn nearness(typed: text, label: text) -> integer {
+  if label.starts_with(typed) { return 0; }
+  low = typed.to_lowercase();
+  other = label.to_lowercase();
+  if other.starts_with(low) { return 1; }
+  if low.len() < 4 { return -1; }
+  d = diagnostics::levenshtein(low, other);
+  if d <= 2 { 10 + d } else { -1 }
+}
+
+fn shown(v: const ir::Variable) -> boolean { v.name != "" && v.name != "??" && !v.name.starts_with("__") && !v.name.contains("#") }
+
+fn offer(all: &vector<Ranked>, typed: text, group: integer, label: text, kind: integer, detail: text) {
+  r = nearness(typed, label);
+  if r < 0 || (group < 2 && len([for a in all if a.offer.label == label { 1 }]) > 0) { return; }
+  all += [Ranked { rank: r, group: group, offer: Offer { label: label, kind: kind, detail: detail } }];
+}
+
+fn names_offered(e: el::El, typed: text, line: integer) -> vector<Offer> {
+  all: vector<Ranked> = [];
+  f = function_at(e, line);
+  if f >= 0 {
+    for v in el::def(e, f).variables.variables {
+      if shown(v) { offer(all, typed, 0, v.name, 6, el_ex_base::display_type_name(e, v.type_def[0] ?? ir::TyVoid)); }
+    }
+  }
+  for x in e.b.data.definitions {
+    if x.made || (typed == "" && x.source != el::MAIN_SOURCE) { continue; }
+    k = lil_api_surface::classify(e.b, x#index);
+    if k == null || k!.kind == "method" || k!.kind == "operator" { continue; }
+    offer(all, typed, 1, k!.name, match k!.kind {
+      "struct" => 22,
+      "enum" => 13,
+      "constant" => 21,
+      "interface" => 8,
+      "typedef" => 7,
+      _ => 3
+    }, k!.kind);
+  }
+  for w in script::KEYWORDS { offer(all, typed, 2, w, 14, "keyword"); }
+  keyed = [for a in all { "{a.rank:02}{a.group}{a.offer.label} {a#index:06}" }];
+  keyed.sort();
+  [for k in keyed[0..min(200, len(keyed))] { all[k[k.size() - 6..k.size()] as integer ?? 0]!.offer }]
+}
+
+fn is_record(e: el::El, d: integer) -> boolean { d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM) }
+
+fn type_of_local(e: el::El, f: integer, name: text) -> integer {
+  for v in el::def(e, f).variables.variables {
+    if v.name == name {
+      t = el_types::base(v.type_def[0] ?? ir::TyVoid);
+      d = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => el_types::base(inner), _ => t });
+      if d >= 0 { return d; }
+    }
+  }
+  -1
+}
+
+// The type of what stands before the dot: a type by its name, else a local here, else a local of any
+// other function of the file (this one may be half written).
+fn receiver(e: el::El, name: text, line: integer) -> integer {
+  d = el::def_nr(e, name);
+  if is_record(e, d) { return d; }
+  f = function_at(e, line);
+  if f >= 0 {
+    t = type_of_local(e, f, name);
+    if t >= 0 { return t; }
+  }
+  for x in e.b.data.definitions {
+    if x.source == el::MAIN_SOURCE && x.def_type == el::DT_FUNCTION {
+      t = type_of_local(e, x#index, name);
+      if t >= 0 { return t; }
+    }
+  }
+  -1
+}
+
+fn members_offered(e: el::El, of: text, line: integer) -> vector<Offer> {
+  d = receiver(e, of, line);
+  if d < 0 { return []; }
+  out: vector<Offer> = [];
+  front = "{el::def(e, d).name}.";
+  for x in e.b.data.definitions {
+    k = lil_api_surface::classify(e.b, x#index);
+    if k != null && k!.kind == "method" && k!.name.starts_with(front) { add(out, k!.name[front.size()..k!.name.size()], 2, k!.name); }
+  }
+  if el::def(e, d).def_type == el::DT_ENUM {
+    for x in e.b.data.definitions { if x.parent == d && x.def_type == el::DT_ENUM_VALUE { add(out, x.name, 20, "variant"); } }
+    return out;
+  }
+  for a in el::def(e, d).attributes {
+    if !a.hidden && a.name != "enum" && !(a.typedef[0] is TyRoutine) { add(out, a.name, 5, el_ex_base::display_type_name(e, a.typedef[0] ?? ir::TyVoid)); }
+  }
+  out
+}
+
+fn add(out: &vector<Offer>, label: text, kind: integer, detail: text) {
+  if len([for o in out if o.label == label { 1 }]) == 0 { out += [Offer { label: label, kind: kind, detail: detail }]; }
+}
+
+pub fn offers(e: el::El, lines: const vector<text>, line: integer, col: integer) -> vector<Offer> {
+  cs = [for c in lines[line - 1] ?? "" { c }];
+  end = min(max(col - 1, 0), len(cs));
+  from = end;
+  #decreases from
+  while from > 0 && in_word(cs[from - 1]!) { from -= 1; }
+  l = lines[line - 1] ?? "";
+  if from > 1 && cs[from - 1]! == '.' {
+    r = from - 1;
+    #decreases r
+    while r > 0 && in_word(cs[r - 1]!) { r -= 1; }
+    if r < from - 1 { return members_offered(e, l.char_slice(r, from - 1), line); }
+  }
+  names_offered(e, l.char_slice(from, end), line)
+}
+
+// ── The type a local was given ──
+
+pub struct Hint { pub line: integer, pub col: integer, pub label: text }
+
+pub fn hints(e: el::El, seen: const vector<lang_names::Seen>, lines: const vector<text>) -> vector<Hint> {
+  out: vector<Hint> = [];
+  had: vector<integer> = [];
+  for s in seen {
+    if s.kind != lang_names::LOCAL || had.contains(s.def_nr * 65536 + s.nr) { continue; }
+    had += [s.def_nr * 65536 + s.nr];
+    v = el::def(e, s.def_nr).variables.variables[s.nr]!;
+    t = v.type_def[0] ?? ir::TyVoid;
+    if v.argument || s.declares || !lang_names::assigns(lines[s.line - 1] ?? "", s) || el_types::is_unknown(t) || t is TyNever || t is TyNull || t is TyVoid { continue; }
+    name = el_ex_base::display_type_name(e, t);
+    if name != "" { out += [Hint { line: s.line, col: s.col + s.size, label: ": {name}" }]; }
+  }
+  out
+}
+
+// ── The colour of a name ──
+
+pub const COLOURS = ["keyword", "function", "method", "struct", "enum", "type", "variable", "interface", "property"];
+
+pub struct Colour { pub line: integer, pub col: integer, pub size: integer, pub kind: integer }
+
+fn colour_of(e: el::El, name: text) -> integer {
+  if el::def_nr(e, "n_{name}") >= 0 { return 1; }
+  d = el::def_nr(e, name);
+  if d < 0 { return -1; }
+  k = lil_api_surface::classify(e.b, d);
+  if k == null { return -1; }
+  match k!.kind {
+    "struct" => 3,
+    "enum" => 4,
+    "typedef" => 5,
+    "constant" => 6,
+    "interface" => 7,
+    _ => -1
+  }
+}
+
+pub fn colours(e: el::El, seen: const vector<lang_names::Seen>) -> vector<Colour> {
+  out: vector<Colour> = [];
+  next = 0;
+  for i in 0..len(e.p.src) {
+    name = match e.p.src[i]! { Ident { name } => name, _ => "" };
+    if name == "" { continue; }
+    line = if len(e.line_map) > 0 { e.line_map[(e.p.line[i] ?? 1) - 1] ?? 1 } else { e.p.line[i] ?? 1 };
+    col = e.p.col[i] ?? 1;
+    #decreases len(seen) - next
+    while next < len(seen) && (seen[next]!.line < line || (seen[next]!.line == line && seen[next]!.col < col)) { next += 1; }
+    s = seen[next];
+    kind = if s != null && s!.line == line && s!.col == col {
+      [1, 6, 8, 2][s!.kind] ?? 1
+    } else {
+      colour_of(e, name)
+    };
+    if kind >= 0 { out += [Colour { line: line, col: col, size: name.len(), kind: kind }]; }
+  }
+  out
+}
+
+// ── How far a name reaches ──
+
+// The first and last line of the function around `line` when `name` is a local of it; none for a name that
+// any file can use.
+pub fn reach(e: el::El, name: text, line: integer) -> vector<integer> {
+  if len(named(e, name)) > 0 { return []; }
+  for x in e.b.data.definitions {
+    k = lil_api_surface::classify(e.b, x#index);
+    if k != null && k!.kind == "method" && k!.name.ends_with(".{name}") { return []; }
+  }
+  if e.tree < 0 { return []; }
+  match e.p.nodes[e.tree] {
+    SFile { items } => {
+      for i in items {
+        from = e.p.line[e.p.nodes[i].at] ?? 0;
+        upto = e.p.line[max((e.p.ends[i] ?? 1) - 1, 0)] ?? 0;
+        if line >= from && line <= upto { return [from, upto]; }
+      }
+    },
+    _ => {}
+  }
+  []
+}

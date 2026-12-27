@@ -743,6 +743,9 @@ trace (loft#3222).  A null `integer?`, `float?`, `single?`, `boolean?` or `chara
 shown as the number that stands for it, such as `-9223372036854775808`; it is `null` now, in `:vars`
 too (loft#3221).
 
+**A compiled program finds its working directory.**  Under `#cwd`, `exists(".")` was false and
+`file(".")` listed nothing in a compiled program, where the interpreter was right (loft#3245).
+
 **A constant with an escape inside an unescaped `{` is refused.**  `const P = "{\n}";` kept the compiler
 busy for ever without a word; it now gets the error the same text gets in a function (loft#3218).
 

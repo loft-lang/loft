@@ -1,0 +1,418 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN204 — `--native-esp`: a loft program as an ESP-IDF app for the Tanmatsu (TANMATSU.md § A loft program
+// as an app).  The project holds the program's C, the C of the libraries it uses, the files it opens packed
+// as a read-only file system, the Tanmatsu's partition table and a configuration tuned for speed.  `idf.py
+// build` makes `build/application.bin`, which the launcher installs.
+use process;
+use cgen_device;
+use lil_app_files;
+use lil_shim;
+use lil_width64;
+
+// The board's library the packages' Tanmatsu sections are written against: the one the launcher runs.
+const BSP = "badgeteam/badge-bsp: \"=2.0.5\"";
+const IDF_VERSION = "v6.0.3";
+
+// What the build checks the app against, never installed: the launcher takes `application.bin` alone into
+// its `appfs`, 8 MB shared by every app, so the one partition here is as large as that.
+const PARTITIONS = "# Name,   Type, SubType, Offset,   Size,   Flags\nnvs,      data, nvs,     0x19000,  16K,\nphy_init, data, phy,     0x1F000,  4K,\napp,      app,  factory, 0x20000,  8128K,\n";
+
+// The board: P4 revision 1, 16 MB QIO flash, PSRAM at 200 MHz, the console on the USB serial port, the RTC
+// memory the launcher reads which app to start from, no test of all PSRAM at every start.  Then speed: a
+// 1 kHz tick so that `poll(15)` waits 15 ms, a main task stack for recursion, no watchdog to stop a long
+// computation, no radio.  And size: assertions without their message, no table of error names, and only
+// warnings and errors logged.
+const SDKCONFIG = [
+  "CONFIG_IDF_TARGET=\"esp32p4\"",
+  "CONFIG_BSP_TARGET_TANMATSU=y",
+  "CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y",
+  "CONFIG_ESP32P4_REV_MIN_1=y",
+  "CONFIG_ESPTOOLPY_FLASHMODE_QIO=y",
+  "CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y",
+  "CONFIG_PARTITION_TABLE_CUSTOM=y",
+  "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"partitions.csv\"",
+  "CONFIG_SPIRAM=y",
+  "CONFIG_SPIRAM_SPEED_200M=y",
+  "CONFIG_IDF_EXPERIMENTAL_FEATURES=y",
+  "CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536",
+  "CONFIG_SPIRAM_MEMTEST=n",
+  "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+  "CONFIG_LCD_DSI_ISR_CACHE_SAFE=y",
+  "CONFIG_SPI_FLASH_SUPPORT_WINBOND_CHIP=y",
+  "CONFIG_BOOTLOADER_REGION_PROTECTION_ENABLE=n",
+  "CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y",
+  "CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x100",
+  "CONFIG_COMPILER_OPTIMIZATION_PERF=y",
+  "CONFIG_FREERTOS_HZ=1000",
+  "CONFIG_ESP_MAIN_TASK_STACK_SIZE=65536",
+  "CONFIG_ESP_TASK_WDT_INIT=n",
+  "CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y",
+  "CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y",
+  "CONFIG_ESP_ERR_TO_NAME_LOOKUP=n",
+  "CONFIG_LOG_DEFAULT_LEVEL_WARN=y",
+  "CONFIG_BT_ENABLED=n",
+];
+
+// What a build is made of.
+pub struct App {
+  pub c: text,
+  // The C of the libraries, by its whole path.
+  pub shims: vector<text>,
+  // The program's directory, which its paths are from.
+  pub dir: text,
+  pub assets: vector<text>,
+  pub ship: boolean,
+  pub rt_dir: text,
+}
+
+struct Part {
+  name: text,
+  // What the C of a library calls that needs it, and whether it is started whatever the C calls: the clock
+  // is read for a program's time, files reach the SD card without naming it, power and the LEDs hold the
+  // board's defaults, and the display is blanked.
+  prefix: text,
+  always: boolean,
+}
+
+fn parts() -> vector<Part> {
+  out: vector<Part> = [];
+  for w in ["DISPLAY bsp_display_ always", "INPUT bsp_input_", "POWER bsp_power_ always", "RTC bsp_rtc_ always", "AUDIO bsp_audio_", "LED bsp_led_ always", "STORAGE bsp_storage_ always", "ORIENTATION bsp_orientation_", "SENSOR bsp_sensor_", "CATT bsp_catt_", "SAO bsp_sao_"] {
+    s = w.split(' ');
+    out += [Part { name: s[0]!, prefix: s[1]!, always: len(s) > 2 }];
+  }
+  out
+}
+
+fn width32() -> boolean { (env_variable("LOFT_WIDTH") ?? "") == "32" }
+
+// The last part of a path.
+fn base(p: text) -> text {
+  at = p.rfind("/") ?? return p;
+  p[at + 1..p.size()]
+}
+
+// A C file with every file it includes by name behind it, as the compiler reads it: where a library keeps
+// the part for one device.
+fn with_includes(path: text, seen: &vector<text>) -> text {
+  if seen.contains(path) {
+    return "";
+  }
+  seen += [path];
+  said = file(path).content() ?? return "";
+  out = said;
+  for line in said.split('\n') {
+    l = line.trim_start();
+    if l.starts_with("#include \"") {
+      name = l.split('"')[1] ?? "";
+      out += with_includes("{path.dir()}/{name}", seen);
+    }
+  }
+  out
+}
+
+pub struct Started {
+  // The parts the app starts, each with why; those it does not.
+  pub on: vector<text>,
+  pub why: vector<text>,
+  pub off: vector<text>,
+}
+
+pub fn board_parts(shims: const vector<text>) -> Started {
+  said: vector<text> = [];
+  for s in shims {
+    seen: vector<text> = [];
+    said += [with_includes(s, seen)];
+  }
+  out = Started { on: [], why: [], off: [] };
+  for p in parts() {
+    why = if p.always { "always" } else { "" };
+    for t in said {
+      if t.contains(p.prefix) {
+        why = "called by {base(shims[t#index] ?? "")}";
+        break;
+      }
+    }
+    if why == "" { out.off += [p.name]; } else { out.on += [p.name]; out.why += [why]; }
+  }
+  out
+}
+
+// The packed files as C; `total` their bytes.
+fn assets_c(files: const vector<lil_app_files::Carried>, total: &integer, wrong: &text) -> text {
+  c = "/* The program's assets, packed by `loft --native-esp`: served read-only by loft_esp.h. */\n#include <stddef.h>\n\nstruct loft_asset {{ const char *path; const unsigned char *data; size_t size; }};\n";
+  rows = "";
+  for f in files {
+    bytes = read_bytes(f.path);
+    if bytes == null {
+      wrong = "cannot read {f.path}";
+      return "";
+    }
+    n = len(bytes!);
+    total += n;
+    c += "static const unsigned char loft_asset_{f#index}[{if n == 0 { 1 } else { n }}] = {{";
+    if n == 0 { c += "0"; }
+    for b in bytes! {
+      if b#index % 24 == 0 { c += "\n"; }
+      c += "{b},";
+    }
+    c += "\n}};\n";
+    rows += "    {{ \"{f.rel.replace("\\", "\\\\").replace("\"", "\\\"")}\", loft_asset_{f#index}, {n} }},\n";
+  }
+  if len(files) == 0 { rows = "    {{ 0, 0, 0 }},\n"; }
+  "{c}const struct loft_asset loft_assets[] = {{\n{rows}}};\nconst size_t loft_asset_count = {len(files)};\n"
+}
+
+// A file that says this already is left alone, so that ESP-IDF builds again only what changed.
+fn put(path: text, said: text, wrong: &text) {
+  if wrong != "" || (exists(path) && file(path).content() == said) {
+    return;
+  }
+  if !file(path).write(said).ok() { wrong = "cannot write {path}"; }
+}
+
+fn quoted(p: text) -> text { "\"{p.replace("\"", "\\\"")}\"" }
+
+// The program's C with what the board needs: which parts to start, and `loft_esp.h` before the entry.
+fn unit(app: const App, on: const vector<text>, wrong: &text) -> text {
+  board = file("{app.rt_dir}/loft_esp.h").content();
+  if board == null {
+    wrong = "runtime header loft_esp.h cannot be read from {app.rt_dir}";
+    return "";
+  }
+  out = "/* The board's parts this app starts: found in the C it holds (loft-esp-report.txt). */\n";
+  for p in on { out += "#define LOFT_ESP_{p} 1\n"; }
+  at = app.c.rfind(cgen_device::ENTRY) ?? app.c.size();
+  "{out}{app.c[0..at]}{board!}{app.c[at..app.c.size()]}"
+}
+
+// Write the project into `out`: the bytes of the packed files, -1 with `wrong` said.
+pub fn write_project(app: const App, out: text, wrong: &text) -> integer {
+  main = "{out}/main";
+  if !mkdir_all(main).ok() {
+    wrong = "cannot create {main}";
+    return -1;
+  }
+  put("{out}/CMakeLists.txt", "cmake_minimum_required(VERSION 3.16)\n# Only the components the app names (and what they need) are built.\nset(MINIMAL_BUILD ON)\ninclude($ENV{{IDF_PATH}}/tools/cmake/project.cmake)\nproject(application)\n", wrong);
+  put("{out}/partitions.csv", PARTITIONS, wrong);
+  put("{out}/sdkconfig.defaults", "{SDKCONFIG.join("\n")}\n", wrong);
+  put("{main}/idf_component.yml", "dependencies:\n  idf: \">={IDF_VERSION[1..IDF_VERSION.size()]}\"\n  {BSP}\n", wrong);
+  board = board_parts(app.shims);
+  put("{main}/loft_app.c", unit(app, board.on, wrong), wrong);
+  files = if len(app.assets) > 0 { lil_app_files::asked_for(app.dir, app.assets, wrong) } else { lil_app_files::named_by(app.dir, app.c) };
+  packed = 0;
+  assets = assets_c(files, packed, wrong);
+  if wrong != "" {
+    return -1;
+  }
+  report = "# What `loft --native-esp` put into this app, and why.\n\n## Board parts started\n";
+  for p in board.on { report += "{p.to_lowercase():12} {board.why[p#index] ?? ""}\n"; }
+  report += "\n## Board parts left off: nothing in the app's C calls them\n{[for p in board.off { p.to_lowercase() }].join(" ")}\n";
+  report += "\n## Files packed ({packed} bytes)\n";
+  for f in files { report += "{file(f.path).size:9} {f.rel}  ({f.why})\n"; }
+  put("{out}/loft-esp-report.txt", report, wrong);
+  put("{main}/loft_assets.c", assets, wrong);
+  put("{main}/loft_width.h", file("{app.rt_dir}/loft_width.h").content() ?? "", wrong);
+  // What a library's C includes of the packages it uses, under each package's name.
+  shims = [for s in app.shims { s }];
+  _ = lil_shim::stage(main, shims, shims, app.rt_dir);
+  srcs = "\"loft_app.c\" \"loft_assets.c\"";
+  dirs = "\".\"";
+  for s in app.shims {
+    srcs += " {quoted(s)}";
+    d = " {quoted(s.dir())}";
+    if !dirs.contains(d) { dirs += d; }
+  }
+  tier = "{if app.ship { "" } else { " -DLOFT_CALL_CHAIN" }}{if width32() { " -DLOFT_WIDTH32" } else { "" }}";
+  // The program and the runtime are built for size: most of it runs once.  The libraries' C, where a game's
+  // pixels are drawn, keeps the project's -O2.
+  put("{main}/CMakeLists.txt", "idf_component_register(\n    SRCS {srcs}\n    INCLUDE_DIRS {dirs}\n    PRIV_REQUIRES badge-bsp vfs nvs_flash esp_timer esp_lcd esp_driver_gpio heap\n)\n# The program's C and its libraries' are loft's, not the app author's: they are built\n# without warnings, as every C target builds them.\ntarget_compile_options(${{COMPONENT_LIB}} PRIVATE -w{tier})\nset_source_files_properties(loft_app.c PROPERTIES COMPILE_OPTIONS \"-Os;-DLOFT_SIZE\")\n", wrong);
+  if wrong != "" { -1 } else { packed }
+}
+
+struct Idf {
+  at: text,
+  // The directory of its tools, "" for its own default.
+  tools: text,
+}
+
+// Where ESP-IDF is: `IDF_PATH`, else the newest `~/.espressif/v*/esp-idf`; `at` is "" without one.
+fn idf() -> Idf {
+  own = "{env_variable("HOME") ?? ""}/.espressif";
+  at = env_variable("IDF_PATH") ?? "";
+  if at == "" {
+    found: vector<text> = [for v in list_dir(own) ?? [] if v.starts_with("v") && is_file("{own}/{v}/esp-idf/export.sh") { v }];
+    found.sort();
+    at = if len(found) == 0 { "" } else { "{own}/{found[-1]!}/esp-idf" };
+  }
+  if !is_file("{at}/export.sh") {
+    return Idf { at: "", tools: "" };
+  }
+  tools = env_variable("IDF_TOOLS_PATH") ?? "";
+  Idf { at: at, tools: if tools == "" && is_dir("{own}/tools/python_env") { "{own}/tools" } else { tools } }
+}
+
+fn cure() -> text {
+  "install ESP-IDF {IDF_VERSION} for the esp32p4 (TANMATSU.md § A loft program as an app): git clone --branch {IDF_VERSION} --recursive --depth 1 --shallow-submodules https://github.com/espressif/esp-idf.git ~/.espressif/{IDF_VERSION}/esp-idf && ~/.espressif/{IDF_VERSION}/esp-idf/install.sh esp32p4 — or set IDF_PATH"
+}
+
+fn shell_word(s: text) -> text { "'{s.replace("'", "'\\''")}'" }
+
+// Run `line` in a shell that has ESP-IDF's tools.
+fn with_idf(i: const Idf, line: text) -> process::Run {
+  script = "set -e\nexport IDF_PATH={shell_word(i.at)}\n";
+  if i.tools != "" { script += "export IDF_TOOLS_PATH={shell_word(i.tools)}\n"; }
+  script += ". \"$IDF_PATH/export.sh\" >/dev/null </dev/null\n{line} </dev/null\n";
+  c: process::Command = "bash {process::flag("-s")}";
+  c.run(script)
+}
+
+// Build the project in `out`: the app, "" with `wrong` said.
+pub fn build_project(app: const App, out: text, wrong: &text) -> text {
+  i = idf();
+  if i.at == "" {
+    wrong = "--native-esp needs ESP-IDF; {cure()}";
+    return "";
+  }
+  ran = with_idf(i, "idf.py -C {shell_word(out)} -B {shell_word("{out}/build")} build");
+  if !ran.ok {
+    said = "{ran.stdout}{ran.stderr}".trim_end().split('\n');
+    from = if len(said) > 40 { len(said) - 40 } else { 0 };
+    wrong = "--native-esp: the ESP-IDF build failed (the project is {out}):\n{[for l in said[from..len(said)] { l }].join("\n")}";
+    return "";
+  }
+  map = file("{out}/build/application.map").content() ?? "";
+  wide = if width32() { width_gate(app, i, out, map, wrong) } else { "" };
+  if wrong != "" {
+    return "";
+  }
+  told = "{out}/loft-esp-report.txt";
+  _ = file(told).write("{file(told).content() ?? ""}{size_report(map)}{wide}");
+  "{out}/build/application.bin"
+}
+
+// The 64-bit gate of a 32-bit app (`lil_width64`), over the linked image as its own toolchain reads it.
+fn width_gate(app: const App, i: const Idf, out: text, map: text, wrong: &text) -> text {
+  elf = "{out}/build/application.elf";
+  ran = with_idf(i, "riscv32-esp-elf-objdump -d --no-show-raw-insn {shell_word(elf)}");
+  if !ran.ok {
+    wrong = "--native-esp: cannot disassemble {elf}: {ran.stderr.trim()}";
+    return "";
+  }
+  own = "{app.dir}/{lil_width64::ALLOW_FILE}";
+  places: vector<text> = [own];
+  for s in app.shims {
+    p = "{s.dir().dir()}/{lil_width64::ALLOW_FILE}";
+    if !places.contains(p) { places += [p]; }
+  }
+  files: vector<lil_width64::Allowance> = [];
+  for p in places {
+    if exists(p) { files += [lil_width64::Allowance { from: p, said: file(p).content() ?? "" }]; }
+  }
+  lil_width64::gate(ran.stdout, map, file("{app.rt_dir}/esp_width64.allow").content() ?? "", files, own, wrong)
+}
+
+struct Held {
+  name: text,
+  size: integer,
+}
+
+struct Held_in {
+  all: hash<Held[name]>,
+}
+
+struct Ranked {
+  size: integer,
+  name: text,
+  from: text,
+}
+
+struct Ranking {
+  all: sorted<Ranked[-size, -name, -from]>,
+}
+
+fn add(to: &Held_in, name: text, size: integer) {
+  if to.all[name] == null { to.all += [Held { name: name, size: 0 }]; }
+  to.all[name]!.size += size;
+}
+
+fn ranked(from: const Held_in) -> vector<Ranked> {
+  r = Ranking {};
+  for h in from.all { r.all += [Ranked { size: h.size, name: h.name, from: "" }]; }
+  [for x in r.all { x }]
+}
+
+fn hex(s: text) -> integer? {
+  if !s.starts_with("0x") || s.size() < 3 {
+    return null;
+  }
+  n = 0;
+  for c in s[2..s.size()] {
+    d = "0123456789abcdef".find("{c}".to_lowercase()) ?? return null;
+    n = n * 16 + d;
+  }
+  n
+}
+
+fn starts_one_of(s: text, leads: const vector<text>) -> boolean {
+  for l in leads {
+    if s.starts_with(l) {
+      return true;
+    }
+  }
+  false
+}
+
+// What the app's flash and RAM hold by where each part came from, and its largest functions, read from the
+// linker's map: the app as linked, without what nothing calls.  Where to look when an app is too large.
+pub fn size_report(map: text) -> text {
+  at = map.find("Linker script and memory map") ?? return "";
+  lines = map[at..map.size()].split('\n');
+  flash = Held_in {};
+  ram = Held_in {};
+  functions = Ranking {};
+  for k in 0..len(lines) {
+    w = lil_width64::section_words(lines, k);
+    section = w[0] ?? continue;
+    place = hex(w[1] ?? "") ?? continue;
+    size = hex(w[2] ?? "") ?? continue;
+    if size == 0 || place == 0 {
+      continue;
+    }
+    from = lil_width64::origin(w[3] ?? "", section);
+    // What the image stores, and what RAM is zeroed for; the rest (debug information) stays behind.
+    if starts_one_of(section, [".bss", ".sbss", ".tbss", ".noinit"]) {
+      add(ram, from, size);
+    } else if starts_one_of(section, [".text", ".literal", ".iram", ".rodata", ".srodata", ".data", ".sdata", ".dram", ".tdata"]) {
+      if section.starts_with(".text") || section.starts_with(".iram") {
+        f = lil_width64::function_of(section);
+        functions.all += [Ranked { size: size, name: if f == "" { section } else { f }, from: from }];
+      }
+      add(flash, from, size);
+    }
+  }
+  out = "\n## Image by origin (bytes stored; from the linker's map)\n";
+  by = ranked(flash);
+  rest = 0;
+  total = 0;
+  for r in by {
+    total += r.size;
+    if r#index < 16 { out += "{r.size:9} {r.name}\n"; } else { rest += r.size; }
+  }
+  out += "{rest:9} the other {if len(by) > 16 { len(by) - 16 } else { 0 }} origins\n{total:9} in all\n\n## RAM taken at start, zeroed (.bss)\n";
+  for r in ranked(ram) {
+    if r#index < 8 { out += "{r.size:9} {r.name}\n"; }
+  }
+  out += "\n## Largest functions\n";
+  n = 0;
+  for f in functions.all {
+    if n >= 20 {
+      break;
+    }
+    out += "{f.size:9} {f.name}  ({f.from})\n";
+    n += 1;
+  }
+  out
+}

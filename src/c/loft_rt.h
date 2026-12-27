@@ -1992,6 +1992,9 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
 #ifdef LOFT_LEAK_SITES
     loft_note_site(cx, nr);
 #endif
+#ifdef LOFT_STORE_MADE
+    LOFT_STORE_MADE(nr);
+#endif
     if (!s->buf) {
         loft_heap_moved(cx, s, 0, 100);
         s->size = 100;

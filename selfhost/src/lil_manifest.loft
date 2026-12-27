@@ -224,6 +224,23 @@ pub fn read(content: text) -> Manifest {
   out
 }
 
+pub struct Entry { pub name: text, pub value: text }
+
+// What the table `[name]` of a manifest holds, in the order written.
+pub fn table(content: text, name: text) -> vector<Entry> {
+  out: vector<Entry> = [];
+  inside = false;
+  for line in statements(content) {
+    if line.starts_with("[") {
+      inside = line == "[{name}]";
+    } else if inside {
+      eq = line.find("=") ?? -1;
+      if eq > 0 { out += [Entry { name: line[0..eq].trim(), value: scalar(line[eq + 1..size(line)].trim()) }]; }
+    }
+  }
+  out
+}
+
 // One field of a dependency written as a table, `{ path = "../a", version = ">=0.2" }`.
 pub fn field_of(value: text, name: text) -> text {
   v = value.trim();

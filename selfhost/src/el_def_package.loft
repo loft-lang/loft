@@ -800,6 +800,9 @@ pub struct Road {
   pub unmet: text = ""
 }
 
+// The lock a program that stands on its own keeps beside it; "" for one held in memory (`<repl>`).
+fn lock_beside(prog: text) -> text { if prog == "" || prog.starts_with("<") { "" } else { "{prog}.lock" } }
+
 // `Parser::lib_path`, in its order (`@C173`): what this run says, then what the project declares,
 // then what merely lies in a directory.  The package's own name; a `--lib` directory, unless a
 // module lies beside the file; a `{ path = … }` dependency of the file's package, then of the
@@ -841,7 +844,7 @@ pub fn library_road(e: el::El, id: text) -> Road {
     }
     f = pinned_entry(e, id);
     if f != "" {
-      return Road { entry: f, registry: !exists("{prog}.lock"), version: lock_pin_in_force(e, id) };
+      return Road { entry: f, registry: !exists(lock_beside(prog)), version: lock_pin_in_force(e, id) };
     }
     return cached_road(e, id);
   }
@@ -955,7 +958,7 @@ fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry
   } else {
     "{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name"))}@{toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "version"))}"
   };
-  el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: lock != "" && lock != "{prog}.lock" }
+  el_ask_registry::Ask { name: id, range: range, line: line, library: library, lock: lock, records: lock != "" && lock != lock_beside(prog) }
 }
 
 pub fn registry_dir() -> text {
@@ -1198,8 +1201,8 @@ fn beside_dir(f: text) -> text {
 // (`Parser::program_entry`), never for the file that says `use`.
 fn governing_lock(e: el::El) -> text {
   prog = if e.entry != "" { e.entry } else { e.file };
-  if exists("{prog}.lock") {
-    return "{prog}.lock";
+  if exists(lock_beside(prog)) {
+    return lock_beside(prog);
   }
   root = package_root(prog);
   if root == "" { "" } else { "{root}/loft.lock" }
