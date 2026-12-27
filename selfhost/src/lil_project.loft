@@ -176,12 +176,12 @@ pub fn run_project_build(std: ir::Bundle, runtime_dir: text, args: vector<text>,
     if rc_e != 0 {
       return rc_e;
     }
-    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs);
+    built = lil_c_driver::compile_c_to_binary(c_out, runtime_dir, lil_c_driver::TIER_RELEASE, entry, libs, timeout_secs, true);
     if !built.ok {
       eprint(built.stderr);
       return built.exit_code;
     }
-    return lil_c_driver::write_dist(built.exe_path, entry, "dist");
+    return lil_c_driver::write_dist(built, entry, "dist");
   }
   if exists("tests") && is_dir("tests") {
     return lil_test_run::run_pure_batch_from_std(std, ["tests"], libs, ".", false, false, false, true);

@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I68 — the name a source file has in what loft writes, whatever directory loft and the program lie
+// in: a function's C name, a stored header, the place a fault names (`src/source_name.rs`).
+//
+// A file reached through a symbolic link is not among them: loft has no way to ask where a link leads.
+//
+// CHANNEL: the name itself.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src
+use opt_names;
+
+APP = "/work/app";
+STD = "/opt/loft/default";
+
+fn named(file: text) -> text { opt_names::name_from(file, APP, STD) }
+
+fn names(got: text, want: text, why: text) {
+  assert(got == want, "{why}: `{got}`, not `{want}`");
+}
+
+fn test_a_file_is_named_from_its_root() {
+  names(named("/opt/loft/default/02_files.loft"), "default/02_files.loft", "the standard library");
+  names(named("/work/app/main.loft"), "main.loft", "the program's directory");
+  names(named("/work/app/lib/shapes.loft"), "lib/shapes.loft", "a directory in it");
+  names(named("lib/shapes.loft"), "lib/shapes.loft", "a relative name is kept");
+}
+
+fn test_a_file_outside_every_root_has_its_own_name() {
+  names(named("/elsewhere/odd/x.loft"), "x.loft", "nothing above it");
+  names(named("/work/application/m.loft"), "m.loft", "a directory whose name begins as the root's");
+  names(named("/opt/loft/default2/m.loft"), "m.loft", "and as the standard library's");
+}
+
+fn put(at: text) {
+  _ = file(at).write("");
+}
+
+// A dependency lies beside the program: it is named from its package's parent by every road to it.
+fn test_a_file_has_one_name_by_whatever_path() {
+  d = "{temp_dir() ?? "."}/loft-name-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/app/bench");
+  _ = mkdir_all("{d}/lib/p/src");
+  put("{d}/app/loft.toml");
+  put("{d}/lib/p/loft.toml");
+  put("{d}/lib/p/src/p.loft");
+  for path in ["lib/p/src/p.loft", "app/../lib/p/src/p.loft", "app/./bench/../../lib/p/src/p.loft"] {
+    names(opt_names::name_from("{d}/{path}", "{d}/app", ""), "p/src/p.loft", "by {path}");
+  }
+  names(opt_names::name_from("{d}/app/x/../gone.loft", "{d}/app", ""), "gone.loft", "a file that is not there");
+}

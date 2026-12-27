@@ -6764,7 +6764,8 @@ planted defects named in its header; the fused hot operators' own guard is
                   loop whenever the main run's would (`State::worker_lean_ok`: no debugger,
                   no per-op instrument armed), with `#hot` operators inline as there.  A
                   worker's stop flag ends ITS loop only; a fault a worker raised is reported
-                  by the main loop, not taken over by another worker.  The definition a
+                  by the main loop, not taken over by another worker.  A worker that asks for
+                  a frame (`yield_frame`) goes on with its element.  The definition a
                   worker enters is found once per function position (`State::worker_d_nr`),
                   not by scanning every definition for each element.
 ```
@@ -6772,8 +6773,11 @@ planted defects named in its header; the fused hot operators' own guard is
 **In words.** Site: the interpreter's worker entry.  Allowed because a worker frame
 executes the same bytecode as the main run, and the lean loop differs from the checked one only
 in the per-op instruments it leaves out — which `worker_lean_ok` requires to be off.  The stop
-path is the one place they differ: the main loop also takes over a fault some worker set, so the
-worker instantiation leaves that test out (`lean_stop(true)`).  The remembered definition is
+path is the one place they differ: the main run hands a frame to the host and is resumed, and
+nothing resumes a worker, so the worker's loop leaves that test out (`lean_stop(true)`).  The two
+are separate instantiations for a second reason: a browser compiles the loop on the operators it
+has seen called and drops that code for every thread when another one turns up, and the main run
+and a worker see different ones.  The remembered definition is
 reset wherever `fn_positions` is rebuilt.  Effect on a one-thread `par` over a 1000-element
 vector: 306 → 175 ms, the same as the loop without `par`; four threads 92 → 49 ms.
 `LOFT_NO_WORKER_LEAN=1` runs a worker on the checked loop.  Guard

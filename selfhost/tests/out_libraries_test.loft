@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src
+//
+// @I74 — the C libraries of a program's packages, by the loft this test runs on.  One written out with
+// `--out` carries those its packages ship: the port wrote the program alone, naming the library where it
+// was built.  And of two optional ones in a package the one that is installed is available (loft#3145).
+//
+// Needs a C compiler; the test stops at its first line where there is none.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+fn said(c: process::Command) -> Said {
+  r = c.run(timeout: 120000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+// A package with a library of its own, `libcell_c.so`, and with a shim that calls it; and a program.
+fn made(d: text) -> boolean {
+  for sub in ["lib/cell/src", "lib/cell/c", "made"] { _ = mkdir_all("{d}/{sub}"); }
+  _ = file("{d}/lib/cell/loft.toml").write("[package]\nname = \"cell\"\nversion = \"1.2.0\"\n\n[c]\nlibs = [\"libcell_c.so\"]\nshim = [\"c/twice.c\"]\n");
+  _ = file("{d}/lib/cell/src/cell.loft").write("pub fn of_library(n: integer) -> integer;\n#c \"cell_plus\" \"long(long)\"\npub fn of_shim(n: integer) -> integer;\n#c \"cell_twice\" \"long(long)\"\n");
+  _ = file("{d}/lib/cell/c/twice.c").write("long cell_twice(long n) {{ return n * 2; }}\n");
+  _ = file("{d}/made/plus.c").write("long cell_plus(long n) {{ return n + 40; }}\n");
+  _ = file("{d}/prog.loft").write("use cell;\nfn main() {{ println(\"{{cell::of_library(2)}} {{cell::of_shim(4)}}\"); }}\n");
+  c: process::Command = "cc -shared -fPIC -o {process::path("{d}/lib/cell/libcell_c.so")} {process::path("{d}/made/plus.c")}";
+  said(c).code == 0
+}
+
+fn test_a_program_written_out_carries_the_libraries_of_its_packages() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-out-{now()}-{ticks()}";
+  if !made(d) { return; }
+  prog = "{d}/prog.loft";
+  run: process::Command = "{process::path(beside())} --native-c --lib {process::path("{d}/lib")} {process::path(prog)}";
+  s = said(run);
+  assert(s.code == 0 && s.out == "42 8\n", "where it was built: {s.code} {s.out}");
+  out: process::Command = "{process::path(beside())} --native-c --out {process::path("{d}/dist")} --lib {process::path("{d}/lib")} {process::path(prog)}";
+  s = said(out);
+  assert(s.code == 0 && exists("{d}/dist/prog") && exists("{d}/dist/libcell_c.so"), "written out: {s.code} {s.out}");
+  // Moved, with what it was built from gone.
+  assert(move("{d}/dist", "{d}/there").ok(), "moved");
+  clear: process::Command = "rm -rf {process::path("{d}/lib")}";
+  _ = clear.run();
+  there: process::Command = "{process::path("{d}/there/prog")}";
+  s = said(there);
+  assert(s.code == 0 && s.out == "42 8\n", "somewhere else: {s.code} {s.out}");
+  // The library is asked for where it is missing, by name and with where it goes.
+  _ = delete("{d}/there/libcell_c.so");
+  s = said(there);
+  assert(s.code == 1 && s.out.contains("cannot find the native library of package `cell` 1.2.0 (libcell_c.so)"), "without it: {s.code} {s.out}");
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+}
+
+// A package with two optional libraries, of which one is installed, and a shim.
+fn test_an_installed_optional_library_is_available_beside_a_missing_one() {
+  if !exists("/bin/sh") { return; }
+  d = "{temp_dir() ?? "."}/loft-optional-{now()}-{ticks()}";
+  if !made(d) { return; }
+  _ = file("{d}/lib/cell/loft.toml").write("[package]\nname = \"cell\"\nversion = \"1.2.0\"\n\n[c]\noptional-libs = [\"libcell_c.so\", \"libcell_none.so\"]\nshim = [\"c/twice.c\"]\n");
+  _ = file("{d}/lib/cell/src/cell.loft").write("{file("{d}/lib/cell/src/cell.loft").content() ?? ""}pub fn of_none(n: integer) -> integer;\n#c \"cell_none\" \"long(long)\"\n");
+  _ = file("{d}/prog.loft").write("use cell;\nfn main() {{\n  println(\"{{c_library_available(\"libcell_c.so\")}} {{c_library_available(\"libcell_none.so\")}}\");\n  println(\"{{cell::of_library(2)}} {{cell::of_shim(4)}}\");\n}}\n");
+  for mode in ["--interpret", "--native-c"] {
+    run: process::Command = "{process::path(beside())} {process::flag(mode)} --lib {process::path("{d}/lib")} {process::path("{d}/prog.loft")}";
+    s = said(run);
+    assert(s.code == 0 && s.out == "true false\n42 8\n", "{mode}: {s.code} {s.out}");
+  }
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+}

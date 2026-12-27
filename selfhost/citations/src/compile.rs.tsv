@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/debug_log.loft
 port	selfhost/src/ir_pass_tree.loft
+port	selfhost/src/ir_type_deps.loft
 port	selfhost/src/ir_passes.loft
 port	selfhost/src/report.loft
 registered	@I64	the whole-program bytecode step is ported in the bytecode writer's image module, not in this register's files	lib/loft_bgen/src/bgen_image.loft

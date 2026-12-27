@@ -21,6 +21,26 @@ int loft_tls_write_all(struct loft_tls *t, const void *buf, size_t n);
 void loft_tls_close(struct loft_tls *t);
 #endif
 
+/* A size limit the environment variable `name` sets, written as `LOFT_MEMORY_LIMIT` is (`1G`, `512M`),
+ * and 0 for none; `standard` when it is unset.  One that does not read as a size is said, and keeps
+ * the standard: a typo in a limit must not take the limit away. */
+static uint64_t loft_size_env(loft_cx *cx, const char *name, uint64_t standard) {
+    const char *v = getenv(name);
+    char kept[32];
+    int ok;
+    uint64_t n;
+    if (!v) return standard;
+    n = loft_heap_parse_limit(cx, v, &ok);
+    if (ok) return n;
+    loft_heap_human(cx, kept, standard);
+    fprintf(stderr, "loft: %s='%s' is not a size (try 1G, 512M or 0) \xe2\x80\x94 keeping the default %s\n", name, v, kept);
+    return standard;
+}
+
+/* `net::max_download_bytes`: the most a response body may hold — `LOFT_MAX_DOWNLOAD`, else
+ * 512 MiB.  A body is the server's to end, and it is collected in memory. */
+static uint64_t loft_max_body(loft_cx *cx) { return loft_size_env(cx, "LOFT_MAX_DOWNLOAD", (uint64_t) 512 << 20); }
+
 
 /* TLS over the connected socket for `host` (the name its certificate must carry): 1, else 0 with
  * `err` saying why. */

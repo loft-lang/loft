@@ -556,7 +556,7 @@ impl Scopes<'_> {
         exited: &std::collections::HashSet<u16>,
     ) -> Vec<Value> {
         if !matches!(function.tp(v).base(), Type::Vector(_, _))
-            || !adoption_build_is_conditional(&self.capture_build_backing, v)
+            || !adoption_build_is_conditional(function, &self.capture_build_backing, v)
         {
             return Vec::new();
         }

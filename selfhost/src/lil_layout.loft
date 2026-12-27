@@ -2,16 +2,21 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I70 — `loft layout accept` and `loft layout check`, and the step of `loft package` that records what
-// a release stores.
+// @I70 — `loft layout accept`, `loft layout check` and `loft layout upgrade`, and the step of
+// `loft package` that records what a release stores.
 use diagnostics;
 use ir;
+use lil_integrity;
 use lil_layout_base;
 use lil_test_run;
 use per_file;
 
+const DEF_STRUCT = 5;
 const CODE = "layout-upgrade-refused";
-const USAGE = "loft layout: usage: loft layout <accept|check> <file.loft>";
+const UPGRADE_USAGE = "loft layout: usage: loft layout upgrade <file> <store>…";
+// The function a program is given to convert a store with.
+const CONVERT = "loft_layout_upgrade";
+const USAGE = "loft layout: usage: loft layout <accept|check> <file> | upgrade <file> <store>…";
 
 fn program(std: ir::Bundle, path: text) -> lil_layout_base::Program? {
   entry = lil_test_run::canonical_path(path);
@@ -98,6 +103,112 @@ fn check(p: lil_layout_base::Program, shown: text) -> integer {
   if len(r!.refused) > 0 { 1 } else { 0 }
 }
 
+// ---- `loft layout upgrade` -------------------------------------------------------------------------------
+
+// Carry each store file into the layout the program at `path` reads it with.  The new store is written
+// beside the old and swapped in, and the old one is kept as `<store>.old`; a refused store is left as it
+// was.
+fn upgrade(std: ir::Bundle, path: text, stores: const vector<text>) -> integer {
+  if len(stores) == 0 {
+    eprintln(UPGRADE_USAGE);
+    return 1;
+  }
+  if !exists(path) {
+    eprintln("loft layout: file {path} not found");
+    return 1;
+  }
+  p = program(std, path);
+  if p == null {
+    eprintln("loft layout: {path} does not compile");
+    return 1;
+  }
+  rc = 0;
+  for store in stores {
+    changes: vector<text> = [];
+    why = upgrade_one(std, p!, lil_test_run::canonical_path(path), store, changes);
+    if why != "" {
+      eprintln("{store}: not upgraded — {why}");
+      rc = 1;
+    } else if len(changes) > 0 {
+      println("{store}: upgraded (the old store is kept as {store}.old)");
+      for c in changes { println("  {c}"); }
+    }
+  }
+  rc
+}
+
+// Why `store` is not upgraded, "" when it is; `changes` is what it went through, none for a store that
+// is laid out as the program's already.
+fn upgrade_one(std: ir::Bundle, p: lil_layout_base::Program, entry: text, store: text, changes: &vector<text>) -> text {
+  kept = file("{store}.dschema").content();
+  if kept == null {
+    return "{store} has no recorded layout ({store}.dschema is missing), so what it holds cannot be known";
+  }
+  if !exists(store) {
+    return "there is no such file";
+  }
+  r = lil_layout_base::converts(p, store) ?? return "";
+  if r.problem != "" {
+    return r.problem;
+  }
+  whole = lil_test_run::canonical_path(store);
+  drop_pair("{whole}.upgrade");
+  source = "{file(entry).content() ?? ""}\n{converter(p.b, lil_layout_base::read(kept!)!.root)}";
+  rc = lil_test_run::run_source_from_std(std, entry, source, CONVERT, [entry.dir()], "", [whole], true, false);
+  if rc != 0 || !exists("{whole}.upgrade") || !exists("{whole}.upgrade.dschema") {
+    drop_pair("{whole}.upgrade");
+    return "the program did not convert it";
+  }
+  if !swapped_in(whole) {
+    return "the upgraded store could not be put in its place: it is {store}.upgrade, and the old one {store} or {store}.old";
+  }
+  for m in r.made { changes += [m]; }
+  if len(changes) == 0 { changes += ["written in this program's layout"]; }
+  ""
+}
+
+// The function that loads the store named by the program's first argument, a `root`, as this program
+// lays it out, and writes that beside it.
+fn converter(b: const ir::Bundle, root: text) -> text {
+  record = len([for d in b.data.definitions if d.name == root && d.def_type == DEF_STRUCT { 1 }]) > 0;
+  empty = if record { "{root} {{}}" } else { "[]" };
+  "fn {CONVERT}() {{\n  at = arguments()[0] ?? \"\";\n  kept: {root} = {empty};\n  if store_load(kept, at) {{ _ = store_persist_copy(kept, \"{{at}}.upgrade\"); }}\n}}\n"
+}
+
+// Put `<store>.upgrade` in the place of `store`, which is kept as `<store>.old` over an earlier one: at
+// every moment one whole store with its own sidecar is at one of the names.  A guard follows its pair
+// (`@FR-S-Guard`): the kept store's goes with it, and the new pair gets one where the old one had it.
+fn swapped_in(store: text) -> boolean {
+  guarded = exists("{store}.guard");
+  _ = delete("{store}.old.guard");
+  if !moved(store, "{store}.old") || !moved("{store}.dschema", "{store}.old.dschema") {
+    return false;
+  }
+  if guarded && !moved("{store}.guard", "{store}.old.guard") {
+    return false;
+  }
+  if !moved("{store}.upgrade", store) || !moved("{store}.upgrade.dschema", "{store}.dschema") {
+    return false;
+  }
+  !guarded || file("{store}.guard").write(guard(store)).ok()
+}
+
+fn guard(store: text) -> text {
+  image = lil_integrity::sha256_hex(read_bytes(store) ?? []);
+  sidecar = lil_integrity::sha256_hex(read_bytes("{store}.dschema") ?? []);
+  "LOFT-GUARD v1\nimage={image}\nsidecar={sidecar}\n"
+}
+
+fn moved(from: text, to: text) -> boolean {
+  _ = delete(to);
+  move(from, to).ok()
+}
+
+fn drop_pair(store: text) {
+  _ = delete(store);
+  _ = delete("{store}.dschema");
+}
+
 pub fn run(std: ir::Bundle, args: const vector<text>) -> integer {
   if len(args) < 2 {
     eprintln(USAGE);
@@ -106,8 +217,7 @@ pub fn run(std: ir::Bundle, args: const vector<text>) -> integer {
   sub = args[0]!;
   path = args[1]!;
   if sub == "upgrade" {
-    eprintln("loft layout: this loft cannot upgrade a store file yet; a program that loads the store converts it");
-    return 1;
+    return upgrade(std, path, args[2..]);
   }
   if sub != "accept" && sub != "check" {
     eprintln("loft layout: unknown subcommand `{sub}` (use `accept` or `check`)");

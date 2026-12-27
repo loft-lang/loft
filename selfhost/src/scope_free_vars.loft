@@ -8,6 +8,7 @@
 // `@I60`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use scope_arm_release;
+use scope_convert;
 use scope_displaced_closure;
 use ir;
 use scope_fn;
@@ -493,7 +494,10 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // stands (loft#2032).
   expr_is_argument_text_view = is_return && scope_fn::is_text(tp) && is_argument_text_view(b, expr, f) && any_text_return_buffer(b, f, s.d_nr) < 0;
   plain_expr = expr is NdNull || expr is NdVar || expr is NdText;
-  if len(ls) == 0 || ((plain_expr || expr_is_null_text_sentinel || expr_is_argument_text_view) && !var_is_place_ref) {
+  // A text that lives in a `??` temp of this frame goes through the caller's buffer though nothing
+  // else is freed here: returned as it stands, nobody frees the temp (loft#3144).
+  answers_ncc = is_return && scope_fn::is_text(tp) && any_text_return_buffer(b, f, s.d_nr) >= 0 && scope_convert::answers_ncc_text(expr, f);
+  if (len(ls) == 0 && !answers_ncc) || ((plain_expr || expr_is_null_text_sentinel || expr_is_argument_text_view) && !var_is_place_ref) {
     if is_return && !expr_is_terminal {
       ls += [ir::NdReturn { inner: expr }];
     } else if !(expr is NdNull) {
@@ -1904,7 +1908,10 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
     is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => false };
     is_fnref_result = scope_fn::base(result) is TyFunction;
     hoist_tmp = -1;
-    if is_return && (len(free) > 0 || len(trailing_frees) > 0) && (is_value_return_type(result) || is_text_result || is_heap_ref_result || is_fnref_result) && tail_needs_eval && !expr_ends_in_return(o) && !(is_text_result && is_argument_text_view(b, o, f) && any_text_return_buffer(b, f, s.d_nr) < 0) {
+    // The text of a `??` temp goes through the caller's buffer though nothing else is freed here
+    // (loft#3144).
+    answers_ncc = is_text_result && (block.name == "ncc" || scope_convert::answers_ncc_text(o, f)) && any_text_return_buffer(b, f, s.d_nr) >= 0;
+    if is_return && (len(free) > 0 || len(trailing_frees) > 0 || answers_ncc) && (is_value_return_type(result) || is_text_result || is_heap_ref_result || is_fnref_result) && tail_needs_eval && !expr_ends_in_return(o) && !(is_text_result && is_argument_text_view(b, o, f) && any_text_return_buffer(b, f, s.d_nr) < 0) {
       pending: vector<ir::Node> = [for x in trailing_frees { x }];
       pending += free;
       tb = if is_text_result && !(scope_fn::unspan(o) is NdNull) { text_return_buffer_for(b, o, f, s.d_nr) } else { -1 };

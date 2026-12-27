@@ -426,8 +426,13 @@ impl Scopes<'_> {
                     // gives both arms a `fn`-typed destination to be padded against.
                     let is_fnref_result = matches!(block.result.base(), Type::Function(..));
                     let mut hoist_tmp: Option<u16> = None;
+                    // The text of a `??` temp goes through the caller's buffer though nothing
+                    // else is freed here: returned as it stands, nobody frees it (loft#3144).
+                    let answers_ncc = is_text_result
+                        && (block.name == "ncc" || super::convert::answers_ncc_text(o, function))
+                        && any_text_return_buffer(function, data, self.d_nr).is_some();
                     if is_return
-                        && (!free.is_empty() || !trailing_frees.is_empty())
+                        && (!free.is_empty() || !trailing_frees.is_empty() || answers_ncc)
                         && (is_value_return_type(&block.result)
                             || is_text_result
                             || is_heap_ref_result

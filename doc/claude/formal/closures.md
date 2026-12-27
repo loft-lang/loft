@@ -149,6 +149,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  link into it) is a place in what only the statement keeps.  The record takes the value
                  over whole where that is one call's answer, made ahead of every loop or not kept past
                  its pass; elsewhere it owns a copy of the part, and of each view into it that it reads.
+                 Where a named value would be shared — the closure is not kept past a loop's pass, and
+                 the part is written, by either, or is a keyed collection — the local owns a copy of the
+                 part from its bind on, and the two share that by (L-CapHeap).  A second `=` of such a
+                 local is refused, with the same way out.
                  Where releasing the value runs a `drop`, the closure is refused: the program keeps the
                  whole value in a variable and reads the part through it (loft#3139).  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not

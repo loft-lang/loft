@@ -670,6 +670,16 @@ fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr:
 #c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+fn c_max_download() -> integer;
+#c "loft_crt_max_download" "int64_t()"
+fn c_nap(ms: integer);
+#c "loft_crt_nap" "void(int64_t)"
+fn c_program_run(on: integer);
+#c "loft_crt_program_run" "void(int64_t)"
+fn c_had_fatal() -> integer;
+#c "loft_crt_had_fatal" "int64_t()"
+fn c_log_overflow(m: text, mlen: integer, f: text, flen: integer, line: integer);
+#c "loft_crt_log_overflow" "void(const char*, int64_t, const char*, int64_t, int64_t)"
 fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
 #c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
@@ -706,8 +716,8 @@ fn c_pfield_set(tp: integer, i: integer, name: text, nlen: integer, content: int
 #c "loft_crt_pfield_set" "void(int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const double*, int64_t, const char*, int64_t, int64_t)"
 fn c_pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer, gheld: integer, gnull: integer);
 #c "loft_crt_pfield_group" "void(int64_t, int64_t, const int64_t*, int64_t, int64_t, int64_t, int64_t)"
-fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer) -> integer;
-#c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t)"
+fn c_record_from_text(out: vector<integer>, text: text, len: integer, tp: integer, checked: integer) -> integer;
+#c "loft_crt_record_from_text" "int64_t(int64_t*, int64_t, const char*, int64_t, int64_t, int64_t)"
 fn c_json_layout(v: vector<integer>);
 #c "loft_crt_json_layout" "void(const int64_t*, int64_t)"
 fn c_json_parse(out: vector<integer>, raw: text, len: integer) -> integer;
@@ -1321,6 +1331,31 @@ pub fn log(sev: integer, m: text, f: text, line: integer) {
   c_log(sev, m, m.size(), f, f.size(), line);
 }
 
+// The most a download may hold in bytes (`LOFT_MAX_DOWNLOAD`), 0 for no limit.
+pub fn max_download() -> integer {
+  c_max_download()
+}
+
+// Nothing for `ms` milliseconds.
+pub fn nap(ms: integer) {
+  c_nap(ms);
+}
+
+// Is a program run, rather than a test?  A production run then logs a fault and goes on (@C66).
+pub fn program_run(on: boolean) {
+  c_program_run(if on { 1 } else { 0 });
+}
+
+// Did a production run log a fault it went on past?
+pub fn had_fatal() -> boolean {
+  c_had_fatal() != 0
+}
+
+// The record of a call too many, in a production run's log.
+pub fn log_overflow(m: text, f: text, line: integer) {
+  c_log_overflow(m, m.size(), f, f.size(), line);
+}
+
 // `__log_on(severity, file)` (`@FR-R-QuietLog`): would `log` write a record of `sev` from `f`?
 pub fn log_on(sev: integer, f: text) -> boolean {
   c_log_on(sev, f, f.size()) != 0
@@ -1409,8 +1444,8 @@ pub fn pfield_group(tp: integer, i: integer, m: vector<integer>, gelem: integer,
 }
 
 // `t as vector<T>` / a record read from text as type `tp`: its reference in `out`.
-pub fn record_from_text(out: vector<integer>, t: text, tp: integer) {
-  c_record_from_text(out, t, t.size(), tp);
+pub fn record_from_text(out: vector<integer>, t: text, tp: integer, checked: boolean) {
+  c_record_from_text(out, t, t.size(), tp, if checked { 1 } else { 0 });
 }
 
 // The JsonValue tree's layout: sizes and field positions of the stdlib's JsonValue types.

@@ -11590,16 +11590,17 @@ impl FnWriter<'_> {
         match name {
             // `Stores::record_from_text`: a new store holding the type the text describes.
             "OpCastVectorFromText" => {
-                let [v, tp] = args else {
+                let [v, tp, checked] = args else {
                     return Err("OpCastVectorFromText with an unexpected operand list".into());
                 };
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type out of range".to_string())?;
                 self.cx.parse_type(tp)?;
+                let checked = Self::literal(checked, "checked")?;
                 let v = self.expr(v, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c})",
+                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c}, {checked})",
                         as_view(v)?,
                         tp_c = self.cx.parse_number(tp)
                     ),

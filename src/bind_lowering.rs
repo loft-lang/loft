@@ -1949,10 +1949,8 @@ fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
         return false;
     };
     b.name == "ncc"
-        && b.operators.iter().any(|op| {
-            matches!(op.unspan(), Value::Set(t, _)
-                if *t < function.count() && function.is_join_moved(*t))
-        })
+        && crate::scopes::coalesce_holder(b)
+            .is_some_and(|t| t < function.count() && function.is_join_moved(t))
 }
 
 /// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)

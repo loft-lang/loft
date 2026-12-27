@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Cap-Deny`: in a file designated by its path one function calls another without a grant: both are
+// the script's, and neither reaches the host.
+//
+// CHANNEL: the assertion; the policy in the `loft.toml` beside this file is applied at load.
+fn helper(n: integer) -> integer { n + 1 }
+
+fn entry(n: integer) -> integer { helper(n) }
+
+#test
+fn test_admitted_and_run() {
+  assert_eq(entry(2), 3, "a helper of the same file");
+}

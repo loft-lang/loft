@@ -587,6 +587,57 @@ static void a_name_is_created_beside_no_second_spelling_of_it(void) {
     CHECK(loft_is_file_at(cx, beside("one.txt")) && loft_is_dir_at(cx, beside("two")));
 }
 
+/* ---- a library that does not load ---- */
+
+/* The loader's own words name the file they are about; the advice names what is to be done. */
+static void a_library_that_does_not_load_says_what_to_do(void) {
+    char out[400];
+    static const char *const said[][2] = {
+        { "libasound.so.2: cannot open shared object file: No such file or directory", "install the system library `libasound.so.2`" },
+        { "`/x/libg.so` would not load: libasound.so.2: cannot open shared object file: No such file", "install the system library `libasound.so.2`" },
+        { "dlopen(/x/libg.dylib): Library not loaded: @rpath/libfoo.1.dylib\n  Referenced from: /x", "install the system library `@rpath/libfoo.1.dylib`" },
+        { "/x/lib.so: version `GLIBC_2.38' not found (required by /x/lib.so)", "newer glibc" },
+    };
+    for (size_t i = 0; i < sizeof said / sizeof *said; i++) {
+        const char *got = loft_dl_cure(cx, said[i][0], out, sizeof out);
+        CHECK(got && strstr(got, said[i][1]), "`%s`: %s", said[i][0], got ? got : "no advice");
+    }
+    CHECK(!loft_dl_cure(cx, "/x/lib.so: undefined symbol: n_foo", out, sizeof out));
+    CHECK(!loft_dl_cure(cx, "", out, sizeof out));
+}
+
+/* ---- the debug commands beside a program's own messages ---- */
+
+static const char *debug_answer(const char *cmd) {
+    static char out[200];
+    loft_text r = { 0, 0, 0 };
+    int now = loft_eh_debug_dispatch(cx, cmd, strlen(cmd), &r);
+    snprintf(out, sizeof out, "%s%.*s", now ? "" : "later", (int) r.len, r.p ? r.p : "");
+    loft_text_free(cx, &r);
+    return out;
+}
+
+/* The command is read to its end, one that is no command is said back, and one whose answer comes
+ * from the pause loop answers nothing yet. */
+static void a_debug_command_is_answered(void) {
+    static const char *const said[][2] = {
+        { "bp some_fn", "D:ok bp some_fn" },
+        { "bp", "D:err unknown command \"bp\"" },
+        { "bpx some_fn", "D:err unknown command \"bpx some_fn\"" },
+        { "flip", "D:flip false" },
+        { "resume", "later" },
+        { "eval 1 + 2", "later" },
+        { "eval", "D:err unknown command \"eval\"" },
+        { "frobnicate x", "D:err unknown command \"frobnicate x\"" },
+        { "say \"hi\"\n", "D:err unknown command \"say \\\"hi\\\"\\n\"" },
+        { "", "D:err unknown command \"\"" },
+    };
+    for (size_t i = 0; i < sizeof said / sizeof *said; i++) {
+        const char *got = debug_answer(said[i][0]);
+        CHECK(!strcmp(got, said[i][1]), "`%s`: %s", said[i][0], got);
+    }
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "%s/loft-bytes-XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     CHECK(mkdtemp(dir) != 0, "%s", dir);
@@ -619,5 +670,7 @@ int main(void) {
     RUN(a_file_that_cannot_be_mapped_is_passed_over);
     RUN(a_missing_file_is_answered_without_reading_its_directory);
     RUN(a_name_is_created_beside_no_second_spelling_of_it);
+    RUN(a_library_that_does_not_load_says_what_to_do);
+    RUN(a_debug_command_is_answered);
     DONE();
 }

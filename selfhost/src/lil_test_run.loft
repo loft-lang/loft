@@ -1182,7 +1182,11 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     eprintln("loft: no such file: {prog_path}");
     return 2;
   }
-  src = raw_src ?? "";
+  run_source_from_std(std, prog_path, raw_src ?? "", "", cli_libs, cli_project, user_args, no_warn, deny_warn)
+}
+
+// Run `src` as the program of file `prog_path`: its `main`, or its function `start` when that names one.
+pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: text, cli_libs: vector<text>, cli_project: text, user_args: vector<text>, no_warn: boolean, deny_warn: boolean) -> integer {
   ann = lil_test_ann::parse_annotations(src);
   rep = program_report(prog_path);
   img = ir::empty_run_image();
@@ -1193,6 +1197,9 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
+  if start != "" {
+    for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
+  }
   src_dir = parent_dir(prog_path);
   anchor_dir = if src_dir == "" { "." } else { src_dir };
   img.source = anchor_dir;
@@ -1222,6 +1229,7 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   crt::strict_reset();
   s = state::new_state(img, 1 << 16);
   s.log_faults = true;
+  crt::program_run(true);
   mark = crt::serial_now();
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
@@ -1238,6 +1246,7 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     ran
   };
   fault = s.fault;
+  lil_fault::logged(s, b.data.definitions);
   shown = if fault != "" && !fault.starts_with("not carried") {
     lil_fault::shown(s, b.data.definitions, lil_fault::program_root(canonical_path(prog_path)))
   } else { "" };
@@ -1252,6 +1261,8 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
+  went_on = crt::had_fatal();
+  crt::program_run(false);
   if !ok || fault != "" {
     if shown != "" { eprint(shown); } else { eprintln("stopped: {fault}"); }
     return if fault.starts_with("not carried") { 3 } else { 1 };
@@ -1267,7 +1278,8 @@ pub fn run_pure_program_from_std(std: ir::Bundle, prog_path: text, cli_libs: vec
     eprintln("Warning: {leaked_texts} text buffer(s) not freed at program exit");
     return 1;
   }
-  0
+  // (`@C66`: what a production run went on past is in its log.)
+  if went_on { 1 } else { 0 }
 }
 
 // Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,

@@ -185,14 +185,24 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
     }
     return pair(dst, src);
   }
-  if d_nr == s.ops.copy_record && len(args) >= 2 {
+  if is_element_copy(s, d_nr, args, f) {
     src = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
     dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
-    if src >= 0 && dst >= 0 && scope_fn::fn_label(f, dst).starts_with("_elm_") && scope_fn::base(scope_fn::tp(f, dst)) is TyVector {
+    if src >= 0 && dst >= 0 {
       return pair(dst, src);
     }
   }
   -1
+}
+
+// Is this the copy of a collection into the new element of a vector of vectors
+// (`OpCopyRecord(v, _elm_N, …)`)?
+fn is_element_copy(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> boolean {
+  if d_nr != s.ops.copy_record || len(args) < 2 {
+    return false;
+  }
+  dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+  dst >= 0 && scope_fn::fn_label(f, dst).starts_with("_elm_") && scope_fn::base(scope_fn::tp(f, dst)) is TyVector
 }
 
 // The backing of a LITERAL or a comprehension a whole-collection copy reads (`[Res { … }]`
@@ -203,11 +213,14 @@ fn literal_copy_backing(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
   if d_nr < 0 || len(args) < 2 {
     return -1;
   }
-  nm = b.data.definitions[d_nr].name;
-  if nm != "OpAppendVector" && nm != "OpReplaceVector" {
+  nm = scope_args::def_name(b, d_nr);
+  copied = is_element_copy(s, d_nr, args, f);
+  if nm != "OpAppendVector" && nm != "OpReplaceVector" && !copied {
     return -1;
   }
-  t = match scope_fn::unspan(args[1]!) {
+  src = if copied { args[0]! } else { args[1]! };
+  dst = if copied { args[1]! } else { args[0]! };
+  t = match scope_fn::unspan(src) {
     NdBlock { block } => if (block[0].name == "Vector" || block[0].name == "Vector comprehension") && len(block[0].operators) > 0 {
       match scope_fn::unspan(block[0].operators[-1]!) { NdVar { n } => n, _ => -1 }
     } else {
@@ -219,7 +232,7 @@ fn literal_copy_backing(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
     return -1;
   }
   bk = scope_fn::deps(f, t)[0]!;
-  if bk < scope_fn::count(f) && !scope_fn::is_argument(f, bk) && scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_args::accessor_root_var(b, args[0]!) != bk && scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 }
+  if bk < scope_fn::count(f) && !scope_fn::is_argument(f, bk) && scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_args::accessor_root_var(b, dst) != bk && scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 }
 }
 
 // Every store a whole-collection copy may move its elements out of: the one its source's type

@@ -303,7 +303,28 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // `@FR-O-Buffer`, loft#2673 — not where the hoist was promoted onto the return buffer: the
   // rebind's own free, guarded by the entry witness, is the one home for the displaced store.
   // `LOFT_NO_NCC_ENTRY_GUARD=1` takes the plain free again.
-  if transition_free == null && was_in_scope && scope_fn::fn_label(f, v).starts_with("__ncc_") && scope_fn::is_record(t) && scope_fn::proxy_says_owned(f, v)
+  // A copy of a value struct that a `??` reads behind its block, a pattern's payload, is re-bound the
+  // same way: `value_struct_copy` writes its null as a value.  The temp that pass names after the
+  // copy's source tells it from a temp nulled behind a release of its own (`_hash_scratch_N`).
+  emptied_copy = false;
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => if len(args) == 0 && def_nr == s.ops.null_ref_sentinel {
+      match scope_fn::tp(f, v) {
+        TyReference { n: d } => if b.data.definitions[d]!.value_struct {
+          source = "__vs_src_{ov}";
+          for temp in 0..scope_fn::count(f) {
+            if scope_fn::fn_label(f, temp) == source {
+              emptied_copy = true;
+              break;
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if transition_free == null && was_in_scope && (scope_fn::fn_label(f, v).starts_with("__ncc_") || emptied_copy) && scope_fn::is_record(t) && scope_fn::proxy_says_owned(f, v)
     && (binds::entry_witness(f, v) == null || env_variable("LOFT_NO_NCC_ENTRY_GUARD") != null) {
     transition_free = scope_drops::free_ref(s, v);
   }

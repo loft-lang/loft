@@ -170,13 +170,16 @@ pub struct SandboxConfig {
     /// (selector, profile-name) — which sources compile under which profile.
     /// A selector is a file glob (`"mods/**/*.loft"`) or `"fn:<name>"`.
     pub designations: Vec<(String, String)>,
+    /// The first line of the policy that this reader cannot read whole.  The program is refused
+    /// for it: the code the line means to guard would run unguarded.
+    pub unread: Option<u32>,
 }
 
 impl SandboxConfig {
     /// True when this config designates any sandboxed source at all.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        !self.designations.is_empty()
+        !self.designations.is_empty() || self.unread.is_some()
     }
 
     /// The profile a selector maps to, if designated.
@@ -289,7 +292,7 @@ fn glob_matches(pat: &[u8], text: &[u8]) -> bool {
 pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
     let mut config = SandboxConfig::default();
     let mut section = String::new();
-    for line in content.lines() {
+    for (nr, line) in (1..).zip(content.lines()) {
         let line = strip_comment(line).trim();
         if line.is_empty() {
             continue;
@@ -303,11 +306,17 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
             }
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let policy = section == "sandbox" || section.starts_with("profile.");
+        let header = line.strip_prefix('[').map_or("", str::trim_start);
+        let (key, value) = line.split_once('=').unwrap_or_default();
         let key = key.trim();
         let value = value.trim();
+        if (policy && !read_whole(key, value))
+            || header.starts_with("sandbox")
+            || header.starts_with("profile.")
+        {
+            config.unread = config.unread.or(Some(nr));
+        }
         if section == "sandbox" {
             // `profile = ["selector", …]` — each selector designates that profile.
             for selector in parse_str_list(value) {
@@ -332,6 +341,29 @@ pub fn parse_sandbox_config(content: &str) -> SandboxConfig {
         }
     }
     config
+}
+
+/// Does the line `key = value` of a policy hold its whole value, in a form [`parse_str_list`] and
+/// [`parse_u64`] read?  A list open to the next line, a quote left open and a text in single
+/// quotes do not.  `@FR-Cap-Deny`: what is not read guards nothing, so the program is refused.
+fn read_whole(key: &str, value: &str) -> bool {
+    let plain = |s: &str| !s.contains(['"', '\'', '[', ']', '{', '}']);
+    let quoted = |s: &str| s.len() > 1 && s.starts_with('"') && s.ends_with('"');
+    let text = |s: &str| {
+        let bare = plain(s) && !s.contains(char::is_whitespace);
+        bare || (quoted(s) && plain(&s[1..s.len() - 1]))
+    };
+    match key {
+        "native_ffi" => matches!(value, "true" | "false"),
+        "max_input_n" | "max_depth" | "max_string_len" | "data_budget" => {
+            let figure = value.trim_matches('"').replace(['_', ','], "");
+            text(value) && figure.parse::<u64>().is_ok()
+        }
+        _ => match value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) => list.split(',').all(|item| text(item.trim())),
+            None => !value.is_empty() && text(value),
+        },
+    }
 }
 
 /// Drop a trailing `# comment` (loft.toml line comments).  Quote-aware: a `#`
@@ -1622,7 +1654,12 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
                 // capacity prealloc for an appended element (`OpPreAlloc*` — what
                 // `r += [x]` lowers to).  On a var not reset in the loop it
                 // ACCUMULATES across the iterations.
-                if nm.starts_with("OpAppend") || nm.starts_with("OpPreAlloc") {
+                // A format (`OpFormatInt`, `t += "{i}"`) writes behind the text it is
+                // given, as an append does.
+                if nm.starts_with("OpAppend")
+                    || nm.starts_with("OpPreAlloc")
+                    || nm.starts_with("OpFormat")
+                {
                     if nesting > 0
                         && let Some(Value::Var(t)) = args.first().map(Value::unspan)
                         && !st.reset.contains(t)
@@ -1663,7 +1700,7 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
 }
 
 /// @PLN86 §8 (F10) — does any sandboxed def grow a dynamic STRING unboundedly (an
-/// `OpAppend*` to a `text` var inside a loop, not reset there)?  Such a build has no
+/// `OpAppend*` or `OpFormat*` to a `text` var inside a loop, not reset there)?  Such a build has no
 /// fixed record stride, so the F9 coefficient is blind to it; F10 rejects it unless the
 /// profile caps strings with `max_string_len`.  Intra-procedural (the append + its
 /// enclosing loop in one def) — a string grown across a call boundary is a documented
