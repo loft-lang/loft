@@ -328,14 +328,15 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         }
         narrow = match el_types::base(cvi) { TyInteger { spec: cvs } => el_types::narrow_width(cvs) > 0 || el_types::int4(cvs) || el_types::uint4(cvs), _ => false };
         cnm = el_types::elem_name(e, cvi);
-        if narrow || cnm == "" {
+        if cnm == "" {
           el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
-        if el::def_nr(e, "vector<{cnm}>") < 0 {
-          el_schema::make_vector_def(e, cvi, cnm, el::pos_at(e, type_end(e, tn!) + 1), true);
+        ctp_at = el::pos_at(e, type_end(e, tn!) + 1);
+        if !narrow && el::def_nr(e, "vector<{cnm}>") < 0 {
+          el_schema::make_vector_def(e, cvi, cnm, ctp_at, true);
         }
-        cvd = el::def_nr(e, "vector<{cnm}>");
+        cvd = if narrow { -1 } else { el::def_nr(e, "vector<{cnm}>") };
         // (Nothing else in the program may have made this vector's row: the cast registers it, as
         // `check_vector` does.)
         if cvd >= 0 && el::def(e, cvd).known_type == el_schema::NO_TYPE {
@@ -344,7 +345,12 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
             e.b.data.definitions[cvd].known_type = el_schema::vector_type(e, cvk);
           }
         }
-        ckt = if cvd < 0 { el_schema::NO_TYPE } else { el::def(e, cvd).known_type };
+        // A narrow element is stored at its width: the row is the element's, not its name's.  The
+        // range its numbers are held to is the wrapper's (`@FR-L-Narrow-Spare`).
+        ckt = if narrow { el_schema::vector_type(e, el_schema::content_type(e, cvi)) } else if cvd < 0 { el_schema::NO_TYPE } else { el::def(e, cvd).known_type };
+        if ckt != el_schema::NO_TYPE {
+          ckt = el_schema::text_list_type(e, cvi, cnm, ckt, ctp_at);
+        }
         if ckt == el_schema::NO_TYPE {
           el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });

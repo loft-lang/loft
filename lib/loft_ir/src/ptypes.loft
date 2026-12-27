@@ -346,7 +346,7 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
       }
     }
     skip = f.name == "enum" || (f.other_indexes[0] ?? 0) == 65535;
-    crt::pfield_set(tp, i, f.name, f.content, f.position, f.nullable, skip, f.name == "type" && f.position == 0, dkind, di, dnum, ds, reference_target(ts, f) ?? 0);
+    crt::pfield_set(tp, i, f.name, f.content, f.position, f.nullable, skip, f.name == "type" && f.position == 0, dkind, di, dnum, ds, reference_target(ts, f) ?? 0, f.range);
     if len(f.other_indexes) > 0 {
       gm = types::group_members(ts, tp, i);
       if gm != null && len(gm!) >= 6 {

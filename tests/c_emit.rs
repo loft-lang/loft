@@ -5536,8 +5536,8 @@ fn the_c_parses_text_as_the_interpreter_does() {
     let (want, got) = (split(&want), split(&got));
     assert_eq!(want.len(), inputs.len(), "the interpreter ran every check");
     for pinned in [
-        r#"{a:7,b:0,c:"",d:false,e:null,f:0,g:-128,h:0,i:-32768,j:0,k:0,l:5,m:Red,n:{p:0,q:"dq"},o:[],r:[{p:1,q:"dq"},{p:0,q:"dq"},{p:0,q:"k"}],s:Square {side:3},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} [] []"#,
-        r#"{a:0,b:0,c:"",d:false,e:'A',f:0,g:-128,h:0,i:-32768,j:0,k:0,l:5,m:Green,n:{p:0,q:"dq"},o:[],r:[],s:Dot {},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} ["line 1:40 path:b","line 1:50 path:d"] [line 1:40 path:b|line 1:50 path:d]"#,
+        r#"{a:7,b:0,c:"",d:false,e:null,f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Red,n:{p:0,q:"dq"},o:[],r:[{p:1,q:"dq"},{p:0,q:"dq"},{p:0,q:"k"}],s:Square {side:3},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} [] []"#,
+        r#"{a:0,b:0,c:"",d:false,e:'A',f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Green,n:{p:0,q:"dq"},o:[],r:[],s:Dot {},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null} ["line 1:40 path:b","line 1:50 path:d"] [line 1:40 path:b|line 1:50 path:d]"#,
     ] {
         assert!(
             want.iter().any(|w| w.lines().next() == Some(pinned)),

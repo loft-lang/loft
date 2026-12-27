@@ -453,7 +453,8 @@ function on types, shared with the `S{}` zero value (one home per fact,
 ```
   construct_default : τ ⇀ value        PARTIAL — has_default(τ) is exactly its domain
 
-  (D-Scalar)   construct_default(Integer[r]) = 0            (every width)
+  (D-Scalar)   construct_default(Integer[r]) = 0            (every width; the bound of r nearest
+                                                             0 where r excludes it)
                construct_default(Float)   = 0.0
                construct_default(Single)  = 0.0f
                construct_default(Boolean) = false

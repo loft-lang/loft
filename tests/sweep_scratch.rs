@@ -140,3 +140,32 @@ fn the_scratch_sweep_stops_at_its_callers_bound() {
         fa::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// A process that began after the sweep read its list keeps its files: a sweep over several
+/// directories runs for seconds, and a test that started in them lost its program half way.
+#[test]
+fn the_scratch_sweep_keeps_a_process_its_list_is_too_old_for() {
+    if !lists_processes() {
+        return;
+    }
+    let (dir, live, dead) = fixture("late", 0);
+    // `ps` as it answered before this process was there.
+    let ps = dir.join("bin");
+    fa::create_dir_all(&ps).unwrap();
+    fa::write(ps.join("ps"), "#!/bin/sh\necho 1\n").unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    bash(
+        "chmod +x \"$1/ps\" && PATH=\"$1:$PATH\" bash \"$2\" \"$3\"",
+        &[&ps, &root.join("scripts/sweep_scratch.sh"), &dir],
+    );
+    let left = names(&dir);
+    assert!(
+        left.contains(&format!("loft_native_bin_{live}")),
+        "{left:?}"
+    );
+    assert!(
+        !left.contains(&format!("loft_native_bin_{dead}")),
+        "{left:?}"
+    );
+    fa::remove_dir_all(&dir).unwrap();
+}

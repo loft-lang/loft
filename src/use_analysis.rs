@@ -10102,6 +10102,29 @@ enum Reach {
     Field(i32),
 }
 
+/// The fields of parameter `v` that function `d_nr` writes, by their byte offset in its record;
+/// `None` when the function uses `v` whole, so that anything may be written through it.
+pub(crate) fn parameter_fields_written(data: &Data, d_nr: u32, v: u16) -> Option<HashSet<i32>> {
+    let def = data.def(d_nr);
+    let mut walk = FieldUses {
+        data,
+        func: &def.variables,
+        v,
+        copied: true,
+        projs: &data.op_sets().projections,
+        writes: &data.op_sets().write_first_arg,
+        copy_record: data.def_nr("OpCopyRecord"),
+        database: data.def_nr("OpDatabase"),
+        cur: None,
+        line: None,
+        written: Vec::new(),
+        read: HashSet::default(),
+        whole: false,
+    };
+    walk.visit(&def.code);
+    (!walk.whole).then(|| walk.written.into_iter().map(|(field, _)| field).collect())
+}
+
 impl FieldUses<'_> {
     /// What of `v` a write destination lands in, `None` when it is not `v`'s.
     fn base_field(&self, node: &Value) -> Option<Reach> {

@@ -41,7 +41,11 @@ hold is refused everywhere; a path loft hands out is in that same form.
                 reaches such an entry: a spelling that names an entry only through that U+FFFD
                 — the listed one, or the one two such names collapse to — reads as missing and
                 is refused for creating, as Path-Case refuses a second spelling.  A name that IS spelled
-                with U+FFFD on disk is its own exact spelling and is not refused.
+                with U+FFFD on disk is its own exact spelling and is not refused.  What else
+                the host hands a program as text (an argument, an environment variable, the
+                directories loft gives) is spelled the same way, never null and never a stop;
+                a file, a directory or a name loft itself is asked for in such bytes is
+                refused by the command line, naming the argument.
 
   (Path-Case)   A name means exactly its spelling.  No operation creates a name that matches an
                 entry of its directory only when case is ignored, so `b.txt` and `B.txt` are

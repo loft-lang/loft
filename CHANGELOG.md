@@ -23,6 +23,12 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A number in a JSON text that the field's `limit` excludes does not fit.**  With
+`p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
+itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
+big for an `i16` always did.  The same holds for the elements of a list.  Widen the `limit` where such
+numbers are right.
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -775,6 +781,11 @@ past the end of a list after a breakpoint was reported as "run finished".  `loft
 the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
 it and an exit code of 1.
 
+**A store that holds a null list can be read back.**  Where a field declared `vector<T>?`, or a hash,
+a sorted list or an index with a `?`, held null, `store_load` refused the file it had written itself.
+The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
+as an empty one; it is null there too.
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.
@@ -810,6 +821,24 @@ program with a segmentation fault.
 `w = [x]; for i in 0..n { w = make(i).items; } w` answered a list whose memory was already
 released: it read as empty, or as other data, once that memory was used again.  A hash or a sorted
 list bound that way on one branch stopped with "a store was freed twice".
+
+**An argument that is not valid text no longer stops loft with a panic.**  `loft` given such a
+file or directory name, or run on a program that lies in such a directory, names it and ends with
+code 2.  A program is given its arguments, its environment and its directories with the
+replacement character for what is not text, the same interpreted and compiled: an argument was
+empty before, a variable null, and `env_variables()` and `directory()` stopped the program (#3154).
+
+**A narrow number that was given no value is 0.**  A field of type `i16`, `i8` or a `limit` that
+starts below zero, left out of a JSON text or given `null` there, or added by the program to an
+older store, read as the lowest number of its range (-32768 for an `i16`).  It now holds what a
+literal that leaves the field out gives: 0, or the number of the range nearest to 0 (#3159).
+
+**An `upgrade` routine is asked when a stored field loses its `?`.**  A store of an older release
+that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
+routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
+routine whose `old` struct declares the field with its `?` now gives it a value
+(`item.i = old.i ?? -1`), and one that reads the field and never writes it gets a warning,
+`upgrade-null-dropped`.  A store read without such a routine loads as before (#3148).
 
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,

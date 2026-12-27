@@ -71,6 +71,10 @@ pub enum FieldFrom {
     /// The old field of the same name (its index in the old field list), converted through
     /// pair `pair`.
     Old { field: usize, pair: usize },
+    /// `@FR-L-Upgrade-Null` — the old field `field`, which may hold null, where the new one may
+    /// not: a stored value is converted through `pair`, a stored null leaves the new
+    /// definition's default, and the record's `upgrade` routine is asked.
+    Present { field: usize, pair: usize },
     /// The new definition's default: the field did not exist.
     Default,
     /// A member of an index group (`@FR-Col-Group`) whose records arrive through the member
@@ -111,6 +115,9 @@ pub struct UpgradeMap {
     /// store, the pair that fills the routine's `old` struct from a stored record: each of
     /// its fields from the old field of that name, or its default when the store has none.
     pub projections: BTreeMap<u16, usize>,
+    /// `@FR-L-Upgrade-Null` — a field lost its `?` and its record's routine reads it as it was
+    /// stored.  The layouts may be equal all the same: the store is converted, not read raw.
+    pub asks_null: bool,
 }
 
 impl UpgradeMap {
@@ -147,6 +154,7 @@ impl UpgradeMap {
             map: UpgradeMap::default(),
             memo: BTreeMap::new(),
             closures: BTreeMap::new(),
+            present: false,
         };
         let root = d.root_label(old_root, new_root);
         d.pair(old_root, new_root, &root);
@@ -190,6 +198,8 @@ struct Deriver<'a> {
     map: UpgradeMap,
     memo: BTreeMap<(u16, u16), usize>,
     closures: BTreeMap<(bool, u16), String>,
+    /// The next pair is of a value known not to be null ([`FieldFrom::Present`]).
+    present: bool,
 }
 
 /// The values a number's encoding can hold, as an inclusive range; `None` for a type that is
@@ -444,6 +454,7 @@ impl Deriver<'_> {
     /// of an index group is filed record by record, because filing is what reaches a sibling
     /// (`@FR-Col-Group`) — a member added to the group would otherwise stay empty.
     fn pair_as(&mut self, old: u16, new: u16, path: &str, whole: bool) -> Option<usize> {
+        let present = std::mem::take(&mut self.present);
         if whole && let Some(i) = self.memo.get(&(old, new)) {
             return Some(*i);
         }
@@ -494,7 +505,11 @@ impl Deriver<'_> {
         }
         // Reserve the slot first, so a recursive type pairs with itself.
         let at = self.push(old, new, How::Same);
-        let how = self.how(old, &on, new, &nn, path);
+        let how = self.how(old, &on, new, &nn, path, present);
+        if present {
+            // Another field of these types holds its nulls: it is judged for itself.
+            self.memo.remove(&(old, new));
+        }
         match how {
             Some(h) => {
                 self.map.pairs[at].how = h;
@@ -518,6 +533,7 @@ impl Deriver<'_> {
         new: u16,
         nn: &LayoutNode,
         path: &str,
+        present: bool,
     ) -> Option<How> {
         let (old_name, new_name) = (self.name(false, old), self.name(true, new));
         match (on, nn) {
@@ -593,6 +609,10 @@ impl Deriver<'_> {
                         return None;
                     }
                     if onull && !nnull {
+                        if present {
+                            // Reported where the field lost its `?`.
+                            return Some(How::Widen);
+                        }
                         self.refuse(
                             path,
                             format!(
@@ -840,6 +860,14 @@ impl Deriver<'_> {
         Some(at)
     }
 
+    /// `@FR-L-Upgrade-Null` — does the routine of new record type `tp` read the stored `field`
+    /// as a value that may be null: does its `old` struct declare it with a `?`?
+    fn routine_reads_null(&self, tp: u16, field: &str) -> bool {
+        let old = self.routines.get(&tp).and_then(|o| self.new.nodes.get(o));
+        matches!(old, Some(LayoutNode::Record(fs))
+            if fs.iter().any(|f| f.is_data() && f.nullable && f.name == field))
+    }
+
     /// New type `tp` holds its elements in the order they came.
     fn is_vector(&self, tp: u16) -> bool {
         matches!(
@@ -968,12 +996,23 @@ impl Deriver<'_> {
                         continue;
                     }
                     let whole = f.group.iter().all(|g| *g == u16::MAX);
+                    let asked =
+                        of[i].nullable && !f.nullable && self.routine_reads_null(new_id, &f.name);
+                    if asked {
+                        self.map.asks_null = true;
+                        self.map.changes.push(format!(
+                            "{name}.{} holds no null: a stored one takes its default, and its `upgrade` routine is asked",
+                            f.name
+                        ));
+                    }
+                    self.present = asked;
                     match self.pair_as(
                         of[i].content,
                         f.content,
                         &format!("{path}.{}", f.name),
                         whole,
                     ) {
+                        Some(pair) if asked => plan.push(FieldFrom::Present { field: i, pair }),
                         Some(pair) => plan.push(FieldFrom::Old { field: i, pair }),
                         None => ok = false,
                     }

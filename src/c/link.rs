@@ -14,7 +14,7 @@
 
 use super::{Cx, c_ident, c_name};
 use crate::data::{Data, DefType};
-use crate::database::{BASE_TYPES, Parts, Stores};
+use crate::database::{BASE_TYPES, NumberRange, Parts, Stores};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -360,6 +360,7 @@ fn recipe(
                 }
                 let c = part(f.content, out)?;
                 let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                push_range(&mut s, f.range);
             }
             s
         }
@@ -371,6 +372,7 @@ fn recipe(
                 }
                 let c = part(f.content, out)?;
                 let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+                push_range(&mut s, f.range);
             }
             s
         }
@@ -463,6 +465,27 @@ pub fn adopt_seed_types(data: &Data, stores: &mut Stores) {
     }
 }
 
+/// Write a field's declared range onto its recipe: `:low:high`, and `:absent` where an element
+/// without a value holds a number.
+fn push_range(recipe: &mut String, range: Option<NumberRange>) {
+    if let Some(r) = range {
+        let _ = write!(recipe, ":{}:{}", r.low, r.high);
+        if r.absent != i64::MIN {
+            let _ = write!(recipe, ":{}", r.absent);
+        }
+    }
+}
+
+/// The range [`push_range`] wrote, from the words after a field's `nullable`.
+fn read_range(words: &mut std::str::Split<'_, char>) -> Option<NumberRange> {
+    let mut number = || words.next()?.parse().ok();
+    Some(NumberRange {
+        low: number()?,
+        high: number()?,
+        absent: number().unwrap_or(i64::MIN),
+    })
+}
+
 /// The program's type of `ident`: its own, else made by its recipe.
 fn make_type(
     ident: &str,
@@ -537,7 +560,8 @@ fn make_type(
                 let mut f = w.split(':');
                 let fname = from_c_ident(f.next()?)?;
                 let c = part(f.next(), stores)?;
-                fields.push((fname, c, f.next()? == "1"));
+                let nullable = f.next()? == "1";
+                fields.push((fname, c, nullable, read_range(&mut f)));
             }
             // A row of this name the program has is another type: two can share a name only
             // under different keys, and this one is not the program's to rename.
@@ -545,8 +569,11 @@ fn make_type(
                 return None;
             }
             let s = stores.structure(&name, 0);
-            for (fname, c, nullable) in &fields {
+            for (fname, c, nullable, range) in &fields {
                 stores.field(s, fname, *c);
+                if let Some(range) = range {
+                    stores.set_field_range(s, fname, *range);
+                }
                 if *nullable {
                     stores.set_field_nullable(s, fname, true);
                 }

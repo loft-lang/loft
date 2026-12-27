@@ -542,6 +542,13 @@ const CODES: &[(&str, &str)] = &[
         "layout-upgrade-refused",
         "fn main() { print(\"needs a project with a release baseline in layout.lock\"); }",
     ),
+    // `@FR-L-Upgrade-Null` — the routine sees the stored null and gives the field nothing.
+    (
+        "upgrade-null-dropped",
+        "struct T { k: integer, i: i32 }\nstruct Old { i: i32? }\n\
+         fn upgrade(from: Release, old: Old, item: T) { if from < \"2.0\" { print(\"{old.i}\"); } }\n\
+         fn main() { t = T { k: 1, i: 2 }; print(\"{t.i}\"); }",
+    ),
     (
         "persist-through-field",
         "struct Inner { k: integer }\n\

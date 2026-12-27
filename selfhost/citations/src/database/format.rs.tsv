@@ -21,3 +21,4 @@ registered	@PLN174	Runtime code (the host environment: arguments, variables, inp
 registered	@PLN9	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
 registered	loft#891	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
 registered	loft#961	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Path-Utf8	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.

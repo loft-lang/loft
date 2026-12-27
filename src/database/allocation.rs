@@ -3248,6 +3248,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_range: None,
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -5351,11 +5352,12 @@ impl Stores {
     ///   at; a collection, a child record, and a struct or enum variant holding
     ///   any of those own one too.  A record that owns none has nothing for
     ///   `copy_claims` or `remove_claims` to walk (loft#730).
-    /// - **zero_default** — is the record's default all zero bytes under every
-    ///   `Absent` mode?  A nullable field takes a sentinel, a declared default
-    ///   its value, a text field the interned `""`, a variant its tag; a record
-    ///   with none of those, recursively, is one `zero_range` in
-    ///   `set_default_value_nullable`.
+    /// - **zero_default** — is the record's PREFILL (`Absent::Prefill`) all zero
+    ///   bytes?  A nullable field takes a sentinel, a declared default its value,
+    ///   a text field the interned `""`, a variant its tag; a record with none of
+    ///   those, recursively, is one `zero_range` in `set_default_value_nullable`.
+    ///   It does not say the value that stays (`Absent::Final`) is zero bytes: the
+    ///   zero byte of an `i16` is -32768.
     ///
     /// Exhaustive over `Parts` with no catch-all, so a kind added later is a
     /// compile error here rather than a silently wrong answer.  A type index
@@ -6876,7 +6878,7 @@ impl Stores {
         };
         let verdict =
             crate::schema_sidecar::verdict_for_sidecar_text(sidecar, &current, self.release());
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, || Some(sidecar.to_string())) {
             let done = self.load_upgraded_from(slot, sidecar, bytes, what);
             return Self::conversion_took(done, what, builtin);
         }
@@ -6918,15 +6920,34 @@ impl Stores {
         Self::layout_verdict_ok(&verdict, &path.display().to_string(), builtin)
     }
 
-    /// Does the sidecar beside `path` record a layout other than the one `slot` is read
-    /// through — a store an upgrade can carry across (`@FR-L-Sound`)?
+    /// Is the store whose sidecar beside `path` is read for `slot` converted — written under
+    /// another layout, or asked about its nulls ([`converts`](Self::converts))?
     fn layout_changed(&self, slot: u16, path: &std::path::Path) -> bool {
         self.slot_layout_identity(slot).is_some_and(|current| {
-            matches!(
-                crate::schema_sidecar::check_beside(path, &current, self.release()),
-                Ok(crate::schema_sidecar::SchemaVerdict::Changed(_))
-            )
+            crate::schema_sidecar::check_beside(path, &current, self.release()).is_ok_and(|v| {
+                self.converts(slot, &v, || {
+                    let beside = crate::schema_sidecar::dschema_path(path);
+                    crate::file_access::read_to_string(beside).ok()
+                })
+            })
         })
+    }
+
+    /// Does an upgrade carry the store whose sidecar gave `verdict` across, instead of a raw
+    /// read: its layout is another than the one `slot` is read through (`@FR-L-Sound`), or it is
+    /// the same and a routine is asked about a field that lost its `?` (`@FR-L-Upgrade-Null`)?
+    fn converts(
+        &self,
+        slot: u16,
+        verdict: &crate::schema_sidecar::SchemaVerdict,
+        sidecar: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        match verdict {
+            crate::schema_sidecar::SchemaVerdict::Changed(_) => true,
+            v if v.is_raw_safe() && !self.upgrade_routines.is_empty() => sidecar()
+                .is_some_and(|t| self.asks_null(&t, self.allocations[slot as usize].known_type)),
+            _ => false,
+        }
     }
 
     /// Did the conversion of a whole-image load of `what`, written under an older layout,
@@ -7010,7 +7031,7 @@ impl Stores {
                 return Err(());
             }
         };
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, || text.clone()) {
             return Ok((text.clone(), text));
         }
         if Self::layout_verdict_ok(&verdict, url, builtin) {
@@ -8451,7 +8472,8 @@ impl Stores {
     /// while a Sorted element copies from `8 + i·esize` in the source vector into
     /// a slot at a different local position. Handles: text / vector<scalar> (flat
     /// sub-record copy), inline nested struct (recurse, deeper base), vector<struct>
-    /// (copy inner + recurse each element). Inline scalars are already correct.
+    /// (copy inner + recurse each element). Inline scalars are already correct, and a null
+    /// list names no record: its slot stays as it was copied.
     #[cfg(paged_store)]
     #[allow(clippy::too_many_arguments)] // dst/src (rec,base) + reader + tp + store — all essential
     fn relocate_ptr_fields<P: crate::paged_reader::PageProvider>(
@@ -8508,7 +8530,7 @@ impl Stores {
                     && reader.str_bytes(src_sub) == [0];
                 if legacy_null {
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, 0);
-                } else if src_sub != 0 {
+                } else if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     // `text` is one byte per unit; a vector<scalar> is its element.
                     let esz = if ftp == 5 {
                         1
@@ -8532,7 +8554,7 @@ impl Stores {
             } else if let Parts::Vector(elem_tp) = self.types[ftp as usize].parts {
                 // vector<struct>: copy the inner record + recurse each element.
                 let src_sub = self.src_ptr(reader, dst_rec, dst_off, src_rec, src_off, store_nr);
-                if src_sub != 0 {
+                if src_sub != 0 && src_sub != DbRef::ABSENT_REC {
                     let new_sub = self.copy_vector_of_struct(reader, src_sub, elem_tp, store_nr);
                     self.allocations[store_nr as usize].set_u32_raw(dst_rec, dst_off, new_sub);
                 }
@@ -8575,7 +8597,7 @@ impl Stores {
                 self.collect_sub_records(dst_rec, dst_off, variant, store_nr, out);
             } else if ftp == 5 || matches!(self.types[ftp as usize].parts, Parts::Vector(_)) {
                 let sub = self.allocations[store_nr as usize].get_u32_raw(dst_rec, dst_off);
-                if sub != 0 {
+                if sub != 0 && sub != DbRef::ABSENT_REC {
                     out.push((u64::from(sub) * 8, 8));
                 }
             }

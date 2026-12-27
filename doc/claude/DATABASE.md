@@ -208,7 +208,16 @@ fn upgrade(from: Release, old: ItemBefore2, item: Item) {
 
 It runs on every record of `Item` converted from a store older than the program, after the
 fields carried by name and the added fields' defaults; `old` is filled by name from the stored
-record, and a field the stored record lacks takes its default, as an omitted field does in a constructor.  `[package] data_compatible_with = "2.0"`
+record, and a field the stored record lacks takes its default, as an omitted field does in a constructor.
+
+A field that loses its `?` needs a value where the store holds null, and only the routine can
+give it one (`@FR-L-Upgrade-Null`).  Declare the field with its `?` in `old`, and the routine is
+asked: `item.score = old.score ?? -1`.  Until it writes, a stored null is the field's default,
+and a routine that never writes the field is reported (`upgrade-null-dropped`).
+Without such a routine a narrow number (`i32?`) is refused, and a type whose layout has room for
+null (`integer?`, `text?`) is read as it is, null included.
+
+`[package] data_compatible_with = "2.0"`
 refuses stores written before 2.0 (retiring the routine's older branches), and
 `data_bridge = "2.3"` names the release the refusal sends the user to: *this store was written
 by 1.4, and this program reads stores from 2.0 on; open it once with 2.3, then with this one*.

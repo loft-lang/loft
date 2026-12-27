@@ -530,6 +530,32 @@ impl Stores {
         done
     }
 
+    /// `@FR-L-Upgrade-Null` — where a field planned as `planned` takes its value from in the
+    /// stored record at `from`, whose fields are `of`: a [`FieldFrom::Present`] one from the
+    /// stored value, or from the default when that is null.  Every other plan stands.
+    fn present_or_default(
+        &self,
+        run: &Run,
+        planned: &FieldFrom,
+        from: &DbRef,
+        of: &[crate::database::LayoutField],
+    ) -> FieldFrom {
+        let FieldFrom::Present { field, pair } = *planned else {
+            return planned.clone();
+        };
+        let null = self.is_null(
+            &self.allocations[from.store_nr as usize],
+            from.rec,
+            from.pos + u32::from(of[field].position),
+            run.old_ids[&of[field].content],
+        );
+        if null {
+            FieldFrom::Default
+        } else {
+            FieldFrom::Old { field, pair }
+        }
+    }
+
     /// [`Self::convert`] of a value that is converted now.
     fn convert_at(
         &mut self,
@@ -562,7 +588,8 @@ impl Stores {
             }
             How::Record(plan) => {
                 let of = Self::old_fields(run, p.old);
-                for (i, from_field) in plan.iter().enumerate() {
+                for (i, planned) in plan.iter().enumerate() {
+                    let from_field = &self.present_or_default(run, planned, from, &of);
                     let (npos, ncontent, nname) = match &self.types[new_tp as usize].parts {
                         Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
                             (fs[i].position, fs[i].content, fs[i].name.clone())
@@ -591,7 +618,7 @@ impl Stores {
                         }
                         // Filled by filing through the group's source member.
                         FieldFrom::Group { .. } => {}
-                        FieldFrom::Default => {
+                        FieldFrom::Default | FieldFrom::Present { .. } => {
                             if let Some(f) = run.fills.get(&(new_tp, nname.clone())) {
                                 run.pending.push(Pending::Fill {
                                     rec: *to,
@@ -1394,15 +1421,14 @@ impl Stores {
             })?,
         };
         let current = LayoutIdentity::of(self, &[new_root]);
-        if current.layout_hash == id.layout_hash && current.dump == id.dump {
-            return Ok(None);
-        }
         // A store older than this program goes through the routines; one the program wrote,
         // or a later release wrote, is converted by name alone.
         let routines = &self.routines_for(&id.version, routines);
-        let changes = self
-            .upgrade_map(&old, old_root, new_root, true, routines)
-            .changes;
+        let map = self.upgrade_map(&old, old_root, new_root, true, routines);
+        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.asks_null {
+            return Ok(None);
+        }
+        let changes = map.changes;
         let mut store = crate::store::Store::from_bytes(bytes)
             .ok_or_else(|| format!("{what} is not a store image"))?;
         // An image older than sidecar version 3 may hold a null text as a NUL record; the
@@ -1481,7 +1507,11 @@ impl Stores {
             format!("the running world is a `{name}`, which this build does not define")
         })?;
         let current = crate::schema_sidecar::LayoutIdentity::of(self, &[new_root]);
-        if current.layout_hash == id.layout_hash && current.dump == id.dump {
+        // The world records the release of the instance that runs it: the same decision as a
+        // load of a store that release wrote (@FR-L-Upgrade-Routine).
+        let routines = self.routines_for(&id.version, routines);
+        let map = self.upgrade_map(&old, old_root, new_root, true, &routines);
+        if current.layout_hash == id.layout_hash && current.dump == id.dump && !map.asks_null {
             return Ok(WorldUpgrade {
                 version: id.version,
                 same: true,
@@ -1489,10 +1519,6 @@ impl Stores {
                 refusals: Vec::new(),
             });
         }
-        // The world records the release of the instance that runs it: the same decision as a
-        // load of a store that release wrote (@FR-L-Upgrade-Routine).
-        let routines = self.routines_for(&id.version, routines);
-        let map = self.upgrade_map(&old, old_root, new_root, true, &routines);
         Ok(WorldUpgrade {
             version: id.version,
             same: false,
@@ -1540,6 +1566,23 @@ impl Stores {
         } else {
             Routines::new()
         }
+    }
+
+    /// `@FR-L-Upgrade-Null` — must a store whose `.dschema` is `sidecar`, of the layout this
+    /// program reads as `root`, still be converted, because a registered routine is asked about
+    /// the nulls of a field that lost its `?`?
+    pub(crate) fn asks_null(&self, sidecar: &str, root: u16) -> bool {
+        if self.upgrade_routines.is_empty() {
+            return false;
+        }
+        let Ok((id, old, old_root)) = recorded_layout(sidecar, "the store") else {
+            return false;
+        };
+        let routines = self.routines_for(&id.version, &self.upgrade_routines);
+        !routines.is_empty()
+            && self
+                .upgrade_map(&old, old_root, root, true, &routines)
+                .asks_null
     }
 
     /// The upgrade map from the layout `old` (rooted at `old_root`) to this program's

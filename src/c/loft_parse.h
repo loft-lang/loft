@@ -54,6 +54,10 @@ typedef struct {
     uint8_t gheld, gnull;
     /* `@FR-F-Read-Ref` — a stored reference field: the record type it names (0: none). */
     uint16_t target;
+    /* `Field::range`: the declared bounds of its number, or of its vector's elements, where
+     * `ranged` says the storage codes more (`@FR-L-Narrow-Spare`). */
+    uint8_t ranged;
+    int64_t low, high, absent; /* `absent`: `NumberRange::absent`, INT64_MIN for none */
 } loft_pfield;
 
 typedef struct {
@@ -148,6 +152,7 @@ static void loft_walk_err_text(loft_cx *cx, loft_text *out, const uint8_t *text,
 typedef struct {
     const loft_ptype *P;
     const char *unfilled;
+    const loft_pfield *ranged; /* the field being read (`Stores::read_range`), or 0 */
     /* `parse_checked`: `text as T?`, where a name no variant has is a misfit wherever it stands. */
     int checked;
 } loft_pw;
@@ -201,11 +206,18 @@ static int loft_pw_declared(loft_cx *cx, loft_pw *w, uint16_t rec_tp, uint16_t f
     default: v.kind = LOFT_JV_STR; loft_push(cx, &v.s, f->ds, f->dslen); break;
     }
     loft_werrs errs = { 0, 0, 0 };
+    /* The declaration was checked where it stands. */
+    const loft_pfield *ranged = w->ranged;
+    w->ranged = 0;
     int ok = loft_pw_walk(cx, w, &v, f->content, rec_tp, field, slot, 0, &errs);
+    w->ranged = ranged;
     loft_werrs_free(cx, &errs);
     loft_jv_free(cx, &v);
     return ok;
 }
+
+/* The distance from `min` to 0, or to the value nearest to it of a slot that codes `span` more. */
+static int64_t loft_pw_zero_code(int64_t min, int64_t span) { return min >= 0 ? 0 : -min < span ? -min : span; }
 
 /* `set_default_value_nullable`: the absent value of `tp` at `rec`, the prefill's when `final`
  * is 0, the value a parse hands out (`Absent::Final`) otherwise. */
@@ -246,14 +258,19 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
         if (t->size > 1) memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
         *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = !nullable && loft_p_is_json(cx, w, tp) ? LOFT_P_JNULL : 0;
         return;
-    case LOFT_P_BYTE: *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) = t->nullable ? 255 : 0; return;
+    /* The value that stays is 0, or the value nearest to it that the slot can code
+     * (`@FR-E-Uncomp-NN`); a prefill, which the caller overwrites, is the zero byte. */
+    case LOFT_P_BYTE:
+        *loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos) =
+            t->nullable ? 255 : final ? (uint8_t) loft_pw_zero_code(t->min, 255) : 0;
+        return;
     case LOFT_P_SHORT: {
-        uint16_t v = t->nullable ? 0 : 1;
+        uint16_t v = t->nullable ? 0 : final ? (uint16_t) (loft_pw_zero_code(t->min, 65534) + 1) : 1;
         loft_p_bytes(cx, rec, &v, 2);
         return;
     }
     case LOFT_P_SHORTRAW: {
-        uint16_t v = t->nullable ? 0xFFFF : 0;
+        uint16_t v = t->nullable ? 0xFFFF : final ? (uint16_t) loft_pw_zero_code(t->min, 65535) : 0;
         loft_p_bytes(cx, rec, &v, 2);
         return;
     }
@@ -266,7 +283,7 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
     case LOFT_P_RECORD:
         if (t->zero_default) {
             memset(loft_at(cx, loft_store_of(cx, rec), rec.rec, rec.pos), 0, t->size);
-            return;
+            if (!final) return;
         }
         if (!final && t->prefill) {
             loft_p_bytes(cx, rec, t->prefill, t->size);
@@ -300,6 +317,8 @@ static void loft_pw_default(loft_cx *cx, loft_pw *w, uint16_t tp, int nullable, 
     }
 }
 
+static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref slot);
+
 /* `write_absent_value`: what a slot the text gave no usable value holds — the field's declared
  * default, else its type's absent value for the field's declared nullability. */
 static void loft_pw_absent(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec_tp, uint16_t field, loft_ref slot) {
@@ -314,7 +333,8 @@ static void loft_pw_absent(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec_tp
     /* `@FR-D-NoEnumF`: a non-null enum field has no value to take; the parse made none. */
     if (!nullable && !w->unfilled && tp != 0xFFFF && w->P[tp].kind == LOFT_P_ENUM && w->P[tp].strict_enum)
         w->unfilled = w->P[rec_tp].fields[field].name;
-    loft_pw_default(cx, w, tp, nullable, 1, slot);
+    if (field == 0xFFFF) loft_pw_absent_element(cx, w, tp, slot);
+    else loft_pw_default(cx, w, tp, nullable, 1, slot);
 }
 
 /* `write_absent_at`: a collection field's absent marker goes to the field's own slot. */
@@ -427,13 +447,14 @@ static uint32_t loft_utf8_next(loft_cx *cx, const uint8_t *s, size_t len, size_t
 #define LOFT_PW_MISFIT(errs, at) (loft_werrs_push(cx, (errs), (at)), 0)
 
 /* `walk_primitive_into`. */
-static int loft_pw_primitive(loft_cx *cx, const loft_jv *v, uint16_t kind, loft_ref to, size_t at, loft_werrs *errs) {
+static int loft_pw_primitive(loft_cx *cx, const loft_pw *w, const loft_jv *v, uint16_t kind, loft_ref to, size_t at, loft_werrs *errs) {
     int64_t n;
     double x;
     switch (kind) {
     case LOFT_P_INT:
     case LOFT_P_LONG:
         if (!loft_jv_i64(cx, v, &n)) return LOFT_PW_MISFIT(errs, at);
+        if (w->ranged && w->ranged->ranged && n != INT64_MIN && (n < w->ranged->low || n > w->ranged->high)) return LOFT_PW_MISFIT(errs, at);
         loft_p_bytes(cx, to, &n, 8);
         return 1;
     case LOFT_P_CHAR: {
@@ -526,6 +547,29 @@ static void loft_pw_narrow(loft_cx *cx, const loft_ptype *t, int64_t n, loft_ref
     }
 }
 
+/* `Stores::number_fits`: whether the type of the slot `n` is read into has that number. */
+static int loft_pw_number_fits(loft_cx *cx, const loft_pw *w, const loft_ptype *t, int64_t n) {
+    const loft_pfield *f = w->ranged;
+    if (n != INT64_MIN && f && f->ranged && (n < f->low || n > f->high)) return 0;
+    return t->kind == LOFT_P_INT || t->kind == LOFT_P_LONG || loft_pw_fits(cx, t, n);
+}
+
+/* `write_absent_element`: a list's element without a value, its null or the default of its range. */
+static void loft_pw_absent_element(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref slot) {
+    loft_pw_default(cx, w, tp, 1, 1, slot);
+    const loft_pfield *f = w->ranged;
+    if (tp == 0xFFFF || !f || !f->ranged || f->absent == INT64_MIN) return;
+    switch (w->P[tp].kind) {
+    case LOFT_P_INT: case LOFT_P_LONG:
+        loft_p_bytes(cx, slot, &f->absent, 8);
+        break;
+    case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
+        loft_pw_narrow(cx, &w->P[tp], f->absent, slot);
+        break;
+    default: break;
+    }
+}
+
 /* One member or element of a tree walked one level deeper: `@FR-F-Render-Child` — past a segment
  * the walk goes on over a fresh stack (`loft_deep_call`). */
 typedef struct {
@@ -575,7 +619,9 @@ static int loft_pw_struct(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp
                 target.pos = fld + fd->pos;
             }
             size_t seen = errs->n;
+            w->ranged = fd;
             int ok = loft_pw_nested(cx, w, &v->kids[m], fd->content, tp, f, target, v->key_offs[m], errs);
+            w->ranged = 0;
             found[f] = 1;
             if (!ok) {
                 for (size_t k = seen; k < errs->n; k++) loft_werr_front(cx, &errs->e[k], name->p, name->len);
@@ -605,7 +651,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
     switch (t->kind) {
     case LOFT_P_INT: case LOFT_P_LONG: case LOFT_P_SINGLE: case LOFT_P_FLOAT:
     case LOFT_P_BOOL: case LOFT_P_TEXT: case LOFT_P_CHAR:
-        return loft_pw_primitive(cx, v, t->kind, to, at, errs);
+        return loft_pw_primitive(cx, w, v, t->kind, to, at, errs);
     case LOFT_P_VECTOR:
     case LOFT_P_KEYED: {
         if (v->kind != LOFT_JV_ARRAY) return LOFT_PW_MISFIT(errs, at);
@@ -698,7 +744,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         return 1;
     }
     case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
-        if (!loft_jv_i64(cx, v, &n) || !loft_pw_fits(cx, t, n)) return LOFT_PW_MISFIT(errs, at);
+        if (!loft_jv_i64(cx, v, &n) || !loft_pw_number_fits(cx, w, t, n)) return LOFT_PW_MISFIT(errs, at);
         loft_pw_narrow(cx, t, n, to);
         return 1;
     default: return LOFT_PW_MISFIT(errs, at);
@@ -1071,7 +1117,7 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
             if (errs->e[k].n == 0) misfit = 1;
             loft_werr_index(cx, &errs->e[k], idx);
         }
-        if (misfit) loft_pw_default(cx, w, content, 1, 1, res);
+        if (misfit) loft_pw_absent_element(cx, w, content, res);
         loft_pw_finish(cx, w, to, rec_tp, field, res);
         int r = loft_jp_next_item(cx, p, start, &next, f);
         if (r < 0) return 0;
@@ -1342,7 +1388,10 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                 continue;
             }
         }
-        if (!loft_pr_into(cx, w, p, errs, value_at, fd->content, fr->tp, hit, target, key_at, f)) {
+        w->ranged = fd;
+        int read = loft_pr_into(cx, w, p, errs, value_at, fd->content, fr->tp, hit, target, key_at, f);
+        w->ranged = 0;
+        if (!read) {
             loft_text_free(cx, &name);
             ok = 0;
             break;
@@ -1464,7 +1513,7 @@ static int loft_pr_into(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, s
         n.i = 0;
         n.n = 0.0;
         if (!loft_jp_number(cx, p, &n, f)) return 0;
-        loft_pw_primitive(cx, &n, t->kind, to, at, errs);
+        loft_pw_primitive(cx, w, &n, t->kind, to, at, errs);
         return 1;
     }
     loft_jv v;
@@ -1617,7 +1666,11 @@ static loft_ref loft_record_from_text(loft_cx *cx, const loft_ptype *P, loft_str
         while (hi > lo && (b[hi - 1] == ' ' || (b[hi - 1] >= '\t' && b[hi - 1] <= '\r' && b[hi - 1] != '\v'))) hi--;
         if (hi - lo == 4 && memcmp(b + lo, "null", 4) == 0) return loft_ref_null(cx);
     }
+    /* `Stores::text_shape`: a list's wrapper stands for the list and the range of its numbers. */
+    const loft_pfield *list = P[tp].kind == LOFT_P_RECORD && P[tp].n == 1 && !strncmp(P[tp].name, "main_vector<", 12) ? P[tp].fields : 0;
+    if (list) tp = list->content;
     loft_ref into = loft_text_target(cx, &w, tp);
+    w.ranged = list;
     loft_werrs errs = { 0, 0, 0 };
     loft_jfault f;
     loft_jp p;
@@ -1812,7 +1865,7 @@ static void loft_jsv_vector(loft_cx *cx, loft_pw *w, loft_ref handle, uint16_t e
         switch (e->kind) {
         case LOFT_P_INT:
         case LOFT_P_LONG:
-            if (loft_jsv_long(cx, item, d, "vector", e->name, &l)) loft_p_bytes(cx, elm, &l, 8);
+            if (loft_jsv_long(cx, item, d, "vector", e->name, &l) && loft_pw_number_fits(cx, w, e, l)) loft_p_bytes(cx, elm, &l, 8);
             else loft_pw_absent(cx, w, elem, 0xFFFF, 0xFFFF, elm);
             break;
         case LOFT_P_FLOAT:
@@ -1840,7 +1893,7 @@ static void loft_jsv_vector(loft_cx *cx, loft_pw *w, loft_ref handle, uint16_t e
             else loft_pw_absent(cx, w, elem, 0xFFFF, 0xFFFF, elm);
             break;
         case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
-            if (loft_jsv_long(cx, item, d, "vector", e->name, &l) && loft_pw_fits(cx, e, l)) loft_pw_narrow(cx, e, l, elm);
+            if (loft_jsv_long(cx, item, d, "vector", e->name, &l) && loft_pw_number_fits(cx, w, e, l)) loft_pw_narrow(cx, e, l, elm);
             else loft_pw_absent(cx, w, elem, 0xFFFF, 0xFFFF, elm);
             break;
         case LOFT_P_ENUM:
@@ -1864,6 +1917,7 @@ static void loft_jsv_struct(loft_cx *cx, loft_pw *w, loft_ref dest, uint16_t kt,
         loft_ref slot = dest;
         slot.pos += fd->pos;
         loft_ref sub = {0};
+        w->ranged = fd;
         int found = loft_jsv_lookup(cx, src, fd->name, &sub);
         uint8_t d = found ? loft_jd(cx, sub) : LOFT_JD_NULL;
         /* An omitted key and an explicit `null` are the declaration's question. */
@@ -1878,7 +1932,7 @@ static void loft_jsv_struct(loft_cx *cx, loft_pw *w, loft_ref dest, uint16_t kt,
         switch (c->kind) {
         case LOFT_P_INT:
         case LOFT_P_LONG:
-            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l)) loft_p_bytes(cx, slot, &l, 8);
+            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l) && loft_pw_number_fits(cx, w, c, l)) loft_p_bytes(cx, slot, &l, 8);
             else loft_pw_absent(cx, w, fd->content, kt, f, slot);
             break;
         case LOFT_P_FLOAT:
@@ -1907,7 +1961,7 @@ static void loft_jsv_struct(loft_cx *cx, loft_pw *w, loft_ref dest, uint16_t kt,
             break;
         case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
             /* A number the width cannot hold is absent, as one that is no number is. */
-            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l) && loft_pw_fits(cx, c, l)) loft_pw_narrow(cx, c, l, slot);
+            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l) && loft_pw_number_fits(cx, w, c, l)) loft_pw_narrow(cx, c, l, slot);
             else loft_pw_absent(cx, w, fd->content, kt, f, slot);
             break;
         case LOFT_P_RECORD:
@@ -1930,6 +1984,7 @@ static void loft_jsv_struct(loft_cx *cx, loft_pw *w, loft_ref dest, uint16_t kt,
             break;
         }
     }
+    w->ranged = 0;
 }
 
 /* `n_struct_from_jsonvalue`: a new store holding the `kt` the tree at `src` describes. */
@@ -1937,6 +1992,7 @@ static loft_ref loft_struct_from_jsonvalue(loft_cx *cx, const loft_ptype *P, lof
     loft_pw w;
     w.P = P;
     w.unfilled = 0;
+    w.ranged = 0;
     w.checked = 0;
     loft_ptab = P;
     uint32_t words = ((uint32_t) P[kt].size + 7) / 8 + 1;

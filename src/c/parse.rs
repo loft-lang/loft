@@ -120,7 +120,7 @@ impl Cx<'_> {
             out,
             "static const loft_pfield loft_pf{tp}[] = {{ {} }};",
             if field_rows.is_empty() {
-                "{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }".to_string()
+                "{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }".to_string()
             } else {
                 field_rows.join(", ")
             }
@@ -386,8 +386,16 @@ impl Cx<'_> {
             group
         };
         let target = self.reference_target(f).unwrap_or(0);
+        let range = f.range.map_or("0, 0, 0, 0".to_string(), |r| {
+            format!(
+                "1, INT64_C({}), INT64_C({}), {}",
+                r.low,
+                r.high,
+                c_int64(r.absent)
+            )
+        });
         format!(
-            "{{ {}, {}, {}, {}, {}, {}, {dkind}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target} }}",
+            "{{ {}, {}, {}, {}, {}, {}, {dkind}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range} }}",
             c_string(&f.name),
             f.content,
             f.position,
@@ -396,13 +404,18 @@ impl Cx<'_> {
             // its owner holds fill it (`write_absent_fields`).
             u8::from(f.name == "enum" || f.other_indexes().first() == Some(&u16::MAX)),
             u8::from(f.name == "type" && f.position == 0),
-            if di == i64::MIN {
-                "INT64_MIN".to_string()
-            } else {
-                format!("INT64_C({di})")
-            },
+            c_int64(di),
             c_string(&ds),
             ds.len()
         )
+    }
+}
+
+/// `n` in a table's initialiser: `INT64_C` cannot spell the lowest number.
+fn c_int64(n: i64) -> String {
+    if n == i64::MIN {
+        "INT64_MIN".to_string()
+    } else {
+        format!("INT64_C({n})")
     }
 }

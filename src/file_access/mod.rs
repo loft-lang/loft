@@ -29,6 +29,7 @@ pub use path::{EMULATED_DRIVE, Flavor, PathText};
 /// here so a caller that only passes them on need not reach into `std::fs` (@PLN184 B2).
 pub use std::fs::{File, Metadata};
 
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -639,6 +640,35 @@ pub fn set_current_dir(path: impl HostPath) -> io::Result<()> {
     let _ = launch_dir();
     let path = &*path.to_path_text();
     run(path, |p| std::env::set_current_dir(p))
+}
+
+/// The process's command line as text, its own name first.  An argument that is not UTF-8 has
+/// U+FFFD for what is not (`@FR-Path-Utf8`), where `std::env::args` panics.
+#[must_use]
+pub fn command_line() -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Why loft cannot work with `path` as a file, a directory or a name: its bytes are not UTF-8,
+/// so no loft text spells it (`@FR-Path-Utf8`).  `None` when they are.
+#[must_use]
+pub fn unspellable(path: &std::ffi::OsStr) -> Option<String> {
+    if path.to_str().is_some() {
+        return None;
+    }
+    // Each byte that is no text is shown as its number.
+    let mut shown = String::new();
+    for part in path.as_encoded_bytes().utf8_chunks() {
+        shown.push_str(part.valid());
+        for byte in part.invalid() {
+            let _ = write!(shown, "\\x{byte:02X}");
+        }
+    }
+    Some(format!(
+        "\"{shown}\" is not valid UTF-8, so loft cannot name it: rename the file or directory"
+    ))
 }
 
 /// The directory the process was launched in — its current directory before loft first
