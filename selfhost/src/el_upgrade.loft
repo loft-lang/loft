@@ -191,7 +191,7 @@ fn is_release(d: const ir::Definition) -> boolean {
 }
 
 fn upgrade_routine_name(e: el::El, item: integer) -> text {
-  "__upgrade_{clean_ident(el::def(e, item).name)}"
+  "__upgrade_{opt_names::clean_ident(el::def(e, item).name)}"
 }
 
 // `synth_upgrade_routine`: the wrapper takes the three records as the drain hands them over.
