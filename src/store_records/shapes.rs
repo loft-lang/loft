@@ -463,7 +463,9 @@ impl Graph {
                 .get(&off)
                 .copied()
                 .unwrap_or(Tgt::Null),
-            _ => Tgt::Unknown,
+            // A record that was never built has no slot: the read answers null (`@FR-H-ReadNull`).
+            Tgt::Null => Tgt::Null,
+            Tgt::Unknown => Tgt::Unknown,
         }
     }
 

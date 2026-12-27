@@ -927,6 +927,8 @@ impl Parser {
             && let Some((buf_attr, buf_var)) = self.return_buffer()
             && buf_var != v
         {
+            let record_beside_a_vector =
+                wrong_shape_for_buffer && matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _));
             return RetPromotion::Bind {
                 buf_attr,
                 buf_var,
@@ -938,10 +940,12 @@ impl Parser {
                 // one store as its input and its output, and a callee that answers its
                 // argument clears the buffer before copying it in, so it answers `[]`
                 // (loft#2690).  Copied instead, the call fills its own buffer first.
-                // Nor a ref the return reads a FIELD of (`mk(i)!.w`): it holds the whole record.
+                // Nor a ref the return reads a FIELD of (`mk(i)!.w`), at the tail or in an arm of
+                // it: it holds the whole record, which a vector's buffer cannot.
                 substitute: is_work_ref
                     && !a1b_site
                     && !returns_own_field
+                    && !record_beside_a_vector
                     && !Self::buffer_call_reads(body, v, buf_var),
             };
         }
@@ -1616,6 +1620,13 @@ impl Parser {
                                         let tp =
                                             Type::Vector(Box::new(elm.clone()), Deps::frame1(root));
                                         let tmp = self.create_unique("__vtail", &tp);
+                                        // The work-ref that holds a temporary's record
+                                        // (`boxed(i)!.w`) may name a call's buffer: the scope
+                                        // pass releases the two, once (`@FR-H-FreeTwice`), so
+                                        // the arm that copies releases nothing.
+                                        if self.held_record_root(tail).is_some() {
+                                            self.vars.set_skip_free(tmp);
+                                        }
                                         let orig = Self::take_tail_value(tail);
                                         let is_null = self.data.def_nr("OpVectorIsNull");
                                         *tail = Value::Insert(vec![
@@ -2326,7 +2337,14 @@ impl Parser {
                 // is NOT already backed by __ref_1 (dep does not contain ref1_var),
                 // inject OpAppendVector to copy the elements into __ref_1 and return
                 // __ref_1 instead.
-                if let Type::Vector(elm_tp, dep) = &t {
+                //
+                // A `vector<T>?` is delivered here where it is a view of a parameter — the
+                // parameter itself or a member of it (`return w`, `return t.xs`); every other
+                // nullable value has its own delivery at the end of the body
+                // (`deliver_mid_vector_returns`).
+                if let Type::Vector(elm_tp, dep) = t.base()
+                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames
                     // the signature-time `__retbuf` placeholder.  When a function
@@ -2441,21 +2459,13 @@ impl Parser {
                             }
                             return;
                         }
-                        let rec_tp = self.append_elem_tp(&elm);
                         // Clear first: delivery REPLACES the buffer content
                         // (a caller's loop reuses the same fn-scoped buffer;
                         // without the clear each iteration's elements pile
                         // on top of the previous ones).
-                        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
-                        let append = self.cl(
-                            "OpAppendVector",
-                            &[Value::Var(buf_var), v, Value::Int(rec_tp)],
-                        );
-                        *val = Value::Insert(vec![
-                            clear,
-                            append,
-                            Value::Return(Box::new(Value::Var(buf_var))),
-                        ]);
+                        let mut seq = self.copy_view_into(buf_var, v, &elm);
+                        seq.push(Value::Return(Box::new(Value::Var(buf_var))));
+                        *val = Value::Insert(seq);
                         // #437 — finalize the return-type dep to {__retbuf}, the step
                         // the implicit-tail path does (fwd_copy_409, ~825) and this
                         // explicit path omitted.  An arg / struct-field return

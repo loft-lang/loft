@@ -3,6 +3,7 @@
 //
 // What `manifest_judge::judge` says of a loft.toml, line by line.  The same manifests stand in
 // the tests of src/manifest_names.rs, with the same answers.
+// @ARGS: --lib lib/loft_syntax/src
 use manifest_judge;
 
 fn said(toml: text) -> text {

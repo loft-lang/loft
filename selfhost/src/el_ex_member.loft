@@ -445,6 +445,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       sug = diagnostics::suggest_similar_capped(name, cands);
       if sug != "" {
         el::diag_error_coded(e, "unknown-field", -1, "Unknown field {def.name}.{name} — did you mean '{sug}'?");
+        uf_at = el::start_pos_at(e, e.at);
+        diagnostics::fix_last_at(e.diags, "rename to `{sug}`", "", "struct fields · @F12", uf_at.line, uf_at.pos, size(name), sug);
       } else {
         el::diag_error(e, -1, "Unknown field {def.name}.{name}");
       }
@@ -713,6 +715,7 @@ fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer,
     "and it is not a place, so the tag cannot be read without evaluating it twice — on any other variant this reads THAT variant's bytes at `{field}`'s offset, and a write lands there leaving the tag alone. Bind it to a local first"
   };
   el::diag_warn(e, "variant-field-unchecked", -1, "only `{have}` of `{display}`'s {total} variants declare `{field}`, and this access does not check which variant `{subject}` holds — {effect}. Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `match`");
+  diagnostics::fix_last(e.diags, "bind `{field}` inside `if {subject} is {first} {{ {field} }}`", "if `{subject}` can only ever be `{first}` here, the read is already right — say so with the pattern and the compiler checks it for you", "pattern matching · @F29");
 }
 
 // `tag(place) == d₁ || tag(place) == d₂ …` over the variants' ordinals.
@@ -830,6 +833,22 @@ pub fn name_rebound_record(e: el::El, vars: el_vars::Vars, local: integer, x: Ex
     },
     _ => x
   }
+}
+
+// Is `v` a local of the program that pass 1 renamed onto the return buffer
+// (`Parser::is_renamed_return_buffer`)?  It is a parameter by slot on pass 2, and every bind of it
+// is still a copy (`@FR-B-Copy`): pass 1 renamed it because it is.
+// `LOFT_NO_BUFFER_MEMBER_COPY=1` answers no.
+pub fn is_renamed_return_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if env_variable("LOFT_NO_BUFFER_MEMBER_COPY") != null {
+    return false;
+  }
+  for a in el::def(e, e.context).attributes {
+    if a.hidden && !a.work_buffer && el_types::is_collection(el_types::base(a.typedef[0])) {
+      return el_vars::var(vars, a.name) == v;
+    }
+  }
+  false
 }
 
 // One more `=` pass 1 read into `local`, whatever its value and whether it declares the type:
@@ -2249,6 +2268,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if why != "" {
     t = el::def(e, d).name;
     el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`{t}.parse(…)` answers a `{t}` that every field of the text fills, and it cannot: {why}; or parse with `text as {t}?`, which answers null when the text leaves such a field out");
+    diagnostics::fix_last(e.diags, "parse with the checked cast `text as {t}?`", "a text that leaves the field out is an expected input — the result is then nullable", "checked cast · @F5");
   }
   kt = el::def(e, d).known_type;
   is_json = match arg.tp {

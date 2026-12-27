@@ -72,7 +72,7 @@ pub unsafe extern "C" fn n_http_do(
     body_len: usize,
     headers_ptr: *const u8,
     headers_len: usize,
-) -> i32 {
+) -> i64 {
     let method = unsafe { loft_ffi::text(method_ptr, method_len) };
     let url = unsafe { loft_ffi::text(url_ptr, url_len) };
     let body = unsafe { loft_ffi::text_opt(body_ptr, body_len) };
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn n_http_do(
     let (status, response_body) = do_request(method, url, body, &headers);
     // Store body for n_http_body to return.
     LAST_BODY.with(|b| *b.borrow_mut() = response_body);
-    status
+    i64::from(status)
 }
 
 /// Return the body from the last HTTP request.
@@ -181,7 +181,7 @@ pub extern "C" fn n_ws_client_close(handle: i32) {
 /// enough that two clients complete their move sequence with no
 /// observable overlap).  Negative / zero values are no-ops.
 #[unsafe(no_mangle)]
-pub extern "C" fn n_sleep_ms(ms: i32) {
+pub extern "C" fn n_sleep_ms(ms: i64) {
     if ms <= 0 {
         return;
     }
@@ -217,13 +217,13 @@ pub extern "C" fn n_pack_reset() {
 
 /// Append a single byte to the pack buffer.  `b` is masked to 8 bits.
 #[unsafe(no_mangle)]
-pub extern "C" fn n_pack_u8(b: i32) {
+pub extern "C" fn n_pack_u8(b: i64) {
     PACK_BUF.with(|buf| buf.borrow_mut().push((b & 0xff) as u8));
 }
 
 /// Append a 2-byte little-endian unsigned value to the pack buffer.
 #[unsafe(no_mangle)]
-pub extern "C" fn n_pack_u16_le(v: i32) {
+pub extern "C" fn n_pack_u16_le(v: i64) {
     PACK_BUF.with(|buf| {
         let mut buf = buf.borrow_mut();
         let v = (v & 0xffff) as u16;
@@ -232,10 +232,10 @@ pub extern "C" fn n_pack_u16_le(v: i32) {
 }
 
 /// Append a 4-byte little-endian unsigned value to the pack buffer.
-/// Loft `integer` is i32 — bit-cast to u32 to preserve the LE byte
-/// pattern across the sign boundary.
+/// Loft `integer` is 64 bits — the low 32 are taken, so a negative value
+/// keeps its byte pattern.
 #[unsafe(no_mangle)]
-pub extern "C" fn n_pack_u32_le(v: i32) {
+pub extern "C" fn n_pack_u32_le(v: i64) {
     PACK_BUF.with(|buf| {
         let mut buf = buf.borrow_mut();
         let v = v as u32;
@@ -262,21 +262,17 @@ pub extern "C" fn n_pack_take() -> LoftStr {
 /// -1.  Negative `idx` is also out-of-range.  Used to decode binary
 /// frames received via `try_recv` / `pump`.
 ///
-/// Argument order is `(idx, text_ptr, text_len)` so the auto-marshal
-/// recognises the `(I32, Text) -> I32` signature in
-/// `src/extensions.rs::auto_marshal_dispatcher`.  The natural
-/// `(text, idx)` order would have demanded a `(Text, I32) -> I32`
-/// branch we'd otherwise need to add.
+/// Argument order is `(idx, text_ptr, text_len)`, as the loft side declares it.
 ///
 /// # Safety
 ///
 /// `text_ptr` / `text_len` must describe a valid byte slice.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn n_byte_at(idx: i32, text_ptr: *const u8, text_len: usize) -> i32 {
+pub unsafe extern "C" fn n_byte_at(idx: i64, text_ptr: *const u8, text_len: usize) -> i64 {
     if idx < 0 || (idx as usize) >= text_len {
         return -1;
     }
-    unsafe { i32::from(*text_ptr.add(idx as usize)) }
+    unsafe { i64::from(*text_ptr.add(idx as usize)) }
 }
 
 // ── WsGroup: multiplexed client-side receiver ───────────────────────────

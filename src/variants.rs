@@ -1124,6 +1124,12 @@ fn decide_copy(
     if retbuf_var(data, *f).is_none() {
         return Err("the callee has no return buffer");
     }
+    // `@FR-O-Move`: `copy_body` writes the exit of a record answer alone.  A vector or keyed
+    // answer viewing the parameter (`return t.xs`) would leave uncopied while the variant's
+    // return no longer named the parameter, and the caller would release the parameter's store.
+    if copied_record(def.returned()).is_none() {
+        return Err("the answer is not a record");
+    }
     let attrs = def.attributes();
     let named: Vec<usize> = def
         .returned()

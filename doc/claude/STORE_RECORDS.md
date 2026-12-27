@@ -350,7 +350,7 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began, through any name of the store
 (`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
 `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
-loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end; the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuilt` (`store_records/unbuilt.rs`): a hook on the function's own return buffer on a path where no value was built in it (`LOFT_RECORDS_NO_UNBUILT_HOOK=1`); as `hook-lost`: a value emptied with no hook run on it — a call's vector, by the next call or at its scope's end, except where the backing is the store a closure record's slot holds, whose cascade runs them (`LOFT_RECORDS_NO_SLOT_OWES_HOOK=1`); the return buffer, for another answer; a record, by its next value (`LOFT_RECORDS_NO_OWED_HOOK=1`); a record behind a `&`, by a value written over it that nothing set aside (`LOFT_RECORDS_NO_WRITTEN_OVER=1`), and a value a closure's record takes over by a place in it (`Run::place_taken`, which also reports the `double-end` of a store taken in two slots, and the `use-after-end` of one two closure fields hold and one releases; `LOFT_RECORDS_NO_PLACE_TAKEN=1`); as `null-buffer`: a call handed a null buffer for its vector (`LOFT_RECORDS_NO_NULL_BUFFER=1`); as `read-emptied`: a vector emptied for an answer whose build reads it (`LOFT_RECORDS_NO_READ_EMPTIED=1`, `@FR-F-Ret`).  And as `copied-lease`: an `OpFreeRef` of
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
@@ -854,6 +854,12 @@ and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that
 (`scripts/catches_records.py`; the cures whose defect the records cannot see yet are listed in
 `tests/catches_records.baseline`, which only shrinks).  `ready-checks.yml` runs both on `integration-ready`.  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
+
+A `@caught-by: LOFT_NO_<CURE> — <what fails>` line beside the `@catches` is allowed only where the
+switch changes an answer and no store: every store is made and freed as before, so the records have
+nothing to report (a loop that halts at the end of the store table).  The script then holds the run
+instead: with the cure off it must fail, and the records must stay silent; either one untrue is red.
+A lost hook, a leak or a read of a freed store never carries the line: the records learn those.
 
 A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of
 `own_sweep.py --wrong` empty) means a second rewrite now prevents the same defect.  The

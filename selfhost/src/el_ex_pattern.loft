@@ -423,7 +423,15 @@ fn alt_tag(e: el::El, at: ir::Node, d: integer) -> ir::Node {
 }
 
 // `alternation_branch_test`: does the element take this branch — its tag, and its fields' tests?
+// A plain struct's branch has no tag (no ordinal): its fields' tests alone.
 fn branch_test(e: el::El, at: ir::Node, br: el_ex_match::AltBranch) -> ir::Node {
+  if len(br.discs) == 0 {
+    fields: ir::Node? = null;
+    for t in br.tests {
+      fields = el_ex_subpattern::and_test(fields, t);
+    }
+    return fields ?? ir::NdBoolean { b: true };
+  }
   test = alt_tag(e, at, br.discs[0] ?? 0);
   for t in br.tests {
     test = el_ir::v_if(test, t, ir::NdBoolean { b: false });
@@ -435,12 +443,15 @@ fn branch_test(e: el::El, at: ir::Node, br: el_ex_match::AltBranch) -> ir::Node 
 // or field read — `@FR-P-Alt`): returns its tag-or condition, conditional field binds, and aliases.
 // The alternation commits to its first match: one condition, so a guard that rejects it rejects
 // the arm, with no retry of the next alternative (@C162).
+// `sed` may be a plain STRUCT (loft#3156): its alternatives have no tag, so each asks its fields'
+// tests alone, in the order written.
 #long "inherited"
 pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: integer, elm: ir::TypeT, at: ir::Node, src: integer) -> VArm? {
   if sed < 0 || len(items) == 0 {
     el::refuse(e, "a single-element alternation over this element");
     return null;
   }
+  plain = el::def(e, sed).def_type == el::DT_STRUCT;
   branches: vector<el_ex_match::AltBranch> = [];
   for it in items {
     br = el_ex_match::AltBranch { discs: [], caps: [], tests: [] };
@@ -453,14 +464,30 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
       PName { name, member, fields } => { vname = if member == "" { name } else { member }; vfields = fields; },
       _ => {}
     }
-    a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
-    if a < 0 {
-      no_such_variant(e, pn, vname, elm);
-      return null;
+    vd = sed;
+    if plain {
+      if vname == "" {
+        if !e.first_pass {
+          el::diag_error(e, e.p.nodes[it].at, "expect a struct name in an alternation `( … | … )`");
+        }
+        return null;
+      }
+      (sname, smember) = match e.p.nodes[pn] { PName { name, member } => (name, member), _ => ("", "") };
+      // (Refused, it takes nothing, and the patterns after it are still read.)
+      if !struct_pattern_names(e, sed, sname, smember, e.p.nodes[pn].at) {
+        br.tests += [ir::NdBoolean { b: false }];
+        branches += [br];
+        continue;
+      }
+    } else {
+      a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
+      if a < 0 {
+        no_such_variant(e, pn, vname, elm);
+        return null;
+      }
+      br.discs += [match el::def(e, sed).attributes[a].value[0] { NdEnum { ord: o } => o, _ => 0 }];
+      vd = el::variant_of(e, sed, vname);
     }
-    disc = match el::def(e, sed).attributes[a].value[0] { NdEnum { ord: o } => o, _ => 0 };
-    vd = el::variant_of(e, sed, vname);
-    br.discs += [disc];
     if cap != "" {
       br.caps += [el_ex_match::AltCap { name: cap, pos: 0, vd: vd, fa: -1, ft: el_types::with_deps(elm, if src >= 0 { [src] } else { [] }) }];
     }
@@ -522,9 +549,17 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
       branches[bi]!.caps = caps;
     }
   }
-  cond = branch_test(e, at, branches[0]!);
-  for bk in branches[1..] {
-    cond = el_ir::v_if(cond, ir::NdBoolean { b: true }, branch_test(e, at, bk));
+  // A struct's alternative that asks nothing takes every value, so there is no test.
+  always = false;
+  cond: ir::Node? = null;
+  for bk in branches {
+    if plain && len(bk.tests) == 0 {
+      always = true;
+    }
+    cond = el_ex_subpattern::or_test(cond, branch_test(e, at, bk));
+  }
+  if always {
+    cond = null;
   }
   binds: vector<ir::Node> = [];
   aliases: vector<el_vars::VarName> = [];
@@ -587,7 +622,11 @@ pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: in
             }
             read = artag!.code;
           }
-          acc = el_ir::v_if(branch_test(e, at, branches[k]!), read, acc);
+          acc = if plain && len(branches[k]!.tests) == 0 {
+            read
+          } else {
+            el_ir::v_if(branch_test(e, at, branches[k]!), read, acc)
+          };
         }
       }
       k -= 1;
@@ -1196,7 +1235,7 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // `pd`?  A pattern that does not is reported on the second pass as Rust reports it: an unknown
 // qualifier (once, the arm then read as `pd`'s), a bare name only a bare `use` provides with the
 // import cure, else the mismatch naming the pattern as written.
-fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boolean {
+fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text, at: integer) -> boolean {
   if member != "" && !el::use_exists(e, name) {
     if !e.first_pass {
       el_def_package::unknown_library(e, name, e.at);
@@ -1210,10 +1249,10 @@ fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boo
   if !e.first_pass {
     q = if named < 0 && member == "" { el_diag::bare_use_provider(e, name) } else { "" };
     if q != "" {
-      el::diag_error(e, e.at, "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
+      el::diag_error(e, at, "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
     } else {
       written = if member == "" { name } else { "{name}::{member}" };
-      el::diag_error(e, e.at, "'{written}' does not match struct type {el::def(e, pd).name}");
+      el::diag_error(e, at, "'{written}' does not match struct type {el::def(e, pd).name}");
     }
   }
   false
@@ -1244,8 +1283,9 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
     // (`OpRefIsNull`) and names no field.
     PNull => { r.conds += [el::cl(e, "OpRefIsNull", [x.code])]; },
     PName { name, member, fields } => {
-      if !struct_pattern_names(e, pd, name, member) {
-        return null;
+      if !struct_pattern_names(e, pd, name, member, e.p.nodes[pn].at) {
+        r.conds += [ir::NdBoolean { b: false }];
+        return r;
       }
       for f in fields {
         match e.p.nodes[f] {
@@ -1274,12 +1314,15 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
               // stored reference `r: reference<P>?` as the record's view, nullable — its null is
               // the reference sentinel, no tag (`@FR-L-Null`, `@FR-H-RefHome`).
               ptr_opt = ft is TyOptional && el_types::is_pointer(el::def(e, pd).attributes[a]!.typedef[0] ?? ir::TyVoid);
-              nwrap = if !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              // (…and one held out of line, `next: Ch?` in `Ch`, as the child's view: its null is
+              // the child number 0, no tag — `@FR-L-OutOfLine`.)
+              child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, pd, a);
+              nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               if nwrap < 0 && is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-              rec_view = ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !is_nullable_wrapper(e, ft));
+              rec_view = ptr_opt || child_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !is_nullable_wrapper(e, ft));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -1561,9 +1604,11 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 // the reference sentinel (`@FR-L-Null`), so it binds as the record's view, nullable,
                 // `ref(Doc)["m"]?`, as a `reference<Doc>` does — `@FR-H-RefHome`, loft#2612.)
                 ptr_opt = ft is TyOptional && el_types::is_pointer(ft);
+                // (One held out of line is the child's view, with no tag: `@FR-L-OutOfLine`.)
+                child_opt = !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 && el_schema::out_of_line(e, vd, fa);
                 // (A nullable record field `p: Pt?` is a tagged `__nullable<Pt>` slot: bound through
                 // its tag, `ref(Pt)["w"]?` — the payload where present, else the null sentinel.)
-                nwrap = if !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+                nwrap = if !ptr_opt && !child_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
                 // (On the second pass the field's type IS the wrapper.)
                 if nwrap < 0 && is_nullable_wrapper(e, ft) {
                   nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
@@ -2031,10 +2076,29 @@ pub fn constant_pattern(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
   if nm == "" || !(el_ex_call::scalar(el_types::base(t)) || el_types::base(t) is TyText) || el_types::base(t) is TyEnum {
     return false;
   }
+  // (`S`, a struct's own name, is spelled as a constant is and names none: `struct_over_value`.)
+  nr = el::def_nr(e, nm);
+  if nr >= 0 && el::def(e, nr).def_type == el::DT_STRUCT {
+    return false;
+  }
   for c in nm {
     if c.is_lowercase() {
       return false;
     }
+  }
+  true
+}
+
+// `@FR-P-Point` — a struct's own name (`S`, `S { … }`) over a value of type `t` that is no record:
+// refused, and true (loft#3156).
+pub fn struct_over_value(e: el::El, pn: integer, t: ir::TypeT) -> boolean {
+  name = match e.p.nodes[pn] { PName { name: pname, member } => if member == "" { pname } else { "" }, _ => "" };
+  nr = if name == "" { -1 } else { el::def_nr(e, name) };
+  if nr < 0 || el::def(e, nr).def_type != el::DT_STRUCT {
+    return false;
+  }
+  if !e.first_pass {
+    el::diag_error(e, e.p.nodes[pn].at, "cannot match {el_convert::source_type_name(e, t)} against pattern of type {name}");
   }
   true
 }
@@ -2135,6 +2199,9 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         cx = el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
         cr = call_op(e, vars, "==", [ir::NdVar { n: v }, cx.code], [st, st]);
         return if el_types::is_unknown(cr.tp) { null } else { cr.code };
+      }
+      if struct_over_value(e, pn, st) {
+        return ir::NdBoolean { b: false };
       }
       // Any other capitalised name never binds; over a value of no enum it names nothing.
       if capital_name(e, pn) != "" {

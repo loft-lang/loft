@@ -680,7 +680,11 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  on the same terms: a write through it reaches the subject.
                  A capture answers the value it MATCHED: where the place, or a value that holds
                  it, is given a new value, the capture keeps the old one, and a write through it
-                 from there on reaches that kept value only.  A new value given through the
+                 from there on reaches that kept value only.  A disturbance of the container
+                 (B-Disturb) ends the capture in the same way, and there the author is told
+                 where a later write through the capture misses the subject
+                 (`advice[view-copied]`); a write ahead of the disturbance reaches it.
+                 A new value given through the
                  capture (`k ⊕= e`) is the subject's too, and the capture answers it.  A scalar
                  or `text` capture holds
                  its value in the same way; a write to the `text` of an enum's payload reaches

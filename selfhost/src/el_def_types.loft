@@ -250,6 +250,7 @@ fn advise_const_reevaluated(e: el::El, at: integer, name: text, val: ir::Node) {
   callee = const_initialiser_cost(e, val);
   if callee != "" {
     el::diag_advice(e, "const-reevaluated", at, "constant '{name}' is re-evaluated at EVERY reference — a file-scope constant is an inlined expression, not a once-computed value, so `{callee}` runs again for each use");
+    diagnostics::fix_last(e.diags, "compute it once in a function that caches: `fn {name.to_lowercase()}() -> … {{ … }}`", "the initialiser is expensive or has an effect you want to happen once", "const · @F18");
   }
 }
 

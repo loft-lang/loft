@@ -579,11 +579,18 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 // the walked vector's elements have drop hooks and it is no place in a value that has a name, it is
 // bound to a local beside the loop's other companions (`x#source`).  A closure over `x` then
 // captures the vector as it does `v` (`own::viewed_values`, loft#3055), and the record that keeps
-// `x` releases every element's hook.  The bind, to run before the loop, or null.
+// `x` releases every element's hook.  Records without a hook are named for such a closure alone
+// (loft#3125): pass 1 meets the loop before its body and names them all, pass 2 the captured ones.
+// The bind, to run before the loop, or null.
 fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node? {
-  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null || !(x.tp is TyVector) || el_ex_iter_attr::is_source_place(e, x.code)
-    || !el_types::type_owns_hook(e, x.tp, "#drop", []) {
+  if env_variable("LOFT_NO_VIEWED_VALUE_CAPTURE") != null || !(x.tp is TyVector) || el_ex_iter_attr::is_source_place(e, x.code) {
     return null;
+  }
+  if !el_types::type_owns_hook(e, x.tp, "#drop", []) {
+    records = match x.tp { TyVector { inner } => el_types::base(inner) is TyReference, _ => false };
+    if !records || (!e.first_pass && !e.captured_sources.contains("{e.context}:{id}#source")) {
+      return null;
+    }
   }
   v = el_vars::add_variable(vars, "{id}#source", x.tp, el_vars::Written);
   if !e.first_pass {

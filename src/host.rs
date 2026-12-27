@@ -217,6 +217,7 @@ impl Program {
         stdlib_dir: &std::path::Path,
     ) -> Result<Program, LoftError> {
         let mut p = parser::Parser::new();
+        p.load_for_a_consumer();
         // Parsed against again after compiling: no whole-program signature rewrite.
         p.data.open_world = true;
         p.parse_stdlib(&stdlib_dir.to_string_lossy()).map_err(|e| {

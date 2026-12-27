@@ -1281,6 +1281,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   if root >= 0 && root != v && root < scope_fn::count(f) && scope_fn::fn_label(f, root).starts_with("__lift_") {
     set_deps(f, v, [root]);
+    // A closure that captured `v` took the lift's store: where its build may not run, the frame's
+    // release asks the record (loft#3125).
+    scope_capture_builds::note_materialised_backing(s.capture_build_backing, v, root);
   } else if scope_fn::has(s.multi_assigned, ov) && scope_fn::is_dbref(scope_fn::base(t)) {
     r2 = call_view_root(b, set_value);
     if r2 >= 0 && r2 != v && r2 < scope_fn::count(f) && scope_fn::fn_label(f, r2).starts_with("__lift_") {

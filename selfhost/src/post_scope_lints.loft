@@ -1172,12 +1172,14 @@ fn check_structure_slot(
             for mv in moved_vars {
               if mv.name == vnm {
                 el::diag_error_coded(e, "read-after-move", at, "`{vnm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+                diagnostics::fix_last(e.diags, "give `{vnm}` a new value before this read", "this line means a new value of its own", "move · @F106");
                 return;
               }
             }
             ln0 = el::start_pos_at(e, at).line;
             if in_loop && !loop_defined.contains(vnm) {
               el::diag_error_coded(e, "read-after-move", at, "`{vnm}` is read after its value moved at line {ln0} — the structure it moved into releases it now");
+              diagnostics::fix_last(e.diags, "give `{vnm}` a new value before this read", "this line means a new value of its own", "move · @F106");
               return;
             }
             moved_vars += [VarMove { name: vnm, moved_line: ln0 }];
@@ -1200,6 +1202,7 @@ fn check_structure_slot(
           use_at,
           "`{sc.who}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
         );
+        diagnostics::fix_last(e.diags, "give `{sc.who}` a new value before this read", "this line means a new value of its own", "move · @F106");
         return;
       }
     }
@@ -1212,6 +1215,7 @@ fn check_structure_slot(
         use_at,
         "`{sc.who}` is read after its value moved at line {ln} — the structure it moved into releases it now"
       );
+      diagnostics::fix_last(e.diags, "give `{sc.who}` a new value before this read", "this line means a new value of its own", "move · @F106");
       return;
     }
     moved_vars += [VarMove { name: sc.who, moved_line: ln }];
@@ -1253,6 +1257,7 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
               at,
               "`{name}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now"
             );
+            diagnostics::fix_last(cx.diags, "give `{name}` a new value before this read", "this line means a new value of its own", "move · @F106");
           }
           return;
         }
@@ -1327,6 +1332,7 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
             if !spent_seen.contains(key) {
               spent_seen += [key];
               el::diag_error_coded(cx, "read-after-move", va_at, "`{va_nm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+              diagnostics::fix_last(cx.diags, "give `{va_nm}` a new value before this read", "this line means a new value of its own", "move · @F106");
             }
             return;
           }
@@ -1519,6 +1525,8 @@ fn walk_fn_lints(
                 at,
                 "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
               );
+              diagnostics::fix_last(cx.diags, "write the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
+              place_return_fix(cx, b, find_callee_def(cx.p, b, recv!));
             }
           }
         }
@@ -1672,6 +1680,16 @@ fn find_callee_def(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> integer {
     _ => {}
   }
   -1
+}
+
+// The fix of a write lost in the value that call `d` returns: a `&` on its return makes the value the
+// place itself.
+fn place_return_fix(e: el::El, b: ir::Bundle, d: integer) {
+  if d >= 0 {
+    def = &b.data.definitions[d]!;
+    nm = shown_name(def.name);
+    diagnostics::fix_last(e.diags, "declare `{nm}`'s return `-> &{el_ex_base::display_type_name(e, def.returned[0] ?? ir::TyVoid)}`", "every caller of `{nm}` means to reach the element: a plain bind of its result then views the element instead of copying it", "reference · @F21");
+  }
 }
 
 fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> text {
@@ -1882,6 +1900,9 @@ fn walk_expr_structures(
                 syn_node_at(cx.p, ae_idx),
                 "`{callee_nm}` writes to `{pname}`, but the argument here is a value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; pass the element itself, or bind the result and read it back."
               );
+              diagnostics::fix_last(cx.diags, "pass the element itself instead of a call that returns it", "the write is meant to reach what the call read it from", "reference · @F21");
+              diagnostics::fix_last(cx.diags, "declare the parameter `&{pname}` so the write is delivered", "the accessor is meant to be written through", "reference · @F21");
+              place_return_fix(cx, b, find_callee_def(cx.p, b, ae_idx));
             }
           }
         }
@@ -2007,6 +2028,7 @@ fn check_routine_lengths(e: el::El, items: vector<integer>) {
           el::diag_warn(e, "stale-long-mark", name_at, "`{fnm}` is {size}, within the 100-line bar for a routine, and still says `#long`");
         } else {
           el::diag_warn(e, "long-routine", name_at, "`{fnm}` is {size}, over the 100-line bar for a routine, and does not say why it is one");
+          diagnostics::fix_last(e.diags, "split it into routines of at most 100 lines, or write `#long \"<why it is one routine>\"` on the line above it", "a reason a reader can check against the code: one arm per opcode, one table", "functions · @F16");
         }
       }
       _ => {}
@@ -2073,11 +2095,15 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     pos = def.position;
     if y < 0 {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
+      diagnostics::fix_last(e.diags, "name a successor that exists, in place of `{succ}`", "`{shown}` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `{succ}` reads the same as a wrong one", "superseded · @F109");
+      diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is not actually superseded by anything", "superseded · @F109");
       continue;
     }
     generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
     if !calls_successor(b, def.code[0] ?? ir::NdNull, y, generic, succ) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
+      diagnostics::fix_last(e.diags, "reimplement `{shown}` as a shim that calls `{succ}`", "`{succ}` can express what `{shown}` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead", "superseded · @F109");
+      diagnostics::fix_last(e.diags, "drop the `#superseded` attribute from `{shown}`", "`{shown}` is meant to stay an independent implementation, not a shim", "superseded · @F109");
     }
   }
 }
@@ -2099,6 +2125,7 @@ fn walk_superseded_calls(e: el::El, b: ir::Bundle, n: ir::Node, pos: ir::Positio
             seen += [key];
             shown = shown_name(cdef.name);
             diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "superseded-call", "`{shown}` is superseded — use `{succ}` (the old form keeps working)", cur.file, cur.line, cur.pos);
+            diagnostics::fix_last_at(e.diags, "call `{succ}` instead", "", "superseded · @F109", cur.line, cur.pos, size(shown), succ);
           }
         }
       }
@@ -2187,6 +2214,7 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
     def = b.data.definitions[d]!;
     pos = def.position;
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "c-binding-not-interpretable", "`{shown_name(def.name)}` is bound to the C symbol `{def.c_symbol}` with `#c`, which no backend can call: {c_binding_uncovered(def)}", pos.file, pos.line, pos.pos);
+    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
 }
 
@@ -2215,6 +2243,14 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
       }
       seen += [key];
       diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
+      shown_type = el_ex_base::display_type_name(e, scope_fn::tp(def.variables, wb.view));
+      cut = shown_type.find("<") ?? -1;
+      diagnostics::fix_last(
+        e.diags,
+        if cut >= 0 { "bind `{name}` as a copy: `{name}: {shown_type} = {shown_type[..cut]} {{ ..<place> }}`" } else { "bind `{name}` as a copy: `{name} = {shown_type} {{ ..<place> }}`" },
+        "`{name}` is meant to keep the value the place in `{scope_fn::name(def.variables, wb.container)}` held when it was bound",
+        "copy · @F106"
+      );
     }
   }
 }

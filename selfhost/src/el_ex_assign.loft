@@ -754,6 +754,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
             };
             if dropped != "" {
               el::diag_warn(e, "dropped-result", at, "the result of {dropped} is dropped: nothing reads it");
+              dr_at = el::start_pos_at(e, at);
+              diagnostics::fix_last_at(e.diags, "write `_ = ` before the call to drop the result on purpose", "", "functions · @F16", dr_at.line, dr_at.pos, 0, "_ = ");
             }
           }
           // `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the
@@ -1357,6 +1359,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       refused_w32 = el_types::regime32(e) && !vars.wide_lit_ok;
       if refused_w32 && !e.first_pass {
         el::diag_error_coded(e, "literal-wider-than-32", e.p.nodes[n].at, "`{v}` does not fit a 32-bit integer, and this file is under the 32-bit regime — write `{v}l` for a 64-bit literal, or give the binding the type (`x: i64 = {v}`)");
+        diagnostics::fix_last(e.diags, "write `{v}l`, a 64-bit literal", "the number is meant to be 64-bit here", "integer width · @F4");
+        diagnostics::fix_last(e.diags, "give the binding the type `i64`: `x: i64 = {v}`", "the value is meant to stay 64-bit", "integer width · @F4");
       }
       ex(ir::NdLong { n: v }, if refused_w32 && e.first_pass { count_type(e) } else { ir::TyInteger { spec: wide_spec() } })
     },
@@ -1776,6 +1780,7 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
       el::diag_error(e, at, "`{shown}` is a loop variable and is not assigned: give the new value a name of its own (`next = …`)");
     } else {
       el::diag_error(e, at, "`{shown}` is a loop variable and is not assigned: give the new value a name of its own (`next = …`), or replace the element with `{cure}`");
+      diagnostics::fix_last(e.diags, "replace the element: `{cure}`", "the collection is meant to hold the new value", "loop variable · @F21");
     }
   } else if binder != "param" {
     return;
@@ -1792,7 +1797,9 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   } else {
     tp = el_dispatch::source_type_name(e, el_vars::tp(vars, v));
     el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`), or declare `{shown}: &{tp}` to replace the caller's value");
+    diagnostics::fix_last(e.diags, "declare the parameter `{shown}: &{tp}`", "the caller is meant to see the new value", "reference · @F21");
   }
+  diagnostics::fix_last(e.diags, "give the new value a name of its own", "the value the name stands for stays as it is", "parameter · @F21");
 }
 
 // `@FR-B-Ref-Source`: no link is made of a
@@ -3229,6 +3236,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if !e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetRecord") && (rk_cur is TyReference || el_convert::struct_enum(rk_cur)) && env_variable("LOFT_NO_RECORD_LINK_KIND") == null {
       rkp = el::pos_at(e, el_ex_for::statement_end(e, at));
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "record-link-kind", "`{el_vars::name_of(vars, v)}` links a record of another kind of place, so it cannot also link this one — a link to a variable and a link to an element of a keyed collection are different places to a link. Use a second link for it", rkp.file, rkp.line, rkp.pos);
+      diagnostics::fix_last(e.diags, "bind a second `&` link for the element: `{el_vars::name_of(vars, v)}_elem = &…`", "both places are wanted: a link keeps the kind of place it was first bound to (a record variable, a field or vector element, or an element of a keyed collection), so one link cannot serve both", "references · @F21");
       // (`@FR-N-Decl`: a `&` parameter is a declared slot one link away, so the lookup's `?` is
       // still asked against the record it links.)
       if vars.vars[v].argument && !hidden_param(e, vars, v) && x.tp is TyOptional {
@@ -3667,7 +3675,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
-  if op == "=" && v >= 0 && !vars.vars[v].argument {
+  if op == "=" && v >= 0 && (!vars.vars[v].argument || el_ex_member::is_renamed_return_buffer(e, vars, v)) {
     x = el_ex_member::name_rebound_record(e, vars, v, x);
   }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local

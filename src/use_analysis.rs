@@ -4099,7 +4099,11 @@ pub fn choice_projection(data: &Data, value: &Value, nullable_reads: bool) -> bo
 
 /// What the projections of `value` are read out of: the first node below them that is none.
 /// `None` when `value` itself is no projection.
-fn projected_source<'a>(data: &Data, value: &'a Value, nullable_reads: bool) -> Option<&'a Value> {
+pub(crate) fn projected_source<'a>(
+    data: &Data,
+    value: &'a Value,
+    nullable_reads: bool,
+) -> Option<&'a Value> {
     let mut cur = value.unspan();
     let mut projected = false;
     // A `!` unwrap peeled below: the element read it bound is checked non-null.
@@ -11545,6 +11549,32 @@ fn lambda_written_fields(
 /// Does lambda `d_nr` write through the capture at record offset `at`, or hand it to code that may?
 pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
     lambda_written_fields(data, d_nr, &mut HashMap::default(), &mut Vec::new()).contains(&at)
+}
+
+/// Does lambda `d_nr` read the capture at record offset `at`?  A body that hands its closure
+/// record on whole may.
+pub(crate) fn lambda_reads_capture(data: &Data, d_nr: u32, at: i32) -> bool {
+    let def = data.def(d_nr);
+    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.label(*v) == "__closure")
+    else {
+        return false;
+    };
+    let get = data.def_nr("OpGetDbRef");
+    let (mut whole, mut fields, mut read) = (0usize, 0usize, false);
+    def.code().walk(&mut |n| match n {
+        Value::Var(v) if *v == cp => whole += 1,
+        Value::Call(d, args) if *d == get => {
+            if let [record, slot] = args.as_slice()
+                && matches!(record.unspan(), Value::Var(v) if *v == cp)
+                && let Value::Int(o) = slot.unspan()
+            {
+                fields += 1;
+                read |= *o == at;
+            }
+        }
+        _ => {}
+    });
+    read || whole > fields
 }
 
 /// The capture fields (record offsets) a lambda's argument is a place of — [`arg_roots`] with

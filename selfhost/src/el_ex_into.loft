@@ -1562,6 +1562,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 blk_end = match e.p.nodes[fe!] { SBlock { end } => end, _ => e.p.nodes[fe!].at };
                 el::diag_warn(e, "empty-braces-not-collection", blk_end, "empty `{{}}` is not a collection literal");
+                if blk_end == e.p.nodes[fe!].at + 1 {
+                  open = el::start_pos_at(e, e.p.nodes[fe!].at);
+                  shut = el::pos_at(e, blk_end);
+                  if open.line == shut.line { diagnostics::edit_last(e.diags, open.line, open.pos, shut.pos - open.pos, "[]"); }
+                }
                 vnm_eb = el_types::elem_name(e, inner);
                 vrec_eb = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => el_schema::elem_row(e, inner, vnm_eb) };
                 vkt_eb = vector_store(e, inner, vnm_eb);
@@ -1606,6 +1611,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           if !e.first_pass {
             kblk_end = match e.p.nodes[fe!] { SBlock { end } => end, _ => e.p.nodes[fe!].at };
             el::diag_warn(e, "empty-braces-not-collection", kblk_end, "empty `{{}}` is not a collection literal");
+            if kblk_end == e.p.nodes[fe!].at + 1 {
+                  open = el::start_pos_at(e, e.p.nodes[fe!].at);
+                  shut = el::pos_at(e, kblk_end);
+                  if open.line == shut.line { diagnostics::edit_last(e.diags, open.line, open.pos, shut.pos - open.pos, "[]"); }
+                }
             kfp_eb = field_position(e, d, fname);
             knr_eb = el_schema::keyed_type(e, el_types::base(at));
             kpl_eb = el::cl(e, "OpGetField", [r, ir::NdInt { n: kfp_eb }, ir::NdInt { n: knr_eb }]);
@@ -2598,7 +2608,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
 
 // `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
 // (`o.d += rows()`): `OpAppendVector` moves the records in bulk and reaches no `record_finish`, so
-// the statement is wrapped — every OTHER view's spine reset first (`keyed_sibling_view_resets`:
+// the statement is wrapped — every OTHER member's spine reset first (`keyed_sibling_view_resets`:
 // a `+=` cleared none, and the re-index walks the whole primary), then the append, then one
 // `OpIndexGroup` per other member.  Ungrouped, the append alone.
 pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
@@ -2627,7 +2637,7 @@ pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, a
   resets: vector<ir::Node> = [];
   for nr in nrs {
     mf = fields[nr]!;
-    if mf.position != off && (mf.other_indexes[0] ?? -1) == 65535 {
+    if mf.position != off {
       resets += [el::cl(e, "OpClearKeyed", [field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content + 32768 }])];
     }
   }

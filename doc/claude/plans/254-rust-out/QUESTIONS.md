@@ -22,7 +22,7 @@ to until it is ruled, so nothing waits on one unless it says so.  A ruling goes 
 |---|---|---|
 | 5 | `--migrate-long`: loft in loft rewrites `long` inside a text's `{ … }` and leaves nested texts; Rust does the reverse. | Rust follows |
 | 6 | In 176 of 684 error programs only the column differs: loft in loft points at the start of the wrong word, Rust at where its reader stood, often after it. | Loft in loft keeps its place where it is the better one |
-| 7 | Diagnostics of loft in loft carry no fixes (`--explain`; 162 places in Rust). | Port them |
+| 7 | Diagnostics of loft in loft carried no fixes. | Done: ported (Part 8 row 5) |
 | 8 | A stored image whose field changed between `integer` and `integer?` is read raw by both. | The layout gate refuses it |
 | 9 | The sandbox's memory rule misses a text grown by formatting (`t += "{i}"`) in both. | Cured in loft in loft first, then in Rust |
 | 10 | `json_parse("-9223372036854775808")` answers a `JInteger` whose value is null, in both. | A float, as `9223372036854775808` gives |

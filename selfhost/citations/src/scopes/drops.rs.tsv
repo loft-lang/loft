@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_closure_keep.loft
 port	selfhost/src/scope_drops.loft
+port	selfhost/src/scope_get_free_vars.loft

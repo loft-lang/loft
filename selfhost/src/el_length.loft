@@ -220,6 +220,7 @@ pub fn warn_char_count_bound(e: el::El, vars: el_vars::Vars, at: integer, c: ir:
     return;
   }
   el::diag_warn(e, "text-slice-char-bound", at, "{what} counts characters with `len(text)`, but text positions are byte offsets — it lands short on multi-byte text");
+  diagnostics::fix_last(e.diags, "use `size(text)` for the byte length", "", "len vs size · @F97");
 }
 
 // `@F97` — warn where a bound of `char_slice`, which counts characters, is a byte offset.

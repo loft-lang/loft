@@ -198,6 +198,78 @@ pub fn is_guarded_hook(r: Run, cond: ir::Node, hook: ir::Node, other: ir::Node) 
   tested != null && run_on != null && tested! == run_on!
 }
 
+// `@FR-H-Drop` (loft#3053) — a `par` loop's row that owns its value is released at the end of its
+// round, or hands the release on.  One the body only reads, on every path, loses its hook: the queue
+// frees the row's store bare.  `LOFT_RECORDS_NO_PAR_ROW_OWED=1` turns it off.
+pub fn par_rows_unhooked(r: Run, body: ir::Node) {
+  if !elements_owed_on(r.b) || env_on("LOFT_RECORDS_NO_PAR_ROW_OWED") {
+    return;
+  }
+  rows: vector<integer> = [];
+  droppable_par_rows(r, body, scope_fn::def_nr(r.b, "n_parallel_buf_get_ref"), rows);
+  if len(rows) == 0 {
+    return;
+  }
+  released: vector<integer> = [];
+  released_or_handed_on(r, body, released);
+  for v in rows {
+    if !scope_fn::has(released, v) {
+      add_finding(r, "hook-lost", UMAX, "`{var_name(r, v)}`, a row of a `par` loop, is only read: its drop hook never runs, for the loop's end frees the row and runs none");
+    }
+  }
+}
+
+// The variables bound to a row of a `par` loop that owns its rows and whose type runs a hook.
+fn droppable_par_rows(r: Run, n: ir::Node, row: integer, rows: vector<integer>) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  match scope_fn::unspan(n) {
+    NdSet { var: v, inner } => {
+      if scope_fn::owns_par_row(f, v, inner, row) && release_cascade_nr(r.b, scope_fn::tp(f, v)) != opt_names::NONE && !scope_fn::has(rows, v) {
+        rows += [v];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    droppable_par_rows(r, c, row, rows);
+  }
+}
+
+// The locals whose hook `n` runs, or whose value it hands on: a copy, an append, a store into a slot,
+// or the local itself as a value (a bind, an answer).  A local handed to any other call is read there
+// and stays its holder's.
+fn released_or_handed_on(r: Run, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => {
+      if !scope_fn::has(out, v) {
+        out += [v];
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = r.b.data.definitions[def_nr]!.name;
+      moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || opt_vr_layout::is_drop_function(r.b.data.definitions[def_nr]!) {
+        0
+      } else if nm == "OpAppendVector" || nm == "OpAdoptVector" {
+        1
+      } else if nm == "OpSetDbRef" {
+        2
+      } else {
+        -1
+      };
+      for a in args {
+        if a#index == moves || !(scope_fn::unspan(a) is NdVar) {
+          released_or_handed_on(r, a, out);
+        }
+      }
+    },
+    _ => {
+      for c in scope_fn::children(n) {
+        released_or_handed_on(r, c, out);
+      }
+    }
+  }
+}
+
 fn elements_owed_on(b: ir::Bundle) -> boolean {
   any_drop_hook_of(b) && lease_on() && !env_on("LOFT_RECORDS_NO_OWED_HOOK")
 }

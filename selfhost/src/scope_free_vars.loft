@@ -1614,7 +1614,7 @@ pub fn is_scope_exit_cleanup(s: scope_scan::Scopes, op: ir::Node) -> boolean {
 }
 
 pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
-  if scope_scan::freed_var(o, op) >= 0 {
+  if scope_scan::freed_var(o, op) >= 0 || scope_scan::is_emptying(o, op) {
     return true;
   }
   match scope_fn::unspan(op) {

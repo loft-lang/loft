@@ -2809,6 +2809,11 @@ pub fn calls_function_value(n: ir::Node) -> boolean {
   false
 }
 
+// Is `a` the place `place` itself, or a prefix of it?
+pub fn place_or_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
+  el_ex_place::same_place_node(e, a, place) || place_prefix(e, a, place)
+}
+
 // Is `a` a strict prefix of the projection chain `place` (`b` or `b.h` for `b.h.v`)?
 fn place_prefix(e: el::El, a: ir::Node, place: ir::Node) -> boolean {
   p = el_ir::unspan(place);

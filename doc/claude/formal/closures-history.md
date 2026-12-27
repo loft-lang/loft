@@ -1283,6 +1283,16 @@ never carried it.
   frame's exit released the record of the closure it was returning (`free_vars::built_records`,
   `(L-CapKeep)`).  Tried and dropped: a slot the frame fills at its exit, and the frame's record taking
   over at run time.  Guards `L-CapOwn/3010-…`, `L-CapOwn/3010b-…`, `B-Copy/3010c-…`, `L-CapKeep/3010d-…`.
+* **D-clo-60** *(opened and CLOSED 2026-12-26; loft#3125)* — `(L-CapOwn)` in a loop over records without
+  hooks: `return fn() { x.n }` inside `for x in v` left `v` to the frame, which freed it under the closure.
+  A loop variable over records is a place in `v` whatever it holds, so the closure captures `v` as well
+  (`Function::viewed_values`), and a source with no name is named where a closure captures it.  Beside it,
+  a copy (`x = v[0]!`) and a choice of two vectors, captured inside a loop, were freed by the frame and by
+  the record: the copy now reaches the record's owner slot, and each arm of the choice is released by
+  asking the slot.  A loop variable whose vector the body reshapes is a copy: its closure leaves the
+  vector out, or is refused where it reads the vector too.  An exit that builds no closure over
+  `x = made(n).items`, a literal or a field of a call's answer, releases it: in a loop or not, the frame
+  had left that store to a record no path had made.  Guards `L-CapOwn/3125-*`, `L-CapOwn/3125b-*`.
 * **D-clo-54, narrowed** *(2026-12-25; loft#2961)* — `(L-CapOwn)`: the frame's name for a store a
   loop pass makes lived on after a closure took the store, so the next pass filled or freed what a
   kept closure read.  Closed: a struct holding a closure given a second name, its closure written

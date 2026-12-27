@@ -338,6 +338,32 @@ fn delivered_by_last(ops: vector<ir::Node>, f: ir::Function) -> integer {
   -1
 }
 
+// The literal backing behind a vector literal built in a block of its own
+// (`{#Vector _vec_N = OpGetField(__vdb_N, …); …; _vec_N }`), as `for x in [ … ]` names its source;
+// -1 for none.
+pub fn delivered_literal_of(rhs: ir::Node, f: ir::Function, get_field: integer) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdBlock { block } => {
+      ops = &block[0].operators;
+      if len(ops) == 0 {
+        return -1;
+      }
+      last = len(ops) - 1;
+      t = match scope_fn::unspan(ops[last]!) { NdVar { n: x } => x, _ => -1 };
+      for i in 0..last {
+        match scope_fn::unspan(ops[last - 1 - i]!) {
+          NdSet { var, inner } => if var == t {
+            return literal_backing_of(inner, f, get_field);
+          },
+          _ => {}
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
 // The `__lift_N` buffer a materialised collection view refills (`Insert([OpReplace*(..), Var(tmp)])`).
 pub fn materialised_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(rhs) {
@@ -501,9 +527,10 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
 
 // The backing of vector local `v` that lives in
 // a scope other than the ones being left (`exited`), -1 for none.  `on_this_path` is the backing
-// the latest bind on this path filled (`bind_backing`, loft#1607), -1 for none.
+// the latest bind on this path filled (`bind_backing`, loft#1607), -1 for none.  A compiler temp is
+// asked only where a closure names it: the source of a loop whose element it captured (loft#3125).
 pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<integer>, on_this_path: integer) -> integer {
-  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || scope_fn::is_compiler_generated(f, v) {
+  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || (scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v)) {
     return -1;
   }
   bv = on_this_path;

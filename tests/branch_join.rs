@@ -333,44 +333,68 @@ fn a_vector_local_is_backed_by_its_own_element_type() {
 
 /// loft#2628 (`@FR-O-Witness`) — a witnessed local bound to views of TWO locals keeps BOTH
 /// alive for its own lifetime.  The scope pass joined the view-bind bases with `depend`, which
-/// replaces the list, so `t = x.tp` beside a later `t = m.tp` kept only `m`: the per-pass `x`
-/// stayed in the loop body under `t`, and the self-hosted elaborator read a released record
-/// through it (an `if` typed `boolean`, a garbage integer spec) on both backends.
+/// replaces the list, so `t = x.tp` beside a later `t = m.tp` kept only `m`: `x` ended while `t`
+/// still named it, and the self-hosted elaborator read a released record through it (an `if`
+/// typed `boolean`, a garbage integer spec) on both backends.
+///
+/// A local of an inner block is no such base (`@FR-B-Copy`, `@FR-H-ShortRef`, loft#3096): its
+/// record ends with the block, so `t` takes a copy at the bind, owns it, and names nobody.
 #[test]
 fn a_witnessed_local_keeps_every_base_it_views() {
-    let src = "enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }\n\
-               struct Ex2628 { tp: Ty2628, code: integer }\n\
-               fn mk2628(n: integer) -> Ex2628 { Ex2628 { tp: Ty2628::TInt { lo: n }, code: n } }\n\
-               fn fresh2628() -> Ty2628 { Ty2628::TBool }\n\
-               fn body2628(never: boolean, also: boolean) -> Ty2628 {\n\
-               \x20 t = Ty2628::TVec { inner: 0 };\n\
-               \x20 for s in 1..4 { x = mk2628(s * 10); t = x.tp; }\n\
-               \x20 if never { m = mk2628(99); t = m.tp; }\n\
-               \x20 if also { t = fresh2628(); }\n\
-               \x20 t\n\
-               }\n\
-               fn main() { r = body2628(false, false); assert(r is TInt, \"int\"); }\n";
-    let table = var_table_of("2628", src, "n_body2628");
-    let row = |name: &str| {
+    let decls = "enum Ty2628 { TInt { lo: integer }, TBool, TVec { inner: integer } }\n\
+                 struct Ex2628 { tp: Ty2628, code: integer }\n\
+                 fn mk2628(n: integer) -> Ex2628 { Ex2628 { tp: Ty2628::TInt { lo: n }, code: n } }\n\
+                 fn fresh2628() -> Ty2628 { Ty2628::TBool }\n";
+    let main = "fn main() { r = body2628(false, false); assert(r is TInt, \"int\"); }\n";
+    let row = |table: &str, name: &str| {
         table
             .lines()
             .find(|l| l.split_whitespace().nth(2) == Some(name))
             .unwrap_or_else(|| panic!("no `{name}` row in\n{table}"))
             .to_string()
     };
-    let t = row("t");
+
+    let views = format!(
+        "{decls}fn body2628(never: boolean, also: boolean) -> Ty2628 {{\n\
+         \x20 t = Ty2628::TVec {{ inner: 0 }};\n\
+         \x20 x = mk2628(10);\n\
+         \x20 m = mk2628(99);\n\
+         \x20 for s in 1..4 {{ if s > 2 {{ t = x.tp; }} }}\n\
+         \x20 if never {{ t = m.tp; }}\n\
+         \x20 if also {{ t = fresh2628(); }}\n\
+         \x20 t\n\
+         }}\n{main}"
+    );
+    let table = var_table_of("2628", &views, "n_body2628");
+    let t = row(&table, "t");
     assert!(
         t.contains("x(") && t.contains("m("),
         "`t` views both `x` and `m`, and must name both:\n{t}"
     );
     // Each base lives as long as `t` does: the function's body scope.
     for base in ["x", "m"] {
-        let r = row(base);
+        let r = row(&table, base);
         assert!(
             r.contains("scope=1 "),
-            "`{base}` must outlive the loop that binds it:\n{r}"
+            "`{base}` must live as long as its view:\n{r}"
         );
     }
+
+    let copies = format!(
+        "{decls}fn body2628(never: boolean, also: boolean) -> Ty2628 {{\n\
+         \x20 t = Ty2628::TVec {{ inner: 0 }};\n\
+         \x20 for s in 1..4 {{ x = mk2628(s * 10); t = x.tp; }}\n\
+         \x20 if never {{ m = mk2628(99); t = m.tp; }}\n\
+         \x20 if also {{ t = fresh2628(); }}\n\
+         \x20 t\n\
+         }}\n{main}"
+    );
+    let table = var_table_of("2628i", &copies, "n_body2628");
+    let t = row(&table, "t");
+    assert!(
+        t.contains("OWNS") && !t.contains("deps=["),
+        "`x` and `m` end with their blocks, so `t` must own its copy:\n{t}"
+    );
 }
 
 /// loft#2627, `@FR-B-Scope` — a name bound in two sibling blocks, each time to a view of a

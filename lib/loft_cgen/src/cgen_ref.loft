@@ -902,12 +902,17 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     }
     prim = field_member(x, ptp, fld)[0]!;
     members = group_siblings(x, ptp, fld);
+    // The view is told by its place: two vectors of one group have one type.
+    at = match args[1] {
+      NdCall { args: va } => if len(va) > 1 { cgen_fn::literal(w, va[1], "field") ?? return none() } else { -1 },
+      _ => -1,
+    };
     vpos = -1;
     keyed: vector<integer> = [];
     k = 0;
     #decreases len(members) - (k + 1)
     while k + 1 < len(members) {
-      if vpos < 0 && members[k + 1]! == tp {
+      if members[k]! == at && members[k + 1]! == tp {
         vpos = members[k]!;
       }
       if keyed_kind(x.b, members[k + 1]!) != "array" {

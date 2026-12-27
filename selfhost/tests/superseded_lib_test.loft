@@ -22,14 +22,18 @@ fn test_library_superseded_function_steers_entry_caller() {
   assert(exists(driver), "missing {driver}");
   assert(exists(main_src), "missing {main_src}");
 
-  c1: process::Command = "python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
+  // The check that runs this test turns on switches of its own (`LOFT_LEAK_CHECK`, `LOFT_SCOPE_PORT`),
+  // and a tool built under a switch is another tool: the command would build three compilers here.  `LOFT_NO_WARNINGS` silences the advice.
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS')]; ";
+  py_steer = "{py_plain}sys.exit(subprocess.call(sys.argv[1:]))";
+  c1: process::Command = "python3 -c {py_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
   r1 = c1.run(timeout: 120000);
   combined = "{r1.stdout}\n{r1.stderr}";
   assert(r1.code == 0, "expected exit 0, got {r1.code}: {combined}");
   assert(combined.contains("superseded-call"), "expected superseded-call advice, got: {combined}");
   assert(combined.contains("`stale` is superseded — use `fresh`"), "expected successor `fresh` in message, got: {combined}");
 
-  py_no_steer = "import os, subprocess, sys; os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
+  py_no_steer = "{py_plain}os.environ['LOFT_NO_STEER']='1'; sys.exit(subprocess.call(sys.argv[1:]))";
   c2: process::Command = "python3 -c {py_no_steer} python3 {process::path(driver)} --local-tools --check --lib {process::path(lib_dir)} {process::path(main_src)}";
   r2 = c2.run(timeout: 120000);
   combined2 = "{r2.stdout}\n{r2.stderr}";

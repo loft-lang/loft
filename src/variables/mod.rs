@@ -653,6 +653,9 @@ pub(crate) struct CaptureBuilds {
     /// Captures whose closure BUILD sits inside a loop, so the record's slot is rewritten on
     /// every pass and only the LAST adoption is the one it still holds.
     pub(crate) rebuilt_in_loop: crate::fxhash::FxHashSet<u16>,
+    /// loft#3079 — the closure record LOCALS a build inside a loop fills.  Any other is built
+    /// once, and holds the store its captures had then however often a loop binds them again.
+    pub(crate) records_built_in_loop: crate::fxhash::FxHashSet<u16>,
     /// loft#2352 — the captures among `rebuilt_in_loop` that are also ASSIGNED inside a loop
     /// holding their build, so each pass's record may adopt a different store.  A capture
     /// assigned only outside the loop hands every pass's record the same store.
@@ -7953,7 +7956,13 @@ impl Function {
     /// the one that name holds (loft#3055, `Parser::name_loop_source`).
     pub fn viewed_values(&self, v: u16, droppable: &dyn Fn(&Type) -> bool, out: &mut Vec<u16>) {
         let named = |v: u16| -> Vec<u16> {
-            if !self.is_amp_link(v) && !self.is_amp_container_link(v) && !droppable(self.tp(v)) {
+            // A loop variable over records is a place in the walked vector whatever it holds.
+            let walks = self.was_loop_var(v) && matches!(self.tp(v).base(), Type::Reference(..));
+            if !self.is_amp_link(v)
+                && !self.is_amp_container_link(v)
+                && !walks
+                && !droppable(self.tp(v))
+            {
                 return Vec::new();
             }
             let mut deps = Vec::new();

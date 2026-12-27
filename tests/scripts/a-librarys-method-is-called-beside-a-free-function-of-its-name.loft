@@ -7,7 +7,11 @@
 // its arguments.  The library is used by its name alone, so none of its own names are here.
 //
 // PROPERTY: which of two functions of one name a call reaches.
+//
+// @falsified-at: 46b9980ab9 — loft in loft, both halves: refused, "Too many parameters for grown".
 // CHANNEL: the value each answers (a wrong choice is silent where both take the arguments).
+// WITNESS: the program, which is refused.
+// HOLDS: nothing on the control.
 use free_beside_method;
 
 fn read(m: free_beside_method::Meter) -> integer { 100 + m.n }

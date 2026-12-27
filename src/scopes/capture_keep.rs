@@ -22,6 +22,9 @@
 //! A `text` payload's capture holds its characters already, and each write to it is written back
 //! into the subject (`Function::text_payload_views`).  A write reached after the place got its
 //! new value loses that write back; the ones in front of it keep theirs.
+use super::disturbance::{
+    Disturbance, disturbance_site, disturbance_via, report_materialised_view,
+};
 use super::view_walk::ViewWalk;
 use crate::data::{Data, DefType, Type, Value, v_set};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -186,6 +189,9 @@ pub(super) struct CaptureKeeps {
     /// Where each bound name's place lies in the innermost record that holds it
     /// ([`ViewWalk::inner_offset`]).
     pub(super) inner: HashMap<u16, Option<u32>>,
+    /// The captures used after they ended: what ended each, and whether something writes through
+    /// it from there on.
+    noted: Vec<(u16, Disturbance, bool)>,
 }
 
 impl CaptureKeeps {
@@ -200,19 +206,42 @@ impl CaptureKeeps {
         }
     }
 
-    /// The `text` capture `v` is read where it may have ended.
-    pub(super) fn read_text(&mut self, v: u16) {
-        if self.ended.get(&v).is_some_and(|e| !e.at.is_empty()) {
+    /// The `text` capture `v` is read; answers whether it may have ended.
+    pub(super) fn read_text(&mut self, v: u16) -> bool {
+        let ended = self.ended.get(&v).is_some_and(|e| !e.at.is_empty());
+        if ended {
             self.past.push(self.at);
         }
+        ended
     }
 
-    /// `v` is read where it may have ended.
-    pub(super) fn read(&mut self, v: u16) {
-        for &at in self.ended.get(&v).map_or(&[][..], |e| &e.at) {
+    /// `v` is read; answers whether it may have ended.
+    pub(super) fn read(&mut self, v: u16) -> bool {
+        let ends = self.ended.get(&v).map_or(&[][..], |e| &e.at);
+        for &at in ends {
             if !self.confirmed.contains(&(at, v)) {
                 self.confirmed.push((at, v));
             }
+        }
+        !ends.is_empty()
+    }
+
+    /// `v`, which `cause` ended, is used, and written through where `written`.
+    pub(super) fn note(&mut self, v: u16, cause: Disturbance, written: bool) {
+        match self.noted.iter_mut().find(|(c, _, _)| *c == v) {
+            Some((_, _, w)) => *w |= written,
+            None => self.noted.push((v, cause, written)),
+        }
+    }
+
+    pub(super) fn is_noted(&self, v: u16) -> bool {
+        self.noted.iter().any(|(c, _, _)| *c == v)
+    }
+
+    /// The ended captures among `roots` are written through.
+    pub(super) fn written(&mut self, roots: &[u16]) {
+        for (v, _, w) in &mut self.noted {
+            *w |= roots.contains(v);
         }
     }
 
@@ -244,13 +273,15 @@ impl CaptureKeeps {
     }
 
     /// `v` ended under a closure that holds it, which may read it at any time: the copy is made
-    /// where the closure is built, so the two share one record.
-    pub(super) fn read_by_closure(&mut self, v: u16) {
-        for &at in self.built.get(&v).map_or(&[][..], Vec::as_slice) {
+    /// where the closure is built, so the two share one record.  Answers whether there is one.
+    pub(super) fn read_by_closure(&mut self, v: u16) -> bool {
+        let built = self.built.get(&v).map_or(&[][..], Vec::as_slice);
+        for &at in built {
             if !self.confirmed.contains(&(at, v)) {
                 self.confirmed.push((at, v));
             }
         }
+        !built.is_empty()
     }
 
     /// Join the ends another path reaches this point with.
@@ -320,11 +351,14 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
             plans.push((d, found));
         }
     }
-    for (d, found) in plans {
+    for (d, mut found) in plans {
         if !found.past.is_empty() {
             let past = found.past.iter().copied().collect();
-            drop_write_backs(&mut data.definitions[d as usize].code, &past);
+            let mut dropped = Vec::new();
+            drop_write_backs(&mut data.definitions[d as usize].code, &past, &mut dropped);
+            found.written(&dropped);
         }
+        report_kept(data, d, &found.noted);
         if !found.grouped.is_empty() {
             let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
             let vars = &data.definitions[d as usize].variables;
@@ -337,16 +371,40 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     }
 }
 
+/// `@FR-B-View`, `@FR-B-Disturb` — a capture whose place was disturbed holds a copy from there on,
+/// and the author is told where a later write goes to that copy.
+fn report_kept(data: &Data, d: u32, noted: &[(u16, Disturbance, bool)]) {
+    let vars = &data.def(d).variables;
+    for (v, cause, written) in noted.iter().filter(|(_, cause, _)| !cause.covers) {
+        report_materialised_view(
+            data,
+            cause.reported_cause(),
+            vars.name(*v),
+            vars.name(cause.container),
+            &data.def(d).original_name(),
+            disturbance_via(data, cause).as_deref(),
+            disturbance_site(data, d, cause),
+            *written,
+            vars.var_source(*v),
+            vars.was_loop_var(*v),
+        );
+    }
+}
+
 /// Drop the write backs among the statements `past` (the parser's `text_mirror` blocks).  In place,
-/// so the statements around them stay where the walk met them.
-fn drop_write_backs(code: &mut Value, past: &HashSet<*const Value>) {
+/// so the statements around them stay where the walk met them.  `captures` takes the capture of
+/// each.
+fn drop_write_backs(code: &mut Value, past: &HashSet<*const Value>, captures: &mut Vec<u16>) {
     let dropped = matches!(&*code, Value::Block(b) if b.name == "text_mirror"
         && (past.contains(&std::ptr::from_ref(&*code))
             || b.operators.iter().any(|o| past.contains(&std::ptr::from_ref(o)))));
     if dropped {
+        if let Value::Block(b) = &*code {
+            captures.extend(super::scan::mirrored_binding(b));
+        }
         *code = Value::Null;
     } else {
-        code.for_each_child_mut(&mut |c| drop_write_backs(c, past));
+        code.for_each_child_mut(&mut |c| drop_write_backs(c, past, captures));
     }
 }
 

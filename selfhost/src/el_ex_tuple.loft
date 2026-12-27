@@ -2595,7 +2595,7 @@ fn may_answer_a_borrow(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   for a in arm_answers(vars, v) {
     if match a {
       NdVar { n: x } => x >= 0 && x < len(vars.vars) && vars.vars[x].argument,
-      NdCall { def_nr: d } => projection_op(el::def(e, d).name) || (starts_with(el::def(e, d).name, "n_") && !el_ex_link::gives_away_its_store(e, a)),
+      NdCall { def_nr: d } => (projection_op(el::def(e, d).name) && !reads_built_store(e, vars, a)) || (starts_with(el::def(e, d).name, "n_") && !el_ex_link::gives_away_its_store(e, a)),
       _ => false
     } {
       return true;
@@ -2621,7 +2621,8 @@ fn arm_answers_in(vars: el_vars::Vars, v: ir::Node, temps: vector<integer>, boun
       arm_answers_in(vars, f, temps, bound, out);
     },
     NdBlock { block } => {
-      if len(block[0].operators) > 0 {
+      // (A member copied already: its answer is the copy.)
+      if len(block[0].operators) > 0 && block[0].name != "tuple_member_copy" {
         ts: vector<integer> = [for x in temps { x }];
         bs: vector<ir::Node> = [for x in bound { x }];
         for op in block[0].operators {
@@ -2662,13 +2663,21 @@ fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolea
     if match a {
       NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
       NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
-      NdCall { def_nr: d } => projection_op(el::def(e, d).name),
+      NdCall { def_nr: d } => projection_op(el::def(e, d).name) && !reads_built_store(e, vars, a),
       _ => false
     } {
       return true;
     }
   }
   false
+}
+
+// Does the projection `n` read out of the store a vector literal, or a copy, built for itself
+// (`_vec_1 = OpGetField(__vdb_1, 0, …)`)?  What it answers is the value just made, no place
+// something else names: copied into a tuple once more, both ran the elements' hooks.
+fn reads_built_store(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  r = place_root(e, n);
+  r >= 0 && r < len(vars.vars) && starts_with(el_vars::label(vars, r), "__vdb_")
 }
 
 // `convert`'s stored-tuple arm ahead of a member conversion (loft#822's unbox, then

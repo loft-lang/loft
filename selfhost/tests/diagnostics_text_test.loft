@@ -7,6 +7,7 @@
 // CHANNEL: the whole text.
 // @ARGS: --lib lib/loft_syntax/src
 use diagnostics;
+use diagnostics_fixes;
 use diagnostics_text;
 
 const PRETTY = diagnostics_text::Look { pretty: true, colored: false };
@@ -71,4 +72,42 @@ fn test_what_to_write_instead() {
   s = diagnostics_text::shown([e], diagnostics_text::Look { pretty: true, colored: false, explain: true }, true);
   assert(s == "error: a\n  --> {f}:1:2\n  |\n1 | a\n  |  ^\n  fix  give it a fallback   insert ` ?? 0`   [null coalescing · @F2]\n  fix  test it   needs: null is an answer   [@F3]\n\nerror: aborting due to 1 previous error\n", s);
   _ = delete(f);
+}
+
+fn edit(line: integer, col: integer, length: integer, written: text) -> diagnostics_fixes::Edit {
+  diagnostics_fixes::Edit { line: line, col: col, len: length, text: written }
+}
+
+// Each edit lands where it was computed, the last on a line first; one that does not find its place
+// is not written.
+fn test_edits_land_at_their_places() {
+  s = diagnostics_fixes::apply_edits("as integer;", [edit(1, 11, 0, "?")]);
+  assert(s == "as integer?;", s);
+  s = diagnostics_fixes::apply_edits("a }} b }} c", [edit(1, 3, 1, "}}}}"), edit(1, 7, 1, "}}}}")]);
+  assert(s == "a }}}} b }}}} c", s);
+  s = diagnostics_fixes::apply_edits("short", [edit(1, 99, 1, "x"), edit(9, 1, 1, "x")]);
+  assert(s == "short", s);
+  s = diagnostics_fixes::apply_edits("äb", [edit(1, 2, 1, "x")]);
+  assert(s == "äb", s);
+  // The space in front of a removed clause goes with it, but not where a word follows at once.
+  s = diagnostics_fixes::apply_edits("x = t.name ?? 1;", [edit(1, 12, 4, "")]);
+  assert(s == "x = t.name;", s);
+  s = diagnostics_fixes::apply_edits("a not null b", [edit(1, 3, 8, "")]);
+  assert(s == "a b", s);
+  s = diagnostics_fixes::apply_edits("a not null b", [edit(1, 3, 9, "")]);
+  assert(s == "a b", s);
+}
+
+// The words of a code come with the diagnostic, its place from who raises it, and a script's lines
+// are put back in both.
+fn test_a_code_brings_its_fixes() {
+  d = diagnostics::new_diagnostics();
+  diagnostics::add_at_coded(d, diagnostics::DG_ADVICE, "not-null-deprecated", "a", "f", 3, 5);
+  diagnostics::edit_last(d, 3, 5, 8, "");
+  diagnostics::fix_last(d, "t", "c", "@F1");
+  diagnostics::remap_lines(d, "f", [1, 1, 7]);
+  l = diagnostics_text::fix_lines(d.entries[0]!);
+  assert(len(l) == 3, "{l}");
+  assert(l[0] == "fix\t7:5\tnot-null-deprecated\t7:5:8:\tdelete `not null`\t\tstruct records · @F12", l[0]);
+  assert(l[2] == "fix\t7:5\tnot-null-deprecated\t-\tt\tc\t@F1", l[2]);
 }

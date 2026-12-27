@@ -650,7 +650,39 @@ fn returned(b: ir::Bundle, f: integer) -> ir::TypeT {
   if len(d.returned) == 0 { ir::TyVoid } else { d.returned[0]! }
 }
 
-// `dead_buffers`: the hidden buffers `code` hands to a function answering a record of `groups`.
+// `holds_a_value`: is the hidden buffer `bv` built in or read in `n`, beside being handed to a
+// producer, released, minted or asked whether it is there?  `if c { return P { … }; } made(n)`
+// builds its early exit's record in the buffer it hands to `made` (`@FR-R-Place`'s callee clause),
+// so the buffer is a value there and no dead one.
+fn holds_a_value(x: Cx, caller: integer, n: ir::Node, bv: integer) -> boolean {
+  u = loop_shape::unspan(n);
+  match u {
+    NdVar { n: v } => v == bv,
+    NdCall { def_nr, args } => {
+      quiet = QUIET_OPS.contains(def_name(x.b, def_nr)) || producer_buffer(x, caller, def_nr, args) == bv;
+      for a in args {
+        if !(quiet && loop_shape::var_of(loop_shape::unspan(a)) == bv) && holds_a_value(x, caller, a, bv) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => {
+      for c in el_ir::children(u) {
+        if holds_a_value(x, caller, c, bv) {
+          return true;
+        }
+      }
+      false
+    },
+  }
+}
+
+// The operators that name a buffer without building in it or reading it (`holds_a_value`).
+QUIET_OPS: vector<text> = ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRecordIn", "OpClear", "OpDistinctStore", "OpRefIsNull", "OpConvBoolFromRef", "OpDatabase", "OpDatabaseNP", "OpPutRef", "OpRefAlias"];
+
+// `dead_buffers`: the hidden buffers `code` hands to a function answering a record of `groups`,
+// and does nothing else with (`holds_a_value`).
 fn dead_buffers(x: Cx, caller: integer, nodes: vector<ir::Node>, tf: TrFn, groups: vector<boolean>) {
   for n in nodes {
     match n {
@@ -658,7 +690,7 @@ fn dead_buffers(x: Cx, caller: integer, nodes: vector<ir::Node>, tf: TrFn, group
         pb = producer_buffer(x, caller, def_nr, args);
         if pb >= 0 {
           g = -1;
-          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) {
+          if tr_var(x, returned(x.b, def_nr), g) == 1 && (groups[g] ?? false) && pb < len(tf.dead) && !holds_a_value(x, caller, nodes[0]!, pb) {
             tf.dead[pb] = true;
           }
         }
@@ -844,7 +876,7 @@ pub fn site_plan(x: Cx, d: integer) -> TrFn {
       tf.g[r] = g;
       tf.roots[r] = true;
       owner[r] = r;
-    } else {
+    } else if !holds_a_value(x, d, def.code[0]!, r) {
       tf.dead[r] = true;
     }
   }

@@ -444,9 +444,14 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           ofn = el::def(e, ofd).name;
           ofroot = place_root(e, el_ir::unspan(v.code));
           of_field = ofn == "OpGetField" && len(ofa) > 0 && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVectorNullable") && ofroot >= 0 && vars.vars[ofroot].argument && !hidden_param(e, vars, ofroot);
-          if of_field || ofn == "OpConstRef" {
+          // (So is a member of a record held in a work ref, `return boxed(i)!.w`.)
+          of_held = el_ex_base::held_record_root(e, v.code) >= 0 && !(v.tp is TyOptional);
+          if of_field || of_held || ofn == "OpConstRef" {
             if e.first_pass {
-              if ofn == "OpGetField" {
+              if of_held && !e.owed_buffer.contains(e.context) {
+                e.owed_buffer += [e.context];
+              }
+              if of_field {
                 ofpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, ofroot));
                 ofpr = el::def(e, e.context).returned[0] ?? result;
                 if ofpa >= 0 && !el_types::deps(ofpr).contains(ofpa) {
@@ -688,10 +693,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         // exit).
         NdCall { def_nr: rfd, args: rfa } => {
           rfn = el::def(e, rfd).name;
-          froot = place_root(e, el_ir::unspan(v.code));
+          // (A record held in a work ref, `return boxed(i)!.w`, is that work ref.)
+          held_root = el_ex_base::held_record_root(e, v.code);
+          froot = if held_root >= 0 { held_root } else { place_root(e, el_ir::unspan(v.code)) };
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
-          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => false };
+          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) };
           if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root)) || rfn == "OpConstRef" {
             if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
               if e.first_pass && fcall_root && !e.owed_buffer.contains(e.context) {

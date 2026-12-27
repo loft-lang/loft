@@ -26,6 +26,7 @@ use scope_displaced_closure;
 use scope_handles;
 use ir_pass_tree;
 use scope_called_closures;
+use scope_phase;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -35,6 +36,13 @@ struct Flow {
   callee: integer,
   arg: integer,
   lp: integer
+}
+
+// A closure built as an argument of a call to a loft function inside a loop, and the locals the
+// call's arguments bind.
+struct ArgumentBuild {
+  flow: Flow,
+  args_set: vector<integer>
 }
 
 // The one walk the confinement facts are read from.
@@ -48,7 +56,7 @@ pub struct CWalk {
   read_as_value: vector<integer>,
   held_f: vector<integer>,
   held_r: vector<integer>,
-  argument_builds: vector<Flow>,
+  argument_builds: vector<ArgumentBuild>,
   leaving: vector<integer>,
   flows: vector<Flow>,
   argument_flows: vector<Flow>,
@@ -141,7 +149,7 @@ pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> 
   w = make_cwalk(b, f);
   cwalk(b, w, code, -1);
   out = settle_cwalk(b, w, f);
-  for r in scope_capture_binds::lending_records(b, f) {
+  for r in scope_capture_binds::lending_records(b, f, code) {
     if !scope_fn::has(out, r) {
       out += [r];
     }
@@ -435,7 +443,9 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
         NdCall { def_nr, args } => { cd = def_nr; cargs = args; },
         _ => {}
       }
-      if loop_id >= 0 && returned_confined && is_loft_fn(w, cd) {
+      // A `v` that holds no function takes none (`a = ask(fn…)`): an argument build.
+      takes_fn = scope_fn::has(w.fn_refs, v) || env_variable("LOFT_NO_CALL_ENDS_ARGUMENT") != null;
+      if loop_id >= 0 && takes_fn && returned_confined && is_loft_fn(w, cd) {
         scope_scan::list_add(w.sets, v, loop_id);
         if v >= 0 && v < len(w.writes) {
           w.writes[v] = w.writes[v]! + 1;
@@ -487,7 +497,13 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
           if rec >= 0 {
             w.all_argument_builds += [Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }];
             if loop_id >= 0 {
-              w.argument_builds += [Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }];
+              bound: vector<integer> = [];
+              for x in args {
+                for v in scope_phase::assigned_in(x) {
+                  scope_scan::set_add(bound, v);
+                }
+              }
+              w.argument_builds += [ArgumentBuild { flow: Flow { a: rec, g: -1, callee: d, arg: a#index, lp: loop_id }, args_set: bound }];
             }
           }
         }
@@ -529,6 +545,71 @@ fn is_closure_record(b: ir::Bundle, record: integer) -> boolean {
   record >= 0 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_")
 }
 
+// The record type of a closure built as an argument, where no fn-ref local holds it, it leaves
+// through no `return`, and the callee only calls it; -1 otherwise.
+fn called_argument(b: ir::Bundle, w: CWalk, f: ir::Function, ab: const Flow) -> integer {
+  for bu in w.builds {
+    if bu.g == ab.a {
+      return -1;
+    }
+  }
+  if scope_fn::has(w.leaving, ab.a) || !only_called(b, w, ab.callee, ab.arg) {
+    return -1;
+  }
+  record = scope_capture_builds_record(f, ab.a);
+  if is_closure_record(b, record) { record } else { -1 }
+}
+
+// loft#3079, `@FR-L-CapOwn` — is a `called_argument` dead before any capture of it takes another
+// store?  Yes where the callee is done with it when it answers (a generator calls it at each step)
+// and no argument of the call binds a capture.
+fn ends_with_call(b: ir::Bundle, f: ir::Function, ab: const ArgumentBuild, record: integer) -> boolean {
+  if env_variable("LOFT_NO_CALL_ENDS_ARGUMENT") != null {
+    return false;
+  }
+  if scope_fn::base(b.data.definitions[ab.flow.callee]!.returned[0] ?? ir::TyVoid) is TyIterator {
+    return false;
+  }
+  for at in b.data.definitions[record]!.attributes {
+    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, at#index));
+    for bound in ab.args_set {
+      if c >= 0 && bound == c {
+        return false;
+      }
+    }
+    // The frame has no release of its own where a captured function value is bound again.
+    if c >= 0 && scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
+      return false;
+    }
+  }
+  true
+}
+
+// loft#3079 — the closure record types built only as an argument of a call that is the last thing
+// to use them: no later statement finds one alive.
+pub fn records_ended_by_call(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  // Asked of every function: most build no closure.
+  any = false;
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
+      any = true;
+    }
+  }
+  if !any {
+    return [];
+  }
+  w = make_cwalk(b, f);
+  cwalk(b, w, code, -1);
+  out: vector<integer> = [];
+  for ab in w.argument_builds {
+    record = called_argument(b, w, f, ab.flow);
+    if record >= 0 && ends_with_call(b, f, ab, record) {
+      scope_scan::set_add(out, record);
+    }
+  }
+  out
+}
+
 // The record types every build of which is confined, given what is read as a value.
 fn confined(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -554,17 +635,8 @@ fn confined(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
     }
   }
   for ab in w.argument_builds {
-    built_as_local = false;
-    for bu in w.builds {
-      if bu.g == ab.a {
-        built_as_local = true;
-      }
-    }
-    if scope_fn::has(w.leaving, ab.a) || built_as_local {
-      continue;
-    }
-    record = scope_capture_builds_record(f, ab.a);
-    if only_called(b, w, ab.callee, ab.arg) && is_closure_record(b, record) && !capture_set_in(b, w, f, record, ab.lp) {
+    record = called_argument(b, w, f, ab.flow);
+    if record >= 0 && (ends_with_call(b, f, ab, record) || !capture_set_in(b, w, f, record, ab.flow.lp)) {
       scope_scan::set_add(out, record);
     }
   }
@@ -2960,6 +3032,12 @@ fn lets_go_each_pass(s: scope_scan::Scopes, rec: integer) -> boolean {
   false
 }
 
+// Is record `rec` built in a loop?  One built once is over: no later pass refills the backing under
+// it, and the frame's release of the backing stands down for it (loft#3079).
+fn loop_fills(s: scope_scan::Scopes, rec: integer) -> boolean {
+  scope_fn::has(s.capture_build_backing.records_built_in_loop, rec) || env_variable("LOFT_NO_BACKING_PER_RECORD") != null
+}
+
 fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, seen: vector<text>, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
@@ -2968,7 +3046,7 @@ fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n:
       x = var_of(args[2]!);
       // A record that lets go of its captures where its pass ends (`let_go_at_pass_end`) leaves them
       // to the frame's holder, which keeps naming them.
-      if rec >= 0 && x >= 0 && !lets_go_each_pass(s, rec) && scope_drops::rebuild_releases_displaced(b, f, rec) && scope_fn::has(s.capture_build_backing.rebuilt_in_loop, x) {
+      if rec >= 0 && x >= 0 && !lets_go_each_pass(s, rec) && scope_drops::rebuild_releases_displaced(b, f, rec) && scope_fn::has(s.capture_build_backing.rebuilt_in_loop, x) && loop_fills(s, rec) {
         holders: vector<integer> = [];
         bk = scope_scan::get(s.capture_build_backing.backing, x);
         if bk >= 0 {

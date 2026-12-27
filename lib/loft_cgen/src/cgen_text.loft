@@ -20,6 +20,7 @@ use cgen_apart;
 use opt_hoist;
 use opt_non_sentinel;
 use cgen_fn;
+use own;
 use cgen_hoist;
 use cgen_w::*;
 use cgen_decode_view;
@@ -496,7 +497,7 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
-      _ => !cgen_fn::is_free(x.b, o),
+      _ => !own::is_release_statement(x.b, o),
     };
     if value {
       at = o#index;

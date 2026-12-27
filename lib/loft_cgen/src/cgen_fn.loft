@@ -2827,43 +2827,6 @@ fn int_literal_fallback(b: ir::Bundle, cond: ir::Node, else_arm: ir::Node) -> bo
   }
 }
 
-// A scope-exit free, or the store lock the cleanup window may hold (`is_release_statement`):
-// a statement that yields no value, so a value block's value is the last statement before its
-// releases.
-fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
-    NdCall { def_nr, args: _ } => {
-      name = def_name(b, def_nr);
-      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_#drop") || name.ends_with("_OpDropAll")))
-    },
-    NdIf { cond: _, t, f } => {
-      if loop_shape::unspan(f) != NdNull {
-        return false;
-      }
-      is_free(b, t)
-    },
-    NdInsert { items } => {
-      any = false;
-      for i in items {
-        if is_free(b, i) {
-          any = true;
-          continue;
-        }
-        plain = match loop_shape::unspan(i) {
-          NdSet { var: _, inner: _ } => true,
-          NdLine { n: _ } => true,
-          _ => false,
-        };
-        if !plain {
-          return false;
-        }
-      }
-      any
-    },
-    _ => false,
-  }
-}
-
 // Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
 // vector local's scope end ends with), or a guarded run of such statements and binds
 // (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
@@ -3125,7 +3088,7 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
       NdSet { var: _, inner: _ } => false,
       // The place of a release the take-over after it decides.
       NdNull => o#index + 1 >= len(ops) || !is_takeover(ops[o#index + 1]!),
-      _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
+      _ => !own::is_release_statement(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
@@ -3167,7 +3130,7 @@ fn last_before(b: ir::Bundle, ops: vector<ir::Node>, end: integer, value: boolea
       NdLine { n: _ } => true,
       _ => false,
     };
-    if !marker && !(value && is_free(b, o)) {
+    if !marker && !(value && own::is_release_statement(b, o)) {
       at = o#index;
     }
   }
@@ -3188,7 +3151,7 @@ fn tail_capture(b: ir::Bundle, w: W, ops: vector<ir::Node>) -> integer {
   }
   match loop_shape::unspan(ops[ret]!) {
     NdReturn { inner } => {
-      if loop_shape::unspan(inner) != NdNull && !is_free(b, inner) {
+      if loop_shape::unspan(inner) != NdNull && !own::is_release_statement(b, inner) {
         return -1;
       }
     },

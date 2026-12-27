@@ -38,6 +38,7 @@ use frontend;
 use report;
 use script;
 use diagnostics;
+use diagnostics_text;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
@@ -262,6 +263,16 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
+// `LOFT_EXPLAIN`: the rewrites the diagnostics offer, as lines a comparison reads
+// (`probes/diag_compare.py --fixes`).
+fn tell_fixes(d: diagnostics::Diagnostics) {
+  if env_variable("LOFT_EXPLAIN") != null {
+    for en in d.entries {
+      for l in diagnostics_text::fix_lines(en) { eprintln(l); }
+    }
+  }
+}
+
 #long "inherited"
 fn elaborate_one_spec(
   base: ir::Bundle,
@@ -333,6 +344,7 @@ fn elaborate_one_spec(
         diagnostics::remap_lines(pdg, f, des.line_map);
       }
       round_errors = lil_test_diag::push_round_lines(buckets, diagnostics::compact_lines(pdg));
+      tell_fixes(pdg);
       if depth < lil_test_diag::MAX_PEEL {
         ps = lil_test_diag::peel_failing_fns(active_src, round_errors, file_short, ann);
         if ps.peeled {
@@ -414,6 +426,7 @@ fn elaborate_one_spec(
       round_lines += diagnostics::compact_lines_outside(seeded!.diags, base_pseudo);
     }
     round_lines += diagnostics::compact_lines(e.diags);
+    tell_fixes(e.diags);
     round_errors = lil_test_diag::push_round_lines(buckets, round_lines);
     for sbe in sb_errs {
       round_errors += [sbe];

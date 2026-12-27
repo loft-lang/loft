@@ -323,12 +323,21 @@ static void loft_pw_absent_at(loft_cx *cx, loft_pw *w, uint16_t tp, uint16_t rec
     loft_pw_absent(cx, w, tp, rec_tp, field, slot);
 }
 
+/* `@FR-Col-Group`: a member the text named filled field `f`'s whole group, the owner with it. */
+static int loft_pw_group_found(const loft_ptype *t, uint16_t f, const uint8_t *found) {
+    const loft_pfield *me = &t->fields[f];
+    for (uint8_t m = 0; m < me->ngrp; m++)
+        for (uint16_t o = 0; o < t->n; o++)
+            if (found[o] && t->fields[o].pos == me->grp[m].pos && t->fields[o].ngrp) return 1;
+    return 0;
+}
+
 /* `write_absent_fields`: every field of `tp` at `base` no member named (`found`, one flag per
  * field, or none at all). */
 static void loft_pw_absent_fields(loft_cx *cx, loft_pw *w, uint16_t tp, loft_ref base, const uint8_t *found) {
     const loft_ptype *t = &w->P[tp];
     for (uint16_t f = 0; f < t->n; f++) {
-        if (t->fields[f].skip || (found && found[f])) continue;
+        if (t->fields[f].skip || (found && (found[f] || loft_pw_group_found(t, f, found)))) continue;
         loft_ref slot = base;
         slot.pos += t->fields[f].pos;
         loft_pw_absent(cx, w, t->fields[f].content, tp, f, slot);

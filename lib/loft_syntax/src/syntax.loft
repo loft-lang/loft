@@ -2305,10 +2305,22 @@ fn unary(p: Syntax) -> integer? {
   }
 }
 
-// Postfix <- Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// Postfix <- Literal ('.' (Int / Ident Args?) / '[' Index ']' / '?' / '!')*
+//          / Primary ('.' (Int / Ident Args?) / '[' Index ']' / Args / '?' / '!')*
+// A literal is no function, so a `(` after one opens the next expression: `11` with `(1, 2) => 12`
+// on the line below it is a match arm without its comma (`@FR-M-Sep`), never a call of `11`.
 pub fn postfix_expr(p: Syntax) -> integer? {
   match p {
+    [e: literal, (ps: literal_step)*] => fold_postfix(p, e, ps),
     [e: primary, (ps: postfix_step)*] => fold_postfix(p, e, ps),
+    _ => null
+  }
+}
+
+fn literal_step(p: Syntax) -> integer? {
+  match p {
+    [s: member_step] => s,
+    [s: index_step] => s,
     _ => null
   }
 }

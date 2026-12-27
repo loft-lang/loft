@@ -2215,8 +2215,8 @@ fn keyed_part(e: el::El, t: integer) -> boolean {
 // `Stores::field`: appended unplaced; the struct becomes complex past eight fields or with a
 // record field.  `@FR-Col-Group`: collections over one element type in one struct, at least one
 // of them keyed, are routes to one record set — each member lists the others both ways
-// (`other_indexes`), the new one led by the view marker `NO_TYPE`, and a keyed member arriving
-// last joins the members that were independent before it.
+// (`other_indexes`), and a keyed member arriving last joins the members that were independent
+// before it.  One member owns the records (`mark_group_views`).
 pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
   fields = struct_fields(e, s);
   num = len(fields);
@@ -2234,9 +2234,6 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     for f in fields {
       if element_of(e, f.content) != elem {
         continue;
-      }
-      if len(others) == 0 {
-        others += [NO_TYPE];
       }
       others += [f#index];
       matched += [f#index];
@@ -2261,12 +2258,36 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     nullable: false,
     target: NO_TYPE
   }];
+  mark_group_views(e, fields, matched, num);
   set_fields(e, s, fields);
   ct = e.b.types[content]!;
   if num > 8 || ct.complex || is_record(ct) {
     e.b.types[s].complex = true;
   }
   num
+}
+
+// `Stores::mark_group_views`: the member of a linked group that owns its records is its first
+// vector, wherever it is declared: a vector holds every record, in the order they came, where a
+// keyed member has its own order and lets go of a record whose key came again (`@FR-Col-Group-Dup`).
+// Only a group without a vector is owned by its first keyed member.  Every other member is led by
+// the view marker `NO_TYPE`.
+// `num` is the field just declared and `linked` the members it joins, none when it is in no group.
+fn mark_group_views(e: el::El, fields: vector<ir::DbField>, linked: vector<integer>, num: integer) {
+  if len(linked) == 0 {
+    return;
+  }
+  members = linked + [num];
+  owner = members[0]!;
+  for m in members {
+    if keyed_part(e, fields[owner]!.content) && !keyed_part(e, fields[m]!.content) {
+      owner = m;
+    }
+  }
+  for m in members {
+    links = [for o in fields[m]!.other_indexes if o != NO_TYPE { o }];
+    fields[m].other_indexes = if m == owner { links } else { [NO_TYPE] + links };
+  }
 }
 
 fn link_field(fields: vector<ir::DbField>, f: integer, other: integer) {

@@ -25,9 +25,7 @@ impl Cx<'_> {
             .ok_or("a comparison of an unknown type")?;
         self.eq_types.borrow_mut().insert(tp);
         let r = match &t.parts {
-            Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields
-                .iter()
-                .filter(|f| Self::compared(f))
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => Self::compared(fields)
                 .try_for_each(|f| {
                     if f.target == u16::MAX {
                         self.eq_type(f.content)
@@ -86,9 +84,14 @@ impl Cx<'_> {
         }
     }
 
-    /// A field that is content: not a collection's bookkeeping (`#…`) nor a secondary view.
-    fn compared(f: &Field) -> bool {
-        !f.name.starts_with('#') && f.other_indexes().first() != Some(&u16::MAX)
+    /// The fields that are content: not a collection's bookkeeping (`#…`), and of a linked
+    /// group its first member.
+    fn compared(fields: &[Field]) -> impl Iterator<Item = &Field> {
+        fields
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| !f.name.starts_with('#') && Field::group_written(fields, *i))
+            .map(|(_, f)| f)
     }
 
     /// The forward declaration of each comparison, so one may call any other.
@@ -208,7 +211,7 @@ impl Cx<'_> {
     /// `eq_fields`: each compared field by its own type, a variant's `enum` tag by its byte, a
     /// stored reference by the record it names.
     fn eq_fields(&self, out: &mut String, fields: &[Field], ind: &str) {
-        for f in fields.iter().filter(|f| Self::compared(f)) {
+        for f in Self::compared(fields) {
             let (pa, pb) = (
                 format!("loft_field(cx, a, {})", f.position),
                 format!("loft_field(cx, b, {})", f.position),

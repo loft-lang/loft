@@ -16,7 +16,6 @@ use diagnostics;
 use scope_fn;
 use scope_handoff;
 use scope_join_rewrite;
-use scope_lease_calls;
 use opt_names;
 use opt_lease;
 use opt_vr_layout;
@@ -135,7 +134,7 @@ fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
     return false;
   }
   for d in b.data.definitions {
-    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || scope_lease_calls::copy_cascade_nr(b, d#index) != opt_names::NONE) {
+    if d.known_type == known && (opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE || opt_lease::copy_cascade_nr(b, d#index) != opt_names::NONE) {
       return true;
     }
   }
@@ -457,15 +456,23 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {
       earlier = if p.first.line == p.at.line { "earlier on this line" } else { "at line {p.first.line}" };
-      report(e, file, p.at, "`{scope_fn::shown_name(f, p.v)}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {el_ex_base::display_type_name(e, scope_fn::tp(f, p.v))} value is released TWICE");
+      nm = scope_fn::shown_name(f, p.v);
+      ty = el_ex_base::display_type_name(e, scope_fn::tp(f, p.v));
+      report(e, file, p.at, "`{nm}` is handed to a second owner here — a container or a copy already took ownership of it {earlier}, and each owner releases what it owns, so this one {ty} value is released TWICE");
+      diagnostics::fix_last(e.diags, "build a second {ty} for the second container", "the two containers are meant to hold separate values — `{nm}` holds one", "move · @F106");
+      diagnostics::fix_last(e.diags, "give the value to one container only", "the containers are meant to SHARE — then only one may own `{nm}`, and the other must read it from that one", "move · @F106");
     }
     for h in w.proj_found {
       nm = scope_fn::shown_name(f, h.v);
       if is_caller_owned(w, h.v) {
         whose = if scope_fn::is_argument(f, h.v) { "`{nm}` is a parameter" } else { "`{nm}` holds its caller's record, copied off a parameter" };
         report(e, file, h.at, "{whose}, so the caller still owns what `{nm}` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE");
+        diagnostics::fix_last(e.diags, "build a new value for the container", "the container is meant to hold a resource of its own", "move · @F106");
+        diagnostics::fix_last(e.diags, "let the caller build the container from its own value", "the caller is meant to hand its resource over — only its owner can give it away", "move · @F106");
       } else {
         report(e, file, h.at, "a member of `{nm}` is copied into a container here, and `{nm}` still owns that member and releases it when `{nm}` goes — each owner releases what it owns, so this value is released TWICE");
+        diagnostics::fix_last(e.diags, "read the member from `{nm}` instead of copying it", "the container only needs to see the value `{nm}` holds", "move · @F106");
+        diagnostics::fix_last(e.diags, "overwrite the member in `{nm}` after the copy", "`{nm}` is done with the value — an overwritten member is not released, so the container becomes its only owner", "move · @F106");
       }
     }
     // (A `-> &τ` answer is a view of the caller's place, with no second owner.)
@@ -474,6 +481,8 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
         nm = scope_fn::shown_name(f, h.v);
         whose = if scope_fn::is_argument(f, h.v) { "the parameter `{nm}`" } else { "`{nm}`, which holds its caller's record," };
         report(e, file, h.at, "a member of {whose} is returned here — the caller still owns that member through the argument it passed, and the caller's copy of the result releases it too, so this value is released TWICE");
+        diagnostics::fix_last(e.diags, "return a new value", "the result is meant to be a resource of its own", "move · @F106");
+        diagnostics::fix_last(e.diags, "let the caller read the member where it lives, in `{nm}`'s argument", "the caller only needs to see the value", "move · @F106");
       }
     }
   }

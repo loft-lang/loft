@@ -1664,7 +1664,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built here captures
       // (`rename_candidate` declines it): copied into the buffer behind its null test, the
       // result naming the buffer, as Rust's `Bind` delivers it (`materialize_return_into`).
-      if built == null && !(result is TyOptional) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null {
+      if built == null && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null {
         ct = match el_ir::unspan(body_tail(code)) { NdVar { n: tv } => tv, _ => -1 };
         crd = match el_types::base(result) { TyReference { n: rn } => rn, _ => -1 };
         if ct >= 0 && crd >= 0 && !vars.vars[ct].argument && vars.cap_names.contains(el_vars::name_of(vars, ct)) && match el_types::base(el_vars::tp(vars, ct)) { TyReference { n: cn } => cn == crd, _ => false } {
@@ -1674,12 +1674,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           vbl = match code { NdBlock { block } => block[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
           copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [vb, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: ct }, vb, kt]), vb], owned, "materialized_view_return");
           vbl.operators[-1] = el_ir::respan(vbl.operators[-1]!, el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: ct }]), el::cl(e, "OpNullRefSentinel", []), copy));
-          vbl.result = [owned];
+          vbl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
           built = ir::NdBlock { block: [vbl] };
           if_copied = true;
           el_trace::retpromo(e, vars, ct, "Bind");
           rba = attr_nr(el::def(e, e.context), "__retbuf");
-          e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(result), if rba >= 0 { [rba] } else { [el_types::MARKER] })];
+          held = el_types::with_deps(el_types::without_deps(el_types::base(result)), if rba >= 0 { [rba] } else { [el_types::MARKER] });
+          e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: held } } else { held }];
         }
       }
       // (A join no leg above answers, its arms viewing parameters alone.)
@@ -2415,15 +2416,22 @@ pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
 }
 
 // Is every arm of a `match` a record of its own: a literal in its work ref, or a call that builds
-// into a work ref it is handed (`rec(ns, l, k)`)?  Each is handed up as it is.
+// into a work ref it is handed (`rec(ns, l, k)`), discharged or not (`made(2)!`, loft#3077)?  Each
+// is handed up as it is.
 fn built_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match n {
     NdSpan { pos: _, inner } => built_arms_answer(e, vars, inner),
     NdIf { cond: _, t, f } => built_arms_answer(e, vars, t) && built_arms_answer(e, vars, f),
-    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && built_arms_answer(e, vars, block[0].operators[-1])),
+    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || owned_discharge(block[0]) || (len(block[0].operators) > 0 && built_arms_answer(e, vars, block[0].operators[-1])),
     NdCall { def_nr, args } => if len(args) == 0 { el::def(e, def_nr).name == "OpNullRefSentinel" } else { hidden_ref_arg(vars, args) >= 0 },
     _ => false
   }
+}
+
+// Is `bl` a discharge (`w!`) that holds a record of its own in `_ncr_N`, a view of nothing?
+fn owned_discharge(bl: ir::Block) -> boolean {
+  held = bl.result[0] ?? ir::TyVoid;
+  bl.name == "ncr" && el_types::base(held) is TyReference && len(el_types::deps(held)) == 0 && len(bl.operators) > 1 && el_ir::unspan(bl.operators[-1]!) is NdVar
 }
 
 // The parameter a view arm of the rule reads, or -1.
