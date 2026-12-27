@@ -1616,6 +1616,27 @@ impl Parser {
     }
 
     pub(crate) fn copy_ref(&mut self, to: &Value, code: &Value, f_type: &Type) -> Value {
+        // `v[i] = x` on a template's `vector<T?>`: the row is the element's own, which each
+        // instance binds to what it stores (`rewrite_indexed_element_write`).
+        if let Some(element) = Self::element_place(to).cloned()
+            && let Type::Reference(tv, _) = element.base()
+            && let Some(holder) = self.data.element_holder_of(*tv)
+        {
+            let mut value = code.clone();
+            if self.is_null_source(&value) {
+                self.convert(&mut value, &Type::Null, &element);
+            }
+            let row = i32::from(self.data.def(holder).known_type());
+            #[cfg(not(feature = "wasm"))]
+            let row = if matches!(code.unspan(), Value::Call(_, _))
+                && self.call_gives_away_its_store(code)
+            {
+                row | 0x8000
+            } else {
+                row
+            };
+            return self.cl("OpCopyRecord", &[value, to.clone(), Value::Int(row)]);
+        }
         // @FR-N-Store's fifth position.  `(N-Store)` names *"a field, a collection
         // element"* among the slots a bare `null` may not enter, and the four other
         // positions all ask — the ASSIGNMENT TARGET asked only for a SCALAR target, so

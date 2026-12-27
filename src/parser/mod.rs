@@ -3298,6 +3298,13 @@ impl Parser {
     /// substitution cannot mint the unboxing temp (it has no frame), so it stamps the read and
     /// the monomorph lowers it through `unbox_tuple_from_dbref`.
     pub(crate) const TV_TUPLE_READ: &'static str = "tvtupleread";
+    /// The read of an element of `vector<T?>`: `[slot read]`, its `result` `T?`.  An instance
+    /// whose element is a tagged slot projects the payload (`emit_nullable_slot_read`); any
+    /// other reads its null in the slot.
+    pub(crate) const TV_ELEM_READ: &'static str = "tvelemread";
+    /// A write of such an element: `[slot, value]`, its `result` the element's stored type, a
+    /// third operand marking a slot no value was ever in.
+    pub(crate) const TV_ELEM_SET: &'static str = "tvelemset";
     /// The empty block a template's generator step carries as its last operand, typed as the
     /// item it gives: substitution rewrites that type with every other, and the instance reads
     /// its step's size and channel off it (`retarget_parametric_steps`).

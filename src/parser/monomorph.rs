@@ -1991,6 +1991,36 @@ impl Parser {
                 }
                 boxed
             }
+            Value::Block(bl) if bl.name == Self::TV_ELEM_READ && bl.operators.len() == 1 => {
+                let mut bl = *bl;
+                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                if let Some(syn) = self.tagged_element(&bl.result) {
+                    return self.emit_nullable_slot_read(syn, slot, &bl.result);
+                }
+                if let Type::Enum(e, true, _) = bl.result.base()
+                    && !self.data.is_nullable_wrapper(&bl.result)
+                {
+                    // `(L-Null)` — an enum's record is absent by its own first word.
+                    let kt = i32::from(self.data.def(*e).known_type());
+                    let mut read = match self.inline_slot_word(&slot) {
+                        Some(_) => slot,
+                        None => self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]),
+                    };
+                    self.read_through_enum_slot(&mut read, &bl.result);
+                    return read;
+                }
+                slot
+            }
+            Value::Block(bl)
+                if bl.name == Self::TV_ELEM_SET && matches!(bl.operators.len(), 2 | 3) =>
+            {
+                let mut bl = *bl;
+                let fresh = bl.operators.len() == 3;
+                let value = self.rewrite_generic_type_defaults(bl.operators.remove(1));
+                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                let ops = self.nullable_element_write(&bl.result, slot, value, fresh);
+                v_block(ops, Type::Void, "nullable_elem_set")
+            }
             Value::Block(bl)
                 if bl.name == Self::TV_TUPLE_ELEM && matches!(bl.operators.len(), 2 | 3) =>
             {

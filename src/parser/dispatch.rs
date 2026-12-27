@@ -333,7 +333,9 @@ impl Parser {
         // `@FR-G-Companion`).
         let mut bindings = bindings;
         let (assoc, _) = self.infer_associated(r, &bindings);
+        let elements = self.element_bindings(&bindings);
         bindings.extend(assoc);
+        bindings.extend(elements);
         let open = self.open_instance_bindings(&bindings, r);
         bindings.extend(open);
         let declared: Vec<Type> = self

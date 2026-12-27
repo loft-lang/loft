@@ -2096,6 +2096,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if let Some(value) = iter_value {
                 return value;
             }
+            if let Some((read, tp)) = self.element_value(code.clone(), &elm_type) {
+                *code = read;
+                return tp;
+            }
             // @PLN25 DN3 (index): a scalar `v[i]` read is nullable (OOB → the null sentinel) unless
             // the index is provably in-bounds (`parse_vector_index` set `last_index_fit` from a
             // constant / for-loop iter var / `if idx < len(v)` guard). Wrap the element type

@@ -1620,6 +1620,24 @@ impl Parser {
                     .map_or(Type::Unknown(0), |t| t.without_deps()),
                 other => other.without_deps(),
             },
+            // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
+            Type::Reference(d, _) if data.element_holder_var(*d) == Some(tv_nr) => {
+                if let Some(payload) = data.nullable_struct_payload(concrete_tp)
+                    && data.is_nullable_wrapper(concrete_tp)
+                {
+                    return Type::Reference(payload, crate::data::Deps::none());
+                }
+                match concrete_tp.base() {
+                    Type::Null | Type::Void | Type::Never => Type::Unknown(0),
+                    Type::Reference(c, _) if data.element_holder_var(*c).is_some() => {
+                        Type::Reference(
+                            data.element_holder_var(*c).unwrap_or(*c),
+                            crate::data::Deps::none(),
+                        )
+                    }
+                    other => other.without_deps(),
+                }
+            }
             // A `T?` template against an argument that is not spelled `Optional`.
             // @PLN25 gives `τ?` and `τ` one runtime layout and `Type::optional`
             // normalises the wrapper away for a scalar, so a nullable `integer`

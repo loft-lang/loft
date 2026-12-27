@@ -9140,9 +9140,12 @@ use a separate collection or add after the loop"
         // A write-back `&τ` parameter is the same slot one link away — `x = v[i]` through
         // `x: &integer` lands in the caller's non-null `integer` — so it is asked against the
         // type it links to.
-        let slot_tp: &Type = match f_type {
-            Type::RefVar(inner) => inner,
-            other => other,
+        // The element of a template's `vector<T?>` is the `T?` its read says it is.
+        let element_tp = Self::element_place(to).cloned();
+        let slot_tp: &Type = match (f_type, &element_tp) {
+            (_, Some(element)) => element,
+            (Type::RefVar(inner), None) => inner,
+            (other, None) => other,
         };
         let declared_nullable_write = op == "="
             && var_nr != u16::MAX
@@ -10762,101 +10765,9 @@ use a separate collection or add after the loop"
         self.data.source != crate::data::STD_SOURCE
     }
 
+    /// [`Data::nullable_element`] at the current reading position.
     pub(crate) fn e2_nullable_elem(&mut self, elem: Type) -> Type {
-        if !self.e2_rewrite_enabled() {
-            return elem;
-        }
-        // Forward-ref `S?`: S is not laid out yet (still `Unknown`), so synth
-        // `__nullable<S>` eagerly here — its `Some` payload is `Reference(S)`,
-        // which resolves once S is known.  This carries the `?` opt-in through
-        // the forward reference, so the deferred resolver (`copy_unknown_fields`)
-        // only ever sees a DENSE `vector<S>` as a bare `Unknown` and resolves it
-        // dense.  Without this, a forward-ref `vector<S?>` would lose its `?` and
-        // resolve dense (silent loss of nullability).  Stdlib elements stay dense
-        // (their `#rust` bodies use the dense ABI), matching `nullable_vector_elem`.
-        if let Type::Unknown(was) = &elem
-            && *was != 0
-            && self.data.def(*was).source != crate::data::STD_SOURCE
-        {
-            let syn = self.data.nullable_enum_for(&mut self.lexer, *was);
-            return Type::Enum(syn, true, Deps::none());
-        }
-        let Type::Reference(struct_d, elem_deps) = &elem else {
-            // @PLN25 — a SCALAR nullable element (`vector<integer?>`, `vector<float?>`,
-            // `vector<text?>`, …) has no `__nullable<S>` synth (that's for a struct /
-            // enum ref); it rides the `Optional(τ)` marker instead, which shares the
-            // base scalar's dense inline storage + typed-sentinel null (element_size /
-            // element_align / type_elm all peel `Optional`). Wrapping here makes the
-            // element type nullable, so the index store-check allows `v[i] = null` and
-            // the read `v[i]` types as `τ?`. GATED on `pln25_optional_enabled` (unlike
-            // the struct `__nullable<S>` synth, which is the default-on vectors-half):
-            // gate-OFF a scalar `vector<τ?>` stays `== vector<τ>` (byte-identical),
-            // which is behaviourally fine there since a bare scalar vector is still
-            // nullable pre-DN1; the `?`↔non-null distinction only bites under DN1.
-            if crate::keys::pln25_optional_enabled()
-                && matches!(
-                    elem,
-                    Type::Integer(_)
-                        | Type::Float
-                        | Type::Single
-                        | Type::Boolean
-                        | Type::Character
-                        | Type::Text(_)
-                )
-            {
-                return Type::optional(elem);
-            }
-            // An ENUM element rides the `Optional` marker for the
-            // same reason a scalar does: absence already has a bit pattern in the bytes the
-            // slot occupies, so it needs no `__nullable<…>` tag and no extra storage — only
-            // for the TYPE to keep saying it may be absent.  Both enum kinds qualify, and
-            // each has its own reserved value: a STRUCT-enum slot is a four-byte record
-            // pointer whose in-band absent value is `0`, and a VALUE enum is one byte whose
-            // variants are numbered from 1 precisely because `0` and `255` are spent
-            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `@FR-L-Null` covers
-            // every type that reserves a null value, and both do.
-            //
-            // Without the marker the `?` is lost AT THE DECLARATION: the element types as a
-            // bare `Shape` / `Color`, so the store refuses `null` while naming
-            // `vector<Color>` — a type the author did not write — and a loop binding over it
-            // cannot be asked `e == null` at all, because the type no longer admits the
-            // question.
-            if crate::keys::pln25_optional_enabled() && matches!(elem, Type::Enum(_, _, _)) {
-                return Type::optional(elem);
-            }
-            return elem;
-        };
-        let struct_d = *struct_d;
-        let pointer_marker = elem_deps.is_pointer_marker();
-        // @PLN25 E2 — a generic `vector<T>` must stay dense: `T` is an opaque
-        // type-variable stub (registered as a `DefType::Struct` so `parse_type`
-        // resolves it), not a real struct, and nullability is decided at
-        // instantiation by whatever concrete element type the caller's vector
-        // carries (monomorphization substitutes T's bound type directly — see
-        // `substitute_type`).  Rewriting here would bury T inside `__nullable<T>`
-        // and break the "T appears in the first parameter" check + the return
-        // type unification.
-        if self.is_header_type_var(struct_d) {
-            return elem;
-        }
-        // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
-        // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
-        // so it rides the `Optional` marker as an enum element does: absence has its own bit
-        // pattern and needs no `__nullable<τ>` tag.
-        if !pointer_marker && self.data.element_is_link_word(struct_d) {
-            return Type::optional(elem);
-        }
-        // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
-        // lookup live in ONE home — `typedef::nullable_vector_elem` — shared with the
-        // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
-        // element resolves identically whether `S` was known here or only later.
-        // (A STDLIB struct stays DENSE even inside a consumer's collection — its
-        // `#rust` bodies write the dense ABI — which the helper's struct-source check
-        // enforces.)
-        match crate::typedef::nullable_vector_elem(&mut self.data, &mut self.lexer, struct_d) {
-            Some(syn) => Type::Enum(syn, true, Deps::none()),
-            None => elem,
-        }
+        self.data.nullable_element(&mut self.lexer, elem)
     }
 
     /// @PLN86 2.4 — does this field/index write LHS target HOST data (reject) vs

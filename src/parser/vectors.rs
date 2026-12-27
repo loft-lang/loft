@@ -5030,23 +5030,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let in_loop = self.in_loop;
         self.in_loop = true;
         // Parse body as an expression-returning block: [for n in range { expr }]
-        // @PLN25 — when the DECLARED element type is the synthetic `__nullable<S>`
-        // enum (a `v: vector<S> = [for … { S{…} }]`, rewritten at the vector-type
-        // chokepoint), pass it as the block's expected type so the body's `S{…}`
-        // builds the `Some` variant (via parse_block's enum-hint) instead of a
-        // bare `S` that then mismatches the rewritten vector type.  Other element
-        // types keep `Unknown` — no behaviour change for non-nullable
-        // comprehensions.
-        let nullable_hint = matches!(&*in_t, Type::Enum(e, true, _)
-            if self.data.def(*e).name.starts_with("__nullable<"));
-        let body_expected = if nullable_hint {
-            in_t.clone()
-        } else {
-            // @PLN25 storage-vs-access-nullability — INFERRED comprehensions stay DENSE
-            // (the struct-literal PEEK is retired). A nullable element comes only from a
-            // DECLARED `vector<?S>` (the first arm above).
-            Type::Unknown(0)
-        };
+        // `@FR-T-Chk-Vec` — a tagged element (`@FR-L-Null-Tag`) is declared as `S?`, and that is
+        // the type the body is read at: `__nullable<S>` is how the element STORES it, which
+        // `build_comprehension_code` writes.  Handed the stored type, the block answered it for
+        // a body whose value was a plain `S`, and the record was copied in without its tag.
+        let value_tp = self.element_value_type(in_t);
+        let nullable_hint = value_tp != *in_t;
+        // The block answers its own type: it says what the value views, which the slot holding it
+        // has to know.
+        let body_expected = Type::Unknown(0);
         // `@FR-T-Chk-Vec`: each element is checked against the declared `τ`, so a literal in
         // the body that needs a type (`[]`, a nested comprehension) reads it from `τ`.
         // Handed as the literal HINT, not as the block's expected type: typed by
@@ -5054,8 +5046,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // destination (`w.ns[i] ?? []` built into the field `w.ns`) lost the dep that says so
         // — the element was then freed as though the body owned it, and `w`'s store with it.
         let saved_expected = self.expected.clone();
-        if declared && !nullable_hint {
-            self.seed_leaving_value_hint(in_t);
+        if declared {
+            self.seed_leaving_value_hint(&value_tp);
         }
         let body_pos = *self.lexer.peek_pos();
         let mut body = Value::Null;
@@ -5160,9 +5152,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // element became a view of the field it was replacing).  Pass 1 keeps the declared
         // type and converts nothing — a body's type there can still be a placeholder (a
         // call to a function declared below), and both passes must agree on the vector's
-        // type; pass 2 converts.  The nullable-hint arm above is outside all of this: its
-        // body is built AS the declared element (the `Some` variant), so the type the block
-        // answers is what the vector holds.
+        // type; pass 2 converts.  A nullable record element is outside all of this: its body was
+        // read at `S?`, which is what the element holds.
         // `@FR-T-Record` — each tuple element is copied member by member into the vector's own
         // `__tuple<…>` record, so frame borrows on the body's tuple members do not enter the
         // vector's element type.
@@ -5170,14 +5161,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
-        if nullable_hint || !declared || same || crate::data::Data::type_has_unresolved(in_t) {
+        if !nullable_hint && (!declared || same || crate::data::Data::type_has_unresolved(in_t)) {
             *in_t = elem_type;
-        } else if same_kind {
+        } else if same_kind || (nullable_hint && elem_type.is_equal(&value_tp)) {
             // The same kind at another width — `integer(-6, 6)` for `integer`, a tuple with
             // such a member: the value in the register is the same, so nothing converts and
             // the declared type decides the width the element is written at.
         } else if !self.first_pass && body_resolved {
-            let want = in_t.clone();
+            let want = value_tp.clone();
             if !self.convert_store_lenient(
                 &mut body,
                 &elem_type,
@@ -5596,15 +5587,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         //
         // Narrowed to a bare `Var` on purpose: that is the only shape where the slot is an
         // ALIAS rather than a fresh value, so it is exactly the case where the free is wrong.
+        //
+        // The slot holds the body's VALUE: `S?` where the element stores the tagged form of it
+        // (`@FR-L-Null-Tag`), unless the body hands on such an element as it is stored
+        // (`filter`'s item, `[for e in q { e }]`).
+        let stored = match body.unspan() {
+            Value::Var(v) if *v != u16::MAX => self.data.is_nullable_wrapper(self.vars.tp(*v)),
+            Value::Block(bl) => self
+                .data
+                .is_nullable_wrapper(&bl.result.clone().unrewritten()),
+            _ => false,
+        };
+        let slot_tp = if stored {
+            in_t.clone()
+        } else {
+            self.element_value_type(in_t)
+        };
         let comp_tp = match body.unspan() {
             Value::Var(v) if *v != u16::MAX && !self.vars.tp(*v).depend().is_empty() => {
-                in_t.depending(*v)
+                slot_tp.depending(*v)
             }
             Value::Block(bl) => {
                 let raw = bl.result.clone().unrewritten();
-                Self::comprehension_tuple_slot_type(in_t, &raw)
+                if slot_tp == *in_t {
+                    Self::comprehension_tuple_slot_type(&slot_tp, &raw)
+                } else {
+                    slot_tp.with_deps_of(&raw)
+                }
             }
-            _ => in_t.clone(),
+            _ => slot_tp,
         };
         let comp_var = self.create_unique("comp", &comp_tp);
         // `@FR-H-Move` — as for a literal no context typed: a comprehension read as a value
@@ -5911,6 +5922,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 "OpCopyRecord",
                 &[Value::Var(comp_var), Value::Var(elm), Value::Int(row)],
             ));
+        } else if !stored
+            && let Type::Enum(syn, true, _) = in_t
+            && self.data.is_nullable_wrapper(in_t)
+        {
+            lp.push(self.nullable_slot_write_from(*syn, &Value::Var(elm), comp_var, true));
         } else if let Some(op) = self.narrow_elm_set(in_t, elm, &Value::Var(comp_var)) {
             // A NARROW element gets the store op for its own width (`@FR-H-Stride`) — the third site
             // `narrow_elm_set` exists for, beside the `+=` append and the slice.

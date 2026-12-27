@@ -1296,6 +1296,12 @@ impl Parser {
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        // `@FR-G-Mono` — a value is stored into the element of a template's `vector<T?>` as the
+        // `T?` it is: how the slot holds it is the instance's to say (`Parser::TV_ELEM_SET`).
+        let element = self.element_type(should.clone());
+        if element != *should && self.element_type(is_type.clone()) == *is_type {
+            return self.convert(code, is_type, &element);
+        }
         // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
         // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
         if !self.enum_number_asked

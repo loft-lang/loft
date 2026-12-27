@@ -37,6 +37,15 @@ impl Parser {
     /// element type and stayed the value-less placeholder: the frame lost its slot.
     pub(crate) fn seeds_vector_hint(&self, expected: &Type) -> bool {
         match expected.base() {
+            // The element of this template's own `vector<T?>`: what a literal's items infer
+            // (`T`) would lose the `?` the author declared.
+            Type::Vector(elem, _)
+                if matches!(elem.base(), Type::Reference(holder, _)
+                    if self.data.element_holder_var(*holder)
+                        .is_some_and(|tv| self.is_header_type_var(tv))) =>
+            {
+                true
+            }
             Type::Vector(elem, _) => {
                 !elem.is_unknown()
                     && !elem.any_node(&mut |t| t.is_unknown())

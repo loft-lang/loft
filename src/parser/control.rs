@@ -1946,7 +1946,7 @@ impl Parser {
             for d in dep {
                 t = t.depending(*d);
             }
-            t
+            self.element_type(t)
         } else if let Type::Sorted(dnr, _, dep)
         | Type::Index(dnr, _, dep)
         | Type::Hash(dnr, _, dep)
