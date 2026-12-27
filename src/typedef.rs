@@ -31,7 +31,7 @@ fn range_default(tp: &Type, database: &Stores, content: u16) -> Option<Content> 
     if matches!(tp, Type::Optional(_)) {
         return None;
     }
-    let Type::Integer(spec) = tp else {
+    let Type::Integer(spec) = tp.base() else {
         return None;
     };
     let default = spec.default_value();
