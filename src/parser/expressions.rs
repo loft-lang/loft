@@ -6929,7 +6929,7 @@ use a separate collection or add after the loop"
         if op == "="
             && let Value::Var(v) = to.unspan()
             && *v < self.vars.count()
-            && !self.vars.is_argument(*v)
+            && (!self.vars.is_argument(*v) || self.is_renamed_return_buffer(*v))
         {
             self.name_rebound_record(*v, code, &mut s_type);
         }

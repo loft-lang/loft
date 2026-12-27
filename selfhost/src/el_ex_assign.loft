@@ -3675,7 +3675,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
-  if op == "=" && v >= 0 && !vars.vars[v].argument {
+  if op == "=" && v >= 0 && (!vars.vars[v].argument || el_ex_member::is_renamed_return_buffer(e, vars, v)) {
     x = el_ex_member::name_rebound_record(e, vars, v, x);
   }
   // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
