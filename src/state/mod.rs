@@ -7819,14 +7819,13 @@ impl State {
         // pretty-print path on exit (had_fatal is still set so
         // main.rs exits non-zero).
         let dev_soft_halt = dev_soft_halt_enabled();
-        // loft#3146 — a refused call has no answer: the caller would read one off the
-        // stack.  So an overflow is logged, and then ends the run.
-        let has_no_answer = matches!(kind, crate::runtime_error::RuntimeErrorKind::StackOverflow);
-        if production && has_no_answer {
+        if production || dev_soft_halt {
             self.database.log_fault(&kind, position.as_ref());
         }
-        if (production || dev_soft_halt) && !has_no_answer {
-            self.database.log_fault(&kind, position.as_ref());
+        // A call past the cap was never made, so its caller has no answer to go on with: it
+        // stops the run in every mode (@PLN177), as the compiled program does.
+        let goes_on = !matches!(kind, crate::runtime_error::RuntimeErrorKind::StackOverflow);
+        if goes_on && (production || dev_soft_halt) {
             // In dev-soft-halt mode, ALWAYS render the fault to
             // stderr so the developer sees each one as it
             // happens — they ran `--dev-soft-halt` specifically

@@ -113,7 +113,8 @@ tables.
 
 A development build — `--interpret`, `--native`, `--native-debug` — halts a call chain deeper
 than `limits::MAX_CALL_DEPTH` (10 000 frames) with a `call stack overflow` report that names the
-recursing function, with its declaration line, and says what to write instead.  A `--ship` build has no such limit: it recurses until the
+recursing function, with its declaration line, and says what to write instead; with
+`production = true` it writes the report to the log as well.  A `--ship` build has no such limit: it recurses until the
 machine's stack is full, and then crashes, which `loft` reports by name — or, when each frame
 holds a store (a closure, a record or a vector it made), until 65 535 stores are live at once,
 which ends the run with *"store table exhausted"*.  Either kind can run out
