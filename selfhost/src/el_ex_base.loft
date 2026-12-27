@@ -18,6 +18,7 @@ use narrow;
 use el_convert;
 use el_definitions;
 use el_trace;
+use el_walk;
 use diagnostics;
 use binds;
 use types;
@@ -3615,6 +3616,7 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
   if has_retbuf {
     buf = el_vars::work_ref(vars, el_types::without_deps(def.attributes[-1]!.typedef[0] ?? ir::TyVoid));
     el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
+    el_walk::note_unread_call(e, d, buf);
     args += [ir::NdVar { n: buf }];
     ret0 = def.returned[0] ?? ir::TyVoid;
     rbase = el_types::without_deps(el_types::base(ret0));

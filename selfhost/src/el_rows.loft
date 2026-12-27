@@ -10,6 +10,7 @@
 // one.  Every site that reads such a fact asks `row_of` whether it may.
 
 use el;
+use per_file;
 
 // `Row`, as a number: `Row::Final`, `Row::Group`, `Row::Late`.
 pub const FINAL = 0;
@@ -28,8 +29,51 @@ fn key(first: boolean, d: integer) -> integer {
 }
 
 // `Parser::row_of`: may the walk of `e.context` read the facts body `d` fills?
+// A function placed from its header is final, unless this pass's walk of the whole program reads it
+// after the body being read: then it is late there.
 pub fn row_of(e: el::El, d: integer) -> integer {
-  row_after(e, d, true)
+  row = row_after(e, d, true);
+  if row == FINAL && read_later(e, d) { LATE } else { row }
+}
+
+// `Parser::read_later`: does this walk of the bodies, the body sweep or a final walk, read placed
+// function `d` after the body being read in the whole program?  A member of that body's own group
+// starting below it is; every other function it reaches is read before it.
+pub fn read_later(e: el::El, d: integer) -> boolean {
+  if e.context < 0 || !(e.header_sweep == 2 || (!e.first_pass && e.walk_final)) {
+    return false;
+  }
+  later = e.walk_fns[d];
+  here = e.walk_fns[e.context];
+  later != null && here != null && later!.placed && later!.group >= 0 && later!.group == here!.group && start_before(e, e.context, d)
+}
+
+// The `walk_files` entry of `source`, or -1.
+pub fn file_at(e: el::El, source: integer) -> integer {
+  for f in e.walk_files {
+    if f.source == source {
+      return f#index;
+    }
+  }
+  -1
+}
+
+// The path of the file function `d` is in: where an item starts is told by its file's path,
+// not its source number, which follows the order the program reached the files.
+pub fn path_of(e: el::El, d: integer) -> text {
+  s = e.walk_fns[d]!.source;
+  w = file_at(e, s);
+  path = if w < 0 { per_file::get_source_path(e.placed, s) } else { e.walk_files[w]!.file };
+  if len(e.placed.lone_sources) > 0 { el::absolute(path) } else { path }
+}
+
+// Does function `a`'s item start before function `b`'s: by file path, then line and column?
+pub fn start_before(e: el::El, a: integer, b: integer) -> boolean {
+  pa = path_of(e, a);
+  pb = path_of(e, b);
+  fa = e.walk_fns[a]!;
+  fb = e.walk_fns[b]!;
+  pa < pb || (pa == pb && (fa.line < fb.line || (fa.line == fb.line && fa.col < fb.col)))
 }
 
 // `Data::row_after`: `row_of`, with the walks that have ended counted (`walked`) or not: without

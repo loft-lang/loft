@@ -11,6 +11,7 @@ use per_file;
 use own;
 use param_walk;
 use el;
+use diagnostics;
 use el_types;
 use el_schema;
 use call_groups;
@@ -500,6 +501,66 @@ fn is_parsed_source(e: el::El, path: text) -> boolean {
   false
 }
 
+// Under `LOFT_TRACE_HEADERS`, why library `id` is parsed; the answer of a file that is not placed.
+fn parsed_for(id: text, why: text) -> boolean {
+  if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
+    eprintln("[headers] {id} parsed: {why}");
+  }
+  false
+}
+
+// `Parser::reachable_headers` with `headers::fresh`: why file `f` with header `hp` is parsed, "" where
+// its header and that of every file it reaches are fit to place.  A placed file uses placed files
+// only, so one unfit header has every file that reaches it parsed; asked before any of them is
+// loaded.  `lone`: a member built alone is parsed, and its partners are placed over it.
+fn unfit(e: el::El, hdir: text, hp: text, f: text, lone: boolean, seen: &vector<text>) -> text {
+  seen += [el::absolute(f)];
+  keys = file("{hp}.keys").content();
+  if keys == null || !exists(hp) {
+    return "no header {hp}";
+  }
+  home = per_file::dir_of(hp);
+  uses: vector<UseLine> = [];
+  source = "";
+  build = "";
+  for line in keys!.split('\n') {
+    if line.starts_with("@source ") {
+      source = line[8..line.size()].trim();
+    } else if line.starts_with("@build ") {
+      build = line[7..line.size()].trim();
+    } else if line.starts_with("@use ") {
+      rest = line[5..line.size()];
+      tb = rest.find("\t") ?? continue;
+      uses += [UseLine { label: rest[0..tb], path: per_file::found_file(home, rest[tb + 1..rest.size()]) }];
+    } else if line.starts_with("@api ") {
+      break;
+    }
+  }
+  if build != (env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1") {
+    return "{hp}: written by another build";
+  }
+  raw = file(f).content();
+  if raw == null || source != "{raw!.size()} {per_file::content_hash(raw!)}" {
+    return "{hp}: older than {f}";
+  }
+  for u in uses {
+    if is_parsed_source(e, u.path) {
+      if !lone {
+        return "uses {u.label}, which this program parses";
+      }
+      continue;
+    }
+    at = el::absolute(u.path);
+    if seen.contains(at) || len([for sf in e.source_files if el::absolute(sf.name) == at { 1 }]) > 0 {
+      continue;
+    }
+    if unfit(e, hdir, header_file_path(hdir, u.label), u.path, lone, seen) != "" {
+      return "uses {u.label}, which this program parses";
+    }
+  }
+  ""
+}
+
 // `headers::made_by_reader`: a stub the reader makes a definition of, as the parser makes it where
 // it meets the type — a tuple's record, a vector's store wrapper, a struct's `__nullable<S>`.
 fn made_by_reader(stub: ir::Definition) -> boolean {
@@ -805,23 +866,31 @@ pub fn try_place_library(
   }
   eff_label = if pkg_label != "" { pkg_label } else { id };
   hp = header_file_path(hdir, eff_label);
+  lone = per_file::lone_member();
+  // (A file reached through another being placed was asked with it.)
+  if len(e.placing_files) == 0 {
+    seen: vector<text> = [];
+    why_not = unfit(e, hdir, hp, f, lone, seen);
+    if why_not != "" {
+      return parsed_for(id, why_not);
+    }
+  }
   h = load_header(hp);
   if h == null {
-    return false;
+    return parsed_for(id, "no header {hp}");
   }
   hdr = h!;
   // Freshness check (`@source <len> <content hash>`).
   src_raw = file(f).content();
   if src_raw == null || src_raw!.size() != hdr.source_len || per_file::content_hash(src_raw!) != hdr.source_hash {
-    return false;
+    return parsed_for(id, "{hp}: older than {f}");
   }
-  lone = per_file::lone_member();
   // Unless `LOFT_LONE_MEMBER=1`, a header that uses a file this run parses cannot be placed:
   // it would miss changes to that parsed file.
   if !lone {
     for u in hdr.uses {
       if u.path != "" && is_parsed_source(e, u.path) {
-        return false;
+        return parsed_for(id, "uses {u.label}, which this program parses");
       }
     }
   }
@@ -898,10 +967,7 @@ pub fn try_place_library(
       stub_map += [LATE_MARK + len(e.late_stub_keys) - 1];
       continue;
     }
-    if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
-      eprintln("headers: cannot place {eff_label}: missing stub {sdef.name}");
-    }
-    return false;
+    return parsed_for(id, "{hp}: names {sdef.name}, which this program has not");
   }
 
   // Allocate a fresh source number for this placed file and register its definitions.
@@ -1118,8 +1184,15 @@ pub fn try_place_library(
   if len(e.placing_files) == 0 && !lone && (len(e.late_stub_keys) > 0 || len(e.late_call_edges) > 0) {
     bind_late(e);
   }
+  // What the file's own parse said (`headers::placed_diagnostics`): its warnings reach this run as
+  // they reached the run that built its unit.
+  for line in (file("{hp}.diag").content() ?? "").split('\n') {
+    kept = diagnostics::decode_from_cache(line) ?? continue;
+    kept.file = f;
+    diagnostics::restore_from_cache(e.diags, kept);
+  }
   if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
-    eprintln("headers: placed {eff_label} ({hdr.own} defs) from {hp}");
+    eprintln("[headers] {id} placed from {hp}");
   }
   true
 }
@@ -1495,5 +1568,26 @@ fn note_named(e: el::El, n: ir::Node, nums: hash<per_file::NumberArg[op]>, named
   }
   for c in scope_fn::children(n) {
     note_named(e, c, nums, named, work);
+  }
+}
+
+// `headers::write_diagnostics` (`@FR-F-Package`): what each written file's parse said, beside its
+// header, one line per diagnostic whose file is that file.  A program that places the header parses
+// no line of the file, so it says them from here.  Written for every header, empty when the file
+// said nothing, so a placed file never repeats what an earlier version of it said.
+pub fn write_diagnostics(e: el::El, b: ir::Bundle) {
+  dir = per_file::write_dir();
+  if dir == "" {
+    return;
+  }
+  for s in header_write::written_sources(b, e.placed) {
+    path = el::absolute(per_file::get_source_path(e.placed, s));
+    lines = "";
+    for d in e.diags.entries {
+      if d.file != "" && el::absolute(d.file) == path {
+        lines += "{diagnostics::encode_for_cache(diagnostics::DiagEntry { file: "", ..d })}\n";
+      }
+    }
+    _ = file("{header_file_path(dir, per_file::get_source_label(e.placed, b, s))}.diag").write(lines);
   }
 }

@@ -664,6 +664,7 @@ pub fn compile_bundle_with_placed(
         e.placed.scoped = true;
         if with_headers {
           header_write::write_or_check_headers(b, bodies, e.placed);
+          el_headers::write_diagnostics(e, b);
         }
         pr = ir_passes::close_program(b, filled: scope_placed_facts::filled_elsewhere(e.placed));
         if len(pr) > 0 {

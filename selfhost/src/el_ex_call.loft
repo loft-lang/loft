@@ -1089,6 +1089,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // (A callee's one-buffer marker, `["??"]`, is no borrow of the caller's buffer.)
     buf = el_vars::work_ref(vars, el_types::with_deps(rp, []));
     el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
+    el_walk::note_unread_call(e, d, buf);
     args = list + [ir::NdVar { n: buf }];
     ds: vector<integer> = [];
     // (A callee the port refused whose result borrows its hidden buffer RENAMED onto a local
@@ -1272,6 +1273,7 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   }
   buf = el_vars::work_ref(vars, ir::TyVector { inner: inner, dep: [] });
   el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
+  el_walk::note_unread_call(e, d, buf);
   // The declared result names the buffer when the callee delivers into it; one answering
   // something else (a `null`) declares no borrow, and the call borrows nothing.
   // (`call_dependencies` on the first pass: a callee whose result borrows a parameter there —

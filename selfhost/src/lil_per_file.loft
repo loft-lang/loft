@@ -155,6 +155,7 @@ fn remove_header(hdr_dir: text, label: text) {
   h = header_file(hdr_dir, label);
   _ = delete("{h}.keys");
   _ = delete("{h}.dschema");
+  _ = delete("{h}.diag");
   _ = delete(program_layouts::layouts_file(h));
   _ = delete(h);
 }
@@ -275,6 +276,7 @@ fn forget_unknown_headers(hdr_dir: text, libs: vector<Lib>) {
     if name.ends_with(".hdr") && !known.contains(full) {
       _ = delete("{full}.keys");
       _ = delete("{full}.dschema");
+      _ = delete("{full}.diag");
       _ = delete(program_layouts::layouts_file(full));
       _ = delete(full);
     }
@@ -1233,7 +1235,7 @@ fn layouts_moved(state: text, b: ir::Bundle, placed: per_file::PlacedState) -> i
   LAYOUTS_MOVED
 }
 
-pub fn build_program_per_file_c(
+fn build_held(
   std: ir::Bundle,
   file_name: text,
   lib_dirs: vector<text>,
@@ -1316,7 +1318,7 @@ pub fn build_program_per_file_c(
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
-    return build_program_per_file_c(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c);
+    return build_held(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c);
   }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
@@ -1342,4 +1344,31 @@ pub fn build_program_per_file_c(
     return PerFileResult { status: 2, err_code: 2, cwd: main_cwd, msg: "" };
   }
   PerFileResult { status: 0, err_code: 0, cwd: main_cwd, msg: "" }
+}
+
+// `hold_state`: the headers, units and job directories of a program are shared by every build of it
+// in its directory, and a cold build clears them, so builds of one program at once take turns.
+// The claim lies beside the state; where none is to be had, this is the one build there.
+pub fn build_program_per_file_c(
+  std: ir::Bundle,
+  file_name: text,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text,
+  loft_root: text,
+  out_c: text
+) -> PerFileResult {
+  state = state_dir(lil_test_run::canonical_path(file_name));
+  _ = mkdir_all(lil_test_run::parent_dir(state));
+  lock = "{state}.lock";
+  held = crt::claim(lock, 0);
+  #ends "the build that holds the claim lets it go when its process ends"
+  while held == crt::CLAIMED_ELSEWHERE {
+    held = crt::claim(lock, 50);
+  }
+  r = build_held(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, loft_root, out_c);
+  crt::unclaim(held, lock);
+  r
 }

@@ -1164,6 +1164,24 @@ pub fn write_header_for_source(
   kf.write("{klines.join("\n")}\n").ok()
 }
 
+// `headers::written_sources`: the files whose headers this run writes, each one it parsed.
+pub fn written_sources(b: ir::Bundle, st: per_file::PlacedState) -> vector<integer> {
+  sources: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.source > 1 && !st.placed_sources.contains(d.source) && !sources.contains(d.source) {
+      sources += [d.source];
+    }
+  }
+  // A file that declares nothing (`pub use shape::*;` alone) is used all the same: its header
+  // carries what it hands on.
+  for sp in st.source_paths {
+    if sp.source > 1 && !st.placed_sources.contains(sp.source) && !sources.contains(sp.source) {
+      sources += [sp.source];
+    }
+  }
+  sources
+}
+
 // Entry called from `lil_middle` when `LOFT_WRITE_HEADERS` or `LOFT_CHECK_HEADERS` is set.
 pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per_file::PlacedState) -> text {
   wdir = per_file::write_dir();
@@ -1171,12 +1189,7 @@ pub fn write_or_check_headers(b: ir::Bundle, bodies: hash<ParseBody[d]>, st: per
   if wdir == "" && cdir == "" {
     return "";
   }
-  sources: vector<integer> = [];
-  for d in b.data.definitions {
-    if d.source > 1 && !st.placed_sources.contains(d.source) && !sources.contains(d.source) {
-      sources += [d.source];
-    }
-  }
+  sources = written_sources(b, st);
   // A library job knows its own files alone: the program's build says what is linked.
   if wdir != "" && len(per_file::unit_use_binds()) == 0 && !program_layouts::store_links(wdir, b, st) {
     return "cannot write the program's linked types";

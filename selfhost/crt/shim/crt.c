@@ -5242,8 +5242,15 @@ int64_t loft_crt_claim(const char *path, int64_t plen, int64_t wait_ms) {
 #elif defined(LOFT_POSIX)
     int fd = open(pb, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0) return -2;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
-    int held = errno == EWOULDBLOCK || errno == EINTR;
+    int held = 1;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        /* The file the last holder deleted between the open and the lock claims nothing: the next
+         * build makes it again and claims that one. */
+        struct stat mine, named;
+        if (fstat(fd, &mine) == 0 && stat(pb, &named) == 0 && mine.st_ino == named.st_ino && mine.st_dev == named.st_dev) return fd;
+    } else {
+        held = errno == EWOULDBLOCK || errno == EINTR;
+    }
     close(fd);
     if (!held) return -2;
     if (wait_ms > 0) {

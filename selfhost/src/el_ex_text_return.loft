@@ -549,8 +549,9 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // (`ref_return`'s `ls` is the tail's own type deps: where every one is a parameter the caller
   // sees, the classifier answers `MergeAttr` before any placement rung, and no arm's store is
   // renamed onto the buffer — a call arm's answer is bound by the scope pass, copied where it
-  // is a store of this frame (`@FR-F-Ret`).)
-  if tail is NdIf && el_expressions::visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
+  // is a store of this frame (`@FR-F-Ret`).  A call tail answering one of them keeps its own work
+  // ref beside the buffer in the same way.)
+  if (tail is NdIf || tail is NdCall) && el_expressions::visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
     v = -1;
   }
   if v >= 0 {

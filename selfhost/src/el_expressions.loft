@@ -1705,6 +1705,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         // `ref_return`'s `AsIs`: a call tail or terminal `"inline ref copy"` / owned `"ncr"` block
         // that borrows nothing (`ls` is empty) and takes no buffer is returned as it is; the scope
         // pass delivers it (`__ret_N` / `__ret_tail_N`).
+      } else if el_ir::unspan(body_tail(code)) is NdCall && visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
+        // (`MergeAttr`: a call answering one of the caller's own parameters is returned as it is,
+        // the literals of earlier exits built into the buffer.)
+        code = el_ex_deliver_exit::literal_exits_into_buffer(e, vars, code, rb, result);
+        code = el_ex_deliver_exit::stage_exits(e, vars, code, rb);
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }

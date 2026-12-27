@@ -17,6 +17,7 @@
 
 use el;
 use el_diag;
+use el_rows;
 use per_file;
 use syntax::*;
 
@@ -295,12 +296,27 @@ fn placed_partners(e: el::El) -> vector<el::PlacedMark> {
 // reaches is read before it.  Its caller then sees its signature as the header sweep declared it
 // (`PlacedState::declared`).
 pub fn walks_later(e: el::El, d: integer) -> boolean {
-  if e.header_sweep != 2 || e.context < 0 {
+  e.header_sweep == 2 && el_rows::read_later(e, d)
+}
+
+// `Parser::body_unread` (`@FR-O-Borrow-Final`): on the body sweep, is `d` a function whose body
+// this walk has not read yet?  Its signature is declared, but what it returns is not.  A
+// recursive call is none: the function's own return is the one being read.
+pub fn body_unread(e: el::El, d: integer) -> boolean {
+  if e.header_sweep != 2 || d == e.context || e.pass1_ended.contains(d) {
     return false;
   }
-  later = e.walk_fns[d];
-  here = e.walk_fns[e.context];
-  later != null && here != null && later!.placed && later!.group >= 0 && later!.group == here!.group && start_before(e, e.context, d)
+  f = e.walk_fns[d];
+  f != null && !f!.placed || walks_later(e, d)
+}
+
+// `Parser::unread_call_buffers`, one buffer at a time: `buf` is the hidden buffer of a call to
+// `d`, so where `d` is unread the first pass does not rename the return buffer onto it.
+pub fn note_unread_call(e: el::El, d: integer, buf: integer) {
+  key = "{e.context}:{buf}";
+  if body_unread(e, d) && !e.pass1_unresolved_binds.contains(key) {
+    e.pass1_unresolved_binds += [key];
+  }
 }
 
 // `Parser::walk_rank`: between the sweeps, each indexed function's group, each group's members and
@@ -462,31 +478,13 @@ pub fn rank(e: el::El) {
   e.walk_uses = [for u in e.use_names { el::WalkUse { name: u.name, source: u.source } }];
 }
 
-// The path of the file function `d` is in: where an item starts is told by its file's path,
-// not its source number, which follows the order the program reached the files.
-fn path_of(e: el::El, d: integer) -> text {
-  s = e.walk_fns[d]!.source;
-  w = file_at(e, s);
-  path = if w < 0 { per_file::get_source_path(e.placed, s) } else { e.walk_files[w]!.file };
-  if len(e.placed.lone_sources) > 0 { el::absolute(path) } else { path }
-}
-
-// Does function `a`'s item start before function `b`'s: by file path, then line and column?
-fn start_before(e: el::El, a: integer, b: integer) -> boolean {
-  pa = path_of(e, a);
-  pb = path_of(e, b);
-  fa = e.walk_fns[a]!;
-  fb = e.walk_fns[b]!;
-  pa < pb || (pa == pb && (fa.line < fb.line || (fa.line == fb.line && fa.col < fb.col)))
-}
-
 // `ds` by where each starts, by insertion.
 fn sorted_by_start(e: el::El, ds: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   for d in ds {
     k = len(out);
     #decreases k
-    while k > 0 && start_before(e, d, out[k - 1]) {
+    while k > 0 && el_rows::start_before(e, d, out[k - 1]) {
       k -= 1;
     }
     out.insert(k, d);
@@ -541,7 +539,7 @@ fn first_needed(e: el::El, d: integer) -> integer {
   }
   // By file, then line and column (`start_before`): a group can span files that use each other.
   for m in e.walk_members[own]! {
-    if m != d && e.walk_read[m] == null && start_before(e, m, d) {
+    if m != d && e.walk_read[m] == null && el_rows::start_before(e, m, d) {
       return m;
     }
   }
@@ -603,16 +601,6 @@ pub fn note_file(e: el::El) {
   e.walk_files += [el::WalkFile { source: e.source, p: Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }] }];
 }
 
-// The `walk_files` entry of `source`, or -1.
-pub fn file_at(e: el::El, source: integer) -> integer {
-  for f in e.walk_files {
-    if f.source == source {
-      return f#index;
-    }
-  }
-  -1
-}
-
 // A body read ahead in another file: the header sweep's `use` names this pass has not bound
 // are lent while it is read (its file may be stopped at an earlier `use`, or not reached yet),
 // and taken back after, so that its file's own `use` still loads the library.  Whether the
@@ -670,7 +658,7 @@ fn def_at(e: el::El, source: integer, item: integer) -> integer {
 
 // The name of file `source` without its directory.
 fn file_name(e: el::El, source: integer) -> text {
-  w = file_at(e, source);
+  w = el_rows::file_at(e, source);
   if w < 0 {
     return "";
   }

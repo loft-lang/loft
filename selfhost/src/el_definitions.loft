@@ -351,7 +351,7 @@ fn read_ahead_batch(e: el::El, ahead_list: vector<integer>, from: integer, to: i
     source = at / el_walk::AT;
     item = at % el_walk::AT;
     if source != cur_src {
-      w = el_walk::file_at(e, source);
+      w = el_rows::file_at(e, source);
       if w < 0 {
         cur_src = -1;
         continue;

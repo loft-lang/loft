@@ -188,7 +188,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     match tail {
       NdCall { def_nr: lcd, args: lca } => {
         lrw = match el_ir::unspan(lca[-1] ?? ir::NdNull) { NdVar { n: lrn } => if starts_with(el_vars::label(vars, lrn), "__ref_") && !vars.vars[lrn].argument { lrn } else { -1 }, _ => -1 };
-        if lrw >= 0 && lcd >= d && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) && !binds::native_callee(e.b, lcd) && !el_ex_text_return::forwards_foreign_store(e, lcd, 0) && temp_subject_call(e, vars, tail) < 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
+        // (Not for a dense vector: `unread_call_chain`.)
+        chained = lcd > d && result is TyVector && !own::returns_borrowed_view(el::def(e, lcd)) && !el_ir::reads_var(tail, rb);
+        if lrw >= 0 && lcd >= d && !chained && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) && !binds::native_callee(e.b, lcd) && !el_ex_text_return::forwards_foreign_store(e, lcd, 0) && temp_subject_call(e, vars, tail) < 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
           rename_onto(e, vars, rb, lrw);
           late_tail = true;
         }
@@ -1327,7 +1329,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // local whose `__vdb` backing was minted before pass 2 first saw the vector return, loft#2623.)
   renamed_too_late = local >= 0 && len([for vd in el_types::deps(el_vars::tp(vars, local)) if vd >= 0 && vd < len(vars.vars) && starts_with(el_vars::label(vars, vd), "__vdb_") { 1 }]) > 0;
   had_ba = el_types::deps(ret).contains(ba);
-  late_call_rw = if !had_ba && ba >= 0 && rb >= 0 && tcd >= 0 && !binds::native_callee(e.b, tcd) && !el_ex_text_return::forwards_foreign_store(e, tcd, 0) && len(tc_args) > 0 {
+  // (An early `return t.kids` has published the buffer before the tail call is met: `had_ba`.)
+  late_call_rw = if (!had_ba || !el_ir::reads_var(tail, rb)) && ba >= 0 && rb >= 0 && tcd >= 0 && !binds::native_callee(e.b, tcd) && !el_ex_text_return::forwards_foreign_store(e, tcd, 0) && len(tc_args) > 0 {
     match el_ir::unspan(tc_args[-1]!) { NdVar { n: lrwn } => if starts_with(el_vars::label(vars, lrwn), "__ref_") && !vars.vars[lrwn].argument && lrwn != rb { lrwn } else { -1 }, _ => -1 }
   } else { -1 };
   if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late || call_field || reduce_tail || late_call_rw >= 0) && ba >= 0 && !had_ba {
@@ -1341,15 +1344,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
   }
-  if late_call_rw >= 0 && !el_ir::reads_var(tail, rb) && !el_expressions::buffer_bound(e) {
-    lrcdef = el::def(e, tcd);
-    lrheap = len([for rdp in el_types::deps(el_types::base(lrcdef.returned[0] ?? ir::TyVoid)) if rdp >= 0 && rdp < len(lrcdef.attributes) && !lrcdef.attributes[rdp]!.hidden { 1 }]) > 0;
-    if !lrheap {
-      bl.operators = [for rop in bl.operators { rename_var(rop, late_call_rw, rb) }];
-      el_vars::unregister_work_ref(vars, late_call_rw);
-      bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
-      return ir::NdBlock { block: [bl] };
-    }
+  if late_call_rw >= 0 && !el_ir::reads_var(tail, rb) && !own::returns_borrowed_view(el::def(e, tcd)) {
+    return ir::NdBlock { block: [unread_call_chain(e, vars, bl, late_call_rw, rb, result)] };
   }
   elem = match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid };
   buf = rb;
@@ -1610,6 +1606,23 @@ fn node_sets_proj_or_call(e: el::El, node: ir::Node, v: integer) -> boolean {
     }
   }
   false
+}
+
+// `RetPromotion::Bind` with `substitute`: the body's tail call of a function the body sweep had not
+// read when it read this one (`Parser::unread_call_buffers`: the two name each other, `@FR-F-Order`)
+// is handed the buffer `rb` in place of its own work ref `w`, and the buffer keeps its name — an
+// earlier exit may have delivered into it.  The work ref is retired and the body opens by clearing
+// the buffer; the result borrows it and what the earlier exits copied from (`@FR-F-Ret`).
+fn unread_call_chain(e: el::El, vars: el_vars::Vars, body: ir::Block, w: integer, rb: integer, result: ir::TypeT) -> ir::Block {
+  bl = body;
+  bl.operators = [for rop in bl.operators { rename_var(rop, w, rb) }];
+  el_vars::unregister_work_ref(vars, w);
+  last = bl.operators[-1]!;
+  bl.operators[-1] = el_ir::respan(last, el_ex_return::buffer_chain(e, el_ir::unspan(last), rb, el_types::base(result)));
+  bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
+  held = el_ex_copy::returned_params(e, vars, bl.operators, rb);
+  bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb] + held)];
+  bl
 }
 
 // A lambda's tail call of a function that builds into the buffer it is handed, with the
