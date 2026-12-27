@@ -813,6 +813,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
+session and the stopped function have answered the session's value, and so did a trace point.
+
+**A null reads as `null` at the prompt.**  A null `integer?` was shown as -9223372036854775808, a
+null `float?` as `NaN` and a null `boolean?` as `false`.  A name that took `null` later kept showing
+its old value, and `:vars` failed after `x = a[4]` where `a` has no such element.
+
 **The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
 past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
 the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
