@@ -1891,6 +1891,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         _ => {}
       }
     }
+    // (`Parser::block_result`: a body's block is typed as the result stood when the pass began,
+    // whatever its tail delivers.)
+    if !e.first_pass && !ret_amp && env_variable("LOFT_OLD_BODY_TYPE") == null {
+      code = typed_as_result(code, rt, vars.start_ret_deps);
+    }
     if ret_amp && el::def(e, e.context).def_type != el::DT_GENERIC {
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
     }
@@ -2702,6 +2707,30 @@ fn promote_forward_value_params(e: el::El) {
     if grown {
       e.b.data.definitions[d].variables = el_vars::stored(vars);
     }
+  }
+}
+
+// The body `code` typed as the result `rt` with the borrows `deps`, where `rt` is a record, a
+// struct enum or a vector, nullable or not; an empty body keeps its own type.
+fn typed_as_result(code: ir::Node, rt: ir::TypeT, deps: vector<integer>) -> ir::Node {
+  base = el_types::base(rt);
+  stored = match base {
+    TyVector { inner: _ } => true,
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  };
+  match code {
+    NdBlock { block } => {
+      if !stored || len(block[0].operators) == 0 {
+        return code;
+      }
+      bl = block[0];
+      own = el_types::with_deps(el_types::without_deps(base), deps);
+      bl.result = [if rt is TyOptional { ir::TyOptional { inner: own } } else { own }];
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
   }
 }
 
