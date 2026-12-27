@@ -87,5 +87,8 @@ def write_beside(path):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    if sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        sys.exit(0)
     for prog in sys.argv[1:]:
         write_beside(prog)
