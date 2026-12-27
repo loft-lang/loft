@@ -45,12 +45,14 @@ use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
 
-// `kept` with every user-named local of `all` put back, in `all`'s order, and the record a template
-// builds into (`c: Cmd = if q { "a{n}" } else { "b{n}" }`): `__fmt_N` owns it for the whole frame and
-// releases it, so an arm that answers it lends it, where a literal's `__ref_p2_N` hands its record over.
-fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
-  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && (!starts_with(el_vars::label(vars, d), "_") || starts_with(el_vars::label(vars, d), "__fmt_"))) { d }]
+// `kept` with every local of `all` put back that holds its record itself, in `all`'s order: one the
+// program named, and a template's builder (`__fmt_N`, @FR-F-Target).  This frame frees a builder at its
+// end, so a join that answers it views it; without the borrow the bound local frees the same store.
+fn keep_holders(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
+  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && holds_its_record(el_vars::label(vars, d))) { d }]
 }
+
+fn holds_its_record(label: text) -> boolean { !starts_with(label, "_") || starts_with(label, "__fmt_") }
 
 // `Parser::parse_if_expecting`: the condition (a boolean, which `convert_condition` leaves as it
 // is); the then block expecting nothing; after `else` either a nested `if`, directly, or the else
@@ -752,8 +754,8 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   same_enum = el_types::struct_enum_def(el_types::base(t.tp)) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(el_types::base(f.tp)) && !is_nullable_wrapper(e, el_types::base(t.tp)) && !is_nullable_wrapper(e, el_types::base(f.tp)) && el_types::base(t.tp) is TyEnum && el_types::base(f.tp) is TyEnum;
   same_vec = el_types::base(t.tp) is TyVector && el_types::base(f.tp) is TyVector && el_types::is_equal(e, el_types::without_deps(el_types::base(t.tp)), el_types::without_deps(el_types::base(f.tp)));
   if (t.tp is TyOptional) != (f.tp is TyOptional) && ((struct_ref(e, el_types::base(t.tp)) >= 0 && struct_ref(e, el_types::base(t.tp)) == struct_ref(e, el_types::base(f.tp))) || same_enum || same_vec) {
-    td_o = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
-    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    td_o = keep_holders(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_holders(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
     ds = td_o;
     for x in fd {
       if !ds.contains(x) {
@@ -869,8 +871,8 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // typed without it, and the `if` borrows what either arm still names.  A local the program
   // declares in the arm (`{ a: W = …; a }`) is a binding, not a marker: its dep is kept.
   if (el_types::base(t.tp) is TyReference || el_types::struct_enum_def(t.tp) >= 0) && !(t.tp is TyOptional) && !(f.tp is TyOptional) {
-    td = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
-    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    td = keep_holders(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_holders(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
     deps = td;
     for x in fd {
       if !deps.contains(x) {
@@ -890,8 +892,8 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // A `τ?` record join borrows what either arm does; an arm's own minted literal marker is
   // stripped from its block, and an owning call arm in a borrowing join gets a home.
   if el_types::base(t.tp) is TyReference && t.tp is TyOptional && f.tp is TyOptional {
-    td = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
-    fd = keep_user_locals(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
+    td = keep_holders(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+    fd = keep_holders(vars, outside_deps(e, f.code, el_types::deps(f.tp)), el_types::deps(f.tp));
     ds = td;
     for x in fd {
       if !ds.contains(x) {

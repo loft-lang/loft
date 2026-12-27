@@ -354,6 +354,28 @@ the word "speed" in its reason.
 
 **Done when** each line left was run on both compilers, and says what a program shows.
 
+## Part 12 — Commands that answer without doing the work, and the host tools
+
+A command the port has by name only is worse than one it lacks: it ends well.  Found by reading each
+command beside its Rust (2026-12-27); "read" is that and no more.  The host tools are step 3d of
+[README § Phase ordering](README.md#phase-ordering).
+
+| Order | What | State |
+|---|---|---|
+| 1 | `loft build` made the native program whatever it was asked: a target nobody declared, `html`, an asset step and a declared `[[test]]` were passed over in silence, and `loft check` ran `tests/` instead | **done**: `lil_build_plan.loft`, `selfhost/tests/build_plan_test.loft`; its words are the Rust's |
+| 2 | `loft doc` wrote the lines of a source in a `<pre>`: no guides, no members, no installed package | **done**: `doc_page.loft` and `lil_doc.loft`, `selfhost/tests/doc_test.loft`; the pages of four packages are the Rust's byte for byte |
+| 3 | A page (`--html`) was a shell of the port's own over the WASI module: text out only, with no canvas, wait, declared file or font, or check of what the module imports | **done**: `cgen_page.loft`, `lil_wasm.loft`, `lil_html.loft`, `lil_app_files.loft` and the page itself in `doc/loft-page.html.in`; `selfhost/tests/html_test.loft`. Five programs were run in Chromium beside the page the Rust makes of them, with equal output. To do: a page on threads, run |
+| 4 | `loft debug` pauses nothing: `break` and `step` move a line number over the source | read |
+| 5 | The REPL: 14 tests of `repl.rs` have no counterpart | read |
+| 6 | A 32-bit device image is not looked through for 64-bit work (`esp_width64.rs`) | read |
+| 7 | Android packaging ends before the signed package (`android.rs`) | read |
+| 8 | `LOFT_PROFILE` on the port's interpreter (`profiler.rs`) | read |
+| 9 | `gendoc`: the site from `doc_page.loft`, with the Run panel, the index, the print sheet and the PDF source | read |
+| 10 | The language server and the debug adapter | read |
+
+**Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
+Rust first.
+
 ## What others have in hand
 
 Do not take these up: the type numbers and a file compiled alone (@PLN253) — with it the nine

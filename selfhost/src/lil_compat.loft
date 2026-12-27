@@ -266,9 +266,9 @@ fn fetched(w: const Work, v: text) -> text {
   if r.problem != "" { r.problem } else if cached(w, v) { "" } else { "it was not unpacked" }
 }
 
-struct Withdrawn {
-  version: text,
-  why: text,
+pub struct Withdrawn {
+  pub version: text,
+  pub why: text,
 }
 
 // The releases an advisory forbids: none can be fetched, and no user can still rely on one.
@@ -298,7 +298,7 @@ fn why_withdrawn(all: const vector<Withdrawn>, v: text) -> text {
 }
 
 // The nearest newer release that can be compared and is not yet, else the nearest older.
-fn in_place_of(v: text, all: const vector<text>, taken: const vector<text>, gone: const vector<Withdrawn>) -> text {
+pub fn in_place_of(v: text, all: const vector<text>, taken: const vector<text>, gone: const vector<Withdrawn>) -> text {
   older = "";
   past = false;
   for a in all {

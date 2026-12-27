@@ -28,6 +28,10 @@ fn number(t: text) -> integer? {
 // `X`, `X.Y` or `X.Y.Z` as its three numbers; empty for anything else.
 fn parts(v: text) -> vector<integer> {
   out: vector<integer> = [];
+  // no text has no parts to refuse
+  if v.trim() == "" {
+    return out;
+  }
   for p in v.trim().split('.') {
     n = number(p);
     if n == null {

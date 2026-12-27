@@ -188,3 +188,23 @@ fn bad_expression_rolls_back() {
         "rollback failed after bad expression"
     );
 }
+
+/// A bracket, a quote or an operator in a character, a backtick text or a comment is no code
+/// (loft#3174).
+/// @falsified-at 7a55ad76c — `c = '('` waited for more
+#[test]
+fn what_holds_no_code_keeps_no_statement_open() {
+    for whole in [
+        "c = '('",
+        "c = '\"'",
+        "x = `a ( b`",
+        "x = 1 /* a ( */",
+        "x = \"got: {shout(\"a\\\"b\")}\"",
+        "x = \"a { b\"",
+    ] {
+        assert!(!Parser::statement_incomplete(whole), "{whole} is whole");
+    }
+    for open in ["x = `a", "x = 1 /* a", "x = '(' +"] {
+        assert!(Parser::statement_incomplete(open), "{open} goes on");
+    }
+}

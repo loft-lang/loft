@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 — the scope check (`store_records.loft`, `@FR-B-Scope`, `@FR-H-Free`) on code built by hand: a
+// local that holds a store is used only inside its own scope, and released only where every path
+// wrote it.  The compiler places none of these wrongly, so no program shows that the check looks.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// CHANNEL: the assertions, on the lines of the lifetime report.
+use ir;
+use store_records;
+
+const FREE = 0;
+const NOWHERE = 65535;
+
+fn a_vector() -> ir::TypeT {
+  ir::TyVector { inner: ir::TyFloat, dep: [] }
+}
+
+fn local(name: text, tp: ir::TypeT, scope: integer) -> ir::Variable {
+  ir::Variable { name: name, type_def: [tp], owner_witness: NOWHERE, rebind_orig: NOWHERE, scope: scope }
+}
+
+fn block_of(scope: integer, ops: vector<ir::Node>) -> vector<ir::Block> {
+  [ir::Block { name: "test", operators: ops, result: [ir::TyVoid], scope: scope, var_size: 0 }]
+}
+
+fn block(scope: integer, ops: vector<ir::Node>) -> ir::Node {
+  ir::NdBlock { block: block_of(scope, ops) }
+}
+
+fn read(v: integer) -> ir::Node { ir::NdVar { n: v } }
+
+fn set(v: integer, to: ir::Node) -> ir::Node { ir::NdSet { var: v, inner: to } }
+
+fn free(v: integer) -> ir::Node { ir::NdCall { def_nr: FREE, args: [read(v)] } }
+
+fn either(t: ir::Node, f: ir::Node) -> ir::Node {
+  ir::NdIf { cond: ir::NdBoolean { b: true }, t: t, f: f }
+}
+
+fn definition(name: text, locals: vector<ir::Variable>, code: vector<ir::Node>) -> ir::Definition {
+  ir::Definition {
+    name: name,
+    def_type: 1,
+    parent: -1,
+    position: ir::Position { file: "t.loft", line: 1, pos: 1 },
+    returned: [ir::TyVoid],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: NOWHERE,
+    variables: ir::Function { name: name, file: "t.loft", variables: locals, names: [], inline_refs: [] },
+    code: code
+  }
+}
+
+// What the two rules say of `code`: `scope: …` and `unwritten: …` for each finding.
+fn told(locals: vector<ir::Variable>, code: ir::Node) -> text {
+  marks(report([definition("OpFreeRef", [], []), definition("n_t", locals, [code])]))
+}
+
+// The report on the last of `definitions`.
+fn report(definitions: vector<ir::Definition>) -> text {
+  b = ir::Bundle { data: ir::Data { definitions: definitions, source: 1 } };
+  store_records::lifetime_lines_by_def(b)[len(definitions) - 1] ?? ""
+}
+
+fn marks(lines: text) -> text {
+  out = "";
+  for line in lines.split('\n') {
+    f = line.split('\t');
+    if len(f) > 5 && f[3]! == "out-of-scope" { out += "[scope: {f[5]!}]"; }
+    if len(f) > 5 && f[3]! == "unwritten-free" { out += "[unwritten: {f[5]!}]"; }
+    if len(f) > 5 && f[3]! == "text-after-free" { out += "[answered: {f[5]!}]"; }
+  }
+  out
+}
+
+fn has(got: text, want: text) { assert(got.contains(want), "got `{got}`, want `{want}`"); }
+
+// Released in the arm that holds it, read behind the `if` (loft#2636).
+#test
+fn test_a_local_of_an_arm_is_not_read_after_it() {
+  v = [local("v", a_vector(), 2)];
+  got = told(v, block(1, [either(block(2, [set(0, read(0)), free(0)]), block(3, [])), ir::NdReturn { inner: read(0) }]));
+  has(got, "[scope: ");
+  has(got, "`v`");
+}
+
+#test
+fn test_a_read_of_a_tuples_element_is_a_use() {
+  has(told([local("v", a_vector(), 2)], block(1, [block(2, [free(0)]), ir::NdTupleGet { var: 0, idx: 0 }])), "[scope: ");
+}
+
+#test
+fn test_what_a_condition_binds_is_not_in_the_else() {
+  bound = block(2, [set(0, ir::NdNull), free(0)]);
+  has(told([local("v", a_vector(), 2)], block(1, [ir::NdIf { cond: bound, t: ir::NdNull, f: read(0) }])), "[scope: ");
+}
+
+#test
+fn test_the_uses_a_scope_allows() {
+  v = [local("outer", a_vector(), 1), local("top", a_vector(), 0), local("late", a_vector(), 3), local("bound", a_vector(), 4), local("kept", ir::TyFloat, 5)];
+  got = told(v, block(1, [
+    set(2, ir::NdNull),
+    set(0, read(1)),
+    set(1, ir::NdNull),
+    set(3, ir::NdNull),
+    block(2, [read(0), read(1)]),
+    block(3, [set(2, read(1))]),
+    free(2),
+    ir::NdIf { cond: block(4, [set(3, read(1))]), t: read(3), f: ir::NdNull },
+    block(5, [set(4, read(1))]),
+    read(4),
+    free(0),
+    free(1),
+    free(3)
+  ]));
+  assert(got == "", got);
+  // a block that yields its local hands it on
+  got = told([local("w", a_vector(), 2)], block(1, [block(2, [set(0, ir::NdNull), read(0)]), ir::NdReturn { inner: read(0) }]));
+  assert(got == "", got);
+}
+
+// The first arm reaches the release without a write (loft#2759).
+#test
+fn test_a_release_that_a_path_reaches_unwritten() {
+  inner = either(block(3, [set(0, read(0))]), block(4, [set(0, read(0))]));
+  got = told([local("o", a_vector(), 1)], block(1, [either(block(2, []), ir::NdInsert { items: [set(0, ir::NdNull), inner] }), free(0)]));
+  has(got, "[unwritten: ");
+  has(got, "`o`");
+}
+
+#test
+fn test_a_release_that_every_path_reaches_written() {
+  v = [local("a", a_vector(), 1), local("b", a_vector(), 1), local("c", a_vector(), 1), local("l", a_vector(), 5)];
+  got = told(v, block(1, [
+    set(0, ir::NdNull),
+    either(block(2, [set(1, ir::NdNull)]), block(3, [set(1, ir::NdNull)])),
+    either(block(4, [set(2, ir::NdNull)]), ir::NdReturn { inner: ir::NdNull }),
+    ir::NdLoop { block: block_of(5, [set(3, ir::NdNull), free(3), ir::NdBreak { n: 0 }]) },
+    free(0),
+    free(1),
+    free(2)
+  ]));
+  assert(got == "", got);
+}
+
+// ── An answered text (`text_ends.loft`) ──
+
+// What the check says of a function that answers text, with the text locals `ta` (0) and `tb` (1).
+fn answered(ops: vector<ir::Node>) -> text {
+  a_text = ir::TyText { dep: [] };
+  d = definition("n_t", [local("ta", a_text, 0), local("tb", a_text, 0)], [block(1, ops)]);
+  d.returned = [a_text];
+  marks(report([definition("OpFreeText", [], []), d]))
+}
+
+fn give(v: integer) -> ir::Node { ir::NdReturn { inner: read(v) } }
+
+fn when(ops: vector<ir::Node>) -> ir::Node { either(block(2, ops), ir::NdNull) }
+
+fn loop_of(ops: vector<ir::Node>) -> ir::Node { ir::NdLoop { block: block_of(3, ops) } }
+
+#test
+fn test_a_text_released_on_the_way_to_its_return() {
+  for ops in [
+    [free(0), give(0)],
+    [when([free(0), give(0)]), give(1)],
+    [when([free(0)]), give(0)],
+    [loop_of([when([free(0)]), give(0)])],
+    [loop_of([when([free(0), ir::NdBreak { n: 0 }])]), give(0)]
+  ] {
+    got = answered(ops);
+    has(got, "[answered: `ta` ");
+    assert(!got.contains("`tb`"), got);
+  }
+}
+
+#test
+fn test_a_text_released_where_another_is_answered() {
+  for ops in [
+    [free(1), give(0)],
+    [when([free(0), give(1)]), give(0)],
+    [either(block(2, [free(0), give(1)]), block(3, [free(1), give(0)]))],
+    [loop_of([when([free(0), ir::NdBreak { n: 0 }]), give(0)])]
+  ] {
+    got = answered(ops);
+    assert(!got.contains("[answered: "), got);
+  }
+}

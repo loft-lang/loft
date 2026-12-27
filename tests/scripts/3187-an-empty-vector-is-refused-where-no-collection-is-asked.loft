@@ -1,0 +1,30 @@
+// loft#3187 — an empty `[]` takes its type from the place it is written to, so a place that holds no
+// collection refuses it.  Taken silently it was 0 in a number and null in a text, crashed the
+// interpreter as an argument, and stopped the compiler as a typed local.
+//
+// @falsified-at: 7a55ad76c — main takes every line but the return: the program prints and exits 0
+// CHANNEL: the error text.
+//
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type integer
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type text
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type boolean
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type float
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type Inner
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type Hue
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type single
+// @EXPECT_ERROR: an empty vector `[]` is not a value of type character
+struct Inner { k: integer }
+enum Hue { Red, Green }
+enum Shape { Round { r: float }, Flat }
+struct Rec { n: integer, t: text, b: boolean, f: float, q: Inner, h: Hue, items: vector<integer> }
+
+fn takes(s: single) -> single { s }
+fn answers() -> character { [] }
+
+fn main() {
+  r = Rec { n: [], t: [], b: [], q: [], h: [], items: [] };
+  s = Round { r: [] };
+  r.n = [];
+  n: integer = [];
+  println("{r} {s} {n} {takes([])} {answers()}");
+}

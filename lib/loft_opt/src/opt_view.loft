@@ -290,7 +290,7 @@ fn scan(b: ir::Bundle, d: ir::Definition, v: ir::Node, released: boolean, r: int
 }
 
 // `free_before_use`: in statement order, is a record released before a use of view `r`?
-fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
+pub fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
   released = false;
   for op in stmts {
     if op#index < from {

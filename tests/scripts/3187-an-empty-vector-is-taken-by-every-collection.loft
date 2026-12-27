@@ -1,0 +1,31 @@
+// The other side of `3187-an-empty-vector-is-refused-where-no-collection-is-asked.loft`: every place that
+// does hold a collection takes `[]`, through `?`, `&`, a type variable and a branch.
+//
+// CHANNEL: the values asserted.
+struct Row { k: integer, name: text }
+struct Holder { v: vector<integer>, o: vector<text>?, h: hash<Row[k]>, s: sorted<Row[k]> }
+fn count(v: vector<integer>) -> integer { len(v) }
+fn count_any<T>(v: vector<T>) -> integer { len(v) }
+fn emptied(v: &vector<integer>) { v = []; }
+fn none() -> vector<text>? { [] }
+fn pick(b: boolean) -> vector<integer> { if b { [1] } else { [] } }
+
+fn main() {
+  x = Holder { v: [], o: [], h: [], s: [] };
+  assert(len(x.v) == 0 && len(x.o ?? ["a"]) == 0 && len(x.h) == 0 && len(x.s) == 0, "the fields");
+  x.v = [1, 2];
+  x.v = [];
+  assert(len(x.v) == 0, "written");
+  assert(count([]) == 0, "an argument");
+  e: vector<text> = [];
+  assert(count_any(e) == 0, "a type variable");
+  w = [1, 2, 3];
+  emptied(w);
+  assert(len(w) == 0, "through a link");
+  assert(len(none() ?? ["a"]) == 0, "a nullable answer");
+  assert(len(pick(false)) == 0 && len(pick(true)) == 1, "a branch");
+  rows: vector<vector<integer>> = [[], [1], []];
+  assert(len(rows) == 3 && len(rows[0]!) == 0, "an element");
+  t: (vector<integer>, integer) = ([], 4);
+  assert(len(t.0) == 0 && t.1 == 4, "a member");
+}

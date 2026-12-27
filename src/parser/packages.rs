@@ -208,9 +208,9 @@ impl Parser {
                 file: "loft.toml".to_string(),
                 line,
                 col: 1,
-                message: "this line of the sandbox policy cannot be read: write each list on one \
-                          line, `mods = [\"a.loft\", \"b.loft\"]`, with its texts in double \
-                          quotes, a limit as a whole number and `native_ffi` as `true` or `false`"
+                message: "this line of the sandbox policy cannot be read: close every bracket and \
+                          quote, write a list as `mods = [\"a.loft\", \"b.loft\"]`, a limit as \
+                          a whole number and `native_ffi` as `true` or `false`"
                     .to_string(),
             });
         }

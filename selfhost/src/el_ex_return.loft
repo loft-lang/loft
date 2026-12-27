@@ -213,7 +213,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if !el::def(e, e.context).returned_ref && el_types::base(v.tp) is TyTuple && el_types::base(result) is TyReference {
       v = ex(el_ex_tuple::store_returned_members(e, vars, v.code, v.tp, result), v.tp);
     }
-    if !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
+    if el_convert::refuse_empty_vector(e, x!, result) || !(el_types::base(v.tp) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, v.tp, result, "return", el_ex_null::node_start(e, x!)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if !e.first_pass && el_ex_call::report_same_named_pair(e, result, v.tp, "return", el_ex_null::node_start(e, x!)) {

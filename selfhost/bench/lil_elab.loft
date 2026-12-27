@@ -45,6 +45,7 @@ use el_diag;
 use post_scope_lints;
 use scope_by_index;
 use sandbox;
+use sandbox_policy;
 use lil_test_ann;
 use lil_test_diag;
 use lil_stage_wire;
@@ -313,7 +314,7 @@ fn elaborate_one_spec(
   active_src = if des.ok { des.source } else { raw_src };
   row.is_script = des.ok || ann.script;
   libs = resolve_libs(f, cli_libs, cli_project, ann);
-  sb_cfg = sandbox::policy_of(f);
+  sb_cfg = sandbox_policy::policy_of(f);
   if sb_cfg.active {
     row.sb_seen = true;
   }

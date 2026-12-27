@@ -10847,6 +10847,9 @@ impl Parser {
         // The sibling classification in `parse_object_field` peels the same way; the
         // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
+        if Self::is_untyped_empty_literal(value, exp_tp) && self.refuses_empty_vector(&td) {
+            return None;
+        }
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
         // `__nullable<S>` field.  Build the `Some` variant from the source when

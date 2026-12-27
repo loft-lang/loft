@@ -1,0 +1,315 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F54 — wasm32 modules: the clang and the WASI sysroot of this machine that build one, found by linking a
+// small program and not by their names, and what a built module says it needs.
+
+use process;
+use crt;
+use lil_shim;
+
+pub struct Toolchain {
+  pub cc: text,
+  // A `wasm-ld` kept apart from its clang (Homebrew's); "" for the clang's own.
+  pub ld: text,
+  // "" where clang has its own.
+  pub sysroot: text,
+  // "" when a program links under neither name of the target.
+  pub triple: text,
+}
+
+fn first_there(paths: vector<text>) -> text {
+  for p in paths { if exists(p) { return p; } }
+  ""
+}
+
+fn env(name: text) -> text { env_variable(name) ?? "" }
+
+fn scratch(what: text) -> text { "{temp_dir() ?? "."}/loft_{what}_{ticks()}_{now()}" }
+
+// Does `source` link with these words?
+fn links(cc: text, flags: vector<text>, source: text) -> boolean {
+  at = scratch("wasm_probe");
+  if !file("{at}.c").write(source).ok() {
+    return false;
+  }
+  ok = lil_shim::command(cc, flags + ["{at}.c", "-o", "{at}.wasm"]).run(timeout: 60000).ok;
+  _ = delete("{at}.c");
+  if exists("{at}.wasm") { _ = delete("{at}.wasm"); }
+  ok
+}
+
+fn target_flags(tc: const Toolchain, triple: text, sysroot: text) -> vector<text> {
+  out = ["--target={triple}"];
+  if sysroot != "" { out += ["--sysroot={sysroot}"]; }
+  if tc.ld != "" { out += ["--ld-path={tc.ld}"]; }
+  out
+}
+
+// `LOFT_WASM_CC`, then Homebrew's LLVM (Apple's clang has no such target), then `clang`; the sysroot is
+// `WASI_SYSROOT`'s or a package's.  Debian's WASI libc answers to `wasm32-wasi`, wasi-sdk's and Homebrew's
+// to `wasm32-wasip1`, so each is tried with a whole link: a sysroot can be there for the one and the
+// compiler's own library for the other.
+pub fn toolchain() -> Toolchain {
+  tc = Toolchain { cc: env("LOFT_WASM_CC"), ld: "", sysroot: env("WASI_SYSROOT"), triple: "" };
+  if tc.cc == "" {
+    tc.cc = "clang";
+    if lil_shim::mac() {
+      own = first_there(["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"]);
+      if own != "" {
+        tc.cc = own;
+        tc.ld = first_there(["/opt/homebrew/opt/lld/bin/wasm-ld", "/usr/local/opt/lld/bin/wasm-ld"]);
+      }
+    }
+  }
+  if tc.sysroot == "" {
+    tc.sysroot = first_there(["/usr/share/wasi-sysroot", "/opt/homebrew/opt/wasi-libc/share/wasi-sysroot", "/usr/local/opt/wasi-libc/share/wasi-sysroot"]);
+  }
+  for triple in ["wasm32-wasip1", "wasm32-wasi"] {
+    if tc.triple == "" && links(tc.cc, target_flags(tc, triple, tc.sysroot), "#include <stdio.h>\nint main(void) {{ puts(\"\"); return 0; }}\n") {
+      tc.triple = triple;
+    }
+  }
+  tc
+}
+
+// The sysroot with threads, for a page that runs `par` on workers; "" when there is none that links.  No
+// distribution's package has one; wasi-sdk's has, and `make wasi-threads-sysroot` fetches it.
+pub fn threads_sysroot(tc: const Toolchain) -> text {
+  sdk = env("WASI_SDK_PATH");
+  own = env("HOME");
+  for root in [env("LOFT_WASI_THREADS_SYSROOT"), tc.sysroot, if sdk == "" { "" } else { "{sdk}/share/wasi-sysroot" }, "/opt/wasi-sdk/share/wasi-sysroot", if own == "" { "" } else { "{own}/.loft/toolchains/wasi-sysroot" }] {
+    if root == "" || !exists("{root}/lib/wasm32-wasip1-threads/libc.a") {
+      continue;
+    }
+    if links(tc.cc, target_flags(tc, "wasm32-wasip1-threads", root) + ["-pthread", "-Wl,--import-memory,--export-memory,--max-memory=67108864"], "#include <pthread.h>\nstatic void *f(void *a) {{ return a; }}\nint main(void) {{ pthread_t t; return pthread_create(&t, 0, f, 0); }}\n") {
+      return root;
+    }
+  }
+  ""
+}
+
+pub fn cure() -> text {
+  if crt::windows() {
+    "download wasi-sdk (github.com/WebAssembly/wasi-sdk/releases, the x86_64-windows archive) and name its clang in LOFT_WASM_CC (`<wasi-sdk>/bin/clang.exe`) — the LLVM installer's clang has no WASI libc"
+  } else if lil_shim::mac() {
+    "install Homebrew's LLVM, lld and WASI libc (`brew install llvm lld wasi-libc wasi-runtimes`) — Apple's clang has no wasm target — or name a clang in LOFT_WASM_CC"
+  } else {
+    "install clang, lld, the WASI libc and the wasm32 compiler-rt (Debian/Ubuntu: `apt install clang lld wasi-libc libclang-rt-dev-wasm32`), or name a clang in LOFT_WASM_CC"
+  }
+}
+
+// Does this clang know `flags`?  An older one refuses a word it does not know.
+fn takes(tc: const Toolchain, flags: vector<text>) -> boolean {
+  links(tc.cc, ["--target={tc.triple}", "-c"] + flags, "int loft_probe(void) {{ return 0; }}\n")
+}
+
+pub struct Asked {
+  pub page: boolean,
+  // Another sysroot than the toolchain's, for a page on threads; "" for none.
+  pub threads: text,
+  pub ship: boolean,
+  // Keep the functions' names and each function a frame of its own, so what the browser tells of a fault
+  // names the function that was written.
+  pub names: boolean,
+}
+
+// Build the C in `c_file`, with the C sources of its libraries, into `out`; the reason when it cannot be.
+//
+// The stack comes first in memory, at a native program's size: an overflow then traps below address 0 and
+// does not run down into the data, where a page keeps what a wait saves (loft#950).
+pub fn build(tc: const Toolchain, c_file: text, out: text, shims: vector<text>, rt_dir: text, asked: const Asked) -> text {
+  if tc.triple == "" {
+    return "the wasm32 toolchain is incomplete — `{tc.cc}` links a small WASI program under neither wasm32-wasip1 nor wasm32-wasi; {cure()}";
+  }
+  c = file(c_file).content() ?? "";
+  // Without a jump there are no wasm exceptions, which the pass that lets a page wait cannot carry.
+  jumps = !c.contains("#define LOFT_NO_JUMPS");
+  a = if asked.threads != "" {
+    target_flags(tc, "wasm32-wasip1-threads", asked.threads) + ["-pthread", "-DLOFT_PAGE_POOL"]
+  } else {
+    target_flags(tc, tc.triple, tc.sysroot)
+  };
+  a += ["-std=c11", if asked.ship { "-O3" } else { "-O2" }, "-w", "-D_WASI_EMULATED_PROCESS_CLOCKS", "-D_WASI_EMULATED_SIGNAL"];
+  if jumps {
+    a += ["-mllvm", "-wasm-enable-sjlj"];
+    // A WASI host takes the standard encoding of an exception, a browser still the older one.
+    standard = ["-mllvm", "-wasm-use-legacy-eh=false"];
+    if !asked.page && takes(tc, standard) { a += standard; }
+  }
+  if !asked.ship { a += ["-DLOFT_CALL_CHAIN"]; }
+  if asked.names {
+    // clang runs `wasm-opt` itself and that drops the names; one that cannot be told not to runs it for
+    // an optimised link only.
+    a += [if takes(tc, ["--no-wasm-opt"]) { "--no-wasm-opt" } else { "-O0" }, "-fno-inline"];
+  }
+  if asked.page { a += ["-DLOFT_BROWSER"]; }
+  inc = "{c_file}.inc";
+  if len(shims) > 0 && lil_shim::stage(inc, shims, shims, rt_dir) { a += ["-I{inc}"]; }
+  a += ["-I{rt_dir}", c_file] + shims + ["-o", out, "-Wl,-z,stack-size=8388608", "-Wl,--stack-first", "-lm"];
+  if asked.threads != "" { a += ["-Wl,--import-memory,--shared-memory,--max-memory=1073741824"]; }
+  if jumps { a += ["-lsetjmp"]; }
+  a += ["-lwasi-emulated-process-clocks", "-lwasi-emulated-signal"];
+  r = lil_shim::command(tc.cc, a).run(timeout: 600000);
+  lil_shim::clear(inc);
+  if r.ok {
+    return "";
+  }
+  said = r.stderr.trim();
+  // A header of this machine's own means that no WASI libc was found.
+  for m in ["wasm-ld", "sysroot", "libclang_rt", "stdio.h", "cannot find", "unable to find", "/usr/include/"] {
+    if said.contains(m) { return "the wasm32 toolchain is incomplete; {cure()}.\n{said}"; }
+  }
+  "`{tc.cc}` rejected the C this program was written as for wasm32 — a defect of the C backend (LOFT_KEEP_NATIVE_C=1 keeps the source).\n{said}"
+}
+
+// ---- What a module says of itself ----
+
+pub const FUNCTION = 0;
+pub const MEMORY = 2;
+
+pub struct Import {
+  pub module: text,
+  pub name: text,
+  pub kind: integer,
+  // The type byte of what a function answers; 0 for nothing.
+  pub answers: integer,
+}
+
+struct Walk {
+  bytes: vector<u8>,
+  at: integer,
+  broken: boolean,
+}
+
+fn next(self: &Walk) -> integer {
+  if self.at >= len(self.bytes) {
+    self.broken = true;
+    return 0;
+  }
+  b = self.bytes[self.at]! as integer;
+  self.at += 1;
+  b
+}
+
+fn number(self: &Walk) -> integer {
+  out = 0;
+  for k in 0..10 {
+    b = self.next();
+    if self.broken { return 0; }
+    if k < 9 { out += (b & 127) << (7 * k); }
+    if b < 128 { return out; }
+  }
+  self.broken = true;
+  0
+}
+
+fn name(self: &Walk) -> text {
+  n = self.number();
+  if self.broken || self.at + n > len(self.bytes) {
+    self.broken = true;
+    return "";
+  }
+  out = text_from_byte_range(self.bytes, self.at, self.at + n);
+  self.at += n;
+  out
+}
+
+fn limits(self: &Walk) {
+  flags = self.number();
+  _ = self.number();
+  if (flags & 1) != 0 { _ = self.number(); }
+}
+
+fn is_module(b: const vector<u8>) -> boolean {
+  len(b) >= 8 && b[0]! == 0 && b[1]! == 97 && b[2]! == 115 && b[3]! == 109
+}
+
+// What the module takes from its host, sorted; null when it cannot be read, which is no opinion about it
+// and never "nothing".
+pub fn imports(module: const vector<u8>) -> vector<Import>? {
+  if !is_module(module) {
+    return null;
+  }
+  w = Walk { bytes: module, at: 8, broken: false };
+  answers: vector<integer> = [];
+  rows: vector<text> = [];
+  #decreases len(module) - w.at
+  while w.at < len(module) && !w.broken {
+    id = w.next();
+    n = w.number();
+    end = w.at + n;
+    if w.broken || end > len(module) {
+      return null;
+    }
+    // The types come before what is imported by them.
+    if id == 1 {
+      for _ in 0..w.number() {
+        if w.next() != 96 { return null; }
+        taken = w.number();
+        w.at += taken;
+        results = w.number();
+        answers += [if results == 0 { 0 } else { w.next() }];
+        if results > 1 { w.at += results - 1; }
+        if w.broken { return null; }
+      }
+    } else if id == 2 {
+      for _ in 0..w.number() {
+        m = w.name();
+        f = w.name();
+        kind = w.next();
+        answer = 0;
+        if kind == FUNCTION {
+          answer = answers[w.number()] ?? 0;
+        } else if kind == 1 {
+          _ = w.next();
+          w.limits();
+        } else if kind == MEMORY {
+          w.limits();
+        } else if kind == 3 {
+          w.at += 2;
+        } else {
+          return null;
+        }
+        if w.broken { return null; }
+        row = "{m}\t{f}\t{kind}\t{answer}";
+        if !rows.contains(row) { rows += [row]; }
+      }
+    }
+    w.at = end;
+  }
+  if w.broken { return null; }
+  rows.sort();
+  [for r in rows { imported(r) }]
+}
+
+fn imported(row: text) -> Import {
+  p = row.split('\t');
+  Import { module: p[0]!, name: p[1]!, kind: p[2]! as integer ?? 0, answers: p[3]! as integer ?? 0 }
+}
+
+// How many functions the module names; 0 without the part that does.
+pub fn named_functions(module: const vector<u8>) -> integer {
+  if !is_module(module) {
+    return 0;
+  }
+  w = Walk { bytes: module, at: 8, broken: false };
+  #decreases len(module) - w.at
+  while w.at < len(module) && !w.broken {
+    id = w.next();
+    n = w.number();
+    end = w.at + n;
+    if id == 0 && w.name() == "name" {
+      #decreases end - w.at
+      while w.at < end && !w.broken {
+        sub = w.next();
+        size = w.number();
+        if sub == 1 { return w.number(); }
+        w.at += size;
+      }
+      return 0;
+    }
+    w.at = end;
+  }
+  0
+}

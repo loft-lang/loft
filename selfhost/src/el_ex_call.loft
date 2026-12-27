@@ -901,6 +901,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
       }
     }
+    if el_convert::refuse_empty_vector(e, empty_arg_syntax(e, vars, a#index, a.name), pt) {
+      conv += [arg];
+      continue;
+    }
     if el_types::base(at) is TyTuple && el_types::base(pt) is TyTuple {
       ube = el_ex_tuple::unbox_tuple_element(e, vars, ex(arg, at));
       if ube != null {

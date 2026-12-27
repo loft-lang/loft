@@ -1654,7 +1654,9 @@ fn node_sets_proj_or_call(e: el::El, node: ir::Node, v: integer) -> boolean {
 // A lambda's tail call of a function that builds into the buffer it is handed, with the
 // lambda's late buffer `rb` (`__retbuf`): the call is handed `rb` in place of its own work ref
 // (`one_buffer_chain`, `rb = call; rb`), the work ref retired (`unregister_work_ref`: no init,
-// no free), the body opening by clearing `rb`, the result borrowing it.  Null for any other tail.
+// no free), the body opening by clearing `rb`, the result borrowing it.  (So too where the callee
+// takes a record or a collection: what it answers of one it copies into the buffer it is handed.)
+// Null for any other tail.
 pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
   if len(bl.operators) == 0 {
@@ -1663,8 +1665,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   match el_ir::unspan(bl.operators[-1]) {
     NdCall { def_nr: rcd, args: rca } => {
       rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
-      rheap = len([for ra in el::def(e, rcd).attributes if !ra.hidden && !is_scalar(el_types::base(ra.typedef[0] ?? ir::TyVoid)) { 1 }]) > 0;
-      if rw < 0 || rheap || ((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
+      if rw < 0 || ((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
         return null;
       }
       nargs = rca;
@@ -3771,8 +3772,7 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
   match el_ir::unspan(bl.operators[-1]) {
     NdCall { def_nr: rcd, args: rca } => {
       rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
-      rheap = len([for ra in el::def(e, rcd).attributes if !ra.hidden && !is_scalar(el_types::base(ra.typedef[0] ?? ir::TyVoid)) { 1 }]) > 0;
-      if rw < 0 || rheap || (((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) && !e.bodied_ahead.contains(rcd)) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
+      if rw < 0 || (((el::def(e, rcd).code[0] ?? ir::NdNull) is NdNull) && !e.bodied_ahead.contains(rcd)) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
         return;
       }
       ga = el::attribute(el_vars::name_of(vars, rw), el_types::without_deps(el_types::base(result)));

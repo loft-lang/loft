@@ -1307,7 +1307,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
 // and as the store it held on the interpreter.  A reader after such a release moves to just
 // before it, across releases only; a pair that reads each other keeps its order.
 // `LOFT_NO_WITNESS_ORDER=1` keeps the registration order.
-fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
+pub fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
   if env_variable("LOFT_NO_WITNESS_ORDER") != null {
     return;
   }

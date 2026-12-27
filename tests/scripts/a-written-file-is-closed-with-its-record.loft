@@ -1,0 +1,27 @@
+// `(H-Handle)` — the descriptor of a `File` that dies is closed with it: a script written by
+// a function runs when that function is done.  A system refuses to run a file that is still open for writing.
+//
+// @falsified-at: 2baa1f196 — the interpreter written in loft kept it open: "Text file busy (os error 26)"
+// CHANNEL: the output of the script that was written.
+// @ARGS: --lib lib/process/src
+use process;
+
+fn ran(p: text) -> text {
+  mode: process::Command = "chmod +x {process::path(p)}";
+  assert(mode.run().ok, "chmod");
+  c: process::Command = "{process::path(p)}";
+  r = c.run();
+  _ = delete(p);
+  "{r.stdout}{r.stderr}"
+}
+fn put(p: text) { _ = file(p).write("#!/bin/sh\necho two\n"); }
+fn windows() -> boolean { (env_variable("OS") ?? "").contains("Windows") }
+
+fn main() {
+  if windows() { return; }
+  base = "{temp_dir() ?? "/tmp"}/loft-closed-{ticks()}";
+  for i in 0..3 {
+    put("{base}-{i}");
+    assert(ran("{base}-{i}") == "two\n", "written by a function, {i}");
+  }
+}

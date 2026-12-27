@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — `loft test <target>`: the file or directory a target names, however it is spelled.
+//
+// CHANNEL: the path answered.  A wrong one runs another file than the one named.
+use test_target;
+
+fn leads(target: text, want: text) {
+  got = test_target::resolved(target);
+  assert(got == want, "{target}: {got} for {want}");
+}
+
+fn test_every_spelling_of_a_file_is_one_file() {
+  for s in ["good", "good.loft", "tests/good", "tests/good.loft"] { leads(s, "tests/good.loft"); }
+  leads("./tests/good.loft", "./tests/good.loft");
+  leads("unit/good", "tests/unit/good.loft");
+}
+
+fn test_a_chosen_name_stays_behind_the_file() {
+  for s in ["good::test_one", "good.loft::test_one", "tests/good.loft::test_one"] { leads(s, "tests/good.loft::test_one"); }
+  leads("good::{{a,b}}", "tests/good.loft::{{a,b}}");
+}
+
+fn test_a_path_from_elsewhere_is_left_as_it_is() {
+  leads("../other/tests/x.loft", "../other/tests/x.loft");
+  leads("/abs/x.loft", "/abs/x.loft");
+  leads("C:/abs/x.loft", "C:/abs/x.loft");
+}
+
+fn test_a_name_that_begins_with_tests_is_a_name() {
+  leads("testsuite", "tests/testsuite.loft");
+}
+
+fn test_a_directory_names_itself() {
+  d = "{temp_dir() ?? "."}/loft-target-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/unit");
+  leads("{d}/unit", "{d}/unit");
+  leads("{d}/gone", "{d}/gone.loft");
+  leads("{d}/unit::test_one", "{d}/unit.loft::test_one");
+  _ = rmdir("{d}/unit");
+  _ = rmdir(d);
+}

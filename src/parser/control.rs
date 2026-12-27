@@ -1852,6 +1852,9 @@ impl Parser {
         if context == "return from block" {
             self.ret_site_reads(tail_at, tail_mark);
         }
+        if self.block_tail_empty_literal && self.refuses_empty_vector(result) {
+            t = Type::Never;
+        }
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
         self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the

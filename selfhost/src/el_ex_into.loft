@@ -1899,6 +1899,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           vars.lambda_node = fe!;
           vars.lambda_hint = el_types::base(at);
         }
+        if el_convert::refuse_empty_vector(e, fe!, at) {
+          found += [fname];
+          continue;
+        }
         saved_sr = vars.self_read;
         saved_lr = vars.lit_root;
         outer_en_f = vars.expect_node;
@@ -4698,6 +4702,9 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           continue;
         }
         at = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
+        if el_convert::refuse_empty_vector(e, fe!, at) {
+          continue;
+        }
         if el_types::base(at) is TyVector {
           vin = match el_types::base(at) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
           vkt = el_schema::content_type(e, el_types::base(at));

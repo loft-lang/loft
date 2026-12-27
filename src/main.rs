@@ -11536,7 +11536,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
       // an uncaught one stops the pump silently — a frame loop that dies with a
       // blank page. Same reporter, so a trap reads the same wherever it fires.
       const pump=()=>{{
-        try{{ if(ac.resume('loft_start'))schedule(); }}catch(e){{ loftReportTrap(e); }}
+        try{{ if(ac.resume('loft_start')&&!ac.held)schedule(); }}catch(e){{ loftReportTrap(e); }}
       }};
       mc.port1.onmessage=pump;
       const RAF_FALLBACK_MS=100;
@@ -11553,7 +11553,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
           if(due){{ due=false; rafStalled=true; mc.port2.postMessage(0); }}
         }},RAF_FALLBACK_MS);
       }};
-      schedule();
+      // One that waits for an answer goes on when that comes, and not at a frame.
+      ac.pump=pump;
+      if(!ac.held)schedule();
     }}
   }}else{{
     instance.exports.loft_start();

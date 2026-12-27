@@ -22,10 +22,11 @@
 # from the environment because runner hardware is smaller than this dev box; the
 # workflow .github/workflows/browser-threads.yml sets them.
 #
-# One gate here is not about threading at all: html-unavailable-builtin proves a
+# Two gates here are not about threading at all: html-fetch proves a page waits
+# for the answer of a fetch (loft#3191), and html-unavailable-builtin that a
 # builtin the browser cannot serve still builds and answers at runtime
-# (loft#709).  It rides along because this is where a headless chromium exists
-# in CI, and a second workflow for one gate would cost more than it explains.
+# (loft#709).  They ride along because this is where a headless chromium exists
+# in CI, and a second workflow for them would cost more than it explains.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -36,7 +37,7 @@ case "${1:-}" in
   *) echo "usage: $0 [--ci]" >&2; exit 2 ;;
 esac
 
-GATES="par-thread-proof.sh par-memory-proof.sh par-scaling-bench.sh par-ui-responsive.sh html-thread-proof.sh html-unavailable-builtin.sh"
+GATES="par-thread-proof.sh par-memory-proof.sh par-scaling-bench.sh par-ui-responsive.sh html-thread-proof.sh html-unavailable-builtin.sh html-fetch.sh"
 
 # Preflight: in CI a missing prerequisite must be named up front, not inferred
 # from five identical SKIP lines twenty minutes later.

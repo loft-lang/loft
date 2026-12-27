@@ -229,7 +229,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// Is the type AS IT STANDS a scalar?  `T?` is not: a caller that asks how a value is stored
+// (`@FR-N-Shape`) peels it first.  A value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
 // slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {
@@ -1407,6 +1408,15 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
 pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
   e.closure_var >= 0 && match el_ir::unspan(code) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
+    _ => false
+  }
+}
+
+// Is `code` a field or an element, however deep, of a variable the lambda captured?  The variable is
+// the one outside (`@FR-L-CapHeap`), so a part of it is a place as it is there.
+pub fn place_in_a_capture(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => ["OpGetField", "OpGetVector", "OpVectorRef"].contains(el::def(e, def_nr).name) && len(args) > 0 && (reads_a_capture_whole(e, args[0]!) || place_in_a_capture(e, args[0]!)),
     _ => false
   }
 }

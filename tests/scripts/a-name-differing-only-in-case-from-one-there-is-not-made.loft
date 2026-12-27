@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Path-Case — a name is not made beside one that differs from it only in case, wherever in the path
+// the two part: the file's own name, or a directory on the way to it.  On a disk that takes no notice of
+// case they are one name, and the program would write over another's file there.
+//
+// CHANNEL: what the write answers, and that nothing new stands on the disk.
+fn main() {
+  d = "{temp_dir() ?? "."}/loft-case-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/sub/deep") == FileResult.Ok, "made");
+  assert(file("{d}/sub/deep/b.txt").write("lower") == FileResult.Ok, "written");
+  for other in ["sub/deep/B.txt", "sub/Deep/c.txt", "SUB/deep/c.txt", "Sub/c.txt"] {
+    assert(file("{d}/{other}").write("upper") == FileResult.Other, "{other}: refused");
+    assert(!exists("{d}/{other}"), "{other}: not there");
+  }
+  assert(mkdir("{d}/SUB") == FileResult.Other && mkdir_all("{d}/sub/DEEP/more") == FileResult.Other, "nor a directory");
+  // Spelled as it stands, and any other name, it is made.
+  for name in ["sub/deep/b.txt", "sub/deep/c.txt", "sub/B.txt", "other/b.txt"] {
+    if name.starts_with("other") { assert(mkdir("{d}/other") == FileResult.Ok, "a new name"); }
+    assert(file("{d}/{name}").write("exact") == FileResult.Ok, "{name}: written");
+  }
+  assert(file("{d}/sub/deep/b.txt").content() == "exact", "the same file");
+  for f in ["sub/deep/b.txt", "sub/deep/c.txt", "sub/B.txt", "other/b.txt"] { _ = delete("{d}/{f}"); }
+  for dir in ["sub/deep", "sub", "other", ""] { _ = rmdir("{d}/{dir}"); }
+}

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>@@title@@</title>
+<style>body{margin:0;background:#000;display:flex;justify-content:safe center;align-items:safe center;min-height:100vh}canvas{display:block}pre{color:#0f0;font-size:14px}</style>@@fonts_head@@
+</head><body>
+<canvas id="c" tabindex="0" style="display:none"></canvas>
+<pre id="out"></pre>
+<script>
+@@asyncify_js@@
+@@env_js@@
+@@reader_js@@
+@@thread_js@@
+@@fs_js@@
+@@base_fs_js@@@@gl_js@@
+@@host_js_extensions@@
+const wasmB64="@@wasm_b64@@";
+const wasmBytes=Uint8Array.from(atob(wasmB64),c=>c.charCodeAt(0));
+const canvas=document.getElementById('c');
+const output=document.getElementById('out');
+let mem;
+// @P321(c) Phase 3a: raw base64 of *.png siblings of the entry .loft
+// (auto-discovered).  Phase 3b decodes each to RGB bytes and replaces
+// the slot with {width, height, bytes} before loft_start runs.
+const ctrl={ac:null,assets:@@assets_js@@};
+const imports=buildLoftImports(canvas,output,()=>mem,ctrl);
+// @lib_plan-29 W2: apply each library's host.js-registered extension
+// to the imports object (mutates `imports.loft_gl` in place).
+for(const reg of (globalThis.LOFT_WASM_EXTENSIONS||[])){
+  try{reg(imports,ctrl,()=>mem);}catch(e){console.error('loft host_js extension failed',e);}
+}
+
+function loftReportTrap(e){
+  const msg=(e&&e.message)?e.message:String(e);
+  let out="\n[loft] "+msg;
+  if(/call stack exhausted|Maximum call stack|stack overflow/i.test(msg)){
+    out+="\n[loft] the stack ran out before loft's own frame cap could report it."
+        +"\n[loft] That bound belongs to this wasm engine, not to loft — the same"
+        +"\n[loft] program halts with a loft diagnostic on --interpret and --native.";
+  }
+  if(e&&e.stack)out+="\n"+e.stack;
+  out+="\n[loft] rebuild with `loft --html --names` to resolve the frame numbers above.";
+  try{console.error(out);}catch(_){}
+  try{const o=document.getElementById('out');if(o)o.textContent+=out;}catch(_){}
+}
+
+@@stub_js@@
+// @PLN117 — one boot path: loftInstantiate threads the page when the wasm was
+// built for it AND the host is cross-origin isolated, and otherwise brings it up
+// exactly as before (par then runs sequentially, same results).
+loftInstantiate(wasmBytes,imports,0,(i,m)=>{mem=m||i.exports.memory;}).then(async ({instance,memory})=>{
+  mem=memory||instance.exports.memory;
+  loftInstallEnv(instance, mem);
+  // @P321(c) Phase 3b: decode base64 PNG assets to RGBA bytes before
+  // loft_start so the wasm-side imaging bridge looks them up sync.
+  ctrl.assets=await decodeLoftAssets(ctrl.assets);@@fonts_await@@
+  if(instance.exports.asyncify_start_unwind){
+    const ac=new AsyncifyCtrl(instance);
+    ctrl.ac=ac;
+    ac.start('loft_start');
+    if(ac.sleeping){
+      // Drive the asyncify resume loop.  A HIDDEN page (headless capture, a
+      // backgrounded tab) throttles or fully pauses requestAnimationFrame, so
+      // an rAF-only loop stalls at the first suspend (issue #450).  Pump via an
+      // unthrottled MessageChannel while the page is hidden, and via rAF while
+      // visible so a GL render loop stays vsync-aligned.  schedule() re-checks
+      // visibility each tick, so a tab going hidden/visible adapts live.
+      // A VISIBLE page can be denied frames too — a throttled or occluded
+      // renderer that never sets document.hidden — and an rAF-only resume then
+      // crawls or stops (loft#1830: a visible page stuck at `tick 0`).  So each
+      // visible resume also arms a fallback: whichever comes first, the frame or
+      // RAF_FALLBACK_MS, resumes the program.  A fallback that fires marks rAF
+      // STALLED, and the loop then pumps as a hidden page does — the timer may
+      // be throttled with the frames, so it is waited on once, not per tick —
+      // until a probe frame arrives and hands the loop back to rAF.
+      const mc=new MessageChannel();
+      // A trap inside a RESUME lands here rather than on the boot promise, and
+      // an uncaught one stops the pump silently — a frame loop that dies with a
+      // blank page. Same reporter, so a trap reads the same wherever it fires.
+      const pump=()=>{
+        try{ if(ac.resume('loft_start')&&!ac.held)schedule(); }catch(e){ loftReportTrap(e); }
+      };
+      mc.port1.onmessage=pump;
+      const RAF_FALLBACK_MS=100;
+      let rafStalled=false;
+      const schedule=()=>{
+        if(document.hidden||rafStalled){
+          if(rafStalled)requestAnimationFrame(()=>{ rafStalled=false; });
+          mc.port2.postMessage(0);
+          return;
+        }
+        let due=true;
+        requestAnimationFrame(()=>{ if(due){ due=false; pump(); } });
+        setTimeout(()=>{
+          if(due){ due=false; rafStalled=true; mc.port2.postMessage(0); }
+        },RAF_FALLBACK_MS);
+      };
+      // One that waits for an answer goes on when that comes, and not at a frame.
+      ac.pump=pump;
+      if(!ac.held)schedule();
+    }
+  }else{
+    instance.exports.loft_start();
+  }
+}).catch(loftReportTrap);
+</script></body></html>

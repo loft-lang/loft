@@ -1,0 +1,56 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which of the fixes a report offers `loft fix --apply` may write by itself (loft#1003): one that
+// spells an edit, asks nothing of a person, and touches no text another taken fix touches.  Whether a
+// fix cures anything is `lil_fix::verify_fix`'s to say.
+// Part of the quick fixes (`@I75`).
+use diagnostics;
+use diagnostics_fixes;
+
+pub struct CandidateFix {
+  pub title: text,
+  pub code: text,
+  pub message: text,
+  pub line: integer,
+  pub mechanical: boolean,
+  pub edit: diagnostics_fixes::Edit,
+}
+
+// Each fix of `diags` that spells an edit, in report order.  One with a condition is a person's to
+// accept.
+pub fn candidate_fixes(diags: diagnostics::Diagnostics) -> vector<CandidateFix> {
+  out: vector<CandidateFix> = [];
+  for d in diags.entries {
+    for f in d.fixes {
+      for ed in f.edit {
+        out += [CandidateFix { title: f.title, code: d.code, message: d.message, line: d.line, mechanical: f.condition == "", edit: ed }];
+      }
+    }
+  }
+  out
+}
+
+fn spans_overlap(a: diagnostics_fixes::Edit, b: diagnostics_fixes::Edit) -> boolean {
+  if a.line != b.line {
+    return false;
+  }
+  alen = if a.len > 1 { a.len } else { 1 };
+  blen = if b.len > 1 { b.len } else { 1 };
+  a.col < b.col + blen && b.col < a.col + alen
+}
+
+// Takes `fix` into `taken` where it may be written beside what is there; answers whether it was.
+pub fn take(fix: CandidateFix, taken: &vector<diagnostics_fixes::Edit>) -> boolean {
+  if !fix.mechanical {
+    return false;
+  }
+  for prev in taken {
+    if spans_overlap(prev, fix.edit) {
+      return false;
+    }
+  }
+  taken += [fix.edit];
+  true
+}

@@ -36,6 +36,10 @@ policy of the nearest `loft.toml` at or above the program.  A program that break
 reached: grant that under its `[profile.<name>]`, or take the file off the list under `[sandbox]`.  `loft
 test` stops at the nearest `loft.toml` too, where it went on to one further up (#3179).
 
+**A compiled program started by another compiled loft program lies in its own directory.**  Its
+relative paths read and wrote beside the program that started it, over a file of the same name there.
+A program that relied on that now names the other directory itself (loft#3178).
+
 **A sandboxed script that grows a text by formatting needs a cap too.**  A profile with a
 `data_budget` refused a loop that says `t += ","` and let `t += "{i}"` through, however long the
 text grew.  Both are refused now; set `max_string_len` in the profile to say how long a text may get.
@@ -849,10 +853,46 @@ In `w = find(x)!.items; add = fn() { w += [9]; }`, `w` has a list of its own tha
 a second `=` gives `w` another value, the program is refused; 2026.12.0 ran some of these and released
 a list twice in others.  Name the whole value: `m = find(x)!; w = m.items;`.
 
-**A sandbox policy that loft cannot read refuses the program.**  In a `loft.toml`, a list over several
-lines under `[sandbox]` was read as a file named `[`, so nothing was guarded and the program ran
-without a word; a name in single quotes and a bracket left open did the same.  Such a line is now an
-error, which says how to write it: each list on one line, `mods = ["a.loft", "b.loft"]`.
+**A sandbox policy that loft cannot read refuses the program.**  Under `[sandbox]` or a profile, a
+bracket or a quote left open, a limit that is no number and a header without its `]` were passed over,
+and the program ran without a word.  Such a line is an error now, which says how to write it.
+
+**A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
+the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
+a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
+and what is there.
+
+**A lambda may end in a call that links what it captured.**  Where `f` takes its first argument by `&`
+and answers a record or a list, `fn(u: text) -> Answer { f(h, u) }` ended the compiler with an internal
+error (loft#3180).
+
+**A part of a captured record is a place too.**  `fn() { bump(o.h); }`, with `bump` taking a `&`, was
+refused inside the closure and accepted outside it, and the advice given, a local copy, lost the write.
+A field or an element, however deep, is linked in place now (loft#3181).
+
+**An empty `[]` is refused where no collection is asked for.** `P { n: [] }` with `n: integer`
+wrote 0 and said nothing, a text became null, an argument crashed the interpreter and a typed local
+stopped the compiler. Each is an error now that names the type (loft#3187).
+
+**A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
+server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
+it. Rebuild a page that loads one (loft#3191).
+
+**A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
+the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
+Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
+hold until now may be refused.
+
+**A script reads a bracket or a quote in a character as text.**  In a file without `fn main`, a line like
+`c = '('`, or one with a bracket in a backtick text or a `/* … */` comment, was joined to the next one or
+cut in two, and the script was refused.  The interactive prompt waited for more after such a line.
+
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
+**An optional C library that is installed counts as available.**  Where a package names two optional
+libraries and one is missing, a compiled program answered `c_library_available` false for both.
 
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
