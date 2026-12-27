@@ -763,10 +763,20 @@ fn a_library_that_does_not_parse_answers_alone_as_in_a_whole_build() {
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).to_string(),
             // A whole build names a library file by the path its first `use` found it at,
-            // absolute or from the working directory; a job always has the absolute one.
-            String::from_utf8_lossy(&out.stderr)
-                .trim_end()
-                .replace(&format!("{}/", dir.display()), ""),
+            // absolute or from the working directory; a job always has the canonical one, in
+            // which macOS resolves `/var` to `/private/var`.  The canonical directory is cut
+            // first: the other one is a part of it there.
+            [
+                fa::plain_canonical_str(&dir.display().to_string()),
+                dir.display().to_string(),
+            ]
+            .iter()
+            .fold(
+                String::from_utf8_lossy(&out.stderr)
+                    .trim_end()
+                    .replace('\\', "/"),
+                |shown, d| shown.replace(&format!("{}/", d.replace('\\', "/")), ""),
+            ),
         )
     };
     for (file, warm) in [
