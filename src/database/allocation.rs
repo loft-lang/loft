@@ -1500,12 +1500,8 @@ impl Stores {
     /// nothing to release, and a store with no root (record 1 still free) has nothing to
     /// walk, so none of them is walked.
     ///
-    /// A one-field vector WRAPPER holds its vector handle in either half of its one payload
-    /// word: byte 8, where its type puts the field, or byte 12, where the interpreter's
-    /// buffer references write it (`clear_vector` names the same split).  Both backends
-    /// zero-fill a root at every mint, so the half nobody wrote reads 0 and the vector is in
-    /// the other; a word with BOTH halves set is no mint's and is skipped, which keeps its
-    /// handles open rather than follow a guess.  Any other root is walked by its type.
+    /// Every root is walked by its type, a vector WRAPPER too: its handle lies where the layout
+    /// puts its one field ([`Self::wrapper_field_pos`]), and nobody writes the bytes behind it.
     ///
     /// The walk reaches what the root OWNS; a record nothing reaches from the root (a
     /// coroutine's extra snapshot records) keeps its lease, which leaves its handle open
@@ -1526,23 +1522,12 @@ impl Stores {
         if tp >= self.types.len() {
             return;
         }
-        let tp = tp as u16;
-        let mut root = DbRef {
+        let root = DbRef {
             store_nr,
             rec: 1,
             pos: 8,
         };
-        let mut walk_tp = tp;
-        if self.is_vector_wrapper(tp) {
-            root.pos = match (store.get_u32_raw(1, 8), store.get_u32_raw(1, 12)) {
-                (0, 0) => return,
-                (_, 0) => 8,
-                (0, _) => 12,
-                _ => return,
-            };
-            walk_tp = self.field_type(tp, 0);
-        }
-        self.release_files_in(&root, walk_tp);
+        self.release_files_in(&root, tp as u16);
     }
 
     /// The descent of [`Self::release_file_leases`]: a `File` releases its own lease, any
