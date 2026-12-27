@@ -35,6 +35,12 @@ the hook of the literal's element never ran, and with a closure over `v` the lis
 `Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
 the value that holds the element ends (#3133).
 
+**A `??` over a member keeps its record no longer than its loop pass.**  With a list, a record or an
+enum in a nullable field, `len(b.v ?? [])` kept `b` until the function ended.  A loop that makes a
+new `b` each pass then ran the `operator drop` of the last one only.  Each now runs at the end of
+its own pass.  Two such locals are now released last declared first, as all others are: a `??`
+over a member of each released them in the opposite order (#3141).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

@@ -697,9 +697,18 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 fn holder_free(e: el::El, vars: el_vars::Vars, held: integer, subject: ir::Node) {
   if every_tail_is_an_owned_call(e, subject) {
     vars.vars[held].skip_free = false;
+    el_vars::register_work_ref(vars, held);
   } else {
-    el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+    view_holder(vars, held);
   }
+}
+
+// The holder of a `??` subject that views a store of another: a local of the `??` block.  A null at
+// the function's head kept the record it views to the function's end, out of the loop that builds it
+// (`@FR-H-Drop`, loft#3141).
+pub fn view_holder(vars: el_vars::Vars, held: integer) {
+  el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+  el_vars::unregister_work_ref(vars, held);
 }
 
 pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
@@ -769,7 +778,6 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // Minted on both passes, as the Rust mints it, so it numbers before the second pass's buffers.
   held = el_vars::create_unique(vars, "_ncc", lhs);
   holder_free(e, vars, held, x.code);
-  el_vars::register_work_ref(vars, held);
   if e.first_pass {
     // A view of what the subject borrows is answered as the "ncc" block it becomes, so a
     // function ending in it merges that borrow on this pass (`merge_view_call`) and its
@@ -867,8 +875,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   if root >= 0 && !(slot is NdNull) {
     pt = el_types::with_deps(el_types::without_deps(lhs), [root]);
     ph = el_vars::create_unique(vars, "_ncc", pt);
-    el_vars::set_skip_free(vars, ph, "build_null_coalesce_default_inner");
-    el_vars::register_work_ref(vars, ph);
+    view_holder(vars, ph);
     if e.first_pass {
       return ex(ir::NdNull, pt);
     }
@@ -909,7 +916,6 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   owned = every_tail_is_an_owned_call(e, x.code);
   held = el_vars::create_unique(vars, "_ncc", if owned { el_types::without_deps(lhs) } else { lhs });
   holder_free(e, vars, held, x.code);
-  el_vars::register_work_ref(vars, held);
   rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };
   if e.first_pass {
     return ex(if owned { ir::NdNull } else { el_ir::v_block([ir::NdNull], rt, "ncc") }, rt);

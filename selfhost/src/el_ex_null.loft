@@ -228,8 +228,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // (So is a vector field of a keyed lookup's record, `h[2].tags ?? []`, or a call's answer.)
     if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && (copies_whole_vector(e, vars, x.code) || field_path(e, x.code) || calls(e, el_ir::unspan(x.code), "OpGetField") || elem_subject || linked_field || tag_field || keyed_field_read(e, x.code)) {
       held = el_vars::create_unique(vars, "_ncc", lhs);
-      el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
-      el_vars::register_work_ref(vars, held);
+      el_ex_binary::view_holder(vars, held);
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
         // `build_null_coalesce_default_inner` asks it.)
@@ -298,13 +297,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
-        el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+        el_ex_binary::view_holder(vars, held);
       }
       if fresh {
-        el_vars::register_work_ref(vars, held);
-        // (`build_null_coalesce_default_inner` marks the holder an inline ref for an OWNED vector
-        // subject only — above; a native result borrowing a store of another stays nulled at the
-        // head.)
+        if owned_vector {
+          el_vars::register_work_ref(vars, held);
+        }
         el_vars::set_var_type(vars, held, el_types::without_deps(lhs));
         // (The default's arm is chosen on the subject's type as read — a native result that
         // borrows takes the backed arm — as `build_null_coalesce_default_inner` is handed it.)
@@ -344,8 +342,6 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       // Handed off, never freed here: the consumer releases the store, and a holder freed at the
       // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
       el_vars::set_skip_free(vars, kheld, "build_null_coalesce_default_inner");
-      // (No work ref: `build_null_coalesce` registers a record's or a borrowed vector's hoist
-      // for the preamble's null (loft#319), not a keyed one's.)
       // (`build_null_coalesce_default_inner` marks a keyed hoist `skip_free` and only that: its
       // null init mints no store because a skip-free `__ncc_N` is an overwritten view
       // (`keyed_null_mints`), not because it is an inline ref.)

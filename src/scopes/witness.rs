@@ -1346,7 +1346,7 @@ fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<
 
 /// The expressions a value can deliver: through a block's (or insert's) last operator and both
 /// arms of a branch.  Any other node is its own tail.
-fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
+pub(super) fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
     match value.unspan() {
         Value::Block(b) => {
             if let Some(last) = b.operators.last() {

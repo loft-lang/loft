@@ -5972,20 +5972,15 @@ impl Parser {
             if owned_vector {
                 self.vars.mark_inline_ref(tmp);
             }
-            // #319 — heap-DbRef ncc temps need a function-entry `Set(tmp,
-            // Null)` (the work-ref preamble) to reserve their stack slot:
-            // their only Set lives inside the ncc block, which the Zone-2
-            // slot scan does not walk.  Shapes whose assigned-var deps reach
-            // the temp got a slot via scan_set's dep-prefix; a subject whose
-            // dep chain is broken (e.g. a comprehension-built vector) did
-            // not — "Incorrect var __ncc_N[65535]" at codegen.  (An OWNED Vector
-            // uses the `inline_ref` relocation path in `expressions.rs` for the
-            // same slot reservation, so it is intentionally excluded here; a
-            // BORROWED Vector keeps the original work-ref registration.)
-            if matches!(lhs_type, Type::Reference(_, _) | Type::Enum(_, true, _))
-                || (matches!(lhs_type, Type::Vector(_, _)) && !owned_vector)
-            {
+            // An owned record's temp is nulled at the function's head (the work-ref preamble).
+            // One that VIEWS a store of another is a local of the `??` block: nulled at the head
+            // it kept the record it views to the function's end, out of the loop that builds it,
+            // and each pass wrote over the last with no hook run (`@FR-H-Drop`, loft#3141).
+            // Pass 1 may have read the subject as owned, so the mark is taken back too.
+            if owned_record {
                 self.vars.register_work_ref(tmp);
+            } else if self.vars.is_skip_free(tmp) {
+                self.vars.unregister_work_ref(tmp);
             }
             let set_tmp = v_set(tmp, code.clone());
             let null_check = null_check_builder(self, &Value::Var(tmp));
