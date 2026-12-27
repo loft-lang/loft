@@ -1183,6 +1183,11 @@ pub fn null_sentinel_tail(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
+// The operators `copy_view_into` fills the return buffer by.
+fn copies_in(name: text) -> boolean {
+  name == "OpAppendVector" || name == "OpReplaceVector"
+}
+
 // The vector parameters an early exit copies into the buffer `buf` (`OpAppendVector(buf, p, …)`).
 // A result delivered through a record buffer: a struct, or a struct enum that is not nullable
 // (a `-> E?` variant is built in a store of its own).
@@ -1231,9 +1236,9 @@ pub fn returned_params(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, bu
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if len(args) == 3 && el::def(e, def_nr).name == "OpAppendVector" && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+        if len(args) == 3 && copies_in(el::def(e, def_nr).name) && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
           match el_ir::unspan(args[1]) {
-            NdVar { n } => { if whole && vars.vars[n].argument && !r.contains(n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { r += [n]; } },
+            NdVar { n } => { if whole && vars.vars[n].argument && !(el_vars::tp(vars, n) is TyOptional) && !r.contains(n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { r += [n]; } },
             // (A field of a parameter, `return s.vals`, borrows the parameter.)
             NdCall { def_nr: rfd } => {
               fr = place_root(e, el_ir::unspan(args[1]));
@@ -1260,7 +1265,7 @@ pub fn field_copy_returns(e: el::El, ops: vector<ir::Node>, buf: integer) -> boo
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if len(args) == 3 && el::def(e, def_nr).name == "OpAppendVector" && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
+        if len(args) == 3 && copies_in(el::def(e, def_nr).name) && el_ir::unspan(args[0]) == ir::NdVar { n: buf } {
           if match el_ir::unspan(args[1]) { NdCall { def_nr: rfd } => el::def(e, rfd).name == "OpGetField", _ => false } {
             return true;
           }
@@ -1288,14 +1293,33 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   r
 }
 
+// Is `t` the null half of a vector that may be absent, `if OpVectorIsNull(v) { null } else { copy
+// of v }` as an arm delivers one?  It fills no buffer; the exit marks the buffer absent there.
+fn absent_half(cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
+  tested = match el_ir::unspan(cond) {
+    NdCall { def_nr: _, args } => if len(args) == 1 { match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 },
+    _ => -1
+  };
+  none = match el_ir::unspan(t) { NdCall { def_nr: _, args } => len(args) == 0, _ => false };
+  tested >= 0 && none && match el_ir::unspan(f) {
+    NdInsert { items } => len(items) > 1 && match el_ir::unspan(items[1]!) {
+      NdCall { def_nr: _, args } => len(args) == 3 && el_ir::unspan(args[1]!) == ir::NdVar { n: tested },
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // A literal `mid_deliver` delivered into `buf`: its block ends copying itself in and answering
 // `buf` (`materialize_vector_arms_into`).
-pub fn delivered_into(n: ir::Node, buf: integer) -> boolean {
+// (An ARM may be the call that fills `buf`, handed it as its last argument.)
+pub fn delivered_into(n: ir::Node, buf: integer, arm: boolean = false) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: bv } => bv == buf,
-    NdIf { t, f } => delivered_into(t, buf) && delivered_into(f, buf),
-    NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf),
-    NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf),
+    NdIf { cond, t, f } => (absent_half(cond, t, f) || delivered_into(t, buf, arm: true)) && delivered_into(f, buf, arm: true),
+    NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf, arm: arm),
+    NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf, arm: arm),
+    NdCall { def_nr: _, args } => arm && len(args) > 0 && el_ir::unspan(args[-1]!) == ir::NdVar { n: buf },
     _ => false
   }
 }
@@ -1348,6 +1372,24 @@ pub fn local_vector_returns(vars: el_vars::Vars, ops: vector<ir::Node>) -> integ
   r
 }
 
+// The `return`s among `ops` of a whole `vector<T>?` parameter, at any depth.
+pub fn nullable_param_returns(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  r = 0;
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => {
+        match el_ir::unspan(inner) {
+          NdVar { n } => { if el_ex_base::nullable_vector_param(e, vars, n) { r += 1; } },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    r += nullable_param_returns(e, vars, el_ir::children(op));
+  }
+  r
+}
+
 // The `return`s in `ops` answering a top-level vector constant's view (`return NUMS`).
 pub fn const_view_returns(e: el::El, ops: vector<ir::Node>) -> integer {
   r = 0;
@@ -1363,6 +1405,22 @@ pub fn const_view_returns(e: el::El, ops: vector<ir::Node>) -> integer {
     r += const_view_returns(e, el_ir::children(op));
   }
   r
+}
+
+// Did a `return` in `ops` fill the buffer `buf` already — a view copied in, or a branch each arm
+// of which was delivered?  That exit named the buffer, so no later value takes its place
+// (`RetPromotion::Bind`).
+pub fn exit_filled(ops: vector<ir::Node>, buf: integer) -> boolean {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => { if delivered_into(inner, buf, arm: true) { return true; } },
+      _ => {}
+    }
+    if exit_filled(el_ir::children(op), buf) {
+      return true;
+    }
+  }
+  false
 }
 
 // The `return`s in `ops` that already answer the buffer `buf` (a `return` the statement itself
@@ -1400,7 +1458,7 @@ pub fn const_view_deliveries(e: el::El, ops: vector<ir::Node>, buf: integer) -> 
   for op in ops {
     match el_ir::unspan(op) {
       NdCall { def_nr, args } => {
-        if el::def(e, def_nr).name == "OpAppendVector" && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
+        if copies_in(el::def(e, def_nr).name) && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: buf } && calls(e, el_ir::unspan(args[1]!), "OpConstRef") {
           r += 1;
         }
       },
@@ -1419,6 +1477,8 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
         match el_ir::unspan(inner) {
           // (One its own `return` delivered answers the buffer, `built_return_first`.)
           NdBlock { block } => { if literal_backing_store(block[0]) >= 0 && !literal_delivered(block[0]) { r += 1; } },
+          // (A branch of literals names no store either: each arm is copied into the buffer.)
+          NdIf { cond: _ } => { if literal_arms(inner) { r += 1; } },
           _ => {}
         }
       },
@@ -1427,6 +1487,15 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
     r += literal_returns(el_ir::children(op));
   }
   r
+}
+
+// Does every arm of `n` end in a fresh literal no delivery has copied yet?
+pub fn literal_arms(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => literal_arms(t) && literal_arms(f),
+    NdBlock { block } => if literal_backing_store(block[0]) >= 0 { !literal_delivered(block[0]) } else { len(block[0].operators) > 0 && literal_arms(block[0].operators[-1]!) },
+    _ => false
+  }
 }
 
 // The literal block ends copying itself into a buffer: it answers the buffer, not its accumulator.
