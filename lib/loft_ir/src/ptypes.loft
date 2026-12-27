@@ -147,7 +147,7 @@ fn reach(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) {
 }
 
 // Every row a parse of `tp` reads written into the C runtime's parse table, once each; and the
-// `main_vector<T>` types told it, the first time.
+// `main_vector<T>` types and the layout of a JsonValue told it, the first time.
 pub fn prepare(ts: vector<ir::DbType>, tp: integer, told: vector<boolean>) {
   if !(told[0] ?? false) {
     for i in 0..len(ts) {
@@ -157,6 +157,8 @@ pub fn prepare(ts: vector<ir::DbType>, tp: integer, told: vector<boolean>) {
     }
     told[0] = true;
   }
+  // `@FR-D-Json`: a field of type `JsonValue` is filled from the text itself.
+  json_layout(ts, told);
   seen: vector<integer> = [];
   reach(ts, tp, seen);
   for t in seen {

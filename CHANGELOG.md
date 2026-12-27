@@ -190,6 +190,20 @@ empty value of an `integer` or a `text` came through the load, into a field that
 give those records another value, write an `upgrade` routine.  The file stays as it is
 until your program writes it or you run `loft layout upgrade`.  To keep the empty value, keep the `?`.
 
+**`T.parse` of a `JsonValue` reads every field the text form reads.**  `T.parse(json_parse(t))` left an
+enum, a list in a list, a keyed collection, a nullable record and a `single` without their value and
+said nothing; a compiled program read memory there that nobody wrote.  Both forms are one reader now.
+More misfits are named in `#errors`: a number that is too large, `Small.a: 300 does not fit`, and an
+element by its place, `V.xs[1]: expected JNumber, got JString`, where it said `vector.integer`.  Of a key
+that an object holds twice, the last value counts, as in the text form; it was the first.
+
+**A `JsonValue` field is filled by the text form too.**  `T.parse(t)` left it `JNull` and named it in
+`#errors` whenever the text held something there; it now holds the JSON as `T.parse(json_parse(t))` does.
+
+**A JSON value that does not fit costs only its own field.**  Inside the fields of an enum's variant or
+of a `vector<S?>` element, the members after it were lost, and the interpreter read the field from memory
+nobody wrote.
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

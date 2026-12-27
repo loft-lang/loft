@@ -895,11 +895,20 @@ fn parse_lexer(input: &str, dialect: Dialect) -> Result<Parsed, ParseError> {
 #[must_use]
 pub fn to_json_string(value: &Parsed) -> String {
     let mut out = String::new();
-    write_json(&mut out, value);
+    write_json(&mut out, value, false);
     out
 }
 
-fn write_json(out: &mut String, value: &Parsed) {
+/// `value` as a text that reads back as the same tree: a [`Parsed::Number`] with a whole value
+/// keeps its fraction (`3.0`), where [`to_json_string`] writes the integer it equals.
+#[must_use]
+pub fn to_exact_json(value: &Parsed) -> String {
+    let mut out = String::new();
+    write_json(&mut out, value, true);
+    out
+}
+
+fn write_json(out: &mut String, value: &Parsed, exact: bool) {
     use std::fmt::Write as _;
     match value {
         Parsed::Null => out.push_str("null"),
@@ -907,6 +916,10 @@ fn write_json(out: &mut String, value: &Parsed) {
         Parsed::Int(n) => {
             let _ = write!(out, "{n}");
         }
+        Parsed::Number(n) if exact && n.is_finite() => {
+            let _ = write!(out, "{n:?}");
+        }
+        Parsed::Number(_) if exact => out.push_str("null"),
         Parsed::Number(n) => {
             // Whole, in-range values render without a trailing `.0` so a round
             // trip through `parse` reproduces the same text.  2^53 is the
@@ -924,7 +937,7 @@ fn write_json(out: &mut String, value: &Parsed) {
                 if idx > 0 {
                     out.push(',');
                 }
-                write_json(out, item);
+                write_json(out, item, exact);
             }
             out.push(']');
         }
@@ -936,11 +949,11 @@ fn write_json(out: &mut String, value: &Parsed) {
                 }
                 write_json_string(out, key);
                 out.push(':');
-                write_json(out, val);
+                write_json(out, val, exact);
             }
             out.push('}');
         }
-        Parsed::Constructor(_tag, _offset, body) => write_json(out, body),
+        Parsed::Constructor(_tag, _offset, body) => write_json(out, body, exact),
     }
 }
 

@@ -3282,7 +3282,6 @@ impl Stores {
             Parts::Struct(_) | Parts::EnumValue(..) => (None, true),
             _ => (None, false),
         };
-        let mut path = Vec::new();
         let walked = match (content, record, rd.opening()) {
             (Some(c), _, Opening::Array) => {
                 return self.read_array(rd, failed, tp, c, rec_tp, field, to, at);
@@ -3293,11 +3292,11 @@ impl Stores {
             (_, true, Opening::Word) => match rd.word() {
                 // The tag is informational for a record: its type is the schema's.
                 (_, _, true) => return self.read_struct(rd, failed, tp, rec_tp, field, to),
-                (word, _, _) => self.walk_parsed_into(&word, tp, rec_tp, field, to, &mut path, at),
+                (word, _, _) => self.walk_parsed_into(&word, tp, rec_tp, field, to, failed, at),
             },
             _ => {
                 let value = rd.parse_value(value_at)?;
-                self.walk_parsed_into(&value, tp, rec_tp, field, to, &mut path, at)
+                self.walk_parsed_into(&value, tp, rec_tp, field, to, failed, at)
             }
         };
         if let Err(e) = walked {
@@ -3666,8 +3665,9 @@ impl Stores {
 
     /// Walk a [`crate::json::Parsed`] tree into the record at
     /// `to`, dispatching on the target type's [`Parts`] variant.
-    /// Returns `Ok(())` on success, `Err(WalkErr)` with byte offset
-    /// + dotted path on a shape/type mismatch.
+    /// `Err` when `parsed` itself does not fit: its slot is the caller's to write.  A member or
+    /// an element that does not fit joins `failed` under its path, holds its absent value, and the
+    /// values around it are written, as [`Self::read_into`] leaves them (@C148).
     ///
     /// `at` is the byte offset in the source text where this value
     /// was parsed (for struct fields, the field's key offset; for
@@ -3685,7 +3685,7 @@ impl Stores {
     /// by its caller's prefill, and the two records no prefill reaches — an enum's payload
     /// and a nullable record — by this walk, before their members are read
     /// ([`Self::write_absent_fields`]).  A program never reads what an earlier value left.
-    #[allow(clippy::ptr_arg, clippy::too_many_arguments)] // arg-count is intrinsic to the dispatch
+    #[allow(clippy::too_many_arguments)] // arg-count is intrinsic to the dispatch
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn walk_parsed_into(
         &mut self,
@@ -3694,7 +3694,7 @@ impl Stores {
         rec_tp: u16,
         field: u16,
         to: &DbRef,
-        path: &mut Vec<String>,
+        failed: &mut Vec<WalkErr>,
         at: usize,
     ) -> Result<(), WalkErr> {
         // `null` at any target position resets to the target's default and keeps
@@ -3703,15 +3703,26 @@ impl Stores {
         // [`Self::write_absent_value`] is where that question is answered.
         let mismatch = || WalkErr {
             at,
-            path: path.clone(),
+            path: Vec::new(),
         };
         if matches!(parsed, crate::json::Parsed::Null) {
             let misfit = self.parse_checked && self.is_strict_enum_field(tp, rec_tp, field);
             self.write_absent_at(tp, rec_tp, field, to);
             return if misfit { Err(mismatch()) } else { Ok(()) };
         }
+        // `@FR-D-Json` — a `JsonValue` holds whatever JSON stands there; a tag of its own
+        // (`JInteger {value:5}`, loft's own rendering) names the variant, as for any enum.
+        if self.types[tp as usize].name == "JsonValue"
+            && !matches!(
+                parsed,
+                crate::json::Parsed::Ident(_) | crate::json::Parsed::Constructor(..)
+            )
+        {
+            crate::native::materialise_primitive_into(self, to, parsed);
+            return Ok(());
+        }
         match self.types[tp as usize].parts.clone() {
-            Parts::Base => self.walk_primitive_into(parsed, tp, to, path, at),
+            Parts::Base => self.walk_primitive_into(parsed, tp, to, at),
             Parts::Sorted(c, _)
             | Parts::Vector(c)
             | Parts::Array(c)
@@ -3742,18 +3753,19 @@ impl Stores {
                 }
                 for (idx, item) in items.iter().enumerate() {
                     let res = self.record_new(to, rec_tp, field);
-                    // The element's segment joins the error's path as it unwinds: pushed per
-                    // element on the way in, it was a formatted `String` per array item that
-                    // only a failing walk reads.
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(idx.to_string())
                     }
-                    let walked = self.walk_parsed_into(item, c, c, u16::MAX, &res, path, at);
+                    let seen = failed.len();
+                    let walked = self.walk_parsed_into(item, c, c, u16::MAX, &res, failed, at);
                     self.read_refs.as_mut().map(|r| r.path.pop());
-                    walked.map_err(|mut e| {
+                    if let Err(e) = walked {
+                        failed.push(e);
+                        self.write_absent_element(c, &res);
+                    }
+                    for e in &mut failed[seen..] {
                         e.path.insert(0, format!("[{idx}]"));
-                        e
-                    })?;
+                    }
                     self.record_finish(to, &res, rec_tp, field);
                 }
                 Ok(())
@@ -3773,7 +3785,7 @@ impl Stores {
                 {
                     self.write_absent_fields(tp, to, 0, &[]);
                 }
-                self.walk_parsed_struct(body, tp, to, &object, path, at)
+                self.walk_parsed_struct(body, tp, to, &object, failed, at)
             }
             Parts::Enum(fields) => {
                 // Accepted shapes:
@@ -3873,7 +3885,7 @@ impl Stores {
                             rec_tp,
                             field,
                             &payload_to,
-                            path,
+                            failed,
                             at,
                         );
                     }
@@ -3887,7 +3899,7 @@ impl Stores {
                 if enum_tp != u16::MAX && self.types[enum_tp as usize].size > 1 {
                     self.write_absent_fields(enum_tp, to, 0, &[]);
                     if let Some(body) = payload {
-                        return self.walk_parsed_into(body, enum_tp, rec_tp, field, to, path, at);
+                        return self.walk_parsed_into(body, enum_tp, rec_tp, field, to, failed, at);
                     }
                 }
                 Ok(())
@@ -3915,7 +3927,7 @@ impl Stores {
                 if child.rec == 0 {
                     return Err(mismatch());
                 }
-                self.walk_parsed_into(parsed, content, u16::MAX, u16::MAX, &child, path, at)
+                self.walk_parsed_into(parsed, content, u16::MAX, u16::MAX, &child, failed, at)
             }
             // P213: a closure record's child — same JSON restriction as DbRef.
             Parts::ChildRec(_) => Err(mismatch()),
@@ -3965,20 +3977,19 @@ impl Stores {
     /// value (passing the field's key byte offset as the recursion's
     /// `at` hint so a leaf type-mismatch reports the field's position),
     /// and default-fills any unmentioned field.
-    #[allow(clippy::ptr_arg)] // `path` is the walk's error path, built as an error unwinds
     fn walk_parsed_struct(
         &mut self,
         parsed: &crate::json::Parsed,
         tp: u16,
         to: &DbRef,
         object: &[Field],
-        path: &mut Vec<String>,
+        failed: &mut Vec<WalkErr>,
         at: usize,
     ) -> Result<(), WalkErr> {
         let crate::json::Parsed::Object(entries) = parsed else {
             return Err(WalkErr {
                 at,
-                path: path.clone(),
+                path: Vec::new(),
             });
         };
         let fld = if to.rec == 0 { 0 } else { to.pos };
@@ -3997,7 +4008,7 @@ impl Stores {
         let tracked = self.read_refs.is_some();
         for (name, key_at, value) in entries {
             // A key no field has matches nothing here and is skipped, not refused — as
-            // the `JsonValue` walker (`populate_struct_from_jsonvalue`) does.  Refusing it
+            // `Self::read_struct` does.  Refusing it
             // would empty a whole `vector<Struct>` whenever its text carries one extra key.
             for (f_nr, f) in object.iter().enumerate() {
                 if f.name == *name {
@@ -4028,45 +4039,43 @@ impl Stores {
                             }
                             break;
                         }
-                        return Err(WalkErr {
+                        failed.push(WalkErr {
                             at: *key_at,
                             path: vec![name.clone()],
                         });
+                        break;
                     }
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(name.clone())
                     }
+                    let seen = failed.len();
                     self.read_range = f.range;
-                    let res = if self.content(f.content) == u16::MAX {
-                        let slot = DbRef {
+                    // A collection is written from the record's own place ([`Self::write_absent_at`]).
+                    let dest = if self.content(f.content) == u16::MAX {
+                        DbRef {
                             store_nr: to.store_nr,
                             rec,
                             pos: fld + u32::from(f.position),
-                        };
-                        self.walk_parsed_into(
-                            value,
-                            f.content,
-                            tp,
-                            f_nr as u16,
-                            &slot,
-                            path,
-                            *key_at,
-                        )
+                        }
                     } else {
-                        self.walk_parsed_into(value, f.content, tp, f_nr as u16, to, path, *key_at)
+                        *to
                     };
+                    let nr = f_nr as u16;
+                    let res =
+                        self.walk_parsed_into(value, f.content, tp, nr, &dest, failed, *key_at);
                     self.read_range = None;
                     self.read_refs.as_mut().map(|r| r.path.pop());
-                    if f_nr < 64 {
+                    if let Err(e) = res {
+                        // absent: the default pass writes it
+                        failed.push(e);
+                    } else if f_nr < 64 {
                         found |= 1 << f_nr;
                     } else {
                         found_more.push(f_nr as u16);
                     }
-                    // The key's segment joins the error's path as it unwinds (see the array arm).
-                    res.map_err(|mut e| {
+                    for e in &mut failed[seen..] {
                         e.path.insert(0, name.clone());
-                        e
-                    })?;
+                    }
                     break;
                 }
             }
@@ -4126,18 +4135,16 @@ impl Stores {
     /// `at` is the byte offset where this primitive was parsed —
     /// reported on the [`WalkErr`] of any type mismatch so users
     /// see the real position instead of byte 0.
-    #[allow(clippy::ptr_arg)] // `path` is the walk's error path, built as an error unwinds
     fn walk_primitive_into(
         &mut self,
         parsed: &crate::json::Parsed,
         tp: u16,
         to: &DbRef,
-        path: &mut Vec<String>,
         at: usize,
     ) -> Result<(), WalkErr> {
         let mismatch = || WalkErr {
             at,
-            path: path.clone(),
+            path: Vec::new(),
         };
         match tp {
             0 => {
@@ -4287,12 +4294,13 @@ impl Stores {
             crate::keys::Content::Single(v) => crate::json::Parsed::Number(f64::from(v)),
             crate::keys::Content::Str(s) => crate::json::Parsed::Str(s.str().to_string()),
         };
-        let mut path = Vec::new();
+        let mut failed = Vec::new();
         // The declaration was checked where it stands.
         let range = self.read_range.take();
         let written = self
-            .walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut path, 0)
-            .is_ok();
+            .walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut failed, 0)
+            .is_ok()
+            && failed.is_empty();
         self.read_range = range;
         written
     }

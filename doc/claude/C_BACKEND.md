@@ -624,8 +624,8 @@ token: the offsets, the JSON pointer and the message of every error are json.rs'
 `tests/c_emit.rs` reads some 28 000 documents and their mutations through both, in both
 dialects.  `json_parse` writes the tree into a store of its own at the program's JsonValue
 layout, and its readers and builders follow `native.rs`.  `T.parse(text)` reads the text as it
-writes the store (`read_into`), and `T.parse(json_parse(t))` walks the tree
-(`struct_from_jsonvalue`); both read what each type takes, and what an absent or misfit value
+writes the store (`read_into`), and `T.parse(json_parse(t))` writes the tree as exact JSON and
+hands it to that reader (`struct_from_jsonvalue`); it reads what each type takes, and what an absent or misfit value
 leaves, from a table of the program's types (`parse.rs`: field names, declared nullability and
 defaults, narrow encodings, variants).  The errors a parse files are the record's `#errors`,
 kept per store and carried as the interpreter carries them — by a record copy into another
