@@ -358,6 +358,21 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // (…and a vector local that owns its store, the tail delivery deciding where its store goes;
     // one viewing a local record of this frame — a match arm's vector field, loft#2486 — is
     // copied into the buffer at its `return` below.)
+    // (The buffer renamed `__ref_1` takes any vector local not already backed by it where it is
+    // returned, as a dense result's does below.)
+    if result is TyOptional && el_types::base(result) is TyVector && !e.first_pass {
+      match el_ir::unspan(v.code) {
+        NdVar { n: rlv } => {
+          olr = el_vars::var(vars, "__ref_1", el_vars::Made);
+          olrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: oli } => oli, _ => ir::TyVoid });
+          if !vars.vars[rlv].argument && el_types::base(el_vars::tp(vars, rlv)) is TyVector && olr >= 0 && vars.vars[olr].argument && !el_types::deps(el_vars::tp(vars, rlv)).contains(olr) && olrow >= 0 {
+            olb = ir::NdVar { n: olr };
+            return ex(ir::NdInsert { items: copy_view_into(e, olb, v.code, olrow) + [ir::NdReturn { inner: olb }] }, ir::TyNever);
+          }
+        },
+        _ => {}
+      }
+    }
     if result is TyOptional && el_types::base(result) is TyVector && match el_ir::unspan(v.code) { NdVar { n: olv } => !vars.vars[olv].argument && (el_types::base(el_vars::tp(vars, olv)) is TyVector || (e.first_pass && el_types::is_unknown(el_vars::tp(vars, olv)))) && !el_ex_copy::views_a_local(vars, olv), _ => false } {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
@@ -1490,7 +1505,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
-  refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))} [PROBE uns={e.ret_site_unsettled} rb={rb} buf={buf} ref={first_arm_ref(vars, x)} label={el_vars::label(vars, first_arm_ref(vars, x))} branch={branch_value(x)} code={x}]");
+  refuse_known(e, v.tp, "a `return` of a record that is not a literal: {el_ex_copy::tail_kind(e, vars, el_ir::v_block([v.code], v.tp, ""))}");
   ex(ir::NdNull, ir::TyNever)
 }
 
@@ -1535,6 +1550,10 @@ pub fn param_or_literal_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, td: in
     NdIf { cond: _, t, f } => param_or_literal_arms(e, vars, t, td, out, calls: calls) && param_or_literal_arms(e, vars, f, td, out, calls: calls),
     NdBlock { block } => len(block[0].operators) > 0 && param_or_literal_arms(e, vars, block[0].operators[-1]!, td, out, calls: calls),
     NdVar { n: pv } => {
+      // (A joined call arm ends in the work ref its call filled, `join-arm-owner`.)
+      if calls && !vars.vars[pv].argument && starts_with(el_vars::label(vars, pv), "__ref_") {
+        return true;
+      }
       pa = if vars.vars[pv].argument && !hidden_param(e, vars, pv) && td >= 0 && heap_def(el_vars::tp(vars, pv)) == td { attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) } else { -1 };
       if pa < 0 {
         return false;

@@ -1249,13 +1249,30 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   r
 }
 
+// Is `t` the null half of a vector that may be absent, `if OpVectorIsNull(v) { null } else { copy
+// of v }` as an arm delivers one?  It fills no buffer; the exit marks the buffer absent there.
+fn absent_half(cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
+  tested = match el_ir::unspan(cond) {
+    NdCall { def_nr: _, args } => if len(args) == 1 { match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 } } else { -1 },
+    _ => -1
+  };
+  none = match el_ir::unspan(t) { NdCall { def_nr: _, args } => len(args) == 0, _ => false };
+  tested >= 0 && none && match el_ir::unspan(f) {
+    NdInsert { items } => len(items) > 1 && match el_ir::unspan(items[1]!) {
+      NdCall { def_nr: _, args } => len(args) == 3 && el_ir::unspan(args[1]!) == ir::NdVar { n: tested },
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // A literal `mid_deliver` delivered into `buf`: its block ends copying itself in and answering
 // `buf` (`materialize_vector_arms_into`).
 // (An ARM may be the call that fills `buf`, handed it as its last argument.)
 pub fn delivered_into(n: ir::Node, buf: integer, arm: boolean = false) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: bv } => bv == buf,
-    NdIf { t, f } => delivered_into(t, buf, arm: true) && delivered_into(f, buf, arm: true),
+    NdIf { cond, t, f } => (absent_half(cond, t, f) || delivered_into(t, buf, arm: true)) && delivered_into(f, buf, arm: true),
     NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf, arm: arm),
     NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf, arm: arm),
     NdCall { def_nr: _, args } => arm && len(args) > 0 && el_ir::unspan(args[-1]!) == ir::NdVar { n: buf },

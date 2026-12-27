@@ -1649,7 +1649,8 @@ fn skip_braced_tokens(p: Syntax, start: integer) -> integer {
   k = start;
   #decreases len(p.src) - k
   while k < len(p.src) {
-    if p.src[k] is LBrace {
+    // (A string's hole opens at its segment: `StrHole` stands for the `{` its `}` closes.)
+    if p.src[k] is LBrace || p.src[k] is StrHole {
       bd += 1;
     } else if p.src[k] is RBrace {
       bd -= 1;

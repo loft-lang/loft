@@ -3038,19 +3038,8 @@ fn return_delivered(n: ir::Node, buf: integer) -> boolean {
   }
   match n {
     NdInsert { items } => len(items) > 1 && el_ir::unspan(items[-1]!) == ir::NdReturn { inner: ir::NdVar { n: buf } },
-    NdReturn { inner } => el_ex_return::branch_value(el_ir::unspan(inner)) && arms_delivered(inner, buf),
+    NdReturn { inner } => el_ex_return::branch_value(el_ir::unspan(inner)) && el_ex_copy::delivered_into(inner, buf, arm: true),
     _ => false
-  }
-}
-
-// Does every arm of the branch `n` end answering the buffer `buf`?  (A parameter that may be
-// absent is delivered by a test of its own inside the arm.)
-fn arms_delivered(n: ir::Node, buf: integer) -> boolean {
-  match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => arms_delivered(t, buf) && arms_delivered(f, buf),
-    NdBlock { block } => len(block[0].operators) > 0 && arms_delivered(block[0].operators[-1]!, buf),
-    NdInsert { items } => len(items) > 0 && arms_delivered(items[-1]!, buf),
-    _ => el_ex_copy::delivered_into(n, buf, arm: true)
   }
 }
 
