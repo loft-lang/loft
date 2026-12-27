@@ -1481,13 +1481,13 @@ fn walk_fn_syn_diags(
         walk_call_arg_diag(cx, b, def, a, is_gen, st);
       }
     }
-    SHole { at, e: he, spec, spec_end } => {
+    SHole { at, e: he, spec, spec_end, width } => {
       if he != null {
         if !report_bare_amp(cx, he!) {
           walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
         }
         if spec < spec_end {
-          sp = hole_spec_text(cx.p, spec, spec_end);
+          sp = hole_spec_text(cx.p, spec, if width == null { spec_end } else { syntax::width_start(cx.p, spec, spec_end) });
           k = infer_simple_syn_kind(cx, b, def, he);
           if k == "integer" && sp.find(".") != null {
             el::diag_error(cx, at, "a precision has no effect on integer");
