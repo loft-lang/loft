@@ -778,7 +778,7 @@ fn copy_into(to: u16, from: u16, tp: &Type, row: Option<Value>, data: &Data, out
         out.push(call("OpReplaceKeyed", vec![from, to, row]));
         return;
     }
-    let steps = if let Type::Vector(element, _) = tp {
+    let steps = if let Type::Vector(element, _) = tp.base() {
         let whole = data.def_nr(&data.vector_wrapper_name(element));
         vec![
             call("OpDatabase", vec![to.clone(), kt(whole)]),
