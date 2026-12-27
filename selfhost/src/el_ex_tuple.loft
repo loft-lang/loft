@@ -112,7 +112,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A member's declared `fn(…)` type is the expected type a `|x|` member reads its parameter
     // types from (LOFT_LITERALS.md § Closures).
-    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
+    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && (e.p.nodes[n] is SLambda || e.p.nodes[n] is SName) {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
     }
@@ -833,7 +833,7 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
   if op == "=" {
     vars.expect_node = rhs;
     vars.expect = mt;
-    if el_types::base(mt) is TyFunction && e.p.nodes[rhs] is SLambda {
+    if el_types::base(mt) is TyFunction && (e.p.nodes[rhs] is SLambda || e.p.nodes[rhs] is SName) {
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(mt);
     }

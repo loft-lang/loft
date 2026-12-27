@@ -1194,7 +1194,11 @@ pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
 
 // `Parser::enum_number_cure` (`@FR-Op-EnumNum`): the cure a refusal appends when a plain enum
 // stands where a number is expected — `as` the number type, which takes the variant number.
+// For a function value, `fewer_parameters_cure`.
 pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  if el_types::base(from) is TyFunction {
+    return fewer_parameters_cure(e, from, to);
+  }
   f = el_types::peel_link(from);
   tb = el_types::base(to);
   if !plain_enum(f) || !(tb is TyInteger || tb is TyFloat || tb is TySingle) {
@@ -1202,6 +1206,32 @@ pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
   }
   n = if tb is TyInteger { source_type_name(e, tb) } else { "integer" };
   " — a `{source_type_name(e, f)}` is an enum, not a number: write `as {n}` for its variant number (the first variant is 1)"
+}
+
+// `Data::fewer_parameters_cure` (`@FR-F-Default-Fit`): the cure a refusal appends when a function value
+// stands where a function type naming only its first parameters is written — the small function that
+// calls it.  Empty for any other pair.
+pub fn fewer_parameters_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  match el_types::base(from) {
+    TyFunction { args: have, result: ret } => match el_types::base(to) {
+      TyFunction { args: want, result: want_ret } => {
+        if len(have) <= len(want) || !el_types::is_equal(e, ret, want_ret) {
+          return "";
+        }
+        params: vector<text> = [];
+        for w in want {
+          if !el_types::is_equal(e, have[w#index]!, w) {
+            return "";
+          }
+          params += ["{"abcdefghijklmnopqrstuvwxyz"[w#index] ?? 'z'}: {source_type_name(e, w)}"];
+        }
+        answers = if want_ret is TyVoid { "" } else { " -> {source_type_name(e, want_ret)}" };
+        " — it has {len(have)} parameters and {len(want)} are given: write a function that calls it, `fn({join(params, ", ")}){answers} {{ … }}`"
+      },
+      _ => ""
+    },
+    _ => ""
+  }
 }
 
 // loft#1786: a type as its author writes it back, a keyed collection with its keys (`hash<Elm[name]>`).
@@ -2474,6 +2504,11 @@ pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir
   if vars.annotated.contains(var_nr) && var_scalar && td_scalar {
     declared = source_type_name(e, vt0);
     el::diag_error(e, at, "Variable '{nm}' cannot change type from {declared} to {source_type_name(e, td0)}; it is declared `{declared}` — cast the value with `as {declared}`");
+    return;
+  }
+  cure = fewer_parameters_cure(e, td0, vt0);
+  if cure != "" {
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}{cure}");
     return;
   }
   el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}; use a new variable name or cast with 'as'");

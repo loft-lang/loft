@@ -705,8 +705,12 @@ now.
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
 exists, so a program that saves had to delete the old file first, and a stop between the two left none.
 With `over: true` the new file takes the place of the old one by the rename of the operating system.
-Without it nothing changes, and a directory is never replaced.  `move` passed as a function value has three
-parameters now: where a `fn(text, text) -> FileResult` is wanted, write a function that calls it (#3237).
+Without it nothing changes, and a directory is never replaced (#3237).
+
+**A function whose last parameters have a default fits a function type that leaves them out.**  With
+`fn mv(a: integer, b: integer, over: boolean = false) -> integer`, the name `mv` may be handed to a
+parameter, a field, a variable or an answer written `fn(integer, integer) -> integer`; each call fills
+the default.  Adding such a parameter to a function no longer breaks the places that hand it on (#3242).
 
 **A call through a variable fills the defaults of the function it holds.**  With `f = move;`, `f(a, b)`
 answers what `move(a, b)` does; it was refused for a missing argument.  A lambda with a default counts as

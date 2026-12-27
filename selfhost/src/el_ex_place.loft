@@ -597,7 +597,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // the split fn-ref layout (@PLN114), so the write sets both parts.
   fr = match el_ir::unspan(p.code) { NdBlock { block: fb } => if fb[0].name == "fn_ref_field_read" { fb[0].operators[0] ?? ir::NdNull } else { ir::NdNull }, _ => ir::NdNull };
   if !(fr is NdNull) {
-    if el_types::base(p.tp) is TyFunction && e.p.nodes[rhs] is SLambda {
+    if el_types::base(p.tp) is TyFunction && (e.p.nodes[rhs] is SLambda || e.p.nodes[rhs] is SName) {
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(p.tp);
     }

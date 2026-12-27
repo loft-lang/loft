@@ -551,7 +551,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.expect_node = fe!;
             vars.expect = flc1;
           }
-          if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
+          if el_types::base(at) is TyFunction && (e.p.nodes[fe!] is SLambda || e.p.nodes[fe!] is SName) {
             vars.lambda_node = fe!;
             vars.lambda_hint = el_types::base(at);
           }
@@ -1023,7 +1023,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       vars.wide_lit_ok = el_types::is_wide_expect(item_want);
       // (An item of a `vector<fn(…)>` is a lambda's inference context, as a call argument is:
       // the element type names the signature, loft#1067.)
-      if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
+      if el_types::base(item_want) is TyFunction && (e.p.nodes[it] is SLambda || e.p.nodes[it] is SName) {
         vars.lambda_node = it;
         vars.lambda_hint = el_types::base(item_want);
       }

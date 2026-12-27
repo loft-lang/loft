@@ -8440,7 +8440,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if Self::seeds_lambda_hint(in_t)
                 || (self.data.width32() && matches!(in_t.base(), Type::Integer(s) if s.is_wide()))
             {
-                self.expected = in_t.base().clone();
+                self.expected = if declared {
+                    in_t.base().clone()
+                } else {
+                    self.sibling_function(in_t.base())
+                };
             } else if let Some(instance) = self.literal_context(in_t) {
                 // loft#2731 — a generic literal as an element builds the declared element's
                 // instance (`xs: vector<Idx<Tag>> = [Idx { n: 1 }]`).

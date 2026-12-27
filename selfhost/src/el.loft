@@ -66,6 +66,13 @@ pub struct Capture {
   pub present: boolean = false
 }
 
+// `@FR-F-Default-Fit` — function `made` stands for `of` where a type with `named` parameters is written.
+pub struct Fitted {
+  pub of: integer,
+  pub named: integer,
+  pub made: integer
+}
+
 // `@FR-F-Default-Held` — a call through a variable that left the arguments `from..till` out, given the
 // defaults of function `given` (`el_held_defaults`): the function it is read in, the one around it once
 // a lambda's captured call moves out; the variable there, and its name.
@@ -825,6 +832,10 @@ pub struct El {
   // `@FR-F-Default-Held` (`el_held_defaults`): the calls through a variable given a default, held
   // against all the variable may hold at the end of its body, and the captured fn locals written.
   pub held_defaults: vector<HeldDefault> = [],
+  // `@FR-F-Default-Fit` (`el_fitted_functions`): the small functions made so far.
+  pub fitted: vector<Fitted> = [],
+  // Functions pass 1 read under a type with fewer parameters: a default naming one is lowered.
+  pub fitted_names: integer = 0,
   pub written_fn_captures: vector<CaptureWrite> = [],
   // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
   pub own_fn_name: text = "",
@@ -1545,6 +1556,15 @@ pub fn pending_import_names(el: El, name: text) -> boolean {
 pub fn source_nr(el: El, source: integer, name: text) -> integer {
   e = el.names[key(source, name)];
   if e == null { -1 } else { e.nr }
+}
+
+// `name` reads as definition `nr` in the current source.
+pub fn bind_name(el: El, name: text, nr: integer) {
+  k = key(el.source, name);
+  if el.names[k] == null {
+    el.names += [DefName { key: k, nr: nr }];
+    note_source_key(el, el.source, name);
+  }
 }
 
 fn note_source_key(el: El, source: integer, name: text) {

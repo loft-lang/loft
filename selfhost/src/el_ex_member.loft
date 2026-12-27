@@ -1185,7 +1185,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // handed to a function does — `hint_lambda`: the value's parameter list answers the same
     // question a named function's attribute does, loft#1280.)
     lpt = el_types::base(pts[len(given)] ?? ir::TyVoid);
-    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, _ => false } {
+    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, SName { } => true, _ => false } {
       vars.lambda_node = ae!;
       vars.lambda_hint = lpt;
     }

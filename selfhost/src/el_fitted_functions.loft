@@ -1,0 +1,141 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `ap(mv)` where `ap` takes a `fn(integer, integer) -> integer` and `mv` has a third parameter with
+// a default (`@FR-F-Default-Fit`, loft#3242): the name stands for the small function
+// `fn(a: integer, b: integer) -> integer { mv(a, b) }`, which is made here.  Part of the parser
+// (`@I58`).
+use syntax::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_definitions;
+use el_ex_deliver;
+
+// The function type written where the name being read stands: a lambda's hint, the expected type of
+// the site, or the answer of the function whose tail it is; `void` where there is none.
+pub fn function_hint(e: el::El, vars: el_vars::Vars) -> ir::TypeT {
+  if vars.lambda_node == vars.site && (el_types::base(vars.lambda_hint) is TyFunction) {
+    return el_types::base(vars.lambda_hint);
+  }
+  if vars.expect_node == vars.site && (el_types::base(vars.expect) is TyFunction) {
+    return el_types::base(vars.expect);
+  }
+  if e.context >= 0 && vars.site == el_ex_deliver::tail_syntax(e, vars.body) {
+    ret = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
+    if ret is TyFunction {
+      return ret;
+    }
+  }
+  ir::TyVoid
+}
+
+fn visible(e: el::El, d: integer) -> vector<integer> {
+  [for a in el::def(e, d).attributes if !a.hidden && !starts_with(el::param_label(e, d, a#index), "__") { a#index }]
+}
+
+fn fits(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  el_types::is_unknown(want) || (e.first_pass && el_types::is_unknown(have)) || el_types::is_equal(e, have, want)
+}
+
+// How many parameters `hint` names, where that is fewer than `d` has, they are its first ones, the
+// answer is the same and a direct call may omit every one after them; -1 otherwise.  A part the type
+// leaves open constrains nothing.
+pub fn fits_by_defaults(e: el::El, d: integer, hint: ir::TypeT) -> integer {
+  match el_types::base(hint) {
+    TyFunction { args: want, result: ret, consts } => {
+      have = visible(e, d);
+      named = len(want);
+      if len(have) <= named || el::def(e, d).returned_ref || ((consts >> 32) & 1) == 1 || !fits(e, el::def(e, d).returned[0] ?? ir::TyVoid, ret) {
+        return -1;
+      }
+      for ai in 0..len(have) {
+        a = el::def(e, d).attributes[have[ai]!]!;
+        tp = a.typedef[0] ?? ir::TyVoid;
+        if ai < named {
+          if !fits(e, tp, want[ai]!) {
+            return -1;
+          }
+        } else if ((a.value[0] ?? ir::NdNull) is NdNull) && !(tp is TyOptional) {
+          return -1;
+        }
+      }
+      named
+    },
+    _ => -1
+  }
+}
+
+// `fn(p0, …) -> R { d(p0, …) }` over the first `named` parameters of `d`, one per function and count.
+// Its body is a call the program could have written, so it is read as one: `d` answers to a name of
+// its own while it is.
+pub fn fitted_function(e: el::El, d: integer, named: integer) -> integer {
+  for f in e.fitted {
+    if f.of == d && f.named == named {
+      return f.made;
+    }
+  }
+  name = "__fit{named}_{ir::source_name_of_key(el::def(e, d).name)}";
+  while el::made_nr(e, "n_{name}") >= 0 {
+    name += "_";
+  }
+  hint: ir::TypeT = ir::TyVoid;
+  match el_types::function_value_type(e, d) {
+    TyFunction { args, result, consts } => {
+      hint = ir::TyFunction { args: args[0..named], result: el_types::without_deps(result), dep: [], consts: consts & ((1l << named) - 1) };
+    },
+    _ => {}
+  }
+  names: vector<text> = [];
+  args: vector<integer> = [];
+  for i in 0..named {
+    names += ["p{i}"];
+    e.p.nodes += [SName { at: e.at, name: "p{i}", member: "", via: "", made: false }];
+    args += [len(e.p.nodes) - 1];
+  }
+  callee = "__fitted_{d}";
+  el::bind_name(e, "n_{callee}", d);
+  e.p.nodes += [SName { at: e.at, name: callee, member: "", via: "", made: false }];
+  e.p.nodes += [SCall { at: e.at, f: len(e.p.nodes) - 1, args: args }];
+  // (The synthetic statement stands at token 0, which gives no line marker, as a hoisted default's.)
+  e.p.nodes += [SStmt { at: 0, e: len(e.p.nodes) - 1, semi: false, orelse: null }];
+  e.p.nodes += [SBlock { at: 0, stmts: [len(e.p.nodes) - 1], end: 0 }];
+  body = len(e.p.nodes) - 1;
+  ctx = e.context;
+  tvs = e.type_vars;
+  caps = e.captures;
+  rec = e.closure_rec;
+  cvar = e.closure_var;
+  line = e.line;
+  fp = e.first_pass;
+  no_caps: vector<el::Capture> = [];
+  no_tvs: vector<el::TypeVar> = [];
+  e.captures = no_caps;
+  e.type_vars = no_tvs;
+  e.closure_rec = -1;
+  e.closure_var = -1;
+  e.line = 1073741824;
+  // The pass that declares it, then the one that reads its body.
+  e.first_pass = true;
+  key = el_definitions::parse_function(e, e.at, name, [], null, body, short_names: names, hint: hint, made: true);
+  e.first_pass = false;
+  if key != "" {
+    key = el_definitions::parse_function(e, e.at, name, [], null, body, short_names: names, hint: hint, made: true);
+  }
+  e.first_pass = fp;
+  e.line = line;
+  e.captures = caps;
+  e.closure_rec = rec;
+  e.closure_var = cvar;
+  e.context = ctx;
+  e.type_vars = tvs;
+  t = if key == "" { -1 } else { el::made_nr(e, key) };
+  if t < 0 {
+    el::refuse(e, "a function named where a type with fewer parameters is written");
+    return d;
+  }
+  e.b.data.definitions[t].synthetic = "fitted_function";
+  e.fitted += [el::Fitted { of: d, named: named, made: t }];
+  t
+}

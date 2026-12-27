@@ -1294,6 +1294,9 @@ pub struct Parser {
     /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
     /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// `@FR-F-Default-Fit` — the small function made for a function named where a type with
+    /// this many parameters is written.
+    pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
     /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
     /// `@FR-O-Borrow-Final` — the functions whose pass-1 body has ended: a call to one of them
@@ -1821,6 +1824,9 @@ pub struct Parser {
     /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
     /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
     unplaced_fields: u32,
+    /// `@FR-F-Default-Fit` — functions pass 1 read under a type with fewer parameters.  Pass 2
+    /// names another function there, which a default replayed from pass 1's tree would miss.
+    fitted_names: u32,
     /// While a parameter default is parsed, every variable it reads (`var_usages`): the
     /// earlier parameters a lowered default takes are the ones it names, whatever the tree an
     /// unresolved type collapsed kept of them (`@FR-F-Default`, `@FR-F-Order`).
@@ -2617,6 +2623,7 @@ mod generic_writes;
 mod generics;
 mod head_cells;
 mod header_sweep;
+mod fitted_functions;
 mod held_defaults;
 mod hints;
 mod if_expr;
@@ -2791,6 +2798,7 @@ impl Parser {
             unresolved_names: 0,
             unresolved_types: 0,
             unplaced_fields: 0,
+            fitted_names: 0,
             default_reads: None,
             data,
             database: Stores::new(),
@@ -2931,6 +2939,7 @@ impl Parser {
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
+            fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
             unsettled_calls: 0,

@@ -5320,6 +5320,18 @@ impl Function {
             );
             return;
         }
+        let cure = data.fewer_parameters_cure(type_def, var_tp);
+        if !cure.is_empty() {
+            diagnostic!(
+                lexer,
+                Level::Error,
+                "Variable '{}' cannot change type from {} to {}{cure}",
+                self.name(var_nr),
+                data.written_type_name(var_tp),
+                data.written_type_name(type_def)
+            );
+            return;
+        }
         diagnostic!(
             lexer,
             Level::Error,

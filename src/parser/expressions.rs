@@ -3668,7 +3668,8 @@ use a separate collection or add after the loop"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Cannot assign {got} to {target} of type {want}"
+                "Cannot assign {got} to {target} of type {want}{}",
+                self.data.fewer_parameters_cure(s_type, f_type)
             );
         }
     }
@@ -6685,7 +6686,8 @@ use a separate collection or add after the loop"
             && matches!(f_type.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Vector(_, _)))
             && self.vars.is_argument(var_nr)
             && self.lexer.peek_token("[");
-        let prev_read_target = std::mem::replace(&mut self.expected, f_type.clone());
+        let hint = self.assignment_expects(f_type, var_nr);
+        let prev_read_target = std::mem::replace(&mut self.expected, hint);
         let rhs_pos = *self.lexer.peek_pos();
         // @PLN87 B-Ref-AnnotationOnly — a plain `=` RHS is the one expression position
         // where a leading `&` binds a reference, so open the head there.  A COMPOUND

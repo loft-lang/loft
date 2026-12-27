@@ -2002,7 +2002,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             return null;
           }
           if !e.first_pass && el_types::base(x.tp) is TyFunction && !el_types::fn_stands_for(el_types::base(x.tp), el_types::base(at)) {
-            el::diag_error(e, e.p.nodes[fe!].at, "Cannot assign {el_convert::source_type_name(e, el_types::base(x.tp))} to field {def.name}.{fname} of type {el_convert::source_type_name(e, el_types::base(at))}");
+            el::diag_error(e, e.p.nodes[fe!].at, "Cannot assign {el_convert::source_type_name(e, el_types::base(x.tp))} to field {def.name}.{fname} of type {el_convert::source_type_name(e, el_types::base(at))}{el_convert::fewer_parameters_cure(e, x.tp, at)}");
             return null;
           }
           if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {

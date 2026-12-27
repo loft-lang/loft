@@ -1032,7 +1032,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = field_table(e);
   match el_types::base(ft) {
     TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },
-    TyFunction { } => if e.p.nodes[init] is SLambda {
+    TyFunction { } => if e.p.nodes[init] is SLambda || e.p.nodes[init] is SName {
       vars.lambda_node = init;
       vars.lambda_hint = el_types::base(ft);
     },
@@ -1177,7 +1177,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   base_vars = len(vars.vars);
   // A lambda default is typed by its parameter's function type, as the same lambda passed as
   // the argument is (`@FR-F-Default`).
-  if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
+  if el_types::base(pt) is TyFunction && (e.p.nodes[init] is SLambda || e.p.nodes[init] is SName) {
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }

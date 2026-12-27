@@ -726,12 +726,13 @@ impl Parser {
         };
         match self.tagged_pointer_type(sibling) {
             Some((_, pointer)) if self.return_leaves_its_slot(&returned) => pointer,
-            _ => Self::arm_expectation(sibling),
+            _ => self.arm_expectation(sibling),
         }
     }
 
-    pub(super) fn arm_expectation(sibling: &Type) -> Type {
+    pub(super) fn arm_expectation(&self, sibling: &Type) -> Type {
         match sibling.base() {
+            Type::Function(..) => self.sibling_function(sibling),
             Type::Integer(_) if matches!(sibling, Type::Optional(_)) => {
                 Type::optional(crate::data::I64.clone())
             }
