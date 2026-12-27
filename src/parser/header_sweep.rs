@@ -283,14 +283,17 @@ impl Parser {
     }
 
     /// The body sweep is at an item that is not a function: the header sweep declared it, so
-    /// step to where its reading ended.  False when the header sweep read no item here.
+    /// step to where its reading ended.  False when the header sweep read no item here, or none
+    /// that takes a token.
     pub(super) fn step_over_item(&mut self) -> bool {
         let at = *self.lexer.peek_pos();
         let Some(&end) = self.swept_items.get(&self.sweep_key(&at)) else {
             return false;
         };
         self.skip_tokens(Some(end), None);
-        true
+        // What an error left behind can be an item that ended where it began: that is no step, and
+        // answering one would come back here for ever.
+        *self.lexer.peek_pos() != at
     }
 
     /// Step over a function body: the group the next token opens.  The identifiers it holds
