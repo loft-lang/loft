@@ -750,6 +750,10 @@ A field or an element, however deep, is linked in place now (loft#3181).
 wrote 0 and said nothing, a text became null, an argument crashed the interpreter and a typed local
 stopped the compiler. Each is an error now that names the type (loft#3187).
 
+**A page waits for the answer of a fetch.** A `--html` page went on at the next frame whether the
+server had answered or not, so a store loaded by its URL was refused as having no layout sidecar beside
+it. Rebuild a page that loads one (loft#3191).
+
 **A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
 the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
 Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not
