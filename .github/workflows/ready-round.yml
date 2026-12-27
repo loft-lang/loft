@@ -154,7 +154,7 @@ jobs:
       - name: Every program through both halves
         run: |
           mkdir -p times && grep -m1 'model name' /proc/cpuinfo > times/machine.txt
-          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 \
+          python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 4 --budget 2400 \
             --shard ${{ matrix.shard }}/4 --timings-tsv times/corpus.tsv
       - uses: actions/upload-artifact@v4
         if: always()
