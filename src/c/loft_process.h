@@ -41,6 +41,12 @@
 #define LOFT_PROC_HOST 1
 #endif
 
+/* A Windows exit code read as on Unix: an MSYS/Cygwin program that signal `n` ended answers `n << 8`,
+ * which is the `128 + n` it answers there. */
+static int64_t loft_child_code(loft_cx *cx, int64_t r) {
+    return r > 0 && (r & 0xff) == 0 && (r >> 8) >= 1 && (r >> 8) <= 64 ? 128 + (r >> 8) : r;
+}
+
 static const char loft_proc_malformed[] =
     "process: a malformed argv reached the binary — the library and the binary disagree";
 static const char loft_proc_empty[] = "an empty command: there is no program to run";
@@ -504,8 +510,7 @@ static int loft_child_exited(loft_cx *cx, loft_pid pid, int block) {
     return !w || WaitForSingleObject(w->proc, block ? INFINITE : 0) == WAIT_OBJECT_0;
 }
 
-/* `exit_code`, with `own_code`'s reading: a code an MSYS/Cygwin program a signal ended gives
- * (`n << 8`) reads as the `128 + n` it answers on Unix. */
+/* `exit_code`, with `own_code`'s reading. */
 static int64_t loft_child_reap(loft_cx *cx, loft_pid pid) {
     loft_win_child *w = loft_win_child_of(cx, pid);
     if (!w) return -1;
@@ -516,8 +521,7 @@ static int64_t loft_child_reap(loft_cx *cx, loft_pid pid) {
     if (w->job) CloseHandle(w->job);
     w->proc = 0;
     w->job = 0;
-    if (r > 0 && (r & 0xff) == 0 && (r >> 8) >= 1 && (r >> 8) <= 64) r = 128 + (r >> 8);
-    return r;
+    return loft_child_code(cx, r);
 }
 
 static int loft_child_wait(loft_cx *cx, loft_pid pid, int64_t ms) {

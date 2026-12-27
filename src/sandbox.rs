@@ -1654,7 +1654,12 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
                 // capacity prealloc for an appended element (`OpPreAlloc*` — what
                 // `r += [x]` lowers to).  On a var not reset in the loop it
                 // ACCUMULATES across the iterations.
-                if nm.starts_with("OpAppend") || nm.starts_with("OpPreAlloc") {
+                // A format (`OpFormatInt`, `t += "{i}"`) writes behind the text it is
+                // given, as an append does.
+                if nm.starts_with("OpAppend")
+                    || nm.starts_with("OpPreAlloc")
+                    || nm.starts_with("OpFormat")
+                {
                     if nesting > 0
                         && let Some(Value::Var(t)) = args.first().map(Value::unspan)
                         && !st.reset.contains(t)
@@ -1695,7 +1700,7 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
 }
 
 /// @PLN86 §8 (F10) — does any sandboxed def grow a dynamic STRING unboundedly (an
-/// `OpAppend*` to a `text` var inside a loop, not reset there)?  Such a build has no
+/// `OpAppend*` or `OpFormat*` to a `text` var inside a loop, not reset there)?  Such a build has no
 /// fixed record stride, so the F9 coefficient is blind to it; F10 rejects it unless the
 /// profile caps strings with `max_string_len`.  Intra-procedural (the append + its
 /// enclosing loop in one def) — a string grown across a call boundary is a documented

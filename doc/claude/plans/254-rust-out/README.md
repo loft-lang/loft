@@ -383,10 +383,9 @@ The third tranche: the 197 tests of `src/parser/`, `lexer.rs`, `const_eval.rs`,
 builds of both compilers, in `probes/src-ledger/`; [PORT_WORK.md](PORT_WORK.md) Part 6 has
 them.  The rest is read.
 
-- **The port's sandbox admits what the Rust refuses.**  A sandboxed function with a `while`
-  that has no bound, and one that calls itself, run; the Rust rejects both at load.  The port
-  has no totality check, and reads a profile's `data_budget`, `max_input_n` and
-  `max_string_len` without using them.  31 of the 52 admission tests owe a test.
+- **The port's sandbox admitted what the Rust refuses.**  A sandboxed function with a `while`
+  that has no bound, and one that calls itself, ran; the profile's `data_budget`, `max_input_n` and
+  `max_string_len` were read and not used.  Both are done since (Part 6), and so are their tests.
 - **The C lexer takes three literals the Rust refuses**, and gives another value: `1.12ea`
   is 1.12, a 21-digit integer is 0, an unknown escape is `?`.
 - **Two self-checks of the Rust compiler have no port counterpart**: the slot validator and
@@ -456,18 +455,18 @@ were run are named.
 
 ### The whole ledger
 
-All 1,467 tests inside `src/` have a property and a verdict.
+All 1,474 tests inside `src/` have a property and a verdict.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 230 | 267 | 155 | — |
-| Not ported: the tool must still do it | — | 213 | 101 | — |
-| The C runtime | 159 | 88 | 57 | — |
-| A loft program can see it | 179 | 48 | 26 | — |
-| The Rust alone | — | — | — | 283 |
-| **1,467** | **568** | **616** | **339** | **283** |
+| The port has a counterpart | 286 | 214 | 106 | — |
+| Not ported: the tool must still do it | — | 214 | 102 | — |
+| The C runtime | 237 | 13 | 10 | — |
+| A loft program can see it | 222 | 2 | 1 | 3 |
+| The Rust alone | — | — | — | 285 |
+| **1,474** | **745** | **443** | **219** | **288** |
 
-- **Of 1,467 tests 616 have nothing beside them yet.**  222 were covered when the ledger was
+- **Of 1,474 tests 443 have nothing beside them yet.**  222 were covered when the ledger was
   read; the rest came with the ports of Parts 5, 6 and 8, and with the tests of the C runtime.
 - **Many rows share a test.**  The rows not ported are requirements on features of the tool, and
   fall to P2 and P4 as those are built.  Those of the port and of the C runtime are the real

@@ -919,7 +919,7 @@ fn holds(members: vector<ir::NameNr>, en: integer, name: text) -> boolean {
 }
 
 // The members a set named `name` carries.
-fn overload_routines(e: el::El, name: text) -> vector<integer> {
+pub fn overload_routines(e: el::El, name: text) -> vector<integer> {
   set_members(e, el::def_nr(e, name))
 }
 
@@ -2586,8 +2586,10 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
         el_ex_base::display_type_name(e, t)
       }
     },
-    // As `Type::render` writes the source spelling: `hash` and `spatial` carry no direction, so their
-    // keys are plain names.
+    // As `Type::render` writes the source spelling: a descending key takes a `-`; `hash` and
+    // `spatial` carry no direction, so their keys are plain names.
+    TySorted { n: sn, keys: sk } => "sorted<{el::def(e, sn).name}[{join([for k in sk { if k.asc { k.name } else { "-{k.name}" } }], ", ")}]>",
+    TyIndex { n: xn, keys: xk } => "index<{el::def(e, xn).name}[{join([for k in xk { if k.asc { k.name } else { "-{k.name}" } }], ", ")}]>",
     TyHash { n: hn } => "hash<{el::def(e, hn).name}[{join(el_types::key_names(t), ", ")}]>",
     TyRadix { n: rn } => "spatial<{el::def(e, rn).name}[{join(el_types::key_names(t), ", ")}]>",
     _ => el_ex_base::display_type_name(e, t)

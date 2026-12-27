@@ -3298,7 +3298,7 @@ impl Parser {
                 **rhs = view;
             }
             let rec = Type::Reference(synth, Deps::none());
-            if Self::yields_stack_tuple(rhs, &self.vars, true) {
+            if Self::yields_stack_tuple(rhs, &self.data, &self.vars, true) {
                 let w_tup = self.vars.work_refs(&rec, &mut self.lexer);
                 let kt = self.data.def(synth).known_type();
                 let mut built = std::mem::replace(rhs.as_mut(), Value::Null);

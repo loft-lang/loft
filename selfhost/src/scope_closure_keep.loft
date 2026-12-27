@@ -2381,6 +2381,9 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
   kl = closure_keep_links(s, f);
   out: vector<ir::Node> = [];
   out += kl.pre;
+  // `@FR-H-Drop` — each release with where its fn-ref was declared: the last declared goes first,
+  // as at every scope's end.  An inline closure was made after them all.
+  releases: vector<PassRelease> = [];
   // A record that moved to its fn-ref is released through it, below.
   recs = held_records(s);
   for r in recs {
@@ -2435,22 +2438,44 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     for t in built_for {
       release += [scope_fn::v_set(t, ir::NdNull)];
     }
-    out += [ir::NdIf {
+    at = if len(built_for) == 0 { len(s.var_order) } else { 0 };
+    for t in built_for {
+      if declared_at(s, t) > at { at = declared_at(s, t); }
+    }
+    releases += [PassRelease { at: at, ops: [ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] },
       t: closure_keep_unless_shared(s, ir::NdVar { n: r }, others, [], ir::NdInsert { items: release }, ir::NdNull),
       f: ir::NdNull
-    }];
+    }] }];
   }
   for t in dead {
-    out += closure_keep_stand_down(s, t, f);
+    ending = closure_keep_stand_down(s, t, f);
     if s.ops.any_closure_drop {
-      out += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: t }] }];
+      ending += [ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: t }] }];
     }
-    out += [scope_drops::free_ref(s, t)];
-    out += [scope_fn::v_set(t, ir::NdNull)];
+    ending += [scope_drops::free_ref(s, t)];
+    ending += [scope_fn::v_set(t, ir::NdNull)];
+    releases += [PassRelease { at: declared_at(s, t), ops: ending }];
+  }
+  for at in rev(0..len(s.var_order) + 1) {
+    for pr in releases {
+      if pr.at == at { out += pr.ops; }
+    }
   }
   out += kl.post;
   out
+}
+
+// What ends with a loop's pass, and where its fn-ref stands among the frame's locals.
+struct PassRelease { at: integer, ops: vector<ir::Node> }
+
+// Where local `v` stands among the frame's locals, in declaration order.
+fn declared_at(s: scope_scan::Scopes, v: integer) -> integer {
+  at = 0;
+  for x in s.var_order {
+    if x == v { at = x#index; }
+  }
+  at
 }
 
 // At the scope-end release of fn-ref `v`,

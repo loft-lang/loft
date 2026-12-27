@@ -130,12 +130,10 @@ static void loft_werrs_free(loft_cx *cx, loft_werrs *l) {
 
 /* `format_walk_err`: "line L:C path:" and the path, a field joined by `.`, an index not. */
 static void loft_walk_err_text(loft_cx *cx, loft_text *out, const uint8_t *text, size_t len, size_t at, const loft_werr *e) {
-    size_t cap = at < len ? at : len;
-    size_t line = 1, col_start = 0;
-    for (size_t i = 0; i < cap; i++)
-        if (text[i] == '\n') { line++; col_start = i + 1; }
+    size_t line, col;
+    loft_line_col(text, len, at, &line, &col);
     char b[96];
-    int n = snprintf(b, sizeof b, "line %zu:%zu path:", line, cap - col_start + 1);
+    int n = snprintf(b, sizeof b, "line %zu:%zu path:", line, col);
     loft_push(cx, out, b, (size_t) n);
     if (!e) return;
     for (size_t k = e->n; k > 0; k--) {

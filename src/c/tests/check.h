@@ -50,10 +50,11 @@ static uint32_t t_next(uint32_t n) {
 
 #if defined(LOFT_POSIX)
 #include <sys/wait.h>
-/* `f` stops the process, saying `said` on standard error: run in a child, so the rest goes on. */
+/* `f` stops the process, saying `said` on standard error: run in a child, so the rest goes on.
+ * `t_said` is all it said. */
+static char t_said[4096];
 static void t_stops(const char *file, int line, void (*f)(void), const char *said) {
     int p[2], st = 0;
-    char out[4096];
     size_t n = 0;
     ssize_t k;
     fflush(stdout);
@@ -68,15 +69,16 @@ static void t_stops(const char *file, int line, void (*f)(void), const char *sai
         _exit(0);
     }
     close(p[1]);
-    while (n + 1 < sizeof out && (k = read(p[0], out + n, sizeof out - 1 - n)) > 0) n += (size_t) k;
-    out[n] = 0;
+    while (n + 1 < sizeof t_said && (k = read(p[0], t_said + n, sizeof t_said - 1 - n)) > 0) n += (size_t) k;
+    t_said[n] = 0;
     close(p[0]);
     waitpid(pid, &st, 0);
     if (WIFEXITED(st) && WEXITSTATUS(st) == 0) t_fail(file, line, "it goes on", "`%s` was expected", said);
-    if (!strstr(out, said)) t_fail(file, line, "it stops", "saying `%s`, not `%s`", out, said);
+    if (!strstr(t_said, said)) t_fail(file, line, "it stops", "saying `%s`, not `%s`", t_said, said);
 }
 #define STOPS(f, said) t_stops(__FILE__, __LINE__, f, said)
 #else
+static char t_said[1];
 #define STOPS(f, said) ((void) (f))
 #endif
 #endif

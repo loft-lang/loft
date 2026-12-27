@@ -385,6 +385,11 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     r = el_ex_call::call_args(e, vars, m, [a.code, b.code], [a.tp, b.tp]);
     return r ?? ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // A flag is no number: `true == 1` would ask whether the 1 is null.
+  if !e.first_pass && (op == "==" || op == "!=") && ((el_types::base(a.tp) is TyBoolean && el_types::base(b.tp) is TyInteger) || (el_types::base(a.tp) is TyInteger && el_types::base(b.tp) is TyBoolean)) {
+    el::diag_error(e, -1, "cannot compare a boolean and an integer with `{op}` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean)");
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+  }
   // `@FR-E-Eq`, `@FR-L-Null-Tag` (`call_op_as`): an inline `S?` slot is compared as the `S?` it
   // spells — its payload, or null when absent — by content; `null` on the other side keeps
   // the slot's own presence test.

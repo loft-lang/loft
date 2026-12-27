@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A function's key (`t_<LEN><type>_<name>`, `f_…`, `n_<name>`) is taken apart in more than one place
+// (@I64).  Each answers the name its author wrote, however long the type is spelled and whatever stands
+// in it, and none takes a name that only looks like a key for one.
+//
+// CHANNEL: the name each reader answers.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src
+use binds;
+use ir;
+
+fn long_type() -> text {
+  one = "AVeryLongStructureNameNumberOneForTheKey";
+  "{one}#{one}#{one}"
+}
+
+// What both readers make of `key`.
+fn reads(key: text, name: text) {
+  got = ir::source_name_of_key(key);
+  assert(got == name, "source_name_of_key: {got} for {key}");
+  got = binds::split_key_rest(key);
+  assert(got == name, "split_key_rest: {got} for {key}");
+}
+
+fn test_every_form_is_read_alike() {
+  reads("t_4text_starts_with", "starts_with");
+  reads("t_11main_vector_len", "len");
+  reads("f_10Rock#Paper_beat", "beat");
+  reads("t_5E_x_y_f_2", "f_2");
+}
+
+// Three digits of length.
+fn test_a_long_type_is_read_alike() {
+  long = long_type();
+  assert(len(long) >= 100, "{len(long)}");
+  reads("t_{len(long)}{long}_go_far", "go_far");
+  reads("f_{len(long)}{long}_pick", "pick");
+}
+
+fn test_a_plain_name_is_its_own() {
+  assert(ir::source_name_of_key("n_plain") == "plain", "source");
+  assert(ir::source_name_of_key("n_grow@st1") == "grow", "an instance per store");
+}
+
+// No length, a length past the end, and no `_` behind the type.
+fn test_what_only_looks_like_a_key_is_none() {
+  for key in ["n_plain", "t_x_nolen", "t_9short_x", "t_4textXlen", "t_", "t_4", ""] {
+    assert(binds::split_key_rest(key) == "", "split_key_rest takes {key}");
+  }
+}
+
+fn test_a_method_is_shown_on_its_type() {
+  got = ir::reader_name_of_key("t_4text_shout");
+  assert(got == "text.shout", got);
+  long = long_type();
+  got = ir::reader_name_of_key("t_{len(long)}{long}_go_far");
+  assert(got.ends_with(".go_far"), got);
+}

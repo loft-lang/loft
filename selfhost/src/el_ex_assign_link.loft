@@ -21,6 +21,7 @@ use el_ex_object;
 use el_ex_null;
 use el_keyed_assign;
 use el_ex_link;
+use el_ex_tuple;
 use el_ex_loop;
 use el_ex_literal;
 use el_ex_vector;
@@ -171,10 +172,13 @@ pub fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integ
     if refuse_other_variant(e, vb, wx.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if el_types::base(wx.tp) is TyTuple && starts_with(el::def(e, ar_rd).name, "__tuple<") {
+      return el_ex_tuple::write_tuple_link(e, vars, v, ar_rd, wx, rhs);
+    }
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    wx_rd = match el_types::base(wx.tp) { TyReference { n: wrn } => wrn, _ => -2 };
+    wx_rd = match el_types::base(el_types::peel_link(wx.tp)) { TyReference { n: wrn } => wrn, _ => -2 };
     if !(wx.tp is TyOptional) && wx_rd == ar_rd {
       kt = el::def(e, ar_rd).known_type;
       // (An update literal is a literal: its record is a work reference this frame frees, as
@@ -316,6 +320,9 @@ pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refva
     x = el_ex_assign::expression(e, vars, rhs);
     vars.expect_node = saved_en;
     vars.expect = saved_et.tp;
+    if el_convert::refuse_link_apart(e, vars, v, x.tp, rhs) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if el_types::base(el_types::peel_link(x.tp)) is TyVector {
       vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };

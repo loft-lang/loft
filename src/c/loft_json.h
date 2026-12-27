@@ -1066,11 +1066,8 @@ static loft_ref loft_jv_null(loft_cx *cx) {
  * the fault with a caret under its column. */
 static void loft_json_format_error(loft_cx *cx, loft_text *out, const uint8_t *in, size_t len, const loft_jfault *f,
                                    loft_str path) {
-    size_t cap = f->at < len ? f->at : len;
-    size_t line = 1, col_start = 0;
-    for (size_t i = 0; i < cap; i++)
-        if (in[i] == '\n') { line++; col_start = i + 1; }
-    size_t col = cap - col_start + 1;
+    size_t line, col;
+    loft_line_col(in, len, f->at, &line, &col);
     char head[160];
     int n = snprintf(head, sizeof head, "parse error at line %zu col %zu (byte %zu):\n  path: ", line, col, f->at);
     loft_push(cx, out, head, (size_t) n);

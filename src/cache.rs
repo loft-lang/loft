@@ -102,7 +102,10 @@ use sha2::{Digest, Sha256};
 ///
 /// 23 — `Definition` carries whether the compiler made it (C23-R7, `made` at byte 221):
 /// a warm load without it filed a lambda under the name a program writes.
-const CACHE_FORMAT_VERSION: u8 = 23;
+///
+/// 24 — a program manifest names what decided its releases (`rlsd`, loft#3173): one without the
+/// line would answer after the lock has changed.
+const CACHE_FORMAT_VERSION: u8 = 24;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

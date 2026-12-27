@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Cap-Deny`: a text that a loop grows by formatting (`t += "{i}"`) grows without a cap as one
+// it appends a text to does, so a profile with a budget refuses it.  In a file of its own: the
+// check is of the whole program, and another text that grows would refuse this profile too.
+//
+// @falsified-at: 0e12730f1 — both compilers admitted it: only an append counted as growth.
+//
+// CHANNEL: the refusals at load; the policy is in the `loft.toml` beside this file.
+//
+// @EXPECT_ERROR: profile `formatted`: a dynamic string grows unboundedly in a loop
+
+fn joins_formatted(n: integer) -> integer {
+  t = "";
+  for i in 0..n { t += "{i}"; }
+  size(t)
+}
