@@ -55,7 +55,7 @@ not serve, the run says why and yours builds them.  `LOFT_LIL_RUNNER=<exe>` and 
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -547,11 +547,55 @@ def _apply_armed_run(base_cenv, run_spec):
     return cenv
 
 
+HARNESS_LOFT = None
+_HARNESS_LOCK = threading.Lock()
+_HARNESS_MEMO = {}
+HARNESS_PROGRAM = "fn twice(n: integer) -> integer { n * 2 }\nfn main() { println(\"{twice(21)}\"); }\n"
+
+
+def _harness_images(env):
+    """The image pair `tests/selfhost.rs` hands the port's own tests: the image of a program with
+    `fn twice` and `fn main`, and a file that is no image.  One directory per loft, so a test's
+    environment, which its stage records are keyed by, is the same in every run."""
+    with _HARNESS_LOCK:
+        if not _HARNESS_MEMO:
+            with open(HARNESS_LOFT, "rb") as fh:
+                key = hashlib.sha256(fh.read() + HARNESS_PROGRAM.encode("utf-8")).hexdigest()[:16]
+            where = os.path.join(ROOT, "target", "selfhost-tools", f"harness-images-{key}")
+            if not os.path.isdir(where):
+                os.makedirs(os.path.dirname(where), exist_ok=True)
+                tmp = tempfile.mkdtemp(prefix=".harness-", dir=os.path.dirname(where))
+                prog = os.path.join(tmp, "prog.loft")
+                with open(prog, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(HARNESS_PROGRAM)
+                with open(os.path.join(tmp, "not.store"), "wb") as fh:
+                    fh.write(b"not a store")
+                r = subprocess.run([HARNESS_LOFT, "--emit-image", os.path.join(tmp, "prog.store"), prog],
+                                   env={**env, "LOFT_NO_CACHE": "1"}, capture_output=True, text=True)
+                if r.returncode != 0:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    sys.exit(f"loft --emit-image wrote no image for the port's tests: {r.stderr.strip()}")
+                try:
+                    os.rename(tmp, where)
+                except OSError:
+                    # Another check on this tree made it first.
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    if not os.path.isdir(where):
+                        raise
+            _HARNESS_MEMO.update({
+                "LOFT_SELFHOST_IMAGE": os.path.join(where, "prog.store"),
+                "LOFT_SELFHOST_NOT_AN_IMAGE": os.path.join(where, "not.store"),
+            })
+    return _HARNESS_MEMO
+
+
 def _base_cell_env_for(src, base_env):
     cenv = {**base_env, "LOFT_LEAK_CHECK": "1", "LOFT_NATIVE_LEAK_CHECK": "1",
             "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     if DIAGNOSTIC_ANN.search(src) is not None:
         cenv.pop("LOFT_NO_WARNINGS", None)
+    if "LOFT_SELFHOST_IMAGE" in src:
+        cenv.update(_harness_images(base_env))
     m = STORE_LIMIT_RE.search(src)
     if m:
         cenv["LOFT_STORE_LIMIT"] = m.group(1)
@@ -2282,6 +2326,8 @@ def main():
             return 0
     else:
         names = [n for i, n in enumerate(corpus) if i % shard[1] == shard[0]] if shard else corpus
+    global HARNESS_LOFT
+    HARNESS_LOFT = o.loft
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
