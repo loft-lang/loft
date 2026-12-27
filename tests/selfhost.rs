@@ -86,6 +86,7 @@ selfhost_files! {
     the_selfhost_kept_build_tests_pass => "kept_build_test.loft",
     the_selfhost_doc_tests_pass => "doc_test.loft",
     the_selfhost_site_tests_pass => "site_test.loft",
+    the_selfhost_keygen_tests_pass => "keygen_test.loft",
     the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
     the_selfhost_html_tests_pass => "html_test.loft",
     the_selfhost_optional_library_tests_pass => "optional_library_test.loft",

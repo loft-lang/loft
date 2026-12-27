@@ -3058,6 +3058,13 @@ pub fn chmod_exec(path: text) -> boolean {
   c_chmod_exec(path, path.size()) != 0
 }
 
+fn c_secret_file(path: text, plen: integer, n: integer) -> integer;
+#c "loft_crt_secret_file" "int64_t(const char*, int64_t, int64_t)"
+
+// Make the file `path` of `n` random bytes (32 at most) that only its owner reads; false when it is there
+// already, cannot be made, or the system is Windows.
+pub fn secret_file(path: text, n: integer) -> boolean { c_secret_file(path, path.size(), n) != 0 }
+
 fn c_own_file(path: text, plen: integer) -> integer;
 #c "loft_crt_own_file" "int64_t(const char*, int64_t)"
 

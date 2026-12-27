@@ -5229,6 +5229,40 @@ int64_t loft_crt_close_file(const char *path, int64_t plen) {
 #include <sys/file.h>
 #endif
 
+/* `n` (at most 32) bytes of the system's own chance in a new file only its owner reads: the file is made
+ * closed, so there is no moment another could look, and one that is there is left alone.  1, or 0 when it
+ * cannot be made.  Windows has no such file mode and answers 0. */
+int64_t loft_crt_secret_file(const char *path, int64_t plen, int64_t n) {
+#if defined(_WIN32)
+    (void) path;
+    (void) plen;
+    (void) n;
+    return 0;
+#else
+    if (!path || plen <= 0 || plen >= 4096 || n < 1 || n > 32) return 0;
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    unsigned char secret[32];
+    int from = open("/dev/urandom", O_RDONLY);
+    if (from < 0) return 0;
+    int64_t got = 0;
+    while (got < n) {
+        ssize_t r = read(from, secret + got, (size_t) (n - got));
+        if (r <= 0) break;
+        got += r;
+    }
+    close(from);
+    if (got < n) return 0;
+    int to = open(pb, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (to < 0) return 0;
+    int whole = write(to, secret, (size_t) n) == (ssize_t) n;
+    whole = close(to) == 0 && whole;
+    if (!whole) unlink(pb);
+    return whole;
+#endif
+}
+
 /* One build's claim on a file it is about to make, so that another build waits for it instead of
  * making it too: a handle the system gives back when the process ends, however it ends, so the
  * file a killed build leaves claims nothing.  Answers the handle, -1 while another build holds the
