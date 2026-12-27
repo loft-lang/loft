@@ -5014,6 +5014,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     "Need an iterable expression in a for statement"
                 );
             }
+            // The loop's scope closed with it, as the `for` statement closes its own here: left
+            // open, the enclosing loop's `finish_loop` stopped the compiler.
+            self.vars.finish_loop(loop_nr);
             self.finish_walk_replace(walk_active, None);
             self.skip_braced();
             // The poison of an error already reported, not `null`: a `null` element made the
