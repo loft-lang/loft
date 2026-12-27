@@ -754,8 +754,14 @@ impl Parser {
     /// `@FR-M-Absent` — is the value a `null` pattern stands for absent?  `x == null`'s own
     /// answer for a value of type `tp`, so the two cannot disagree.
     fn null_pattern_test(&mut self, value: Value, tp: &Type) -> Value {
+        // An element of a template's `vector<T?>` was read as the `T?` it holds.
+        let tp = &self.element_type(tp.clone());
         if tp.base().is_unknown() {
             return Value::Boolean(false); // the first pass has not read the declaration yet
+        }
+        if self.is_type_var_operand(tp) {
+            // `@FR-G-Mono` — each instance asks its own type, as it does for `x == null`.
+            return v_block(vec![value], tp.clone(), Self::TV_NULLTEST_EQ);
         }
         if let Some(test) = self.null_test(value.clone(), tp, false) {
             return test;
