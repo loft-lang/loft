@@ -1077,14 +1077,16 @@ fn count_sets_of(n: ir::Node, v: integer) -> integer {
 
 // The locals whose one real bind follows a null of
 // theirs on every pass (a null in an enclosing region, no loop between): such a local displaces
-// nothing at that bind, so the record-buffer pool does not count it as reassigned (loft#1643).
+// nothing at that bind, so the record-buffer pool does not count it as reassigned (loft#1643).  A
+// record literal is a null and then an `OpDatabase` that fills the local in place: the bind after
+// `c = Rec { … }` displaces that record, so such a local is not one of these.
 pub fn null_led_first_binds_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
-  w = NullLed { regions: [], next: 0, vars: [], nulls: [], reals: [], led: [], after: [] };
+  w = NullLed { database: scope_fn::def_nr(b, "OpDatabase"), regions: [], next: 0, vars: [], nulls: [], reals: [], led: [], after: [], filled_in_place: [] };
   null_led_node(b, w, n);
   out: vector<integer> = [];
   for v in w.vars {
     i = v#index;
-    if w.reals[i]! == 1 && w.led[i]! && !w.after[i]! {
+    if w.reals[i]! == 1 && w.led[i]! && !w.after[i]! && !scope_fn::has(w.filled_in_place, v) {
       out += [v];
     }
   }
@@ -1092,6 +1094,7 @@ pub fn null_led_first_binds_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
 }
 
 struct NullLed {
+  database: integer,
   // The open regions, each `id * 2 + is_loop`.
   regions: vector<integer>,
   next: integer,
@@ -1100,7 +1103,9 @@ struct NullLed {
   nulls: vector<vector<integer>>,
   reals: vector<integer>,
   led: vector<boolean>,
-  after: vector<boolean>
+  after: vector<boolean>,
+  // The locals an `OpDatabase` fills with no second `NdSet`.
+  filled_in_place: vector<integer>
 }
 
 fn null_led_region(b: ir::Bundle, w: NullLed, n: ir::Node, is_loop: boolean) {
@@ -1143,6 +1148,16 @@ fn null_led_node(b: ir::Bundle, w: NullLed, n: ir::Node) {
     null_led_node(b, w, c);
   }
   match u {
+    NdCall { def_nr: op, args: filled } => {
+      if op == w.database && len(filled) > 0 {
+        match scope_fn::unspan(filled[0]!) {
+          NdVar { n: v } => {
+            scope_scan::set_add(w.filled_in_place, v);
+          },
+          _ => {}
+        }
+      }
+    },
     NdSet { var, inner } => {
       i = scope_scan::position(w.vars, var);
       if i < 0 {
