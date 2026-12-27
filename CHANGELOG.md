@@ -702,6 +702,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**The closures of a loop pass run their drop hooks in reverse declaration order.**  Where one
+function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
+followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
+
 **A tuple returned with a text, a record or a collection holds its declared types.**  Such a tuple
 was not checked: `-> (integer, text) { (1, 5) }` compiled and then stopped or printed something
 else (#3151), `-> (float, text) { (n, "t") }` read the integer `n` as a float (#3153), and

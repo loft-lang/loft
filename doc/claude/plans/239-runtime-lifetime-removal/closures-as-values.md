@@ -80,6 +80,20 @@ divergent value):
 Everything else keeps its answer, and the defects the run-time mechanisms leave (s2, s3, x1,
 s7) become sound by construction.
 
+## Open: hooks that run later than `(H-Drop)` says
+
+The closures of a loop pass are released among themselves in reverse declaration order
+(loft#3152).  Two places still differ from `(H-Drop)`, because a copied closure is released apart
+from the frame's other locals.  V2 ends both: each name then owns its value and is released where
+it was declared.
+
+- **A plain local declared before a copied closure is released ahead of it**, in a loop and in a
+  function: `p = D { n: 1 }; a = mk(2); b = a;` runs `D1 D2`, and the rule says `D2 D1`.  The
+  release of `b` stands after the frame's own, which asks whether the record is still live
+  (`closure_keep_pass_end`).
+- **A pass left by `continue` or `break` does not release a copied closure.**  Its hooks run where
+  the next pass binds the names again, or at the function's end.
+
 ## Alternatives considered
 
 Six programs decide between the candidates; each is a row the 2273, 2747 or @PLN239 probe cells
