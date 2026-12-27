@@ -2823,7 +2823,19 @@ pub fn tuple_hint_type(e: el::El, tp: ir::TypeT) -> ir::TypeT {
   }
   match b {
     TyReference { n } => if n >= 0 && starts_with(el::def(e, n).name, "__tuple<") {
-      return ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] };
+      ms: vector<ir::TypeT> = [];
+      for a in el::def(e, n).attributes {
+        atp = a.typedef[0] ?? ir::TyVoid;
+        if is_nullable_wrapper(e, atp) {
+          pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(atp));
+          ms += [ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } }];
+        } else if a.nullable && !(atp is TyOptional) {
+          ms += [ir::TyOptional { inner: atp }];
+        } else {
+          ms += [atp];
+        }
+      }
+      return ir::TyTuple { elems: ms };
     },
     _ => {}
   }
