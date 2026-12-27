@@ -354,6 +354,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
     if a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a) {
       return;
     }
+    // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
+    ev = el_types::element_holder_var(e, tv);
+    if ev >= 0 {
+      pay = if is_nullable_wrapper(e, a) { el_ex_into::nullable_payload(e, el_types::struct_enum_def(a)) } else { -1 };
+      held = match el_types::base(a) { TyReference { n: ahn } => el_types::element_holder_var(e, ahn), _ => -1 };
+      bind_type_vars(e, ir::TyReference { n: ev, dep: [] }, if pay >= 0 { ir::TyReference { n: pay, dep: [] } } else if held >= 0 { ir::TyReference { n: held, dep: [] } } else { el_types::base(a) }, b, value);
+      return;
+    }
     picked = if p is TyOptional { el_types::base(a) } else { a };
     // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
     // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`: a
@@ -681,7 +689,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         return "";
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvelemread" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }

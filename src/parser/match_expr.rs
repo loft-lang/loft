@@ -2607,6 +2607,8 @@ impl Parser {
         if id == name {
             id = self.vars.loop_binding(name);
         }
+        // An element of a template's `vector<T?>` is read as the `T?` it holds.
+        let tp = &self.element_type(tp.clone());
         let v =
             self.vars
                 .loop_variable(crate::variables::VarName::written(&id), tp, &mut self.lexer);

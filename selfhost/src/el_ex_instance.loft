@@ -347,7 +347,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if !e.first_pass && el_dispatch::check_template_bounds(e, g, b!, e.at) {
     return -1;
   }
-  fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
+  // (The holder of a `vector<T?>`'s element is bound before `T`: its reads and writes are of the slot
+  // it names, and the `T?` around them takes `T`.)
+  held = [for ah in ab.vars if el_types::element_holder_var(e, ah) >= 0 { ah#index }];
+  rest = [for ah in ab.vars if el_types::element_holder_var(e, ah) < 0 { ah#index }];
+  fb = el_ex_generic::Binding { vars: [for i in held { ab.vars[i]! }] + b!.vars + [for i in rest { ab.vars[i]! }], types: [for i in held { ab.types[i]! }] + b!.types + [for i in rest { ab.types[i]! }], ok: true };
   if has_body(e, g) {
     for sh in fb.vars {
       if !el_ex_generic::stubs_resolve(e, code_of(tmpl), sh, fb.types[sh#index] ?? ir::TyVoid) {
@@ -1542,7 +1546,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
     NdFnRef { var: fw } => if fw == 65535 { return true; },
     NdBlock { block } => {
       nm = block[0].name;
-      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvtupleelem" || nm == "tvtuplebox" || nm == "tvcapture" || nm == "tvreduce" || nm == "tvselect" || nm == "tvnulleq" || nm == "tvnullne" || nm == "tvnullvalue" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
+      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvelemread" || nm == "tvtupleelem" || nm == "tvtuplebox" || nm == "tvcapture" || nm == "tvreduce" || nm == "tvselect" || nm == "tvnulleq" || nm == "tvnullne" || nm == "tvnullvalue" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
         return true;
       }
     },
@@ -1967,6 +1971,31 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         if vct >= 0 {
           return el_ex_record_answers::lower_view_copy(e, vars, bl, vct);
         }
+      }
+      // `Parser::TV_ELEM_READ`: the element of a `vector<T?>` read as its `T?` — a tagged slot by its
+      // payload, an enum's record by its own first word, any other as its slot holds it.
+      if bl.name == "tvelemread" && len(ops) == 1 {
+        rhs_er = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
+        rbs_er = if len(abounds) > 0 { abounds } else { [bound] };
+        er_tp = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_er, rbs_er);
+        if el_types::names_type_var(e, er_tp) {
+          bl.result = [er_tp];
+          bl.operators = ops;
+          return ir::NdBlock { block: [bl] };
+        }
+        er_slot = el_types::element_binding(e, er_tp);
+        saved_fp_er = e.first_pass;
+        e.first_pass = false;
+        er_out = ops[0]!;
+        if is_nullable_wrapper(e, er_slot) {
+          er_out = (el_ex_into::read_through_tag(e, vars, ex(ops[0]!, el_types::with_deps(er_slot, el_types::deps(er_tp)))) ?? ex(ops[0]!, er_tp)).code;
+        } else if el_types::struct_enum_def(er_slot) >= 0 {
+          er_kt = el::def(e, el_types::struct_enum_def(er_slot)).known_type;
+          er_place = if calls(e, el_ir::unspan(ops[0]!), "OpGetField") { ops[0]! } else { el::cl(e, "OpGetField", [ops[0]!, ir::NdInt { n: 0 }, ir::NdInt { n: er_kt }]) };
+          er_out = enum_slot_read(e, er_place, er_tp, vars);
+        }
+        e.first_pass = saved_fp_er;
+        return er_out;
       }
       if !is_tv_bound && bl.name == "tvtupleread" && len(ops) == 1 {
         trelems = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: tre0 } => tre0, _ => [] };

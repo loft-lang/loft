@@ -15093,7 +15093,8 @@ impl Data {
             Some((spelling, nr)) => format!("{spelling}?#{nr}"),
             None => format!("{name}?#0"),
         };
-        let holder = self.add_def(&name, lexer.pos(), DefType::Struct);
+        let pos = self.def(tv).position;
+        let holder = self.add_def(&name, &pos, DefType::Struct);
         self.set_returned(holder, Type::Reference(holder, Deps::none()));
         self.set_parent(holder, tv);
         holder
