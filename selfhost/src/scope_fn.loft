@@ -1171,3 +1171,25 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
     _ => false
   }
 }
+
+// Does an inline generator handle passed to `fn_nr` need a holder of its own (`@FR-G-Hold`)?
+pub fn inline_handle_needs_holder(b: ir::Bundle, fn_nr: integer) -> boolean {
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
+    return false;
+  }
+  d = b.data.definitions[fn_nr]!;
+  if d.name == "OpCoroutineNext" || d.name == "OpCoroutineExhausted" {
+    return true;
+  }
+  binds::loft_defined(b, fn_nr) && !(base(d.returned[0] ?? ir::TyVoid) is TyIterator)
+}
+
+// `trim_start_matches('_')`.
+pub fn strip_underscores(t: text) -> text {
+  i = 0;
+  #decreases len(t) - i
+  while i < len(t) && t[i] == '_' {
+    i += 1;
+  }
+  t[i..]
+}

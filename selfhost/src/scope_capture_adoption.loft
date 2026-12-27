@@ -230,16 +230,6 @@ fn drop_calls(n: ir::Node, pruned: vector<boolean>) -> ir::Node {
   }
 }
 
-// `trim_start_matches('_')`.
-pub fn strip_underscores(t: text) -> text {
-  i = 0;
-  #decreases len(t) - i
-  while i < len(t) && t[i] == '_' {
-    i += 1;
-  }
-  t[i..]
-}
-
 // A closure-record local of this frame: `___clos_N` of a `__closure_` record type, -1 for none.
 fn closure_record_of(b: ir::Bundle, f: ir::Function, w: integer) -> integer {
   if !scope_capture_builds::is_record_local(f, w) {
@@ -983,7 +973,7 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
 fn old_record(b: ir::Bundle, f: ir::Function, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdSet { var: t, inner } => {
-      if scope_fn::unspan(inner) is NdNull || t >= scope_fn::count(f) || !strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
+      if scope_fn::unspan(inner) is NdNull || t >= scope_fn::count(f) || !scope_fn::strip_underscores(scope_fn::name(f, t)).starts_with("oldrec") {
         return -1;
       }
       match scope_fn::base(scope_fn::tp(f, t)) {
