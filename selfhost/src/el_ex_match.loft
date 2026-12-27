@@ -1026,7 +1026,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           }
           result = el_types::with_deps(result, vjoined);
         }
-        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) {
+        // (A keyed collection as a record.)
+        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) || keyed_kind(el_types::base(result)) && keyed_kind(el_types::base(b.tp)) {
           joined = el_types::deps(result);
           for x2 in outside_deps(e, b.code, el_types::deps(b.tp)) {
             if !joined.contains(x2) {

@@ -105,7 +105,12 @@ impl Parser {
             // A lifetime-bearing tuple is boxed as a declared one is (`boxed_tuple_return`,
             // loft#1349): handed up bare, its text member is a `__ret_text_N` the callee cannot
             // free and the caller only copies from.
-            adopted = self.boxed_tuple_return(t.unrewritten().without_deps());
+            // `@FR-L-Null` — a tail read out of a `vector<S?>` element is typed as the slot it
+            // is stored in; what the lambda answers is the `S?` its author wrote (loft#3229).
+            // `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` answers the slot again.
+            let answer = t.unrewritten().without_deps();
+            let answer = self.data.slot_value_type(&answer).unwrap_or(answer);
+            adopted = self.boxed_tuple_return(answer);
             self.data.definitions[self.context as usize].returned = adopted.clone();
             // Remembered past the body, where `infer_ret_defs` is cleared: the late
             // buffer reservation between the passes admits a lambda only if its return

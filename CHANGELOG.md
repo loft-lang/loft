@@ -710,6 +710,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
+`map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
+wrong answer (#3229).
+
 **A closure built in a loop over a local that is bound again leaves nothing behind.**  Built as
 the argument of a call whose answer is used, `t = each(i, fn(n: integer) -> integer { rows[0]!.id + n })`,
 it kept one store per pass until the program ended (#3189).  A `return` out of such a loop stopped the

@@ -14021,6 +14021,23 @@ impl Data {
         }
     }
 
+    /// The `S?` a value has that is read from a slot typed `__nullable<S>`, or `None` for any
+    /// other type.  `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` knows none.
+    #[must_use]
+    pub fn slot_value_type(&self, tp: &Type) -> Option<Type> {
+        if !matches!(tp, Type::Enum(_, true, _))
+            || !self.is_nullable_wrapper(tp)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_ANSWERS_VALUE").is_some())
+        {
+            return None;
+        }
+        let payload = self.nullable_struct_payload(tp)?;
+        Some(Type::Optional(Box::new(Type::Reference(
+            payload,
+            Deps::none(),
+        ))))
+    }
+
     /// The two spellings of a nullable STRUCT, compared as one type: `τ?` written by the
     /// author (`Optional(Reference(S))`) against the synthetic enum the field rewrite
     /// produces (`Enum(__nullable<S>, true)`).

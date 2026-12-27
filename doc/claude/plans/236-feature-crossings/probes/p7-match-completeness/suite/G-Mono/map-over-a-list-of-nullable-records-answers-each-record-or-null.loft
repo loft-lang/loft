@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Mono — a short lambda given to `map` over a `vector<S?>` answers what its twin
+// `fn(e: S?) -> S?` does: the record or null.  @FR-L-Null: the slot a list keeps a nullable
+// record in is storage, and no type a lambda answers.
+// loft#3229 — the items came out empty, or as other data.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+
+struct R { a: integer }
+
+struct W { t: text, rs: vector<integer> }
+
+fn late(n: integer) -> R? { if n > 0 { R { a: n } } else { null } }
+
+fn wide(n: integer) -> W? { if n == 1 { return null; } W { t: "t{n}", rs: [n, n] } }
+
+fn three() -> vector<R?> { [late(0), late(1), late(2)] }
+
+#test
+fn test_the_item_itself() {
+  n = three();
+  m = map(n, |e| { e });
+  assert("{m}" == "[null,{{a:1}},{{a:2}}]" && len(m) == 3, "a function: {m}");
+  assert("{n.map(|e| { e })}" == "[null,{{a:1}},{{a:2}}]", "a method");
+  w: vector<W?> = [wide(0), wide(1), wide(2)];
+  assert("{map(w, |e| { e })}" == "[{{t:\"t0\",rs:[0,0]}},null,{{t:\"t2\",rs:[2,2]}}]", "with a text and a list");
+}
+
+#test
+fn test_the_answer_is_a_copy() {
+  n = three();
+  m = map(n, |e| { e });
+  n[1] = null;
+  m[2]!.a = 8;
+  assert("{m} {n}" == "[null,{{a:1}},{{a:8}}] [null,null,{{a:2}}]", "each its own: {m} {n}");
+}
+
+#test
+fn test_a_choice_and_a_name() {
+  n = three();
+  a = map(n, |e| { if e == null { null } else { e } });
+  assert("{a}" == "[null,{{a:1}},{{a:2}}]", "a choice: {a}");
+  b = map(n, |e| { x = e; x });
+  assert("{b}" == "[null,{{a:1}},{{a:2}}]", "a name: {b}");
+  c = map(n, |e| { e ?? R { a: 9 } });
+  assert("{c}" == "[{{a:9}},{{a:1}},{{a:2}}]", "a default: {c}");
+  d = map([1, 2], |j| { if j == 1 { n[1] } else { n[0] } });
+  assert("{d}" == "[{{a:1}},null]", "an item of another list: {d}");
+}
