@@ -661,7 +661,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       // the last lambda alone.
       any_of = false;
       for w in named.records {
-        if !scope_fn::has(scope_fn::depend(tp), w) {
+        if !scope_fn::has(scope_fn::deps(f, v), w) {
           any_of = true;
         }
       }

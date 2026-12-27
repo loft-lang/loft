@@ -164,6 +164,11 @@ Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through
 `place!` (`r.n! += 1`) is refused, its meaning not ruled.
 
+A closure over a `&fn(…)` parameter that the function gives another closure is refused by both, but
+by the port with a message of its own ("a lambda that captures a local of its function: of this
+type TyRefVar") and not with (L-CapName)'s, which names the line: `a_link_given_another` in
+`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+
 Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
 `selfhost/src/abstract_alias.loft`, with its test).
 
