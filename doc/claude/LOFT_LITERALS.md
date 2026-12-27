@@ -208,6 +208,13 @@ Giving `price` another closure is refused, since `sent` would not see it, and so
 another one, also in another block of the function.  Give the new closure a name of its own
 (`price2 = fn() -> integer { … }`).  Binding `price` more than once *before* `sent` is made is fine.
 
+**A captured name holds one closure's owner** (`@FR-L-CapName`).  After
+`price = if member { off } else { add }`, a closure that calls `price` is refused, and so is one over a
+name that holds a lambda on one run and a call's answer on another.  Give each closure a name and
+choose inside the closure that calls them:
+`twice = fn(x: integer) -> integer { if member { off(x) * 2 } else { add(x) * 2 } }`.  Calling
+`price` directly, or passing it on, is fine.
+
 **A named function inside a body** (`@FR-L-FnNested`).  `fn name(…) -> R { … }` inside a function
 or block is a local function: a lambda bound to `name` that may also call itself.  It captures
 what a lambda captures, may be passed on or returned, and needs no `;` after it:

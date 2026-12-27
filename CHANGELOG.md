@@ -89,6 +89,13 @@ own: `price2 = fn() { … }`.  A function with a `return` beside
 two such closures released what they hold twice, or left it in memory.  That is right now where
 `price` holds closures written there, or closures a call answered (#3075).
 
+**A closure cannot call a name that may hold another name's closure.**  After
+`price = if member { off } else { add }`, a closure over `price` could release `off` twice or leave
+it in memory, depending on where the function returned.  It is now refused, and so is a closure over
+a name that holds a closure written there on one run and one a call answered on another.  Make the
+choice inside: `twice = fn(x: integer) -> integer { if member { off(x) * 2 } else { add(x) * 2 } }`
+(#3224).
+
 **A closure cannot keep a part of a value that has no name, where releasing that value runs an
 `operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
 that was already released, or its `drop` was lost; a few such programs were right and are refused

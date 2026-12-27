@@ -229,6 +229,17 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  closure a chain of closures holds has one name, and which record releases it
                  is read off the text.  A bind AHEAD of the capture, and any bind of a name
                  whose closure captures no closure and is not captured, is free.
+  (L-CapName)    a captured name holds the closure of ONE owner.  REFUSED (@C217) is the capture
+                 of a name that some bind gives the closure another name holds (an alias, an arm
+                 of a branch, a parameter handed on), of a name that holds a closure written in
+                 this function on one run and one a call answered on another, of a `&` parameter
+                 this function gives another closure, and of a name a choice may leave the
+                 closure it held (`f = if c { f } else { … }`).  A function without captures
+                 belongs to nobody and may stand beside either.  The cure the refusal names is a
+                 name for each closure, with the choice inside the closure that calls them:
+                 `twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`.  That closure
+                 captures both, each under the name that owns it, so (L-CapOne) has a name for
+                 every store.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH
@@ -287,9 +298,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  whether it is returned or kept in the frame.  A SCALAR capture is copied into
                  each record (L-CapScalar) and is not shared.  The cures the refusal names: one
                  closure that takes a selector argument, or a struct that holds the value with
-                 plain methods.  A captured fn local that holds another local's closure, through
-                 an alias or a branch, shares THAT value: capturing `al` after `al = fwd` counts
-                 as capturing `fwd`, here and in (L-CapFields).
+                 plain methods.  A member that calls `fwd` on one side of a choice only captures
+                 `fwd` as well, here and in (L-CapFields).
   (L-CapFields)  two closure FIELDS of one struct that capture one shared value are REFUSED,
                  for the reason (L-CapTuple) gives: the fields are released apart — an
                  overwrite of one field releases that field's record alone — so no one of them
@@ -462,24 +472,20 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002, loft#3224)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
   the answer, called without a name, of a call that hands back the closure it was given or makes one
   (`either(c, n)()`: leaked), where `n` is a parameter, is captured, or writes what it captured (a
   local holding a factory's closure is handed over as a copy, `src/closure_copy.rs`); a lambda that answers a closure it captured (freed twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a parameter given to a
-  closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); in a loop pass, an
-  arm of a choice that binds its answer first (`a = if c { fwd } else { oth = made(i); oth }`,
-  where a lambda of the pass captures `a`),
-  leaked.  In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
+  closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a name a choice
+  may leave the closure it held, where nothing captures it (`f = if c { f } else { made(2) }`: leaked).
+  In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
   that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
   if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
   Where the closures only read it and answer a scalar or a text, each struct has a copy of its own.
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
-  x[0]! } }`, leaked).  A captured name that holds closures of different origins (a lambda or a
-  call's answer, or the closure of another name: `f = if c { one } else { other }`), in a function
-  that also returns beside the closure that captured it (loft#3224): freed twice, leaked, or read <!-- doc-lint: ok -->
-  after free.  Without that second return these are right.  The workaround: a name of its own, bound once, for each closure, and for the
+  x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 - **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->

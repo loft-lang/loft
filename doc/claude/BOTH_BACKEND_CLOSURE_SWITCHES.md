@@ -197,3 +197,6 @@ release the record of the closure its own returned value builds (`free_vars::bui
 another closure captured, or one that holds a closure over a closure, be given another closure
 (`kept_closure::rebound_closure_refusals`).  Guard
 `L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.
+**`LOFT_NO_MIXED_CLOSURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a closure capture a name that
+may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
+`L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
