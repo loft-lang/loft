@@ -607,7 +607,11 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         }
         abl = acoll!;
       }
-      abl.operators[-1] = deliver_arms(e, vars, atail, al, arec);
+      adeliv = deliver_arms(e, vars, atail, al, arec);
+      if el_ex_copy::returns_in([adeliv]) > 0 {
+        adeliv = el_ex_base::rename_var(mid_deliver(e, vars, adeliv, al, arec), rb, al);
+      }
+      abl.operators[-1] = adeliv;
       if all_self && len(abl.operators) > 0 {
         abl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: al }]), abl.operators[0]] };
       }
@@ -654,6 +658,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         }
       }
       rdeliv = deliver_arms(e, vars, rtail, vb, rrec);
+      if el_ex_copy::returns_in([rdeliv]) > 0 {
+        rdeliv = el_ex_base::rename_var(mid_deliver(e, vars, rdeliv, vb, rrec), rb, vb);
+      }
       if rmwrap != null {
         rmb = rmwrap!;
         rmb.operators[-1] = el_ir::respan(rmb.operators[-1]!, rdeliv);
@@ -2536,6 +2543,9 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   // first statement inside that `Insert` — whether it kept `__retbuf` or was renamed.)
   null_head = !(result is TyOptional) && written_null_arm(e, tail_syntax(e, vars.body)) && len(bl.operators) > 0;
   delivered = deliver_arms(e, vars, tail, dbuf, rec);
+  if el_ex_copy::returns_in([delivered]) > 0 {
+    delivered = el_ex_base::rename_var(mid_deliver(e, vars, delivered, dbuf, rec), rb, dbuf);
+  }
   answered = el_types::with_deps(el_types::without_deps(el_types::base(result)), borrowed);
   if mwrap != null {
     mb = mwrap!;
