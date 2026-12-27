@@ -315,12 +315,53 @@ def _proc(cmd, env, timeout, cwd=None):
     return rc, out, err
 
 
+RUNNING = {}  # what a worker is at -> when it began
+
+
 def _timed(name, phase, fn, *a, **kw):
     """`fn(*a, **kw)`, with the commands it runs filed under `name` for `--timings`."""
-    if not step_timings.on():
-        return fn(*a, **kw)
-    with step_timings.program(name, phase):
-        return fn(*a, **kw)
+    RUNNING[name] = time.monotonic()
+    try:
+        if not step_timings.on():
+            return fn(*a, **kw)
+        with step_timings.program(name, phase):
+            return fn(*a, **kw)
+    finally:
+        RUNNING.pop(name, None)
+
+
+class Progress:
+    """Says how far a long run is, a line a minute, with what has been running for a minute or
+    more: a run that is cut off has then named the program it was at.  A run under a minute says
+    nothing."""
+
+    EVERY = 60
+
+    def __init__(self, what, total):
+        self.what, self.total, self.done = what, total, 0
+        self.began = time.monotonic()
+        self.stop = threading.Event()
+
+    def line(self):
+        now = time.monotonic()
+        slow = sorted(((now - t, n) for n, t in list(RUNNING.items()) if now - t >= self.EVERY), reverse=True)
+        at = "; ".join(f"{_short(n)} for {s:.0f} s" for s, n in slow)
+        return f"{(now - self.began) / 60:.0f} min: {self.done} of {self.total} {self.what}" + (f"; at {at}" if at else "")
+
+    def _run(self):
+        while not self.stop.wait(self.EVERY):
+            print(self.line(), flush=True)
+
+    def __enter__(self):
+        threading.Thread(target=self._run, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+
+
+def _short(name):
+    return name if len(name) < 160 else name[:157] + "..."
 
 
 def _chunk_name(chunk):
@@ -343,7 +384,30 @@ def bound_memory():
         resource.setrlimit(resource.RLIMIT_AS, (limit if hard < 0 else min(limit, hard), hard))
 
 
+class Budget:
+    """`--budget`: the seconds a whole run may take.  Once they are over no command starts, the
+    running ones end, and each program without a verdict is named, so that a run which a CI job
+    would cut off gives the verdicts it has."""
+
+    ends = None
+
+    def start(self, seconds):
+        self.ends = time.monotonic() + seconds if seconds else None
+
+    def over(self):
+        return self.ends is not None and time.monotonic() >= self.ends
+
+    def bound(self, timeout):
+        return timeout if self.ends is None else max(1, min(timeout, self.ends - time.monotonic()))
+
+
+BUDGET = Budget()
+
+
 def _proc_untimed(cmd, env, timeout, cwd=None):
+    if BUDGET.over():
+        return -9, "", "timeout"
+    timeout = BUDGET.bound(timeout)
     with subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -1886,7 +1950,7 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
                 need_elab.append((f, libs))
         if need_elab:
             m1_path = os.path.join(chunk_dir, "m1.tsv")
-            btimeout = max(timeout, 5 * len(need_elab))
+            btimeout = min(timeout, WARM_UP_LIMIT)
             rc_el, _, _ = _proc(
                 [elab_exe, "--batch-tests", chunk_dir, m1_path, std, *(f for f, _ in need_elab)],
                 tool_env, btimeout, cwd=run_cwd,
@@ -1934,8 +1998,7 @@ def _prewarm_non_plain_chunk(chunk, run_cwd, cenv_base, loft, elab_exe, mid_exe,
         with open(m1_mid, "w", encoding="utf-8", newline="\n") as mfh:
             for _, _, _, _, rline in need_mid:
                 mfh.write(rline + "\n")
-        btimeout = max(timeout, 30 * len(need_mid))
-        rc_m, _, _ = _proc([mid_exe, "--batch-close", m1_mid, m2_mid, std], tool_env, btimeout, cwd=run_cwd)
+        rc_m, _, _ = _proc([mid_exe, "--batch-close", m1_mid, m2_mid, std], tool_env, min(timeout, WARM_UP_LIMIT), cwd=run_cwd)
         if rc_m == 0 and os.path.isfile(m2_mid):
             with open(m2_mid, encoding="utf-8", errors="replace") as mfh:
                 m2_lines = [ln for ln in mfh.read().splitlines() if ln.strip()]
@@ -2020,6 +2083,19 @@ def _prewarm_legacy_plain_chunk(chunk, libs, loft, elab_exe, std, tmp, front_env
         shutil.rmtree(chunk_dir, ignore_errors=True)
 
 
+# The seconds one step of a warm-up batch may take.  A batch of ordinary cells takes under a
+# minute a step; one that does not end holds up the check of every program, and its work is done
+# again there.
+WARM_UP_LIMIT = 150
+
+
+def _reads_the_compiler(f):
+    """Is `f` a test of the loft-written compiler itself?  It elaborates that compiler's sources,
+    minutes of work beside which the load of the standard library, all a batch saves, is nothing."""
+    rel = os.path.relpath(f, ROOT).replace(os.sep, "/")
+    return rel.startswith(("selfhost/", "lib/loft_"))
+
+
 def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jobs, skip_cgen_on_hold):
     """Amortize `std.store` loading across multi-file batches before the per-file check pool."""
     if not stages or not verdict_cache.enabled() or len(file_paths) < 4:
@@ -2030,7 +2106,7 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
     np_groups = {}
     lp_groups = {}
     for f in file_paths:
-        if not os.path.isfile(f):
+        if not os.path.isfile(f) or _reads_the_compiler(f):
             continue
         try:
             with open(f, encoding="utf-8", errors="replace") as fh:
@@ -2089,12 +2165,17 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
                     _timed, _chunk_name(chunk), "prewarm",
                     _prewarm_legacy_plain_chunk, chunk, arg1, loft, elab_exe, std, tmp, front_env, timeout,
                 ))
-        for fut in cf.as_completed(futs):
-            fut.result()
+        with Progress("warm-up batches done", len(futs)) as said:
+            for fut in cf.as_completed(futs):
+                fut.result()
+                said.done += 1
 
 
 def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheable_cgen=True, skip_cgen_on_hold=False, stages=None):
     """(interpreter verdict, compiler verdict): `agree`/`pass` when the half holds, else what it read."""
+    if BUDGET.over():
+        return "not reached", "not reached"
+    timeout = BUDGET.bound(timeout)
     if not os.path.isfile(f):
         return "missing: not in the suite this tree pins", "missing"
     if _is_legacy_plain(f, suite):
@@ -2314,6 +2395,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 16))
     ap.add_argument("--timeout", type=int, default=int(os.environ.get("LOFT_CHECK_TIMEOUT") or 300),
                     help="seconds one program may take; LOFT_CHECK_TIMEOUT gives a slower machine more")
+    ap.add_argument("--budget", type=int, default=0, metavar="SECONDS",
+                    help="end the run after SECONDS with the verdicts it has, and fail naming the programs without one; "
+                         "a CI job gives less than its own limit, past which nothing would be said")
     ap.add_argument("--shard", default=None, help="K/N: check one of N parts of the defined corpus, a program's part by a hash of its path")
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")
@@ -2352,8 +2436,11 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
+    BUDGET.start(o.budget)
     if o.timings or o.timings_tsv:
         step_timings.enable()
+        if o.timings_tsv:
+            step_timings.stream(o.timings_tsv)
     # Helpers run the binary from other directories (a program's own, a scratch one).
     o.loft = os.path.abspath(o.loft)
     if o.no_verdict_cache:
@@ -2496,6 +2583,7 @@ def main():
             if STATS.on:
                 verdict_cache.OBSERVER = STATS.note
         results = {}
+        not_reached = []
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
@@ -2507,10 +2595,20 @@ def main():
                     cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,
                 ): n
-                for n in names
+                # The compiler's own tests are the long ones: begun last, one of them alone would
+                # keep the run going.
+                for n in sorted(names, key=lambda n: not _reads_the_compiler(target_paths[n]))
             }
-            for fut in cf.as_completed(futs):
-                results[futs[fut]] = fut.result()
+            with Progress("programs checked", len(futs)) as said:
+                for fut in cf.as_completed(futs):
+                    n, verdict = futs[fut], fut.result()
+                    said.done += 1
+                    if BUDGET.over() and verdict != ("agree", "pass"):
+                        not_reached.append(n)
+                        continue
+                    results[n] = verdict
+                    if verdict != ("agree", "pass") and n not in known_fails:
+                        print(f"not right\t{n}\tinterpreter: {verdict[0]}\tcompiler: {verdict[1]}", flush=True)
         own = {}
         if by:
             with cf.ThreadPoolExecutor(o.jobs) as ex:
@@ -2555,6 +2653,8 @@ def main():
         print(f"FAIL\t{n}\tcompiled by your loft: {own[n]} (the loft of {by[2][:10]} answers alike both ways)")
     if unexpected:
         print(f"where the two implementations part: make lil-diff P={unexpected[0]}  (DEBUG_LOFT_IN_LOFT.md)")
+    for n in sorted(not_reached):
+        print(f"NOT REACHED\t{n}\tthe {o.budget} s of --budget were over")
     for n in fixed:
         old_fr, old_co = known_fails[n]
         print(f"FIXED\t{n}\twas interpreter: {old_fr}\tcompiler: {old_co}")
@@ -2566,7 +2666,7 @@ def main():
     if not cand_args and not o.only_failing and not shard and o.no_verdict_cache:
         scratch.prune_shared_native_cache(ROOT, env)
 
-    if o.write and not shard:
+    if o.write and not shard and not not_reached:
         if cand_args or o.only_failing:
             updated = {k: v for k, v in known_fails.items() if k in corpus_set and k not in results}
             for n, (fr, co) in results.items():
@@ -2580,6 +2680,7 @@ def main():
 
     suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""
     extra = f", {len(skipped)} skipped" if skipped else ""
+    extra += f", {len(not_reached)} not reached" if not_reached else ""
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
     if by:
@@ -2592,7 +2693,7 @@ def main():
     if audit and audit[1]:
         print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
         return 1
-    return 1 if unexpected or own else 0
+    return 1 if unexpected or own or not_reached else 0
 
 
 if __name__ == "__main__":
