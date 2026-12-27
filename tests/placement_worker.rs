@@ -322,3 +322,61 @@ fn a_library_that_cannot_load_is_reported_against_its_name() {
         }
     }
 }
+
+/// A finding only the library's author can cure does not stop the programs that use it: the
+/// worker loads the library without judging its manifest, whatever the finding, and the
+/// author's own check still reports it.
+#[test]
+fn a_finding_for_the_author_does_not_stop_the_worker() {
+    let dir = scratch("authorfinding");
+    let pkg = library(
+        &dir,
+        "oldfloor",
+        "pub fn twice(a: integer) -> integer { a * 2 }\n",
+    );
+    let consumer = dir.join("consumer.loft");
+    fa::write(
+        &consumer,
+        "use oldfloor::*;\nfn main() { println(\"{twice(21)}\"); }\n",
+    )
+    .expect("write consumer");
+    let loft = |args: &[&std::ffi::OsStr]| {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .args(args)
+            .env("LOFT_TIMEOUT", "120")
+            .output()
+            .expect("run loft");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let source = pkg.join("src").join("oldfloor.loft");
+    for (extra, code) in [
+        ("", "manifest-name-above-floor"),
+        ("sped = 3\n", "unknown-manifest-name"),
+    ] {
+        fa::write(
+            pkg.join("loft.toml"),
+            format!(
+                "[package]\nname = \"oldfloor\"\nversion = \"0.1.0\"\nloft = \">=2026.6.0\"\n\n\
+                 [library]\nplacement = \"process\"\n{extra}"
+            ),
+        )
+        .expect("write manifest");
+        for mode in ["--interpret", "--native"] {
+            let (out, err) = loft(&[
+                mode.as_ref(),
+                "--lib".as_ref(),
+                dir.as_os_str(),
+                consumer.as_os_str(),
+            ]);
+            assert_eq!(out, "42\n", "{mode} with {code}: {err}");
+        }
+        let (out, err) = loft(&["--check".as_ref(), source.as_os_str()]);
+        assert!(
+            out.contains(code) || err.contains(code),
+            "the author's own check reports {code}: {out}{err}"
+        );
+    }
+}
