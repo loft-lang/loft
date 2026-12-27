@@ -602,6 +602,9 @@ pub struct Vars {
   pub empty_tail: integer = -1,
   // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
   pub present_place: integer = -1,
+  // The place the last scalar `place op= e` read and wrote, as read, and its type.
+  pub compound_place: ir::Node = ir::NdNull,
+  pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the

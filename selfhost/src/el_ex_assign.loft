@@ -2428,7 +2428,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         vars.present_place = bin!;
         done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
         vars.present_place = outer_present;
-        return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present.code, done.code), done.tp) };
+        return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present, done.code), done.tp) };
       },
       _ => {}
     }
@@ -2545,11 +2545,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             target = din!;
           } else {
             _ = el_vars::create_unique(vars, "_ncc", count_type(e));
+            vars.compound_place = ir::NdNull;
             dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
             if op == "=" || e.first_pass {
               return dw;
             }
-            dseeded = el_ex_bind::discharge_seeded(e, dw.code);
+            dseeded = el_ex_bind::discharge_seeded(e, vars, dw.code);
             if dseeded == null {
               el::refuse(e, "a compound assignment through a `?` discharge of this element");
               return ex(ir::NdNull, ir::TyVoid);

@@ -1346,8 +1346,8 @@ fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
 // `done`, a compound assignment to a place, behind the halt of `present`, the read of that place
 // through `!` (`postfix`'s "ncr" block): the place is tested where it stands, through the `__place_N`
 // that `done` binds first where its addressing calls something, so it is addressed once.
-pub fn halts_before(e: el::El, vars: el_vars::Vars, present: ir::Node, done: ir::Node) -> ir::Node {
-  read = match present { NdBlock { block } => if block[0].name == "ncr" { block[0].operators } else { [] }, _ => [] };
+pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node) -> ir::Node {
+  read = match present.code { NdBlock { block } => if block[0].name == "ncr" { block[0].operators } else { [] }, _ => [] };
   if len(read) < 2 {
     return done;
   }
@@ -1364,13 +1364,18 @@ pub fn halts_before(e: el::El, vars: el_vars::Vars, present: ir::Node, done: ir:
   match read[0]! {
     NdSet { var: held, inner: at } => {
       where = at;
-      match el_ir::unspan(at) {
-        NdCall { def_nr, args } => if place >= 0 && len(args) > 0 {
-          where = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: place }] + args[1..] };
-        },
-        _ => {}
+      if place >= 0 && (struct_ref(e, el_types::base(present.tp)) >= 0 || el_types::struct_enum_def(el_types::base(present.tp)) >= 0) {
+        // (A record's `__place_N` is the record, any other value's the holder it is read from.)
+        where = ir::NdVar { n: place };
+      } else {
+        match el_ir::unspan(at) {
+          NdCall { def_nr, args } => if place >= 0 && len(args) > 0 {
+            where = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: place }] + args[1..] };
+          },
+          _ => {}
+        }
       }
-      if place < 0 && el_ex_into::any_user_call(e, [where]) {
+      if el_ex_into::any_user_call(e, [where]) {
         el::refuse(e, "a compound assignment through a `!` on a place whose addressing calls something");
         return done;
       }

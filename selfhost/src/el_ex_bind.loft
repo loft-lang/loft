@@ -30,6 +30,7 @@ use el_ex_place_write;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_binary;
 use el_ex_if;
 use el_ex_match;
 use el_ex_literal;
@@ -325,10 +326,28 @@ fn tail_reads_the_closure(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
   }
 }
 
+// `discharge_seed` for a place of a scalar that is no `integer`, `float` or `text` — a narrow
+// integer, a `single`, a `character`: the type's default is written where the place is null, right
+// before the write.  Null where the compound recorded no such place.
+fn scalar_seeded(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) -> ir::Node? {
+  place = vars.compound_place;
+  base = el_types::base(el_types::peel_link(vars.compound_type));
+  if (place is NdNull) || !el_convert::plain_scalar(base) || len(items) == 0 {
+    return null;
+  }
+  store = el_ex_place::place_write(e, place, el_ex_null::scalar_default(e, base));
+  there = el_ex_binary::present_check(e, vars, place, base, false, false);
+  if store == null || there == null {
+    return null;
+  }
+  seed = el_ir::v_if(el::cl(e, "OpNot", [there!]), store!, ir::NdInsert { items: [] });
+  ir::NdInsert { items: items[..-1] + [seed, items[-1]!] }
+}
+
 // `discharge_seed` for an integer element's compound (`OpSetInt(P, 0, …)`): the seed
 // `if OpNot(OpConvBoolFromInt(OpGetInt(P, 0))) OpSetInt(P, 0, 0) else {}` goes right before the
 // write, after any place setup.  Null for another shape.
-pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
+pub fn discharge_seeded(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node? {
   items: vector<ir::Node> = match code { NdInsert { items: di } => di, _ => [code] };
   if len(items) == 0 {
     return code;
@@ -347,7 +366,7 @@ pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
       is_flt_s = nm == "OpSetFloat" && len(args) == 3;
       is_txt_s = (nm == "OpSetText" || nm == "OpSetTextReplace") && len(args) == 3;
       if !is_int_s && !is_flt_s && !is_txt_s {
-        return null;
+        return scalar_seeded(e, vars, items);
       }
       acc = args[0]!;
       off = args[1]!;
