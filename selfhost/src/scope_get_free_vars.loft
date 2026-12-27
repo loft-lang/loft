@@ -1112,7 +1112,9 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
       db = scope_drops::delivered_binding(f, v);
       if db >= 0 {
         bs = scope_scan::get(s.var_scope, db);
-        binding_ended = bs >= 0 && bs != s.scope && !scope_fn::has(s.stack, bs);
+        // (Nor where the walk has not reached the binding yet: an exit in front of the call that
+        // fills the buffer finds nothing delivered.)
+        binding_ended = if bs < 0 { !scope_fn::is_argument(f, db) } else { bs != s.scope && !scope_fn::has(s.stack, bs) };
       }
     }
     if !is_buffer && !binding_ended {
