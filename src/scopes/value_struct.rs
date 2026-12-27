@@ -7,6 +7,7 @@
 
 use crate::data::{Data, DefType, Deps, Type, Value, v_if};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use crate::variables::Function;
 
 /// @PLN101 — ISOLATED value-struct copy pass. A `value struct` is an ordinary
 /// `Type::Reference` record (marked only by `Data.value_structs`); the ONLY behavioural
@@ -31,11 +32,6 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
     if op_database == u32::MAX || op_copy_record == u32::MAX || op_conv_bool_from_ref == u32::MAX {
         return;
     }
-    let ops = VsCopyOps {
-        database: op_database,
-        copy_record: op_copy_record,
-        conv_bool_from_ref: op_conv_bool_from_ref,
-    };
     for &d_nr in fresh {
         // A cascade's element binds are walk positions over the record's own members, which it
         // releases (or fills) where they live; a copy made one a second value, released by the
@@ -57,19 +53,21 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         // alias edges so mutating one co-alias taints the shared backing. A value-struct view-bind
         // is left as a zero-cost view iff neither the local nor any base variable is tainted.
         let tainted = vs_scope_taint(std::slice::from_ref(&code), data);
+        let read_behind = read_behind_a_coalesce(&code, &data.def(d_nr).variables);
+        let ops = VsCopyOps {
+            database: op_database,
+            copy_record: op_copy_record,
+            conv_bool_from_ref: op_conv_bool_from_ref,
+            null_ref: data.def_nr("OpNullRefSentinel"),
+            body: &body_snapshot,
+            read_behind: &read_behind,
+        };
         let mut cleared: Vec<u16> = Vec::new();
-        vs_copy_walk(
-            &mut code,
-            data,
-            d_nr,
-            ops,
-            &tainted,
-            &mut cleared,
-            &body_snapshot,
-        );
+        vs_copy_walk(&mut code, data, d_nr, ops, &tainted, &mut cleared);
         if cleared.is_empty() {
             continue;
         }
+        null_copies_first(&mut code, &cleared, &read_behind);
         data.definitions[d_nr as usize].code = code;
         // Clear each copied local's VIEW dep so it frees as an owned store (no leak, no
         // double-free): the local now owns a fresh copy, not a borrow into the source.
@@ -91,6 +89,49 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
             data.definitions[d_nr as usize].variables.clear_skip_free(v);
         }
     }
+}
+
+/// The locals whose store the block of a `??` may answer where its subject is a view: the holder of
+/// the subject, and each local bound inside the subject that the holder reads (`(if e is Has { v }
+/// { v } else { null }) ?? d`).
+fn read_behind_a_coalesce(code: &Value, vars: &Function) -> HashSet<u16> {
+    let mut out = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Set(h, subject) = n.unspan()
+            && vars.label(*h).starts_with("__ncc_")
+            && vars.is_skip_free(*h)
+        {
+            out.insert(*h);
+            let read = vars.tp(*h).depend();
+            subject.walk(&mut |m| {
+                if let Value::Set(v, _) = m.unspan()
+                    && read.contains(v)
+                {
+                    out.insert(*v);
+                }
+            });
+        }
+    });
+    out
+}
+
+/// Null at the head of the body each of the `copied` locals that is `read_behind` the block of a `??`.
+///
+/// The statement around the block reads the record behind its answer.  A local that only views ends
+/// with the block, for it releases nothing.  One that owns a copy ends with the function, as the
+/// holder of a call's answer does (`@FR-H-FreeAll`): released at the block's end, the copy was gone
+/// before it was read.  In a loop it still holds the copy of the pass before, which `vs_copy_walk`
+/// releases ahead of the next.
+fn null_copies_first(code: &mut Value, copied: &[u16], read_behind: &HashSet<u16>) {
+    let Value::Block(body) = code.unspan_mut() else {
+        return;
+    };
+    let nulls: Vec<Value> = copied
+        .iter()
+        .filter(|v| read_behind.contains(v))
+        .map(|&v| Value::Set(v, Box::new(Value::Null)))
+        .collect();
+    body.operators.splice(0..0, nulls);
 }
 
 /// The temp `vs_copy_walk` binds a value-struct copy's SOURCE to, so it is evaluated once.
@@ -343,25 +384,29 @@ fn vs_scope_taint(ops: &[Value], data: &Data) -> HashSet<u16> {
 /// `OpConvBoolFromRef` is the presence test that decides whether either runs at all
 /// (`@FR-B-Copy` over `@FR-L-Null` — a copy of an absent value is absent).
 #[derive(Clone, Copy)]
-struct VsCopyOps {
+struct VsCopyOps<'a> {
     database: u32,
     copy_record: u32,
     conv_bool_from_ref: u32,
+    null_ref: u32,
+    /// The body as it was before the walk.
+    body: &'a Value,
+    /// See [`read_behind_a_coalesce`].
+    read_behind: &'a HashSet<u16>,
 }
 
 fn vs_copy_walk(
     node: &mut Value,
     data: &mut Data,
     d_nr: u32,
-    ops: VsCopyOps,
+    ops: VsCopyOps<'_>,
     tainted: &HashSet<u16>,
     cleared: &mut Vec<u16>,
-    body: &Value,
 ) {
     match node {
         Value::Set(v, rhs) => {
             let vv = *v;
-            vs_copy_walk(rhs, data, d_nr, ops, tainted, cleared, body);
+            vs_copy_walk(rhs, data, d_nr, ops, tainted, cleared);
             // A `&` link names the place it is given — a local spelled `r = &v[0]`, or the
             // carrier of a place handed to a `&` parameter — so its bind copies nothing
             // (`@FR-B-Ref-Intro`, `@FR-B-Ref-Lvalue`); copied, the writes through it went to
@@ -381,7 +426,7 @@ fn vs_copy_walk(
                 // identical to a copy — so skip the copy and keep the reference-struct-cheap view.
                 let mut affected: HashSet<u16> = HashSet::default();
                 affected.insert(vv);
-                vs_base_vars(rhs, data, body, &mut affected);
+                vs_base_vars(rhs, data, ops.body, &mut affected);
                 let needs_copy = affected.iter().any(|x| tainted.contains(x));
                 if !needs_copy {
                     return;
@@ -402,9 +447,17 @@ fn vs_copy_walk(
                 // the test and the copy would run `v[f()]`'s `f` twice.
                 //
                 let src_tmp = vs_source_temp(data, d_nr, vv, &source);
+                // A null written to a local that is in scope already is dropped, so a local that
+                // outlives the pass of a loop is given its null as a value: that releases the copy
+                // of the pass before, its hook with it.
+                let empty = if ops.read_behind.contains(&vv) {
+                    Value::Call(ops.null_ref, vec![])
+                } else {
+                    Value::Null
+                };
                 *node = Value::Insert(vec![
                     Value::Set(src_tmp, Box::new(source)),
-                    Value::Set(vv, Box::new(Value::Null)),
+                    Value::Set(vv, Box::new(empty)),
                     v_if(
                         Value::Call(ops.conv_bool_from_ref, vec![Value::Var(src_tmp)]),
                         Value::Insert(vec![
@@ -422,7 +475,7 @@ fn vs_copy_walk(
         }
         Value::Block(b) => {
             for op in &mut b.operators {
-                vs_copy_walk(op, data, d_nr, ops, tainted, cleared, body);
+                vs_copy_walk(op, data, d_nr, ops, tainted, cleared);
             }
         }
         Value::Loop(b) => {
@@ -430,34 +483,34 @@ fn vs_copy_walk(
             // view read inside the loop, only an in-body mutation/escape does.
             let loop_taint = vs_scope_taint(&b.operators, data);
             for op in &mut b.operators {
-                vs_copy_walk(op, data, d_nr, ops, &loop_taint, cleared, body);
+                vs_copy_walk(op, data, d_nr, ops, &loop_taint, cleared);
             }
         }
         Value::Insert(items) => {
             for item in items {
-                vs_copy_walk(item, data, d_nr, ops, tainted, cleared, body);
+                vs_copy_walk(item, data, d_nr, ops, tainted, cleared);
             }
         }
         Value::If(c, t, e) => {
-            vs_copy_walk(c, data, d_nr, ops, tainted, cleared, body);
-            vs_copy_walk(t, data, d_nr, ops, tainted, cleared, body);
-            vs_copy_walk(e, data, d_nr, ops, tainted, cleared, body);
+            vs_copy_walk(c, data, d_nr, ops, tainted, cleared);
+            vs_copy_walk(t, data, d_nr, ops, tainted, cleared);
+            vs_copy_walk(e, data, d_nr, ops, tainted, cleared);
         }
         Value::Return(x) | Value::Drop(x) => {
-            vs_copy_walk(x, data, d_nr, ops, tainted, cleared, body);
+            vs_copy_walk(x, data, d_nr, ops, tainted, cleared);
         }
         Value::Call(_, args) => {
             for a in args {
-                vs_copy_walk(a, data, d_nr, ops, tainted, cleared, body);
+                vs_copy_walk(a, data, d_nr, ops, tainted, cleared);
             }
         }
         Value::Iter(_, a, b, c) => {
-            vs_copy_walk(a, data, d_nr, ops, tainted, cleared, body);
-            vs_copy_walk(b, data, d_nr, ops, tainted, cleared, body);
-            vs_copy_walk(c, data, d_nr, ops, tainted, cleared, body);
+            vs_copy_walk(a, data, d_nr, ops, tainted, cleared);
+            vs_copy_walk(b, data, d_nr, ops, tainted, cleared);
+            vs_copy_walk(c, data, d_nr, ops, tainted, cleared);
         }
         Value::Span(b) => {
-            vs_copy_walk(&mut b.1, data, d_nr, ops, tainted, cleared, body);
+            vs_copy_walk(&mut b.1, data, d_nr, ops, tainted, cleared);
         }
         _ => {}
     }
