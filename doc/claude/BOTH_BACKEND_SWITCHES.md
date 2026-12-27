@@ -850,6 +850,13 @@ and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_l
 results, and every sweep that ends it drops them.  The records report a leak ("the results of a
 `par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
 
+**`LOFT_NO_PAR_ARM_DROP=1`** (`@FR-C-Par`, `@FR-O-Complete`, default-ON, the scope pass, BOTH
+backends) leaves the results of every `par` loop inside an arm of a `parallel { }` block standing:
+an outer `par` loop in that arm then reads the inner loop's rows, and a compiled program loses the
+memory of each loop.  The sweeps above do not walk an arm, so `end_par_rows` (`convert.rs`) places
+the drops there.  The records report a leak ("the results of a `par` loop standing"); guard
+`loft-suite/rules/concurrency/C-Par/3211-…`.
+
 **`LOFT_NO_PAR_PACK=1`** (`@FR-C-Adopt`, default-ON, at lowering, BOTH backends) hands over a store
 per row of a `par` loop whose worker answers a record or a vector, so a loop of more rows than the
 store table has numbers stops.  The cure is `variants::par_packed_type`: each worker packs its rows
