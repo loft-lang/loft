@@ -1539,8 +1539,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (…or what a call without a loft body reads out of a local, `return doc.field("p")`.)
   native_src = el_ex_base::native_view_of_local(e, vars, x, v.tp);
   // (…or a part of a temporary that a call with no loft body answered, `json_parse(raw).item(1)`:
-  // read as it stands, its temporary lifted by the scope pass.)
-  part_src = el_ex_tail_view::views_a_temporary(e, vars, x);
+  // read as it stands, its temporary lifted by the scope pass.  A field or an element of an answer,
+  // `f(o).inner`, is a projection: its root call is bound and the copy tested, loft#2006.)
+  part_src = !el_ex_copy::record_read(e, x) && el_ex_tail_view::views_a_temporary(e, vars, x);
   if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src || native_src || part_src) {
     src = x;
     pre: vector<ir::Node> = [];
