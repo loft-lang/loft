@@ -29,7 +29,7 @@ fn test_a_value_steps_the_stack_by_whole_eights() {
 #test
 fn test_a_function_value_is_eight_longer_than_a_text_argument() {
   text_argument = frame::width(ir::TyText { dep: [] }, true);
-  function = ir::TyFunction { args: [], result: ir::TyVoid, dep: [], consts: [] };
+  function = ir::TyFunction { args: [], result: ir::TyVoid, dep: [], consts: 0 };
   for argument in [true, false] {
     assert(frame::stepped(frame::width(function, argument)) - frame::stepped(text_argument) == 8, "a text {text_argument}, a function value {frame::width(function, argument)}");
   }

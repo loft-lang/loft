@@ -746,6 +746,10 @@ error (loft#3180).
 refused inside the closure and accepted outside it, and the advice given, a local copy, lost the write.
 A field or an element, however deep, is linked in place now (loft#3181).
 
+**An empty `[]` is refused where no collection is asked for.** `P { n: [] }` with `n: integer`
+wrote 0 and said nothing, a text became null, an argument crashed the interpreter and a typed local
+stopped the compiler. Each is an error now that names the type (loft#3187).
+
 **A `[sandbox]` list written over several lines guards what it names.**  Only its first line was read, so
 the scripts on the lines below ran with every right of the host, and `loft sandbox-check` admitted them.
 Names in single quotes were passed over the same way.  Check a policy of that shape: scripts it did not

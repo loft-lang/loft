@@ -6919,6 +6919,11 @@ use a separate collection or add after the loop"
             );
             s_type = Type::Never;
         }
+        // `p.n = []`: the later lowerings of an `Insert` take the empty marker for a finished value.
+        if Self::is_untyped_empty_literal(code, &s_type) && self.refuses_empty_vector(f_type) {
+            *code = Value::Null;
+            return Type::Void;
+        }
         // `@FR-B-Ref-StoredRef` — the `&` a record place was handed, resolved as
         // the struct literal resolves it: a `reference<τ>` field (the pointer marker) holds
         // the link, so the write below stores the source's DbRef exactly as `d.r = p` does

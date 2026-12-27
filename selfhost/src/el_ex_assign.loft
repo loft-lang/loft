@@ -994,7 +994,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   // `validate_convert` at a body's tail: a value no conversion brings to the declared result.
   if context == "return from block" && len(l) > 0 {
-    if el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    if el_convert::refuse_empty_vector(e, stmts[-1] ?? -1, result) || el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
       t = result;
     } else if el_types::base(t) is TyTuple && el_types::base(result) is TyReference {
       l = l[..-1] + [el_convert::convert_tuple_leaves(e, vars, l[-1]!, t, result)];
@@ -1488,6 +1488,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // An empty `[]` with no element type yet answers `parse_vector`'s untyped marker
     // (`Insert([Null])`), which the position it is converted to builds (`empty_literal_to`).
     SVecLit { items } => {
+      if len(items) == 0 && vars.expect_node == n && el_convert::refuse_empty_vector(e, n, vars.expect) {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
       // (An empty `[]` where a keyed collection is expected is that collection, empty.)
       kl = if len(items) == 0 && !(vars.expect_node == n && keyed_kind(vars.expect)) { null } else { el_ex_vector::keyed_tail_literal(e, vars, n) };
       // A non-empty literal whose position expects a KEYED collection, which `keyed_tail_literal`

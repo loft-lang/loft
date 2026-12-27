@@ -1324,6 +1324,10 @@ impl Parser {
         {
             return false;
         }
+        // Reported: `true` keeps the caller from a second refusal of the same value.
+        if Self::is_untyped_empty_literal(code, is_type) && self.refuses_empty_vector(should) {
+            return true;
+        }
         if self.slice_as_cursor(code, is_type, should) {
             return self.admit_unwrap == 0;
         }
