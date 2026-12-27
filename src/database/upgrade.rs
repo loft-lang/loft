@@ -573,11 +573,12 @@ impl Stores {
             && !run.fills.contains_key(&(tp, f.name.clone()))
             && !run.map.projections.contains_key(&tp)
             && !self.takes_default(f.content);
-        refused.then(|| self.needs_routine(&format!("{}.{}", self.types[tp as usize].name, f.name)))
+        refused
+            .then(|| Stores::needs_routine(&format!("{}.{}", self.types[tp as usize].name, f.name)))
     }
 
     /// The refusal of a stored null at `place`, which has no default to become.
-    fn needs_routine(&self, place: &str) -> String {
+    pub(super) fn needs_routine(place: &str) -> String {
         format!(
             "`{place}` holds no null and has no default, and the store holds a null there: \
              declare a default, or give it a value in an `upgrade` routine"
@@ -587,7 +588,7 @@ impl Stores {
     /// Has a value of type `tp` a default (`@FR-N-Default`)?  An enum by its row's
     /// [`crate::database::Type::default_tag`], a record by its fields, and a stored reference has
     /// none.
-    fn takes_default(&self, tp: u16) -> bool {
+    pub(super) fn takes_default(&self, tp: u16) -> bool {
         match &self.types[tp as usize].parts {
             Parts::DbRef => false,
             Parts::ChildRec(held) => self.has_default_record(*held),
@@ -605,7 +606,7 @@ impl Stores {
     /// Does the slot at `at`, of old type `tp`, hold null?  An enum has two such bytes: 0, which
     /// a record holds before a write, and 255, which writing a null leaves; a value held out of
     /// line is null when its field names no record.
-    fn stored_null(&self, at: &DbRef, tp: u16) -> bool {
+    pub(super) fn stored_null(&self, at: &DbRef, tp: u16) -> bool {
         let store = &self.allocations[at.store_nr as usize];
         match self.types[tp as usize].parts {
             Parts::Enum(_) => return Stores::enum_is_null(store.get_byte(at.rec, at.pos, 0) as u8),
@@ -1127,6 +1128,44 @@ impl Stores {
         }
     }
 
+    /// The element `rec` of a collection of type `coll_tp`, field `field` of `parent_tp`, where the
+    /// store holds a null and the program none: its type's default.
+    fn default_element(
+        &mut self,
+        run: &mut Run,
+        (parent_tp, field): (u16, u16),
+        coll_tp: u16,
+        elem_tp: u16,
+        rec: &DbRef,
+    ) -> Result<(), String> {
+        if !run.projecting && !self.takes_default(elem_tp) {
+            let at = if field == u16::MAX {
+                self.types[coll_tp as usize].name.clone()
+            } else {
+                let f = &self.record_fields(parent_tp)[field as usize];
+                format!("{}.{}[]", self.types[parent_tp as usize].name, f.name)
+            };
+            return Err(Stores::needs_routine(&at));
+        }
+        self.write_default_element(elem_tp, run.range, rec);
+        self.owe_record_defaults(run, elem_tp, rec);
+        Ok(())
+    }
+
+    /// The key of the element `rec` of a collection of type `coll_tp`, as a message names it.
+    fn key_text(&self, rec: &DbRef, coll_tp: u16) -> String {
+        crate::keys::get_key(rec, &self.allocations, &self.types[coll_tp as usize].keys)
+            .iter()
+            .map(|c| match c {
+                crate::keys::Content::Long(v) => v.to_string(),
+                crate::keys::Content::Float(v) => crate::ops::shortest_f64(*v),
+                crate::keys::Content::Single(v) => crate::ops::shortest_f32(*v),
+                crate::keys::Content::Str(t) => format!("\"{}\"", t.str()),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Rebuild the collection at `from` element by element into the new store, filing each
     /// element through the new program's own allocate-and-file pair.
     fn convert_elements(
@@ -1176,20 +1215,10 @@ impl Stores {
             let owed_from = self.owed.fills.len();
             let later_from = run.later.len();
             let fixups_from = run.fixups.len();
+            run.range = range;
             if fill && self.stored_null(&src, old_elem) {
-                if !run.projecting && !self.takes_default(elem_tp) {
-                    let at = if field == u16::MAX {
-                        self.types[coll_tp as usize].name.clone()
-                    } else {
-                        let f = &self.record_fields(parent_tp)[field as usize];
-                        format!("{}.{}[]", self.types[parent_tp as usize].name, f.name)
-                    };
-                    return Err(self.needs_routine(&at));
-                }
-                self.write_default_element(elem_tp, range, &rec);
-                self.owe_record_defaults(run, elem_tp, &rec);
+                self.default_element(run, (parent_tp, field), coll_tp, elem_tp, &rec)?;
             } else {
-                run.range = range;
                 self.convert(run, elem, &src, &rec, Container::At(rec, elem_tp))?;
             }
             self.record_finish(&parent, &rec, parent_tp, field);
@@ -1241,20 +1270,7 @@ impl Stores {
                 }
             }
             if self.collection_count(&slot, coll_tp) == before {
-                let key = crate::keys::get_key(
-                    &rec,
-                    &self.allocations,
-                    &self.types[coll_tp as usize].keys,
-                )
-                .iter()
-                .map(|c| match c {
-                    crate::keys::Content::Long(v) => v.to_string(),
-                    crate::keys::Content::Float(v) => crate::ops::shortest_f64(*v),
-                    crate::keys::Content::Single(v) => crate::ops::shortest_f32(*v),
-                    crate::keys::Content::Str(t) => format!("\"{}\"", t.str()),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+                let key = self.key_text(&rec, coll_tp);
                 let place = self.container_name(&into, coll_tp);
                 return Err(format!(
                     "{place}: two stored records share the key [{key}] under the new \
@@ -1362,11 +1378,7 @@ impl Stores {
         if elem == u16::MAX {
             return;
         }
-        let size = self.size(elem);
-        let st = &mut self.allocations[rec.store_nr as usize];
-        for b in 0..u32::from(size) {
-            st.set_byte(rec.rec, rec.pos + b, 0, 0);
-        }
+        self.zero_value(rec, elem);
     }
 }
 

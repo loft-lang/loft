@@ -541,6 +541,9 @@ build is refused by this rule or converted by the upgrade map
                       of a stored reference allows null whatever its field declares, so it keeps
                       one.  The `?` of a list's elements is the sidecar's `elements=` fact; a
                       store without it is judged by its layout alone.
+                      A loader that reads page by page does the same to each entry it copies,
+                      before it is filed, where the two layouts are otherwise equal; it runs no
+                      expression, so a field whose declared default is computed gets the type's.
                       Why: an old store stays readable without a routine (@C216).
   (L-Upgrade-Source)  a project baseline records, per computed field (a default that reads
                       the record), the stored fields it reads — through nested structs too —

@@ -1851,6 +1851,56 @@ fn a_stored_null_becomes_the_default_of_a_field_that_lost_its_question_mark() {
     );
 }
 
+/// @FR-L-Upgrade-Null, @FR-S-Paged — the loaders that read page by page do the same to each entry
+/// they copy: by key, by a list of keys, by a range, by a prefix, in a box and through a lazy
+/// binding, for a field, a list's elements, and the records inside an entry.
+/// @falsified-at c58bc468e9 (`a:null`, `v:null` and `t:null` in the loaded entry)
+#[test]
+fn a_page_by_page_loader_gives_a_stored_null_its_default() {
+    let types = |q: &str, d: &str| {
+        format!(
+            "enum Tone {{ Low, High }}\nstruct In {{ x: integer{q}, n: vector<integer{q}> }}\nstruct P {{ k: integer, v: vector<integer>{q}, a: integer{q}{d}, e: vector<integer{q}>, t: text{q}, m: Tone{q}, i: In, l: vector<In> }}\nstruct R {{ t: text, a: integer{q}{d}, x: integer, y: integer }}\n"
+        )
+    };
+    let writer = types("?", "")
+        + r#"fn row(k: integer) -> P { P { k: k, v: null, a: null, e: [null, 3], t: null, m: null, i: In { x: null, n: [null] }, l: [In { x: null, n: [5, null] }] } }
+fn full(k: integer) -> P { P { k: k, v: [7], a: 8, e: [9], t: "x", m: High, i: In { x: 1, n: [] }, l: [] } }
+fn main() {
+  h: hash<P[k]> = [row(1), full(2)];
+  s: sorted<P[k]> = [row(1), full(2), row(3)];
+  t: trie<R[t]> = [R { t: "kerk", a: null, x: 1, y: 1 }, R { t: "kerkweg", a: 3, x: 2, y: 2 }, R { t: "plein", a: null, x: 9, y: 9 }];
+  b: spatial<R[x, y]> = [R { t: "a", a: null, x: 1, y: 1 }, R { t: "b", a: 3, x: 2, y: 2 }, R { t: "c", a: null, x: 9, y: 9 }];
+  println("saved {store_persist_copy(h, "a.store") && store_persist_copy(s, "s.store") && store_persist_copy(t, "t.store") && store_persist_copy(b, "b.store")}");
+}
+"#;
+    let reader = types("", " = 4")
+        + r#"fn main() {
+  h: hash<P[k]> = [];
+  println("{store_load_key(h, "a.store", 1)} {h}");
+  g: hash<P[k]> = [];
+  println("{store_load_keys(g, "a.store", [2, 1, 9])} {g[1]?.a} {g[2]?.a}");
+  z: hash<P[k]> = [];
+  println("{store_bind_lazy(z, "a.store")} {z[1]?.a} {z[2]?.t}");
+  s: sorted<P[k]> = [];
+  println("{store_load_range(s, "s.store", 1, 2)} {s}");
+  t: trie<R[t]> = [];
+  println("{store_load_prefix(t, "t.store", "kerk", 9)} {t}");
+  b: spatial<R[x, y]> = [];
+  println("{store_load_box(b, "b.store", [0, 0], [5, 5], 9)} {b}");
+}
+"#;
+    let row = "{k:1,v:[],a:4,e:[0,3],t:\"\",m:Low,i:{x:0,n:[0]},l:[{x:0,n:[5,0]}]}";
+    let expect = format!(
+        "true [{row}]\n2 4 8\ntrue 4 x\n2 [{row},{{k:2,v:[7],a:8,e:[9],t:\"x\",m:High,i:{{x:1,n:[]}},l:[]}}]\n2 [{{t:\"kerk\",a:4,x:1,y:1}},{{t:\"kerkweg\",a:3,x:2,y:2}}]\n2 [{{t:\"a\",a:4,x:1,y:1}},{{t:\"b\",a:3,x:2,y:2}}]\n"
+    );
+    let dir = write_store("paged_nulls", &writer);
+    loft::file_access::write(dir.join("b.loft"), reader).unwrap();
+    let before = store_bytes(&dir);
+    reads("paged_nulls", &dir, &expect, "page by page");
+    assert!(store_bytes(&dir) == before, "a paged load changed the file");
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
 /// @FR-L-Upgrade-Null — a stored null of an enum that has no default (@FR-D-Enum) has no value to
 /// become: the load is refused by the field's name, a list's element too, and a store without one loads.
 #[test]

@@ -182,7 +182,7 @@ struct Item {                          // v2 of { id, label, price }
 | `store_load` | converted in memory; the file is left as it is |
 | `store_load_url`, `store_load_url_trusted` | converted in memory, after the pin is checked; the sidecar is `<url>.dschema` over the same transport |
 | `swap_world` on a live build swap | the running world converts into the new build's types |
-| the working-set loaders above | refused (`refuse_paged`, so the program can read the refusal back) |
+| the working-set loaders above | refused (`refuse_paged`, so the program can read the refusal back); a field that lost its `?` and kept its layout (`integer?` to `integer`) loads, each entry given its defaults as it is copied (`paged_nulls.rs`), a computed default being the type's own there |
 | `loft layout upgrade <program> <store>…` | the FILE is upgraded in place: written beside, swapped in, the original kept as `<path>.old` (a later upgrade replaces it) |
 
 An image with no sidecar is refused too: nothing records the layout it was written with

@@ -50,6 +50,12 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
                         const char *what, loft_ub *why);
 static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *sc, loft_ub *why);
 static int loft_up_fills_null(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+/* Where an image read page by page holds a null this program's types have no room for
+ * (`paged_nulls.rs`). */
+typedef struct loft_lost_s loft_lost;
+static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const char *sidecar);
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp);
+static void loft_lost_free(loft_cx *cx, loft_lost *l);
 #endif
 
 /* ── radix_tree::rtree_relayout: the nodes renumbered in van Emde Boas order ── */
@@ -1019,6 +1025,11 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
         *fence = '\n';
         *facts = '-';
         if (loft_up_fills_null(cx, sc, text)) ok = 3;
+    }
+    if (ok && cx->gate_paged && sc->up && facts) {
+        *fence = '\n';
+        *facts = '-';
+        cx->gate_lost = loft_lost_nulls(cx, sc, text);
     }
 #endif
     if (!ok) loft_gate_refuse(cx, who, path, "it was written with a different layout, and it cannot be converted to this program's");

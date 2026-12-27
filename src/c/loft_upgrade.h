@@ -2863,6 +2863,151 @@ static uint16_t loft_up_rebuild(loft_cx *cx, uint16_t slot, const loft_sidecar *
     loft_ld_free(cx, &nd);
     return dst;
 }
+/* ── `@FR-L-Upgrade-Null` for the loaders that read page by page (`paged_nulls.rs`) ──────────
+ * A field, or the elements of one, that had a `?` when the store was written and has none now.
+ * The two layouts are equal otherwise, so an entry is copied as it stands and a null found in the
+ * copy becomes the default, before the entry is filed. */
+struct loft_lost_s {
+    loft_ld nd;      /* this program's description */
+    uint32_t **bits; /* per node its fields' lost `?`s: bit 0 the field's own, bit n that of its
+                      * elements n levels down; 0 for a node that lost none */
+    uint8_t *reach;  /* the nodes a value of which can hold such a field */
+};
+
+static void loft_lost_free(loft_cx *cx, loft_lost *l) {
+    if (!l) return;
+    for (uint16_t i = 0; l->bits && i < l->nd.count; i++) free(l->bits[i]);
+    free(l->bits);
+    free(l->reach);
+    loft_ld_free(cx, &l->nd);
+    free(l);
+}
+
+static int loft_lost_holds(const loft_lost *l, const loft_ln *n) {
+    for (uint16_t f = 0; f < n->nf; f++)
+        if (n->f[f].content < l->nd.count && l->reach[n->f[f].content]) return 1;
+    for (uint16_t v = 0; v < n->nv; v++)
+        if (n->vt && n->vt[v] < l->nd.count && l->reach[n->vt[v]]) return 1;
+    return n->kind == LOFT_LN_VECTOR && n->elem < l->nd.count && l->reach[n->elem];
+}
+
+/* `Stores::lost_nulls`: what the store whose `.dschema` text is `sidecar` holds nullable where the
+ * types of `sc` are not; 0 when nothing. */
+static loft_lost *loft_lost_nulls(loft_cx *cx, const loft_sidecar *sc, const char *sidecar) {
+    const char *was = strstr(sidecar, "--facts--\n"), *is = strstr(sc->up->desc, "--facts--\n");
+    if (!was || !is || strcmp(was, is) == 0) return 0;
+    loft_ld od;
+    loft_ld_head h;
+    memset(&od, 0, sizeof od);
+    loft_ub why = { 0, 0, 0 };
+    loft_lost *l = (loft_lost *) calloc(1, sizeof *l);
+    if (!l) { fputs("loft: out of memory\n", stderr); abort(); }
+    uint16_t root = LOFT_LD_NONE;
+    int any = 0;
+    if (loft_ld_read_sidecar(cx, &od, sidecar, "the store", &h, &why) && loft_up_own(cx, sc->up, sc->tp, &l->nd, &root, &why)) {
+        l->bits = (uint32_t **) calloc((size_t) l->nd.count + 1, sizeof *l->bits);
+        l->reach = (uint8_t *) calloc((size_t) l->nd.count + 1, 1);
+        if (!l->bits || !l->reach) { fputs("loft: out of memory\n", stderr); abort(); }
+        for (uint16_t i = 0; i < l->nd.count; i++) {
+            const loft_ln *n = &l->nd.n[i];
+            uint16_t o = loft_ld_id(cx, &od, n->name, strlen(n->name));
+            if (o == LOFT_LD_NONE) continue;
+            for (uint16_t f = 0; f < n->nf; f++)
+                for (uint16_t k = 0; k < od.n[o].nf; k++) {
+                    const loft_lf *of = &od.n[o].f[k], *nf = &n->f[f];
+                    if (strcmp(of->name, nf->name) != 0) continue;
+                    uint32_t lost = ((uint32_t) (of->nullable != 0) | ((uint32_t) of->elem_null << 1)) &
+                                    ~((uint32_t) (nf->nullable != 0) | ((uint32_t) nf->elem_null << 1));
+                    if (!lost) continue;
+                    if (!l->bits[i]) l->bits[i] = (uint32_t *) calloc((size_t) n->nf, sizeof(uint32_t));
+                    if (!l->bits[i]) { fputs("loft: out of memory\n", stderr); abort(); }
+                    l->bits[i][f] = lost;
+                    l->reach[i] = 1;
+                    any = 1;
+                }
+        }
+        for (int more = any; more;) {
+            more = 0;
+            for (uint16_t i = 0; i < l->nd.count; i++)
+                if (!l->reach[i] && loft_lost_holds(l, &l->nd.n[i])) l->reach[i] = 1, more = 1;
+        }
+    }
+    loft_ub_free(cx, &why);
+    loft_ld_free(cx, &od);
+    if (any) return l;
+    loft_lost_free(cx, l);
+    return 0;
+}
+
+/* `Stores::fill_lost`: the nulls of the value of node `id` at `at` given their defaults;
+ * `elements` says which levels of its elements lost their `?`, and `rec`/`field` the field it
+ * is.  0 with the reason in `r->err` where a type has none. */
+static int loft_lost_fill_at(loft_cx *cx, const loft_lost *l, loft_urun *r, loft_ref at, uint16_t id, uint32_t elements,
+                             const loft_ptype *rec, uint16_t field) {
+    if (id >= l->nd.count || (elements == 0 && !l->reach[id])) return 1;
+    const loft_ln *n = &l->nd.n[id];
+    if (n->nf) {
+        const loft_ptype *t = &r->P[n->prog];
+        for (uint16_t f = 0; f < n->nf; f++) {
+            loft_ref slot = at;
+            slot.pos += n->f[f].pos;
+            uint16_t content = n->f[f].content;
+            uint32_t bits = l->bits[id] ? l->bits[id][f] : 0;
+            if ((bits & 1) && loft_uc_null(cx, &l->nd.n[content], slot)) {
+                uint16_t ptp = l->nd.n[content].prog;
+                if (t->fields[f].dkind == LOFT_PD_NONE && !loft_uc_has_default(cx, r, ptp)) {
+                    loft_uc_needs_routine(cx, r, n->name, n->f[f].name, 0);
+                    return 0;
+                }
+                memset(loft_at(cx, loft_store_of(cx, slot), slot.rec, slot.pos), 0, l->nd.n[content].size);
+                loft_pw_absent(cx, &r->w, ptp, n->prog, f, slot);
+            } else if (!loft_lost_fill_at(cx, l, r, slot, content, bits >> 1, t, f)) {
+                return 0;
+            }
+        }
+    } else if (n->nv && n->vt) {
+        uint8_t tag = *loft_at(cx, loft_store_of(cx, at), at.rec, at.pos);
+        if (tag != 0 && tag <= n->nv && n->vt[tag - 1] != LOFT_LD_NONE)
+            return loft_lost_fill_at(cx, l, r, at, n->vt[tag - 1], 0, rec, field);
+    } else if (n->kind == LOFT_LN_VECTOR) {
+        loft_store_t *s = loft_store_of(cx, at);
+        uint32_t v = loft_u32(cx, s, at.rec, at.pos);
+        if (v == 0 || v == 0xFFFFFFFFu) return 1;
+        const loft_ln *e = &l->nd.n[n->elem];
+        for (uint32_t i = 0, len = loft_u32(cx, s, v, 4); i < len; i++) {
+            loft_ref slot = { at.store_nr, v, 8 + i * e->size, 0 };
+            if ((elements & 1) && loft_uc_null(cx, e, slot)) {
+                if (!loft_uc_has_default(cx, r, e->prog)) {
+                    loft_uc_needs_routine(cx, r, rec ? rec->name : "", rec ? rec->fields[field].name : 0, 1);
+                    return 0;
+                }
+                memset(loft_at(cx, loft_store_of(cx, slot), slot.rec, slot.pos), 0, e->size);
+                loft_pw_element(cx, &r->w, e->prog, 0, rec ? &rec->fields[field] : 0, slot);
+            } else if (!loft_lost_fill_at(cx, l, r, slot, n->elem, elements >> 1, rec, field)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* `Stores::fill_lost_nulls`: the entry of type `tp` at `at`, just copied out of the store at
+ * `path`; 0, refused by the field's name, where a type has no default. */
+static int loft_lost_fill(loft_cx *cx, const loft_lost *l, const char *path, loft_ref at, uint16_t tp) {
+    uint16_t id = 0;
+    while (id < l->nd.count && l->nd.n[id].prog != tp) id++;
+    loft_urun run;
+    memset(&run, 0, sizeof run);
+    run.nd = &l->nd;
+    run.P = loft_up_ptypes(cx);
+    run.T = loft_parse_types(cx);
+    run.w.P = run.P;
+    int ok = loft_lost_fill_at(cx, l, &run, at, id, 0, 0, 0);
+    if (!ok) loft_pg_refuse(cx, path, loft_ub_str(cx, &run.err));
+    loft_ub_free(cx, &run.err);
+    return ok;
+}
+
 #else
 /* A unit that converts no store owes nothing (`Stores::owed_next` over an empty list). */
 static int64_t loft_store_upgrade_owed_next(loft_cx *cx) { return -1; }

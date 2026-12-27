@@ -179,8 +179,8 @@ it may place blocks differently, but it must write each kind of block the same w
               byte under it:
                 - equal hash and dump, or equal after reading its older tokens as its own
                   (S-Format) — the bytes are read as written, unless a field or the elements
-                  of one lost their `?` (layout.md L-Upgrade-Null), which a loader of the
-                  whole image converts;
+                  of one lost their `?` (layout.md L-Upgrade-Null): a loader of the whole
+                  image converts, a paged one gives each entry it copies its defaults;
                 - a release below the reader's floor — refused (layout.md L-Release);
                 - a different identity — converted by a loader that reads the whole image
                   (the upgrade, layout.md) and refused by a paged one; never read raw;

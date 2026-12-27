@@ -7126,27 +7126,40 @@ impl Stores {
     /// passes. `path` is a local file or an `http(s)://` URL — the sidecar is read
     /// from beside it (`<path>.dschema`), over the same transport.
     ///
-    /// `Some((trie_v1, legacy_nul))` reads the image; `trie_v1` says its tries were written
-    /// under a placement this build reads as written (`placement::TRIE_READS`), which the
-    /// reader must be told ([`PagedReader::trie_v1`](crate::paged_reader::PagedReader::trie_v1)),
-    /// and `legacy_nul` that it predates sidecar version 3
-    /// ([`PagedReader::legacy_nul`](crate::paged_reader::PagedReader::legacy_nul)).
+    /// The facts it answers for an image to read are its reader's to be told: whether its tries
+    /// were written under a placement this build reads as written (`placement::TRIE_READS`),
+    /// whether it predates sidecar version 3, and where it holds a null this program's types
+    /// have no room for.
     #[cfg(paged_store)]
-    fn layout_gate_ok(&mut self, path: &str, local: &DbRef) -> Option<(bool, bool)> {
+    fn layout_gate_ok(
+        &mut self,
+        path: &str,
+        local: &DbRef,
+    ) -> Option<crate::paged_reader::ImageFacts> {
+        use crate::paged_reader::ImageFacts;
         let known_type = self.allocations[local.store_nr as usize].known_type;
         if known_type == u16::MAX {
-            return Some((false, false)); // untyped store — no identity to compare against
+            // An untyped store has no identity to compare against.
+            return Some(ImageFacts {
+                trie_v1: false,
+                legacy_nul: false,
+                lost_nulls: None,
+            });
         }
         let current = crate::schema_sidecar::LayoutIdentity::of(self, &[known_type]);
-        let (verdict, legacy_nul) =
-            crate::paged_reader::check_sidecar(path, &current, self.release());
-        if verdict.is_raw_safe() {
-            return Some((false, legacy_nul));
-        }
-        if let crate::schema_sidecar::SchemaVerdict::Changed(diff) = &verdict
-            && diff.trie_v1
-        {
-            return Some((true, legacy_nul));
+        let (verdict, sidecar) = crate::paged_reader::check_sidecar(path, &current, self.release());
+        let trie_v1 = matches!(&verdict,
+            crate::schema_sidecar::SchemaVerdict::Changed(diff) if diff.trie_v1);
+        if trie_v1 || verdict.is_raw_safe() {
+            // Equal facts settle it: nothing lost a `?`.
+            let lost_nulls = crate::schema_sidecar::LayoutIdentity::from_sidecar(&sidecar)
+                .filter(|was| was.facts != current.facts)
+                .and_then(|was| self.lost_nulls(path, &was.facts, known_type));
+            return Some(ImageFacts {
+                trie_v1,
+                legacy_nul: crate::schema_sidecar::nul_is_null(&sidecar),
+                lost_nulls,
+            });
         }
         // A layout mismatch is a rare, important safety event — always surface it
         // so a rejected load is not silently mistaken for "key absent". Through
@@ -7182,7 +7195,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7190,9 +7203,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let tp = self.allocations[local.store_nr as usize].known_type;
         if tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -7270,6 +7281,22 @@ impl Stores {
                 content_tp,
                 store_nr,
             );
+        }
+        // Once every element owns its graph, so that a range with one that cannot be given a
+        // value can be released whole.
+        if let Some(lost) = reader.lost_nulls.clone() {
+            for i in 0..count {
+                let elem = DbRef {
+                    store_nr,
+                    rec: vec_rec,
+                    pos: 8 + i * esize,
+                };
+                if !self.fill_lost_nulls(&lost, &elem, content_tp) {
+                    self.remove_claims(local, tp);
+                    self.allocations[store_nr as usize].set_u32_raw(local.rec, local.pos, 0);
+                    return 0;
+                }
+            }
         }
 
         if std::env::var_os("LOFT_LOADER_STATS").is_some() {
@@ -7452,7 +7479,7 @@ impl Stores {
     /// refusal that only printed left the program itself with nothing but the
     /// `null`.
     #[cfg(paged_store)]
-    fn refuse_paged(&mut self, path: &str, reason: &str) {
+    pub(super) fn refuse_paged(&mut self, path: &str, reason: &str) {
         crate::loft_eprintln!(
             "store loader: refusing {path} — {reason}; loaded NOTHING (a refusal, \
              not an absent key)"
@@ -7887,7 +7914,7 @@ impl Stores {
             return false;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return false;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7895,9 +7922,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return false;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -7954,7 +7979,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -7962,9 +7987,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -8042,7 +8065,7 @@ impl Stores {
             return 0;
         };
         let path = resolved.as_str();
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -8050,9 +8073,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
         let root_tp = self.allocations[local.store_nr as usize].known_type;
         if root_tp == u16::MAX {
             self.refuse_paged(path, "the target collection's store has no recorded type");
@@ -8189,7 +8210,7 @@ impl Stores {
         key_sets: &[Vec<crate::keys::Content>],
         stats_label: &str,
     ) -> i64 {
-        let Some((trie_v1, legacy_nul)) = self.layout_gate_ok(path, local) else {
+        let Some(facts) = self.layout_gate_ok(path, local) else {
             return 0;
         };
         use crate::paged_reader::{PageSource, PagedReader};
@@ -8199,9 +8220,7 @@ impl Stores {
             self.refuse_paged(path, "it cannot be opened as a paged source");
             return 0;
         };
-        let mut reader = PagedReader::new(source);
-        reader.trie_v1 = trie_v1;
-        reader.legacy_nul = legacy_nul;
+        let mut reader = PagedReader::new(source).told(facts);
 
         // Schema from the LIVE type of `local` (never reverse-engineered bytes).
         // `known_type` roots the collection directly (annotated local) OR the
@@ -8454,6 +8473,13 @@ impl Stores {
             content_tp,
             local.store_nr,
         );
+        // 3) A null the stored field had room for and this one has not becomes the default,
+        //    before the entry is filed under its key.
+        if let Some(lost) = reader.lost_nulls.clone()
+            && !self.fill_lost_nulls(&lost, &entry, content_tp)
+        {
+            return false;
+        }
         // The verified linker for the kind, never a hand-rolled insert: a working-set
         // copy that built its own bucket or node would be a second implementation of
         // the structure the collection is checked against.
