@@ -175,13 +175,4 @@ impl Stores {
         }
         Ok(())
     }
-
-    /// Clear the bytes of the value of type `tp` at `at`.
-    pub(super) fn zero_value(&mut self, at: &DbRef, tp: u16) {
-        let size = u32::from(self.size(tp));
-        let st = &mut self.allocations[at.store_nr as usize];
-        for b in 0..size {
-            st.set_byte(at.rec, at.pos + b, 0, 0);
-        }
-    }
 }
