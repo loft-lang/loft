@@ -813,6 +813,11 @@ the fault moved them to the right.  They count characters; `(byte 10)` is still 
 the `if`: its drop hook ran before the call, and the call could read another record's value.  `q`
 now lives as long as `k`, as it already did outside a loop (#3137).
 
+**In a loop, `??` on a value struct that is not there answers its default.**  With `w` a list
+that the loop also writes, `(w[i] ?? V { x: -1 }).x` past the end of `w` gave the value of the pass
+before, in this loop and with a field, a hash or a payload in place of the list.  It gives -1 now
+(#3197).
+
 **A library that runs in a process of its own says why it does not load.**  With
 `placement = "process"`, a library that could not be loaded stopped the program with "malformed
 error frame".  The message now carries the reason, with the file and the line.
