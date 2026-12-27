@@ -10,6 +10,11 @@
 //! later step sees the bound form, a `!`, a `?? return` and a `??` around the call included, and
 //! the elements are released where the call that reads them ends.
 //!
+//! `parser::read_values` gives a value a statement or a test only reads a holder around the whole
+//! expression.  It leaves the value a block answers, one under a `!` or a `??`, and one that a call
+//! ran before: moved ahead, each would run out of its order or its arm.  Here the vector is bound
+//! where it stands, so those three are named too; what the parser named is a local by now.
+//!
 //! Only an answer that is READ: an operator that takes the elements into another vector or a
 //! record hands them over, and is left alone.
 
