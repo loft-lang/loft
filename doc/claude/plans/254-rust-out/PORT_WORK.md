@@ -31,14 +31,13 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part | Why here |
 |---|---|---|
-| 1 | [0](#part-0--the-check-says-pass-for-a-program-the-port-refuses) | the check says "pass" for programs the port refuses |
-| 2 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
-| 3 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
-| 4 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
-| 5 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
+| 1 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
+| 2 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
+| 3 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
+| 4 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
-the ledger of the tests inside `src/`.  Parts 2, 4 and 9 are done but for what they name.
+the ledger of the tests inside `src/`.  Parts 0, 2, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -47,29 +46,29 @@ the ledger of the tests inside `src/`.  Parts 2, 4 and 9 are done but for what t
 starts from the image of the Rust front end, so its "pass" says nothing of `lil_elab` and `lil_middle`.
 1,394 programs go that way (S3 in [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it)).
 
-It hides a real fault.  Rust answers 12 on both backends; the port refuses the program with "Cannot modify
-'x': it is a view of const parameter 'v'", though `x` is a number and a copy:
+Done.  `_is_legacy_plain` is gone from `selfhost/bench/lil_check.py`: every plain `main` program now
+elaborates and closes through `lil_elab` and `lil_middle` in the existing 24-file warm-up batches, runs
+on both `lil_vm` and `cgen`, and compares its printed text and diagnostics with Rust's.
 
-```loft
-fn tot(v: const vector<integer>) -> integer { s = 0; for x in v { x *= 2; s += x; } s }
-fn main() { println("{tot([1, 2, 3])}"); }
-```
+Running all 4,880 defined and attic programs through that path exposed no wrong printed answer, two
+lifetime leaks, and seventeen refusals or diagnostic mismatches — all cured with cells under their rules:
 
-`attic/scripts/a-view-of-a-const-value-leaves-its-copies-writable.loft` holds it, and the check calls that
-file right.  Given the program above by its own name, the check does see it.
-
-| Order | What |
-|---|---|
-| 1 | Cure this refusal: a loop variable over a `const` list that holds a number, another scalar or a text is the reader's own (`x += "a"` is refused in the same way).  A record is a view, and stays refused, as in Rust |
-| 2 | Let the check run every plain program through the port's own front end in both halves, and compare what it prints with what Rust prints.  Run it once over all of them and write down here what else was hidden, wrong answers first |
-| 3 | Cure what that shows, one cause for one commit, each with a suite cell under its rule |
-
-A vector function whose whole body is a `panic(…)` is still refused ("a function returning a vector from
-this tail: block halt").  Take it with row 3.
-
-**Done when** the check compares the printed text and the messages of every program through the port's own
-front end, and says "pass" for none that `selfhost/bench/lil_loft.py` refuses.  Keep the time of the whole
-check within what it is: it is at its limit, so run the programs in the batches that are there.
+- **Leaks**: short lambdas with hinted heap-carrying tuple returns (`reduce` over `(integer, text)` in
+  `I-Map`, 6 text buffers) and cooperative `par_block` arm work stores (`C-Arms`, 3 stores).
+- **Runtime / VM marshaling**: `store_load` sidecar `rekey` (`,order=1`) and `LOFT_UPGRADE` converting
+  loads (`L-Sound`: `2237`, `golden-images-whole`).
+- **Front-end refusals**: loop variable over a `const` scalar or text list (`Const-Value`); diverging
+  `panic(…)` tail and mid-body `return` inside a diverging tail branch of a vector function (`F-Ret`,
+  `C-Never`); null fallback of text `??` on pass 1 (`N-Coalesce`); constant tuple-literal destructuring
+  into place targets (`T-Destruct`); function-value and `vector<fn(…)>` type arguments in generic
+  monomorphs (`G-Mono`); `tuple_hint_type` unwrapping `__nullable<S>` on boxed tuple returns (`F-Ret`);
+  value-comprehension constant-fill folding into the constant store (`H-ConstRecord`); and indexed
+  element check before copy-of-droppable on generator vectors.
+- **Diagnostic parity**: read-only `&tuple` advice and spare scalar `-> &T`; local view of a
+  `?`-discharged call member; `const` parameter bits preserved across `if`/`match` arm joins; closure
+  write to a loop view of a `const` record collection (`Const-Value`); suppressing duplicate `map`
+  callback-writes error after `const-to-plain-parameter` (`Const-Value`); and continuing to
+  `@FR-C-ParInput` after a `par` worker element-type mismatch (`C-ParInput`).
 
 ## Part 1 — The same C as Rust, byte for byte
 
