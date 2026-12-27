@@ -30,6 +30,11 @@ enum has no variant for and the text `null` count as well: neither was reported.
 `?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
 After a null, `json_errors()` says what did not fit.
 
+**A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
+the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
+`Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where
+the value that holds the element ends (#3133).
+
 **A `loft.toml` is checked for names loft does not know.**  A mistyped section, name or
 dependency was passed over without a word; in your own package it is now an error, with the name
 you probably meant.  A name that a later loft brought, and that changes how the package is built,

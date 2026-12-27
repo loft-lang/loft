@@ -5628,106 +5628,38 @@ impl Parser {
             && ((matches!(rhs.unspan(), Value::Null) && matches!(rhs_type, Type::Null))
                 || matches!(rhs_type, Type::Optional(_)));
 
-        // The default may be a vector literal (`?? []`, `?? [99]`) that builds into
-        // its OWN work-ref `_vec_N` — the last operator of the emitted `"Vector"`
-        // block.  That work-ref's only `Set` lives in the else-branch block the
-        // slot scan does not walk (the #319 unwalked-block gap — here for the
-        // DEFAULT literal, not the subject temp handled below), so without help its
-        // slot stays unassigned and codegen panics `Incorrect var _vec_N[65535]`.
-        // Register it (function-entry preamble reserves the slot) and clear its
-        // borrow-dep so the preamble owned-inits it as the owned vector it is.
-        if let Value::Block(bl) = rhs.unspan()
+        // The default may be a vector literal (`?? []`, `?? [99]`) that builds into its OWN
+        // work-ref `_vec_N`, the last operator of the emitted `"Vector"` block.
+        //
+        // A BACKED one views the `__vdb_N` record it reads out of (`_vec_N = OpGetField(__vdb_N,
+        // 0)`), and stays that view, as in a branch arm and in `?? { [99] }`: the record is the
+        // store's one owner (`@FR-O-Owner`), runs its elements' hooks and frees it.  Made an owner
+        // here, `_vec_N` freed the store and nobody ran the hooks (loft#3133).
+        //
+        // One that owns its store has its only `Set` in the else-branch block the slot scan does
+        // not walk (the #319 gap), so its slot is registered and its dep cleared: the
+        // function-entry preamble then makes it the owned vector it is.  Asked on the second pass
+        // alone: the first writes no backing, and the flags set here outlive it.
+        if !self.first_pass
+            && let Value::Block(bl) = rhs.unspan()
             && bl.name == "Vector"
             && let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan)
+            && !bl.operators.iter().any(|op| {
+                matches!(op.unspan(), Value::Set(sv, val)
+                    if sv == w && self.inline_slot_word(val).is_some())
+            })
         {
             let w = *w;
             self.vars.register_work_ref(w);
-            // Whether `_vec_N` is BACKED — a view of a `__vdb_N` wrapper record rather
-            // than the owner of its own store.  Read off the emitted block, which SAYS so:
-            // `vector_db` writes `_vec_N = OpGetField(__vdb_N, 0)` into it, and the shape
-            // that owns its store has no such assignment (its literal builds straight into
-            // `_vec_N` through `OpPreAllocVector`).  The dep list cannot answer this — the
-            // strip below clears it for both shapes.
-            let backed = bl.operators.iter().any(|op| {
-                matches!(op.unspan(), Value::Set(sv, val)
-                    if *sv == w && self.inline_slot_word(val).is_some())
-            });
-            // The backing record this view reads out of, read BEFORE the strip below removes
-            // the only place it is written down.
-            let backing: Option<u16> = match self.vars.tp(w).clone() {
-                Type::Vector(_, dep) => dep.as_slice().first().copied(),
-                _ => None,
-            };
             if let Type::Vector(elm, dep) = self.vars.tp(w).clone()
                 && !dep.is_empty()
             {
-                // An owned literal default borrows nothing — clear the frame-dep so
-                // the preamble gate (dep-empty) fires AND `gen_set_first_vector_null`
-                // takes the owned-vector alloc path.  `set_type` overwrites the dep;
-                // `change_var_type` early-returns on `is_equal` (deps ignored) and
-                // only ADDS deps, so it cannot clear.
+                // `set_type` overwrites the dep, where `change_var_type` only ever adds one.
                 self.vars
                     .set_type(w, Type::Vector(elm, crate::data::Deps::none()));
             }
-            // @PLN102 default-taken leak (OWNED subject only): `_vec_N` is ALWAYS
-            // field 0 of the default record `__vdb_N` (`_vec_N = OpGetField(__vdb_N,
-            // 0)`), never a store it owns.  Without this, the owned-init preamble above
-            // `OpDatabase`-allocates a `main_vector` store at `_vec_N`'s slot that the
-            // `OpGetField` then OVERWRITES — orphaning it (the kt=21 leak when the
-            // default arm runs, e.g. `nun() ?? [d]` in an assign).  `skip_free` lowers
-            // the preamble to a NULL SENTINEL (no alloc, no orphan — the slot is still
-            // reserved by the frame bump) and suppresses its scope-exit `OpFreeRef`, so
-            // the record `__vdb_N` is the SOLE owner and its free cascades to the whole
-            // vector.  Mirrors the `if`/`match` view-model (the arm's `_vec` is a
-            // never-freed view of its `__vdb`).  Gated on an OWNED subject: a BORROWED
-            // subject's `??` in return-tail position hands `_vec_N` to the return-
-            // delivery materializer, which OWNS its free (free-after-append + the
-            // cross-arm sweep — see 85-ncc-literal-return-delivery.loft); suppressing
-            // it there double-drops / panics.
             if matches!(lhs_type, Type::Vector(_, dep) if dep.is_empty()) {
                 self.vars.set_skip_free(w);
-            } else if backed {
-                // A BORROWED subject gets the OTHER half of that bit: `inline_ref` says
-                // *"do not ALLOCATE in the preamble"* WITHOUT saying *"never free"*, so the
-                // doomed store goes away and every free that exists today still runs — which
-                // is what the return-delivery materializer relies on.  `skip_free` says both
-                // at once, and it is only the second half this case cannot have.
-                //
-                // The orphan is the same one described above, reached from the other side:
-                // the preamble `OpDatabase`-allocates at `_vec_N`'s slot and the
-                // `OpGetField(__vdb_N, 0)` overwrites it.  `--interpret` recovers by freeing
-                // the displaced store before it rebinds; `--native` has no such step, so it
-                // orphaned one store per evaluation, unbounded in a loop (loft#1121).
-                //
-                // `backed` is what makes this safe to say: an UNBACKED `_vec_N` IS the owner
-                // of its store — nothing overwrites it, `OpPreAllocVector` fills it in place
-                // — and taking its preamble allocation away leaves the default arm building
-                // into a null sentinel, which answers length 0 for every literal default.
-                self.vars.mark_inline_ref(w);
-                // loft#1322 — and then exactly one of the pair may free the store.
-                //
-                // `_vec_N` and `__vdb_N` name ONE store: the view is `OpGetField(__vdb_N, 0)`.
-                // This arm leaves the view's free in place (the return-delivery materializer
-                // owns it) while the record keeps a scope-exit free of its own, so the same
-                // store was released twice — `free #N already_free=false` then `=true`, both
-                // backends.  `(O-Borrow)`: one owner, one free.  Here the view's free is the
-                // one that runs, so the record is the one that goes quiet.
-                //
-                // ⚠ ONLY WHERE THE VIEW'S FREE ACTUALLY RUNS, and the flags are CUMULATIVE
-                // ACROSS PASSES, which is what makes that a real question rather than a
-                // rhetorical one.  A capture subject reads `deps=[]` on pass 1 and takes the
-                // OWNED arm above — `skip_free(_vec_N)`, the view model — and reads `deps=[…]`
-                // on pass 2 and arrives here.  Such a `_vec_N` is already never-freed, so
-                // silencing the record too leaves the store with no owner at all: measured, it
-                // exhausts the 65535-store table in
-                // `1248b-a-capture-witness-is-the-slot-the-return-reads`.  Asking
-                // `is_skip_free(w)` is asking which of the two arms this variable ENDED in,
-                // not which one this pass took.
-                if !self.vars.is_skip_free(w)
-                    && let Some(db) = backing
-                {
-                    self.vars.set_skip_free(db);
-                }
             }
         }
 

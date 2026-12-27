@@ -1089,7 +1089,8 @@ fn null_leaves_count(e: el::El, code: ir::Node) -> integer {
   }
 }
 
-fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node {
+// `code` with each `null` that ends one of its paths spelled as `nl`, the null of `should`.
+pub fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node {
   match code {
     NdNull => nl,
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retype_null_leaves(inner, nl, should) },

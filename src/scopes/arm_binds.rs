@@ -44,7 +44,13 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
                     && data.type_owns_droppable_anywhere(vars.tp(v))
             })
             .collect();
-        if !asked.contains(&true) {
+        // A literal of droppables an arm appends has no local but its own temporary.
+        if !asked.contains(&true)
+            && !(0..vars.count()).any(|v| {
+                matches!(vars.tp(v).base(), Type::Vector(_, _))
+                    && data.type_owns_droppable_anywhere(vars.tp(v))
+            })
+        {
             continue;
         }
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
@@ -52,6 +58,8 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             vars: data.definitions[d as usize].variables.clone(),
             data,
             append: data.def_nr("OpAppendVector"),
+            replace: data.def_nr("OpReplaceVector"),
+            copy: data.def_nr("OpCopyRecord"),
             asked,
             named: HashSet::default(),
             minted: Vec::new(),
@@ -114,6 +122,8 @@ struct Arms<'a> {
     vars: Function,
     data: &'a Data,
     append: u32,
+    replace: u32,
+    copy: u32,
     /// The locals a branch is asked of.
     asked: Vec<bool>,
     /// The locals an earlier statement names: a bind of any other declares it.
@@ -147,13 +157,29 @@ impl Arms<'_> {
             views(&mut self.vars, *q, vec![w]);
         }
         if let Value::Call(d, args) = n
-            && *d == self.append
+            && (*d == self.append || *d == self.replace)
             && let [dst, value, elem] = args.as_slice()
+            // A nullable member is replaced whole: an arm that is a bare null has no write.
+            && (*d == self.append || !has_null_arm(value))
             && is_place(dst)
             && !matches!(value.unspan(), Value::Var(_))
-            && self.hands_on(value)
+            && (self.hands_on(value) || self.makes_in_an_arm(value))
         {
-            *n = append_arm(value, dst, elem, *d);
+            *n = in_arms_of(value, &|n| {
+                Value::Call(*d, vec![dst.clone(), n.clone(), elem.clone()])
+            });
+        }
+        // A vector held in an element or a member is written by a copy of the same shape.
+        if let Value::Call(d, args) = n
+            && *d == self.copy
+            && let [value, dst, tp] = args.as_slice()
+            && is_place(dst)
+            && self.makes_in_an_arm(value)
+            && !has_null_arm(value)
+        {
+            *n = in_arms_of(value, &|n| {
+                Value::Call(self.copy, vec![n.clone(), dst.clone(), tp.clone()])
+            });
         }
         if let Value::Var(v) | Value::Set(v, _) = n {
             self.named.insert(*v);
@@ -175,6 +201,25 @@ impl Arms<'_> {
                 !is_literal_block(bl) && bl.operators.last().is_some_and(|l| self.hands_on(l))
             }
             Value::Insert(ops) => ops.last().is_some_and(|l| self.hands_on(l)),
+            _ => false,
+        }
+    }
+
+    /// Is `n` a branch with an arm that is a literal of droppables?  Appended there, the literal's
+    /// backing is the append's own and hands its elements on; appended as one value, the backing
+    /// ran the hooks the destination runs too (loft#3133).
+    fn makes_in_an_arm(&self, n: &Value) -> bool {
+        super::witness::is_value_branch(n) && self.has_literal_arm(n)
+    }
+
+    fn has_literal_arm(&self, n: &Value) -> bool {
+        match n.unspan() {
+            Value::If(_, t, f) => self.has_literal_arm(t) || self.has_literal_arm(f),
+            Value::Block(bl) if is_literal_block(bl) => {
+                self.data.type_owns_droppable_anywhere(&bl.result)
+            }
+            Value::Block(bl) => bl.operators.last().is_some_and(|l| self.has_literal_arm(l)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.has_literal_arm(l)),
             _ => false,
         }
     }
@@ -219,9 +264,20 @@ fn is_literal_block(bl: &Block) -> bool {
     matches!(bl.name, "Vector" | "Vector comprehension")
 }
 
-/// `dst += n` written where each arm of `n` makes its value.
-fn append_arm(n: &Value, dst: &Value, elem: &Value, append: u32) -> Value {
-    let arm = |n: &Value| append_arm(n, dst, elem, append);
+/// Is an arm of `n` the literal `null`?
+fn has_null_arm(n: &Value) -> bool {
+    match n.unspan() {
+        Value::Null => true,
+        Value::If(_, t, f) => has_null_arm(t) || has_null_arm(f),
+        Value::Block(bl) => bl.operators.last().is_some_and(has_null_arm),
+        Value::Insert(ops) => ops.last().is_some_and(has_null_arm),
+        _ => false,
+    }
+}
+
+/// The write of `n` (`dst += n`) made where each arm of `n` makes its value.
+fn in_arms_of(n: &Value, write: &dyn Fn(&Value) -> Value) -> Value {
+    let arm = |n: &Value| in_arms_of(n, write);
     let last_in = |ops: &[Value]| {
         let mut ops = ops.to_vec();
         if let Some(last) = ops.last_mut() {
@@ -246,7 +302,7 @@ fn append_arm(n: &Value, dst: &Value, elem: &Value, append: u32) -> Value {
             Value::Block(out)
         }
         Value::Insert(ops) if !ops.is_empty() => Value::Insert(last_in(ops)),
-        _ => Value::Call(append, vec![dst.clone(), n.clone(), elem.clone()]),
+        _ => write(n),
     }
 }
 
@@ -343,7 +399,7 @@ impl Sink<'_> {
 
     /// A `??` holds its subject in a temporary of its own: `q` is that holder, unless the
     /// chain reads the `q` it is about to replace.
-    fn holds(&self, bl: &mut Block) -> bool {
+    fn holds(&mut self, bl: &mut Block) -> bool {
         let Some(Value::Set(t, _)) = bl.operators.first().map(Value::unspan) else {
             return false;
         };
@@ -354,6 +410,15 @@ impl Sink<'_> {
         }
         for op in &mut bl.operators {
             rename(op, t, self.q);
+        }
+        // The subject's call fills a producer as an arm's does (loft#3133): uncounted, a literal
+        // default was the only one, and the branch was left bound as one value.
+        if let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut)
+            && matches!(subject.unspan(), Value::Call(..))
+            && let Some(b) = call_buffer_of(subject, self.vars)
+        {
+            self.calls = true;
+            self.binds(b);
         }
         true
     }
