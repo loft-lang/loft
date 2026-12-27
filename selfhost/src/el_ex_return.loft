@@ -2086,6 +2086,11 @@ pub fn bind_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, w: integer,
   copy_into_buffer(e, vars, x, w, buf, ret)
 }
 
+// `LOFT_NO_LENT_ANSWER_COPY=1` copies a record a call lends, as before loft#3185.
+fn lent_answer_copy() -> boolean {
+  env_variable("LOFT_NO_LENT_ANSWER_COPY") == null
+}
+
 // `Parser::lift_borrowing_call_value`: a call to a loft function whose result may be one of its
 // arguments (`returns_borrowed_view`), met as a value inside a bind's right-hand side, is held
 // in `___arm_call_N` and copied into a fresh `__ref_p2_N` (`materialize_view_value`): the bound
@@ -2106,6 +2111,11 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
       if def_nr == e.context || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
+        return null;
+      }
+      // `@FR-B-RefType-Return` — a call that answers a place makes no store: its arm is the arm of
+      // that place, a view (loft#3185).
+      if d.returned_ref && lent_answer_copy() {
         return null;
       }
     },

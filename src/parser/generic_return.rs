@@ -306,6 +306,11 @@ impl Parser {
         if !self.data.loft_defined(*fn_nr) || !callee.returns_borrowed_view() {
             return None;
         }
+        // `@FR-B-RefType-Return` — a call that answers a place makes no store: its arm is the arm
+        // of that place, a view (loft#3185).
+        if callee.returned_ref && crate::keys::lent_answer_copy() {
+            return None;
+        }
         let td = *td;
         if self.first_pass {
             return Some(Type::Reference(td, Deps::none()));

@@ -66,6 +66,12 @@ new `b` each pass then ran the `operator drop` of the last one only.  Each now r
 its own pass.  Two such locals are now released last declared first, as all others are: a `??`
 over a member of each released them in the opposite order (#3141).
 
+**A record that a function lends cannot be copied where it has an `operator drop`.**  With
+`fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
+for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
+fields, `Box { r: Res { id: one(s).id } }`, or read it in place.  `y = if c { one(s) } else { make(3) }`
+stays allowed: `y` is then the record in `s`, whose hook now runs once (#3185).
+
 **A text a `??` answers is released on every way out.**  Interpreted, `return s[i..] ?? "";` ahead of a
 function's last line left one text behind for each call, and so did a `??` answered by a block or
 an arm, and a call answered straight from a function of an imported module.  Every answer was

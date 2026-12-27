@@ -4817,6 +4817,15 @@ pub fn checked_member_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CHECKED_MEMBER_COPY"))
 }
 
+/// `LOFT_NO_LENT_ANSWER_COPY=1` — a droppable record a call lends (`-> const &R`) is copied into a
+/// member or an element without the refusal again, and its hook runs twice (loft#3185,
+/// `lease::lent_root`).
+#[must_use]
+pub fn lent_answer_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER_COPY"))
+}
+
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
 /// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
 /// next pass's value reads the local (`for … { x = alt(x) ?? x }`).
