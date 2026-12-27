@@ -449,6 +449,13 @@ fn manifest_state(
         decided = Some(rest);
         next = lines.next();
     }
+    // `seen <what> <path>`: the places the `use`s looked at ([`crate::resolution_inputs`]).
+    while let Some(rest) = next.and_then(|l| l.strip_prefix("seen ")) {
+        if let Some(path) = crate::resolution_inputs::changed(rest) {
+            return manifest_miss(&format!("a `use` may resolve otherwise: {path} changed"));
+        }
+        next = lines.next();
+    }
     // Remaining lines: `<hexhash> <path>` for every parsed source.
     let mut read = Vec::new();
     let mut cur = next;
@@ -933,6 +940,7 @@ fn manifest_body(
         "rlsd {}",
         crate::resolution_scope::resolved_by(script_abspath, paths.iter().map(String::as_str))
     );
+    lines.push_str(&p.resolution_inputs.lines(&paths));
     for path in &paths {
         let Some(h) = crate::cache::file_hash(path) else {
             return None; // an unreadable source → don't cache (would never validate)

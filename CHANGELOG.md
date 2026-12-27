@@ -641,7 +641,8 @@ release refuses it and says so, rather than reading it wrong.
 **A program follows its `loft.lock` at every run.**  An interpreted program that had run before kept
 the release of that first run after `loft install`, `loft update` or `loft pin` wrote another one, and
 a script that pins nothing kept it when a newer one was installed.  Both now read what the lock says,
-and what is there.
+and what is there.  The same holds for a copy of the library that comes to lie where the search
+looks first: in a `--lib` directory, in `lib/`, or beside the script or the project.
 
 **A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
 an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,

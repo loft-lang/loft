@@ -312,6 +312,24 @@ impl Parser {
             .any(|(n, _, _)| n == name)
     }
 
+    /// Whether `path` names an existing file, asked for a `use`: the look is an input of the
+    /// resolution ([`crate::resolution_inputs`]), whatever it finds.
+    fn holds(&self, path: &str) -> bool {
+        self.resolution_inputs.place(path);
+        file_exists(path)
+    }
+
+    /// [`Self::holds`] for a path built as one.
+    fn holds_path(&self, path: impl AsRef<std::path::Path>) -> bool {
+        self.holds(&path.as_ref().to_string_lossy())
+    }
+
+    /// [`Self::holds`] for a directory.
+    fn holds_dir(&self, path: &std::path::Path) -> bool {
+        self.resolution_inputs.place(&path.to_string_lossy());
+        crate::file_access::is_dir(path)
+    }
+
     pub(super) fn lib_path(&mut self, id: &str) -> String {
         // @PLN249 B10d — a per-file build's library process names its one file directly; its
         // package's manifest is read as any lookup of the file reads it, so the file's `#c`
@@ -370,7 +388,7 @@ impl Parser {
         let pin = self.pin_for(id, &scope, &cur_script);
         let mut f = String::new();
         self.probe_own_package(id, cur_dir, &mut f);
-        let flag_hit = if file_exists(&f) || Self::module_beside(id, cur_dir) {
+        let flag_hit = if self.holds(&f) || self.module_beside(id, cur_dir) {
             None
         } else {
             self.flag_lib_hit(id)
@@ -419,16 +437,16 @@ impl Parser {
             self.resolve_pinned(id, cur_dir, &cur_script, &scope, &mut f, &blocked);
             return f;
         }
-        if !file_exists(&f) {
-            f = Self::probe_project_lib(id);
+        if !self.holds(&f) {
+            f = self.probe_project_lib(id);
         }
-        Self::probe_dir_lib(id, cur_dir, &mut f);
-        Self::probe_dir_lib(id, base_dir, &mut f);
+        self.probe_dir_lib(id, cur_dir, &mut f);
+        self.probe_dir_lib(id, base_dir, &mut f);
         if blocked(&f) {
             f.clear();
         }
         self.probe_sibling_package(id, cur_dir, &mut f);
-        Self::probe_script_sibling_dir(id, &cur_script, &mut f);
+        self.probe_script_sibling_dir(id, &cur_script, &mut f);
         if blocked(&f) {
             f.clear();
         }
@@ -437,7 +455,7 @@ impl Parser {
             f.clear();
         }
         self.probe_cmdline_lib_dirs_manifest(id, &mut f);
-        Self::probe_loft_lib_flat(id, &mut f);
+        self.probe_loft_lib_flat(id, &mut f);
         self.probe_loft_lib_manifest(id, &mut f);
         self.probe_user_installed(id, &mut f);
         // A flat `<id>.loft` in the script's own directory is a file the author put beside
@@ -445,7 +463,7 @@ impl Parser {
         // registry: probed after it, a box that happened to cache a same-named package
         // bound that package instead, and a fixture library beside a test asked the
         // network about its own name on every run.
-        Self::probe_cur_dir_flat(id, cur_dir, &mut f);
+        self.probe_cur_dir_flat(id, cur_dir, &mut f);
         if blocked(&f) {
             f.clear();
         }
@@ -453,13 +471,13 @@ impl Parser {
         // declares, a `--lib` directory it was given.  What follows resolves from the
         // registry, which is a property of the BOX.  So this is the one line where the two
         // can be told apart.
-        let named_by_the_project = file_exists(&f);
+        let named_by_the_project = self.holds(&f);
         self.probe_auto_install(id, &mut f, &cur_script, &scope);
         self.probe_cache_newest(id, &mut f, &cur_script, &scope);
-        if !named_by_the_project && file_exists(&f) {
+        if !named_by_the_project && self.holds(&f) {
             self.undeclared_registry_dep(id, &cur_script);
         }
-        Self::probe_base_dir_flat(id, base_dir, &mut f);
+        self.probe_base_dir_flat(id, base_dir, &mut f);
         if blocked(&f) || f.is_empty() {
             f = format!("{id}.loft");
         }
@@ -478,11 +496,11 @@ impl Parser {
         f: &mut String,
         blocked: &dyn Fn(&str) -> bool,
     ) {
-        Self::probe_cur_dir_flat(id, Self::beside_dir(cur_dir), f);
+        self.probe_cur_dir_flat(id, Self::beside_dir(cur_dir), f);
         if blocked(f) {
             f.clear();
         }
-        let named_by_the_project = file_exists(f);
+        let named_by_the_project = self.holds(f);
         self.probe_governing_lock(id, f, cur_script, scope);
         self.probe_auto_install(id, f, cur_script, scope);
         self.probe_cache_newest(id, f, cur_script, scope);
@@ -490,7 +508,7 @@ impl Parser {
         // project lock records what the manifest resolved, so a name it pins that the
         // manifest never declares is still the box's, not the project's (loft#968).
         if !named_by_the_project
-            && file_exists(f)
+            && self.holds(f)
             && !matches!(
                 scope,
                 crate::resolution_scope::ResolutionScope::PinnedScript(_)
@@ -500,7 +518,7 @@ impl Parser {
         }
         // Nothing that lies in a directory answers for a pinned name, not even the
         // working directory's `<id>.loft` a not-found path would name.
-        if !file_exists(f) {
+        if !self.holds(f) {
             f.clear();
         }
     }
@@ -531,8 +549,8 @@ impl Parser {
 
     /// Whether `<cur_dir>/<id>.loft` exists: a module of the importing file's own source,
     /// which a `--lib` directory never rebinds.
-    fn module_beside(id: &str, cur_dir: &str) -> bool {
-        file_exists(&format!(
+    fn module_beside(&self, id: &str, cur_dir: &str) -> bool {
+        self.holds(&format!(
             "{}{}{id}.loft",
             Self::beside_dir(cur_dir),
             sep_str()
@@ -549,7 +567,7 @@ impl Parser {
     fn flag_lib_hit(&mut self, id: &str) -> Option<String> {
         let mut f = String::new();
         self.probe_flag_lib_dirs(id, &mut f);
-        file_exists(&f).then_some(f)
+        self.holds(&f).then_some(f)
     }
 
     /// `@C173` — the `--lib` directories of this command line, both layouts: the flat
@@ -559,7 +577,7 @@ impl Parser {
         let flags = self.flag_lib_dirs.clone();
         for l in &flags {
             let flat = format!("{l}{}{id}.loft", sep_str());
-            if crate::file_access::exists(&flat) {
+            if self.holds_path(&flat) {
                 f.clone_from(&flat);
                 self.register_manifest_in_ancestors(&flat);
                 return;
@@ -751,9 +769,9 @@ impl Parser {
 
     /// Initial guess: the project-supplied `lib/<id>.loft`, falling back to
     /// `<id>.loft` in the current working directory.
-    pub(super) fn probe_project_lib(id: &str) -> String {
+    pub(super) fn probe_project_lib(&self, id: &str) -> String {
         let f = format!("lib{0}{id}.loft", sep_str());
-        if file_exists(&f) {
+        if self.holds(&f) {
             f
         } else {
             format!("{id}.loft")
@@ -795,8 +813,8 @@ impl Parser {
     /// `<dir>/lib/<id>.loft` — a `lib/` directory relative to `dir`
     /// (called for the script's own dir, then for the base dir when the
     /// script lives inside a `/tests/` tree).
-    pub(super) fn probe_dir_lib(id: &str, dir: &str, f: &mut String) {
-        if !dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_dir_lib(&self, id: &str, dir: &str, f: &mut String) {
+        if !dir.is_empty() && !self.holds(f) {
             *f = format!("{dir}{0}lib{0}{id}.loft", sep_str());
         }
     }
@@ -847,7 +865,7 @@ impl Parser {
     }
 
     pub(super) fn probe_manifest_path_dep(&mut self, id: &str, cur_dir: &str, f: &mut String) {
-        if file_exists(f) || cur_dir.is_empty() {
+        if self.holds(f) || cur_dir.is_empty() {
             return;
         }
         let mut search_dir = std::path::Path::new(cur_dir).to_path_buf();
@@ -873,7 +891,7 @@ impl Parser {
                         .and_then(|m| m.entry)
                         .unwrap_or_else(|| format!("src{}{id}.loft", sep_str()));
                     let file = pkg_root.join(entry);
-                    if crate::file_access::exists(&file) {
+                    if self.holds_path(&file) {
                         *f = file.to_string_lossy().to_string();
                         if crate::file_access::exists(&dep_manifest) {
                             self.register_native_manifest(&dep_manifest, &pkg_root);
@@ -904,7 +922,7 @@ impl Parser {
     /// it does not, the two declarations disagree and the program is refused, naming both
     /// ([`Self::loaded_copy_meets_declaring_range`]).
     pub(super) fn probe_root_path_dep(&mut self, id: &str, cur_script: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let Some(root) = crate::resolution_scope::project_root(&self.database.source_dir) else {
@@ -912,7 +930,7 @@ impl Parser {
         };
         let root_dir = root.to_string_lossy().to_string();
         self.probe_manifest_path_dep(id, &root_dir, f);
-        if file_exists(f)
+        if self.holds(f)
             && let Some(pkg_root) = self.declared_path_dep_root(id, &root_dir)
         {
             self.loaded_copy_meets_declaring_range(id, cur_script, &pkg_root);
@@ -972,14 +990,14 @@ impl Parser {
     /// found directly (not via `lib_path_manifest`), the sibling's own
     /// `loft.toml` must be registered so its `#native` symbols resolve.
     pub(super) fn probe_sibling_package(&mut self, id: &str, cur_dir: &str, f: &mut String) {
-        if file_exists(f) || cur_dir.is_empty() {
+        if self.holds(f) || cur_dir.is_empty() {
             return;
         }
         let mut search_dir = std::path::Path::new(cur_dir).to_path_buf();
         loop {
             if crate::file_access::exists(search_dir.join("loft.toml")) {
                 if let Some(parent) = search_dir.parent()
-                    && let Some(path) = Self::find_sibling_file(parent, id)
+                    && let Some(path) = self.find_sibling_file(parent, id)
                 {
                     *f = path.to_string_lossy().to_string();
                     let pkg_root = parent.join(id);
@@ -1000,20 +1018,21 @@ impl Parser {
     /// Sibling lookup: prefer `<parent>/<id>/src/<id>.loft`, fall back to
     /// flat `<parent>/<id>.loft`.
     pub(super) fn find_sibling_file(
+        &self,
         parent: &std::path::Path,
         id: &str,
     ) -> Option<std::path::PathBuf> {
         let nested = parent.join(id).join("src").join(format!("{id}.loft"));
-        if crate::file_access::exists(&nested) {
+        if self.holds_path(&nested) {
             return Some(nested);
         }
         let flat = parent.join(format!("{id}.loft"));
-        crate::file_access::exists(&flat).then_some(flat)
+        self.holds_path(&flat).then_some(flat)
     }
 
     /// A directory named after the current script (minus the `.loft` suffix).
-    pub(super) fn probe_script_sibling_dir(id: &str, cur_script: &str, f: &mut String) {
-        if !file_exists(f) && cur_script.len() >= 5 {
+    pub(super) fn probe_script_sibling_dir(&self, id: &str, cur_script: &str, f: &mut String) {
+        if !self.holds(f) && cur_script.len() >= 5 {
             *f = format!(
                 "{}{}{id}.loft",
                 &cur_script[0..cur_script.len() - 5],
@@ -1025,13 +1044,13 @@ impl Parser {
     /// `--lib` / `--project` command-line flag directories, flat layout.
     /// Registers any discovered `loft.toml` in the file's ancestry.
     pub(super) fn probe_cmdline_lib_dirs(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let lib_dirs = self.lib_dirs.clone();
         for l in &lib_dirs {
             let candidate = format!("{l}{}{id}.loft", sep_str());
-            if crate::file_access::exists(&candidate) {
+            if self.holds_path(&candidate) {
                 f.clone_from(&candidate);
                 self.register_manifest_in_ancestors(&candidate);
                 break;
@@ -1060,7 +1079,7 @@ impl Parser {
     /// `--lib` / `--project` directories, packaged layout
     /// (`<dir>/<id>/src/<id>.loft`).
     pub(super) fn probe_cmdline_lib_dirs_manifest(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let lib_dirs = self.lib_dirs.clone();
@@ -1073,8 +1092,8 @@ impl Parser {
     }
 
     /// `LOFT_LIB` env var, flat layout (`<dir>/<id>.loft`).
-    pub(super) fn probe_loft_lib_flat(id: &str, f: &mut String) {
-        if file_exists(f) {
+    pub(super) fn probe_loft_lib_flat(&self, id: &str, f: &mut String) {
+        if self.holds(f) {
             return;
         }
         let Some(v) = env::var_os("LOFT_LIB") else {
@@ -1082,7 +1101,7 @@ impl Parser {
         };
         for l in env::split_paths(&v) {
             let candidate = l.join(format!("{id}.loft"));
-            if crate::file_access::exists(&candidate) {
+            if self.holds_path(&candidate) {
                 *f = candidate.to_string_lossy().replace(other_sep(), sep_str());
                 return;
             }
@@ -1091,7 +1110,7 @@ impl Parser {
 
     /// `LOFT_LIB` env var, packaged layout (via `lib_path_manifest`).
     pub(super) fn probe_loft_lib_manifest(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let Some(v) = env::var_os("LOFT_LIB") else {
@@ -1108,7 +1127,7 @@ impl Parser {
 
     /// `~/.loft/lib/<id>/src/<id>.loft` — packages installed via `loft install`.
     pub(super) fn probe_user_installed(&mut self, id: &str, f: &mut String) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let home = env::var("HOME")
@@ -1138,6 +1157,8 @@ impl Parser {
         if !self.advisory_checked.insert(key) {
             return;
         }
+        self.resolution_inputs
+            .stamped(&crate::registry_advisories::advisories_paths().0);
         let Some(feed) = self
             .advisory_feed
             .as_ref()
@@ -1175,7 +1196,7 @@ impl Parser {
         cur_script: &str,
         scope: &crate::resolution_scope::ResolutionScope,
     ) -> bool {
-        if file_exists(f) {
+        if self.holds(f) {
             return false;
         }
         // `None` means `Bare` scope or a superseded lock entry: no active pin governs `id`.
@@ -1183,7 +1204,7 @@ impl Parser {
             return false;
         };
         self.resolve_registry_installed(id, &version, f);
-        if file_exists(f) {
+        if self.holds(f) {
             self.pin_behind_notice(id, &version, cur_script, scope);
             return true;
         }
@@ -1236,7 +1257,7 @@ impl Parser {
     /// would leave `use <dep>` unresolved even though the package is installed.
     #[cfg(feature = "registry")]
     pub(super) fn resolve_registry_installed(&mut self, id: &str, version: &str, f: &mut String) {
-        if !f.is_empty() && file_exists(f) {
+        if !f.is_empty() && self.holds(f) {
             return;
         }
         let install_dir = crate::registry_index::extract_dir(id, version);
@@ -1271,7 +1292,7 @@ impl Parser {
         scope: &crate::resolution_scope::ResolutionScope,
     ) {
         // A governed parse resolves what its program installed (`Parser::govern_by`).
-        if self.governed || file_exists(f) {
+        if self.governed || self.holds(f) {
             return;
         }
         // Off-switches.
@@ -1281,6 +1302,8 @@ impl Parser {
         if std::env::var("LOFT_NO_AUTO_INSTALL").is_ok() {
             return;
         }
+        self.resolution_inputs
+            .stamped(&crate::registry_index::index_paths().0);
         // Already decided this run: resolve to the SAME version rather than asking the
         // registry a second time.  Both parse passes walk this path, and a second
         // decision could answer differently — a run whose two passes read two different
@@ -1494,7 +1517,7 @@ impl Parser {
         cur_script: &str,
         scope: &crate::resolution_scope::ResolutionScope,
     ) {
-        if file_exists(f) {
+        if self.holds(f) {
             return;
         }
         let mut constraints: Vec<String> =
@@ -1624,15 +1647,15 @@ impl Parser {
     }
 
     /// Final fallback: beside the parsed file itself.
-    pub(super) fn probe_cur_dir_flat(id: &str, cur_dir: &str, f: &mut String) {
-        if !cur_dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_cur_dir_flat(&self, id: &str, cur_dir: &str, f: &mut String) {
+        if !cur_dir.is_empty() && !self.holds(f) {
             *f = format!("{cur_dir}{0}{id}.loft", sep_str());
         }
     }
 
     /// Final fallback for scripts inside a `/tests/` tree.
-    pub(super) fn probe_base_dir_flat(id: &str, base_dir: &str, f: &mut String) {
-        if !base_dir.is_empty() && !file_exists(f) {
+    pub(super) fn probe_base_dir_flat(&self, id: &str, base_dir: &str, f: &mut String) {
+        if !base_dir.is_empty() && !self.holds(f) {
             *f = format!("{base_dir}{0}{id}.loft", sep_str());
         }
     }
@@ -1855,7 +1878,7 @@ impl Parser {
         } else {
             dir_pb.join(id)
         };
-        if !crate::file_access::is_dir(&pkg_dir_pb) {
+        if !self.holds_dir(&pkg_dir_pb) {
             return None;
         }
         let pkg_dir = pkg_dir_pb.to_string_lossy().into_owned();
@@ -1929,7 +1952,7 @@ impl Parser {
         } else {
             (nested_entry(), None)
         };
-        if file_exists(&entry) {
+        if self.holds(&entry) {
             Some(ResolvedPkg {
                 pkg_dir,
                 entry,
