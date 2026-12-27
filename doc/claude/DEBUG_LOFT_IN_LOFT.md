@@ -223,9 +223,16 @@ for every program: a trace is ported with its switch, its format and its points.
 as the twins are written.  The conventions a ported trace follows are
 [plans/91-self-host/port-debug-output.md](plans/91-self-host/port-debug-output.md).
 
-**Owed: the other tests of the kernels.**  `cgen_tidy_test` and `cgen_tail_test` pass the port
-check; `selfhost/tests/lower_test.loft` does not: its interpreter half ends in `oracle-fail` (exit
-1) and its compiled half in a `fault timeout`.  Neither is diagnosed.
+**The tests that read the kernels are long.**  `lil_check.py` makes the kernel files they read, and
+`lower_test`, `types_test`, `narrow_test`, `frame_test`, `run_test`, `fill_test` and `bodies.loft`
+take minutes each, most of it in `lil_elab` and `lil_middle`.  `LONG_PROGRAMS` in `lil_check.py` deals
+them over the shards; the walks behind the time are listed in
+[probes/whole_tree_walks.md](plans/254-rust-out/probes/whole_tree_walks.md).
+
+**Nothing compares where a refusal points.**  A cell's `@EXPECT_ERROR` holds the start of the text
+alone, so the port may point elsewhere or say less and still agree.
+[probes/refusal_places.py](plans/254-rust-out/probes/refusal_places.py) compares the text and the
+place over every refusal cell, and `refusal_places.tsv` beside it holds what differs.
 
 ## Beside it
 

@@ -50,6 +50,12 @@ class SlowPrograms(unittest.TestCase):
         self.assertTrue(all(parts))
         self.assertEqual(sorted(n for p in parts for n in p), sorted(whole))
 
+    def test_no_shard_of_four_has_three_long_programs(self):
+        names = lil_check.LONG_PROGRAMS + [f"tests/scripts/{i}-a.loft" for i in range(200)]
+        parts = [lil_check.in_shard(names, (k, 4)) for k in range(4)]
+        self.assertEqual(sorted(n for p in parts for n in p), sorted(names))
+        self.assertTrue(all(len(set(p) & set(lil_check.LONG_PROGRAMS)) <= 2 for p in parts))
+
     def test_the_sample_is_cut_as_the_workflow_cuts_it(self):
         """`tools-build.yml` runs part K of the sample 1/40 as shard 1+40K of 160."""
         names = [f"tests/scripts/{i}-a.loft" for i in range(4000)]

@@ -29,8 +29,10 @@ fn done(d: text) {
   _ = c.run();
 }
 
-// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
   own = "{program_directory()}/loft";
   if exists(own) { own } else { "{program_directory()}/../../release/loft" }
 }
