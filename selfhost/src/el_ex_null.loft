@@ -1524,7 +1524,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
             el_trace::route(e, "parse_object");
           }
           el_ex_literal::name_fields(e, rd, []);
-          return coalesce_with(e, vars, x, el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] }));
+          rec_df = el_ex_object::object_fresh(e, vars, rd, [], ir::TyReference { n: rd, dep: [] });
+          // `Bx<T>` in a template: its fields' defaults are the instance's to build.
+          if el_types::names_type_var(e, b) {
+            return coalesce_with(e, vars, x, ex(el_ir::v_block([rec_df.code], el_types::without_deps(b), "tvdefault"), rec_df.tp));
+          }
+          return coalesce_with(e, vars, x, rec_df);
         }
         // A struct-enum VARIANT (`(n as Bin?)?`) defaults to that variant, its fields at their
         // defaults (`build_default`'s enum arm at the variant), held as a record `??` holds it.
