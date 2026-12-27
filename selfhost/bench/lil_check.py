@@ -82,7 +82,7 @@ RUNTIME_DIR = os.path.join(ROOT, "src", "c")
 # shim made from them: it includes `loft_bodies.c`, which no checkout holds
 # (`scratch._ensure_port_crt_archive`).  No part of a kept verdict's key: a run hands over the
 # tools that key already names.
-RUN_TOOLS = {}
+RUN_TOOLS = verdict_cache.HANDED
 DIAGNOSTIC_ANN = re.compile(r"^\s*//\s*(?:@EXPECT_ERROR:|@EXPECT_WARNING:|#warn\s)", re.M)
 SCRIPT_ANN = re.compile(r"^\s*//\s*@SCRIPT\b", re.M)
 IGNORE_HEADER_RE = re.compile(r"^\s*//\s*@IGNORE\b")
@@ -2097,7 +2097,10 @@ SLOW_PROGRAMS = {
     "selfhost/tests/lifetime_report_test.loft":
         "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
     "selfhost/tests/op_names_test.loft":
-        "reads the runner's sources: lil_elab takes 209 s",
+        "reads the runner's sources: lil_elab takes 268 s and 4.5 GB, then refuses it",
+    "selfhost/tests/load_test.loft":
+        "reads the loader's sources: lil_elab takes 147 s, lil_middle is not done after 300 s; "
+        "and it wants the images tests/selfhost.rs writes",
 }
 
 
