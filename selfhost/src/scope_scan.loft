@@ -2968,17 +2968,7 @@ fn release_moved_subject_on_default(n: ir::Node, resets: vector<integer>, free_r
       if k == 0 {
         return n;
       }
-      // The block's first `Set` binds the subject (a release of the temp's earlier store may
-      // stand ahead of it).
-      subject = -1;
-      if bl.name == "ncc" {
-        for o in bl.operators {
-          match scope_fn::unspan(o) {
-            NdSet { var, inner: _ } => if subject < 0 { subject = var; },
-            _ => {}
-          }
-        }
-      }
+      subject = if bl.name == "ncc" { binds::coalesce_holder(bl.operators) } else { -1 };
       last = bl.operators[k - 1]!;
       if subject >= 0 && resets.contains(subject) {
         match scope_fn::unspan(last) {

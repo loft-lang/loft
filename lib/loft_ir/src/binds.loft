@@ -3054,16 +3054,36 @@ pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
       if block[0]!.name != "ncc" {
         return false;
       }
-      for op in block[0]!.operators {
-        t = match unspan_node(op) { NdSet { var } => var, _ => -1 };
-        if t >= 0 && in_range(f, t) && f.variables[t]!.join_moved {
-          return true;
-        }
-      }
-      false
+      t = coalesce_holder(block[0]!.operators);
+      t >= 0 && in_range(f, t) && f.variables[t]!.join_moved
     },
     _ => false
   }
+}
+
+// The temporary an "ncc" block holds its subject in: what the present arm of its closing `if`
+// answers.  Read there and not off the statement that binds it, which is one `Set`, or a branch
+// with a `Set` in each arm once the bind is written out (loft#3177).  A block whose close names no
+// variable is read by its first `Set`; -1 with neither, and the caller then treats the block as
+// one that holds nothing.
+pub fn coalesce_holder(ops: vector<ir::Node>) -> integer {
+  if len(ops) == 0 {
+    return -1;
+  }
+  match unspan_node(ops[len(ops) - 1]!) {
+    NdIf { t } => match unspan_node(t) {
+      NdVar { n } => return n,
+      _ => {}
+    },
+    _ => {}
+  }
+  for op in ops {
+    match unspan_node(op) {
+      NdSet { var } => return var,
+      _ => {}
+    }
+  }
+  -1
 }
 
 // The record a runtime JOIN bind copies into: a heap
