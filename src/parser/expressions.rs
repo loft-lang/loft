@@ -13445,6 +13445,7 @@ use a separate collection or add after the loop"
                 // seed built above instead: two calls, the value read from element 0 and
                 // written to element 1, silently.  Through `_place` it is one call, which is
                 // the whole point of the hoist and `(E-Asgn-Compound)`.
+                let halts = halt.is_some();
                 let discharge_seed = if let Some(halt) = halt.filter(|_| !self.first_pass) {
                     let base = f_type.base().clone();
                     let present = self.coalesce_not_null(&to, &base);
@@ -13559,9 +13560,31 @@ use a separate collection or add after the loop"
                 // that binding, so a `_place` bound after it is a `_place` it cannot see —
                 // native reported `cannot find value var___place_1`, and the interpreter
                 // quietly seeded the wrong slot.
-                if let Some(seed) = discharge_seed {
-                    let assign = std::mem::replace(code, Value::Null);
-                    *code = Value::Insert(vec![seed, assign]);
+                if let Some(mut seed) = discharge_seed {
+                    // A place the assignment binds itself, first, is tested through that binding:
+                    // addressed again here, a call in it would run twice.
+                    let bound = match &*code {
+                        Value::Insert(ops) if halts => match ops.first().map(Value::unspan) {
+                            Some(Value::Set(p, at)) if at.unspan() == to.unspan() => Some(*p),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(place) = bound
+                        && let Value::If(absent, ..) = &mut seed
+                    {
+                        let present = self.coalesce_not_null(&Value::Var(place), f_type.base());
+                        **absent = self.cl("OpNot", &[present]);
+                    }
+                    let mut assign = std::mem::replace(code, Value::Null);
+                    *code = if bound.is_some()
+                        && let Value::Insert(ops) = &mut assign
+                    {
+                        ops.insert(1, seed);
+                        assign
+                    } else {
+                        Value::Insert(vec![seed, assign])
+                    };
                 }
                 // @PLN102 F2 — run the once-evaluated place binding before the compound.
                 if !f2_setup.is_empty() {
