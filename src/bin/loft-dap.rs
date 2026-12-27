@@ -639,7 +639,16 @@ impl Adapter {
                     self.locals.clear();
                     // A synthesized `exited` (the debuggee process model) precedes
                     // `terminated` (the debug session ended).
-                    self.event(out, "exited", obj(vec![("exitCode", Parsed::Int(0))]));
+                    let failure = field_str(&ev, "error");
+                    let code = i64::from(failure.is_some());
+                    if let Some(what) = failure {
+                        let said = vec![
+                            ("category", Parsed::Str("stderr".into())),
+                            ("output", Parsed::Str(format!("{what}\n"))),
+                        ];
+                        self.event(out, "output", obj(said));
+                    }
+                    self.event(out, "exited", obj(vec![("exitCode", Parsed::Int(code))]));
                     self.event(out, "terminated", obj(vec![]));
                 }
                 _ => {} // diagnostics / test events are not part of the debug flow

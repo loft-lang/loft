@@ -770,6 +770,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
+past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
+the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows
+it and an exit code of 1.
+
 **A `par` worker that calls `yield_frame()` finishes its element.**  On the interpreter the worker
 stopped at the call and the loop got what it had computed so far, without a word.  Only the main
 program hands a frame to the host; in a worker the call now returns at once, as in a compiled build.

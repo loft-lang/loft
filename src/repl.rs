@@ -734,16 +734,7 @@ fn process_line<W: Write>(
             Ok(res) => res,
             Err(payload) => {
                 session.abort_debug();
-                // Surface the panic payload and make clear that the paused debug
-                // session has ended while the outer REPL session stays open.
-                writeln!(
-                    chrome,
-                    "runtime error in the paused run: {}\n  \
-                     the debug session ended (the REPL session is preserved) — \
-                     step/continue no longer apply; re-run `loft debug <file>:<line>` \
-                     to start a new one",
-                    panic_message(&payload)
-                )?;
+                print_failed_run(&panic_message(&payload), chrome)?;
                 return Ok(false);
             }
         };
@@ -1145,10 +1136,24 @@ fn step_and_report<W: Write>(
     }
     if paused {
         print_pause(session, chrome)?;
+    } else if let Some(failure) = session.take_failure() {
+        print_failed_run(&failure.message_at(), chrome)?;
     } else {
         writeln!(chrome, "▶ resumed — run finished")?;
     }
     Ok(())
+}
+
+/// Say what ended the paused run, and that the debug session went with it while the outer REPL
+/// session stays open.
+fn print_failed_run<W: Write>(what: &str, chrome: &mut W) -> std::io::Result<()> {
+    writeln!(
+        chrome,
+        "runtime error in the paused run: {what}\n  \
+         the debug session ended (the REPL session is preserved) — \
+         step/continue no longer apply; re-run `loft debug <file>:<line>` \
+         to start a new one"
+    )
 }
 
 /// Print the tracepoint emissions from the most recent resume, one
@@ -1695,6 +1700,24 @@ impl ResolutionContext {
     }
 }
 
+/// How a run under the debugger ended when it did not reach its end.
+enum StoppedEarly {
+    /// A failed `assert`, a `panic` or a fault site.
+    Failed(DiagEntry),
+    /// The program called `exit`, which is no failure.
+    Exited,
+}
+
+impl StoppedEarly {
+    fn by(err: &crate::runtime_error::RuntimeError) -> Self {
+        if let crate::runtime_error::RuntimeErrorKind::Exit { .. } = err.kind {
+            Self::Exited
+        } else {
+            Self::Failed(err.to_diag_entry())
+        }
+    }
+}
+
 /// A live REPL session: stdlib + the statements entered so far.
 // The flags below (`replaying`, `stepping`, `reverse_armed`, `store_observe`) are
 // INDEPENDENT session modes, not the states of one machine: a session can be
@@ -1752,6 +1775,8 @@ pub struct ReplSession {
     /// inspect the frame, edit a value, and step.  `None` unless paused.  Boxed
     /// because `State` is large and the paused case is rare.
     paused: Option<Box<State>>,
+    /// How the last run ended, where it did not reach its end: read by [`Self::take_failure`].
+    stopped_early: Option<StoppedEarly>,
     /// Output of finished runs since the last [`Self::capture_take`], while the
     /// session captures ([`Self::capture_begin`]).
     captured: String,
@@ -1898,6 +1923,7 @@ impl ReplSession {
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
+            stopped_early: None,
             captured: String::new(),
             capturing: false,
             workspace_file: None,
@@ -1975,6 +2001,18 @@ impl ReplSession {
     fn drop_paused(&mut self) {
         if let Some(mut state) = self.paused.take() {
             self.keep_output(&mut state);
+            if let Some(err) = state.database.runtime_error.take() {
+                self.stopped_early = Some(StoppedEarly::by(&err));
+            }
+        }
+    }
+
+    /// The fault that ended the last run under the debugger, once: a failed `assert`, a `panic`, a
+    /// fault site.  `None` for a run that reached its end or called `exit`.
+    pub fn take_failure(&mut self) -> Option<DiagEntry> {
+        match self.stopped_early.take()? {
+            StoppedEarly::Failed(entry) => Some(entry),
+            StoppedEarly::Exited => None,
         }
     }
 
@@ -2029,6 +2067,7 @@ impl ReplSession {
             last_hits: Vec::new(),
             stepping: false,
             paused: None,
+            stopped_early: None,
             captured: String::new(),
             capturing: false,
             workspace_file: None,
@@ -2719,7 +2758,13 @@ impl ReplSession {
     /// Run `input` as an observing statement (the RPC `run` request), returning
     /// whether it suspended at a breakpoint (vs ran to completion).
     pub fn eval_observe(&mut self, input: &str) -> bool {
-        let _ = self.eval(input);
+        self.stopped_early = None;
+        if let Eval::Error(diags) = self.eval(input)
+            && self.stopped_early.is_none()
+        {
+            let entry = diags.into_iter().find(|d| d.level >= Level::Error);
+            self.stopped_early = entry.map(StoppedEarly::Failed);
+        }
         self.is_debugging()
     }
 
@@ -3053,6 +3098,8 @@ impl ReplSession {
     /// whether still paused.
     fn resume_continue_with(&mut self, mode: crate::interp::debugger::StepMode) -> bool {
         let armed = self.reverse_armed;
+        // Per resume: a breakpoint's condition that failed on the way is not how the run ended.
+        self.stopped_early = None;
         let Some(state) = self.paused.as_deref_mut() else {
             return false;
         };
@@ -3967,6 +4014,7 @@ impl ReplSession {
             // surface it as an error instead of silently swallowing it.  Roll the
             // throwaway gen back so the failed line leaves no def behind.
             if let Some(err) = state.database.runtime_error.take() {
+                self.stopped_early = Some(StoppedEarly::by(&err));
                 self.rewind(sp);
                 return Err(vec![err.to_diag_entry()]);
             }
