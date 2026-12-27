@@ -134,7 +134,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {
     d_text = el_types::base(d.tp) is TyText || d.tp is TyNull;
-    d_code = if d.tp is TyNull && !e.first_pass { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
+    d_code = if d.tp is TyNull { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
     match x.code {
       NdVar { n: tv } => {
         // (A default that never finishes, a labelled `i#break`, fits too.)
