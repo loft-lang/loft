@@ -27,10 +27,11 @@ fn pen(d: text) {
   put(d, "src/pen.loft", "pub fn draw() {{}}\n");
 }
 
+// What a command printed, its lines ended as Unix ends them.
 fn run(c: process::Command) -> text {
   r = c.run(timeout: 20000);
   assert(r.ok, r.stderr);
-  r.stdout
+  r.stdout.replace("\r", "")
 }
 
 fn bytes(t: text) -> vector<u8> { [for i in 0..size(t) { (t.byte_at(i) & 255) as u8 }] }
@@ -50,7 +51,9 @@ fn test_an_archive_is_what_any_tar_reads() {
   z = lil_archive::gzip_of(lil_archive::tar_of(es));
   assert(write_bytes("{d}/a.tar.gz", z), "written");
   assert(len(z) < 80000, "it is made smaller: {len(z)}");
-  got = run("tar -xzvf {process::path("{d}/a.tar.gz")} -C {process::path(d)}");
+  _ = run("tar -xzf {process::path("{d}/a.tar.gz")} -C {process::path(d)}");
+  // Listed apart: a tar that names what it extracts does so on a stream of its own choice.
+  got = run("tar -tzf {process::path("{d}/a.tar.gz")}");
   assert(got == "p/one\np/none\n{long}\np/noise\np/same\n", got);
   for e in es { assert((read_bytes("{d}/{e.path}") ?? []) == e.bytes, "{e.path} as it was"); }
   // The bytes themselves are the promise: the registry holds a release to them.
@@ -64,7 +67,7 @@ fn test_a_package_is_packed_alike_wherever_it_lies() {
   b = room("there");
   for d in [a, b] { pen(d); }
   for made in [".git/x", "target/x", ".loft/x", "src/node_modules/x", "old.tar.gz", "OLD.TAR"] { put(b, made, "left behind"); }
-  _ = run("touch -d 2001-02-03 {process::path("{b}/src/pen.loft")}");
+  _ = run("touch -t 200102030000 {process::path("{b}/src/pen.loft")}");
   assert([for f in lil_package::files_of(b) { f }].join(" ") == "loft.toml src/pen.loft", lil_package::files_of(b).join(" "));
   for d in [a, b, b] { assert(lil_package::run_package([d, "--tarball-only"], fn(entry: text) -> text { "recorded {entry}" }) == 0, "packed"); }
   one = read_bytes("{a}/pen-0.1.0.tar.gz") ?? [];

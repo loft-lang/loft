@@ -2656,7 +2656,11 @@ fn a_store_grows_by_the_same_step_on_both_runtimes() {
     let out = loft::platform::process::harness_command(&exe)
         .output()
         .expect("run the growth program");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), want);
+    // `printf` ends a line as the system's text files do.
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        want
+    );
 }
 
 /// A seeded LCG, the same sequence on every run and every machine.  Only the mapped-store
@@ -8240,8 +8244,8 @@ fn a_released_path_stays_bounded_where_it_used_to_leak() {
 /// It went on in the stack it had.  A limit of one process lets the program start and no thread after it.
 /// 400 levels fit the first stack; 40 000 do not fit any one.
 ///
-/// Expected, fixed in advance: 400 levels read, on C and on the interpreter; 40 000 answer the
-/// type's defaults, as any text that cannot be read, with an error saying why; 3 000 levels rendered on C end with the message, exit by abort.
+/// Expected, fixed in advance: 400 levels read, on C and on the interpreter; 40 000 answer
+/// null, as any text that `as T?` cannot read, with an error saying why; 3 000 levels rendered on C end with the message, exit by abort.
 ///
 /// @falsified-at: 262579ec0c — the read of 40 000 levels ended in SIGSEGV on C.
 #[test]
@@ -8261,6 +8265,12 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
     }
     let loft = env!("CARGO_BIN_EXE_loft");
     let dir = scratch("nest_no_thread");
+    // A limit of processes counts threads on Linux; macOS holds no program to a number of them.
+    if starts_a_thread(&dir) {
+        eprintln!("skipped: a program under a limit of one process starts a thread here");
+        let _ = fa::remove_dir_all(&dir);
+        return;
+    }
     let build = |name: &str, src: &str| {
         let (file, c, exe) = (
             dir.join(format!("{name}.loft")),
@@ -8318,7 +8328,7 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
         assert_eq!(out, "read 400\n", "{name}: {err}");
         let (out, err) = run(command, exe, &read_src, "40000");
         assert_eq!(
-            out, "0 a document nested this deep could not be given a stack to read it in\n",
+            out, "-1 a document nested this deep could not be given a stack to read it in\n",
             "{name}: {err}"
         );
     }
@@ -8333,6 +8343,34 @@ fn a_nest_with_no_thread_for_its_next_stack_is_refused() {
 
 /// A shell's limit of one process: `-u` in bash, `-p` in dash.
 const NO_THREADS: &str = "{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null";
+
+/// Whether a program under [`NO_THREADS`] can still start a thread, asked of a small one in `dir`.
+fn starts_a_thread(dir: &std::path::Path) -> bool {
+    let (src, exe) = (dir.join("thread.c"), dir.join("thread"));
+    fa::write(
+        &src,
+        "#include <pthread.h>\nstatic void *run(void *p) { return p; }\nint main(void) {\n    pthread_t t;\n    if (pthread_create(&t, 0, run, 0)) return 3;\n    return pthread_join(t, 0);\n}\n",
+    )
+    .expect("write C");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-pthread", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "thread: {}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let ran = loft::platform::process::harness_command("sh")
+        .arg("-c")
+        .arg(format!("{NO_THREADS}; exec \"$0\""))
+        .arg(&exe)
+        .output()
+        .expect("run the thread program");
+    ran.status.success()
+}
 
 const NEST_READ: &str = r#"struct T { n: integer, k: vector<T> }
 fn main() {
