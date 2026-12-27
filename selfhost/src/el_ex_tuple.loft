@@ -745,6 +745,50 @@ pub fn eval_expected_tuple(e: el::El, vars: el_vars::Vars, wtd: integer, rhs: in
   wx
 }
 
+// `ref_tuple_whole_write`: the tuple `x` written whole through the `&(…)` link `v` to a `__tuple<…>`
+// record `td` — built as a record of the link's own type in a work ref, each member at the type the
+// link declares, then copied over the linked record (loft#3161).
+#long "inherited"
+pub fn write_tuple_link(e: el::El, vars: el_vars::Vars, v: integer, td: integer, x: Ex, rhs: integer) -> Ex {
+  w = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
+  if e.first_pass || el_convert::refuse_link_apart(e, vars, v, x.tp, rhs) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  want = ir::TyTuple { elems: [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }] };
+  narrowed = el_convert::narrow_tuple_store(e, vars, el_ir::unspan(x.code), x.tp, want);
+  code = el_convert::convert_tuple_leaves(e, vars, narrowed, x.tp, want);
+  built = el_expressions::boxed_tail_into(e, vars, code, w, td);
+  if built == null {
+    el::refuse(e, "a tuple written through a `&` link, of a form with no record");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  copy = el::cl(e, "OpCopyRecord", [ir::NdVar { n: w }, ir::NdVar { n: v }, ir::NdInt { n: el::def(e, td).known_type }]);
+  ex(el_ir::v_block([built!, copy], ir::TyVoid, "ref_tuple_write"), ir::TyVoid)
+}
+
+// The same through a local link to a tuple on the stack, `elems` its members: the link is set whole, and
+// `settle_amp_link_sets` writes the set into the record the place has become.
+#long "inherited"
+pub fn write_stack_tuple_link(e: el::El, vars: el_vars::Vars, v: integer, elems: vector<ir::TypeT>, rhs: integer) -> Ex {
+  x = el_ex_assign::expression(e, vars, rhs);
+  if e.first_pass || el_convert::refuse_link_apart(e, vars, v, x.tp, rhs) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  want = ir::TyTuple { elems: elems };
+  narrowed = el_convert::narrow_tuple_store(e, vars, x.code, x.tp, want);
+  code = if x.tp is TyTuple { el_ex_closure::tuple_declared(e, vars, ex(narrowed, x.tp), elems) } else { null };
+  if code == null {
+    refuse_known(e, x.tp, "a tuple written through a local `&` link: {type_kind(x.tp)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if match el_ir::unspan(code!) { NdVar { n: _ } => true, NdTuple { items: _ } => true, _ => false } {
+    return ex(el_ir::v_set(v, code!), ir::TyVoid);
+  }
+  held = el_vars::create_unique(vars, "_tcall", want);
+  el_vars::set_var_type(vars, held, want);
+  ex(el_ir::v_set(v, el_ir::v_block([el_ir::v_set(held, code!), ir::NdVar { n: held }], want, "ref_tuple_call")), ir::TyVoid)
+}
+
 // `@FR-N-Shape` (`1836`): `null` written through a text link local.
 pub fn assign_text_link_null(e: el::El, vars: el_vars::Vars, v: integer) -> Ex {
   tl_opt = match el_vars::tp(vars, v) { TyRefVar { inner: tli } => tli is TyOptional, TyOptional { inner: _ } => true, _ => false };
@@ -2616,7 +2660,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   if tw == null {
     errs1 = len([for d1 in e.diags.entries if d1.level >= diagnostics::DG_ERROR { 1 }]);
     if op == "=" && !el_types::is_unknown(tx.tp) && errs1 == errs0 {
-      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {display_type_name(e, p.tp)}, got {display_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}");
+      el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}");
     } else if op != "=" {
       el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
     }

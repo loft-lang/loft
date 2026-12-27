@@ -89,6 +89,15 @@ static void an_interrupt_is_passed_on(void) {
 }
 #endif
 
+/* Windows gives the exit code of an MSYS program that a signal ended as the signal times 256. */
+static void a_signals_exit_code_reads_as_on_unix(void) {
+    static const int64_t said[][2] = {
+        { 3840, 143 }, { 2304, 137 }, { 256, 129 }, { 64 << 8, 192 }, { 65 << 8, 65 << 8 },
+        { 0, 0 }, { 1, 1 }, { 143, 143 }, { 3841, 3841 }, { -1, -1 }, { -256, -256 }, { 0x40010004, 0x40010004 },
+    };
+    for (size_t i = 0; i < sizeof said / sizeof *said; i++) SAME(loft_child_code(cx, said[i][0]), said[i][1]);
+}
+
 int main(void) {
 #if defined(LOFT_POSIX_HOST)
 #if defined(__linux__)
@@ -96,5 +105,6 @@ int main(void) {
 #endif
     RUN(an_interrupt_is_passed_on);
 #endif
+    RUN(a_signals_exit_code_reads_as_on_unix);
     DONE();
 }

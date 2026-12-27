@@ -13,6 +13,7 @@ use el_ir;
 use el_types;
 use el_vars;
 use el_ex_base;
+use el_ex_call;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
@@ -601,13 +602,70 @@ pub fn changes_representation(e: el::El, from: ir::TypeT, to: ir::TypeT) -> bool
       return false;
     }
     for x in a! {
-      if changes_representation(e, x, b![x#index] ?? ir::TyVoid) {
+      if member_changes(e, x, b![x#index] ?? ir::TyVoid) {
         return true;
       }
     }
     return false;
   }
   numeric_widening(from, to)
+}
+
+// `Parser::member_changes_representation`: the same for a tuple's member, which is also asked as a flag
+// where a `boolean` is declared (loft#3162); a variable of its own refuses that (`b: boolean = 1`).
+fn member_changes(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  changes_representation(e, from, to) || flag_of(from, to)
+}
+
+// Is a value of `from` asked as a flag where `to` is declared?
+pub fn flag_of(from: ir::TypeT, to: ir::TypeT) -> boolean {
+  if !(el_types::base(to) is TyBoolean) {
+    return false;
+  }
+  match el_types::base(from) {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    TyEnum { n: _ } => true,
+    _ => false
+  }
+}
+
+// The members of a tuple written in place change their representation (`integer` → `float`, `@FR-C-Num`)
+// before they are written into the stored record at its own types (loft#3153); a tuple in a variable is
+// converted where it is read, in `boxed_tail_into`.
+#long "inherited"
+pub fn convert_tuple_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, have: ir::TypeT, want: ir::TypeT) -> ir::Node {
+  if e.first_pass || !changes_representation(e, have, want) {
+    return n;
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: convert_tuple_leaves(e, vars, inner, have, want) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: convert_tuple_leaves(e, vars, t, have, want), f: convert_tuple_leaves(e, vars, f, have, want) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 {
+        return n;
+      }
+      bl.operators[len(bl.operators) - 1] = convert_tuple_leaves(e, vars, bl.operators[-1]!, have, want);
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items: ops } => if len(ops) == 0 { n } else { ir::NdInsert { items: ops[0..len(ops) - 1] + [convert_tuple_leaves(e, vars, ops[-1]!, have, want)] } },
+    NdTuple { items } => {
+      from = representation_members(e, have) ?? [];
+      to = representation_members(e, want) ?? [];
+      made: vector<ir::Node> = [];
+      for m in items {
+        mf = from[m#index] ?? ir::TyVoid;
+        mw = to[m#index] ?? ir::TyVoid;
+        made += [if member_changes(e, mf, mw) { convert(e, vars, m, mf, mw, false) ?? m } else { m }];
+      }
+      ir::NdTuple { items: made }
+    },
+    _ => n
+  }
 }
 
 fn representation_members(e: el::El, t: ir::TypeT) -> vector<ir::TypeT>? {
@@ -1197,10 +1255,10 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
       if dnm.starts_with("__tuple<") {
         "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
       } else {
-        dnm
+        el_ex_base::instance_display(e, n)
       }
     } else { "reference" },
-    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "enum" },
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el_ex_base::instance_display(e, n) } else { "enum" },
     TyHash { n, names } => {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
       ks = [for nr in names { nr.name }];
@@ -1224,8 +1282,194 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
       "spatial<{nm}[{[for nr in names { nr.name }].join(", ")}]>"
     }
-    _ => "value"
+    _ => el_ex_base::display_type_name(e, tp)
   }
+}
+
+// What kind of value a type names, for `apart`; 0 where the type alone does not settle it: no value,
+// a type variable, a bare collection of the standard library (`hash`), a cursor.
+fn value_kind(e: el::El, t: ir::TypeT) -> integer {
+  if el_types::names_type_var(e, t) {
+    return 0;
+  }
+  b = el_types::peel_link(t);
+  match b {
+    TyText { dep: _ } => 2,
+    TyEnum { n, is_ref } => {
+      if n < 0 || el::def(e, n).name == "enumerate" {
+        0
+      } else if starts_with(el::def(e, n).name, "__") {
+        if el_ex_base::is_nullable_wrapper(e, b) { 5 } else { 0 }
+      } else if is_ref {
+        4
+      } else {
+        3
+      }
+    },
+    TyReference { n } => {
+      if n <= 0 {
+        return 0;
+      }
+      df = el::def(e, n);
+      if df.def_type == el::DT_ENUM_VALUE {
+        4
+      } else if df.def_type != el::DT_STRUCT || (df.source == el::STD_SOURCE && ["reference", "vector", "sorted", "hash", "index", "spatial", "trie"].contains(df.name)) {
+        0
+      } else if starts_with(df.name, "__tuple<") {
+        6
+      } else if starts_with(df.name, "__") {
+        0
+      } else {
+        5
+      }
+    },
+    TyTuple { elems: _ } => 6,
+    TyVector { inner: _ } => 7,
+    TyFunction { args: _ } => 9,
+    TyHash { n: _ } => 10,
+    TySorted { n: _ } => 11,
+    TyIndex { n: _ } => 12,
+    TyRadix { n: _ } => 13,
+    TyTrie { n: _ } => 14,
+    _ => if plain_scalar(b) { 1 } else { 0 }
+  }
+}
+
+// The declaration a record, an enum or a variant's record belongs to; -1 where none is named.
+fn declared_of(e: el::El, t: ir::TypeT) -> integer {
+  b = el_types::peel_link(t);
+  match b {
+    TyEnum { n } => if el_ex_base::is_nullable_wrapper(e, b) { -1 } else { n },
+    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { n },
+    _ => -1
+  }
+}
+
+// Can a value of `have` never stand where `want` is declared (`Parser::can_convert`, answered
+// no)?  Only what the two types settle by themselves: another kind of value, another record or
+// enum, another key.  Any pair it leaves open is the conversion's to answer.
+pub fn apart(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hk = value_kind(e, have);
+  wk = value_kind(e, want);
+  if hk == 0 || wk == 0 {
+    return false;
+  }
+  if hk == 7 && wk >= 10 {
+    // (A keyed place is filled from a vector of its own records.)
+    return match el_types::peel_link(have) {
+      TyVector { inner: ki } => apart(e, ki, ir::TyReference { n: el_types::keyed_elem(el_types::peel_link(want)), dep: [] }),
+      _ => false
+    };
+  }
+  if hk != wk {
+    // (A flag is asked of a scalar, a text, an enum or a record: `OpConvBoolFrom…`.)
+    return !(el_types::peel_link(want) is TyBoolean && (hk == 2 || hk == 3 || hk == 5));
+  }
+  hb = el_types::peel_link(have);
+  wb = el_types::peel_link(want);
+  if hk >= 3 && hk <= 5 {
+    hd = declared_of(e, hb);
+    wd = declared_of(e, wb);
+    return hd >= 0 && wd >= 0 && hd != wd;
+  }
+  if hk == 6 {
+    ht = tuple_members(e, hb);
+    wt = tuple_members(e, wb);
+    return len(ht) != len(wt) || len([for hm in ht if apart(e, hm, wt[hm#index]!) || scalar_apart(hm, wt[hm#index]!) { 1 }]) > 0;
+  }
+  if hk == 7 {
+    return match hb { TyVector { inner: hi } => match wb { TyVector { inner: wi } => apart(e, hi, wi), _ => false }, _ => false };
+  }
+  hk >= 10 && !el_types::is_equal(e, el_types::without_deps(hb), el_types::without_deps(wb))
+}
+
+// Two scalars with no conversion from the one to the other, as members of a tuple: nothing asks them
+// one by one where the tuple goes over whole.
+fn scalar_apart(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  w = el_types::base(want);
+  if !plain_scalar(w) || w is TyBoolean {
+    return false;
+  }
+  match el_types::base(have) {
+    TyBoolean => true,
+    TyFloat => !(w is TyFloat),
+    TySingle => !(w is TyFloat || w is TySingle),
+    _ => false
+  }
+}
+
+// Two vectors that hold scalars of another kind: a vector goes over as it is, so its elements are
+// converted by nobody.
+pub fn vectors_apart(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  match el_types::peel_link(have) {
+    TyVector { inner: h } => match el_types::peel_link(want) {
+      TyVector { inner: w } => plain_scalar(el_types::base(h)) && plain_scalar(el_types::base(w)) && scalar_name(h) != scalar_name(w),
+      _ => false
+    },
+    _ => false
+  }
+}
+
+fn scalar_name(t: ir::TypeT) -> text {
+  match el_types::base(t) {
+    TyInteger { spec: _ } => "integer",
+    TyFloat => "float",
+    TySingle => "single",
+    TyBoolean => "boolean",
+    TyCharacter => "character",
+    _ => "another"
+  }
+}
+
+// Two types a declared place converts between and a write through a `&` link does not: a flag asked of a
+// text, an enum or a record, and a keyed collection filled from a vector of its records.
+fn converted_nowhere(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hk = value_kind(e, have);
+  value_kind(e, want) >= 10 && hk == 7 || (el_types::peel_link(want) is TyBoolean && (hk == 2 || hk == 3 || hk == 5))
+}
+
+// A whole value written through a `&` link keeps the type of the place it names: the program's error
+// where the value is `apart` from it.  Answers whether it was reported.
+pub fn refuse_link_apart(e: el::El, vars: el_vars::Vars, v: integer, have: ir::TypeT, rhs: integer) -> boolean {
+  to = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => return false };
+  if e.first_pass || !(apart(e, have, to) || vectors_apart(have, to) || (!(e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SComprehension) && converted_nowhere(e, have, to))) {
+    return false;
+  }
+  el::error_past(e, el::past_node(e, rhs), "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from &{source_type_name(e, to)} to {source_type_name(e, have)}; use a new variable name or cast with 'as'");
+  true
+}
+
+// `validate_convert` for two types that are `apart`: the program's error at token `at`, naming the
+// place `what` the value arrives at.  Answers whether it was reported.
+pub fn refuse_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, what: text, at: integer) -> boolean {
+  if e.first_pass || !apart(e, have, want) {
+    return false;
+  }
+  if el_ex_call::report_same_named_pair(e, want, have, what, at) {
+    return true;
+  }
+  el::diag_error(e, at, "expected {source_type_name(e, want)}, got {source_type_name(e, have)} on {what}{enum_number_cure(e, have, want)}");
+  true
+}
+
+// A local given a value of another type (`change_var_type` said no): the program's error where the two
+// types are `apart`; a pair they leave open is the port's own refusal.
+pub fn refuse_retype(e: el::El, vars: el_vars::Vars) {
+  if vars.retype_var >= 0 && len(vars.retype_from) > 0 && len(vars.retype_to) > 0 && apart(e, vars.retype_to[0]!, vars.retype_from[0]!) {
+    el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, vars.retype_var)}' cannot change type from {source_type_name(e, vars.retype_from[0]!)} to {source_type_name(e, vars.retype_to[0]!)}; use a new variable name or cast with 'as'");
+  } else {
+    el::refuse(e, "a local that changes type: {el_ex_base::retype_note(e, vars)}");
+  }
+}
+
+// The same for a value stored in a field.
+pub fn refuse_field_apart(e: el::El, have: ir::TypeT, want: ir::TypeT, field: text, at: integer) -> boolean {
+  if e.first_pass || !apart(e, have, want) {
+    return false;
+  }
+  named = value_kind(e, want) < 7 || value_kind(e, want) == 9;
+  field_store_refusal(e, have, want, if named { field } else { "" }, at);
+  true
 }
 
 // Does a slot of `tp` hold null?  Every spelling of `τ?` is asked by reading its marker

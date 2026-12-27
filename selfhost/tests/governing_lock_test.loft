@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which release a program gets, by the loft this test runs on (@F67): the lock beside the script,
+// else the one of the package it lies in, else no lock and the newest.  Never the lock of the directory
+// loft is started from.
+//
+// CHANNEL: the release the program names itself.
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+fn put(at: text, what: text) {
+  _ = mkdir_all(at.dir());
+  _ = file(at).write(what);
+}
+
+fn release(d: text, v: text) {
+  at = "{d}/home/.loft/registry/probe-{v}";
+  put("{at}/loft.toml", "[package]\nname = \"probe\"\nversion = \"{v}\"\nloft = \">=0.8\"\n\n[library]\nentry = \"src/probe.loft\"\n");
+  put("{at}/src/probe.loft", "pub fn release() -> text {{ \"{v}\" }}\n");
+}
+
+// A place with three releases of `probe` on this machine, each naming itself.
+fn room() -> text {
+  d = "{temp_dir() ?? "."}/loft-lock-{now()}-{ticks()}";
+  for v in ["0.1.0", "0.4.0", "0.9.0"] { release(d, v); }
+  d
+}
+
+fn lock(at: text, version: text) {
+  put(at, "schema_version = 1\n\n[[package]]\nname = \"probe\"\nversion = \"{version}\"\nurl = \"http://example.invalid/probe-{version}.tar.gz\"\nsha256 = \"00\"\nsource = \"registry\"\n");
+}
+
+fn script(at: text) {
+  put(at, "use probe;\nfn main() {{ println(\"release {{probe::release()}}\"); }}\n");
+}
+
+fn package(at: text, wants: text) {
+  put("{at}/loft.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n{if wants == "" { "" } else { "\n[dependencies]\nprobe = \"{wants}\"\n" }}");
+}
+
+// What `script` says, started from `from`.
+fn gets(d: text, script_path: text, from: text, want: text, why: text) {
+  there = "cd \"$0\" && HOME=\"$1\" LOFT_HOME=\"$1\" LOFT_OFFLINE=1 exec \"$2\" --interpret \"$3\"";
+  c: process::Command = "sh -c {there} {process::path(from)} {process::path("{d}/home")} {process::path(beside())} {process::path(script_path)}";
+  r = c.run(timeout: 60000);
+  assert(r.stdout.contains("release {want}\n"), "{why}: wanted {want}, not {r.stdout}{r.stderr}");
+}
+
+fn test_the_nearest_lock_decides() {
+  d = room();
+  script("{d}/bare/s.loft");
+  gets(d, "{d}/bare/s.loft", "{d}/bare", "0.9.0", "nothing pins it");
+  script("{d}/pinned/s.loft");
+  lock("{d}/pinned/s.loft.lock", "0.1.0");
+  gets(d, "{d}/pinned/s.loft", d, "0.1.0", "its own lock");
+  package("{d}/pkg", "");
+  lock("{d}/pkg/loft.lock", "0.4.0");
+  script("{d}/pkg/src/s.loft");
+  gets(d, "{d}/pkg/src/s.loft", d, "0.4.0", "the package's lock");
+  script("{d}/pkg/src/own.loft");
+  lock("{d}/pkg/src/own.loft.lock", "0.1.0");
+  gets(d, "{d}/pkg/src/own.loft", d, "0.1.0", "its own before the package's");
+}
+
+fn test_where_loft_is_started_decides_nothing() {
+  d = room();
+  script("{d}/bare/s.loft");
+  lock("{d}/loft.lock", "0.4.0");
+  gets(d, "{d}/bare/s.loft", d, "0.9.0", "a lock above with no package");
+  lock("{d}/bare/loft.lock", "0.4.0");
+  gets(d, "{d}/bare/s.loft", "{d}/bare", "0.9.0", "a lock beside with no package");
+}
+
+// What was decided at one run is decided again at the next (loft#3173).
+// @falsified-at: 7a55ad76c — the interpreter kept the release of its first run in all three.
+fn test_a_lock_that_changes_is_followed() {
+  d = room();
+  package("{d}/pkg", ">=0.1");
+  script("{d}/pkg/s.loft");
+  lock("{d}/pkg/loft.lock", "0.1.0");
+  gets(d, "{d}/pkg/s.loft", d, "0.1.0", "the first lock");
+  gets(d, "{d}/pkg/s.loft", d, "0.1.0", "and once more");
+  lock("{d}/pkg/loft.lock", "0.4.0");
+  gets(d, "{d}/pkg/s.loft", d, "0.4.0", "another lock");
+  script("{d}/bare/s.loft");
+  gets(d, "{d}/bare/s.loft", d, "0.9.0", "the newest");
+  release(d, "0.10.0");
+  gets(d, "{d}/bare/s.loft", d, "0.10.0", "a newer one has come");
+  lock("{d}/bare/s.loft.lock", "0.4.0");
+  gets(d, "{d}/bare/s.loft", d, "0.4.0", "a lock of its own has come");
+}
+
+// The pin counts for as long as the manifest still admits it.
+fn test_a_pin_stands_within_the_range() {
+  d = room();
+  script("{d}/pkg/src/s.loft");
+  package("{d}/pkg", ">=0.1");
+  gets(d, "{d}/pkg/src/s.loft", d, "0.9.0", "the range alone");
+  lock("{d}/pkg/loft.lock", "0.4.0");
+  gets(d, "{d}/pkg/src/s.loft", d, "0.4.0", "the pin within it");
+  package("{d}/pkg", ">=0.5");
+  gets(d, "{d}/pkg/src/s.loft", d, "0.9.0", "a pin the range no longer admits");
+}

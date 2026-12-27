@@ -1096,7 +1096,7 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   e.nstore_what = prev_what;
   if v == null {
     if !e.first_pass && len(e.diags.entries) == diag_before && !el_types::is_unknown(x.tp) && !(x.tp is TyNever) {
-      el::diag_error(e, el_ex_null::node_start(e, ye!), "expected {el_ex_base::display_type_name(e, step)}, got {el_ex_base::display_type_name(e, x.tp)} on yield");
+      el::diag_error(e, el_ex_null::node_start(e, ye!), "expected {el_convert::source_type_name(e, step)}, got {el_convert::source_type_name(e, x.tp)} on yield");
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2225,7 +2225,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   elem_tp = if in_t is TyText || made_vec { b.tp } else { rec_t };
   has_decl = !el_types::is_unknown(declared) && !(declared is TyVoid);
   if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && has_decl { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
-    el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+    el_convert::refuse_retype(e, vars);
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `vector_def` on both passes; the element's store type (`vector_of`) on the second, in

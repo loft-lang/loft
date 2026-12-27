@@ -393,6 +393,8 @@ impl Parser {
                         }
                         same_shape
                     } else {
+                        self.validate_tuple_members(context, t, result, tail_pos);
+                        self.convert_tuple_leaves(&mut l[last], t, result);
                         self.rewrite_tail_tuple_to_synthetic_struct(synthetic_d_nr, &mut l[last]);
                         true
                     }

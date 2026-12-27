@@ -622,7 +622,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     return ex(ir::NdNull, ir::TyVoid);
   }
   if !opt_dest && !el_vars::change_var_type(e, vars, v, if opt_src { ir::TyOptional { inner: ir::TyVector { inner: elm, dep: [] } } } else { ir::TyVector { inner: elm, dep: [] } }) {
-    el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+    el_convert::refuse_retype(e, vars);
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.first_pass {

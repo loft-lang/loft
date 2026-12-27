@@ -10877,6 +10877,19 @@ impl Parser {
             // expression (e.g. `C { v: build() }` where `build` returns a
             // vector).  Before this was a plain push, which left the field
             // uninitialised.
+            //
+            // loft#3150 — a keyed field refuses what `g.c = v` refuses: the copy below read
+            // an integer, a text or a record as the handle of a collection.
+            // A literal of one variant's records is typed by its enum: it stays what it was.
+            let variant_literal = matches!(value, Value::Insert(_))
+                && matches!((exp_tp.base(), td_base.content()), (Type::Vector(have, _), Type::Reference(d, _))
+                    if matches!(have.base(), Type::Enum(e, true, _) if self.data.def(d).parent == *e));
+            if crate::parser::vectors::is_keyed(&td_base)
+                && !variant_literal
+                && self.field_store_mismatch("=", u16::MAX, &td, exp_tp)
+            {
+                self.field_store_refusal(exp_tp, &td, None);
+            }
             if let Type::Vector(ref content, _) = td_base {
                 if !self.first_pass && !matches!(value, Value::Insert(_) | Value::Null) {
                     // loft#1072 — the literal and the assignment accept the same values, so

@@ -250,7 +250,11 @@ fn c_library_files(libs: &[crate::data::CLibrary]) -> String {
 /// source drifted since the bundle was written.
 #[cfg(feature = "mmap")]
 #[expect(clippy::too_many_lines, reason = "inherited")]
-fn manifest_state(manifest: &std::path::Path, stdlib_key: &str) -> Option<ManifestState> {
+fn manifest_state(
+    manifest: &std::path::Path,
+    stdlib_key: &str,
+    script_abspath: &str,
+) -> Option<ManifestState> {
     let Ok(text) = crate::file_access::read_to_string(manifest) else {
         return manifest_miss(&format!("no manifest at {}", manifest.display()));
     };
@@ -438,19 +442,31 @@ fn manifest_state(manifest: &std::path::Path, stdlib_key: &str) -> Option<Manife
         wide_instances.push(rest.parse().ok()?);
         next = lines.next();
     }
+    // Optional `rlsd <line>` header (loft#3173): what decided the releases this program was made
+    // of ([`crate::resolution_scope::resolved_by`]), held against what decides them now.
+    let mut decided = None;
+    if let Some(rest) = next.and_then(|l| l.strip_prefix("rlsd ")) {
+        decided = Some(rest);
+        next = lines.next();
+    }
     // Remaining lines: `<hexhash> <path>` for every parsed source.
-    let mut any = false;
+    let mut read = Vec::new();
     let mut cur = next;
     while let Some(line) = cur {
         let (hexhash, path) = line.split_once(' ')?;
         match crate::cache::file_hash(path) {
-            Some(c) if hex32(&c) == hexhash => any = true,
+            Some(c) if hex32(&c) == hexhash => read.push(path),
             _ => return manifest_miss(&format!("source {path} changed")),
         }
         cur = lines.next();
     }
+    if decided.is_some_and(|was| {
+        was != crate::resolution_scope::resolved_by(script_abspath, read.iter().copied())
+    }) {
+        return manifest_miss("another lock or another release decides now");
+    }
     // An empty source list is not a valid hit.
-    any.then_some(ManifestState {
+    (!read.is_empty()).then_some(ManifestState {
         bundle_id,
         program_relative,
         native_lib_regs,
@@ -564,7 +580,7 @@ pub fn warm_load_program(
     let key = stdlib_key_hex(default_dir);
     let key_ms = t_key.elapsed().as_secs_f64() * 1000.0;
     let t_manifest = std::time::Instant::now();
-    let Some(state) = key.and_then(|k| manifest_state(&manifest, &k)) else {
+    let Some(state) = key.and_then(|k| manifest_state(&manifest, &k, script_abspath)) else {
         return warm_miss("no manifest, or its build, stdlib or a source changed");
     };
     let manifest_ms = t_manifest.elapsed().as_secs_f64() * 1000.0;
@@ -810,6 +826,7 @@ fn hashed_sources(p: &Parser, default_dir: &str) -> Vec<String> {
 #[cfg(feature = "mmap")]
 fn manifest_body(
     p: &Parser,
+    script_abspath: &str,
     default_dir: &str,
     user_def_start: u32,
     placed_libs: &[(String, String, crate::lib_placement::Placement)],
@@ -911,6 +928,11 @@ fn manifest_body(
     for d in wide_instances {
         let _ = writeln!(lines, "wideinst {d}");
     }
+    let _ = writeln!(
+        lines,
+        "rlsd {}",
+        crate::resolution_scope::resolved_by(script_abspath, paths.iter().map(String::as_str))
+    );
     for path in &paths {
         let Some(h) = crate::cache::file_hash(path) else {
             return None; // an unreadable source → don't cache (would never validate)
@@ -944,7 +966,14 @@ pub fn save_source_manifest(
         return;
     };
     let (_, manifest) = crate::cache::program_cache_paths(script_abspath, key_dirs);
-    let Some(lines) = manifest_body(p, default_dir, user_def_start, &[], auto_native) else {
+    let Some(lines) = manifest_body(
+        p,
+        script_abspath,
+        default_dir,
+        user_def_start,
+        &[],
+        auto_native,
+    ) else {
         return;
     };
     if let Some(parent) = manifest.parent() {
@@ -981,8 +1010,14 @@ pub fn save_program(
     // registry packages it resolved (`key_dirs`, captured by the caller; loft#1684).
     let (bundle, manifest) = crate::cache::program_cache_paths(script_abspath, key_dirs);
 
-    let Some(lines) = manifest_body(p, default_dir, user_def_start, placed_libs, auto_native)
-    else {
+    let Some(lines) = manifest_body(
+        p,
+        script_abspath,
+        default_dir,
+        user_def_start,
+        placed_libs,
+        auto_native,
+    ) else {
         return;
     };
     // @PLN11 G2/M6 — pin the build signature first so a binary upgrade
@@ -1102,7 +1137,7 @@ pub fn native_fast_path(
     if crate::cache::file_hash(manifest.to_str()?).map(|h| hex32(&h)) != Some(built_beside) {
         return None;
     }
-    let state = manifest_state(&manifest, &stdlib_key_hex(default_dir)?)?;
+    let state = manifest_state(&manifest, &stdlib_key_hex(default_dir)?, script_abspath)?;
     if !state.registers_only_loft_sources() {
         return None;
     }
@@ -1234,11 +1269,11 @@ mod ncrate_manifest_tests {
         // cannot say which files the C was written against: a miss.
         crate::file_access::write(&manifest, content.replace("cfnd -\t-\n", "")).unwrap();
         assert!(
-            manifest_state(&manifest, "k").is_none(),
+            manifest_state(&manifest, "k", "").is_none(),
             "no cfnd line: a miss"
         );
         crate::file_access::write(&manifest, &content).unwrap();
-        let state = manifest_state(&manifest, "k").expect("valid manifest hit");
+        let state = manifest_state(&manifest, "k", "").expect("valid manifest hit");
         assert_eq!(
             state.native_crate_regs,
             vec![("loft-foo".to_string(), "/pkgs/foo".to_string())],
@@ -1294,7 +1329,10 @@ mod ncrate_manifest_tests {
         // marked its bundle, so it is a miss.
         let bare = content.replace("actx c\n", "");
         crate::file_access::write(&manifest, &bare).unwrap();
-        assert!(manifest_state(&manifest, "k").is_none(), "no actx → miss");
+        assert!(
+            manifest_state(&manifest, "k", "").is_none(),
+            "no actx → miss"
+        );
         let _ = crate::file_access::remove_dir_all(&dir);
     }
 
@@ -1351,7 +1389,7 @@ mod ncrate_manifest_tests {
                 format!("sig {sig}\nstdk k\n{before}actx c\n{after}{source_line}\n"),
             )
             .unwrap();
-            let state = manifest_state(&manifest, "k")
+            let state = manifest_state(&manifest, "k", "")
                 .unwrap_or_else(|| panic!("the manifest with {header:?} must validate"));
             assert_eq!(
                 state.registers_only_loft_sources(),

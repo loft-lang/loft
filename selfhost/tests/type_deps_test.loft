@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a type carries beside its shape (@I64): the variables it borrows from, renamed when a variable
+// moves, and whether a value of it reaches a store.  A borrow missed here frees a record still read.
+//
+// CHANNEL: the types answered.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src
+use ir;
+use ir_pass_tree;
+use scope_fn;
+
+fn words(at: vector<integer>) -> ir::TypeT {
+  ir::TyText { dep: at }
+}
+
+fn moved(t: ir::TypeT) -> text {
+  "{ir_pass_tree::renumber_type(t, 2, 99)}"
+}
+
+fn same(got: text, want: ir::TypeT) {
+  assert(got == "{want}", "got {got}, not {want}");
+}
+
+fn test_a_borrow_follows_its_variable() {
+  same(moved(words([2])), words([99]));
+  same(moved(words([1, 2, 3])), words([1, 99, 3]));
+  same(moved(words([5])), words([5]));
+  same(moved(ir::TyReference { n: 2, dep: [2] }), ir::TyReference { n: 2, dep: [99] });
+}
+
+// The mark of a borrow that names no variable stays beside the ones that move.
+fn test_the_mark_for_no_variable_stays() {
+  same(moved(words([2, 65535])), words([99, 65535]));
+}
+
+fn test_it_reaches_what_a_type_holds() {
+  same(moved(ir::TyVector { inner: words([2]), dep: [2, 4] }), ir::TyVector { inner: words([99]), dep: [99, 4] });
+  same(moved(ir::TyOptional { inner: ir::TyRefVar { inner: words([2]) } }), ir::TyOptional { inner: ir::TyRefVar { inner: words([99]) } });
+  same(moved(ir::TyTuple { elems: [words([2]), ir::TyBoolean, words([3, 2])] }), ir::TyTuple { elems: [words([99]), ir::TyBoolean, words([3, 99])] });
+}
+
+// A function's parameters and its answer are its own: only what the value itself borrows moves.
+fn test_a_signature_is_left_alone() {
+  same(
+    moved(ir::TyFunction { args: [words([2])], result: words([2]), dep: [2], consts: 0 }),
+    ir::TyFunction { args: [words([2])], result: words([2]), dep: [99], consts: 0 }
+  );
+}
+
+// Two variables change places by way of a number neither has.
+fn test_two_variables_change_places() {
+  t: ir::TypeT = ir::TyTuple { elems: [words([1]), words([2]), words([1, 2])] };
+  t = ir_pass_tree::renumber_type(t, 1, 70000);
+  t = ir_pass_tree::renumber_type(t, 2, 1);
+  t = ir_pass_tree::renumber_type(t, 70000, 2);
+  same("{t}", ir::TyTuple { elems: [words([2]), words([1]), words([2, 1])] });
+}
+
+fn test_a_store_is_reached_through_tuples_and_a_question_mark() {
+  record = ir::TyReference { n: 7, dep: [] };
+  pair = ir::TyTuple { elems: [ir::TyFloat, record] };
+  assert(scope_fn::holds_dbref(record), "a record");
+  assert(scope_fn::holds_dbref(ir::TyTuple { elems: [pair, ir::TyFloat] }), "a tuple in a tuple");
+  assert(scope_fn::holds_dbref(ir::TyTuple { elems: [ir::TyFloat, ir::TyOptional { inner: record }] }), "a member that may be null");
+  assert(scope_fn::holds_dbref(ir::TyOptional { inner: ir::TyVector { inner: ir::TyFloat, dep: [] } }), "a vector that may be null");
+  flat = ir::TyTuple { elems: [ir::TyFloat, ir::TyBoolean] };
+  assert(!scope_fn::holds_dbref(ir::TyTuple { elems: [flat, ir::TyFloat] }), "numbers alone");
+}

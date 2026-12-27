@@ -795,7 +795,7 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
     vtp = ir::TyOptional { inner: vtp };
   }
   if !el_vars::change_var_type(e, vars, v, vtp) {
-    el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+    el_convert::refuse_retype(e, vars);
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.first_pass {

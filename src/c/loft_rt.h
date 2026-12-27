@@ -397,6 +397,26 @@ LOFT_STATE uint32_t loft_ncl LOFT_INIT(0);
 /* Each carried library's declared symbols, which a POSIX host asks the running program for
  * (`dlsym` over its own handle): a library missing one is not available. */
 LOFT_STATE const char *const *const *loft_cls LOFT_INIT(0);
+/* What to do about a library that is there and does not load, from the loader's own words: another
+ * library it needs is missing, or it was built for a newer system.  0 where the words say neither. */
+static const char *loft_dl_cure(loft_cx *cx, const char *why, char *out, size_t n) {
+    const char *end = strstr(why, ": cannot open shared object file"), *at;
+    if (end) {
+        at = end;
+        while (at > why && at[-1] != ' ') at--;
+        snprintf(out, n, "install the system library `%.*s`, with your system's package manager", (int) (end - at), at);
+        return out;
+    }
+    if ((at = strstr(why, "Library not loaded: "))) {
+        at += 20;
+        snprintf(out, n, "install the system library `%.*s`, with your system's package manager", (int) strcspn(at, "\n"), at);
+        return out;
+    }
+    if (strstr(why, "GLIBC_") && strstr(why, "not found"))
+        return "the library was built for a newer glibc than this system has: take a build for this system, or update it";
+    return 0;
+}
+
 /* Opening a library and finding a symbol in it, or in the running program (@PLN203 C5, C8):
  * `dlopen` / `dlsym` on a POSIX host; `LoadLibraryA` / `GetProcAddress` on Windows, where "the
  * program" is every module it has loaded (`dlopen(0)`'s global scope).  `LOFT_DL` says the host
@@ -8571,6 +8591,12 @@ static void loft_c_missing_library(loft_cx *cx, const loft_c_boundlib *l, const 
 #endif
     }
     if (refused[0]) fprintf(stderr, "\n  %s", refused);
+    char cure[400];
+    const char *said = refused[0] ? loft_dl_cure(cx, refused, cure, sizeof cure) : 0;
+    if (said) {
+        fprintf(stderr, "\n  fix: %s\n", said);
+        LOFT_EXIT(1);
+    }
     fprintf(stderr,
             "\n  fix: put `%s` beside the program, in `%s-%s/` under one of these directories, or name its "
             "directory with LOFT_LIB_PATH\n",

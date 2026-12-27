@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Num: a value reaches a place of another type only by a conversion that exists; between two kinds
+// of value there is none.  A field of a struct literal, a function's last value, a `return`, a member
+// of a tuple and a write through a `&` parameter are such places.
+//
+// CHANNEL: the refusals.  A keyed field in a literal took any value and read it as a collection's handle
+// (loft#3150), and a returned tuple that is kept as a record any member (loft#3151), on both backends;
+// the compiler written in loft took the wrong last value of a function.
+// @falsified-at: 7a55ad76c — `a_number_is_no_hash`, `a_record_is_no_index`, `a_hash_is_no_index`,
+// `a_member_is_held_to_its_type` and the two after it compile.
+
+struct E { nr: integer, key: integer }
+struct Z { z: hash<E[nr]> }
+struct X { x: index<E[nr, -key]> }
+struct B { b: E }
+
+// @EXPECT_ERROR: Cannot assign integer to a field of type hash<E[nr]>
+fn a_number_is_no_hash(v: integer) -> Z { Z { z: v } }
+
+// @EXPECT_ERROR: Cannot assign E to a field of type index<E[nr, -key]>
+fn a_record_is_no_index(v: E) -> X { X { x: v } }
+
+// @EXPECT_ERROR: Cannot assign hash<E[nr]> to a field of type index<E[nr, -key]>
+fn a_hash_is_no_index(v: hash<E[nr]>) -> X { X { x: v } }
+
+// @EXPECT_ERROR: Cannot assign integer to field B.b of type E
+fn a_number_is_no_record_in_an_update(v: integer, h: B) -> B { B { b: v, ..h } }
+
+// @EXPECT_ERROR: expected E, got integer on return from block
+fn a_number_is_no_record(v: integer) -> E { v }
+
+// @EXPECT_ERROR: expected integer, got index<E[nr, -key]> on return from block
+fn an_index_is_no_number(v: index<E[nr, -key]>) -> integer { v }
+
+// @EXPECT_ERROR: expected E, got text on return
+fn a_text_is_no_record(v: text) -> E { return v; }
+
+// @EXPECT_ERROR: expected (integer, E), got (integer, text) on return from block
+fn a_member_is_held_to_its_type(v: text) -> (integer, E) { (1, v) }
+
+// @EXPECT_ERROR: expected (integer, text), got (integer, integer) on return
+fn a_returned_member_is_too(v: integer) -> (integer, text) { return (1, v); }
+
+// @EXPECT_ERROR: expected (integer, vector<text>), got (integer, vector<integer>) on return from block
+fn a_member_is_held_to_its_elements(v: vector<integer>) -> (integer, vector<text>) { (1, v) }
+
+// @EXPECT_ERROR: expected text, got integer limit(1, 99) on return from block
+fn a_range_is_named() -> text { v: integer limit(1, 99) = 5; v }
+
+// @EXPECT_ERROR: Variable 'w' cannot change type from &vector<E> to integer
+fn a_place_keeps_its_type(v: integer, w: &vector<E>) { w = v; }
+
+fn test_a_vector_of_its_records_fills_a_keyed_field() {
+  rows = [E { nr: 1, key: 2 }, E { nr: 2, key: 3 }];
+  h = Z { z: rows };
+  assert_eq(len(h.z), 2, "both");
+  assert_eq(h.z[2]?.key, 3, "found by its key");
+}
+
+fn members_that_fit(v: vector<E>, e: E, n: integer) -> (float, text, vector<E>, E) { (n, "t{n}", v, e) }
+
+fn members_that_may_be_missing(v: vector<text>, n: integer) -> (text?, vector<text>, integer) {
+  if n < 0 { return (null, [], 0); }
+  (v[n], v, n)
+}
+
+fn test_a_tuple_of_fitting_members_is_returned() {
+  (f, t, v, e) = members_that_fit([E { nr: 4, key: 5 }], E { nr: 6, key: 7 }, 3);
+  assert_eq(f, 3.0, "the number converts");
+  assert_eq(t, "t3", "the text");
+  assert_eq(v[0]?.key, 5, "the vector");
+  assert_eq(e.key, 7, "the record");
+  m = members_that_may_be_missing(["a", "b"], 1);
+  assert_eq(m.0 ?? "-", "b", "there");
+  assert(members_that_may_be_missing(["a"], -1).0 == null, "missing");
+}

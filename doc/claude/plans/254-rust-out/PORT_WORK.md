@@ -173,6 +173,15 @@ The list of library functions without a gate is held by `selfhost/tests/load_tes
 A function of a package compiled in Rust needs no rule of its own: the port loads no such package, and one
 in C (`#c`) is refused without `native_ffi`.
 
+A value of another type at a place that is declared: the port took one as a function's last value, in
+a `return`, in a write through a `&` parameter, as the member of a tuple and in an update literal
+(`Z { z: v, ..h }`), where the Rust refuses it.  Both now refuse
+(`el_convert::apart`, `tests/scripts/3150-a-keyed-field-refuses-a-value-of-another-type.loft`), and so
+does the Rust in the two places it did not (loft#3150, loft#3151).
+A tuple written whole through a `&(…)` link and a member read as a `boolean` were wrong in both
+(loft#3161, loft#3162), and are cured in both.  What the port still refuses and the Rust takes: a `!`
+on a tuple, and a record asked as a `boolean` in a field, a `??` or a `return`.
+
 Nothing is left here but the check below.
 
 **Done when** each is refused with the Rust's words and is a cell that needs no Rust.
@@ -192,7 +201,7 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
-| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  23 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
+| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  13 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), and what a program shows only on another machine |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
 | 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **written**, not yet run on the port: `selfhost/tests/production_test.loft` |
 

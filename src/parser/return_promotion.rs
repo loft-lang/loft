@@ -1970,6 +1970,8 @@ impl Parser {
                     } else {
                         unreachable!()
                     };
+                    self.validate_tuple_members("return", &t, &r_type, &expr_start.position);
+                    self.convert_tuple_leaves(&mut v, &t, &r_type);
                     self.rewrite_tail_tuple_to_synthetic_struct(synthetic_d_nr, &mut v);
                     true
                 };
