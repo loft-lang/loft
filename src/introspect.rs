@@ -149,6 +149,7 @@ impl Default for Options {
 pub fn run(filename: &str, opts: &Options) -> std::io::Result<()> {
     let abs_file = crate::file_access::plain_canonical_str(filename);
     let mut p = Parser::new();
+    p.looks_only = true;
     p.lib_dirs.clone_from(&opts.lib_dirs);
     let default_dir = if opts.install_dir.is_empty() {
         "default".to_string()

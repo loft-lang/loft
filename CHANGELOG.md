@@ -827,6 +827,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A command that only looks leaves your project as it was.**  `loft --check`, `loft check`,
+`loft layout check`, `loft introspect`, `--native-emit` and the other commands that do not run a
+program wrote `loft.lock` where it was missing or incomplete, and some of them an empty
+`.loft/log.txt`.  They now write nothing there.  Running a program and `loft test` still record the
+versions they used.
+
 **A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
 session and the stopped function have answered the session's value, and so did a trace point.
 

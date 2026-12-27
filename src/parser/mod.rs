@@ -1067,6 +1067,9 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// This parse only looks at the program (`loft --check`, `loft introspect`): a library a
+    /// `use` names is resolved and fetched as for a run, and no `loft.lock` is written.
+    pub looks_only: bool,
     /// Per published library (`name@version`), the versions its declared ranges resolve to
     /// together (`install::declared_set`), or `None` where they did not: every `use` inside
     /// the library lands on that one set (@C166, loft#2866).
@@ -3037,6 +3040,7 @@ impl Parser {
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            looks_only: false,
             #[cfg(feature = "registry")]
             declared_sets: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]

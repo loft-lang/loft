@@ -1157,7 +1157,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if check_only && !native_requested {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
-    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, false, rc_chk);
+    b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, false, rc_chk, true);
     if b_chk == null {
       return rc_chk;
     }
@@ -1171,7 +1171,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
     rc_em = 0;
-    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em);
+    b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em, true);
     if b_em == null {
       return rc_em;
     }
@@ -1235,7 +1235,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
-    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat);
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
     if b_nat == null {
       return rc_nat;
     }
