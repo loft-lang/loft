@@ -834,8 +834,6 @@ pub struct El {
   pub held_defaults: vector<HeldDefault> = [],
   // `@FR-F-Default-Fit` (`el_fitted_functions`): the small functions made so far.
   pub fitted: vector<Fitted> = [],
-  // Functions pass 1 read under a type with fewer parameters: a default naming one is lowered.
-  pub fitted_names: integer = 0,
   pub written_fn_captures: vector<CaptureWrite> = [],
   // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
   pub own_fn_name: text = "",

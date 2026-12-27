@@ -1195,7 +1195,6 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       if e.first_pass {
         // The small function is made on pass 2, once every signature is known; the name has its
         // type from here on.
-        e.fitted_names += 1;
         return ex(named_fn_value(e, fd), el_types::without_deps(fit_hint));
       }
       fd = el_fitted_functions::fitted_function(e, fd, named);
