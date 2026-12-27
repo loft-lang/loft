@@ -325,10 +325,6 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 
 | Order | What is missing | Seen |
 |---|---|---|
-| 1 | `read-in-own-binding`: `x = x + 1` with no `x` before it is refused, without the code and without the way out ("compute the value from other variables, or bind `x` first") | run |
-| 2 | `h["a".."b"]` over a hash: Rust says that a range needs an ordered collection and what to use; the port says "refused: an index that is a range, a key list or a limit" | run |
-| 3 | `Sh.Dot { r: 1 }`: Rust names the two spellings that build it; the port says "Expect token ;" | run |
-| 4 | "Too many parameters for `go`" where Rust names the receiver too, `Th.go` | run |
 | 5 | Seven codes that no source file of the port holds: `view-copied`, `walk-or-write`, `avoidable-copy`, `link-of-a-copy`, `text-parse-may-fail`, `shadowed-by-method`, `lib-flag-override` | search |
 | 6 | An unknown function gets no hint that a published package exports one of that name (loft#789) | read |
 | 7 | `loft install` does not say that a package with a C shim needs a C compiler, or that one with a native library of its own cannot be used | read |

@@ -1433,7 +1433,11 @@ pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, give
 
 pub fn arity_error_result(e: el::El, def: ir::Definition, rtp0: ir::TypeT, tok: integer, msg: text) -> Ex {
   if !e.first_pass {
-    el::diag_error(e, tok, msg);
+    if tok >= 0 {
+      el::error_past(e, el::past_call(e, tok), msg);
+    } else {
+      el::diag_error(e, tok, msg);
+    }
   }
   rtp = el_types::without_deps(rtp0);
   code = if el_convert::plain_scalar(rtp) { el_ex_object::to_default(e, rtp) } else { ir::NdNull };

@@ -971,6 +971,12 @@ fn report_bare_amp(cx: el::El, idx: integer) -> boolean {
   false
 }
 
+fn emit_read_in_own_binding(cx: el::El, self_at: integer, name: text) {
+  el::diag_error_coded(cx, "read-in-own-binding", self_at, "`{name}` is read in the statement that binds it, before it holds a value — compute the value from other variables, or bind `{name}` first and change it after");
+  diagnostics::fix_last(cx.diags, "compute the value without reading `{name}`", "if the part that reads it can be written from the values it was built from", "declarations · @F16");
+  diagnostics::fix_last(cx.diags, "bind `{name}` first, then assign the part that reads it", "if the value refers to another part of itself", "declarations · @F16");
+}
+
 #long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
@@ -989,7 +995,7 @@ fn walk_fn_syn_diags(
     SName { at, name, member } => {
       if member == "" && name != st.skip_scope_name {
         if !st.live_vars.contains(name) && st.ended_vars.contains(name) {
-          el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
+          el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended, so it does not exist here — bind it before the block, or give the block a value: `{name} = if … {{ … }} else {{ … }}`");
           diagnostics::fix_last(cx.diags, "bind `{name}` before the block and assign it inside", "if every path should leave a value behind; the binding before the block is the value on a path that assigns nothing", "`if` as an expression · @F27");
           diagnostics::fix_last(cx.diags, "make the block's value `{name}`: `{name} = if … {{ … }} else {{ … }}`", "if each arm computes the value, so the `if` itself can answer it", "`if` as an expression · @F27");
         }
@@ -1147,7 +1153,7 @@ fn walk_fn_syn_diags(
       if rhs != null && !st.live_vars.contains(lname) && !st.ended_vars.contains(lname) {
         self_at = expr_reads_var_at(cx.p, rhs!, lname, st.known_globals);
         if self_at >= 0 {
-          el::diag_error(cx, self_at, "`{lname}` is read in the statement that binds it");
+          emit_read_in_own_binding(cx, self_at, lname);
         }
       }
       is_amp_rhs = is_amp_unary(cx.p, rhs);
@@ -1201,7 +1207,7 @@ fn walk_fn_syn_diags(
             if pm == "" && pnm != "_" && drhs != null && !st.live_vars.contains(pnm) && !st.ended_vars.contains(pnm) {
               self_at = expr_reads_var_at(cx.p, drhs!, pnm, st.known_globals);
               if self_at >= 0 {
-                el::diag_error(cx, self_at, "`{pnm}` is read in the statement that binds it");
+                emit_read_in_own_binding(cx, self_at, pnm);
               }
             }
           }
@@ -1283,7 +1289,7 @@ fn walk_fn_syn_diags(
       if plain_lhs != "" && rhs != null && !st.live_vars.contains(plain_lhs) && !st.ended_vars.contains(plain_lhs) {
         self_at = expr_reads_var_at(cx.p, rhs!, plain_lhs, st.known_globals);
         if self_at >= 0 {
-          el::diag_error(cx, self_at, "`{plain_lhs}` is read in the statement that binds it");
+          emit_read_in_own_binding(cx, self_at, plain_lhs);
         }
       }
       allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, target));
@@ -2197,7 +2203,7 @@ pub fn bare_use_provider(e: el::El, name: text) -> text {
 }
 
 // `Data::qualifier_of`: the `use` name a source is known by, a one-segment one first, shortest.
-fn qualifier_of(e: el::El, source: integer) -> text {
+pub fn qualifier_of(e: el::El, source: integer) -> text {
   best = "";
   for u in e.use_names {
     if u.source == source {
