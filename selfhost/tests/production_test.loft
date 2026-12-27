@@ -39,6 +39,8 @@ fn same(mode: text, got: text, want: text) {
 
 const HALF = "fn half(n: integer) -> integer {{ assert(n % 2 == 0, \"odd {{n}}\"); n / 2 }}\nfn main() {{\n  println(\"{{half(3)}}\");\n  panic(\"now\");\n  println(\"after\");\n}}\n";
 const TEXTS = "fn main() {{ println(\"{{len(even(0))}}\"); println(\"after\"); }}\n\nfn even(n: integer) -> text {{ \"x\" + odd(n + 1) }}\n\nfn odd(n: integer) -> text {{ \"y\" + even(n + 1) }}\n";
+const RECORDS = "fn main() {{ r = deep(0); println(\"after {{r.n}}\"); }}\n\nfn deep(n: integer) -> R {{ g = deep; r = g(n + 1); r.n += 1; r }}\nstruct R {{ t: text, n: integer }}\n";
+const WORKERS = "fn main() {{ t = 0; for x in [1, 2, 3] par(r = deep(x), 2) {{ t += r; }} println(\"after {{t}}\"); }}\n\nfn deep(n: integer) -> integer {{ deep(n + 1) + 1 }}\n";
 const OVERFLOW = "call stack overflow — exceeded 10000 stack frames";
 
 fn test_a_panic_and_a_failed_assertion_are_logged_and_the_run_goes_on() {
@@ -55,5 +57,16 @@ fn test_one_call_too_many_is_logged_and_ends_the_run() {
     // (Told of the function that made the call, the 10000th frame: `even`.)
     same(mode, ran(mode, true, TEXTS), "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n");
     same(mode, ran(mode, false, TEXTS), "error: {OVERFLOW}\nexit 1\n");
+  }
+}
+
+// (Each worker that makes one call too many writes a record, so how many there are is not told.)
+fn test_so_does_a_call_through_a_function_value_or_in_a_worker() {
+  if !exists("/bin/sh") { return; }
+  want = "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n";
+  for mode in ["--interpret", "--native-c"] {
+    same(mode, ran(mode, true, RECORDS), want);
+    got = ran(mode, true, WORKERS);
+    assert(got.starts_with(want), "{mode}: a worker\n{got}");
   }
 }

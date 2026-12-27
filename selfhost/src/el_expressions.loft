@@ -172,6 +172,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         }
       }
     },
+    NdTupleGet { var: gv, idx: gi } => {
+      gm = match el_types::base(el_vars::tp(vars, gv)) { TyTuple { elems: gt } => gt[gi] ?? ir::TyVoid, _ => ir::TyVoid };
+      match el_types::base(gm) {
+        TyTuple { elems } => {
+          tup_tp = el_types::with_deps(gm, [gv]);
+          tmp = el_vars::work_ref(vars, tup_tp);
+          if !e.first_pass {
+            el_vars::set_var_type(vars, tmp, tup_tp);
+          }
+          stash_ops += [el_ir::v_set(tmp, n)];
+          for m in elems {
+            members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+          }
+          member_tps = elems;
+        },
+        _ => {}
+      }
+    },
     NdCallRef { var: fv, args: _ } => {
       if fv >= 0 && fv < len(vars.vars) {
         match el_types::base(el_vars::tp(vars, fv)) {

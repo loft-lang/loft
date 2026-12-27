@@ -868,7 +868,9 @@ pub fn write_tuple_link(e: el::El, vars: el_vars::Vars, v: integer, td: integer,
     return ex(ir::NdNull, ir::TyVoid);
   }
   want = ir::TyTuple { elems: [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }] };
-  code = store_returned_members(e, vars, el_ir::unspan(x.code), x.tp, want);
+  // (An element read hands the place itself on: its members are read off the element.)
+  read = unbox_tuple_element(e, vars, x) ?? x;
+  code = store_returned_members(e, vars, el_ir::unspan(read.code), read.tp, want);
   built = el_expressions::boxed_tail_into(e, vars, code, w, td);
   if built == null {
     el::refuse(e, "a tuple written through a `&` link, of a form with no record");
@@ -2410,7 +2412,7 @@ pub fn has_tvnull(n: ir::Node) -> boolean {
 // synthetic struct?  A tuple LOCAL counts as a literal does: a `??` binds its subject to a
 // local, so `v[i] ?? (0, "none")` meets the join as a local on one arm and a literal on the
 // other, and both arms are boxed alike (loft#821).
-fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
+pub fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
   match el_ir::unspan(v) {
     NdReturn { inner } => {
       rr = yields_stack_tuple(e, inner, vars, true);
@@ -2418,6 +2420,7 @@ fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean
     },
     NdTuple { items: _ } => tail,
     NdVar { n } => tail && n >= 0 && n < len(vars.vars) && (el_types::base(el_vars::tp(vars, n)) is TyTuple),
+    NdTupleGet { var: gv, idx: gi } => tail && gv >= 0 && gv < len(vars.vars) && match el_types::base(el_vars::tp(vars, gv)) { TyTuple { elems: ge } => el_types::base(ge[gi] ?? ir::TyVoid) is TyTuple, _ => false },
     NdCallRef { var, args: _ } => tail && var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyTuple, _ => false },
     NdCall { def_nr, args } => tail && def_nr >= 0 && def_nr < len(e.b.data.definitions) && ((el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyTuple) || ((el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable") && len(args) == 3 && match el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(args[0]!))) { TyVector { inner: yvi } => el_types::base(yvi) is TyTuple, _ => false })),
     NdIf { cond: _, t, f } => {

@@ -126,7 +126,7 @@ The reading found more of the same, cured with them:
   256 MB of it.
 - A closure answered by a call and stored in a struct field was accepted and crashed when it was called;
   one held in a variable was refused by another message:
-  `tests/scripts/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
+  `loft-suite/rules/closures/L-Escape/a-closure-that-reaches-a-field-by-a-call-or-a-variable-is-refused.loft`.
 
 Left: `lil_middle` copies a node's children at each level of such a chain
 ([README § Where the port's time goes](README.md#where-the-ports-time-goes)); and a write through

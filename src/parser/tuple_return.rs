@@ -223,6 +223,32 @@ impl Parser {
         true
     }
 
+    /// A tail that stays as it is where a tuple is built into its record: one that leaves, one that
+    /// answers a record already, or an absent one.  A tuple left standing would be dropped, and the
+    /// record read unfilled with nothing said, so any other form is a defect of the compiler.  (A
+    /// variable, a member or a call that answers a tuple is taken by `stack_tuple_leaf_in` first.)
+    fn expect_no_tuple_left(&self, tail: &Value) {
+        let known = matches!(
+            tail.unspan(),
+            Value::Null
+                | Value::Return(_)
+                | Value::Break(_)
+                | Value::Continue(_)
+                | Value::Call(..)
+                | Value::CallRef(..)
+                | Value::Var(_)
+                | Value::TupleGet(..)
+        );
+        assert!(
+            known
+                || self.first_pass
+                || self.lexer.diagnostics().level() >= crate::diagnostics::Level::Error,
+            "internal compiler error — `{}` builds a tuple as a record from a form the builder does \
+             not know: {tail:?}",
+            self.data.def(self.context).name()
+        );
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one walk over the shapes a tuple tail takes, each arm writing the same work reference"
@@ -299,7 +325,7 @@ impl Parser {
                 *tail = Value::Tuple(members);
             }
         }
-        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.vars) {
+        if let Some(elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
             let src = tail.clone();
             let mut ops = vec![
                 crate::data::v_set(w, Value::Null),
@@ -320,6 +346,7 @@ impl Parser {
         let elements = match std::mem::replace(tail, Value::Null) {
             Value::Tuple(elems) => elems,
             other => {
+                self.expect_no_tuple_left(&other);
                 *tail = other;
                 return;
             }

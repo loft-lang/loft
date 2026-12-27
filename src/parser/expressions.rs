@@ -15367,10 +15367,20 @@ use a separate collection or add after the loop"
     /// Does `x = <a value of type src>` through parameter `v` write INTO its place?  As
     /// [`Self::param_written_into`], and for a `&R?` only a value that cannot be null: a
     /// nullable value may end the record, which the place's own release does (the swap).
+    ///
+    /// A link LOCAL to a tuple's `__tuple<…>` record the same: the linked local's release is that of
+    /// the record it was built as (`ref_linked_tuple_locals`), so another one in its place is
+    /// never released.
     pub(crate) fn param_writes_into(&self, v: u16, src: &Type) -> bool {
-        self.param_written_into(v)
+        (self.param_written_into(v) || self.links_tuple_record(v))
             && (!matches!(self.vars.tp(v), Type::RefVar(inner) if matches!(**inner, Type::Optional(_)))
                 || !matches!(src, Type::Optional(_) | Type::Null))
+    }
+
+    fn links_tuple_record(&self, v: u16) -> bool {
+        matches!(self.vars.tp(v).base(), Type::RefVar(inner)
+            if matches!(**inner, Type::Reference(d, _)
+                if self.data.def(d).name().starts_with("__tuple<")))
     }
 
     /// Is `var_nr` a keyed PLACE — a `&` link to a collection (`d = &x.h`) or a `&` keyed

@@ -2933,6 +2933,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if wtd >= 0 && e.p.nodes[rhs!] is STupleLit {
       return el_ex_tuple::write_tuple_link(e, vars, wpv, wtd, el_ex_tuple::eval_expected_tuple(e, vars, wtd, rhs!), rhs!);
     }
+    // (Any other value through a link LOCAL: a tuple is built as the link's record the same way, a
+    // record copied.  A parameter's are written below.)
+    if wtd >= 0 && !vars.vars[wpv].argument && !match e.p.nodes[rhs!] { SUnary { op: wuo } => wuo == "&", _ => false } {
+      warl = el_ex_assign_link::assign_amp_record_link(e, vars, op, wpv, rhs!);
+      if warl != null {
+        return warl!;
+      }
+    }
   }
   // A local a closure writes lives in its cell (`@FR-L-CapWrite`), written through it.
   boxed = el_cell::assign(e, vars, op, target, rhs!);
@@ -3290,8 +3298,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (The bind of a local link marks no slot as defined: the link it recorded, on the second pass, says
   // that a tuple written through it declares nothing.)
   bound_link = link && !re_point && ended_bind != v && (e.first_pass || el_vars::links_a_local(vars, v));
-  linked_tuple = bound_link && link_rd >= 0 && starts_with(el::def(e, link_rd).name, "__tuple<");
-  if link && link_rd >= 0 && (!declaring || linked_tuple) {
+  if link && link_rd >= 0 && !declaring {
     link_inner = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     is_senum = el_types::base(link_inner) is TyEnum;
     // (A record literal written through the link is built into it — `parse_object` with the link

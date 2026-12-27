@@ -752,6 +752,10 @@ list bound that way on one branch stopped with "a store was freed twice".
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,
 depending on what the memory had held before (#3155).
 
+**A tuple written through a link to a local leaves nothing behind.**  `l = m` and `l = mk(4)`, with
+`l` a link to a tuple in a variable, kept the memory of a list or a record in it until the program
+ended, on the interpreter (#3161).
+
 **The closures of a loop pass run their drop hooks in reverse declaration order.**  Where one
 function value was copied to another in a loop (`g = a`), the hooks of the pass ran in an order that
 followed from a hash.  They now run last declared first, as they do outside a loop (#3152).
