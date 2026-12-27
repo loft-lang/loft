@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which literals are not one: a number past an integer, letters that are no exponent, an escape loft
+// does not have.  These cells stood only as unit tests of the Rust lexer (plan 254).
+//
+// CHANNEL: the refusals.
+// @falsified-at: none — the refusals are as old as the lexer; what fails here is another one.
+
+// @EXPECT_ERROR: Problem parsing number
+fn a_number_of_21_digits() { x = 123456789012345678901; }
+
+// @EXPECT_ERROR: `ea` is not a numeric suffix
+fn an_exponent_without_digits() { x = 1.12ea; }
+
+// @EXPECT_ERROR: Unknown escape sequence
+fn an_escape_nobody_knows() { x = "1\a2"; }
+
+// @EXPECT_ERROR: Unknown escape sequence
+fn a_slash_is_no_escape_in_loft() { x = "a\/b"; }

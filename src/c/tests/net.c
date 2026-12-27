@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  *
  * What a program fetches over a network (loft_net.h) from a host that is busy, that has no such file,
- * and that answers more than was asked for. */
+ * and that answers more than was asked for; and the bytes the web library packs (loft_web.h). */
 #define LOFT_NET 1
+#define LOFT_WEB 1
 #include "check.h"
 #include "loft_io.h"
 #include "loft_image.h"
@@ -13,6 +14,10 @@
 #include "loft_radix_walk.h"
 #include "loft_paged_load.h"
 #include "loft_net.h"
+/* The component's own reading of a byte: a program's unit has one by the same name (loft_rt.h). */
+#define loft_web_byte_at loft_component_byte_at
+#include "loft_web.h"
+#undef loft_web_byte_at
 
 static loft_cx *const cx = &loft_main_cx;
 
@@ -136,6 +141,43 @@ static void a_body_past_the_limit_is_refused_whole(void) {
 }
 #endif
 
+/* ---- bytes built and read by the web library ---- */
+
+/* In a program's unit and in the component, which hold a buffer each. */
+static void a_packed_buffer_keeps_its_bytes(void) {
+    static const uint8_t want[8] = { 0, 0xFF, 2, 1, 0xFF, 0xFF, 0xFF, 0xFF };
+    loft_text t[2], none[2];
+    loft_web_pack_reset(cx);
+    loft_web_pack_u8(cx, 0);
+    loft_web_pack_u8(cx, 0x1FF);
+    loft_web_pack_u16_le(cx, 0x0102);
+    loft_web_pack_u32_le(cx, -1);
+    loft_pack_u8(cx, 0);
+    loft_pack_u8(cx, 0x1FF);
+    loft_pack_u16_le(cx, 0x0102);
+    loft_pack_u32_le(cx, -1);
+    t[0] = loft_web_pack_take(cx);
+    t[1] = loft_pack_take(cx);
+    none[0] = loft_web_pack_take(cx);
+    none[1] = loft_pack_take(cx);
+    for (int k = 0; k < 2; k++) {
+        loft_str s = loft_lit(cx, t[k].p, t[k].len);
+        SAME(s.len, 8);
+        for (int i = 0; i < 8; i++) {
+            SAME(loft_web_byte_at(cx, i, s), want[i]);
+            SAME(loft_component_byte_at(cx, i, s), want[i]);
+        }
+        /* Past either end there is no byte. */
+        SAME(loft_web_byte_at(cx, 8, s), -1);
+        SAME(loft_web_byte_at(cx, -1, s), -1);
+        SAME(loft_component_byte_at(cx, 8, s), -1);
+        SAME(loft_component_byte_at(cx, -1, s), -1);
+        SAME(none[k].len, 0);
+        free(t[k].p);
+        free(none[k].p);
+    }
+}
+
 int main(void) {
 #if defined(LOFT_POSIX)
     t_seen = mmap(0, sizeof *t_seen, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -143,6 +185,7 @@ int main(void) {
     RUN(a_busy_host_is_asked_again);
     RUN(a_host_that_has_no_such_file_is_asked_once);
     RUN(a_body_past_the_limit_is_refused_whole);
+    RUN(a_packed_buffer_keeps_its_bytes);
 #endif
     DONE();
 }

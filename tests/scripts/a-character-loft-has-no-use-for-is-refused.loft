@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A character no token begins with is named, and the reading goes on behind it (loft#434: it stood
+// still there, and the compiler never ended).
+//
+// CHANNEL: the refusals, and that they come.
+// @falsified-at: none — older than the receipts; a lexer that stands still does not end.
+
+// @EXPECT_ERROR: Unexpected character '\\'
+// @EXPECT_ERROR: Expect token ;
+// @EXPECT_ERROR: Expect token }
+fn main() { x = 5 \ 2; }

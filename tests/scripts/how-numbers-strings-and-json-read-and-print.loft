@@ -1,0 +1,115 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a number prints under a width and a precision, how a narrow field keeps its range and its
+// absence, and how a literal and a JSON text read.  These cells stood only as unit tests of the Rust
+// interpreter (plan 254).
+//
+// CHANNEL: the assertions, on both roads.
+// @falsified-at: none — the behaviour is as old as the functions; what fails here is another
+//   implementation of them.
+
+fn numbers_under_a_width() {
+  assert_eq("{42:+05}|{-42:05}|{42:<5}|{42:^6}", "+0042|-0042|42   |  42  ", "sign, zeros, left, middle");
+  assert_eq("{123456:3}|{12.35:4.1}", "123456|12.3", "wider than its width");
+  assert_eq("{-0.01:.1}|{12.25:.1}|{2.5:.0}|{3.5:.0}", "-0.0|12.2|2|4", "to even, and the sign stays");
+  assert_eq("{1.5:+6.1}|{-3.5:08.1}|{0.1f:.3}", "  +1.5|-00003.5|0.100", "a float with a sign and zeros");
+  m: integer? = null;
+  assert_eq("{m:06}", "  null", "no zeros before a null");
+  assert_eq("{-9223372036854775807}", "-9223372036854775807", "the least integer there is");
+}
+
+// 1549.40625 is exactly between two shortest forms of a single: the even one is taken.
+fn the_shortest_form_that_reads_back() {
+  s = 49581.0f / 32.0f;
+  assert_eq("{s} {-s}", "1549.4062 -1549.4062", "a tie");
+  assert_eq("{0.1} {0.3} {1.0 / 3.0} {1e21}", "0.1 0.3 0.3333333333333333 1000000000000000000000", "no tie");
+  by = 1.0f;
+  for scale in 0..12 {
+    for i in 0..300 {
+      v = ((i * 7919 + scale * 104729) % 1000000) as single / by;
+      assert(("{v}" as single ?? 0.0f) == v, "{v} reads back at scale {scale}");
+    }
+    by *= 2.0f;
+  }
+}
+
+struct Narrow { a: u8, b: i8, c: u16, d: i16, e: i32, f: u32, g: integer limit(1000, 1255), h: integer limit(-100, 100) }
+struct Absent { a: u8?, b: i8?, c: u16?, d: i16?, e: i32?, f: u32? }
+
+fn a_narrow_field_keeps_its_ends() {
+  v = [
+    Narrow { a: 0, b: -128, c: 0, d: -32768, e: -2147483647, f: 0, g: 1000, h: -100 },
+    Narrow { a: 255, b: 127, c: 65535, d: 32767, e: 2147483647, f: 4294967294, g: 1255, h: 100 },
+    Narrow { a: 1, b: -1, c: 1, d: -1, e: -1, f: 1, g: 1001, h: 0 },
+  ];
+  assert_eq("{v[0]}", "{{a:0,b:-128,c:0,d:-32768,e:-2147483647,f:0,g:1000,h:-100}}", "the low ends");
+  assert_eq("{v[1]}", "{{a:255,b:127,c:65535,d:32767,e:2147483647,f:4294967294,g:1255,h:100}}", "the high ends");
+  assert_eq("{v[2]}", "{{a:1,b:-1,c:1,d:-1,e:-1,f:1,g:1001,h:0}}", "beside zero");
+}
+
+fn a_narrow_field_keeps_its_absence() {
+  v = [
+    Absent { a: null, b: null, c: null, d: null, e: null, f: null },
+    Absent { a: 0, b: -127, c: 0, d: -32767, e: -2147483647, f: 0 },
+    Absent { a: 254, b: 127, c: 65534, d: 32767, e: 2147483647, f: 4294967294 },
+  ];
+  n = v[0]!;
+  assert(n.a == null && n.b == null && n.c == null && n.d == null && n.e == null && n.f == null, "absent: {n}");
+  assert_eq("{v[1]}", "{{a:0,b:-127,c:0,d:-32767,e:-2147483647,f:0}}", "the low ends beside an absence");
+  assert_eq("{v[2]}", "{{a:254,b:127,c:65534,d:32767,e:2147483647,f:4294967294}}", "the high ends beside an absence");
+}
+
+fn an_index_into_nothing_is_nothing() {
+  n: vector<integer>? = null;
+  assert(n?[0] == null && n?[5] == null && n?[-1] == null, "every index of a null vector");
+}
+
+fn json_reads_a_number_as_it_is_written() {
+  assert_eq("{json_parse("42")}", "JInteger {{value:42}}", "whole");
+  assert_eq("{json_parse("9007199254740993").as_long()}", "9007199254740993", "past what a float holds");
+  assert(json_parse("1e3").kind() == "JNumber" && json_parse("1E5").kind() == "JNumber", "an exponent makes a float");
+  assert_eq("{json_parse("3.14").as_number()}", "3.14", "a fraction");
+}
+
+fn json_reads_every_escape() {
+  assert_eq(json_parse("\"a\\/b\"").as_text() ?? "", "a/b", "a slash");
+  assert_eq(json_parse("\"\\u0041\\u00e9\\u2764\"").as_text() ?? "", "Aé❤", "four digits");
+  assert_eq(json_parse("\"\\uD83D\\uDE00 \\uD834\\uDD1E\"").as_text() ?? "", "😀 𝄞", "a pair");
+  assert_eq(json_parse("\"é\\u00e9é{{x}}\"").as_text() ?? "", "ééé{{x}}", "a brace is a brace");
+}
+
+// (Which column a character of several bytes makes: loft#3149.)
+fn json_names_the_place_of_an_error() {
+  _ = json_parse("{{\"é\": 12,\n  \"k\" :truex}}");
+  assert(json_errors().starts_with("parse error at line 2 col 8 (byte 18):\n  path: /k"), "{json_errors()}");
+  _ = json_parse("{{\"é中\": x}}");
+  assert(json_errors().starts_with("parse error at line 1 col ") && json_errors().contains(" (byte 10):"), "{json_errors()}");
+}
+
+enum Rate { Hourly, Daily }
+
+fn a_bare_name_is_an_enum() {
+  assert("Daily" as Rate == Daily, "a text that is the name");
+}
+
+fn a_member_number_after_a_comment() {
+  t = ((7, 8), 9);
+  // The dot, a comment, and then both numbers.
+  a = t. // note
+    0.1;
+  assert(a == 8, "{a}");
+}
+
+fn main() {
+  numbers_under_a_width();
+  the_shortest_form_that_reads_back();
+  a_narrow_field_keeps_its_ends();
+  a_narrow_field_keeps_its_absence();
+  an_index_into_nothing_is_nothing();
+  json_reads_a_number_as_it_is_written();
+  json_reads_every_escape();
+  json_names_the_place_of_an_error();
+  a_bare_name_is_an_enum();
+  a_member_number_after_a_comment();
+}
