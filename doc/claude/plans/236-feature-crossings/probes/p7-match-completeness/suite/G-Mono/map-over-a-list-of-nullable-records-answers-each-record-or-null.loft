@@ -49,3 +49,32 @@ fn test_a_choice_and_a_name() {
   d = map([1, 2], |j| { if j == 1 { n[1] } else { n[0] } });
   assert("{d}" == "[{{a:1}},null]", "an item of another list: {d}");
 }
+
+#test
+fn test_items_of_a_list_the_lambda_captured() {
+  n = three();
+  k = late(4);
+  assert("{map([1, 2], |j| { n[j - 1] })}" == "[null,{{a:1}}]", "one item");
+  a = map([1, 2], |j| { match j { 1 => n[1], _ => n[0] } });
+  assert("{a}" == "[{{a:1}},null]", "a match: {a}");
+  b = map([1, 2], |j| { if j == 1 { n[2] } else { k } });
+  assert("{b}" == "[{{a:2}},{{a:4}}]", "an item or a name: {b}");
+  c = map([1, 2], |j| { if j == 1 { late(7) } else { n[1] } });
+  assert("{c}" == "[{{a:7}},{{a:1}}]", "a call or an item: {c}");
+  assert("{n} {k}" == "[null,{{a:1}},{{a:2}}] {{a:4}}", "the captured ones are untouched: {n} {k}");
+}
+
+#test
+fn test_a_lambda_with_its_type_written() {
+  n = three();
+  f = fn(j: integer) -> R? { match j { 1 => n[1], _ => n[0] } };
+  assert("{f(1)} {f(0)}" == "{{a:1}} null", "a match");
+  g = fn(j: integer) -> R? {
+    x = match j { 1 => n[1], _ => n[0] };
+    x
+  };
+  assert("{g(1)} {g(0)}" == "{{a:1}} null", "bound to a name first");
+  x = f(1);
+  x!.a = 6;
+  assert("{x} {n[1]}" == "{{a:6}} {{a:1}}", "the answer is a copy");
+}

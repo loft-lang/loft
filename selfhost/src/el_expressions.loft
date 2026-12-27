@@ -1283,8 +1283,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // The same `MaterializeView` for a LAMBDA (loft#2882): on the first pass it has no buffer, and
   // the copy's work ref grows into its hidden parameter (`lambda_view_grow`); on the second that
   // parameter is the buffer the tail is copied into, as a function's `__retbuf` is.  A tail its
-  // capture delivery copied already is not copied again.
-  lam_view = lambda && !lam_copied && mv_tail && expr_tail && mv_result && el_ex_copy::record_result(result) && el::def(e, e.context).def_type != el::DT_GENERIC && (if e.first_pass { lam_rb < 0 && el_ex_deliver::lambda_view_grow(e, vars, code, result) } else { lam_rb >= 0 && starts_with(el_vars::label(vars, lam_rb), "__ref_") });
+  // capture delivery copied already is not copied again.  (A short lambda's buffer is reserved
+  // between the passes, `__retbuf`: a slot read through its tag, `|j| { v[j] }` over a captured
+  // `vector<S?>`, is copied into that one, loft#3229.)
+  lam_view = lambda && !lam_copied && mv_tail && expr_tail && mv_result && el_ex_copy::record_result(result) && el::def(e, e.context).def_type != el::DT_GENERIC && (if e.first_pass { lam_rb < 0 && el_ex_deliver::lambda_view_grow(e, vars, code, result) } else { lam_rb >= 0 && (starts_with(el_vars::label(vars, lam_rb), "__ref_") || el_vars::label(vars, lam_rb) == "__retbuf") });
   if lam_view {
     materialize_view_route(e, vars);
     vars.mv_tail = true;

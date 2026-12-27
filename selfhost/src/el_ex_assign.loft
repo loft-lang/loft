@@ -40,6 +40,7 @@ use el_ex_null;
 use el_ex_if;
 use el_head_cells;
 use el_ex_return;
+use el_ex_deliver_exit;
 use el_ex_match;
 use el_ex_cast;
 use el_keyed_assign;
@@ -4105,7 +4106,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           kt_tv = el_schema::keyed_type(e, el_types::base(kcur));
           return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt_tv }])] }, ir::TyVoid);
         }
-        if match el_ir::unspan(x.code) { NdBlock { block: rnb } => rnb[0].name == "reduce" || rnb[0].name == "ncr", _ => false } {
+        // (…and a discharged call in a bare block, `x = { may(i)! }`.)
+        if match el_ex_deliver_exit::peel_tail_blocks(x.code) { NdBlock { block: rnb } => rnb[0].name == "reduce" || rnb[0].name == "ncr", _ => false } {
           el_vars::drop_use(vars, v);
           el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
           kt = el_schema::keyed_type(e, el_types::base(kcur));

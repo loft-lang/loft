@@ -516,6 +516,8 @@ or a `Box<T>` built from it is refused.  Guards `loft-suite/rules/interfaces/G-M
 A short lambda that answers such an element answers the `S?` of its source (`@FR-N-Shape`,
 `Data::slot_value_type`); **`LOFT_NO_LAMBDA_ANSWERS_VALUE=1`** makes it answer the wrapper, and
 `map(n, |e| { e })` over a `vector<S?>` gives empty items or other data.
+The default of a `??` is read through its tag as its value is;
+**`LOFT_NO_COALESCE_DEFAULT_TAG=1`** reads the record alone, so an absent one is a record of zeroes.
 A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
 is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
 `typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
