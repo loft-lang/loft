@@ -1124,6 +1124,47 @@ pub fn arms_deps(code: ir::Node) -> vector<integer>? {
   }
 }
 
+fn is_halt_node(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = el_ir::unspan(block[0].operators[-1]);
+      },
+      NdCall { def_nr } => { return el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic"; },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
+// `@FR-C-Never`: a diverging tail (`give_halt_a_value`) — a `"halt"` block, or a block whose
+// penultimate operator halts (`exit`, `panic`) before the trailing null sentinel.
+pub fn halt_tail(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
+  while true {
+    match cur {
+      NdBlock { block } => {
+        ops = block[0].operators;
+        if len(ops) == 0 {
+          return false;
+        }
+        if block[0].name == "halt" || (len(ops) >= 2 && is_halt_node(e, ops[-2]!)) {
+          return true;
+        }
+        cur = el_ir::unspan(ops[-1]!);
+      },
+      _ => { return is_halt_node(e, cur); }
+    }
+  }
+  false
+}
+
 pub fn null_sentinel_tail(e: el::El, code: ir::Node) -> boolean {
   match code {
     NdBlock { block } => {
