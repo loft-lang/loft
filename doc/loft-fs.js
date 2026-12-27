@@ -177,6 +177,16 @@ class LoftPageFS {
     this.persist();
   }
 
+  /** Remove the EMPTY directory `path`. */
+  rmdir(path) {
+    const p = this.resolve(path);
+    if (!this.isDirectory(p)) throw new Error(`not a directory: ${p}`);
+    if (p === '/' || this.readdir(p).length) throw new Error(`not empty: ${p}`);
+    this._dirs.delete(p);
+    this._deleted.add(p);
+    this.persist();
+  }
+
   move(from, to) {
     const bytes = this.read(from);
     if (bytes === null) throw new Error(`not found: ${from}`);
