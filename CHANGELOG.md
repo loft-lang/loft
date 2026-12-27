@@ -710,6 +710,15 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure built in a loop over a local that is bound again leaves nothing behind.**  Built as
+the argument of a call whose answer is used, `t = each(i, fn(n: integer) -> integer { rows[0]!.id + n })`,
+it kept one store per pass until the program ended (#3189).  A `return` out of such a loop stopped the
+program with "a store was freed twice" (#3190).
+
+**A function that joins the texts of two callbacks no longer crashes on the interpreter.**
+`fn both(a: fn(integer) -> text, b: fn(integer) -> text) -> text { a(1) + b(2) }` crashed when
+another function below it had the same parameters and needed more room for its text (#3186).
+
 **A compiled loop over a list that a function shortens stops at the new end.**  In
 `for i in 0..len(v)`, a function called in the loop could remove elements of `v`; the compiled program
 went on reading the removed ones, where the interpreter answers null for them.  Loops that keep their
