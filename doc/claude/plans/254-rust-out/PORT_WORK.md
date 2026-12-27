@@ -192,8 +192,9 @@ IR readers](README.md#the-c-writer-json-file-access-and-the-ir-readers)).
 | 6 | The steer away from a `#superseded` function goes by bare name over the entry file and one fixed name; one declared in a library is not steered (`post_scope_lints.loft`) | **done** (`selfhost/tests/superseded_lib_test.loft`) |
 | 7 | A JSON number of more than 399 bytes was cut before it was read, in every compiled program (loft#3081) | **done** in the C runtime: `tests/scripts/a-json-number-is-read-to-its-last-digit.loft` |
 | 8 | The port could not compile its own C runtime: a function marked `#c_twin` was refused, where the Rust takes the C one in its place | **done** (`cgen_clibs::bind_twins`): `selfhost/crt/tests/store.loft` |
-| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  88 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), the pages a paged query fetches, the relayout of a tree and the network's repeats |
+| 9 | What no loft program sees of the C runtime had no test but the Rust's (R17) | **begun**: `src/c/tests/`.  72 rows of the ledger are left, among them a record number or a copy past the end of a store (a release build does not check them), the pages a paged query fetches, the relayout of a tree and the network's repeats |
 | 10 | The tool took Windows for another system: it asked whether `path_sep()` is a backslash, and that is `/` everywhere, so no `.exe` name, no Windows triple | **done**: `crt::windows()`; nothing ran on Windows |
+| 11 | The port's interpreter had no production mode: a panic, a failed assertion and a second free ended the run, and none was logged (@C66) | **written**, not yet run on the port: `selfhost/tests/production_test.loft` |
 
 **Done when** the rest of row 9 has its tests, and a running program is told of a `\` in a path
 (R18; how is question 4 of [QUESTIONS.md](QUESTIONS.md)).
@@ -226,12 +227,14 @@ Done, each with a test that is red on its fault:
 **C packages.**  Row 7 was larger than read: no package with a C shim worked on the port, neither
 interpreted ("not found in the process") nor compiled (undefined references), and `optional-libs` was
 read under another spelling.  A program written with `--out` now carries the libraries its packages ship
-and opens them from beside itself (`selfhost/tests/out_libraries_test.loft`).  Three things are left:
+and opens them from beside itself (`selfhost/tests/out_libraries_test.loft`).  An
+installed optional library was absent to every compiled program, the Rust's too, when its package names a
+second one (loft#3145); done in the C runtime.  One thing is left: on an Apple ARM machine the interpreter
+passes a ninth and later argument in 8 bytes each, where that machine packs them (Rust:
+`c_call::stack_image`).  Nothing here can run it.
 
-- the interpreter looks a symbol up in the first library that has it, not in its own package's;
-- a symbol a package's own shim defines still counts as one its optional library must have;
-- on an Apple ARM machine the interpreter passes a ninth and later argument in 8 bytes each, where that
-  machine packs them (Rust: `c_call::stack_image`).
+**Not a gap** (C packages): the interpreter looks a symbol up in the first library that has it.  The Rust
+does so on purpose (`c_libs::resolve`), and a linked program does too.
 
 **Not a gap** (row 12): the sidecar's facts say whether a field may be null, and neither compiler
 compares them, so an image is read as it is after `integer` became `integer?`.  Rust has the comparison,

@@ -1228,6 +1228,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::strict_reset();
   s = state::new_state(img, 1 << 16);
   s.log_faults = true;
+  crt::program_run(true);
   mark = crt::serial_now();
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
@@ -1244,6 +1245,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     ran
   };
   fault = s.fault;
+  lil_fault::logged(s, b.data.definitions);
   shown = if fault != "" && !fault.starts_with("not carried") {
     lil_fault::shown(s, b.data.definitions, lil_fault::program_root(canonical_path(prog_path)))
   } else { "" };
@@ -1258,6 +1260,8 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
+  went_on = crt::had_fatal();
+  crt::program_run(false);
   if !ok || fault != "" {
     if shown != "" { eprint(shown); } else { eprintln("stopped: {fault}"); }
     return if fault.starts_with("not carried") { 3 } else { 1 };
@@ -1273,7 +1277,8 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     eprintln("Warning: {leaked_texts} text buffer(s) not freed at program exit");
     return 1;
   }
-  0
+  // (`@C66`: what a production run went on past is in its log.)
+  if went_on { 1 } else { 0 }
 }
 
 // Run a standalone program or `@SCRIPT` file (`n_main`) purely from `std_path` + `prog_path`,

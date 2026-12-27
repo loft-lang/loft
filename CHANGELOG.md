@@ -623,6 +623,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A call-stack overflow ends a production run.**  Interpreted, it was logged and the run went on with
+an answer nobody had computed: a made-up number, or a crash of loft itself.  It is logged and stops now,
+and a compiled program writes the log record too.
+
 **An optional C library that is installed counts as available.**  Where a package names two optional
 libraries and one is missing, a compiled program answered `c_library_available` false for both.
 

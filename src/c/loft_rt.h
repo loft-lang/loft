@@ -867,11 +867,16 @@ static void loft_halt_claim(loft_cx *cx) {
  * in a runtime built without one, where every fault halts. */
 LOFT_STATE int (*loft_fault_logger)(loft_cx *cx, int sev, const char *label, const char *prefix, loft_str message,
                                 loft_str file, int64_t line) LOFT_INIT(0);
+/* Is the fault logger asked before a fault halts?  Not in a test.  An interpreter that runs a
+ * program with a test's jump armed answers for itself (`selfhost/crt/shim/crt.c`). */
+#ifndef LOFT_LOGS_FAULTS
+#define LOFT_LOGS_FAULTS(cx) (!(cx)->in_test)
+#endif
 
 static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str file, int64_t line) {
     if (test == 1) return;
     if (cx->lazy_jmp) loft_lazy_contain(cx, "assertion_failed", "assertion failed: ", message);
-    if (!cx->in_test && loft_fault_logger &&
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger &&
         loft_fault_logger(cx, 2, "assertion_failed", "assertion failed: ", message, file, line))
         return;
     loft_halt_claim(cx);
@@ -924,7 +929,7 @@ static const char *loft_locked_advice(loft_cx *cx, uint8_t kind) {
  * `@C80`): the answer is 1, and the caller skips it.  `kind` is the store's `read_only` byte. */
 static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
     const char *msg = loft_locked_advice(cx, kind);
-    if (!cx->in_test && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
+    if (LOFT_LOGS_FAULTS(cx) && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);
@@ -947,6 +952,10 @@ static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line) {
                      (int) LOFT_MAX_CALL_DEPTH);
     /* Inside a lazy driver it ends the driver, not the program, as an assertion does. */
     if (cx->lazy_jmp) loft_lazy_contain(cx, "stack_overflow", "", loft_lit(cx, msg, (size_t) n));
+    /* A production run writes its record and stops all the same: the refused call has no answer to
+     * go on with (loft#3146). */
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger)
+        loft_fault_logger(cx, 3, "stack_overflow", "", loft_lit(cx, msg, (size_t) n), loft_lit(cx, file, strlen(file)), line);
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);
@@ -1123,7 +1132,7 @@ static void loft_fault_where(loft_cx *cx, loft_str file, int64_t line) {
 /* panic(message): the program stops as a failed assertion stops it, saying `panic:`. */
 static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t line) {
     if (cx->lazy_jmp) loft_lazy_contain(cx, "user_panic", "panic: ", message);
-    if (!cx->in_test && loft_fault_logger && loft_fault_logger(cx, 3, "user_panic", "panic: ", message, file, line))
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger && loft_fault_logger(cx, 3, "user_panic", "panic: ", message, file, line))
         return;
     loft_halt_claim(cx);
     fflush(stdout);
@@ -2433,7 +2442,7 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
     /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
      * logged and the run goes on; the caller then returns without freeing — the refusal
      * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */
-    if (!cx->in_test && loft_fault_logger &&
+    if (LOFT_LOGS_FAULTS(cx) && loft_fault_logger &&
         /* 3 = `LOFT_SEV_FATAL`, the level the interpreter logs `StoreFreedTwice` at. */
         loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
         return;
