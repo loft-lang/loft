@@ -6875,7 +6875,7 @@ impl Stores {
         };
         let verdict =
             crate::schema_sidecar::verdict_for_sidecar_text(sidecar, &current, self.release());
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, || Some(sidecar.to_string())) {
             let done = self.load_upgraded_from(slot, sidecar, bytes, what);
             return Self::conversion_took(done, what, builtin);
         }
@@ -6917,15 +6917,34 @@ impl Stores {
         Self::layout_verdict_ok(&verdict, &path.display().to_string(), builtin)
     }
 
-    /// Does the sidecar beside `path` record a layout other than the one `slot` is read
-    /// through — a store an upgrade can carry across (`@FR-L-Sound`)?
+    /// Is the store whose sidecar beside `path` is read for `slot` converted — written under
+    /// another layout, or asked about its nulls ([`converts`](Self::converts))?
     fn layout_changed(&self, slot: u16, path: &std::path::Path) -> bool {
         self.slot_layout_identity(slot).is_some_and(|current| {
-            matches!(
-                crate::schema_sidecar::check_beside(path, &current, self.release()),
-                Ok(crate::schema_sidecar::SchemaVerdict::Changed(_))
-            )
+            crate::schema_sidecar::check_beside(path, &current, self.release()).is_ok_and(|v| {
+                self.converts(slot, &v, || {
+                    let beside = crate::schema_sidecar::dschema_path(path);
+                    crate::file_access::read_to_string(beside).ok()
+                })
+            })
         })
+    }
+
+    /// Does an upgrade carry the store whose sidecar gave `verdict` across, instead of a raw
+    /// read: its layout is another than the one `slot` is read through (`@FR-L-Sound`), or it is
+    /// the same and a routine is asked about a field that lost its `?` (`@FR-L-Upgrade-Null`)?
+    fn converts(
+        &self,
+        slot: u16,
+        verdict: &crate::schema_sidecar::SchemaVerdict,
+        sidecar: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        match verdict {
+            crate::schema_sidecar::SchemaVerdict::Changed(_) => true,
+            v if v.is_raw_safe() && !self.upgrade_routines.is_empty() => sidecar()
+                .is_some_and(|t| self.asks_null(&t, self.allocations[slot as usize].known_type)),
+            _ => false,
+        }
     }
 
     /// Did the conversion of a whole-image load of `what`, written under an older layout,
@@ -7009,7 +7028,7 @@ impl Stores {
                 return Err(());
             }
         };
-        if matches!(verdict, crate::schema_sidecar::SchemaVerdict::Changed(_)) {
+        if self.converts(slot, &verdict, || text.clone()) {
             return Ok((text.clone(), text));
         }
         if Self::layout_verdict_ok(&verdict, url, builtin) {

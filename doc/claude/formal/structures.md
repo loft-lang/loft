@@ -178,7 +178,9 @@ it may place blocks differently, but it must write each kind of block the same w
   (S-Gate)    a reader compares an image's sidecar with its own identity before it reads one
               byte under it:
                 - equal hash and dump, or equal after reading its older tokens as its own
-                  (S-Format) — the bytes are read as written;
+                  (S-Format) — the bytes are read as written, unless a routine is asked about
+                  a field that lost its `?` (layout.md L-Upgrade-Null), which a loader of the
+                  whole image converts;
                 - a release below the reader's floor — refused (layout.md L-Release);
                 - a different identity — converted by a loader that reads the whole image
                   (the upgrade, layout.md) and refused by a paged one; never read raw;
