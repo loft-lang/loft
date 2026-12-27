@@ -305,14 +305,23 @@ impl Run<'_> {
                 self.seq(&b.operators, s)
             }
             Value::Block(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
                 let out = self.seq(&b.operators, st);
+                self.block_scope = outer;
                 out.map(|(mut s, val)| {
-                    self.shapes_scope_ends(&mut s, b.scope);
+                    if b.scope != outer {
+                        self.shapes_scope_ends(&mut s, b.scope);
+                    }
                     (s, val)
                 })
             }
             Value::Insert(ops) => self.seq(ops, st),
-            Value::Loop(b) => self.run_loop(&b.operators, st),
+            Value::Loop(b) => {
+                let outer = std::mem::replace(&mut self.block_scope, b.scope);
+                let out = self.run_loop(&b.operators, st);
+                self.block_scope = outer;
+                out
+            }
             Value::Var(x) => {
                 let mut st = st;
                 let x0 = *x;

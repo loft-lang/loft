@@ -823,6 +823,11 @@ a sorted list or an index with a `?`, held null, `store_load` refused the file i
 The files are good and load now.  `store_load_key` and the other loads of single keys read such a list
 as an empty one; it is null there too.
 
+**A generic that answers a part of its own record or one of its parameters is right on every path.**
+Where one arm answered `b.d` of a record built in the generic and another answered a parameter, the
+parameter's path handed up a value already released: a list came back empty, or the program stopped
+(#3223).
+
 **A generic that reads a tuple answered by another generic gets its members.**  With
 `fn pair<T>(x: T, y: T) -> (T, T)`, a generic that wrote `t = pair(x, y); t.1`, `(a, b) = pair(x, y)`
 or `pair(x, y).1` read wrong members or crashed at a text, a record or a vector.  The same holds
