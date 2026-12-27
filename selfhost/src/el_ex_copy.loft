@@ -1446,7 +1446,7 @@ pub fn literal_returns(ops: vector<ir::Node>) -> integer {
 }
 
 // Does every arm of `n` end in a fresh literal no delivery has copied yet?
-fn literal_arms(n: ir::Node) -> boolean {
+pub fn literal_arms(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdIf { cond: _, t, f } => literal_arms(t) && literal_arms(f),
     NdBlock { block } => if literal_backing_store(block[0]) >= 0 { !literal_delivered(block[0]) } else { len(block[0].operators) > 0 && literal_arms(block[0].operators[-1]!) },
