@@ -441,6 +441,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       _ => {}
     }
   }
+  // (An untyped `[]` beside the null is of the vector the place takes, and is no null: `-> vector<text>?`
+  // over `if none { null } else { [] }`.)
+  if null_then && el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, other!) {
+    f = el_ex_literal::empty_arm(e, vars, f, expected, ir::TyVoid, syn: other!);
+  }
   if null_then && is_nullable_wrapper(e, f.tp) {
     tslot = f.tp;
     tpt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(tslot)), dep: el_types::deps(tslot) } };

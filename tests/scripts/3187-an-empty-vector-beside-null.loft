@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C182 — `[]` is an empty vector and never null, also where the function may answer null: as the
+// value of the other branch, and after a branch that returned.
+// @falsified-at: 441279c2a — the port refused `if none { null } else { [] }` and answered null for
+// the `[]` after `if none { return null; }`.
+
+fn null_or_empty(none: boolean) -> vector<text>? {
+  if none { null } else { [] }
+}
+
+fn empty_or_null(some: boolean) -> vector<text>? {
+  if some { [] } else { null }
+}
+
+fn after_null(none: boolean) -> vector<text>? {
+  if none {
+    return null;
+  }
+  []
+}
+
+fn after_some(some: boolean) -> vector<integer>? {
+  if some {
+    return [1, 2];
+  }
+  []
+}
+
+fn say(v: vector<text>?) -> text {
+  if v == null { "null" } else { "{len(v)}" }
+}
+
+fn test_a_branch_answers_null_and_the_other_an_empty_vector() {
+  assert(say(null_or_empty(true)) == "null", "null, {say(null_or_empty(true))}");
+  assert(say(null_or_empty(false)) == "0", "empty, {say(null_or_empty(false))}");
+  assert(say(empty_or_null(true)) == "0", "empty, {say(empty_or_null(true))}");
+  assert(say(empty_or_null(false)) == "null", "null, {say(empty_or_null(false))}");
+}
+
+fn test_an_empty_vector_after_a_branch_that_returned() {
+  assert(say(after_null(true)) == "null", "null, {say(after_null(true))}");
+  assert(say(after_null(false)) == "0", "empty, {say(after_null(false))}");
+  v = after_some(true);
+  assert(v != null && len(v) == 2, "two, {v}");
+  w = after_some(false);
+  assert(w != null && len(w) == 0, "none, {w}");
+}

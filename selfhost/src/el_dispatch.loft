@@ -404,8 +404,9 @@ fn methods_named(e: el::El, name: text, source: integer) -> vector<integer> {
 }
 
 pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
-  // The standard library never overloads a name: its keys are the native registry's.
-  if e.default {
+  // The standard library overloads a method (`compare` of `Release`) and never a free name: those keys are
+  // the native registry's.
+  if e.default && !key.starts_with("t_") {
     return key;
   }
   if key.starts_with("t_") {
@@ -490,7 +491,7 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
 fn method_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
   incumbent = el::source_nr(e, e.source, key);
   if incumbent < 0 || (el::def(e, incumbent).def_type != el::DT_FUNCTION && el::def(e, incumbent).def_type != el::DT_GENERIC) {
-    if e.first_pass {
+    if e.first_pass && !e.default {
       free_t = el::source_nr(e, e.source, "n_{name}");
       if free_t >= 0 && el::def(e, free_t).def_type == el::DT_GENERIC && el::def(e, free_t).source == e.source {
         admit_overload_set(e, name, free_t, pos);
@@ -1704,6 +1705,16 @@ fn member_signature(e: el::El, member: integer, method: text, self_nr: integer, 
   "`operator {if method.starts_with("#") { method[1..] } else { method }}({shown.join(", ")}){tail}`"
 }
 
+// Does the type `d` have everything interface `iface` asks, and those it builds on?
+pub fn meets(e: el::El, iface: integer, d: integer) -> boolean {
+  none = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  checked_methods: vector<text> = [];
+  for i in el::expand_interface_bounds(e, [iface]) {
+    if len(satisfaction_failures(e, i, d, el::def(e, d).returned[0] ?? ir::TyVoid, none, checked_methods)) > 0 { return false; }
+  }
+  true
+}
+
 // Why `concrete` does not satisfy interface `iface`: one line per member it lacks or gets wrong
 // (missing, arity, parameter or answer mismatch); empty when it satisfies it.
 #long "inherited"
@@ -2912,7 +2923,7 @@ pub fn program_definition_applies(e: el::El, source: integer, name: text, types:
     return false;
   }
   def = el::def(e, d);
-  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, r) != null
+  (def.def_type == el::DT_FUNCTION || def.def_type == el::DT_GENERIC) && def.source != el::STD_SOURCE && definition_ranks(e, d, if len(types) == 0 { [] } else { r }) != null
 }
 
 // The name's ladder (`select_fn`), where the overload set cannot decide:

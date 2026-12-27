@@ -474,6 +474,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vars.expect = el_types::without_deps(result);
     vars.empty_tail = ttail;
   }
+  // (An empty `[]` tail of a `vector<T>?` is a vector and no null: it has a store of its own, as the
+  // tail literal with items in it has.)
+  if ttail >= 0 && result is TyOptional && el_types::base(result) is TyVector && match e.p.nodes[ttail] { SVecLit { items } => len(items) == 0, _ => false } {
+    vars.expect_node = ttail;
+    vars.expect = el_types::without_deps(el_types::base(result));
+    vars.empty_tail = ttail;
+  }
   // (A tail literal under a KEYED result — `[]` included — is read as the collection.)
   if ttail >= 0 && keyed_kind(el_types::base(result)) && e.p.nodes[ttail] is SVecLit {
     vars.expect_node = ttail;
