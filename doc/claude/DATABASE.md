@@ -212,7 +212,8 @@ record, and a field the stored record lacks takes its default, as an omitted fie
 
 A field that loses its `?` needs a value where the store holds null, and only the routine can
 give it one (`@FR-L-Upgrade-Null`).  Declare the field with its `?` in `old`, and the routine is
-asked: `item.score = old.score ?? -1`.  Until it writes, a stored null is the field's default.
+asked: `item.score = old.score ?? -1`.  Until it writes, a stored null is the field's default,
+and a routine that never writes the field is reported (`upgrade-null-dropped`).
 Without such a routine a narrow number (`i32?`) is refused, and a type whose layout has room for
 null (`integer?`, `text?`) is read as it is, null included.
 

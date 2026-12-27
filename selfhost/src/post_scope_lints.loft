@@ -2290,6 +2290,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   }
   superseded_fold_diagnostics(e, b);
   superseded_call_diagnostics(e, b);
+  post_scope_dead_stores::warn_upgrade_nulls(e, b);
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }

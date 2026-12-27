@@ -731,7 +731,8 @@ literal that leaves the field out gives: 0, or the number of the range nearest t
 that holds `i: i32?`, read by a program with `i: i32`, was refused with the advice to write a
 routine that did not help; with `integer?` the null arrived and the routine was not asked.  A
 routine whose `old` struct declares the field with its `?` now gives it a value
-(`item.i = old.i ?? -1`).  A store read without such a routine loads as before (#3148).
+(`item.i = old.i ?? -1`), and one that reads the field and never writes it gets a warning,
+`upgrade-null-dropped`.  A store read without such a routine loads as before (#3148).
 
 **A vector of files closes them when it ends.**  On the interpreter, a `vector<File>` a function
 value answered (`a = opened; q = a(p)`) could leave its files open until the program ended,

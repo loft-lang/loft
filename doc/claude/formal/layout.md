@@ -525,7 +525,8 @@ build is refused by this rule or converted by the upgrade map
                       never a value from another field.  O holds no reference.
   (L-Upgrade-Null)    a field T declares without `?`, stored with one, that O declares with
                       `?`: a stored value is carried, a stored null leaves T's default for the
-                      field, and the routine, which reads the null in old, is asked.  This holds
+                      field, and the routine, which reads the null in old, is asked.  One that
+                      never writes the field is warned about where it is written.  This holds
                       too where the two layouts are otherwise equal (`integer?` and `integer`
                       are one layout): such a store is converted, not read raw.  A field O does
                       not declare so, or a store no routine runs on, is judged by its layout

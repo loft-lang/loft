@@ -1799,6 +1799,40 @@ fn cell_an_added_narrow_field_holds_its_default() {
     );
 }
 
+/// @FR-L-Upgrade-Null — a routine that never writes the field is told so at compile time; one that
+/// writes it on some path, or hands the record on, is not, nor is a field that keeps its `?`.
+/// @falsified-at caea887418 (no warning)
+#[test]
+fn a_routine_that_drops_a_stored_null_is_warned_about() {
+    let dir = cell_dir("null_dropped");
+    let program = |body: &str| {
+        format!(
+            "struct T {{ k: integer, i: i32, e: integer? }}\nstruct Old {{ i: i32?, e: integer? }}\nfn put(t: T) {{ t.i = 3; }}\nfn upgrade(from: Release, old: Old, item: T) {{ if from < \"2.0\" {{ {body} }} }}\nfn main() {{ t = T {{ k: 1, i: 2 }}; println(\"{{t.i}}\"); }}\n"
+        )
+    };
+    for (body, warned) in [
+        ("item.k = (old.i ?? 7) as integer;", true),
+        ("println(\"{old.i} {item.i}\");", true),
+        ("item.i = old.i ?? 7;", false),
+        ("if old.i == null { item.i = 7; }", false),
+        ("put(item);", false),
+    ] {
+        loft::file_access::write(dir.join("b.loft"), program(body)).unwrap();
+        let (code, out, err) = run_loft(&dir, &["--interpret", "b.loft"]);
+        assert!(
+            code == 0
+                && out == "2\n"
+                && err
+                    .matches("warning[upgrade-null-dropped]: `i` lost its `?`")
+                    .count()
+                    == usize::from(warned)
+                && !err.contains("`e` lost"),
+            "{body}: ({code})\n{out}\n{err}"
+        );
+    }
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
 /// Case 7: the routine lives in a separate upgrade module, so the program's normal build
 /// carries no code for it: `loft layout upgrade up.loft` brings the store forward once, and the
 /// program, which has no routine, then reads it as its own.
