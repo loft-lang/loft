@@ -40,5 +40,4 @@ registered	loft#1460	`root_element_index`'s literal-index sparing is left out of
 registered	@F126	the port owes it: a missing warning (`lost-write`, the dead-store half); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1227	the port owes it: a missing warning (`linked-group-double-fill`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	tests/frontend_counts.rs	the port owes it: a missing warning (`lost-write`, the dead-after-write half this test counts); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
-registered	@PLN253	stands under a switch that is off by default (`LOFT_PIN_RETURN_CLASS`); the port has no such switch.
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule: a placed function answers by its header.

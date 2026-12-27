@@ -29,12 +29,12 @@ elaborator asks with `parsed` set, for the body as it was before the scope pass.
 | `vector_writes` | `scopes/args.rs` | written and read | |
 | `fills_buffer`, `returns_non_sentinel`, `c_refuses` | `opt/`, `c/emit_per_file` | written and read | |
 | `disturbs`, `removes` | `scopes/disturbance.rs` | written and read | `scopes_disturbance` |
-| `walk_effects` | `parser/walk_position.rs` | written and read | `parser_walk_position` |
+| `walk_effects` | `parser/walk_position.rs` | written and read; loft in loft names the struct a field sits in (`g0=F8.Acc`) where Rust writes the offset alone (`g0=F8`): Rust's pass over the whole program resolves a place without its function's variables. The two match alike, an unnamed struct taking the other side's, so no answer hangs on it; Rust is to name it too | `parser_walk_position` |
 | `keeps_closure` | `parser/closure_flow.rs` | written and read | `parser_closure_flow` |
 | `compound` | `parser/compound_place.rs` | written and read | `parser_compound_place` |
 | `frame_records` | `capture_takeover.rs` | written and read | `capture_takeover` |
 | `return_places` | `use_analysis.rs` | written and read | |
-| `return_class` | `use_analysis.rs` | open: written and read only under `LOFT_PIN_RETURN_CLASS`, which loft in loft has not (step 4a) | |
+| `return_class` | `use_analysis.rs` | written and read, under `LOFT_PIN_RETURN_CLASS` as in Rust (step 4a) | |
 | `swaps`, `whole_ref` | `scopes/nested_ref_args.rs` | written and read | |
 | `reassigns_ref` | `scopes/view_walk.rs` | written and read | |
 | `dead_at` | `scopes/reshape_refusals.rs` | written and read | |

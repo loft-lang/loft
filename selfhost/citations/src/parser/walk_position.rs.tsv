@@ -2,5 +2,4 @@ uncarried	0
 port	selfhost/src/el_walk_effects.loft
 port	selfhost/src/el_walk_position.loft
 port	selfhost/src/el_walk_replace.loft
-registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
-registered	@PLN253	The cut depth of a build that writes or reads headers; the port cuts at its own deepest walk.
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule: a build that reads or writes headers cuts at `FACT_STEPS`.
