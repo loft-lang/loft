@@ -1944,6 +1944,8 @@ pub struct Parser {
     /// The calls through a variable that were given a default, held against all the variable may
     /// hold at the end of its body ([`Parser::check_held_defaults`]).
     pub(crate) held_defaults: Vec<held_defaults::HeldDefault>,
+    /// The captured fn locals a lambda writes, by lambda (`held_defaults`).
+    pub(crate) written_fn_captures: Vec<(u32, String)>,
     /// Captures a lambda REBINDS whole-value (`p = [..]`), keyed by the lambda's def.
     ///
     /// Recorded where the assignment is parsed, because by the time the lambda closes its
@@ -2614,8 +2616,8 @@ mod generic_return;
 mod generic_writes;
 mod generics;
 mod head_cells;
-mod held_defaults;
 mod header_sweep;
+mod held_defaults;
 mod hints;
 mod if_expr;
 mod imports;
@@ -3124,6 +3126,7 @@ impl Parser {
             capture_held: std::collections::HashMap::new(),
             capture_held_saved: Vec::new(),
             held_defaults: Vec::new(),
+            written_fn_captures: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
             linked_captures: std::collections::HashSet::new(),
             vp_capture_assigns: Vec::new(),

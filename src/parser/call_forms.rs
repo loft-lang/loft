@@ -1415,7 +1415,8 @@ impl Parser {
         let Type::Function(param_types, ret_type, _, param_consts) = slot_tp.clone() else {
             return None;
         };
-        let filled = self.fill_held_defaults(v_nr, name, param_types.len(), (list, types), name_pos);
+        let filled =
+            self.fill_held_defaults(v_nr, name, param_types.len(), (list, types), name_pos);
         let (list, types) = filled
             .as_ref()
             .map_or((list, types), |(l, t)| (l.as_slice(), t.as_slice()));

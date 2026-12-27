@@ -69,10 +69,42 @@ impl Parser {
     /// nothing: the write goes to its record, not to a local.
     fn held_here(&self, v: u16, name: &str) -> Option<Vec<u32>> {
         let rebound = self.rebound_captures.get(&self.context);
-        if rebound.is_some_and(|names| names.iter().any(|n| n == name)) {
+        if rebound.is_some_and(|names| names.iter().any(|n| n == name))
+            || self
+                .written_fn_captures
+                .iter()
+                .any(|(d, n)| *d == self.context && n == name)
+        {
             return None;
         }
         self.held_functions(&self.vars, v, name)
+    }
+
+    /// `f = …` in a lambda where `f` is a fn local it captured: on pass 2 the place written is a
+    /// field of the closure's record, which has no variable to note the function on.
+    pub(super) fn note_captured_fn_write(&mut self, to: &Value, op: &str) {
+        if op != "=" || self.first_pass || self.closure_param == u16::MAX {
+            return;
+        }
+        let record = self.data.def(self.context).closure_record();
+        if record == u32::MAX {
+            return;
+        }
+        let captured: Vec<String> = self
+            .capture_context
+            .iter()
+            .filter(|(_, t)| matches!(t.base(), Type::Function(..)))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for name in captured {
+            let attr = self.capture_attr(self.context, record, &name);
+            if attr != usize::MAX
+                && self.get_field(record, attr, Value::Var(self.closure_param)) == *to.unspan()
+            {
+                self.written_fn_captures.push((self.context, name));
+                return;
+            }
+        }
     }
 
     /// The functions each captured fn local of `ctx` may hold, by name.
@@ -109,7 +141,7 @@ impl Parser {
         if omitted.is_empty() {
             return None;
         }
-        let held = self.held_here(v, name)?;
+        let held = self.held_functions(&self.vars, v, name)?;
         let knows = |d: u32| {
             omitted.clone().all(|a| {
                 self.data.def(d).attributes().get(a).is_some_and(|a| {
@@ -195,12 +227,7 @@ impl Parser {
 
     /// Lambda `d` is read and `outer` is the table of the function around it, which may assign
     /// the variable of a captured call further down.
-    pub(super) fn hand_out_held_defaults(
-        &mut self,
-        d: u32,
-        outer_context: u32,
-        outer: &Function,
-    ) {
+    pub(super) fn hand_out_held_defaults(&mut self, d: u32, outer_context: u32, outer: &Function) {
         for call in &mut self.held_defaults {
             if call.frame == d {
                 call.frame = outer_context;

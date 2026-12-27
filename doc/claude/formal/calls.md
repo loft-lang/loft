@@ -83,6 +83,14 @@ site.)
                Whatever `e`'s shape (a literal, a tuple, a record, an `if` or `match`, a call), a
                default is well-formed exactly where the same `e` written as the argument is, and
                it answers what that argument would.
+  (F-Default-Held)  a call through a local variable fills an omitted argument by (F-Default)
+               where every function the body assigns to the variable has the SAME default there.
+               What the variable holds is read off its assignments — a named function, a lambda,
+               another such variable, a captured one — wherever in the body they stand; where two
+               of them differ in that default, or one has none, the call is refused and the
+               argument has to be written.  A parameter, a field, an element, an answer of a call
+               and a variable whose type is written say only the function type, which has no
+               defaults.
   (F-Default-Field)  a field's `= e` default fills the field at EACH construction that omits
                it, after every field that construction writes and in declaration order, with
                `$` bound to the record as it stands — so a default (`= e` or `init(e)`) reads,
@@ -99,6 +107,10 @@ it is declared above or never filled at all — `a: integer = $.c * 2, c: intege
 read `c` before its default, so the declaration says `c` first (the refusal and the shapes that
 stay: `loft-suite/rules/calls/F-Default-Field/a-default-that-reads-a-field-filled-after-it-is-refused.loft`,
 `a-default-reads-the-fields-filled-before-it.loft`).
+
+A variable that holds a function is called as the function is: `f = move; f(a, b)` reads the
+default of `move` beside `f(a, b)` as it does beside `move(a, b)`, because the assignments that say
+so stand in the same body.  Nothing at run time carries it.
 
 A default is shorthand for writing the argument yourself, with the earlier
 arguments already in hand.  The compiler either replays the default's expression at the call site

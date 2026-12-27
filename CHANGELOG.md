@@ -708,6 +708,11 @@ With `over: true` the new file takes the place of the old one by the rename of t
 Without it nothing changes, and a directory is never replaced.  `move` passed as a function value has three
 parameters now: where a `fn(text, text) -> FileResult` is wanted, write a function that calls it (#3237).
 
+**A call through a variable fills the defaults of the function it holds.**  With `f = move;`, `f(a, b)`
+answers what `move(a, b)` does; it was refused for a missing argument.  A lambda with a default counts as
+well.  Where the variable may hold functions whose defaults differ, the call says so and the argument has
+to be written (#3240).
+
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
 too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
 `#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to

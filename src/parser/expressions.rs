@@ -6396,6 +6396,7 @@ use a separate collection or add after the loop"
         // lambda closes, a vector rebind is a clear plus appends and the `Value::Set` that
         // said so is gone.
         self.note_captured_rebind(var_nr, op);
+        self.note_captured_fn_write(to, op);
         // Save parent struct type before the RHS parse overwrites parent_tp.
         let lhs_parent_tp = parent_tp.clone();
         // …and, for the same reason, the attribute a `fn(…)` field read on the LEFT came
