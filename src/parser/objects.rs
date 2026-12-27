@@ -1762,9 +1762,7 @@ impl Parser {
                     // (loft#1829).  As a value the name stands for the member whose
                     // signature the slot expects.
                     match self.overload_as_value(dnr, name) {
-                        Some(member) => {
-                            self.named_function(code, member)
-                        }
+                        Some(member) => self.named_function(code, member),
                         // Pass 1 leaves it undecided; pass 2 has reported it, and `Never`
                         // keeps the call check from adding a second error for one mistake.
                         None if self.first_pass => Type::Unknown(0),
