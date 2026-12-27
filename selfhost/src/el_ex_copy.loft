@@ -1304,6 +1304,24 @@ pub fn local_vector_returns(vars: el_vars::Vars, ops: vector<ir::Node>) -> integ
   r
 }
 
+// The `return`s among `ops` of a whole `vector<T>?` parameter, at any depth.
+pub fn nullable_param_returns(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  r = 0;
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => {
+        match el_ir::unspan(inner) {
+          NdVar { n } => { if el_ex_base::nullable_vector_param(e, vars, n) { r += 1; } },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    r += nullable_param_returns(e, vars, el_ir::children(op));
+  }
+  r
+}
+
 // The `return`s in `ops` answering a top-level vector constant's view (`return NUMS`).
 pub fn const_view_returns(e: el::El, ops: vector<ir::Node>) -> integer {
   r = 0;

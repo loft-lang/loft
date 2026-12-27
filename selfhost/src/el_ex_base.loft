@@ -905,10 +905,16 @@ pub fn calls_a_fnref_parameter(vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// Is `v` a parameter the program declares as `vector<T>?`?  Its value is copied into a buffer
+// only where it is present (`OpReplaceVector`), so an absent one stays absent.
+pub fn nullable_vector_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyOptional && el_types::base(el_vars::tp(vars, v)) is TyVector
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
-      NdVar { n: v } => if v != buf && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
+      NdVar { n: v } => if v != buf && (!vars.vars[v].argument || nullable_vector_param(e, vars, v)) && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
       // `@FR-O-Buffer` — a call answering a store of its own (a bodiless native, `list_dir`
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).

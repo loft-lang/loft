@@ -267,6 +267,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // delivery (`vector_return`) copies it into the buffer, and refuses a `return` anywhere
     // else in the body.
     renamed = match el_ir::unspan(v.code) { NdVar { n } => hidden_param(e, vars, n), _ => false };
+    if el_types::base(result) is TyVector {
+      merge_vector_params(e, vars, v);
+    }
     // (`return f(…)` of a call delivering into a buffer of its own, from a `vector<T>?` function:
     // the call is handed the function's buffer, `chain_site_set_shape`'s `{ buf = call; buf }`
     // typed as the declared result.)
@@ -350,7 +353,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             if e.first_pass && opa >= 0 && !el_types::deps(opr).contains(opa) {
               e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::base(opr), el_types::deps(opr) + [opa]) }];
             }
-            if e.first_pass {
+            // (A parameter that may itself be absent is delivered at the body's end, where present.)
+            if e.first_pass || el_ex_base::nullable_vector_param(e, vars, opv) {
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
             // (…and on the second, where it is copied into the buffer, the result names the
@@ -439,7 +443,6 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if el_types::base(result) is TyVector && !(result is TyOptional) && (e.first_pass || vector_buffer(e, vars) >= 0 || renamed || el::def(e, e.context).def_type == el::DT_GENERIC) {
-      merge_vector_params(e, vars, v);
       // `return q ?? [literal]` over a nullable vector parameter (`parse_return`'s `clear +
       // append + Return(buf)` over the `??`'s whole branch): the first pass merges the parameter
       // into the result, the second borrows the buffer alone.
@@ -986,7 +989,7 @@ fn merge_vector_params(e: el::El, vars: el_vars::Vars, v: Ex) {
 // literal; the second pass, whose copies left the buffer alone, names them again.
 pub fn settle_vector_borrows(e: el::El, vars: el_vars::Vars) {
   ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-  if !(ret is TyVector) || len(vars.mid_vec_params) == 0 {
+  if !(el_types::base(ret) is TyVector) || len(vars.mid_vec_params) == 0 {
     return;
   }
   t = el_ex_deliver::last_stmt_syntax(e, vars.body);
