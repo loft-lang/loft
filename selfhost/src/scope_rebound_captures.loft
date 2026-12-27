@@ -1019,6 +1019,39 @@ fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leav
   after_outer_loops(code, rb, held)
 }
 
+// A `return` inside the loop is the frame's end on that path: the releases it makes there find
+// each backing a staying record holds let go of, as they do after the loop.
+fn let_go_at_returns(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
+  kids = [for ch in scope_fn::children(n) { let_go_at_returns(ch, rb, held) }];
+  if len(kids) == 0 {
+    return n;
+  }
+  m = ir_pass_tree::with_children(n, kids);
+  match m {
+    NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, let_go_before_release(block[0]!.operators, rb, held))] },
+    NdInsert { items } => return ir::NdInsert { items: let_go_before_release(items, rb, held) },
+    _ => {}
+  }
+  m
+}
+
+fn let_go_before_release(ops: vector<ir::Node>, rb: Rebound, held: vector<BackingSlotLocal>) -> vector<ir::Node> {
+  if len([for op in ops if scope_fn::unspan(op) is NdReturn { 1 }]) == 0 {
+    return ops;
+  }
+  out: vector<ir::Node> = [];
+  for op in ops {
+    gone = released_local(op, rb.op_free_ref, rb.op_free_distinct);
+    for h in held {
+      if gone == h.bk {
+        out += [detach_if_held(h.bk, h.s, h.c, rb)];
+      }
+    }
+    out += [op];
+  }
+  out
+}
+
 fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: after_outer_loops(inner, rb, held) },
@@ -1031,13 +1064,14 @@ fn after_outer_loops(n: ir::Node, rb: Rebound, held: vector<BackingSlotLocal>) -
       bl = block[0]!;
       ops: vector<ir::Node> = [];
       for op in bl.operators {
-        ops += [op];
-        if scope_fn::unspan(op) is NdLoop {
-          for h in held {
-            if loop_builds_slot(op, h.s, rb.op_set_dbref) {
-              ops += [detach_if_held(h.bk, h.s, h.c, rb)];
-            }
-          }
+        if !(scope_fn::unspan(op) is NdLoop) {
+          ops += [op];
+          continue;
+        }
+        built = [for h in held if loop_builds_slot(op, h.s, rb.op_set_dbref) { h }];
+        ops += [if env_variable("LOFT_NO_RETURN_IN_LOOP_LET_GO") == null { let_go_at_returns(op, rb, built) } else { op }];
+        for h in built {
+          ops += [detach_if_held(h.bk, h.s, h.c, rb)];
         }
       }
       m = ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] };

@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-FreeAll — a loop that builds a closure over a local and binds the local again leaves
+// each store one release, also where the closure is built as a call's ARGUMENT: the store the
+// closure's record held goes when the next pass builds it again.
+// @FR-H-FreeTwice: a `return` out of such a loop releases each store once, in the first pass
+// (the record holds the store bound before the loop) as in a later one.
+// @FR-L-CapKeep: every closure reads what the local held where it was built.
+//
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_STRICT_STORES=1, LOFT_POISON=1.
+
+struct Row { id: integer, t: text }
+
+struct Box { rows: vector<Row> }
+
+fn each(v: vector<integer>, act: fn(integer) -> text) -> text {
+  out = "";
+  for x in v { out += act(x); }
+  out
+}
+
+#test
+fn test_an_argument_built_each_pass() {
+  rows = [Row { id: 1, t: "x" }];
+  seen = "";
+  for r in 5..8 {
+    seen += each([0, 1], fn(n: integer) -> text { "{rows[0]!.id + n} " });
+    rows = [Row { id: r * 10, t: "y" }];
+  }
+  assert(seen == "1 2 50 51 60 61 ", "each closure its own rows: {seen}");
+  assert(rows[0]!.id == 70, "the last bind: {rows}");
+}
+
+#test
+fn test_a_record_in_the_argument() {
+  one = Row { id: 1, t: "x" };
+  seen = "";
+  for r in 5..8 {
+    seen += each([0], fn(n: integer) -> text { "{one.id + n} " });
+    one = Row { id: r, t: "y" };
+  }
+  assert(seen == "1 5 6 ", "each closure its own record: {seen}");
+}
+
+fn until(stop: integer) -> text {
+  rows = [Row { id: 1, t: "x" }];
+  seen = "";
+  for r in 5..8 {
+    seen += each([0], fn(n: integer) -> text { "{rows[0]!.id + n} " });
+    if r == stop { return seen; }
+    rows = [Row { id: r * 10, t: "y" }];
+  }
+  seen + "all"
+}
+
+#test
+fn test_a_return_out_of_the_loop() {
+  assert(until(5) == "1 ", "in the first pass: {until(5)}");
+  assert(until(6) == "1 50 ", "in the second: {until(6)}");
+  assert(until(9) == "1 50 60 all", "never: {until(9)}");
+}
+
+fn rows_until(stop: integer) -> vector<Row> {
+  rows = [Row { id: 1, t: "x" }];
+  g = fn(n: integer) -> integer { n };
+  for r in 5..8 {
+    g = fn(n: integer) -> integer { rows[0]!.id + n };
+    if g(0) == stop { return rows; }
+    rows = [Row { id: r * 10, t: "y" }];
+  }
+  rows
+}
+
+#test
+fn test_a_return_of_the_captured_local() {
+  assert(rows_until(1)[0]!.id == 1, "the rows bound before the loop");
+  assert(rows_until(60)[0]!.id == 60, "the rows of a pass");
+  assert(rows_until(0)[0]!.id == 70, "the rows after the loop");
+}
+
+fn view_until(b: Box, stop: integer) -> text {
+  rows = b.rows;
+  seen = "";
+  for r in 5..8 {
+    seen += each([0], fn(n: integer) -> text { "{len(rows) + n} " });
+    if r == stop { return seen; }
+    b.rows += [Row { id: r, t: "z" }];
+    rows = b.rows;
+  }
+  seen
+}
+
+#test
+fn test_a_copy_of_a_field_bound_again() {
+  b = Box { rows: [Row { id: 1, t: "a" }] };
+  assert(view_until(b, 5) == "1 ", "left in the first pass");
+  assert(view_until(b, 6) == "1 2 ", "left in the second");
+  assert(view_until(b, 9) == "2 3 4 " && len(b.rows) == 5, "to the end: {len(b.rows)}");
+}

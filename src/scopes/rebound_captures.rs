@@ -391,11 +391,42 @@ fn detach_backings_at_loop_exit(
                     && matches!(a.get(1).map(Value::unspan), Some(Value::Int(o)) if *o == s.off))
             })
         };
-        held.iter()
+        let built: Vec<(u16, Slot, u16)> = held
+            .iter()
             .filter(|&&(_, s, _)| builds(s))
+            .copied()
+            .collect();
+        if !crate::env_once!(crate::keys::env_set("LOFT_NO_RETURN_IN_LOOP_LET_GO")) {
+            let_go_at_returns(lp, &built, facts, data);
+        }
+        built
+            .iter()
             .map(|&(b, s, c)| detach_if_held(b, s, c, facts, data))
             .collect()
     });
+}
+
+/// A `return` inside the loop is the frame's end on that path: the releases it makes there find
+/// each backing a staying record holds let go of, as they do after the loop.
+/// `LOFT_NO_RETURN_IN_LOOP_LET_GO=1` leaves them as the scope pass placed them.
+fn let_go_at_returns(n: &mut Value, held: &[(u16, Slot, u16)], facts: &Rebound, data: &Data) {
+    n.for_each_child_mut(&mut |ch| let_go_at_returns(ch, held, facts, data));
+    let ops = match n.unspan_mut() {
+        Value::Block(bl) => &mut bl.operators,
+        Value::Insert(ops) => ops,
+        _ => return,
+    };
+    if !ops.iter().any(|op| matches!(op.unspan(), Value::Return(_))) {
+        return;
+    }
+    for op in std::mem::take(ops) {
+        if let Some(gone) = released_local(&op, data) {
+            for &(b, s, c) in held.iter().filter(|(b, _, _)| *b == gone) {
+                ops.push(detach_if_held(b, s, c, facts, data));
+            }
+        }
+        ops.push(op);
+    }
 }
 
 /// Does the record `s.record` names release the store its slot holds, at its death?  Read off
@@ -457,16 +488,17 @@ pub(super) fn detach_staying_record_backings(data: &mut Data, fresh: &[u32]) {
     }
 }
 
-/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers.
-fn after_outer_loops(code: &mut Value, pick: &mut dyn FnMut(&Value) -> Vec<Value>) {
+/// Insert, after every `Loop` statement no other `Loop` encloses, the statements `pick` answers;
+/// `pick` may rewrite the loop.
+fn after_outer_loops(code: &mut Value, pick: &mut dyn FnMut(&mut Value) -> Vec<Value>) {
     if matches!(code.unspan(), Value::Loop(_)) {
         return;
     }
     if let Value::Block(bl) = code.unspan_mut() {
         let mut out = Vec::with_capacity(bl.operators.len());
-        for op in std::mem::take(&mut bl.operators) {
+        for mut op in std::mem::take(&mut bl.operators) {
             let is_loop = matches!(op.unspan(), Value::Loop(_));
-            let extra = if is_loop { pick(&op) } else { Vec::new() };
+            let extra = if is_loop { pick(&mut op) } else { Vec::new() };
             out.push(op);
             out.extend(extra);
         }
