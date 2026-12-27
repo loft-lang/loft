@@ -81,6 +81,14 @@ also asks that `loft = ">=…"` starts at that version.  A library you use is ne
 belongs to one pass, and `v`, which later passes change.  It gave the right answer and left a record
 behind.  It is now refused.  Copy the list inside the loop, `own = v`, and use `own` in the closure.
 
+**A closure over a closure keeps its name, and so does the closure it calls.**  After
+`sent = fn() { price() + 2 }`, a new closure for `price` left `sent` calling the old one, which the
+line does not show, and some such programs released a value twice.  Giving `price` or `sent` another
+closure is now refused, also in another block of the function.  Give the new closure a name of its
+own: `price2 = fn() { … }`.  A function with a `return` beside
+two such closures released what they hold twice, or left it in memory.  That is right now where
+`price` holds closures written there, or closures a call answered (#3075).
+
 **A closure cannot keep a part of a value that has no name, where releasing that value runs an
 `operator drop`.**  After `v = (find(1) ?? Box { items: [] }).items`, a closure over `v` read a value
 that was already released, or its `drop` was lost; a few such programs were right and are refused

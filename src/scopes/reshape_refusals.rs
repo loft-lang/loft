@@ -674,7 +674,13 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         out.extend(super::nested_ref_args::nested_ref_arg_refusals(
             data, d_nr, &written,
         ));
-        out.extend(super::kept_closure::kept_closure_refusals(data, d_nr));
+        // A closure kept from a loop is often a second one for its name as well: one refusal, and
+        // the first says what to write.
+        let kept = super::kept_closure::kept_closure_refusals(data, d_nr);
+        if kept.is_empty() {
+            out.extend(super::kept_closure::rebound_closure_refusals(data, d_nr));
+        }
+        out.extend(kept);
         out.extend(super::loop_captures::refusals(
             data, d_nr, database, disturbed,
         ));

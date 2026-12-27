@@ -204,6 +204,8 @@ impl Scopes<'_> {
                         tmp
                     });
                 }
+                let in_scope = self.variables(to_scope);
+                let by_arm: Vec<u16> = released.keys().copied().collect();
                 for (&v, holders) in &released {
                     let Type::Reference(rec_def, _) = function.tp(v) else {
                         continue;
@@ -221,6 +223,7 @@ impl Scopes<'_> {
                         &self.capture_build_backing,
                         &adopters,
                         &released,
+                        &|c| self.frame_releases_capture(function, data, &in_scope, c),
                         v,
                     );
                     let slots = record_capture_slots(body, v, set_dbref);
@@ -237,6 +240,7 @@ impl Scopes<'_> {
                     } else {
                         Vec::new()
                     };
+                    let captors = self.captors_let_go(data, function, Some(v), u16::MAX, &by_arm);
                     let release = |arm: &Value| {
                         if holders
                             .iter()
@@ -244,26 +248,28 @@ impl Scopes<'_> {
                         {
                             return Vec::new();
                         }
-                        let mut ops: Vec<Value> = slots
-                            .iter()
-                            .filter(|&&off| {
-                                let answer = own_slots
-                                    .iter()
-                                    .find(|&&(_, at)| at == off)
-                                    .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
-                                !answer.unwrap_or(!shared)
-                            })
-                            .map(|&off| {
-                                Value::Call(
-                                    set_dbref,
-                                    vec![
-                                        Value::Var(v),
-                                        Value::Int(off),
-                                        Value::Call(null_ref, Vec::new()),
-                                    ],
-                                )
-                            })
-                            .collect();
+                        let mut ops = captors.clone();
+                        ops.extend(
+                            slots
+                                .iter()
+                                .filter(|&&off| {
+                                    let answer =
+                                        own_slots.iter().find(|&&(_, at)| at == off).and_then(
+                                            |&(a, _)| lets_go.releases(a, arm, function, body),
+                                        );
+                                    !answer.unwrap_or(!shared)
+                                })
+                                .map(|&off| {
+                                    Value::Call(
+                                        set_dbref,
+                                        vec![
+                                            Value::Var(v),
+                                            Value::Int(off),
+                                            Value::Call(null_ref, Vec::new()),
+                                        ],
+                                    )
+                                }),
+                        );
                         ops.push(call("OpFreeRef", v, data));
                         ops
                     };
@@ -745,6 +751,21 @@ impl Scopes<'_> {
             },
         );
         self.arm_released_records.clear();
+        // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it
+        // ahead of every release (`return f` while a closure that calls `f` stays): the caller
+        // has it now.
+        if is_return
+            && ret_var != u16::MAX
+            && matches!(function.tp(ret_var).base(), Type::Function(..))
+        {
+            let w = super::capture_adoption::captured_record(
+                function,
+                data.def(self.d_nr).code(),
+                ret_var,
+            );
+            let let_go = self.captors_let_go(data, function, w, ret_var, &[]);
+            ls.splice(0..0, let_go);
+        }
         // loft#2671 — a backing the sweep already releases (its own free, or one guarded by a
         // witness) is that free's; the join leg adds no second one.
         if !join_backings.is_empty() {

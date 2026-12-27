@@ -499,25 +499,18 @@ fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBui
   any
 }
 
-// Does a closure record the declared return
-// names (`CalleeFrame`) hold the store of local `witness`, through a capture its cascade follows?
-pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witness: integer) -> boolean {
+// Does a closure record that leaves the frame hold the store of local `witness`, through a
+// capture its cascade follows?
+pub fn escaping_record_holds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, witness: integer) -> boolean {
   if !scope_fn::is_captured(f, witness) {
     return false;
   }
   nm = scope_fn::name(f, witness);
-  for raw in scope_fn::depend(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) {
-    if raw == scope_fn::NONE || (raw / 32768) % 2 != 1 {
-      continue;
-    }
-    w = raw - 32768;
-    if w >= scope_fn::count(f) {
-      continue;
-    }
+  for w in 0..scope_fn::count(f) {
     match scope_fn::tp(f, w) {
       TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = capture_slot(b, f, record, nm);
-        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
+        if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_store_leaves_frame(s, b, f, w) {
           return true;
         }
       },
@@ -1141,6 +1134,15 @@ pub fn record_lets_go(s: scope_scan::Scopes, record: integer, off: integer) -> i
   present = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: record }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: record }] } };
   detach = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: record }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] };
   ir::NdIf { cond: present, t: detach, f: ir::NdNull }
+}
+
+// The locals whose stores the capture `c` may have handed to a record: `c` itself, the backing of
+// each of its builds and each arm of a choice it was bound to.
+pub fn capture_stores(builds: CaptureBuilds, c: integer) -> vector<integer> {
+  out: vector<integer> = [c, scope_scan::get(builds.backing, c)];
+  out += scope_scan::list_of(builds.backings_at_builds, c);
+  out += scope_scan::list_of(builds.join_arms_at_build, c);
+  out
 }
 
 // The byte position of the slot the closure record in

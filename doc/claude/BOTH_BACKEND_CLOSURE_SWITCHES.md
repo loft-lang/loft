@@ -193,3 +193,7 @@ reads a capture the frame released.  Guard
 **`LOFT_NO_BUILT_RECORD_LEAVES=1`** (`@FR-L-CapKeep`, the scope pass, BOTH backends) lets a function's exit
 release the record of the closure its own returned value builds (`free_vars::built_records`).  Guard
 `L-CapKeep/3010d-a-closure-returned-as-it-is-built-is-not-released-by-the-frame.loft`.
+**`LOFT_NO_REBOUND_CLOSURE_REFUSAL=1`** (`@FR-L-CapOnce`, BOTH backends) lets a name whose closure
+another closure captured, or one that holds a closure over a closure, be given another closure
+(`kept_closure::rebound_closure_refusals`).  Guard
+`L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.

@@ -13,6 +13,9 @@
 //! captured local still holds what it held, one owner is left.
 //!
 //! `LOFT_NO_KEPT_CLOSURE_REFUSAL=1` withholds the refusal.
+//!
+//! `@C216`, `@FR-L-CapOnce` (loft#3075) — a name another closure captured is not bound again, and a name
+//! given a closure over a closure is bound once ([`rebound_closure_refusals`]).
 
 use super::capture_copy::Held;
 use super::reshape_refusals::ReshapeRefusal;
@@ -342,6 +345,146 @@ pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusa
                 line,
                 message,
             });
+        }
+    }
+    out
+}
+
+impl Body<'_> {
+    /// The assignments that give `x` a value, in the order of the text, each with its place in it.
+    fn binds(&self, x: u16) -> impl Iterator<Item = (usize, &Value, &At)> {
+        self.sets
+            .iter()
+            .enumerate()
+            .filter(move |(_, (t, rhs, _))| *t == x && !matches!(rhs.unspan(), Value::Null))
+            .map(|(i, (_, rhs, at))| (i, *rhs, at))
+    }
+
+    /// The name that is given the closure of `record`, where the text gives it one.
+    fn named_holder(&self, record: u16, vars: &Function) -> Option<u16> {
+        let none = HashSet::default();
+        self.sets
+            .iter()
+            .find(|(t, rhs, _)| {
+                !vars.name(*t).starts_with("__")
+                    && matches!(vars.tp(*t).base(), Type::Function(..))
+                    && hands_on(rhs, record, &none)
+            })
+            .map(|(t, _, _)| *t)
+    }
+
+    /// The first assignment that gives `c.x` another closure once `c` captured it: one the text
+    /// writes after the capture, or one a loop comes back to while the name lives on around it.
+    fn rebound_after(&self, c: &Capture, vars: &Function) -> Option<&At> {
+        let first = self.binds(c.x).next().map(|(_, _, at)| at);
+        self.binds(c.x)
+            .find(|(i, _, at)| {
+                *i >= c.after
+                    || at
+                        .loops
+                        .iter()
+                        .zip(&c.at.loops)
+                        .take_while(|(a, b)| a == b)
+                        .last()
+                        .is_some_and(|(l, _)| {
+                            vars.is_argument(c.x) || first.is_some_and(|f| !f.loops.contains(l))
+                        })
+            })
+            .map(|(_, _, at)| at)
+    }
+}
+
+/// `@FR-L-CapOnce` — the refusals of definition `d_nr`: each closure a chain of closures holds
+/// has one name, so which record releases it is read off the text.
+pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+    let def = data.def(d_nr);
+    if crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_CLOSURE_REFUSAL").is_some())
+        || !matches!(def.def_type, DefType::Function)
+        || matches!(def.code, Value::Null)
+    {
+        return Vec::new();
+    }
+    let vars = &def.variables;
+    let mut body = Body::default();
+    let start = At {
+        loops: Vec::new(),
+        line: def.position.line,
+    };
+    body.walk(&def.code, &start, data);
+    let spelled = |v: u16| {
+        let name = vars.name(v);
+        name.split('#').next().unwrap_or(name).to_string()
+    };
+    let none = HashSet::default();
+    let mut told: HashSet<(u16, u32)> = HashSet::default();
+    let mut out = Vec::new();
+    let mut refuse = |x: u16, line: u32, message: String| {
+        if told.insert((x, line)) {
+            out.push(ReshapeRefusal {
+                file: def.position.file.to_string(),
+                line,
+                message,
+            });
+        }
+    };
+    for c in &body.captures {
+        if vars.name(c.x).starts_with("__") {
+            continue;
+        }
+        let x = spelled(c.x);
+        if let Some(at) = body.rebound_after(c, vars) {
+            let holder = body
+                .named_holder(c.record, vars)
+                .filter(|h| *h != c.x)
+                .map_or_else(
+                    || format!("the closure made on line {}", c.at.line),
+                    |h| format!("the closure in `{}`", spelled(h)),
+                );
+            refuse(
+                c.x,
+                at.line,
+                format!(
+                    "`{x}` cannot be given another closure: {holder} captured the one it holds and \
+                     would go on calling that one. Give the new closure a name of its own \
+                     (`{x}2 = fn(…)`)"
+                ),
+            );
+        }
+        for (g, rhs, _) in &body.sets {
+            if vars.name(*g).starts_with("__")
+                || !matches!(vars.tp(*g).base(), Type::Function(..))
+                || !hands_on(rhs, c.record, &none)
+            {
+                continue;
+            }
+            let mut binds = body.binds(*g);
+            let before = if vars.is_argument(*g) {
+                None
+            } else {
+                binds.next()
+            };
+            let Some((_, _, at)) = binds.next() else {
+                continue;
+            };
+            let holds = before.is_some_and(|(_, first, _)| hands_on(first, c.record, &none));
+            let g_name = spelled(*g);
+            refuse(
+                *g,
+                at.line,
+                if holds {
+                    format!(
+                        "`{g_name}` cannot be given another closure: the one it holds captured the \
+                         closure in `{x}`. Give the new closure a name of its own \
+                         (`{g_name}2 = fn(…)`)"
+                    )
+                } else {
+                    format!(
+                        "`{g_name}` holds a closure already, so it cannot be given one that \
+                         captured the closure in `{x}`. Give each a name of its own \
+                         (`{g_name}2 = fn(…)`)"
+                    )
+                },
+            );
         }
     }
     out

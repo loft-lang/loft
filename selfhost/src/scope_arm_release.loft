@@ -8,6 +8,8 @@ use ir_pass_tree;
 use scope_capture_adoption;
 use scope_capture_builds;
 use scope_fn;
+use scope_free_vars;
+use scope_get_free_vars;
 use scope_handles;
 use scope_scan;
 
@@ -29,6 +31,8 @@ pub struct ArmRelease {
   pub holders: vector<integer>,
   pub slots: vector<SlotRule>,
   pub shared: boolean,
+  // Each record that captured this one lets go of it first (`captors_let_go`).
+  pub captors: vector<ir::Node>,
   pub code: ir::Node,
   pub set_dbref: integer,
   pub null_ref: integer,
@@ -43,6 +47,7 @@ pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::No
       return out;
     }
   }
+  out += rel.captors;
   for sl in rel.slots {
     if !slot_released(rel, sl, arm, f) {
       out += [ir::NdCall { def_nr: rel.set_dbref, args: [ir::NdVar { n: rel.v }, ir::NdInt { n: sl.off }, ir::NdCall { def_nr: rel.null_ref, args: [] }] }];
@@ -72,7 +77,7 @@ fn slot_released(rel: ArmRelease, sl: SlotRule, arm: ir::Node, f: ir::Function) 
 }
 
 // The release of record `v` with the slots `offs` its builds write, for each arm to ask.
-pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopters: vector<scope_capture_adoption::Adopters>, released: vector<scope_scan::VarList>, v: integer, offs: vector<integer>) -> ArmRelease {
+pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopters: vector<scope_capture_adoption::Adopters>, released: vector<scope_scan::VarList>, in_scope: vector<integer>, v: integer, offs: vector<integer>) -> ArmRelease {
   shared = false;
   for g in adopters {
     if len(g.locals) > 1 && scope_fn::has(g.locals, v) {
@@ -85,29 +90,27 @@ pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopte
     for g in adopters {
       for l in g.locals {
         if l == v {
-          known_slot(s, b, f, g, l#index, released, held, slots);
+          known_slot(s, b, f, g, l#index, released, in_scope, held, slots);
         }
       }
     }
   }
-  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref }
+  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, captors: captors_let_go(s, b, f, v, scope_fn::NONE, [for e in released { e.v }]), code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref }
 }
 
-fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, o: integer, released: vector<scope_scan::VarList>, held: vector<HeldClosure>, slots: vector<SlotRule>) {
+fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, o: integer, released: vector<scope_scan::VarList>, in_scope: vector<integer>, held: vector<HeldClosure>, slots: vector<SlotRule>) {
   v = g.locals[o]!;
   record = g.records[o]!;
   a = g.attrs[o]!;
   off = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
   c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   others: vector<integer> = [for l in g.locals if l != v { l }];
-  is_fn = c >= 0 && scope_fn::base(scope_fn::tp(f, c)) is TyFunction;
   keeps = true;
-  if c >= 0 && !is_fn && (scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c)
-      || scope_capture_builds::rebound_join_capture(s.capture_build_backing, c)) {
+  if c >= 0 && scope_get_free_vars::frame_releases_capture(s, b, f, in_scope, c) {
     // The frame releases this store itself on the runs no record is there to, and the arm
     // leaves none there.
     keeps = false;
-  } else if in_lists(released, captured_record(f, s.def_code, c)) {
+  } else if released_by_itself(f, s.def_code, released, c) {
     keeps = false;
   } else if len(others) == 0 {
     keeps = true;
@@ -152,7 +155,7 @@ fn in_lists(ls: vector<scope_scan::VarList>, v: integer) -> boolean {
 
 // The closure record captured fn local `c` holds on EVERY run, or -1: `c` and each local it was
 // bound from is bound once, to a lambda or to another fn local.
-fn captured_record(f: ir::Function, code: ir::Node, c: integer) -> integer {
+pub fn captured_record(f: ir::Function, code: ir::Node, c: integer) -> integer {
   at = c;
   for _i in 0..scope_fn::count(f) {
     if at < 0 || at >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, at)) is TyFunction) {
@@ -172,6 +175,44 @@ fn captured_record(f: ir::Function, code: ir::Node, c: integer) -> integer {
     }
   }
   -1
+}
+
+// Is each closure that captured fn local `c` may hold a record of `released`?
+fn released_by_itself(f: ir::Function, code: ir::Node, released: vector<scope_scan::VarList>, c: integer) -> boolean {
+  w = captured_record(f, code, c);
+  if w >= 0 {
+    return in_lists(released, w);
+  }
+  own = lambdas_of(f, code, c);
+  len(own) > 0 && len([for x in own if !in_lists(released, x) { 1 }]) == 0
+}
+
+// The closure records of fn local `c` where lambdas are all it is ever bound to: on a run it holds
+// one of these, or a function without captures, which has no record.  Empty for any other.
+fn lambdas_of(f: ir::Function, code: ir::Node, c: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if c < 0 || c >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, c)) is TyFunction) {
+    return out;
+  }
+  rhs: vector<ir::Node> = [];
+  binds_of(code, c, rhs);
+  for bound in rhs {
+    known = match scope_fn::unspan(scope_free_vars::tail(bound)) {
+      NdNull => true,
+      NdInt { n: _ } => true,
+      NdFnRef { var: w } => if w != scope_fn::NONE && scope_capture_builds::is_record_local(f, w) {
+        scope_scan::set_add(out, w);
+        true
+      } else {
+        false
+      },
+      _ => false
+    };
+    if !known {
+      return [];
+    }
+  }
+  out
 }
 
 // The value a block or an insert ends in.
@@ -368,10 +409,34 @@ pub fn arm_released_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
       }
     }
   }
-  // To a fixed point: a closure captured by a captured closure ends with it.  Each round but
-  // the last adds a record, so there are at most as many rounds as pairs.
-  for _i in 0..len(held) + 1 {
+  if len(out) == 0 {
+    return out;
+  }
+  // What each closure name may hold, where it is bound to more than one.
+  choices: vector<scope_scan::VarList> = [];
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
+      records = possible_records(f, s.def_code, v);
+      if len(records) > 1 {
+        choices += [scope_scan::VarList { v: v, items: records }];
+      }
+    }
+  }
+  // To a fixed point: a closure captured by a captured closure ends with it, and a name whose
+  // release the arms take over (`arm_released`) has every closure it may hold released there.
+  // Each round but the last adds a record, so there are at most as many rounds as pairs and names.
+  for _i in 0..len(held) + len(choices) + 1 {
     grew = false;
+    for c in choices {
+      if len([for r in c.items if in_lists(out, r) { 1 }]) > 0 {
+        for r in c.items {
+          if !in_lists(out, r) {
+            out += [scope_scan::VarList { v: r, items: [] }];
+            grew = true;
+          }
+        }
+      }
+    }
     for h in held {
       if h.conditional && in_lists(out, h.holder) && !in_lists(out, h.w) {
         out += [scope_scan::VarList { v: h.w, items: [] }];
@@ -425,6 +490,44 @@ pub fn held_closures(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adop
     }
   }
   held
+}
+
+// `@FR-L-CapOwn` — each closure record that captured the closure in record `w` (-1 for none), or the
+// fn local `name` (`NONE` for none), whose closure a call may have answered, and is not among
+// `except`, lets go of it: that closure leaves the frame or is released by itself.  Only a capture
+// certain to hold `w` counts, and a record a `&fn(…)` link hands out leaves with what it captured.
+pub fn captors_let_go(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, w: integer, name: integer, except: vector<integer>) -> vector<ir::Node> {
+  linked = scope_capture_adoption::link_written_closure_records(s, b, f);
+  // Each captor with the fn local it took the closure from, `record * 65536 + local`.
+  pairs: vector<integer> = [];
+  for g in scope_capture_adoption::capture_store_adopters(b, f, s.capture_build_backing).groups {
+    for r in g.locals {
+      c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, g.records[r#index]!, g.attrs[r#index]!));
+      if c == scope_fn::NONE || r == w || scope_fn::has(except, r) || scope_fn::has(linked, r) {
+        continue;
+      }
+      if c == name || (w >= 0 && may_hold(f, s.def_code, c, w)) {
+        scope_scan::set_add(pairs, r * 65536 + c);
+      }
+    }
+  }
+  sort(pairs);
+  out: vector<ir::Node> = [];
+  for p in pairs {
+    // A captured fn-ref lies in the record as its function's number and, four bytes on, the
+    // closure it carries.
+    off = scope_capture_builds::capture_release_slot(b, f, p / 65536, p % 65536);
+    if off >= 0 {
+      out += [scope_capture_builds::record_lets_go(s, p / 65536, off + 4)];
+    }
+  }
+  out
+}
+
+// Is record `w` the one captured fn local `c` holds, or one of the lambdas it is bound to?
+fn may_hold(f: ir::Function, code: ir::Node, c: integer, w: integer) -> boolean {
+  at = captured_record(f, code, c);
+  if at >= 0 { at == w } else { scope_fn::has(lambdas_of(f, code, c), w) }
 }
 
 // port: records_reaching — the records that may reach closure record `w`

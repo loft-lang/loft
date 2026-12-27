@@ -219,6 +219,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  rebind of `t` or its end lets go of it, by the same identity test as a fn
                  local's (`src/scopes/tuple_fn_mirror.rs`).  A member of a tuple PARAMETER
                  names the caller's record, which the caller releases.
+  (L-CapOnce)    a name whose closure another closure captured is not bound again, and a name
+                 that is given a closure over a closure is bound ONCE.  Either further bind is
+                 REFUSED (@C216): in a sequence, in a branch, in a later pass of a loop where
+                 the name was first bound ahead of that loop, and in another block of the
+                 function that spells the name the same.  A loop that binds both names anew in
+                 each pass binds each once.  A parameter counts as bound by its caller.  The
+                 cure the refusal names is a name of its own for the second closure.  So each
+                 closure a chain of closures holds has one name, and which record releases it
+                 is read off the text.  A bind AHEAD of the capture, and any bind of a name
+                 whose closure captures no closure and is not captured, is free.
   (L-CapOne)     among records that adopt ONE store and can COEXIST, exactly one owns it — the
                  one that leaves the frame, or the first where none does — and the rest borrow.
                  Records that cannot coexist, each built in a different arm of one branch, EACH
@@ -324,8 +334,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the capture would answer the PREVIOUS function and so wrap it; the line does
                  not say which is meant.  So a call or a read of `name` inside such a lambda
                  is refused, bound or not, and the refusal names both cures: writing
-                 it as `fn name(…) { … }` (L-FnNested) for recursion, and a name of its own for the previous function
-                 (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
+                 it as `fn name(…) { … }` (L-FnNested) for recursion, and a name of its own for the new function
+                 (`log2 = fn(s) { log(…) }`), as (L-CapOnce) asks.  A rebinding of a DATA value is not
                  refused: a lambda there reads the previous value, as (L-CapScalar) and
                  (L-CapHeap) say.
                  A FIELD is no name: `h.f = fn(n) { … h.f(n - 1) }` captures `h`, which it
@@ -452,21 +462,24 @@ with the closure's environment in scope.
 
 **OPEN: 3.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-54** *(loft#2929, loft#3002)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
+- **D-clo-54** *(loft#2929, loft#3002, loft#3224)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
   the answer, called without a name, of a call that hands back the closure it was given or makes one
   (`either(c, n)()`: leaked), where `n` is a parameter, is captured, or writes what it captured (a
   local holding a factory's closure is handed over as a copy, `src/closure_copy.rs`); a lambda that answers a closure it captured (freed twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a parameter given to a
-  closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a local bound again in
-  a loop pass that still calls a lambda built over it (`g = fn() { f() }; f = made(i); g()`), or in
-  an arm of a choice a lambda of the pass captures (`a = if c { fwd } else { oth = made(i); oth }`),
+  closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); in a loop pass, an
+  arm of a choice that binds its answer first (`a = if c { fwd } else { oth = made(i); oth }`,
+  where a lambda of the pass captures `a`),
   leaked.  In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
   that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
   if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
   Where the closures only read it and answer a scalar or a text, each struct has a copy of its own.
   A local that a branch gives either a call's closure or a lambda over a
   local, outside a loop: the call's closure is never released (`g = if c { made(k) } else { fn() {
-  x[0]! } }`, leaked).  The workaround: a name of its own, bound once, for each closure, and for the
+  x[0]! } }`, leaked).  A captured name that holds closures of different origins (a lambda or a
+  call's answer, or the closure of another name: `f = if c { one } else { other }`), in a function
+  that also returns beside the closure that captured it (loft#3224): freed twice, leaked, or read <!-- doc-lint: ok -->
+  after free.  Without that second return these are right.  The workaround: a name of its own, bound once, for each closure, and for the
   answer of such a call; in a loop, build the closure in a function of its own.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 - **D-clo-58** *(loft#3016)* — `(L-CapHeap)` with `(B-Copy)`: a returned closure over a plain bind of a <!-- doc-lint: ok -->

@@ -39,7 +39,7 @@ impl Parser {
                 "'{name}' is the variable this lambda is being assigned to — a lambda captures \
                  its variables when it is created, so here it would use the previous '{name}', \
                  not itself; for recursion define it as 'fn {name}(…)', and to wrap the \
-                 previous function give it a name of its own first ('base = {name}')"
+                 previous function give the new one a name of its own ('{name}2 = fn(…)')"
             )
         } else {
             format!(

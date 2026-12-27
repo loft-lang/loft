@@ -2284,7 +2284,8 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);
   }
-  // `@FR-L-CapOwn` — a closure kept from a loop that shares a closure it captures.
+  // `@FR-L-CapOwn` — a closure kept from a loop that shares a closure it captures.  `@FR-L-CapOnce` —
+  // a name another closure captured, or one holding a closure over a closure, given another closure.
   for kc in scope_kept_closure::kept_closure_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", kc.message, kc.file, kc.line, 1);
   }

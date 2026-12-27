@@ -55,15 +55,15 @@ fn apply_twice(f: fn(integer) -> integer, v: integer) -> integer {
 
 fn run_holder(seed: integer) -> integer {
   prefix = "p{seed}";
-  // Plain `fn` local in struct shorthand + capturing closure in explicit `return` call (`W5b`) + rebind (`W5c`)
+  // Plain `fn` local in struct shorthand + capturing closure in explicit `return` call (`W5b`) + a second closure under a name of its own (`@C216`)
   cb = add_two;
   scale = 3;
   h = FnHolder { cb, scale };
   f = h.cb;
   step1 = fn(x: integer) -> integer { x + len(prefix) };
   wrap = fn(x: integer) -> integer { step1(x) };
-  step1 = fn(x: integer) -> integer { x + 100 };
-  return f(10) * h.scale + wrap(0) + apply_twice(fn(z: integer) -> integer { z + len(prefix) }, 1) - step1(0);
+  step2 = fn(x: integer) -> integer { x + 100 };
+  return f(10) * h.scale + wrap(0) + apply_twice(fn(z: integer) -> integer { z + len(prefix) }, 1) - step2(0);
 }
 
 fn bump_num(t: Tok, val: integer) -> Tok {

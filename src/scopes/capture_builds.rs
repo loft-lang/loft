@@ -239,13 +239,7 @@ pub(super) fn escaping_record_holds(
         return false;
     }
     let name = function.name(witness);
-    data.def(d_nr).returned().depend().iter().any(|raw| {
-        let crate::data::DepEntry::CalleeFrame(w) = crate::data::DepEntry::decode(*raw) else {
-            return false;
-        };
-        if w >= function.count() {
-            return false;
-        }
+    (0..function.count()).any(|w| {
         let Type::Reference(record, _) = function.tp(w) else {
             return false;
         };
@@ -259,7 +253,9 @@ pub(super) fn escaping_record_holds(
         // capture it does not follow — a record `Enum`, whose attribute is not a `Reference` —
         // is adopted for the free-suppression's purposes and freed by nobody, so the frame's
         // release is still the only one.
-        a != usize::MAX && capture_attr_is_cascade_relevant(data, record, a)
+        a != usize::MAX
+            && capture_attr_is_cascade_relevant(data, record, a)
+            && super::capture_adoption::record_store_leaves_frame(data, function, d_nr, w)
     })
 }
 
@@ -2222,6 +2218,16 @@ pub(super) fn viewed_without_a_backing(
         && !builds.backing.contains_key(&c)
         && !builds.join_arms_at_build.contains_key(&c)
         && backing_chain(function, c).contains(&v)
+}
+
+/// The locals whose stores the capture `c` may have handed to a record: `c` itself, the backing
+/// of each of its builds and each arm of a choice it was bound to.
+pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
+    let mut out = vec![c];
+    out.extend(builds.backing.get(&c).copied());
+    out.extend(builds.backings_at_builds.get(&c).into_iter().flatten());
+    out.extend(builds.join_arms_at_build.get(&c).into_iter().flatten());
+    out
 }
 
 /// Release `v`'s store unless the closure record in `record` was built.

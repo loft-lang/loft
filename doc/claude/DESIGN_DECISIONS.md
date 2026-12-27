@@ -94,6 +94,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C206](DESIGN_DECISIONS_SYNTAX.md#c206--a-number-on-the-left-of-an-operator-is-written-by-the-type-on-its-right) — A number on the left of an operator is written by the type on its right
 - [C209](DESIGN_DECISIONS_SYNTAX.md#c209--a-qualifier-names-only-a-library-its-file-reaches-through-its-uses) — A qualifier names only a library its file reaches through its `use`s
 - [C215](DESIGN_DECISIONS_SYNTAX.md#c215--a-construction-whose-result-a-reader-would-guess-wrong-is-refused-with-a-plain-way-out) — A construction whose result a reader would guess wrong is refused, with a plain way out
+- [C216](DESIGN_DECISIONS_SYNTAX.md#c216--a-closure-over-a-closure-has-one-name-and-so-has-the-closure-it-calls) — A closure over a closure has one name, and so has the closure it calls
 - [C213](DESIGN_DECISIONS_SYNTAX.md#c213--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t) — A loop has no `else` arm; a search that can miss is a function answering `T?`
 - [C212](DESIGN_DECISIONS_SYNTAX.md#c212--map-and-filter-give-back-the-kind-they-were-given) — `map` and `filter` give back the kind they were given
 - [C207](DESIGN_DECISIONS_VALUES.md#c207--a-value-struct-that-is-released-is-also-copied) — A value struct that is released is also copied

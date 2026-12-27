@@ -716,6 +716,28 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
+## C216 — A closure over a closure has one name, and so has the closure it calls
+
+**Decision.** After `sent = fn() { price() + 2 }`, `price` is not given another closure, and
+`sent` is not given one either.  The refusal names the other closure and the cure: a name of its
+own for the new one (`price2 = fn(…)`).  A name bound again BEFORE a closure captures it, and a
+name whose closure calls no other closure, are free.
+**Why.** `sent` goes on calling the closure `price` held when `sent` was made, and a reader of
+`price = fn(…)` two lines later expects `sent` to charge the new price: the line reads wrong
+(@C215).  It is also the shape in which who releases the first closure was a fact of the run.  Of
+1120 generated programs that rebind such a name, the 952 refused ones held every double release and
+wrong answer, and the 168 that remain are right.  What a captured name may hold when it is bound
+once is not decided here: names that mix closures of different origins are open (D-clo-54).
+**What it costs.** Programs that were right are refused with the rest, also where the two binds lie
+in blocks that never run together.  The libraries, the games and the compiler's own sources hold
+none.
+**Revisit when.** A program has no plain way to give the second closure a name of its own.
+Decided 2026-12-27 (owner, loft#3075).
+**Holds at:** `@C216` — `src/scopes/kept_closure.rs` (`rebound_closure_refusals`); `(L-CapOnce)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_REBOUND_CLOSURE_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapOnce)` · narrows `(L-CapKeep)`.
+
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
 
 **Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the

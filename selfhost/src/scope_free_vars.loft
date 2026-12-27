@@ -196,11 +196,12 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     if len([for e in released if !scope_fn::has(link_delivered, e.v) { 1 }]) > 0 && env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null && scope_fn::base(tp) is TyFunction {
       expr = scope_arm_release::stage_arm_calls(s, b, f, expr, tp);
     }
+    in_scope = scope_scan::variables(s, to_scope);
     for e in released {
       if scope_fn::has(link_delivered, e.v) {
         continue;
       }
-      release = scope_arm_release::arm_release(s, b, f, adopters, released, e.v, record_capture_slots(s.def_code, e.v, s.ops.set_dbref));
+      release = scope_arm_release::arm_release(s, b, f, adopters, released, in_scope, e.v, record_capture_slots(s.def_code, e.v, s.ops.set_dbref));
       expr = scope_capture_adoption::free_record_in_omitting_arms(expr, e.v, f, tp, release);
       scope_scan::set_add(s.arm_released_records, e.v);
     }
@@ -369,6 +370,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   }
   ls = scope_get_free_vars::get_free_vars(s, b, f, to_scope, tp, ret_var, Delivered { sources: sources, arm_dropped: arm_dropped, moved_x: moved_x, moved_holders: moved_holders, built: built });
   s.arm_released_records = [];
+  // `@FR-L-CapOwn` — a record that captured the closure this return hands out lets go of it ahead
+  // of every release (`return f` while a closure that calls `f` stays): the caller has it now.
+  if is_return && ret_var != scope_fn::NONE && scope_fn::base(scope_fn::tp(f, ret_var)) is TyFunction {
+    ls = scope_arm_release::captors_let_go(s, b, f, scope_arm_release::captured_record(f, s.def_code, ret_var), ret_var, []) + ls;
+  }
   // loft#2671 — a backing the sweep already releases is that free's; and a buffer guarded against
   // a source that owns nothing needs the join leg's temp to be re-keyed on.
   if len(join_backings) > 0 {
@@ -1651,7 +1657,7 @@ pub fn expr_ends_in_return(n: ir::Node) -> boolean {
   tail(n) is NdReturn
 }
 
-fn tail(n: ir::Node) -> ir::Node {
+pub fn tail(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => tail(inner),
     NdBlock { block } => {
