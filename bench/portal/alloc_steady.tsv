@@ -6,8 +6,8 @@ lane	routine	I	S	W	kB_op	L	verdict
 04_collatz	collatz	0	0	0	0.0	0	clean
 05_mandelbrot	mandelbrot	0	0	0	0.0	0	clean
 06_newton_sqrt	newton_sqrt	0	0	0	0.0	0	clean
-07_string_build	string_build	26	0	26	0.0	0	clean
-08_word_count	word_count	9	0	9	0.0	0	clean
+07_string_build	string_build	24	0	24	0.0	0	clean
+08_word_count	word_count	7	0	7	0.0	0	clean
 09_matrix_mul	dot_product	0	0	0	0.0	0	clean
 10_sort	sort	1	0	1	0.0	0	clean
 11_par	par	0	0	0	0.0	0	clean
