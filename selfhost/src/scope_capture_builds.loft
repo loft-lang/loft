@@ -1658,8 +1658,12 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   root_now = -1;
   if viewed {
     holder = store_holder(w.latest, roots[0]!);
-    scope_scan::put(w.latest, v, holder);
-    hr = scope_scan::get(w.root_of, holder);
+    // (A root that is itself a view releases nothing: the store is released by the local at the end
+    // of what it views, `m = many(7)[0]!; w = m.i.xs`, `@FR-H-FreeTwice`.)
+    behind = backing_chain(f, holder);
+    scope_scan::put(w.latest, v, if len(behind) > 0 { behind[-1]! } else { holder });
+    of_root = scope_scan::get(w.root_of, roots[0]!);
+    hr = if of_root >= 0 { of_root } else { scope_scan::get(w.root_of, holder) };
     hg = scope_scan::get(w.generation, holder);
     root_now = if hr >= 0 { hr } else { holder * 4294967296 + (if hg < 0 { 0 } else { hg }) };
   } else if cb >= 0 {

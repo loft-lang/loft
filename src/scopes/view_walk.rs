@@ -4928,45 +4928,44 @@ fn established_stores(
         Value::Set(t, rhs) => {
             // `Set(v, Null)` is the in-place re-init prelude that PRECEDES an `OpDatabase`
             // for the same var, not an establishment of its own.
-            let establishes = match rhs.unspan() {
-                Value::Var(src) => matches!(
-                    function.tp(*src).base(),
-                    Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
-                ),
-                // A tuple literal gives a tuple local new members (`note` keeps the tuples
-                // holding a heap one).
-                Value::Tuple(_) => true,
-                Value::Call(f, _) => {
-                    // A native's result is established as a loft body's is; a method's too.
-                    let def = data.def(*f);
-                    def.name.starts_with("n_") || data.loft_defined(*f)
-                }
-                // A struct-ENUM literal builds into a work-ref and hands the variable that
-                // block: `sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`.  The tail is
-                // the same `Var` establishment the first arm names, one wrapper out — and
-                // read only through the wrapper's own `OpDatabase`, which names the COMPILER
-                // work-ref and is filtered out, no reassignment of a struct-enum local
-                // established anything.  A payload view of it then survived the subject's
-                // reassignment with no materialise and no warning, where the plain-struct
-                // twin (which builds in place, `OpDatabase(h)`) materialises and says so.
-                // `Value::tail` stops at an `If`, so a `??` or a branch-valued right-hand
-                // side still answers "no" here.
-                Value::Block(_) | Value::Insert(_) => matches!(
-                    rhs.tail().unspan(),
-                    Value::Var(src) if matches!(
-                        function.tp(*src).base(),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    )
-                ),
-                _ => false,
-            };
-            if establishes {
+            if hands_over_a_store(rhs, function, data) {
                 note(*t, &mut out);
             }
         }
         _ => {}
     });
     out
+}
+
+/// Does the value `rhs` give the local it is bound to a store, on some path?
+fn hands_over_a_store(rhs: &Value, function: &Function, data: &Data) -> bool {
+    match rhs.unspan() {
+        Value::Var(src) => matches!(
+            function.tp(*src).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
+        ),
+        // A tuple literal gives a tuple local new members (`note` keeps the tuples
+        // holding a heap one).
+        Value::Tuple(_) => true,
+        Value::Call(f, _) => {
+            // A native's result is established as a loft body's is; a method's too.
+            let def = data.def(*f);
+            def.name.starts_with("n_") || data.loft_defined(*f)
+        }
+        // A block hands over what its tail does: an arm's call, or the work-ref a struct-ENUM literal
+        // is built in (`sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`), whose own `OpDatabase`
+        // names that work-ref and is filtered out.
+        Value::Block(_) | Value::Insert(_) => match rhs.tail().unspan() {
+            Value::Block(_) | Value::Insert(_) => false,
+            tail => hands_over_a_store(tail, function, data),
+        },
+        // `@FR-B-Disturb` — a `??` or a branch value gives the local a new value on the path of
+        // each arm (`m = mq(8) ?? mb(1)`), and a view into the old one ends whichever ran.
+        Value::If(_, t, e) => {
+            hands_over_a_store(t, function, data) || hands_over_a_store(e, function, data)
+        }
+        _ => false,
+    }
 }
 
 /// `@FR-I-Item` (C14) — the loop variables a `walk follow keep` block binds to the keep after a
