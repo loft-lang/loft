@@ -1062,6 +1062,7 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and

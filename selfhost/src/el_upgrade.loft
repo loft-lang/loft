@@ -11,6 +11,7 @@ use ir;
 use el;
 use el_dispatch;
 use el_ir;
+use el_schema;
 use el_vars;
 use el_expressions;
 use el_ex_base;
@@ -131,42 +132,12 @@ fn needs_fills(e: el::El) -> boolean {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         return true;
       }
     }
   }
   false
-}
-
-// `fold_declared_default` answers a constant (an absent default counts as one here).
-fn folds(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdNull => true,
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdEnum { ord } => ord > 0,
-    NdBoolean { b: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    NdText { s: _ } => true,
-    // `= -1` is the negation of a numeric literal.
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") && numeric_literal(args[0])
-    },
-    _ => false
-  }
-}
-
-fn numeric_literal(n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdInt { n: _ } => true,
-    NdLong { n: _ } => true,
-    NdFloat { f: _ } => true,
-    NdSingle { f: _ } => true,
-    _ => false
-  }
 }
 
 // One `upgrade` routine: `fn upgrade(from: Release, old: O, item: T)`, its definition and its structs'.
@@ -300,7 +271,7 @@ fn synth_upgrade_fills(e: el::El) {
       continue;
     }
     for a in d.attributes {
-      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+      if !a.constant && !((a.value[0] ?? ir::NdNull) is NdNull) && el_schema::fold_declared_default(e, a.value[0]!) == null {
         todo_d += [d#index];
         todo_a += [a#index];
       }

@@ -521,6 +521,30 @@ fn cell_field_added_at_the_top() {
     );
 }
 
+/// `@FR-D-Enum`: an enum field the old store lacks takes the variant its enum defaults to, a
+/// declared default first, and null where its type has a `?` — at the top, in a tuple and in
+/// the elements of a list.
+#[test]
+fn cell_enum_field_added() {
+    let enums = "enum Rank { Low, High }\nenum Sh { Sq { a: integer, r: Rank }, Dot }\n\
+                 enum Tree { Node { left: Tree }, Leaf }\n";
+    upgrades(
+        "add_enum",
+        &writer_w(&format!("{enums}{T_W}")),
+        &reader(
+            &format!(
+                "{enums}struct T {{ k: integer, n: text, r: Rank, o: Rank?, d: Late = Two }}\n\
+                 struct W {{ a: integer, items: vector<T>, r: Rank, d: Rank = High, o: Rank?, \
+                 s: Sh, sd: Sh = Dot, so: Sh?, t: Tree, l: Late? = Two, p: (integer, Rank) }}\n\
+                 enum Late {{ One, Two }}\n"
+            ),
+            "  println(\"{w.a} {w.r} {w.d} {w.o} {w.s} {w.sd} {w.so} {w.t} {w.l} {w.p.1}\");\n  \
+             t = w.items[2];\n  println(\"{len(w.items)} {t.n} {t.r} {t.o} {t.d}\");\n",
+        ),
+        "5 Low High null Sq {a:0,r:Low} Dot {} null Leaf {} Two Low\n3 t2 Low null Two\n",
+    );
+}
+
 #[test]
 fn cell_field_added_in_a_vector_element() {
     // Each of the three items gains m = 7: the sum is 21, and k still sums to 1+2+3 = 6.
@@ -1708,7 +1732,7 @@ fn cell_a_routine_gives_a_lost_null_its_value() {
 }
 
 /// @FR-L-Upgrade-Null — a routine that reads the field and writes nothing leaves the default a
-/// constructor gives, never the null; a stored value stays.  An enum has no default to leave.
+/// constructor gives, never the null; a stored value stays.  An enum's is its first variant.
 /// @falsified-at c9ba869746 (refused: `i32` cannot hold null)
 #[test]
 fn cell_a_routine_that_writes_nothing_leaves_the_default() {
@@ -1727,7 +1751,7 @@ fn cell_a_routine_that_writes_nothing_leaves_the_default() {
             code == 0
                 && lines.len() == 3
                 && lines[0] == "5 6 7 [x] 1.5 true q 2.5 High 8 9 10"
-                && lines[1] == lines[2].replace("High", "null")
+                && lines[1] == lines[2].replace("High", "Low")
                 && lines[1].starts_with("0 0 0 [] 0"),
             "{mode}: ({code})\n{out}\n{err}"
         );

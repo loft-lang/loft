@@ -61,6 +61,26 @@ enum has no variant for and the text `null` count as well: neither was reported.
 `?` nothing changes: `text as T` and `T.parse(text)` keep what fits and list the rest in `#errors`.
 After a null, `json_errors()` says what did not fit.
 
+**An enum field that is left out takes the enum's first variant.**  `Player { name: "x" }`, `p?`,
+`Player.parse(text)` and `text as Player` with no `rank: Rank` were refused; the field is now the
+first variant of `Rank`, as a number that is left out is 0.  A field declared `rank: Rank = High`
+takes `High`, and `rank: Rank?` stays null.  Where the first variant holds the enum itself, as in
+`enum Tree { Node { left: Tree }, Leaf }`, the default is the first one that ends: `Leaf`.  A store
+written before the field existed loads the same way.
+
+**`text as Player?` no longer answers null when an enum field is left out.**  It gives the record,
+with the first variant in that field.  A `null` or an unknown name written there still answers null.
+To see that nothing was given, declare the field `rank: Rank?` and test it for null.
+
+**A nested record or a variant's field that a text leaves out holds no null enum.**  `{}` parsed
+into a record with a `Player` in it gave that player a null `rank`, and `{"Node": {"left": "Leaf"}}`
+gave a `Node` a null `right`, though neither type allows null.
+
+**A text that leaves a field out takes its declared default in two more places.**  With
+`struct W { rank: Rank? = High, small: u8? = 3 }`, a parsed `W` had null in `rank` when `enum Rank`
+stood below the struct, and in `small` always.  Both now hold what the literal `W {}` gives them, also
+in a store written before the field existed (#3196).
+
 **A list literal after `??` runs each `operator drop` once.**  In `v = maybe(i) ?? [Res { id: 9 }]`
 the hook of the literal's element never ran, and with a closure over `v` the list was freed twice.
 `Box { v: if c { [Res { id: 9 }] } else { make(i) } }` ran it twice.  Each hook now runs once, where

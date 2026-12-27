@@ -4160,7 +4160,11 @@ fn empty_stub_default(b: ir::Bundle, d: ir::Definition, code: ir::Node) -> ir::N
     TyBoolean => ir::NdBoolean { b: false },
     TyCharacter => ir::NdInt { n: 0 },
     TyText { dep: _ } => ir::NdText { s: "" },
-    TyEnum { n, is_ref, dep: _ } => if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: 0, tp: b.data.definitions[n]!.known_type } },
+    TyEnum { n, is_ref, dep: _ } => {
+      // (A plain enum's default is a variant, `@FR-D-Enum`.)
+      ekt = b.data.definitions[n]!.known_type;
+      if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: b.types[ekt]?.default_tag ?? 0, tp: ekt } }
+    },
     TyReference { n: _, dep: _ } => null_ref_sentinel(b),
     TyVector { inner: _, dep: _ } => null_ref_sentinel(b),
     TyHash { n: _, names: _, dep: _ } => null_ref_sentinel(b),

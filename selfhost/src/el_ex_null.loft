@@ -17,6 +17,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -1538,7 +1539,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       kw = ir::NdVar { n: kvb };
       return coalesce_with(e, vars, x, ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct));
     }
-    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, D-Enum).
+    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, `@FR-D-Enum`).
     match b {
       TyEnum { n: pen, is_ref: per } => {
         if !per && pen >= 0 {
@@ -1547,16 +1548,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       },
       _ => {}
     }
-    // A struct enum defaults to its first-declared variant with its fields at their defaults
+    // A struct enum defaults to the first variant that has a default, its fields at theirs
     // (`build_default`'s enum arm): `x?` is `x ?? <that variant>`.
     sen = el_types::struct_enum_def(b);
     if sen >= 0 {
-      first = -1;
-      for vdef in e.b.data.definitions {
-        if first < 0 && vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == sen {
-          first = vdef#index;
-        }
-      }
+      sdv = el_default::default_variant(e, sen);
+      first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
         return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
       }

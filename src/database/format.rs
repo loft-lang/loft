@@ -1009,7 +1009,7 @@ impl Stores {
                 vec![msg]
             }
         };
-        // `@FR-D-NoEnumF` — a non-null enum field the text left without a value: the parse made no
+        // `@FR-D-Enum` — a field of an enum that has no default, left without a value by the text: the parse made no
         // value of the type.  Only the checked `text as T?` reaches here with such a type (the
         // asserting forms are refused at compile time), and it answers null.
         if let Some(field) = self.parse_unfilled.take() {

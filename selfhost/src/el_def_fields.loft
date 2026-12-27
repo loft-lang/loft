@@ -755,8 +755,13 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
       }
     },
     SName { name: nm, member } => {
-      if member == "" && !params.contains(nm) && el::def_nr(e, nm) < 0 && el::def_nr(e, "n_{nm}") < 0 {
-        return true;
+      if member == "" && !params.contains(nm) && el::def_nr(e, "n_{nm}") < 0 {
+        // (An earlier reader of the name left a definition without a kind: a second field with
+        // the same default is no more declared than the first.)
+        nd = el::def_nr(e, nm);
+        if nd < 0 || el::def(e, nd).def_type == el::DT_UNKNOWN {
+          return true;
+        }
       }
     },
     _ => {}

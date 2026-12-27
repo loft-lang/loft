@@ -253,10 +253,11 @@ impl Cx<'_> {
                     );
                     let strict = !t.declared_name().starts_with("__") && t.name != "JsonValue";
                     format!(
-                        ".kind = LOFT_P_ENUM, .n = {}, .vnames = {}, .vtypes = loft_pv{tp}, .strict_enum = {}{}",
+                        ".kind = LOFT_P_ENUM, .n = {}, .vnames = {}, .vtypes = loft_pv{tp}, .strict_enum = {}, .dflt = {}{}",
                         values.len(),
                         self.enum_names(tp),
                         u8::from(strict),
+                        t.default_tag,
                         self.nullable_some(tp, values)
                     )
                 }
@@ -362,10 +363,20 @@ impl Cx<'_> {
         )
     }
 
+    /// The type a field of store type `content` holds a value of: itself, or the type of the
+    /// record an out-of-line field names.
+    fn held_type(&self, content: u16) -> usize {
+        match self.stores.types[content as usize].parts {
+            Parts::ChildRec(held) => held as usize,
+            _ => content as usize,
+        }
+    }
+
     fn parse_field(&self, f: &crate::database::Field, group: &str) -> String {
         let (dkind, di, dbits, ds) = match &f.default {
             None => ("LOFT_PD_NONE", 0, 0, String::new()),
-            Some(Content::Long(n)) => match &self.stores.types[f.content as usize].parts {
+            // (A variant of an enum held out of line is written by name too.)
+            Some(Content::Long(n)) => match &self.stores.types[self.held_type(f.content)].parts {
                 Parts::Enum(vals) if *n > 0 && (*n as usize) <= vals.len() => {
                     ("LOFT_PD_STR", 0, 0, vals[*n as usize - 1].1.clone())
                 }

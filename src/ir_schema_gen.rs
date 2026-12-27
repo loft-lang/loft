@@ -971,6 +971,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t111, "align", 0);
     let vec_field_groups = db.vector(t79);
     db.field(t111, "field_groups", vec_field_groups);
+    let tag = db.byte(0, false);
+    db.field(t111, "default_tag", tag);
     let t144 = db.vector(t10);
     let _ = t144; // may be unused
     db.field(t112, "data", t84);
