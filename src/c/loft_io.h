@@ -451,6 +451,15 @@ static char *loft_case_clash(loft_cx *cx, const char *full) {
     char *missing = 0;
     while (!loft_path_exists(cx, existing)) {
         char *slash = strrchr(existing, '/');
+        if (!slash && existing[0] && strcmp(existing, ".") != 0) {
+            /* A bare name is an entry of the working directory (`#cwd`). */
+            if (missing) loft_scratch_end(cx, missing, m_room, m_n);
+            m_n = strlen(existing) + 1;
+            missing = (char *) loft_scratch(cx, m_room, sizeof m_room, m_n);
+            strcpy(missing, existing);
+            strcpy(existing, ".");
+            continue;
+        }
         /* The walk ends at the root: where even `/` cannot be stat'ed (WASI reaches only its
          * pre-opened directories), no prefix exists to compare spellings against. */
         if (!slash || (slash == existing && existing[1] == 0)) {

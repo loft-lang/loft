@@ -46,7 +46,7 @@ windows-latest (windows-probe run 37064377332), with a UTF-8 round-trip row adde
                          U+FFFD spelling answer true.
 ```
 
-## Closed 2026-12-27 (loft#3245)
+## Closed 2026-12-27 (loft#3245, loft#3246)
 
 ```
   D-path-6  (Path-Sep)   Under `#cwd` a compiled program read `.`, `./` and `a/..` as the empty
@@ -54,4 +54,8 @@ windows-latest (windows-probe run 37064377332), with a UTF-8 round-trip row adde
                          CLOSED: `loft_normalize` leaves `.` where nothing of a path is left, as
                          `PathText` does, and a listing joins as `PathText::join`.  Guard: the
                          suite's `Path-Sep/3245-*`.
+  D-path-7  (Path-Case)  Under `#cwd` a name with no directory in front was made beside an entry
+                         that differs from it only in case, on both backends.
+                         CLOSED: `case_clash` and `loft_case_clash` hold a bare name against the
+                         working directory's entries.  Guard: the suite's `Path-Case/3246-*`.
 ```

@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**A file is not made beside one that differs only in case, under `#cwd` too.**  With `Kept.txt` in the
+working directory, writing `kept.TXT` made a second file on Linux, and would have written over the
+first on Windows.  It answers `FileResult.Other` and says which name is there, as it already did for
+a name with a directory in front.  Use the name as it is spelled.
+
 **A number in a JSON text that the field's `limit` excludes does not fit.**  With
 `p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
 itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
