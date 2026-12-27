@@ -163,6 +163,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
 | **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
+| **unwritten read** | a read of a local that holds a store, in front of every write of it on every path (`@FR-H-Read`) |
 | **reset read** | a reassignment resets its local before the call that reads it, so the call is handed null and the store the local held has no owner (`@FR-O-Detach`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
