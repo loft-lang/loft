@@ -3897,6 +3897,11 @@ pub(super) fn record_adopts_capture(
     if builds.branch_shared.contains(&(record, v)) {
         return false;
     }
+    // loft#3254 — nor does one that stays while another over the same local may leave: that one
+    // releases it, or the frame on a run that built none ([`stays_beside_a_leaver`]).
+    if builds.stays_beside_a_leaver.contains(&(record, v)) {
+        return false;
+    }
     // A self-reading comprehension / `map` / `filter` snapshots its destination into a
     // block-scoped `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that
     // snapshot (`snapshot_read_destination`).  The comprehension block owns and frees
