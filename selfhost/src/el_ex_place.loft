@@ -1161,7 +1161,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   outer_slice = vars.slice_node;
   vars.self_stage = [];
   vars.self_read = match el_ir::unspan(p.code) { NdCall { def_nr: kd, args: ka } => if op == "=" && el::def(e, kd).name == "OpGetRecord" && len(ka) > 0 { place_root(e, el_ir::unspan(ka[0]!)) } else { -1 }, _ => -1 };
-  vars.slice_node = if op == "=" && el_types::base(p.tp) is TyVector && !(p.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") { el_ex_vector::slice_target(e, rhs) } else { -1 };
+  // (A field a template defers, and one that may be absent, take the slice's walk as any field does.)
+  vars.slice_node = if op == "=" && el_types::base(p.tp) is TyVector && (is_tvfield || calls(e, el_ir::unspan(p.code), "OpGetField")) { el_ex_vector::slice_target(e, rhs) } else { -1 };
   prev_lhn = vars.lit_hint_node;
   prev_lht = vars.lit_hint;
   if is_tvfield && el_types::base(p.tp) is TyVector && e.p.nodes[rhs] is SVecLit {
