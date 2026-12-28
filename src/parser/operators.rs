@@ -5924,13 +5924,14 @@ impl Parser {
             // `OpFreeText(_ncc_N)` at block-scope exit (interpret side, see
             // `src/scopes.rs::get_free_vars`), so the present-path Str's
             // backing String outlives the block.
-            let tmp = self.create_unique("_ncc", lhs_type);
-            // `@FR-N-Coal` (loft#3248): a record that is present by its form is the value, and
-            // its default is never run.  Held in the temporary beside its own buffer, it had two
-            // owners, and the bind released it twice.
+            let tmp = self.create_unique("_ncc", lhs_type.peel_rewritten());
+            // `@FR-N-Coal` (loft#3248): a record or a vector that is present by its form is the
+            // value, and its default is never run.  Held in the temporary beside its own buffer,
+            // a record had two owners, and the bind released it twice; a vector literal built
+            // straight into the name it is bound to left the temporary no value (loft#3253).
             if matches!(
-                lhs_type.base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
+                lhs_type.peel_rewritten().base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
             ) && Self::is_never_absent(code)
             {
                 self.vars.set_skip_free(tmp);
@@ -6147,8 +6148,12 @@ impl Parser {
     /// `?? return`, a `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?
     /// Anything else answers no, which keeps the test and the default.
     fn is_never_absent(code: &Value) -> bool {
-        matches!(code.unspan(), Value::Block(bl)
-            if matches!(bl.name, "ncr" | "Object" | "EnumUnitLit"))
+        match code.unspan() {
+            Value::Block(bl) => matches!(bl.name, "ncr" | "Object" | "EnumUnitLit" | "Vector"),
+            // A literal before it has a buffer, or built into the name it is bound to.
+            Value::Insert(_) => true,
+            _ => false,
+        }
     }
 
     /// Does this `??` subject deliver a RECORD store the frame must own?

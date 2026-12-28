@@ -770,6 +770,10 @@ call built its answer over its own argument, and the result was wrong without a 
 brackets with one more default after it, and a default after a value that is always there
 (`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
 
+**A list literal before `??` is the value.**  `x = [a, a] ?? d` stopped the interpreter and was
+refused by `--native`, `x = [x[0], 5] ?? d` kept only the old items, and `[a, a] ?? null` was an
+empty list (#3253).
+
 **`map` over a list of nullable records gives each record or null.**  With `n: vector<R?>`,
 `map(n, |e| { e })` answered empty items, or items holding other data; both backends agreed on the
 wrong answer (#3229).
