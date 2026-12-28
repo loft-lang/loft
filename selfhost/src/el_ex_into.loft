@@ -1701,7 +1701,9 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         if kd >= 0 && !(at is TyOptional) {
           vars.expect_node = fe!;
           vars.expect = at;
-          kx = el_ex_assign::expression(e, vars, fe!);
+          // (`@FR-I-Comp`: a comprehension files its records by key from a vector of its own.)
+          apart = e.p.nodes[fe!] is SComprehension;
+          kx = if apart { el_ex_loop::comprehension_apart(e, vars, fe!, ir::TyReference { n: kd, dep: [] }, deps: [v]) } else { el_ex_assign::expression(e, vars, fe!) };
           vars.expect_node = -1;
           vars.expect = ir::TyVoid;
           if e.first_pass {
@@ -1738,7 +1740,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             continue;
           }
           // (A branch of literals is built in keyed stores of its own, `__kvb_N`: not carried.)
-          if vector_of(e, kx.tp, kd) && (el_ir::unspan(kx.code) is NdVar || el_ir::unspan(kx.code) is NdCall) {
+          if vector_of(e, kx.tp, kd) && (apart || el_ir::unspan(kx.code) is NdVar || el_ir::unspan(kx.code) is NdCall) {
             if !in_group {
               list += [el::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
             }

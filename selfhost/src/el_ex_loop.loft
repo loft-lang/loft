@@ -1558,7 +1558,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
 // (what an `=` releases) runs after the build, so a body reading the destination reads what it
 // held.  `parent` / `parent_kt` / `field` name the destination as `OpFillKeyed` does: a local,
 // a `&` parameter or a capture is the collection itself (`parent_kt < 0`, field 65535).
-pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir::TypeT, clear: vector<ir::Node>, parent: ir::Node, parent_kt: integer = -1, field: integer = 65535) -> Ex {
+pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir::TypeT, clear: vector<ir::Node>, parent: ir::Node, parent_kt: integer = -1, field: integer = 65535, in_place: boolean = false) -> Ex {
   kt = el_types::without_deps(el_types::base(el_types::peel_link(el_types::base(keyed))));
   kd = el_types::keyed_elem(kt);
   elem = ir::TyReference { n: if kd < 0 { 0 } else { kd }, dep: [] };
@@ -1567,15 +1567,45 @@ pub fn comprehension_filed(e: el::El, vars: el_vars::Vars, n: integer, keyed: ir
   if nm != "" && cat > 0 && el_schema::wants_vector_def(e, nm, elem) {
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, cat - 1), true);
   }
-  out = el_vars::create_unique(vars, "vec", ir::TyVector { inner: elem, dep: [] });
-  vars.comp_own = true;
-  built = comprehension_into(e, vars, out, n, declared: elem);
+  built = comprehension_apart(e, vars, n, elem, deps: match el_ir::unspan(parent) { NdVar { n: pn } => [pn], _ => [] });
   if e.first_pass || kd < 0 {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  out = match built.code { NdBlock { block: ob } => match ob[0].operators[-1] ?? ir::NdNull { NdVar { n: on } => on, _ => -1 }, _ => -1 };
+  if out < 0 {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   knr = el_schema::keyed_type(e, kt);
-  fill = el::cl(e, "OpFillKeyed", [parent, ir::NdVar { n: out }, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  // (An append is the `+=` of the value built: the fill's own operand, `in_place`.)
+  src = if in_place { built.code } else { ir::NdVar { n: out } };
+  fill = el::cl(e, "OpFillKeyed", [parent, src, ir::NdInt { n: knr }, ir::NdInt { n: if parent_kt < 0 { knr } else { parent_kt } }, ir::NdInt { n: field }]);
+  if in_place {
+    return ex(fill, ir::TyVoid);
+  }
   ex(ir::NdInsert { items: [built.code] + clear + [fill] }, ir::TyVoid)
+}
+
+// The build into a buffer of its own that a KEYED destination files from (`parse_vector_for`'s
+// keyed arm): the first pass reads the comprehension for its destination and mints no buffer; the
+// second mints the element temp of the destination, then builds a `vector<E>`.
+pub fn comprehension_apart(e: el::El, vars: el_vars::Vars, n: integer, elem: ir::TypeT, deps: vector<integer> = []) -> Ex {
+  if e.first_pass {
+    vars.comp_place = [ir::NdNull];
+    _ = comprehension_into(e, vars, -1, n, declared: elem, field_deps: deps);
+    vars.comp_place = [];
+    return ex(ir::NdNull, ir::TyVector { inner: elem, dep: [] });
+  }
+  entry = el_vars::create_unique(vars, "elm", el_ex_object::unique_elm_type(e, elem, 0, deps));
+  el_vars::set_skip_free(vars, entry, "parse_vector_inner");
+  prev_node = vars.expect_node;
+  prev_tp = vars.expect;
+  vars.expect_node = n;
+  vars.expect = ir::TyVector { inner: elem, dep: [] };
+  vars.comp_own = true;
+  built = comprehension_value(e, vars, n);
+  vars.expect_node = prev_node;
+  vars.expect = prev_tp;
+  built
 }
 
 // A comprehension in a position that expects a keyed collection — a function's tail under a

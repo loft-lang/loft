@@ -1174,7 +1174,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   prev_pa_wlo = vars.wide_lit_ok;
   vars.wide_lit_ok = el_types::is_wide_expect(p.tp);
   diag_pa0 = len(e.diags.entries);
-  x = el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs });
+  // (`@FR-I-Comp` into a keyed field: built in a vector of its own, then filed by key.)
+  keyed_comp = e.p.nodes[rhs] is SComprehension && keyed_kind(el_types::base(p.tp)) && !(el_types::base(p.tp) is TyVector) && calls(e, el_ir::unspan(p.code), "OpGetField");
+  x = if keyed_comp {
+    kc_root = place_root(e, el_ir::unspan(p.code));
+    el_ex_loop::comprehension_apart(e, vars, rhs, ir::TyReference { n: el_types::keyed_elem(el_types::base(p.tp)), dep: [] }, deps: if kc_root >= 0 { [kc_root] } else { [] })
+  } else {
+    el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs })
+  };
   vars.wide_lit_ok = prev_pa_wlo;
   vars.expect_node = outer_place_en;
   vars.expect = outer_place_et.tp;
@@ -3389,7 +3396,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     kcap = el_ex_assign::expression(e, vars, target);
     kcap_ref = match el_ir::unspan(kcap.code) { NdCall { def_nr: kcd } => el::def(e, kcd).name == "OpGetDbRef", _ => false };
     if keyed_kind(el_types::base(kcap.tp)) && !(el_types::base(kcap.tp) is TyVector) && (e.first_pass || kcap_ref) {
-      return el_ex_loop::comprehension_filed(e, vars, rhs, el_types::base(kcap.tp), [], kcap.code);
+      return el_ex_loop::comprehension_filed(e, vars, rhs, el_types::base(kcap.tp), [], kcap.code, in_place: true);
     }
   }
   if v < 0 {
@@ -3526,7 +3533,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   kcvt = el_types::base(el_types::peel_link(el_types::base(vt)));
   if bin == "+" && e.p.nodes[rhs] is SComprehension && keyed_kind(kcvt) && !(kcvt is TyVector) && !(vt is TyOptional) {
     el_vars::drop_use(vars, v);
-    return el_ex_loop::comprehension_filed(e, vars, rhs, kcvt, [], ir::NdVar { n: v });
+    return el_ex_loop::comprehension_filed(e, vars, rhs, kcvt, [], ir::NdVar { n: v }, in_place: true);
   }
   // (A link to a keyed collection appends through the link as the collection would.)
   linked_keyed = match vt { TyRefVar { inner: lki } => keyed_kind(el_types::base(lki)), _ => false };

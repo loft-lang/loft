@@ -122,7 +122,7 @@ pub struct CapSlot {
 }
 
 // A `for` loop's per-pass ordinal (`Function::loop_ord_of`): `depth` the open loops below it
-// when it began (an open entry), or `lv` its loop variable once it closed.
+// when it began.
 pub struct LoopOrd {
   pub ord: integer,
   pub depth: integer
