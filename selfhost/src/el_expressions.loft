@@ -3532,6 +3532,11 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
       }
       nulls.sort_by(fn(x: el_ex_assign::InlineNull) -> integer { -(x.at * 65536 + x.r) });
       for x in nulls {
+        homed = el_read_values::declared_in_its_block(e, vars, bl.operators, x.r);
+        if len(homed) > 0 {
+          bl.operators = homed;
+          continue;
+        }
         ops: vector<ir::Node> = [];
         for op in bl.operators {
           if op#index == x.at {
