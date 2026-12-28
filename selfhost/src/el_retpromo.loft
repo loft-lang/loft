@@ -985,7 +985,8 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
       continue;
     }
     av = assigns(e, x, name, ["="]);
-    if av >= 0 {
+    // (A record literal is built in the local's own record: it binds nothing.)
+    if av >= 0 && !(e.p.nodes[el_ex_base::unparen(e, av)] is SStructLit) {
       if at >= 0 {
         return false;
       }
@@ -1021,10 +1022,14 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
   true
 }
 
-// Does the syntax at `n` assign `name` (by any operator) anywhere?
+// Does the syntax at `n` bind `name` (by any operator) anywhere?  A record literal given with `=` is
+// built in the local's own record, and is no bind.
 fn syn_assigns_name(e: el::El, n: integer, name: text) -> boolean {
   match e.p.nodes[n] {
-    SAssign { target } => { if e.p.nodes[target] is SName && root_target(e, target) == name { return true; } },
+    SAssign { op, target, e: av } => {
+      built = op == "=" && av != null && e.p.nodes[el_ex_base::unparen(e, av!)] is SStructLit;
+      if !built && e.p.nodes[target] is SName && root_target(e, target) == name { return true; }
+    },
     SLet { name: ln } => { if ln == name { return true; } },
     _ => {}
   }
