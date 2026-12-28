@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: which values the arms of a `match` over a tuple or a plain struct
-// leave out (`@FR-M-Total`).  Each unguarded pattern is a row, each position (an element, a field)
+// Expression elaboration, part: which values the arms of a `match` over a tuple, a plain struct or
+// a variant's fields leave out (`@FR-M-Total`).  Each unguarded pattern is a row, each position (an element, a field)
 // a column; a position over an enum or a boolean has a finite domain, so arms that together name
 // all of it leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`
 // (`@F29`).
@@ -253,6 +253,23 @@ pub fn left_out(e: el::El, rows: vector<CoverRow>, types: vector<ir::TypeT>, at:
     }
   }
   null
+}
+
+// The value the unguarded patterns `pats` over the record `d`, a plain struct or a variant, leave
+// out, naming the fields the patterns name; null when they take every value, or while a type is not
+// known yet.
+pub fn record_hole(e: el::El, pats: vector<integer>, d: integer) -> text? {
+  names = named_fields(e, pats);
+  types = field_types(e, d, names);
+  if unsettled_types(types) {
+    return null;
+  }
+  value = left_out(e, [for pn in pats { struct_row(e, pn, names, types) }], types);
+  if value == null {
+    return null;
+  }
+  shown = [for nm in names { "{nm}: {value[nm#index]!}" }];
+  if len(shown) == 0 { el::def(e, d).name } else { "{el::def(e, d).name} {{ {shown.join(\", \")} }}" }
 }
 
 // Is one of these types not known yet?  The first pass may read a declaration below the match.

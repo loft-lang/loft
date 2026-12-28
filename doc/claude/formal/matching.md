@@ -348,19 +348,21 @@ backtracking safe.
                      ARM's top, where V names the variant the arm covers.  At a FIELD position a
                      variant sub-pattern is NEVER total, one-variant enum included: it tests the
                      field, so `Node { l: Leaf, r: _ }` and `Wrap { o: Only { v } }` are not total;
-                     a STRUCT sub-pattern is total iff its own field sub-patterns are.  Coverage
-                     spread over several arms is not counted (OCAML_BAR C6, @PLN236 C8).
+                     a STRUCT sub-pattern is total iff its own field sub-patterns are.
                total(sequence | alternation-not-covering | optional-in-required-pos | repetition |
                      length-constrained slice | literal | range) = false
                total(pat if cond) = false — a GUARD can reject, so a guarded arm NEVER secures
                      totality, whatever its pattern.
              ENFORCEMENT splits on whether coverage is DECIDABLE:
                • ENUM subject — the variant set is finite + known, so coverage IS checked.  A variant
-                 counts as covered only by ONE TOTAL arm (bare `Variant`, `Variant { … }` whose field
-                 sub-patterns are total, `_`), NEVER by a guarded or otherwise non-total arm, nor by
-                 several arms that cover it only together.  A variant left uncovered with no `_` is a STATIC ERROR
+                 counts as covered by one TOTAL arm (bare `Variant`, `Variant { … }` whose field
+                 sub-patterns are total, `_`), or by several unguarded arms that TOGETHER name every
+                 value of the fields they test, each arm a row and each field a column as in the
+                 TUPLE clause below: `Pin { c: Red }` with `Pin { c: Green }` covers `Pin`.  A guarded
+                 arm covers nothing.  A variant left uncovered with no `_` is a STATIC ERROR
                  ("match on T is not exhaustive — missing: X; add the missing variants or a `_ =>`
-                 wildcard"), and an arm naming something that is NOT a variant of the subject's enum
+                 wildcard"), which names the value where only a part of the variant is left out
+                 (`missing: Pin { c: Green }`), and an arm naming something that is NOT a variant of the subject's enum
                  is a static error at the arm (M-Unit) rather than an arm that never fires.
                • SCALAR subject (integer / character — an unbounded domain) — coverage is NOT decidable
                  and NOT required.  With no total final arm the match MAY select no arm at runtime; by
@@ -385,8 +387,8 @@ backtracking safe.
 ```
 
 **In words.** For an ENUM subject this keeps loft's promise that a `match` never falls through to
-nothing: the compiler requires the arms to cover every variant (a variant counts only when a TOTAL
-arm names it — a guard does not), or a final `_`; otherwise the program does not compile.
+nothing: the compiler requires the arms to cover every variant (a TOTAL arm names it, or arms that
+test its enum and boolean fields name every value of them between them; a guarded arm does not count), or a final `_`; otherwise the program does not compile.
 
 > ⚠ **A bare binding is an ELEMENT pattern, never an enum ARM.** `total(bare name) = true` above is
 > about a POINT pattern inside a sequence — `[a, b] => a + b` binds two elements — and the ARM
