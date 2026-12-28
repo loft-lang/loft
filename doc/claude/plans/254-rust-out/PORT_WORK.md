@@ -35,13 +35,10 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
-| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
+| 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all.  Stepping back is in; the prompt on Windows (b) and the profiler (c) are next |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
 | 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
-
-Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
-joined.
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
 the ledger of the tests inside `src/` ([Part 13, 12](#12-the-ledger-says-what-is-there-today)).  Parts 0, 2, 4 and 9 are done but for what they name.
@@ -608,32 +605,9 @@ replaces the place through its link must be seen; the bind itself is taken by th
 The owner keeps every debugging feature, on Linux, macOS and Windows alike: the port has all the Rust has (R20).
 Stepping back is to store what a step changed, never the whole memory again.
 
-**a. Stepping back.**  `loft_crt_keep_moment` keeps a copy of the process (`fork`), which Windows cannot do.
-The Rust (`State::snapshot_checkpoint`, `Stores::snapshot_heap`) copies every store at each step: with one
-list of a million numbers, 20 steps take 474 MB and 60 steps 1268 MB, where 58 MB does without stepping back.
-
-One design for both halves, in loft in loft first, then the same in the Rust:
-
-- **One second copy, and differences.**  Beside each store of the debugged program stands one copy, as it was
-  at the last stop.  At the next stop the two are compared in blocks of 256 bytes.  A block that differs goes
-  into the record of that step (store, place, the old bytes), and the second copy takes the new ones.  A step
-  back writes the newest record into the store and into the copy.  A trial in C compares 64 MB in 5 ms, 512 MB
-  in 35 ms, and keeps 1 KB for a step that changes four bytes.
-- **What a step can also do.**  A store that was made is released, one that was released comes back whole, one
-  that grew or shrank gets its size back, and with each its entry in the table of stores.  The registers of the
-  run (`Session.s`, `Session.ctx`: place, call stack, coroutines) are part of the record, and so is what the C
-  runtime holds for the program outside its stores: list that first.
-- **Only the program's stores.**  The debugger's own live in the same table: its breakpoints, watches and
-  history must not go back.  Say how the two are told apart before building on it.
-- **The compare is one routine in the C runtime** (`selfhost/crt/shim/`), plain C99, tested on its own: no
-  difference, the first and the last byte, a size that is no multiple of the block, a store that grew.
-- **A bound in bytes** beside the bound in steps (`LOFT_REVERSE_DEPTH`): the oldest go first.
-- Nothing is copied or compared while stepping back is off.  A store in a mapped file is refused, as today.
-  What a program did outside itself, such as a file it wrote, stays done, as today.
-
-Prove it by a program that makes, grows, shrinks and releases stores, and suspends a coroutine: step to the
-end, step back to the start, and at each stop compare all its memory with a whole copy made for the test.  On
-Linux the answers are those of the process copy too, before that is taken out.
+**a. Stepping back** is there on both halves: one second copy of each store of the program, compared in blocks
+of 256 bytes at each stop (`selfhost/crt/shim/loft_diff256.h`, `lil_reverse.loft`; `src/state/reverse.rs`).
+Open: its tests on macOS and Windows.
 
 **b. The prompt on Windows.**  `loft_crt_input_columns` and `loft_crt_input_keys` answer 0 there, so
 `lil_line.loft` has no editing keys and no history, which the Rust has through `rustyline`.  The console
@@ -646,10 +620,9 @@ all three.
 Then go through the debugger, the profiler and the traces once more, on what the C runtime answers under
 `_WIN32`, and list here whatever else the port does not have there.
 
-**Done when** 200 steps over the list of a million numbers stay under three times the memory of the same
-session without stepping back, on both halves; `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
+**Done when** `debug_wire_test.loft` and the tests of `tests/rpc.rs` for
 stepping back pass on Linux, macOS and Windows; and no row of QUESTIONS.md or this file calls a debugging
-feature "not offered".  Hand over a, b and c each on its own.
+feature "not offered".  Hand over b and c each on its own.
 
 ### 12. The ledger says what is there today
 
