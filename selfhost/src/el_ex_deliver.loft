@@ -55,10 +55,11 @@ fn bind_local(vars: el_vars::Vars, tail: ir::Node, allow_opt: boolean = false) -
   }
 }
 
-// The dense vector parameter a tail answers whole (`… a }`), the caller's own, or -1.
+// The vector parameter a tail answers whole (`… a }`, or `a!` of a nullable one), the caller's own, or
+// -1.
 fn param_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> integer {
   match tail {
-    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && (el_vars::tp(vars, n) is TyVector) { n } else { -1 },
+    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && (el_types::base(el_vars::tp(vars, n)) is TyVector) { n } else { -1 },
     _ => -1
   }
 }
@@ -82,6 +83,166 @@ fn built_apart(tail: ir::Node) -> boolean {
     NdReturn { inner } => built_apart(inner),
     NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file",
     _ => false
+  }
+}
+
+// The second pass of a body whose buffer the first renamed onto a leaf of its branch tail — for a
+// lambda (`rb` -1), onto the hidden parameter it grew: every arm delivered into it.  Null where the
+// tail is no such branch.
+fn renamed_branch_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  d = e.context;
+  vb = el_ex_return::vector_buffer(e, vars);
+  rbl = match code { NdBlock { block } => block[0], _ => return null };
+  rtail = if len(rbl.operators) > 0 { el_ir::unspan(rbl.operators[-1]) } else { ir::NdNull };
+  rmwrap: ir::Block? = null;
+  match rtail {
+    NdBlock { block: rmtb } => {
+      if (rmtb[0].name == "ncc" || rmtb[0].name == "scalar_match" || rmtb[0].name == "match" || rmtb[0].name == "tuple_match" || (rmtb[0].name == "vector_match" && !el_types::deps(rmtb[0].result[0] ?? ir::TyVoid).contains(rb))) && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
+        rmwrap = rmtb[0];
+        rtail = el_ir::unspan(rmtb[0].operators[-1]!);
+      }
+    },
+    _ => {}
+  }
+  rrec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  ropt = result is TyOptional;
+  if vb >= 0 && rrec >= 0 && built_arm(e, vars, rtail) && deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
+    if bound_from_call(code, vb) {
+      rcoll = el_ex_deliver_exit::collapse_defining_call(vars, rbl, vb);
+      if rcoll == null {
+        rcoll = el_ex_deliver_exit::fill_forwarder_binds(e, vars, rbl, vb);
+      }
+      if rcoll == null {
+        el::refuse(e, "a vector local that takes the return buffer, bound from a call");
+        return code;
+      }
+      rbl = rcoll!;
+    }
+    rborrowed = [if rb >= 0 { rb } else { vb }];
+    for rbp in arm_params(rtail, []) + projection_params(e, vars, rtail, []) {
+      if vars.vars[rbp].argument && rbp != vb && !rborrowed.contains(rbp) {
+        rborrowed += [rbp];
+      }
+    }
+    rdeliv = deliver_arms(e, vars, rtail, vb, rrec);
+    if el_ex_copy::returns_in([rdeliv]) > 0 {
+      rdeliv = mid_deliver(e, vars, rdeliv, vb, rrec);
+      if rb >= 0 {
+        rdeliv = el_ex_base::rename_var(rdeliv, rb, vb);
+      }
+    }
+    if rmwrap != null {
+      rmb = rmwrap!;
+      rmb.operators[-1] = el_ir::respan(rmb.operators[-1]!, rdeliv);
+      rbl.operators[-1] = el_ir::respan(rbl.operators[-1], ir::NdBlock { block: [rmb] });
+    } else {
+      rbl.operators[-1] = el_ir::respan(rbl.operators[-1], rdeliv);
+    }
+    // (A dense result beside a `null` arm opens by clearing the local the buffer was renamed
+    // onto, its first statement inside that `Insert` — Rust's head clear of a renamed buffer.)
+    if !ropt && written_null_arm(e, tail_syntax(e, vars.body)) && vb != rb && len(rbl.operators) > 0 {
+      rbl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: vb }]), rbl.operators[0]] };
+    }
+    // (`materialize_vector_arms_into` copies every parameter arm into `vb`, so the settled
+    // signature borrows only the renamed buffer, pruning any pass-1 `MergeAttr` parameter.)
+    vba = attr_nr(el::def(e, d), el_vars::name_of(vars, vb));
+    if vba >= 0 {
+      vret = el::def(e, d).returned[0] ?? result;
+      e.b.data.definitions[d].returned = [el_types::with_deps(vret, [vba])];
+    }
+    rdense = el_types::with_deps(el_types::without_deps(el_types::base(result)), if rb >= 0 { rborrowed } else { [] });
+    rbl.result = [if ropt { ir::TyOptional { inner: rdense } } else { rdense }];
+    return ir::NdBlock { block: [rbl] };
+  }
+  null
+}
+
+// `classify_ret_promotion` over a branch or `??` tail on the first pass: the work ref the buffer is
+// renamed onto, the first call's `__ref_N` in arm order with no local held ahead of it — a visible
+// parameter, what is read through one, a capture and a literal are passed over.  -1 where no arm
+// is such a call, -2 where a local comes first (`Bind`).
+fn branch_call_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => branch_call_ref(e, vars, inner),
+    NdIf { cond: _, t, f } => {
+      r = branch_call_ref(e, vars, t);
+      if r != -1 { r } else { branch_call_ref(e, vars, f) }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 0 || bl.name == "Vector" {
+        return -1;
+      }
+      if bl.name == "ncc" && len(bl.operators) >= 2 {
+        held_param = match el_ir::unspan(bl.operators[0]!) { NdSet { var: _, inner } => reads_a_parameter(e, vars, inner), _ => false };
+        if !held_param {
+          return -2;
+        }
+        return match el_ir::unspan(bl.operators[-1]!) { NdIf { cond: _, t: _, f } => branch_call_ref(e, vars, f), _ => -2 };
+      }
+      branch_call_ref(e, vars, bl.operators[-1]!)
+    },
+    NdInsert { items } => if len(items) > 0 { branch_call_ref(e, vars, items[-1]!) } else { -1 },
+    NdVar { n: v } => if reads_a_parameter(e, vars, n) || len([for c in e.captures if c.name == el_vars::name_of(vars, v) { 1 }]) > 0 { -1 } else { -2 },
+    NdCall { def_nr, args: _ } => {
+      if reads_a_parameter(e, vars, n) {
+        return -1;
+      }
+      if def_nr < 0 || projection_op(el::def(e, def_nr).name) {
+        return -2;
+      }
+      hr = hidden_ref_args(e, vars, n);
+      if len(hr) == 0 || (el_walk::native_here(e, def_nr) && !e.bodied_ahead.contains(def_nr)) || el_ex_text_return::forwards_foreign_store(e, def_nr, 0) {
+        return -2;
+      }
+      hr[0]!
+    },
+    _ => -1
+  }
+}
+
+// Does `n` answer a visible parameter's vector: the parameter, a place read through it, a call
+// whose result borrows one, or a branch whose first arm does?
+fn reads_a_parameter(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument && !hidden_param(e, vars, v),
+    NdIf { cond: _, t, f: _ } => reads_a_parameter(e, vars, t),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      block[0]!.name == "ncc" && len(ops) > 0 && match el_ir::unspan(ops[0]!) { NdSet { var: _, inner } => reads_a_parameter(e, vars, inner), _ => false }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr < 0 {
+        return false;
+      }
+      cd = el::def(e, def_nr);
+      if projection_op(cd.name) {
+        root = place_root(e, el_ir::unspan(n));
+        return root >= 0 && vars.vars[root]!.argument && !hidden_param(e, vars, root);
+      }
+      for p in el_types::deps(el_types::base(cd.returned[0] ?? ir::TyVoid)) {
+        if p >= 0 && p < len(cd.attributes) && p < len(args) && !cd.attributes[p]!.hidden && reads_a_parameter(e, vars, args[p]!) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `RetPromotion::MergeAttr` on the first pass: the result borrows the visible parameters the arms
+// of `n` answer.
+fn merge_arm_params(e: el::El, vars: el_vars::Vars, n: ir::Node) {
+  d = e.context;
+  for ap in arm_params(n, []) + projection_params(e, vars, n, []) {
+    if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
+      apa = attr_nr(el::def(e, d), el_vars::name_of(vars, ap));
+      aret = el::def(e, d).returned[0] ?? ir::TyVoid;
+      if apa >= 0 && !el_types::deps(aret).contains(apa) {
+        e.b.data.definitions[d].returned = [el_types::with_deps(aret, el_types::deps(aret) + [apa])];
+      }
+    }
   }
 }
 
@@ -703,65 +864,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // or a projection is copied in — and the body answers the buffer.
   // (A `vector<T>?` result alike, its `null` arm the sentinel, the body the buffer's `?`.)
   if ba < 0 && !e.first_pass {
-    vb = el_ex_return::vector_buffer(e, vars);
-    rbl = match code { NdBlock { block } => block[0], _ => return code };
-    rtail = if len(rbl.operators) > 0 { el_ir::unspan(rbl.operators[-1]) } else { ir::NdNull };
-    rmwrap: ir::Block? = null;
-    match rtail {
-      NdBlock { block: rmtb } => {
-        if (rmtb[0].name == "scalar_match" || rmtb[0].name == "match" || rmtb[0].name == "tuple_match" || (rmtb[0].name == "vector_match" && !el_types::deps(rmtb[0].result[0] ?? ir::TyVoid).contains(rb))) && len(rmtb[0].operators) > 0 && el_ir::unspan(rmtb[0].operators[-1]!) is NdIf {
-          rmwrap = rmtb[0];
-          rtail = el_ir::unspan(rmtb[0].operators[-1]!);
-        }
-      },
-      _ => {}
-    }
-    rrec = element_content(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-    ropt = result is TyOptional;
-    if vb >= 0 && rb >= 0 && rrec >= 0 && built_arm(e, vars, rtail) && deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
-      if bound_from_call(code, vb) {
-        rcoll = el_ex_deliver_exit::collapse_defining_call(vars, rbl, vb);
-        if rcoll == null {
-          rcoll = el_ex_deliver_exit::fill_forwarder_binds(e, vars, rbl, vb);
-        }
-        if rcoll == null {
-          el::refuse(e, "a vector local that takes the return buffer, bound from a call");
-          return code;
-        }
-        rbl = rcoll!;
-      }
-      rborrowed = [rb];
-      for rbp in arm_params(rtail, []) + projection_params(e, vars, rtail, []) {
-        if vars.vars[rbp].argument && rbp != vb && !rborrowed.contains(rbp) {
-          rborrowed += [rbp];
-        }
-      }
-      rdeliv = deliver_arms(e, vars, rtail, vb, rrec);
-      if el_ex_copy::returns_in([rdeliv]) > 0 {
-        rdeliv = el_ex_base::rename_var(mid_deliver(e, vars, rdeliv, vb, rrec), rb, vb);
-      }
-      if rmwrap != null {
-        rmb = rmwrap!;
-        rmb.operators[-1] = el_ir::respan(rmb.operators[-1]!, rdeliv);
-        rbl.operators[-1] = el_ir::respan(rbl.operators[-1], ir::NdBlock { block: [rmb] });
-      } else {
-        rbl.operators[-1] = el_ir::respan(rbl.operators[-1], rdeliv);
-      }
-      // (A dense result beside a `null` arm opens by clearing the local the buffer was renamed
-      // onto, its first statement inside that `Insert` — Rust's head clear of a renamed buffer.)
-      if !ropt && written_null_arm(e, tail_syntax(e, vars.body)) && vb != rb && len(rbl.operators) > 0 {
-        rbl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: vb }]), rbl.operators[0]] };
-      }
-      // (`materialize_vector_arms_into` copies every parameter arm into `vb`, so the settled
-      // signature borrows only the renamed buffer, pruning any pass-1 `MergeAttr` parameter.)
-      vba = attr_nr(el::def(e, d), el_vars::name_of(vars, vb));
-      if vba >= 0 {
-        vret = el::def(e, d).returned[0] ?? result;
-        e.b.data.definitions[d].returned = [el_types::with_deps(vret, [vba])];
-      }
-      rdense = el_types::with_deps(el_types::without_deps(el_types::base(result)), rborrowed);
-      rbl.result = [if ropt { ir::TyOptional { inner: rdense } } else { rdense }];
-      return ir::NdBlock { block: [rbl] };
+    rbt = renamed_branch_tail(e, vars, code, rb, result);
+    if rbt != null {
+      return rbt!;
     }
   }
   // (…and onto the call buffer a `vector<T>?` body's trailing `return v` reads, `v` bound from
@@ -2325,6 +2430,15 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   // block is not built yet; the buffer is named there, as Rust's `Bind` names it.)
   nts = tail_syntax(e, vars.body);
   ncc_syn = nts >= 0 && syntax_coalesce_arm(e, vars, nts);
+  // (A `??` whose default is a call builds that answer into the buffer: `branch_call_ref`.)
+  if e.first_pass && !(result is TyOptional) && ba >= 0 && nts >= 0 && match e.p.nodes[nts] { SBin { op: nop } => nop == "??", _ => false } && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
+    cref = branch_call_ref(e, vars, tail);
+    if cref >= 0 {
+      merge_arm_params(e, vars, tail);
+      rename_onto(e, vars, rb, cref);
+      return code;
+    }
+  }
   if e.first_pass && !(result is TyOptional) && ba >= 0 && ncc_syn {
     nret1 = el::def(e, d).returned[0] ?? ir::TyVoid;
     if !el_types::deps(nret1).contains(ba) {
@@ -2779,7 +2893,7 @@ pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean 
     NdSpan { inner } => deliverable_arms(e, vars, inner),
     NdReturn { inner } => deliverable_arms(e, vars, inner),
     NdIf { cond, t, f } => (is_vec_null_guard(e, cond, t) || deliverable_arms(e, vars, t)) && deliverable_arms(e, vars, f),
-    NdVar { n: v } => (vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector && (!(el_vars::tp(vars, v) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
+    NdVar { n: v } => (vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || arm_vector_local(e, vars, v) || v == el_ex_return::vector_buffer(e, vars),
     NdBlock { block } => {
       ops = block[0].operators;
       if len(ops) == 0 {
@@ -2809,9 +2923,10 @@ fn calls_into_buffer(e: el::El, vars: el_vars::Vars, args: vector<ir::Node>) -> 
 // A vector local of the body an arm answers (`materialize_vector_arms_collect`'s `Var` arm): not
 // the buffer, not borrowing it.
 // (A NULLABLE local — `x = maybe(n); x` — only where the result is nullable too: copied in where
-// present, the sentinel where null.)
+// present, the sentinel where null.  On the second pass a dense result has admitted it already:
+// a guard proved it present, or `x!` said so.)
 fn arm_vector_local(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
-  !vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyVector && (!(el_vars::tp(vars, v) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)
+  !vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyVector && (!e.first_pass || !(el_vars::tp(vars, v) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)
 }
 
 // `collect_hidden_ref_args`: the call's arguments that are a buffer of its own (`__ref_N`, a work
@@ -3343,11 +3458,12 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
           _ => false
         };
       }
-      named = match e.p.nodes[t] {
+      // (`h!`, and an `h` a guard proved present, is the parameter `h` too.)
+      named = match e.p.nodes[el_retpromo::peel_postfix(e, t)] {
         SName { name, member } => {
           v = el_vars::var(vars, name);
           cd = el::def_nr(e, name);
-          member == "" && ((v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_vars::tp(vars, v) is TyVector) || (v < 0 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT))
+          member == "" && ((v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || (v < 0 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT))
         },
         _ => false
       };
@@ -3467,6 +3583,7 @@ fn param_leaves_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<int
       }
       false
     },
+    SPostfix { e: pe } => pe != null && param_leaves_into(e, vars, pe!, out),
     // (A place inside a visible parameter — `q.items`, `q.rows[1]` — is that parameter too: the
     // second pass copies it, and the result borrows the buffer alone, `set_delivered_vector_return`.)
     SMember { e: _ } => place_leaf_into(e, vars, n, out),
@@ -3953,7 +4070,16 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
       }
       e.b.data.definitions[d].returned = [el_types::with_deps(gret, gds)];
     },
-    _ => {}
+    // A branch, or a `??`: the first arm that is such a call, `branch_call_ref`.
+    _ => {
+      if !(result is TyOptional) && el_types::base(result) is TyVector {
+        bw = branch_call_ref(e, vars, el_ir::unspan(bl.operators[-1]));
+        if bw >= 0 {
+          merge_arm_params(e, vars, el_ir::unspan(bl.operators[-1]));
+          grow_work_ref(e, vars, bw, result);
+        }
+      }
+    }
   }
 }
 
@@ -4067,7 +4193,7 @@ pub fn grown_tail(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
     _ => -1
   };
   if gv < 0 {
-    return code;
+    return renamed_branch_tail(e, vars, code, -1, el::def(e, e.context).returned[0] ?? ir::TyVoid) ?? code;
   }
   if el_ir::unspan(bl.operators[-1]) is NdVar {
     gdef = el::def(e, e.context);

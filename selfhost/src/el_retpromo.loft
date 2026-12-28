@@ -1972,7 +1972,7 @@ fn branch_reads_capture(e: el::El, n: integer) -> boolean {
   false
 }
 
-fn peel_postfix(e: el::El, n: integer) -> integer {
+pub fn peel_postfix(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SPostfix { e: pe } => if pe != null { peel_postfix(e, pe!) } else { n },
     _ => n
