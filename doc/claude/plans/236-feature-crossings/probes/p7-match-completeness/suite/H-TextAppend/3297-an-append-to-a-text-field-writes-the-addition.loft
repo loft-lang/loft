@@ -6,6 +6,8 @@
 // other name of the old text keeps its bytes.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1, LOFT_MEMORY_LIMIT=2G.
+// @falsified-at: 4f46e552e — interpret exit 101 -> 0, native-c exit 101 -> 0: the store
+//   ceiling, reached by whole copies of the text.
 struct Doc { out: text, note: text?, n: integer }
 struct Shelf { docs: vector<Doc>, title: text }
 struct Row { k: text, body: text }
