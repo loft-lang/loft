@@ -7,6 +7,8 @@
 // (`@FR-E-Left`).
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0 (a link reads 6, not 7), native-c exit 2
+//   -> 0.
 struct P { a: integer, l: vector<integer>, t: text }
 struct O { ps: vector<P>, n: vector<integer>, w: vector<text>, vv: vector<vector<integer>>, q: vector<P?> }
 enum E { A { x: integer }, B }
