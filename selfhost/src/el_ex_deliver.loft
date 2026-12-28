@@ -990,7 +990,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       if e.first_pass {
         return code;
       }
-      cbl.operators[-1] = el_ir::respan(cbl.operators[-1], handed!);
+      // (A list of statements stands without a source position: the scope pass takes them into the block.)
+      cbl.operators[-1] = if handed! is NdInsert { handed! } else { el_ir::respan(cbl.operators[-1], handed!) };
       cbl.result = [el::def(e, d).returned[0] ?? result];
       return ir::NdBlock { block: [cbl] };
     }
