@@ -424,8 +424,12 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
+    // (`S?` of a struct that links to itself is stored as its record's number: `child_rec<S>`.)
+    blw = el_schema::link_word_row(e, el_types::without_deps(bt));
     btd = el_ex_substitute::type_def_nr(e, el_types::without_deps(el_types::base(bt)));
-    if btd >= 0 {
+    if blw >= 0 {
+      _ = el_schema::vector_type(e, blw);
+    } else if btd >= 0 {
       _ = el_schema::vector_type(e, el::def(e, btd).known_type);
     }
   }
