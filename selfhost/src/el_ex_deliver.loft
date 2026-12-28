@@ -2212,11 +2212,26 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       }
       return ir::NdBlock { block: [bl] };
     }
+    // (Any other branch is delivered arm by arm: a capture or a parameter is copied in, `null`
+    // makes the buffer absent.)
+    if el_ex_return::branch_value(otail) && orec >= 0 && known_opt_arms(e, vars, otail) {
+      taken: vector<integer> = [];
+      bl.operators[-1] = opt_arms_into(e, vars, bl.operators[-1], rb, orec, taken);
+      bl.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+      aba = attr_nr(el::def(e, e.context), "__retbuf");
+      aret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+      if aba >= 0 && !el_types::deps(aret).contains(aba) {
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(aret, el_types::deps(aret) + [aba])];
+      }
+      return ir::NdBlock { block: [bl] };
+    }
     if otail is NdIf {
       el::refuse(e, "a function returning a nullable vector from this tail: if");
     }
     troot = match otail { NdVar { n: tn } => if vars.vars[tn].argument { tn } else { -1 }, _ => -1 };
-    if troot >= 0 && orec >= 0 && !e.first_pass {
+    // (A capture read whole is copied as a parameter is: its list belongs to the frame that made the closure.)
+    tcap = troot < 0 && el_ex_deliver_exit::closure_rooted(e, otail);
+    if (troot >= 0 || tcap) && orec >= 0 && !e.first_pass {
       ob = ir::NdVar { n: rb };
       oown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
       fwd = el_vars::create_unique(vars, "fwd_elm", el_types::without_deps(el_types::base(result)));
@@ -2225,7 +2240,8 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       fv = ir::NdVar { n: fwd };
       oinner = el_ir::v_block([el::cl(e, "OpClearVector", [ob]), el::cl(e, "OpAppendVector", [ob, fv, ir::NdInt { n: orec }]), ob], oown, "borrow_tail_copy_104");
       bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, otail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, oinner)], oown, "borrow_tail_copy_104");
-      bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [troot]) }];
+      tviews: vector<integer> = if tcap { [] } else { [troot] };
+      bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), tviews) }];
       oba = attr_nr(el::def(e, e.context), "__retbuf");
       oret = el::def(e, e.context).returned[0];
       if oba >= 0 && !el_types::deps(oret).contains(oba) {
