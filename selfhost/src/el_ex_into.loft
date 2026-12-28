@@ -1770,6 +1770,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
+            } else if el_types::struct_enum_def(el_types::base(x.tp)) == sed {
+              // (Another `S?` slot, `t: x!.f`, is the same record, absent or not: one copy.)
+              if !e.first_pass {
+                list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
+              }
             } else {
               if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
                 return null;
@@ -4828,6 +4833,8 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [nullable_set_null(e, sed, slot_ref)];
             } else if struct_ref(e, el_types::base(nx.tp)) == nullable_payload(e, sed) {
               out += nullable_slot_write(e, vars, sed, slot_ref, nx.code);
+            } else if el_types::struct_enum_def(el_types::base(nx.tp)) == sed {
+              out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
               return null;
             } else {

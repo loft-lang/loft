@@ -347,7 +347,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // The buffer still `__retbuf` and the tail a literal: every exit delivers into it, the
       // literal copied in at the end (`one_buffer_vec_copy`); the body answers the buffer, typed
       // as borrowing a parameter an early exit hands back.
-      lit_tail = match tail { NdBlock { block: tb } => tb[0].name == "Vector", _ => false };
+      // (A comprehension or a concatenation is built in a store of its own as a literal is.)
+      lit_tail = match tail { NdBlock { block: tb } => tb[0].name == "Vector" || tb[0].name == "Vector comprehension" || tb[0].name == "Append Vector", _ => false };
       allowed_nulls = el_ex_copy::null_returns_in(e, mids);
       if tail_buf < 0 && lit_tail && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 {
         if tail_store >= 0 {
