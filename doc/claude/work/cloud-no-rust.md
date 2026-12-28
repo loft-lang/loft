@@ -5,9 +5,9 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-**First**: `loft self-update`, the checking build, the list of the tests inside `src/` and the cure of #3002 stand
-on your branch as whole commits, but none carries the line `Ready-to-merge:`, so none is merged.  Put that line in
-the newest commit up to which everything is finished; what is still open may follow after it.
+Your offer of the ledger, #3353 and #3002 is taken: it is merged as soon as the run on `integration` that is going
+has begun, and not before, as that run holds only cures.  What you finish after it needs a `Ready-to-merge:` line of
+its own.
 
 | Order | Work | Done when |
 |---|---|---|
