@@ -9,6 +9,7 @@
 // Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
+use component_rows;
 use sandbox_policy;
 use sandbox_policy::*;
 use syntax;
@@ -908,6 +909,18 @@ fn check_reached_symbol(
       return;
     }
     msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet the C library it binds), or set `native_ffi = true` for this profile.\n  note: a `#cap` grant cannot admit this — a capability says what data the script may touch, and a C call runs machine code loft cannot inspect.";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
+    return;
+  }
+  // A function of a component is machine code too.
+  part = component_rows::row_of(b, sym_nr);
+  if part >= 0 {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a native FFI bridge from loft's component `{b.c_libraries[part]!.name}` — native code is not permitted (`native_ffi = false`).\n  fix: add its library `{lib}` to `allow_libs` (you vet its native code), or set `native_ffi = true` for this profile.";
     if !errors.contains(msg) {
       errors += [msg];
     }

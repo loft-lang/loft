@@ -1533,6 +1533,19 @@ int64_t loft_crt_library(const char *name, int64_t nl, const char *pkg, int64_t 
 #endif
     return 0;
 }
+/* Does the system's loader find `lib`?  Opening it is the only answer that counts: where it looks is
+ * its own affair.  1 also where this program opens no libraries, for then none is asked of it. */
+int64_t loft_crt_loads(const char *lib, int64_t ll) {
+#if defined(LOFT_DL)
+    char *name = loft_crt_copy(lib, ll);
+    void *h = loft_dl_open(&loft_main_cx, name, LOFT_DL_LOCAL);
+    free(name);
+    return h != 0;
+#else
+    (void) lib; (void) ll;
+    return 1;
+#endif
+}
 /* The components loft ships that the program's packages name (`[native] component`, @PLN205), each with
  * the library that was found or why there is none.  A function of one is called through its bridge
  * (`loft_register_bridges_cx_v1`) with this program's own context of the component

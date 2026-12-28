@@ -206,6 +206,30 @@ fn test_a_c_binding_is_refused_unless_native_code_is_allowed() {
   assert(s.code == 0 && s.out.contains("Admitted"), "allowed: {s.out}");
 }
 
+// So is a function of a component loft ships: the package that declares it holds no code to look into.
+fn test_a_component_is_refused_unless_native_code_is_allowed() {
+  d = "{temp_dir() ?? "."}/loft-sandbox-check-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/lib/asks/src");
+  _ = file("{d}/lib/asks/loft.toml").write("[package]\nname = \"asks\"\nversion = \"0.1.0\"\n\n[native]\ncomponent = \"net\"\n");
+  _ = file("{d}/lib/asks/src/asks.loft").write("pub fn fetch(method: text, url: text, body: text, headers: text) -> integer;\n#native \"n_http_do\"\n");
+  _ = file("{d}/mod.loft").write("use asks;\nfn f() -> integer {{ asks::fetch(\"GET\", \"http://127.0.0.1:1/\", \"\", \"\") }}\nfn main() {{ println(\"RAN\"); }}\n");
+  for way in ["allow_libs = []\n", "allow_libs = []\nnative_ffi = true\n", "allow_libs = [\"asks\"]\n"] {
+    _ = file("{d}/loft.toml").write("[sandbox]\nmod = [\"fn:f\"]\n[profile.mod]\nallow = []\n{way}");
+    c: process::Command = "{process::path(beside())} sandbox-check --lib {process::path("{d}/lib")} {process::path("{d}/mod.loft")}";
+    r = c.run(timeout: 60000);
+    out = "{r.stdout}{r.stderr}";
+    if way == "allow_libs = []\n" {
+      for want in ["mod.loft:2:", "`f` reaches `fetch`", "a native FFI bridge from", "`native_ffi = false`", "add its library `asks` to `allow_libs`"] {
+        assert(r.code == 1 && out.contains(want), "{want}: {out}");
+      }
+    } else {
+      assert(r.code == 0 && out.contains("Admitted") && !out.contains("RAN"), "{way}: {out}");
+    }
+  }
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
+
 // A policy that names no function of the program judges none of it, and says so.
 fn test_a_policy_that_meets_nothing_judges_nothing() {
   source = "fn f() -> integer {{ now() }}\n";

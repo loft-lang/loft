@@ -85,6 +85,16 @@ fn flat_list_refusal(url: text) -> text {
   "LOFT_REGISTRY_URL names a text list, {url}, which loft does not read: it has to name the registry's index.json, with its signature index.json.sig beside it"
 }
 
+// `index` as every command takes it.  A package that cannot be read is a mistake of who published it, and
+// nobody finds it unless it is said.
+pub fn usable(index: const JsonValue) -> JsonValue {
+  if lil_release::index_problem(index) != "" { return index; }
+  lost: vector<text> = [];
+  out = lil_release::readable(index, lost);
+  if len(lost) > 0 { eprintln("loft: registry index — {len(lost)} package(s) skipped as unreadable: {lost.join("; ")}"); }
+  out
+}
+
 // The verified index.  `fall_back`: a command that only looks goes on with the copy here when the
 // registry cannot be asked; an install does not.
 pub fn load_index(o: const Options, fall_back: boolean, known_updated: text = "") -> Index {
@@ -101,7 +111,7 @@ pub fn load_index(o: const Options, fall_back: boolean, known_updated: text = ""
   }
   age = lil_registry_cache::age_of(dir, doc, got, asked);
   raw_text = text_from_bytes(got.content);
-  index = json_parse(raw_text);
+  index = usable(json_parse(raw_text));
   wrong = lil_release::index_problem(index);
   if wrong == "" {
     lil_trigger_map::refresh(dir, index, len(got.content), lil_release::Rules { running: o.running, prereleases: false });

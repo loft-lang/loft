@@ -8,6 +8,7 @@
 // it never comes between the messages.
 //
 // The debug adapter for editors (`lil_dap`) asks its questions here, so both know one debugger.
+use file_name;
 use ir;
 use crt;
 use diagnostics;
@@ -374,7 +375,7 @@ fn let_go(e: Engine) {
 fn launch(e: Engine, id: integer, at: text) -> text {
   if e.game != null && e.game!.alive() { return no(id, "a game is already running — stop it first"); }
   let_go(e);
-  base = "{temp_dir() ?? "."}/loft-serve-{now()}-{ticks()}";
+  base = "{file_name::scratch_dir()}/loft-serve-{now()}-{ticks()}";
   e.heard_in = "{base}.out";
   e.world = "{base}.dschema";
   e.handed = 0;

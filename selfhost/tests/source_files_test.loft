@@ -139,6 +139,19 @@ fn test_a_directory_whose_name_only_begins_alike_is_another() {
   done(d);
 }
 
+// Without a standard library nothing runs, and the directory that was looked in is named.
+fn test_no_standard_library_is_told_and_no_crash() {
+  d = room();
+  _ = mkdir_all("{d}/empty/default");
+  _ = file("{d}/p.loft").write("fn main() {{ println(\"RAN\"); }}\n");
+  for at in ["{d}/empty", "{d}/none"] {
+    r: process::Command = "{process::path(beside())} --interpret --path {process::path(at)} {process::path("{d}/p.loft")}";
+    s = r.run(timeout: 120000);
+    assert(s.code > 0 && s.code < 100 && s.stderr.contains("{at}/default") && !s.stdout.contains("RAN"), "{s.code} {s.stdout}{s.stderr}");
+  }
+  done(d);
+}
+
 // The standard library is every `.loft` file of its directory, in the order of their names.
 fn test_every_file_of_the_standard_library_is_read() {
   d = room();
