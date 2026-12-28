@@ -6,6 +6,7 @@
 // does not move the write.  Texts, and a value that reads the place it is written to.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, native-c exit 1 -> 0: `p pb`, not `pb q`.
 struct D { out: text, opt: text?, n: integer }
 struct O { d: D, ds: vector<D>, ts: vector<text> }
 struct K { k: text, body: text }

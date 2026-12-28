@@ -6,6 +6,8 @@
 // (`@FR-E-Asgn-Compound`, `@FR-E-Left`).
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 1 -> 0, native-c exit 1 -> 0: a record list left
+//   at `0 0`.
 struct R { a: integer }
 struct D { out: text, l: vector<integer>, rs: vector<R>, n: integer?, f: float }
 struct K { k: integer, v: text }
