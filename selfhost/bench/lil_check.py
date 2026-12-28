@@ -2282,16 +2282,8 @@ def _git(args, cwd):
 
 
 # Programs no run checks through the port's two halves unless it is given them by name, and says
-# so: the front end alone takes minutes on each, since they read the port's own sources.  Rust
-# still runs each of them in every PR (`tests/selfhost.rs`).  Shrink-only (`lil_check_test.py`): the cure is a faster front end.
+# so.  Empty and locked (`lil_check_test.py`): a slow program is a defect of the front end to cure.
 SLOW_PROGRAMS = {
-    "selfhost/tests/lifetime_report_test.loft":
-        "reads the elaborator's sources: lil_elab not done after 1500 s, 5.9 GB at 858 s",
-    "selfhost/tests/op_names_test.loft":
-        "reads the runner's sources: lil_elab takes 268 s and 4.5 GB, then refuses it",
-    "selfhost/tests/load_test.loft":
-        "reads the loader's sources: lil_elab takes 147 s, lil_middle is not done after 300 s; "
-        "and it wants the images tests/selfhost.rs writes",
 }
 
 

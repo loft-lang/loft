@@ -432,7 +432,7 @@ fn walk_local_links(e: el::El, f: ir::Function, node: ir::Node, entries: &vector
   match node { NdSpan { inner } => { walk_local_links(e, f, inner, entries); return; }, _ => {} }
   match node {
     NdSet { var: lhs, inner: rhs } => {
-      is_amp = lhs >= 0 && lhs < len(f.variables) && ((el_types::base(fn_var_tp(f, lhs)) is TyRefVar) || f.variables[lhs]!.amp_link);
+      is_amp = lhs >= 0 && lhs < len(f.variables) && (el_types::base(fn_var_tp(f, lhs)) is TyRefVar);
       if !fn_is_arg(f, lhs) && is_amp && !(el_ir::unspan(rhs) is NdNull) {
         upsert_link_entry(entries, lhs, replace_place_of(e, f, rhs));
       }
