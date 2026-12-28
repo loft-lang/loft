@@ -466,9 +466,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           of_field = ofn == "OpGetField" && len(ofa) > 0 && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVectorNullable") && ofroot >= 0 && vars.vars[ofroot].argument && !hidden_param(e, vars, ofroot);
           // (So is a member of a record held in a work ref, `return boxed(i)!.w`.)
           of_held = el_ex_base::held_record_root(e, v.code) >= 0 && !(v.tp is TyOptional);
-          if of_field || of_held || ofn == "OpConstRef" {
+          // (…and what is read through a local, `for p in ps { return p.xs; }`: the local may be the
+          // record's only owner, and its release follows the copy.)
+          of_local = el_ex_base::projection_op(ofn) && ofroot >= 0 && !vars.vars[ofroot].argument;
+          if of_field || of_held || of_local || ofn == "OpConstRef" {
             if e.first_pass {
-              if of_held && !e.owed_buffer.contains(e.context) {
+              if (of_held || of_local) && !e.owed_buffer.contains(e.context) {
                 e.owed_buffer += [e.context];
               }
               if of_field {

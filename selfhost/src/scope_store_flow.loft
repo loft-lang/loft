@@ -103,16 +103,29 @@ pub fn at_return(edges: vector<integer>, ats: vector<integer>, rets: vector<inte
 }
 
 fn calls(n: ir::Node, d_nr: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return calls(inner, d_nr); }, _ => {} }
+  match n {
     NdCall { def_nr } => if def_nr == d_nr {
       return true;
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if calls(c, d_nr) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls(kid, d_nr) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls(kid, d_nr) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls(kid, d_nr) { return true; } },
+    NdSet { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdReturn { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdDrop { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdYield { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdTuplePut { inner: sub } => { if calls(sub, d_nr) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls(when, d_nr) { return true; } if calls(yes, d_nr) { return true; } if calls(no, d_nr) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls(made, d_nr) { return true; } if calls(walked, d_nr) { return true; } if calls(start, d_nr) { return true; } },
+    _ => {}
   }
   false
 }

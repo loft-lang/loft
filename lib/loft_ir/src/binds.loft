@@ -2367,8 +2367,23 @@ fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: L
       st.written = true;
     }
   }
-  for ch in children(n) {
-    walk_live_scan(b, ch, buf, mint, st);
+  match n {
+    NdSpan { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdCall { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdCallRef { args: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_live_scan(b, kid, buf, mint, st); },
+    NdInsert { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdTuple { items: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdParallel { arms: kids } => for kid in kids { walk_live_scan(b, kid, buf, mint, st); },
+    NdSet { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdReturn { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdDrop { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdYield { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdTuplePut { inner: sub } => { walk_live_scan(b, sub, buf, mint, st); },
+    NdIf { cond: when, t: yes, f: no } => { walk_live_scan(b, when, buf, mint, st); walk_live_scan(b, yes, buf, mint, st); walk_live_scan(b, no, buf, mint, st); },
+    NdIter { create: made, next: walked, init: start } => { walk_live_scan(b, made, buf, mint, st); walk_live_scan(b, walked, buf, mint, st); walk_live_scan(b, start, buf, mint, st); },
+    _ => {}
   }
 }
 
@@ -2529,8 +2544,23 @@ fn assigned_heap_reading(n: ir::Node, names: vector<integer>, f: ir::Function) -
     },
     _ => {}
   }
-  for ch in children(n) {
-    out += assigned_heap_reading(ch, names, f);
+  match n {
+    NdSpan { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdCall { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdCallRef { args: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { out += assigned_heap_reading(kid, names, f); },
+    NdInsert { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdTuple { items: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdParallel { arms: kids } => for kid in kids { out += assigned_heap_reading(kid, names, f); },
+    NdSet { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdReturn { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdDrop { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdYield { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdTuplePut { inner: sub } => { out += assigned_heap_reading(sub, names, f); },
+    NdIf { cond: when, t: yes, f: no } => { out += assigned_heap_reading(when, names, f); out += assigned_heap_reading(yes, names, f); out += assigned_heap_reading(no, names, f); },
+    NdIter { create: made, next: walked, init: start } => { out += assigned_heap_reading(made, names, f); out += assigned_heap_reading(walked, names, f); out += assigned_heap_reading(start, names, f); },
+    _ => {}
   }
   out
 }
@@ -2576,10 +2606,23 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   if hit {
     return true;
   }
-  for ch in children(n) {
-    if hands_out(b, ch, buf, names) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdCall { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if hands_out(b, kid, buf, names) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if hands_out(b, kid, buf, names) { return true; } },
+    NdSet { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdReturn { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdDrop { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdYield { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdTuplePut { inner: sub } => { if hands_out(b, sub, buf, names) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if hands_out(b, when, buf, names) { return true; } if hands_out(b, yes, buf, names) { return true; } if hands_out(b, no, buf, names) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if hands_out(b, made, buf, names) { return true; } if hands_out(b, walked, buf, names) { return true; } if hands_out(b, start, buf, names) { return true; } },
+    _ => {}
   }
   false
 }
@@ -2859,8 +2902,23 @@ fn view_binds(b: ir::Bundle, n: ir::Node, ws: &vector<integer>, roots: &vector<i
     },
     _ => {}
   }
-  for c in children(n) {
-    view_binds(b, c, ws, roots);
+  match n {
+    NdSpan { inner } => { view_binds(b, inner, ws, roots); },
+    NdCall { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdCallRef { args } => for kid in args { view_binds(b, kid, ws, roots); },
+    NdBlock { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdLoop { block } => for kid in block[0]!.operators { view_binds(b, kid, ws, roots); },
+    NdInsert { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdTuple { items } => for kid in items { view_binds(b, kid, ws, roots); },
+    NdParallel { arms } => for kid in arms { view_binds(b, kid, ws, roots); },
+    NdSet { inner } => { view_binds(b, inner, ws, roots); },
+    NdReturn { inner } => { view_binds(b, inner, ws, roots); },
+    NdDrop { inner } => { view_binds(b, inner, ws, roots); },
+    NdYield { inner } => { view_binds(b, inner, ws, roots); },
+    NdTuplePut { inner } => { view_binds(b, inner, ws, roots); },
+    NdIf { cond: when, t: yes, f: no } => { view_binds(b, when, ws, roots); view_binds(b, yes, ws, roots); view_binds(b, no, ws, roots); },
+    NdIter { create, next, init } => { view_binds(b, create, ws, roots); view_binds(b, next, ws, roots); view_binds(b, init, ws, roots); },
+    _ => {}
   }
 }
 

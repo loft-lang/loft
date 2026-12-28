@@ -267,9 +267,19 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // (A slice exit, `return a[0..k]`, is a fresh build of its own as a literal is.)
       if !dense_buf && el_ex_copy::returns_in(nmids) == el_ex_copy::literal_returns(nmids) + slice_returns(nmids) + el_ex_copy::local_vector_returns(vars, nmids) + el_ex_copy::nullable_param_returns(e, vars, nmids) + el_ex_copy::null_returns_in(e, nmids) + el_ex_copy::buffer_returns(nmids, rb) + el_ex_copy::forward_returns_in(e, vars, nmids) {
         null_exits = true;
-        // (An exit answering the buffer makes the body borrow what it handed back.)
+        // (An exit answering the buffer makes the body borrow what it handed back.  `@FR-F-Ret`:
+        // the caller then releases the buffer alone, so an exit with a store of its own, a literal
+        // or a local, is copied in as well.)
         if el_ex_copy::buffer_returns(nmids, rb) > 0 {
           nps = el_ex_copy::returned_params(e, vars, nmids, rb);
+          nrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+          if nrow >= 0 {
+            for op in bl.operators {
+              if op#index < len(bl.operators) - 1 {
+                bl.operators[op#index] = mid_deliver(e, vars, op, rb, nrow);
+              }
+            }
+          }
           nbt = el_types::with_deps(el_types::without_deps(el_types::base(result)), if len(nps) > 0 { nps } else { [rb] });
           bl.result = [if result is TyOptional { ir::TyOptional { inner: nbt } } else { nbt }];
           return ir::NdBlock { block: [bl] };

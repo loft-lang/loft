@@ -296,10 +296,23 @@ fn any_loop(n: ir::Node) -> boolean {
   if n is NdLoop {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if any_loop(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if any_loop(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if any_loop(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if any_loop(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if any_loop(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if any_loop(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if any_loop(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if any_loop(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if any_loop(kid) { return true; } },
+    NdSet { inner: sub } => { if any_loop(sub) { return true; } },
+    NdReturn { inner: sub } => { if any_loop(sub) { return true; } },
+    NdDrop { inner: sub } => { if any_loop(sub) { return true; } },
+    NdYield { inner: sub } => { if any_loop(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if any_loop(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if any_loop(when) { return true; } if any_loop(yes) { return true; } if any_loop(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if any_loop(made) { return true; } if any_loop(walked) { return true; } if any_loop(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -308,10 +321,23 @@ fn yields_or_par(n: ir::Node) -> boolean {
   if n is NdYield || n is NdParallel {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if yields_or_par(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdSet { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdReturn { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdDrop { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdYield { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if yields_or_par(when) { return true; } if yields_or_par(yes) { return true; } if yields_or_par(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if yields_or_par(made) { return true; } if yields_or_par(walked) { return true; } if yields_or_par(start) { return true; } },
+    _ => {}
   }
   false
 }

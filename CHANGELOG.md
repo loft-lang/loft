@@ -133,6 +133,11 @@ does so for `v = maybe(1)!`, `v = maybe(1) ?? return`, a member of a tuple, and 
 the spot: `len(make(1))`, `show(maybe(1)!)`, `make(1)[0]!.id`.  The hooks run when the call that reads
 the list has returned.  A program that released such elements itself releases them twice now (#3134).
 
+**A slice of a call's list runs the drop hooks of the whole list.**  `for x in made()[0..2] { … }` ran the hook
+of no element.  Each element's hook now runs once, those outside the slice too, where the loop ends, as it
+does for `v = made(); for x in v[0..2] { … }`.  A slice of what a function in a variable answers,
+`f()[0..2]`, lost the list or stopped the program with a store freed twice; it now works (#3272).
+
 **A record that a function lends cannot be copied where it has an `operator drop`.**  With
 `fn one(s: S) -> &Res { s.r }`, `[one(s)]` and `Box { r: one(s) }` copied the record, and its hook ran
 for the copy and for `s`.  They are now refused, as `[s.r]` already was.  Build a new record from its
@@ -898,6 +903,9 @@ value of a local such as `x: R?` in memory (#3269).
 
 **An early return of a field of a call releases each value once.**  `b = if c { made(i) } else { o };
 return built(i, b).x;` stopped with "a store was freed twice" (#3264).
+
+**The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
+parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
 
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing

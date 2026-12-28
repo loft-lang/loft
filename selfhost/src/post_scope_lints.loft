@@ -415,7 +415,7 @@ pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name:
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
   msg = if kind == "container" {
-    owner = if who == "" { "the container" } else { "`{who}`" };
+    owner = if who == "" || who.contains("#") { "the container" } else { "`{who}`" };
     "cannot copy a member of {owner} here — {owner} still owns that member and releases it when it goes, {twice}. Read it where it lives, or build a new value here"
   } else if kind == "caller" {
     "cannot copy {it} here — the caller still owns what it passed and releases it, {twice}. Read it where it lives, or return the owner"

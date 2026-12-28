@@ -271,10 +271,23 @@ fn op_writes_variable(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if op_writes_variable(b, c, v) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdCall { args: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if op_writes_variable(b, kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if op_writes_variable(b, kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if op_writes_variable(b, kid, v) { return true; } },
+    NdSet { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdReturn { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdDrop { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdYield { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if op_writes_variable(b, sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if op_writes_variable(b, when, v) { return true; } if op_writes_variable(b, yes, v) { return true; } if op_writes_variable(b, no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if op_writes_variable(b, made, v) { return true; } if op_writes_variable(b, walked, v) { return true; } if op_writes_variable(b, start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -330,8 +343,23 @@ fn parts_walk(b: ir::Bundle, n: ir::Node, q: integer, params: vector<integer>, c
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    parts_walk(b, c, q, params, code, depth, s);
+  match n {
+    NdSpan { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdCall { args: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdCallRef { args: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { parts_walk(b, kid, q, params, code, depth, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { parts_walk(b, kid, q, params, code, depth, s); },
+    NdInsert { items: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdTuple { items: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdParallel { arms: kids } => for kid in kids { parts_walk(b, kid, q, params, code, depth, s); },
+    NdSet { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdReturn { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdDrop { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdYield { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdTuplePut { inner: sub } => { parts_walk(b, sub, q, params, code, depth, s); },
+    NdIf { cond: when, t: yes, f: no } => { parts_walk(b, when, q, params, code, depth, s); parts_walk(b, yes, q, params, code, depth, s); parts_walk(b, no, q, params, code, depth, s); },
+    NdIter { create: made, next: walked, init: start } => { parts_walk(b, made, q, params, code, depth, s); parts_walk(b, walked, q, params, code, depth, s); parts_walk(b, start, q, params, code, depth, s); },
+    _ => {}
   }
 }
 
@@ -726,8 +754,23 @@ fn fd_statement(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
     NdReturn { inner } => fd_value(b, f, inner, s),
     NdBlock { block } => fd_ops(b, f, block[0]!.operators, false, s),
     _ => {
-      for c in scope_fn::children(v) {
-        fd_statement(b, f, c, s);
+      match v {
+        NdSpan { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdCall { args: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdCallRef { args: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { fd_statement(b, f, kid, s); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { fd_statement(b, f, kid, s); },
+        NdInsert { items: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdTuple { items: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdParallel { arms: kids } => for kid in kids { fd_statement(b, f, kid, s); },
+        NdSet { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdReturn { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdDrop { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdYield { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdTuplePut { inner: sub } => { fd_statement(b, f, sub, s); },
+        NdIf { cond: when, t: yes, f: no } => { fd_statement(b, f, when, s); fd_statement(b, f, yes, s); fd_statement(b, f, no, s); },
+        NdIter { create: made, next: walked, init: start } => { fd_statement(b, f, made, s); fd_statement(b, f, walked, s); fd_statement(b, f, start, s); },
+        _ => {}
       }
     }
   }

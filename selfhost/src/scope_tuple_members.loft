@@ -172,8 +172,8 @@ fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_scan::VarList>, v: in
 }
 
 fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { claimants_walk(b, inner, f, out); return; }, _ => {} }
+  match n {
     NdSet { var: t, inner } => if scope_fn::base(scope_fn::tp(f, t)) is TyTuple {
       mints = tuple_call_mints(b, inner, f);
       if mints != null {
@@ -188,8 +188,22 @@ fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    claimants_walk(b, c, f, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { claimants_walk(b, kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { claimants_walk(b, kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { claimants_walk(b, kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { claimants_walk(b, kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { claimants_walk(b, kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { claimants_walk(b, kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { claimants_walk(b, kid, f, out); },
+    NdSet { inner: sub } => { claimants_walk(b, sub, f, out); },
+    NdReturn { inner: sub } => { claimants_walk(b, sub, f, out); },
+    NdDrop { inner: sub } => { claimants_walk(b, sub, f, out); },
+    NdYield { inner: sub } => { claimants_walk(b, sub, f, out); },
+    NdTuplePut { inner: sub } => { claimants_walk(b, sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { claimants_walk(b, when, f, out); claimants_walk(b, yes, f, out); claimants_walk(b, no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { claimants_walk(b, made, f, out); claimants_walk(b, walked, f, out); claimants_walk(b, start, f, out); },
+    _ => {}
   }
 }
 
@@ -474,8 +488,23 @@ fn written_walk(n: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    written_walk(c, out);
+  match n {
+    NdSpan { inner: sub } => { written_walk(sub, out); },
+    NdCall { args: kids } => for kid in kids { written_walk(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { written_walk(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { written_walk(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { written_walk(kid, out); },
+    NdInsert { items: kids } => for kid in kids { written_walk(kid, out); },
+    NdTuple { items: kids } => for kid in kids { written_walk(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { written_walk(kid, out); },
+    NdSet { inner: sub } => { written_walk(sub, out); },
+    NdReturn { inner: sub } => { written_walk(sub, out); },
+    NdDrop { inner: sub } => { written_walk(sub, out); },
+    NdYield { inner: sub } => { written_walk(sub, out); },
+    NdTuplePut { inner: sub } => { written_walk(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { written_walk(when, out); written_walk(yes, out); written_walk(no, out); },
+    NdIter { create: made, next: walked, init: start } => { written_walk(made, out); written_walk(walked, out); written_walk(start, out); },
+    _ => {}
   }
 }
 
@@ -510,8 +539,8 @@ pub fn tuple_projection_of(v: ir::Node) -> integer {
 }
 
 fn tuphold_walk(n: ir::Node, f: ir::Function, parent: vector<integer>, member: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { tuphold_walk(inner, f, parent, member); return; }, _ => {} }
+  match n {
     NdSet { var: h, inner } => if h >= 0 && h < len(parent) {
       nm = scope_fn::fn_label(f, h);
       if nm.starts_with("_tuphold_") {
@@ -536,8 +565,22 @@ fn tuphold_walk(n: ir::Node, f: ir::Function, parent: vector<integer>, member: v
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    tuphold_walk(c, f, parent, member);
+  match n {
+    NdCall { args: kids } => for kid in kids { tuphold_walk(kid, f, parent, member); },
+    NdCallRef { args: kids } => for kid in kids { tuphold_walk(kid, f, parent, member); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { tuphold_walk(kid, f, parent, member); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { tuphold_walk(kid, f, parent, member); },
+    NdInsert { items: kids } => for kid in kids { tuphold_walk(kid, f, parent, member); },
+    NdTuple { items: kids } => for kid in kids { tuphold_walk(kid, f, parent, member); },
+    NdParallel { arms: kids } => for kid in kids { tuphold_walk(kid, f, parent, member); },
+    NdSet { inner: sub } => { tuphold_walk(sub, f, parent, member); },
+    NdReturn { inner: sub } => { tuphold_walk(sub, f, parent, member); },
+    NdDrop { inner: sub } => { tuphold_walk(sub, f, parent, member); },
+    NdYield { inner: sub } => { tuphold_walk(sub, f, parent, member); },
+    NdTuplePut { inner: sub } => { tuphold_walk(sub, f, parent, member); },
+    NdIf { cond: when, t: yes, f: no } => { tuphold_walk(when, f, parent, member); tuphold_walk(yes, f, parent, member); tuphold_walk(no, f, parent, member); },
+    NdIter { create: made, next: walked, init: start } => { tuphold_walk(made, f, parent, member); tuphold_walk(walked, f, parent, member); tuphold_walk(start, f, parent, member); },
+    _ => {}
   }
 }
 
@@ -674,8 +717,8 @@ fn join_tuple_backings(m: vector<scope_scan::VarList>, v: integer, inc: vector<i
 }
 
 fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { tuple_backings_walk(inner, f, get_field, out); return; }, _ => {} }
+  match n {
     NdSet { var: root, inner } => if root >= 0 && root < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, root)) is TyTuple {
       ends: vector<ir::Node> = [];
       tails(inner, ends);
@@ -695,8 +738,22 @@ fn tuple_backings_walk(n: ir::Node, f: ir::Function, get_field: integer, out: ve
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    tuple_backings_walk(c, f, get_field, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { tuple_backings_walk(kid, f, get_field, out); },
+    NdCallRef { args: kids } => for kid in kids { tuple_backings_walk(kid, f, get_field, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { tuple_backings_walk(kid, f, get_field, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { tuple_backings_walk(kid, f, get_field, out); },
+    NdInsert { items: kids } => for kid in kids { tuple_backings_walk(kid, f, get_field, out); },
+    NdTuple { items: kids } => for kid in kids { tuple_backings_walk(kid, f, get_field, out); },
+    NdParallel { arms: kids } => for kid in kids { tuple_backings_walk(kid, f, get_field, out); },
+    NdSet { inner: sub } => { tuple_backings_walk(sub, f, get_field, out); },
+    NdReturn { inner: sub } => { tuple_backings_walk(sub, f, get_field, out); },
+    NdDrop { inner: sub } => { tuple_backings_walk(sub, f, get_field, out); },
+    NdYield { inner: sub } => { tuple_backings_walk(sub, f, get_field, out); },
+    NdTuplePut { inner: sub } => { tuple_backings_walk(sub, f, get_field, out); },
+    NdIf { cond: when, t: yes, f: no } => { tuple_backings_walk(when, f, get_field, out); tuple_backings_walk(yes, f, get_field, out); tuple_backings_walk(no, f, get_field, out); },
+    NdIter { create: made, next: walked, init: start } => { tuple_backings_walk(made, f, get_field, out); tuple_backings_walk(walked, f, get_field, out); tuple_backings_walk(start, f, get_field, out); },
+    _ => {}
   }
 }
 

@@ -2184,7 +2184,8 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // The same, asked with the operators alone.
 pub fn freed_var(o: Ops, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return freed_var(o, inner); }, _ => {} }
+  match n {
     NdIf { cond, t, f } => {
       if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
         gv = match scope_fn::unspan(cond) {

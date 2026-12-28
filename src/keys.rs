@@ -4377,6 +4377,15 @@ pub fn viewed_value_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
 }
 
+/// `LOFT_NO_SLICE_SOURCE=1` — the vector a slice reads out of a call (`for x in made()[0..2]`)
+/// is held by a borrowing work ref in place of a local (`Parser::name_slice_source`,
+/// `@FR-H-Drop`): the drop hooks of its elements never run.
+#[must_use]
+pub fn slice_source() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SLICE_SOURCE"))
+}
+
 /// `LOFT_NO_JOINED_VIEW_CAPTURE=1` — a captured local bound by a branch that views a container on one
 /// path (`c = w[i] ?? d`) keeps the view (`scopes::joined_captures`), and a temp such a
 /// local is read from is released against its buffer alone: the store is freed twice.

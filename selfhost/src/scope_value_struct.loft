@@ -110,8 +110,23 @@ fn read_behind_a_coalesce(n: ir::Node, f: ir::Function, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    read_behind_a_coalesce(c, f, out);
+  match n {
+    NdSpan { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdCall { args: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { read_behind_a_coalesce(kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { read_behind_a_coalesce(kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { read_behind_a_coalesce(kid, f, out); },
+    NdSet { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdReturn { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdDrop { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdYield { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdTuplePut { inner: sub } => { read_behind_a_coalesce(sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { read_behind_a_coalesce(when, f, out); read_behind_a_coalesce(yes, f, out); read_behind_a_coalesce(no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { read_behind_a_coalesce(made, f, out); read_behind_a_coalesce(walked, f, out); read_behind_a_coalesce(start, f, out); },
+    _ => {}
   }
 }
 

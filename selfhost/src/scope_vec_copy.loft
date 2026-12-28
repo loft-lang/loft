@@ -106,8 +106,23 @@ fn find(v: ir::Node, o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node
     places += [scope_fn::unspan(site_place(v))];
     return;
   }
-  for c in scope_fn::children(v) {
-    find(c, o, d, f, whole, out, places);
+  match v {
+    NdSpan { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdCall { args: kids } => for kid in kids { find(kid, o, d, f, whole, out, places); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, o, d, f, whole, out, places); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, o, d, f, whole, out, places); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, o, d, f, whole, out, places); },
+    NdInsert { items: kids } => for kid in kids { find(kid, o, d, f, whole, out, places); },
+    NdTuple { items: kids } => for kid in kids { find(kid, o, d, f, whole, out, places); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, o, d, f, whole, out, places); },
+    NdSet { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdReturn { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdDrop { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdYield { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdTuplePut { inner: sub } => { find(sub, o, d, f, whole, out, places); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, o, d, f, whole, out, places); find(yes, o, d, f, whole, out, places); find(no, o, d, f, whole, out, places); },
+    NdIter { create: made, next: walked, init: start } => { find(made, o, d, f, whole, out, places); find(walked, o, d, f, whole, out, places); find(start, o, d, f, whole, out, places); },
+    _ => {}
   }
 }
 

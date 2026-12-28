@@ -128,8 +128,7 @@ pub fn def_nr(b: ir::Bundle, name: text) -> integer {
 }
 
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // The name of variable `v`; `??` out of range.

@@ -251,10 +251,23 @@ fn takes_made(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   if takes_made_here(b, f, n) {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if takes_made(b, f, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if takes_made(b, f, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if takes_made(b, f, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if takes_made(b, f, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if takes_made(b, f, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if takes_made(b, f, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if takes_made(b, f, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if takes_made(b, f, kid) { return true; } },
+    NdSet { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdReturn { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdDrop { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdYield { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if takes_made(b, f, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if takes_made(b, f, when) { return true; } if takes_made(b, f, yes) { return true; } if takes_made(b, f, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if takes_made(b, f, made) { return true; } if takes_made(b, f, walked) { return true; } if takes_made(b, f, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -459,8 +472,23 @@ fn called_in_loop(n: ir::Node, in_loop: boolean, out: vector<integer>) {
       }
     }
   }
-  for c in scope_fn::children(n) {
-    called_in_loop(c, in_loop || n is NdLoop, out);
+  match n {
+    NdSpan { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdCall { args: kids } => for kid in kids { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdCallRef { args: kids } => for kid in kids { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdInsert { items: kids } => for kid in kids { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdTuple { items: kids } => for kid in kids { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdParallel { arms: kids } => for kid in kids { called_in_loop(kid, in_loop || n is NdLoop, out); },
+    NdSet { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdReturn { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdDrop { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdYield { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdTuplePut { inner: sub } => { called_in_loop(sub, in_loop || n is NdLoop, out); },
+    NdIf { cond: when, t: yes, f: no } => { called_in_loop(when, in_loop || n is NdLoop, out); called_in_loop(yes, in_loop || n is NdLoop, out); called_in_loop(no, in_loop || n is NdLoop, out); },
+    NdIter { create: made, next: walked, init: start } => { called_in_loop(made, in_loop || n is NdLoop, out); called_in_loop(walked, in_loop || n is NdLoop, out); called_in_loop(start, in_loop || n is NdLoop, out); },
+    _ => {}
   }
 }
 
@@ -482,8 +510,23 @@ fn arm_names(n: ir::Node, f: ir::Function, out: vector<integer>) {
   if v >= 0 && is_fn_local(f, v) {
     out += [v];
   }
-  for c in scope_fn::children(n) {
-    arm_names(c, f, out);
+  match n {
+    NdSpan { inner: sub } => { arm_names(sub, f, out); },
+    NdCall { args: kids } => for kid in kids { arm_names(kid, f, out); },
+    NdCallRef { args: kids } => for kid in kids { arm_names(kid, f, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { arm_names(kid, f, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { arm_names(kid, f, out); },
+    NdInsert { items: kids } => for kid in kids { arm_names(kid, f, out); },
+    NdTuple { items: kids } => for kid in kids { arm_names(kid, f, out); },
+    NdParallel { arms: kids } => for kid in kids { arm_names(kid, f, out); },
+    NdSet { inner: sub } => { arm_names(sub, f, out); },
+    NdReturn { inner: sub } => { arm_names(sub, f, out); },
+    NdDrop { inner: sub } => { arm_names(sub, f, out); },
+    NdYield { inner: sub } => { arm_names(sub, f, out); },
+    NdTuplePut { inner: sub } => { arm_names(sub, f, out); },
+    NdIf { cond: when, t: yes, f: no } => { arm_names(when, f, out); arm_names(yes, f, out); arm_names(no, f, out); },
+    NdIter { create: made, next: walked, init: start } => { arm_names(made, f, out); arm_names(walked, f, out); arm_names(start, f, out); },
+    _ => {}
   }
 }
 

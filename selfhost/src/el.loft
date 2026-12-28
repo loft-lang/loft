@@ -790,6 +790,9 @@ pub struct El {
   // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
   pub walk_seq: hash<WalkSeq[key]>,
   pub walk_no: integer = 0,
+  // the definitions named as an operator, among the first `ops_upto` (`operator_defs`)
+  pub ops: vector<integer> = [],
+  pub ops_upto: integer = 0,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
@@ -1605,6 +1608,8 @@ pub fn rename_def(el: El, d: integer, name: text) {
     note_source_key(el, src, name);
   }
   el.b.data.definitions[d].name = name;
+  el.ops = [];
+  el.ops_upto = 0;
 }
 
 // ── the libraries (`use_names`, the imports) ──────────────────────────────────────────────
@@ -2462,7 +2467,11 @@ pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "
 
 // `Definition::is_operator`: a function named `Op` and a capital.
 pub fn is_operator(d: ir::Definition) -> boolean {
-  d.def_type == DT_FUNCTION && len(d.name) > 2 && d.name.starts_with("Op") && "{d.name[2]}" >= "A" && "{d.name[2]}" <= "Z"
+  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
+    return false;
+  }
+  third = d.name[2] ?? ' ';
+  third >= 'A' && third <= 'Z'
 }
 
 // Start from the first `upto` definitions of `base` and its schema, with the indices a warm
@@ -2533,16 +2542,28 @@ pub fn op_family_member(name: text, op: text) -> boolean {
   c >= 'A' && c <= 'Z'
 }
 
+// The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
+// settled after it is added, so whoever reads this list asks for it.  The definitions grow at the
+// end alone and `rename_def` starts the list anew.
+fn operator_defs(el: El) {
+  for i in el.ops_upto..len(el.b.data.definitions) {
+    if el.b.data.definitions[i]!.name.starts_with("Op") {
+      el.ops += [i];
+    }
+  }
+  el.ops_upto = len(el.b.data.definitions);
+}
+
 // `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
-  for d in el.b.data.definitions {
-    if is_operator(d) && op_family_member(d.name, prefix) {
-      for op in OP_PREFIXES {
-        if op_family_member(d.name, op) && op == prefix {
-          r += [d#index];
-        }
-      }
+  if !OP_PREFIXES.contains(prefix) {
+    return r;
+  }
+  operator_defs(el);
+  for d in el.ops {
+    if op_family_member(el.b.data.definitions[d]!.name, prefix) && is_operator(el.b.data.definitions[d]!) {
+      r += [d];
     }
   }
   r

@@ -400,7 +400,8 @@ fn arm_opens_scope(s: scope_scan::Scopes, v: integer, arm: ir::Node, f: ir::Func
 }
 
 fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_assigned_vars(s, inner, result); return; }, _ => {} }
+  match val {
     NdSet { var, inner } => {
       r = scope_scan::mapped(s, var);
       if !scope_fn::has(result, r) {
@@ -445,7 +446,8 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
 // pre-init declares (loft#2636).  A nested `if`'s test is walked too: a guarded match arm binds
 // in its test (`@FR-M-Once`).
 fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_first_ref_vars(s, inner, f, result); return; }, _ => {} }
+  match val {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       ready = true;
@@ -485,7 +487,8 @@ fn dead(s: scope_scan::Scopes, v: integer) -> boolean {
 }
 
 fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_split_first_vars(s, inner, f, result); return; }, _ => {} }
+  match val {
     NdSet { var: ov } => {
       m = scope_scan::get(s.var_mapping, ov);
       deps_ready = true;
