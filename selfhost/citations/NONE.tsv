@@ -21,6 +21,8 @@ selfhost/src/doc_page.loft	the pages of `loft doc`, which the Rust writes in a h
 selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elaborator writes; its sources are linked when P3 reads it
 selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
 selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it
+selfhost/src/file_name.loft	port only: the name a build gives what it makes of a program
+selfhost/src/file_uri.loft	port only: the name an editor has for a file
 selfhost/src/fix_choice.loft	the choice of `loft fix --apply`, which the Rust makes in a host module
 selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
 selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle

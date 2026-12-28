@@ -51,6 +51,19 @@ fn test_a_day_in_this_month_is_met_by_a_loft_without_a_day() {
 }
 
 #test
+fn test_a_dated_build_lies_between_its_release_and_the_next() {
+  floor = ">=2026.10.20261005";
+  met(floor, running: "2026.10.20261005");
+  met(floor, running: "2026.10.20261012");
+  met(floor, running: "2026.11.0");
+  unmet(floor, running: "2026.10.20261004");
+  met(">=2026.10.0", running: "2026.10.20261005");
+  met(">=2026.10.1", running: "2026.10.20261005");
+  met("<2026.11.0", running: "2026.10.20261005");
+  unmet("<2026.10.20261005", running: "2026.10.20261005");
+}
+
+#test
 fn test_a_requirement_that_cannot_be_read_is_never_met() {
   same(floor("^0.9"), "{INVALID} '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range");
   same(floor(">=0.8,"), "{INVALID} '>=0.8,': empty version predicate (a stray comma?)");

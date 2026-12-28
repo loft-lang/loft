@@ -8,6 +8,7 @@
 // - `--native-esp [dir]` (an ESP-IDF app for the Tanmatsu: `lil_esp`)
 // - `--native-android [out.apk]` (Android NDK `aarch64-linux-android` cross-compile)
 
+use file_name;
 use process;
 use ir;
 use per_file;
@@ -24,7 +25,7 @@ fn default_target_out(file_name: text, ext: text) -> text {
   d = file_name.dir();
   at = if d == "" { ".loft" } else { "{d}/.loft" };
   _ = mkdir_all(at);
-  "{at}/{lil_c_driver::file_stem(file_name)}.{ext}"
+  "{at}/{file_name::file_stem(file_name)}.{ext}"
 }
 
 // What a wasm module is built from, and how.
@@ -150,7 +151,7 @@ fn page_from(q: const Ask, c_file: text, out: text, sources: const vector<text>)
   if q.names && lil_wasm::named_functions(module) == 0 {
     eprintln("loft: --names was requested but the emitted wasm carries no name section, so a browser backtrace will still show bare frame indices.\n  This needs a binaryen that honours `-g` (`wasm-opt --version`); without one, build without --names and bisect by hand.");
   }
-  p = lil_html::Page { title: lil_c_driver::file_stem(q.file_name), dir: dir, rt_dir: q.rt_dir, ship: q.ship, fonts: fonts, files: files, scripts: declared.scripts, host_provided: q.host_provided };
+  p = lil_html::Page { title: file_name::file_stem(q.file_name), dir: dir, rt_dir: q.rt_dir, ship: q.ship, fonts: fonts, files: files, scripts: declared.scripts, host_provided: q.host_provided };
   notes: vector<text> = [];
   html = lil_html::page(p, module, why, notes);
   if why != "" {

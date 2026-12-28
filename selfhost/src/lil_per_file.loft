@@ -12,6 +12,7 @@
 // parses the program's main file in-process with all libraries placed from `hdr/`, and splices
 // stored library C units into the final split-unit C output (`@FR-Art-Key`).
 
+use file_name;
 use crt;
 use process;
 use ir;
@@ -158,7 +159,7 @@ fn remove_header(hdr_dir: text, label: text) {
 }
 
 fn unit_prefix(units_dir: text, path: text) -> text {
-  stem = lil_c_driver::file_stem(path);
+  stem = file_name::file_stem(path);
   ph = lil_c_driver::fnv_hex([per_file::stored_file(units_dir, path)]);
   "{stem}-{ph}-"
 }
@@ -193,7 +194,7 @@ fn fresh(hdr_dir: text, lib: Lib) -> boolean {
 
 pub fn state_dir(abs_file: text) -> text {
   d = lil_test_run::parent_dir(abs_file);
-  st = lil_c_driver::file_stem(abs_file);
+  st = file_name::file_stem(abs_file);
   if d == "" { ".loft/per-file/{st}" } else { "{d}/.loft/per-file/{st}" }
 }
 

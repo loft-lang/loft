@@ -19,6 +19,7 @@ use lang_extract;
 use lang_names;
 use lang_overview;
 use lang_tags;
+use file_uri;
 use lang_workspace;
 use lil_wire;
 use lil_fix;
@@ -102,7 +103,7 @@ fn forget(s: Server) {
 // Reads the document `uri`, unless it is the one that was read last.
 fn look(s: Server, uri: text) {
   if s.current == uri { return; }
-  path = lang_workspace::path_of(uri);
+  path = file_uri::path_of(uri);
   s.read = lil_test_run::read_in_memory(s.std, source_of(s, uri), path, s.libs, s.project, telling: true);
   s.seen = lang_names::all(s.read!);
   s.current = uri;
@@ -120,7 +121,7 @@ fn look_past(s: Server, uri: text, lines: const vector<text>, line: integer, col
     end = if k % 2 == 0 { "" } else { ";" };
     mended = "{l.char_slice(0, begun)}{end}{l.char_slice(min(max(col - 1, 0), l.len()), l.len())}";
     whole = [for one in lines { if one#index == line - 1 { mended } else if k >= 2 { undotted(one) } else { one } }];
-    s.read = lil_test_run::read_in_memory(s.std, whole.join("\n"), lang_workspace::path_of(uri), s.libs, s.project, telling: true);
+    s.read = lil_test_run::read_in_memory(s.std, whole.join("\n"), file_uri::path_of(uri), s.libs, s.project, telling: true);
     s.seen = [];
     s.current = "";
     if s.read!.tree >= 0 { return; }
@@ -132,7 +133,7 @@ fn undotted(l: text) -> text {
   if t.ends_with(".") && !t.ends_with("..") && !t.contains("//") { "{t[0..t.size() - 1]};" } else { l }
 }
 
-fn overlays(s: Server) -> vector<lang_workspace::Open> { [for d in s.documents { lang_workspace::Open { file: lil_test_run::canonical_path(lang_workspace::path_of(d.uri)), source: d.source } }] }
+fn overlays(s: Server) -> vector<lang_workspace::Open> { [for d in s.documents { lang_workspace::Open { file: lil_test_run::canonical_path(file_uri::path_of(d.uri)), source: d.source } }] }
 
 // ── What is wrong with a document ──
 
@@ -327,7 +328,7 @@ fn hover(s: Server, uri: text, line: integer, col: integer) -> text {
     a = lang_tags::about(s.tags, t.name);
     if a != null { return "{{\"contents\":{markup(lang_tags::markdown(a!))},\"range\":{range(line - 1, t.from, t.upto)}}}"; }
   }
-  card = used(lines, line, col, lang_workspace::path_of(uri));
+  card = used(lines, line, col, file_uri::path_of(uri));
   if card != "" { return "{{\"contents\":{markup(card)}}}"; }
   look(s, uri);
   about = construct(s, lines, line, col);
@@ -347,7 +348,7 @@ fn definition(s: Server, uri: text, line: integer, col: integer) -> text {
   look(s, uri);
   c = lang_buffer::under(s.read!, s.seen, lines_of(source_of(s, uri)), s.root, line, col);
   if c == null { return "null"; }
-  place = if c!.place == "" { uri } else { lang_workspace::uri_of(lil_test_run::canonical_path(c!.place)) };
+  place = if c!.place == "" { uri } else { file_uri::uri_of(lil_test_run::canonical_path(c!.place)) };
   from = max(c!.col - 1, 0);
   bare = c!.name[(c!.name.rfind(".") ?? -1) + 1..c!.name.size()];
   "{{\"uri\":{said(place)},\"range\":{range(max(c!.line - 1, 0), from, from + bare.len())}}}"
@@ -385,7 +386,7 @@ struct Uses { places: vector<lang_workspace::Place>, name: text, problem: text, 
 fn uses(s: Server, uri: text, line: integer, col: integer) -> Uses {
   source = source_of(s, uri);
   lines = lines_of(source);
-  path = lil_test_run::canonical_path(lang_workspace::path_of(uri));
+  path = lil_test_run::canonical_path(file_uri::path_of(uri));
   w = lang_buffer::word_at(lines, line, col);
   if w == null { return Uses { places: [], name: "", problem: "the cursor is not on an identifier", local: false }; }
   look(s, uri);
@@ -401,7 +402,7 @@ fn references(s: Server, uri: text, line: integer, col: integer) -> text {
     key = el::def(s.read!, at!.def_nr).name;
     u.places = lang_workspace::calls(s.std, s.workspace, overlays(s), u.name, key, s.libs, s.project);
   }
-  listed([for p in u.places { "{{\"uri\":{said(lang_workspace::uri_of(p.file))},\"range\":{range(p.line - 1, p.col - 1, p.col - 1 + u.name.len())}}}" }])
+  listed([for p in u.places { "{{\"uri\":{said(file_uri::uri_of(p.file))},\"range\":{range(p.line - 1, p.col - 1, p.col - 1 + u.name.len())}}}" }])
 }
 
 fn renamable(s: Server, uri: text, line: integer, col: integer) -> text {
@@ -427,7 +428,7 @@ fn rename(s: Server, id: text, uri: text, line: integer, col: integer, new: text
   for p in u.places { if !files.contains(p.file) { files += [p.file]; } }
   all = [for f in files {
     edits = [for p in u.places if p.file == f { edit(range(p.line - 1, p.col - 1, p.col - 1 + u.name.len()), new) }];
-    "{said(lang_workspace::uri_of(f))}:{listed(edits)}"
+    "{said(file_uri::uri_of(f))}:{listed(edits)}"
   }];
   answer(id, "{{\"changes\":{{{all.join(",")}}}}}");
 }
@@ -473,7 +474,7 @@ fn actions(s: Server, params: const JsonValue) -> text {
     look(s, uri);
     if len(fix_choice::candidate_fixes(s.read!.diags)) > 0 {
       report: vector<lil_fix::AppliedFix> = [];
-      new = lil_fix::apply_fixes_to_source(s.std, source, lang_workspace::path_of(uri), s.libs, s.project, report);
+      new = lil_fix::apply_fixes_to_source(s.std, source, file_uri::path_of(uri), s.libs, s.project, report);
       n = len([for r in report if r.written { 1 }]);
       if new != source { out += [action("Apply {n} verified fix(es)", "source.fixAll", "", "", changes(uri, [edit(whole(source), new)]))]; }
     }
@@ -515,11 +516,11 @@ fn overview(s: Server, id: text, params: const JsonValue) {
     w = lang_buffer::word_at(lines_of(source_of(s, uri)), (args.item(1).as_long() ?? 0) + 1, (args.item(2).as_long() ?? 0) + 1);
     if w != null { caps = lang_overview::capabilities(s.read!, w!.name); }
   }
-  o = lang_overview::site(s.root, lang_workspace::path_of(uri), caps);
+  o = lang_overview::site(s.root, file_uri::path_of(uri), caps);
   if o.problem != "" { refuse(id, -32603, o.problem); return; }
   answer(id, "null");
   s.asked += 1;
-  send("{{\"jsonrpc\":\"2.0\",\"id\":{s.asked},\"method\":\"window/showDocument\",\"params\":{{\"uri\":{said(lang_workspace::uri_of(o.page))},\"takeFocus\":true}}}}");
+  send("{{\"jsonrpc\":\"2.0\",\"id\":{s.asked},\"method\":\"window/showDocument\",\"params\":{{\"uri\":{said(file_uri::uri_of(o.page))},\"takeFocus\":true}}}}");
 }
 
 // ── The messages ──
@@ -568,7 +569,7 @@ fn request(s: Server, id: text, method: text, params: const JsonValue) {
   match method {
     "initialize" => {
       root = params.field("rootUri").as_text() ?? "";
-      s.workspace = lang_workspace::over(if root == "" { params.field("rootPath").as_text() ?? "" } else { lang_workspace::path_of(root) });
+      s.workspace = lang_workspace::over(if root == "" { params.field("rootPath").as_text() ?? "" } else { file_uri::path_of(root) });
       answer(id, greeting());
     },
     "shutdown" => { s.leaving = true; answer(id, "null"); },

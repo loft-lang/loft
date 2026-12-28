@@ -83,7 +83,14 @@ LOFT_HOT_INLINE uint32_t loft_rec_words(loft_cx *cx, const loft_store_t *s, uint
 
 /* Store::zero_fill: a record's payload, every byte past its header word. */
 static void loft_zero_fill(loft_cx *cx, loft_store_t *s, uint32_t rec) {
-    memset(s->buf + (size_t) rec * 8 + 4, 0, (size_t) loft_rec_words(cx, s, rec) * 8 - 4);
+    uint32_t words = loft_rec_words(cx, s, rec);
+    if (LOFT_UNLIKELY(words == 0)) {
+        /* Its length would wrap: a record nobody claimed, or one released. */
+        fflush(stdout);
+        fprintf(stderr, "record %u claims size 0 \xe2\x80\x94 it has been freed or was never written\n", (unsigned) rec);
+        abort();
+    }
+    memset(s->buf + (size_t) rec * 8 + 4, 0, (size_t) words * 8 - 4);
 }
 
 /* ── arena.rs ── */

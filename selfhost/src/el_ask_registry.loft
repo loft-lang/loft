@@ -20,6 +20,13 @@ pub struct Ask {
   records: boolean
 }
 
+// The lock a program that stands on its own keeps beside it; "" for one held in memory (`<repl>`).
+pub fn lock_beside(prog: text) -> text { if prog == "" || prog.starts_with("<") { "" } else { "{prog}.lock" } }
+
+// Is what a `use` of `prog` installs written into the `lock` that governs it?  Into its package's alone: a
+// script pinned by the lock beside it chose its versions, and one without a lock binds no later run.
+pub fn is_recorded(prog: text, lock: text) -> boolean { lock != "" && lock != lock_beside(prog) }
+
 pub struct Answer {
   // The version to load, "" for none.
   version: text = "",

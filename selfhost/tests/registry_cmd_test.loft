@@ -14,6 +14,8 @@ use lil_install;
 use lil_integrity;
 use lil_manifest;
 use lil_advisory;
+use lil_auto_install;
+use el_ask_registry;
 use lil_release;
 use process;
 
@@ -348,5 +350,40 @@ fn test_an_install_surfaces_a_missing_c_compiler_and_a_refused_native_library() 
   tn = lil_install::report_text(rn);
   assert(rn.problem == "" && has(d, "oldnat-0.2.0"), "refused-native package installs: {rn.problem}");
   assert(tn.contains("Native:") && tn.contains("oldnat 0.2.0: not usable — a package's own native library (`[library] native`, `[native] crate`) is no longer loaded"), "refused native library surfaced: {tn}");
+  clear(d);
+}
+
+// ---- What a `use` installs ---------------------------------------------------------------------
+
+fn wanted(name: text, prog: text, lock: text) -> el_ask_registry::Ask {
+  el_ask_registry::Ask { name: name, range: "", line: "", library: "", lock: lock, records: el_ask_registry::is_recorded(prog, lock) }
+}
+
+fn test_a_use_writes_into_the_lock_of_its_package_alone() {
+  d = grown("use");
+  prog = "{d}/project/main.loft";
+  assert(lil_auto_install::installed(wanted("leaf", prog, ""), el_ask_registry::nothing_kept(), options(d)).version == "0.2.0", "a bare script");
+  assert(has(d, "leaf-0.2.0") && !exists("{prog}.lock") && !exists("{d}/project/loft.lock"), "binds no later run");
+  // The script's own lock says 0.1.0: it is read, and stays as it was.
+  pins = "schema_version = 1\n\n[[package]]\nname = \"leaf\"\nversion = \"0.1.0\"\n";
+  _ = file("{prog}.lock").write(pins);
+  _ = lil_auto_install::installed(wanted("tree", prog, "{prog}.lock"), el_ask_registry::nothing_kept(), options(d));
+  assert(has(d, "tree-0.1.0") && read("{prog}.lock") == pins && !exists("{d}/project/loft.lock"), "a pinned one: {read("{prog}.lock")}");
+  _ = lil_auto_install::installed(wanted("tree", prog, "{d}/project/loft.lock"), el_ask_registry::nothing_kept(), options(d));
+  assert(read("{d}/project/loft.lock").contains("name = \"tree\""), "a package");
+  clear(d);
+}
+
+fn test_a_use_asks_for_a_signature_and_takes_no_prerelease() {
+  o = lil_install::default_options("2026.12.0");
+  assert(!o.allow_unsigned && !o.prereleases && !o.allow_stale, "what a compile asks with");
+  d = grown("use-unsigned");
+  o = options(d);
+  o.allow_unsigned = false;
+  a = lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), o);
+  assert(a.version == "" && !has(d, "leaf-0.2.0"), "{a}");
+  early = [release(d, "leaf", "0.1.0", ""), release(d, "leaf", "0.3.0", ", \"prerelease\": true")].join(", ");
+  serve(d, "\"leaf\": {{\"versions\": {{{early}}}}}");
+  assert(lil_auto_install::installed(wanted("leaf", "", ""), el_ask_registry::nothing_kept(), options(d)).version == "0.1.0", "a release");
   clear(d);
 }
