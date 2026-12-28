@@ -23,6 +23,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 
 ### May need a change in your code
 
+**An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
+value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
+ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
+the value longer, give it a name outside the block: `t = may(k) ?? mk(7);` (#3276).
+
 **An `operator drop` runs earlier for a call's answer that no name holds.**  In `if c { r = shelf(1).v[0]!; … }`
 nothing names the shelf itself, and its hooks ran when the function ended.  They now run at the block's `}`,
 in a loop at the end of each pass, and for `for x in shelf(1).v[0]!.l { … }` once the walk is done.  Each hook
@@ -866,9 +871,7 @@ release refuses it and says so, rather than reading it wrong.
 
 **A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
 mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
-made next.  And in `if c { w = (may(k) ?? mk(7)).r; }` or a loop's body, the value's `operator drop` ran at the end of
-the function; it now runs at the end of the block `w` lives in, as it does for `w = mk(7).r`.  The value of
-`for x in (may(k) ?? mk(7)).l` is released once the walk is done (#3276).
+made next (#3276).
 
 **A field of a `??` is copied where the call in it took a value made in place.**  `o = (f(mk(1)) ?? d).r`, for an
 `o` that another branch binds too, stopped with "a store was freed twice" (#3300).
