@@ -334,7 +334,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       // (Its definitions are made at its `]`, as any literal's are: an enum's list of its own.)
       in2_nm = el_types::elem_name(e, in2);
       if len(subs) > 0 && in2_nm != "" && el_schema::wants_vector_def(e, in2_nm, in2) {
-        el_schema::make_vector_def(e, in2, in2_nm, el::pos_at(e, el_ex_literal::closing_bracket(e, e.p.nodes[it].at)), true);
+        el_schema::make_vector_def(e, in2, in2_nm, el::pos_at(e, el_ex_base::closing_bracket(e, match e.p.nodes[it] { SVecLit { at: ia } => ia, _ => 0 })), true);
       }
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
