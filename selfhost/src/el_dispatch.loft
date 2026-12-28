@@ -1135,8 +1135,9 @@ pub fn original_name(key: text) -> text {
   if r.starts_with("#") { r[1..] } else { r }
 }
 
-// `Data::user_facing_name`: `Type.name` for a method so the receiver stays visible, the
-// template's user-facing name for an instance, and the unmangled author name for a free function.
+// `Data::user_facing_name` (tests/scripts/850, tests/lib/dupmethod_a): `Type.name` for a method
+// so the receiver stays visible, the template's user-facing name for an instance, and the
+// unmangled author name for a free function.
 pub fn user_facing_name(e: el::El, d0: integer) -> text {
   cur = d0;
   for _step in 0..8 {

@@ -1439,6 +1439,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     if !e.first_pass && el_ir::is_null(cx) {
       if keyed_kind(in_t) {
+        // @C114, loft#923: refuse a keyed collection as a vector element.
         el_ex_base::refuse_keyed_element(e, in_t, el::past_node(e, n));
       } else {
         el::error_past(e, el::past_node(e, n), "cannot store {el_convert::source_type_name(e, x.tp)} elements in a vector<{el_convert::source_type_name(e, in_t)}>");

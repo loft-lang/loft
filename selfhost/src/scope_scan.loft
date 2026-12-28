@@ -345,6 +345,7 @@ pub struct Scopes {
   pub handle_views: vector<integer>,
   // @PLN130 F2/F8 — view bindings live across a disturbance of their container.
   pub views_to_materialise: vector<integer>,
+  pub views_written: vector<integer> = [],
   // loft#1664 — `Function::group_write_views`: per group-member payload binding, the collection
   // type its own spelling passes (`respelled_group_write`), -1 for none.
   pub group_write_views: vector<integer> = [],

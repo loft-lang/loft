@@ -418,6 +418,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
         },
         _ => { return null; }
       }
+      cancel_narrowing_coalesce_warn(e, vars, held, should);
       wide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
       bl.operators = [el_ir::v_set(held, dn4_cast(e, vars, subject, wide, should)), pick];
       return ir::NdBlock { block: [bl] };
@@ -437,6 +438,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
                 } else if !default_fits_slot(e, vars, f, should) {
                   default_misfit(e, vars, f, should);
                 }
+                cancel_narrowing_coalesce_warn(e, vars, v, should);
                 bwide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
                 barm = dn4_cast(e, vars, t, bwide, should);
                 btest = dn4_cast(e, vars, t, bwide, should);
@@ -451,6 +453,32 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
       return null;
     },
     _ => null
+  }
+}
+
+// loft#1593: into a narrow integer destination the LHS does not provably fit, `?? d` is the
+// checked narrowing's fallback rather than a redundant null discharge.
+fn cancel_narrowing_coalesce_warn(e: el::El, vars: el_vars::Vars, v: integer, should: ir::TypeT) {
+  for k in 0..len(vars.ncc_warn_var) {
+    if vars.ncc_warn_var[k]! == v {
+      vars.ncc_warn_var[k] = -1;
+      if narrowing_int(el_types::base(vars.ncc_warn_tp[k]!), el_types::base(should)) {
+        didx = vars.ncc_warn_diag[k]!;
+        if didx >= 0 && didx < len(e.diags.entries) && e.diags.entries[didx]!.code == "redundant-coalesce" {
+          e.diags.entries = e.diags.entries[..didx] + e.diags.entries[didx + 1..];
+          mx = 0;
+          for de in e.diags.entries {
+            if de.level > mx { mx = de.level; }
+          }
+          e.diags.max_level = mx;
+          for j in 0..len(vars.ncc_warn_diag) {
+            if vars.ncc_warn_diag[j]! > didx {
+              vars.ncc_warn_diag[j] = vars.ncc_warn_diag[j]! - 1;
+            }
+          }
+        }
+      }
+    }
   }
 }
 

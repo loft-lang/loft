@@ -169,6 +169,87 @@ fn link_arm_as(e: el::El, vars: el_vars::Vars, arm: Ex, other: ir::TypeT) -> Ex 
 // An `if` as an expression.  The arms are read against `expected`, handed in and set as the
 // arms' expectation only after the condition is read, so a call in the condition cannot take
 // it away (loft#2409).
+// loft#1828, loft#989: `{ r }` after `is Variant` on a field-carrying variant without a body `{ … }`
+// is a field-capture list that stood where the body belongs; report once and recover as `TyNever`.
+fn capture_list_took_body(e: el::El, cond: integer, then: integer) -> boolean {
+  is_neg = false;
+  ivn = "";
+  ien = "";
+  match e.p.nodes[cond] {
+    SIs { has_caps, negated, arms } => {
+      if has_caps || len(arms) == 0 {
+        return false;
+      }
+      is_neg = negated;
+      match e.p.nodes[arms[-1]!] {
+        SIsArm { enum_name, variant, has_caps: acaps } => {
+          if acaps {
+            return false;
+          }
+          ien = enum_name;
+          ivn = variant;
+        },
+        _ => { return false; }
+      }
+    },
+    _ => { return false; }
+  }
+  cap_nm = match e.p.nodes[then] {
+    SBlock { stmts } => if len(stmts) == 1 {
+      match e.p.nodes[stmts[0]!] {
+        SStmt { e: se, semi } => if !semi && se != null {
+          match e.p.nodes[se!] {
+            SName { name, member } => if member == "" { name } else { "" },
+            _ => ""
+          }
+        } else { "" },
+        _ => ""
+      }
+    } else { "" },
+    _ => ""
+  };
+  if cap_nm == "" || ivn == "" {
+    return false;
+  }
+  ivd = -1;
+  if ien != "" {
+    clean_en = if ends_with(ien, ".") { ien[..size(ien) - 1] } else { ien };
+    ed = el::def_nr(e, clean_en);
+    if ed >= 0 {
+      ivd = el::variant_of(e, ed, ivn);
+    }
+  } else {
+    d0 = el::def_nr(e, ivn);
+    if d0 >= 0 && el::def(e, d0).def_type == el::DT_ENUM_VALUE {
+      ivd = d0;
+    } else {
+      for ed0 in e.b.data.definitions {
+        if ed0.def_type == el::DT_ENUM {
+          v0 = el::variant_of(e, ed0#index, ivn);
+          if v0 >= 0 {
+            ivd = v0;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if ivd < 0 || el::def(e, ivd).def_type != el::DT_ENUM_VALUE || len(el::def(e, ivd).attributes) <= 1 {
+    return false;
+  }
+  if !e.first_pass {
+    is_kw = if is_neg { "is not" } else { "is" };
+    vdisp = el::def(e, ivd).name;
+    err_tok = el::past_node(e, then);
+    if attr_nr(el::def(e, ivd), cap_nm) > 0 {
+      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` is the field-capture list, not the body — a block has to follow it. Write `{is_kw} {vdisp} {{ {cap_nm} }} {{ … }}`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression");
+    } else {
+      el::diag_error(e, err_tok, "`{{ {cap_nm} }}` after `{is_kw} {vdisp}` reads as a field-capture list, and `{vdisp}` has no field `{cap_nm}` — to make the braces the then-branch, put the test in parentheses: `if (… {is_kw} {vdisp}) {{ {cap_nm} }}`");
+    }
+  }
+  true
+}
+
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT, chain_expected: ir::TypeT = ir::TyUnknown { n: 0 }) -> Ex {
   is_stmt = vars.stmt_pending;
   vars.stmt_pending = false;
@@ -214,6 +295,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       } else {
         c.tp
       };
+      // `@FR-E-Truthy-1`: a non-null collection slot cannot read null and is always truthy.
       if !(eff_tp is TyOptional) && (eff_tp is TyVector || eff_tp is TyHash || eff_tp is TySorted || eff_tp is TyIndex) {
         shown = match eff_tp {
           TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_tp) },
@@ -249,7 +331,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   }
   arm_expect(e, vars, then, expected);
   writes = el_vars::set_writes_aside(vars);
-  t = el_ex_assign::parse_block(e, vars, then, "if", chain_expected);
+  t = if capture_list_took_body(e, cond, then) {
+    ex(el_ir::v_block([], ir::TyNever, "empty block"), ir::TyNever)
+  } else {
+    el_ex_assign::parse_block(e, vars, then, "if", chain_expected)
+  };
   el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
@@ -413,7 +499,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
   if tuple_open && jt_tup == null {
     if !e.first_pass {
-      el::diag_error(e, el_ex_null::node_start(e, other!), "expected {el_convert::source_type_name(e, t.tp)}, got {el_convert::source_type_name(e, f.tp)} on else");
+      at_tok = el_ex_null::node_start(e, other!);
+      // loft#1094: tell two same-named definitions apart on `else`.
+      if !el_ex_call::report_same_named_pair(e, t.tp, f.tp, "else", at_tok) {
+        el::diag_error(e, at_tok, "expected {el_convert::source_type_name(e, t.tp)}, got {el_convert::source_type_name(e, f.tp)} on else");
+      }
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

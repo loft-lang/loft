@@ -176,20 +176,19 @@ fn same_keyed_group_offsets(b: ir::Bundle, st: integer, wo: integer, ro: integer
   if st < 0 || st == 65535 || st >= len(b.types) {
     return false;
   }
-  dt = b.types[st]!;
-  for g in dt.field_groups {
-    if g.kind != 1 {
+  fs: vector<ir::DbField> = match b.types[st]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields } => fields,
+    PtEnumValue { value: _, fields } => fields,
+    _ => return false,
+  };
+  for f in fs {
+    if f.position != wo {
       continue;
     }
-    has_w = false;
-    has_r = false;
-    for fi in g.field_indices {
-      pos = db_field_position(b, st, fi);
-      if pos == wo { has_w = true; }
-      if pos == ro { has_r = true; }
-    }
-    if has_w && has_r {
-      return true;
+    for oi in f.other_indexes {
+      if oi >= 0 && oi < len(fs) && fs[oi]!.position == ro {
+        return true;
+      }
     }
   }
   false
@@ -433,7 +432,7 @@ fn walk_local_links(e: el::El, f: ir::Function, node: ir::Node, entries: &vector
   match node { NdSpan { inner } => { walk_local_links(e, f, inner, entries); return; }, _ => {} }
   match node {
     NdSet { var: lhs, inner: rhs } => {
-      is_amp = lhs >= 0 && lhs < len(f.variables) && ((el_types::base(fn_var_tp(f, lhs)) is TyRefVar) || f.variables[lhs]!.amp_link);
+      is_amp = lhs >= 0 && lhs < len(f.variables) && (el_types::base(fn_var_tp(f, lhs)) is TyRefVar);
       if !fn_is_arg(f, lhs) && is_amp && !(el_ir::unspan(rhs) is NdNull) {
         upsert_link_entry(entries, lhs, replace_place_of(e, f, rhs));
       }

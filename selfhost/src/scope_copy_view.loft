@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-R-CopyView`: a read-only copy of a record nothing can
+// `@FR-R-CopyView`, `@C182`: a read-only copy of a record nothing can
 // disturb is a view of it.  A plain bind `t = a` becomes `t = OpGetField(a, 0, tp)`, a join's
 // arms drop their `__lift_N` copies, and the walk clause makes a cursor rebound only to a child
 // of itself a view of what it walks; `t`'s deps name its sources, and frees for the elided

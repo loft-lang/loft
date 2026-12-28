@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F7 — keyed collections: the `linked-group-double-fill` lint
+// @F7, loft#1227 — keyed collections: the `linked-group-double-fill` lint
 //
 // `use_analysis::warn_linked_group_append` (`@FR-Col-Group`): two collections of one struct over
 // one element type, one of them keyed, are two routes to a single record set, so a block that

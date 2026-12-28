@@ -813,13 +813,13 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   tat = match e.p.nodes[tp] { STy { at: ta } => ta, _ => 0 };
-  file_read_as(e, vars, fv, arg, rt0!, at: tat, written: match e.p.nodes[tp] { STy { name: tn } => tn, _ => "" })
+  file_read_as(e, vars, fv, arg, rt0!, at: tat, after_tp: el::after_node(e, tp), written: match e.p.nodes[tp] { STy { name: tn } => tn, _ => "" })
 }
 
 // `@FR-L-ReadSize` (`Parser::refuse_read_size`): `f#read(n) as T` of a number type whose size is
 // not the constant `n` can answer only null, or drop bytes the program asked for.  `width` is what
 // the form without a size reads.
-fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
+fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, after_tp: integer, written: text, rt: ir::TypeT, width: integer, size: ir::Node) {
   whole = match rt { TyInteger { spec: _ } => true, TyOptional { inner } => inner is TyInteger, _ => false };
   real = match rt { TyFloat => true, TySingle => true, TyOptional { inner } => inner is TyFloat || inner is TySingle, _ => false };
   n = el_convert::const_int(e, size);
@@ -831,7 +831,11 @@ fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, wr
   other = if whole { match c { 1 => "u8", 2 => "u16", 4 => "i32", 8 => "integer", _ => "" } } else { match c { 4 => "single", 8 => "float", _ => "" } };
   or_text = if other == "" { "" } else { ", or `{name}#read as {other}` for {c} byte{if c == 1 { "" } else { "s" }}" };
   skip = if c > width { "; `{name}#after += {c - width}` skips bytes" } else { "" };
-  el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  if after_tp > 0 {
+    el::diag_past(e, diagnostics::DG_ERROR, "read-size-not-type-size", after_tp, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  } else {
+    el::diag_error_coded(e, "read-size-not-type-size", at, "`{written}` takes {width} byte{if width == 1 { "" } else { "s" }}, not {c}; use `{name}#read as {written}`{or_text}{skip}");
+  }
   diagnostics::fix_last(e.diags, "leave the size out — `{name}#read as {written}`", "the file holds a `{written}` there — otherwise name the type of {c} bytes", "file I/O · @F40");
 }
 
@@ -839,7 +843,7 @@ fn refuse_read_size(e: el::El, vars: el_vars::Vars, fv: integer, at: integer, wr
 // expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
 // (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
 // (loft#708).
-pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0, written: text = "") -> Ex {
+pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0, after_tp: integer = 0, written: text = "") -> Ex {
   // `f#read(n) as vector<T>` of a plain scalar `T`: `n` bytes into a fresh vector local, by the
   // vector's store type, its definitions already made (`vector_def`).
   match rt {
@@ -926,7 +930,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   n_code = ir::NdNull;
   if arg != null {
     n_code = el_ex_assign::expression(e, vars, arg!).code;
-    refuse_read_size(e, vars, fv, at, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
+    refuse_read_size(e, vars, fv, at, after_tp, written, rt, if forced > 0 { forced } else { elem_size(rt) }, n_code);
   } else if rt is TyText {
     if !e.first_pass {
       el::refuse(e, "a file read of a text without its size");
@@ -973,8 +977,11 @@ fn loop_word_cure(vars: el_vars::Vars, verb: text) -> text {
 pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?, at: integer = -1) -> Ex {
   // (A `name#attr` read is a mention of `name`, loft#1834's `mark_user_named`.)
   mv = el_vars::var(vars, var);
-  if mv >= 0 && el_vars::name_of(vars, mv) == var {
-    el_vars::mark_user_named(vars, mv, "parse_var_inner");
+  if mv >= 0 {
+    el_vars::in_use(vars, mv, true);
+    if el_vars::name_of(vars, mv) == var {
+      el_vars::mark_user_named(vars, mv, "parse_var_inner");
+    }
   }
   fv = el_vars::var(vars, var);
   // `@FR-I-Index` (C23-R11): a loop word on a File that is the loop's own variable is the loop's.

@@ -3165,12 +3165,16 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   // (A vector of narrow vectors: its row is built from the content — `vector<vector<int<…>>>` —
   // not found by a name the library's full-width `vector<integer>` shares.)
   if el_types::narrow_vector(t) {
-    return el_schema::vector_type(e, el_schema::content_type(e, t));
+    return if e.first_pass { -1 } else { el_schema::vector_type(e, el_schema::content_type(e, t)) };
   }
   if t is TyVector {
     evs0 = el_schema::elem_vector_store(e, t, nm);
     if evs0 >= 0 {
       return evs0;
+    }
+    if e.first_pass {
+      sr0 = stored_row(e, t);
+      return if sr0 >= 0 { el_schema::vector_type(e, sr0) } else { -1 };
     }
     ct0 = el_schema::content_type(e, t);
     return if ct0 >= 0 { el_schema::vector_type(e, ct0) } else { -1 };
@@ -3284,6 +3288,7 @@ pub fn refused_build() -> Built {
   Built { x: ex(ir::NdNull, ir::TyUnknown { n: 0 }), items: [], elem: ir::TyUnknown { n: 0 } }
 }
 
+// @C114, loft#923: a keyed collection cannot be a vector element.
 pub fn refuse_keyed_element(e: el::El, t: ir::TypeT, past: integer) {
   kind = match el_types::base(t) {
     TyHash { n: _ } => "hash",

@@ -212,8 +212,8 @@ pub fn last_width_cast(e: el::El, n: integer) -> integer {
   r
 }
 
-// `Parser::append_elem_tp`: the row an append of `elem` elements copies by — a record's own,
-// any other element's content type (a narrow integer at its width); -1 where it has none.
+// `Parser::append_elem_tp` (`@FR-L-Narrow-Enc`): the row an append of `elem` elements copies by —
+// a record's own, any other element's content type (a narrow integer at its width); -1 where it has none.
 pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
   lwr = el_schema::link_word_row(e, elem);
   if lwr >= 0 {
@@ -1346,10 +1346,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  idx_site = vars.site;
   // A literal indexed where it stands has no context for its element type: its element temp
   // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does —
   // except at a narrow scalar expectation (`e: u8 = [7, 8, 9][2]`), where the element takes it.
-  idx_elem = if !ranged && len(keys) == 1 && vars.expect_node == vars.site && match el_types::base(vars.expect) { TyInteger { spec: iesp } => el_types::narrow_width(iesp) > 0, TySingle => true, _ => false } { el_types::without_deps(el_types::base(vars.expect)) } else { ir::TyUnknown { n: 0 } };
+  idx_elem = if !ranged && len(keys) == 1 && vars.expect_node == idx_site && match el_types::base(vars.expect) { TyInteger { spec: iesp } => el_types::narrow_width(iesp) > 0, TySingle => true, _ => false } { el_types::without_deps(el_types::base(vars.expect)) } else { ir::TyUnknown { n: 0 } };
   x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false, elem: idx_elem).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&vector` is indexed as the vector it links (`peel_link`).
   lx = ex(x.code, linked_vector(x.tp));
@@ -1378,7 +1379,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       return ex(ir::NdNull, ir::TyNever);
     }
   }
-  if ranged && (x.tp is TyTrie || (x.tp is TyRadix && coordinate_range(e, written, keys))) {
+  is_coord_range = coordinate_range(e, written, keys) || (len(keys) > 1 && limit != null && len(hi) == 0);
+  if ranged && (x.tp is TyTrie || (x.tp is TyRadix && is_coord_range)) {
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
   if ranged && limit == null {

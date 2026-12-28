@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Bodies: blocks and statements (`parse_block_inner`), expressions
+// Bodies: blocks and statements (`parse_block_inner`, loft#1742), expressions
 // and operator calls (`call_op_as`,
 // `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.

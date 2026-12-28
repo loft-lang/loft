@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: record copies, casts and `match` (`parse_match`).
+// Expression elaboration, part: record copies, casts and `match` (`parse_match`, `@C161`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -268,7 +268,7 @@ fn check_arm_separators(e: el::El, arms: vector<integer>) {
       "the arms of a `match` are separated by a comma — write `,` after this arm"
     };
     if said != "" {
-      el::diag_past(e, diagnostics::DG_ERROR, "", next, said);
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, body), said);
     }
   }
 }

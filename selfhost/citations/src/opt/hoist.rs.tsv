@@ -17,6 +17,3 @@ registered	@FR-R-LazySplit	The split table leaves a `for … in T.split(c)` walk
 registered	@FR-R-Wrapper	The split table admits nothing with the wrapper kept a call (`split_tables`).	lib/loft_opt/src/opt_split_table.loft
 registered	@FR-N-Road	The widened leaves of a nullable value-record layout are kept with the value-record facts (`widen_marks`).	lib/loft_opt/src/opt_vr_facts.loft
 registered	@FR-R-Invariant	The invariant chains are kept by the C writer's loop (`invariant_chains`).	lib/loft_cgen/src/cgen_loop.loft
-registered	@FR-O-ViewField	the port owes it: the exit-copies clause of the element pairing (asked with its views); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@FR-R-ValueRecord	the port owes it: the put-ref bind of a view declared null (`view_bind`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@FR-R-ValueLocal	the port owes it: a tuple parameter excluded from the record input roots (`tuple_param_vars`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

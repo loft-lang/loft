@@ -866,8 +866,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     demoted_buffer = vars.vars[v].argument;
   }
   // A promoted return buffer (an argument) is built into: its mint guarded to reuse a buffer
-  // the caller handed in live, and no reset.
-  if vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer {
+  // the caller handed in live, and no reset, provided a literal writes every byte of the record.
+  if !e.first_pass && vars.vars[v].argument && len(ops) >= 2 && !demoted_buffer && el_schema::record_fully_written_by_literal(e, d) {
     r = ir::NdVar { n: v };
     live = el_ir::v_if(el::cl(e, "OpRefIsNull", [r]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [r]));
     mint = ops[1] ?? ir::NdNull;
@@ -1507,6 +1507,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
   // field the literal hands records (anything but `[]`).
   bulk: vector<integer> = [];
   handed: vector<integer> = [];
+  handed_names: vector<text> = [];
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: hname, e: he } => {
@@ -1514,10 +1515,17 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         hempty = match e.p.nodes[he ?? 0] { SVecLit { items: hi } => len(hi) == 0, _ => false };
         if !e.first_pass && he != null && ha >= 0 && !hempty && el_types::is_collection(el_types::base(def.attributes[ha]!.typedef[0] ?? ir::TyVoid)) {
           handed += [field_position(e, d, hname)];
+          if !handed_names.contains(hname) {
+            handed_names += [hname];
+          }
         }
       },
       _ => {}
     }
+  }
+  // loft#926: warn when one struct literal fills two or more members of a linked collection group.
+  if !e.first_pass && !e.default && len(handed_names) >= 2 && (env_variable("LOFT_NO_LINKED_GROUP") ?? "") == "" {
+    el_schema::warn_literal_linked_group_fill(e, def, handed_names, e.p.nodes[fields[0]!].at);
   }
   for off in group {
     list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];
