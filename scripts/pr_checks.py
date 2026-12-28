@@ -35,6 +35,8 @@ TEXT = {
     "o_proxy": "python3 scripts/o_proxy_check.py",
     # What Rust tests hold about the source's text: `source_rules.py --list` names them.
     "source-rules": "python3 scripts/source_rules_test.py -q && python3 scripts/source_rules.py",
+    # Each test inside `src/` has a row that says what guards it without the Rust (@PLN254 G10).
+    "src-ledger": "python3 doc/claude/plans/254-rust-out/probes/src_tests.py --check",
     "rule-tags": "python3 scripts/rule_tags.py check",
     "receipts-review": "python3 scripts/falsify-review.py --check",
     "quality-rows": "python3 scripts/join.py quality-rows --check",
