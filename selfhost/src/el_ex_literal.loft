@@ -305,32 +305,48 @@ fn literal_variant(e: el::El, n: integer) -> integer {
   }
 }
 
-// The element temps of a nested vector literal, minted on the first pass as `parse_item` mints
-// them while it reads the items (`unique_elm_var`, each borrowing the element it is built into):
-// the second pass's build finds them by name.  An empty nested `[]` mints none.
-// (`want`: the vector `n` is expected to be.  A literal whose items are vector literals types
-// its temp as their vector — `vector<integer>["_elm_1"]` in a three-deep literal — as the
-// nested-literal temp of `unique_elm_var` is typed.)
-fn mint_nested_elms(e: el::El, vars: el_vars::Vars, outer: integer, n: integer, want: ir::TypeT = ir::TyUnknown { n: 0 }) {
+// A nested vector literal read on the first pass as `parse_vector` reads it: its element temp,
+// borrowing `outer`, then each item where it stands — a literal among them through this — and at its
+// `]` its element's vector definitions.  Answers the literal's type; `want` is what it is expected
+// to be.
+fn nested_first_pass(e: el::El, vars: el_vars::Vars, outer: integer, n: integer, want: ir::TypeT) -> ir::TypeT {
   if el_ex_place::vec_lit_len(e, n) <= 0 {
-    return;
+    return nested_item_type(e, vars, n, want);
   }
   items: vector<integer> = match e.p.nodes[n] { SVecLit { items: its } => its, _ => [] };
   inner_want = match want { TyVector { inner: wi } => wi, _ => ir::TyUnknown { n: 0 } };
   first_vec = len(items) > 0 && el_ex_place::vec_lit_len(e, items[0]!) > 0;
-  // (The expected element where it is known: reading the items evaluates them — a call among
-  // them would mint its work ref a second time.)
-  et = if !first_vec { ir::TyUnknown { n: 0 } } else if inner_want is TyVector { el_types::without_deps(inner_want) } else { el_types::without_deps(nested_item_type(e, vars, items[0]!, inner_want)) };
   // (Items that are struct literals, or a declared element: `unique_elm_var` types the temp by
   // that element — `ref(S)["_elm_1"]` for `[[S { … }], …]`.)
   first_sd = if len(items) > 0 && !first_vec { struct_literal_def(e, items[0]!) } else { -1 };
-  assign = if first_vec { et } else if first_sd >= 0 { ir::TyReference { n: first_sd, dep: [] } } else { el_types::without_deps(inner_want) };
+  assign = if first_sd >= 0 { ir::TyReference { n: first_sd, dep: [] } } else { el_types::without_deps(inner_want) };
   inner = el_vars::create_unique(vars, "elm", el_ex_object::unique_elm_type(e, assign, 0, [outer]));
+  first: ir::TypeT = ir::TyUnknown { n: 0 };
   for it in items {
-    if e.p.nodes[it] is SVecLit {
-      mint_nested_elms(e, vars, inner, it, inner_want);
+    sd = struct_literal_def(e, it);
+    t = if el_ex_place::vec_lit_len(e, it) > 0 {
+      nested_first_pass(e, vars, inner, it, inner_want)
+    } else if sd >= 0 {
+      literal_field_exprs(e, vars, it, holder: inner);
+      ir::TyReference { n: sd, dep: [] }
+    } else {
+      el_ex_assign::expression(e, vars, it).tp
+    };
+    if el_types::is_unknown(first) {
+      first = el_types::inferred_element(e, el_types::without_deps(t));
+      // (A literal's own element is the vector its first item turned out to be.)
+      if first_vec && !(inner_want is TyVector) && first is TyVector {
+        el_vars::set_var_type(vars, inner, el_ex_object::unique_elm_type(e, first, 0, [outer]));
+      }
     }
   }
+  answer = nested_literal_type(first, want);
+  made = match el_types::base(answer) { TyVector { inner: ni } => ni, _ => ir::TyVoid };
+  made_nm = el_types::elem_name(e, made);
+  if made_nm != "" && el_schema::wants_vector_def(e, made_nm, made) {
+    vector_def(e, made, made_nm, match e.p.nodes[n] { SVecLit { at: nat } => nat, _ => 0 }, false);
+  }
+  answer
 }
 
 // The type of a nested vector literal item: on the second pass the element the destination
@@ -361,6 +377,12 @@ pub fn nested_item_type(e: el::El, vars: el_vars::Vars, n: integer, want: ir::Ty
       first = el_types::inferred_element(e, el_types::without_deps(t));
     }
   }
+  nested_literal_type(first, want)
+}
+
+// What a nested literal is: `first` the type its items gave its element, `want` what it is
+// expected to be.
+fn nested_literal_type(first: ir::TypeT, want: ir::TypeT) -> ir::TypeT {
   // (Integer items under an expected narrow element are that element: `parse_vector` converts
   // them to it, `[1001, 2002]` in a `vector<vector<i16>>` is a `vector<i16>` on either pass.)
   if first is TyInteger && match want { TyVector { inner: wi } => match wi { TyInteger { spec: ws } => el_types::narrow_width(ws) > 0 || el_types::int4(ws) || el_types::uint4(ws), _ => false }, _ => false } {
@@ -517,13 +539,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                     _ => {}
                   }
                 } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
-                  mint_nested_elms(e, vars, fpe, it, fvi2);
-                  nit = nested_item_type(e, vars, it, fvi2);
-                  ni2 = match el_types::base(nit) { TyVector { inner: nvi } => nvi, _ => ir::TyVoid };
-                  if el_ex_place::vec_lit_len(e, it) > 0 && (ni2 is TyVector || struct_ref(e, ni2) >= 0 || match ni2 { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp), _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ni2), ni2) {
-                    ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
-                    vector_def(e, ni2, el_types::elem_name(e, ni2), ntok, false);
-                  }
+                  _ = nested_first_pass(e, vars, fpe, it, fvi2);
                 } else if !(e.p.nodes[it] is SRepeat) {
                   _ = el_ex_assign::expression(e, vars, it);
                 }
@@ -972,23 +988,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.
       nested += [it];
       if e.first_pass && elm >= 0 {
-        mint_nested_elms(e, vars, elm, it, match el_types::base(nested_want) { TyVector { inner: _ } => el_types::base(nested_want), _ => ir::TyUnknown { n: 0 } });
-      }
-      xs += [ex(ir::NdNull, nested_item_type(e, vars, it, nested_want))];
-      // (`parse_vector` of the inner literal registers its element's `vector<T>` and
-      // `main_vector<T>` on the first pass, at its `]` — a narrow element's own, which the
-      // library has not (`vector<i16>` beside the library's `vector<integer>`), and a vector
-      // element's: the middle literal of a three-deep one.)
-      ninner = match el_types::base(xs[-1]!.tp) { TyVector { inner: ni } => ni, _ => ir::TyVoid };
-      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && el_types::elem_name(e, ninner) != "" && (ninner is TyVector || struct_ref(e, ninner) >= 0 || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || el_types::uint4(nsp), _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner), ninner) {
-        ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
         // (A declared outer vector's own definitions stand first: Rust registers them where the
-        // declaration is read, before the literal's items.)
-        if elem_decl is TyVector && el_types::elem_name(e, elem_decl) != "" && el_schema::wants_vector_def(e, el_types::elem_name(e, elem_decl), elem_decl) {
-          otok = match e.p.nodes[n] { SVecLit { at: oat } => oat, _ => 0 };
-          vector_def(e, elem_decl, el_types::elem_name(e, elem_decl), otok, true);
+        // declaration is read, before the literal's items; one only expected here has them at its `]`.)
+        if !at_close && elem_decl is TyVector && el_types::elem_name(e, elem_decl) != "" && el_schema::wants_vector_def(e, el_types::elem_name(e, elem_decl), elem_decl) {
+          vector_def(e, elem_decl, el_types::elem_name(e, elem_decl), match e.p.nodes[n] { SVecLit { at: oat } => oat, _ => 0 }, true);
         }
-        vector_def(e, ninner, el_types::elem_name(e, ninner), ntok, false);
+        xs += [ex(ir::NdNull, nested_first_pass(e, vars, elm, it, if el_types::base(nested_want) is TyVector { el_types::base(nested_want) } else { ir::TyUnknown { n: 0 } }))];
+      } else {
+        xs += [ex(ir::NdNull, nested_item_type(e, vars, it, nested_want))];
       }
     } else if struct_ref(e, if el_types::is_unknown(elem_decl) { held_elem } else { elem_decl }) >= 0 {
       // A record item is read INTO its element (`parse_item`): a local it starts with borrows
