@@ -14,3 +14,4 @@ registered	@FR-H-Claim	the port's JSON values are built on the shared C runtime 
 registered	@C208	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
 registered	@FR-F-Exit	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
 registered	loft#1806	the port owes it: a frame's parameters in `stack_trace()`'s `arguments` (`len(fr.arguments)` is 0 on `lil_vm` as on `--native`, where Rust `--interpret` populates the parameter values)
+registered	@FR-N-Json	the digits a JSON number keeps are the C runtime's (`src/c/loft_json.h`), which the port's runner calls

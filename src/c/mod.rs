@@ -4143,7 +4143,7 @@ fn json_layout(stores: &Stores) -> String {
         "#define LOFT_JV_SIZE {}\n#define LOFT_JF_SIZE {}\n#define LOFT_TEXT_SIZE {}\n\
          #define LOFT_JF_NAME {}\n#define LOFT_JF_VALUE {}\n#define LOFT_JV_BOOL_VALUE {}\n\
          #define LOFT_JV_NUMBER_VALUE {}\n#define LOFT_JV_INT_VALUE {}\n#define LOFT_JV_STRING_VALUE {}\n\
-         #define LOFT_JV_ITEMS {}\n#define LOFT_JV_FIELDS {}\n",
+         #define LOFT_JV_ITEMS {}\n#define LOFT_JV_FIELDS {}\n#define LOFT_JV_DIGITS {}\n",
         stores.size(stores.name("JsonValue")),
         stores.size(stores.name("JsonField")),
         stores.size(stores.name("text")),
@@ -4155,6 +4155,7 @@ fn json_layout(stores: &Stores) -> String {
         at("JString", "value"),
         at("JArray", "items"),
         at("JObject", "fields"),
+        at("JNumber", "digits"),
     )
 }
 
