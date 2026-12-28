@@ -4218,6 +4218,27 @@ fn appendable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, null_ok: bool
   }
 }
 
+// The value `n` written whole into a vector field with element type `inner`: the field's type
+// reaches a branch's arms, so an untyped `[]` arm is built where it stands (`@FR-T-Chk-Vec`).
+#long "inherited"
+fn field_vector_value(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, n: integer) -> Ex {
+  kept_node = vars.expect_node;
+  kept_tp = ex(ir::NdNull, vars.expect);
+  branch = match e.p.nodes[n] {
+    SIf { cond: _ } => n,
+    SBlock { stmts } => if len(stmts) == 1 { match e.p.nodes[stmts[0]] { SStmt { e: se, semi, orelse } => if se != null && !semi && orelse == null && e.p.nodes[se!] is SIf { se! } else { -1 }, _ => -1 } } else { -1 },
+    _ => -1
+  };
+  if branch >= 0 {
+    vars.expect_node = branch;
+    vars.expect = ir::TyVector { inner: inner, dep: [] };
+  }
+  x = el_ex_assign::expression(e, vars, n);
+  vars.expect_node = kept_node;
+  vars.expect = kept_tp.tp;
+  x
+}
+
 // A vector field written from a vector value: copied in, never shared.  A source whose type is not
 // the field's `vector<T>` — an element stored at another width — is refused, as the assignment of
 // the field refuses it (loft#1072).
@@ -4265,22 +4286,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     // (The build is one inserted group, as the comprehension answers it.)
     return match c.code { NdInsert { items } => if len(items) == 0 { [] } else { [c.code] }, _ => [] };
   }
-  // (`@FR-T-Chk-Vec`: the field's type reaches a branch's arms, so an untyped `[]` arm is
-  // built where it stands.)
-  kept_node = vars.expect_node;
-  kept_tp = ex(ir::NdNull, vars.expect);
-  branch = match e.p.nodes[n] {
-    SIf { cond: _ } => n,
-    SBlock { stmts } => if len(stmts) == 1 { match e.p.nodes[stmts[0]] { SStmt { e: se, semi, orelse } => if se != null && !semi && orelse == null && e.p.nodes[se!] is SIf { se! } else { -1 }, _ => -1 } } else { -1 },
-    _ => -1
-  };
-  if branch >= 0 {
-    vars.expect_node = branch;
-    vars.expect = ir::TyVector { inner: inner, dep: [] };
-  }
-  x = el_ex_assign::expression(e, vars, n);
-  vars.expect_node = kept_node;
-  vars.expect = kept_tp.tp;
+  x = field_vector_value(e, vars, inner, n);
   if e.first_pass {
     return [];
   }
@@ -4748,6 +4754,26 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           vin = match el_types::base(at) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
           vkt = el_schema::content_type(e, el_types::base(at));
           vplace = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, ir::NdInt { n: vkt }]);
+          // `@FR-E-Asgn` — any other value is the write `r.f = v`: read before the field it may
+          // read is cleared, the record of an update made in place being its base.
+          if !(e.p.nodes[fe!] is SNull) && !(e.p.nodes[fe!] is SVecLit) && !(e.p.nodes[fe!] is SComprehension) {
+            vx = field_vector_value(e, vars, vin, fe!);
+            if e.first_pass {
+              continue;
+            }
+            if !(at is TyOptional) {
+              if vx.tp is TyNull {
+                _ = el_convert::nstore_null_report(e, ir::TyVector { inner: vin, dep: [] }, "the field", e.p.nodes[fe!].at);
+                continue;
+              }
+              if (vx.tp is TyOptional) && (el_types::base(vx.tp) is TyVector) {
+                _ = el_convert::n_store_violation(e, vx.tp, ir::TyVector { inner: vin, dep: [] }, "the field", e.p.nodes[fe!].at);
+                vx = ex(vx.code, el_types::base(vx.tp));
+              }
+            }
+            out += [el_ex_place::vector_field_bind(e, vars, vplace, at, vx).code];
+            continue;
+          }
           out += clear_vector_at(e, vars, vplace, at);
           if (at is TyOptional) && (e.p.nodes[fe!] is SNull) {
             out += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: -1 }])];

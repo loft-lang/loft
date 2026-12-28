@@ -466,8 +466,9 @@ fn normalize_abs_path(p: text) -> text {
 }
 
 pub fn canonical_path(p: text) -> text {
-  if p == "" {
-    return "";
+  // (`<cursor>`, the name of source the compiler wrote itself, is no path.)
+  if p == "" || p.starts_with("<") {
+    return p;
   }
   if p.starts_with("/") {
     return normalize_abs_path(p);

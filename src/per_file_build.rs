@@ -173,6 +173,8 @@ fn unit_file(units: &Path, path: &str) -> PathBuf {
 fn unit_prefix(units: &Path, path: &str) -> String {
     let name = places(units).stored(path);
     let stem = fa::file_stem(Path::new(path)).unwrap_or_default();
+    // Source the compiler wrote itself is named `<cursor>`, which no file can be everywhere.
+    let stem = stem.trim_matches(['<', '>']);
     format!(
         "{stem}-{:016x}-",
         loft::cache::stable_hash(&[name.as_bytes()])

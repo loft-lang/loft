@@ -2191,8 +2191,16 @@ fn write_answer(b: ir::Bundle, w: RefWalk, cx: CarryCtx, fp: vector<integer>, po
       if b.data.definitions[gd]!.name == "OpGetDbRef" && len(ga) > 0 {
         src = walk_root(b, ga[0]!);
         if src >= 0 {
+          // A parameter's reference names what its caller put there, not the parameter's own
+          // record: the caller judges what its argument carries, as for a copy.
+          read = holds_of(w, f, src);
+          for rh in read {
+            if rh.param >= 0 {
+              read[rh#index].carried = true;
+            }
+          }
           no_site(w);
-          walk_carry(b, w, cx!, holds_of(w, f, src));
+          walk_carry(b, w, cx!, read);
         }
         return;
       }

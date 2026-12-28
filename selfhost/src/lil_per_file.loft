@@ -162,7 +162,8 @@ fn remove_header(hdr_dir: text, label: text) {
 }
 
 fn unit_prefix(units_dir: text, path: text) -> text {
-  stem = lil_c_driver::file_stem(path);
+  // Source the compiler wrote itself is named `<cursor>`, which no file can be everywhere.
+  stem = lil_c_driver::file_stem(path).replace("<", "").replace(">", "");
   ph = lil_c_driver::fnv_hex([per_file::stored_file(units_dir, path)]);
   "{stem}-{ph}-"
 }
@@ -1078,7 +1079,7 @@ fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text, li
 // build runs (a library directory given as `--lib k/src`).
 fn unit_path(main_dir: text, named: text) -> text {
   beside = "{main_dir}/{named}";
-  lil_test_run::canonical_path(if !named.starts_with("/") && exists(beside) { beside } else { named })
+  lil_test_run::canonical_path(if !named.starts_with("/") && !named.starts_with("<") && exists(beside) { beside } else { named })
 }
 
 fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: text, main_dir: text, std_dir: text, abs_file: text, lib_dirs: vector<text>, err_out: &text) -> text {

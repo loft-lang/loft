@@ -1131,9 +1131,8 @@ fn write_header_for_source(
   if len(values) > 0 {
     fact_lines += ["@value {values.join(" ")}"];
   }
-  // The generics' type variables.  A reader needs no line to know one: its declaration says it.
-  // A record the compiler makes may have no fields either (`__fn_record`), and is no type variable.
-  holders = [for d in own_defs if binds::is_type_var_placeholder(b, d) && !b.data.definitions[d]!.name.starts_with("__") { "{d#index}" }];
+  // The type variables with bounds, whose methods are keyed as stubs of those bounds.
+  holders = [for d in own_defs if len(b.data.definitions[d]!.bounds) > 0 && binds::is_type_var_placeholder(b, d) { "{d#index}" }];
   if len(holders) > 0 {
     fact_lines += ["@holders {holders.join(" ")}"];
   }
