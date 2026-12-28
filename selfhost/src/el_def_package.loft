@@ -37,6 +37,7 @@ use el_diag;
 use per_file;
 use el_headers;
 use el_auto_use;
+use lil_manifest;
 use loft_version;
 use el_ask_registry;
 use diagnostics;
@@ -551,13 +552,11 @@ fn apply_pending_imports(e: el::El) {
 
 // One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
 // first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
-// the block among those of that name), "" where there is none.  Only the shapes a manifest and a
-// lock are written in: one key per line, `#` comments, no multi-line values.
+// the block among those of that name), "" where there is none.
 pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   cur = "";
   block = -1;
-  for raw in (file(path).content() ?? "").split('\n') {
-    ln = raw.trim();
+  for ln in lil_manifest::statements(file(path).content() ?? "") {
     if starts_with(ln, "[") {
       cur = ln;
       if cur == section {
@@ -566,41 +565,16 @@ pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
       continue;
     }
     eq = ln.find("=");
-    if cur == section && block == at && eq != null && !starts_with(ln, "#") && ln[..eq!].trim() == key {
+    if cur == section && block == at && eq != null && ln[..eq!].trim() == key {
       return ln[eq! + 1..].trim();
     }
   }
   ""
 }
 
-// `manifest::split_list`: the names of a comma-separated string (`"a, b"`), or of a single-line
-// string array (`["a", "b"]`).
+// `manifest::split_list`.
 pub fn toml_string_list(v: text) -> vector<text> {
-  out: vector<text> = [];
-  s = v.trim();
-  if s == "" {
-    return out;
-  }
-  if starts_with(s, "[") {
-    body = s[1..];
-    if body.ends_with("]") {
-      body = body[..size(body) - 1];
-    }
-    for part in body.split(',') {
-      u = toml_unquote(part.trim());
-      if u != "" {
-        out += [u];
-      }
-    }
-    return out;
-  }
-  for part in toml_unquote(s).split(',') {
-    u = part.trim();
-    if u != "" {
-      out += [u];
-    }
-  }
-  out
+  lil_manifest::strings_of(v)
 }
 
 // `Parser::register_c_libraries`: record `[c] libs`, `shim`, and `optional-libs` of `f`'s package
@@ -661,31 +635,12 @@ pub fn register_package_c_libraries(e: el::El, f: text) {
 
 // A raw TOML string value without its quotes ("" for no quoted string).
 pub fn toml_unquote(v: text) -> text {
-  q = v.find("\"");
-  if q == null {
-    return "";
-  }
-  rest = v[q! + 1..];
-  r = rest.find("\"");
-  if r == null { "" } else { rest[..r!] }
+  lil_manifest::quoted_text(v)
 }
 
 // `manifest::inline_field`: one `field = "…"` of an inline-table dependency value, "".
 fn inline_field(v: text, field: text) -> text {
-  body = v.trim();
-  if starts_with(body, "{{") {
-    body = body[1..];
-  }
-  if body.ends_with("}}") {
-    body = body[..size(body) - 1];
-  }
-  for part in body.split(',') {
-    eq = part.find("=");
-    if eq != null && part[..eq!].trim() == field {
-      return toml_unquote(part[eq! + 1..]);
-    }
-  }
-  ""
+  lil_manifest::field_of(v, field)
 }
 
 // `Parser::probe_own_package`: the entry file of the package at `root` when its manifest's
@@ -1239,11 +1194,10 @@ fn toml_has_keys(path: text, section: text) -> boolean {
 pub fn toml_keys(path: text, section: text) -> vector<text> {
   out: vector<text> = [];
   cur = "";
-  for raw in (file(path).content() ?? "").split('\n') {
-    ln = raw.trim();
+  for ln in lil_manifest::statements(file(path).content() ?? "") {
     if starts_with(ln, "[") {
       cur = ln;
-    } else if cur == section && ln.find("=") != null && !starts_with(ln, "#") {
+    } else if cur == section && ln.find("=") != null {
       out += [ln[..ln.find("=")!].trim()];
     }
   }

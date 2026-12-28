@@ -10,7 +10,6 @@ separately compiled, content-cached stage binaries:
   - `LOFT_LIL_VM`     (`selfhost/bench/lil_vm.loft`)
 """
 import os
-import resource
 import shutil
 import signal
 import subprocess
@@ -24,6 +23,11 @@ _STAGE_STACK = 256 << 20
 
 
 def _raise_stack():
+    # Windows has no such limit: a program's stack there is fixed when it is linked.
+    try:
+        import resource
+    except ImportError:
+        return
     soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
     want = _STAGE_STACK if hard == resource.RLIM_INFINITY else min(_STAGE_STACK, hard)
     if soft != resource.RLIM_INFINITY and soft < want:

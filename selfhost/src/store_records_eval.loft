@@ -668,6 +668,21 @@ fn distinct_guard(r: Run, cond: ir::Node) -> integer? {
   }
 }
 
+// On the path being read the return temp `ret` holds what `w` does, so a hook that ran except where
+// its store is `w`'s ran except where it is `ret`'s: `return if c { f } else { g }` releases the
+// closures `f` does not hold on `f`'s arm, and hands out `f`'s.
+fn read_into(st: State, w: integer, ret: integer) {
+  rows: vector<UnlessRow> = [];
+  for du in st.dropped_unless {
+    spared = [for s in du.spared { s }];
+    if iset_has(spared, w) {
+      spared = iset_add(spared, ret);
+    }
+    rows = unless_union(rows, [UnlessRow { sk: du.sk, spared: spared }]);
+  }
+  st.dropped_unless = rows;
+}
+
 fn returned_after_drop(r: Run, st: State, value: Val, val_var: integer?) {
   if !lease_on() {
     return;
@@ -1971,6 +1986,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     end_lines: [for el in r.end_lines { el }],
     reminted: [for rm in r.reminted { rm }],
     distinct_guards: [for dg in r.distinct_guards { dg }],
+    answers_into: -1,
     buffer: r.buffer,
     vector_buffer: r.vector_buffer,
     after_hook: r.after_hook,
@@ -2193,6 +2209,16 @@ fn trace_step(r: Run, op: ir::Node, st: State) {
 pub fn seq_ops(r: Run, ops: vector<ir::Node>, op_nids: vector<integer>, st: State) -> StepOut? {
   cur_st = st;
   cur_val = val_null();
+  ret_temp = r.answers_into;
+  r.answers_into = -1;
+  value_at = -1;
+  if ret_temp >= 0 {
+    for op in ops {
+      if !is_void_call(r, op) && !is_void_release(r, op) {
+        value_at = op#index;
+      }
+    }
+  }
   level = store_records_shapes::shapes_level_enter(r);
   for i in 0..len(ops) {
     op = ops[i]!;
@@ -2203,7 +2229,9 @@ pub fn seq_ops(r: Run, ops: vector<ir::Node>, op_nids: vector<integer>, st: Stat
     prev_val = cur_val;
     store_records_shapes::shapes_keep_value(r, cur_st, level);
     r.pending += [PendingEntry { pts: prev_val.pts }];
+    r.answers_into = if value_at == i { ret_temp } else { -1 };
     next = eval_expr(r, op, onid, cur_st);
+    r.answers_into = -1;
     r.pending = r.pending[0..len(r.pending) - 1];
     if next == null {
       store_records_shapes::shapes_level_abort(r);
@@ -2285,6 +2313,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdLine { n: line } => { r.line = line; }
     _ => {}
   }
+  ret_temp = r.answers_into;
+  if !(v is NdSpan) && !(v is NdBlock) && !(v is NdInsert) {
+    r.answers_into = -1;
+  }
   match v {
     NdSpan { pos: _, inner } => eval_expr(r, inner, nid + 1, st_in),
     NdBlock { block } => {
@@ -2357,12 +2389,17 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
         return seq_ops(r, bl.operators, op_nids, s);
       }
+      outer = r.block_scope;
+      r.block_scope = bl.scope;
       out = seq_ops(r, bl.operators, op_nids, st_in);
+      r.block_scope = outer;
       if out == null {
         return null;
       }
       s = out!.st;
-      store_records_shapes::shapes_scope_ends(r, s, bl.scope);
+      if bl.scope != outer {
+        store_records_shapes::shapes_scope_ends(r, s, bl.scope);
+      }
       StepOut { st: s, val: out!.val }
     }
     NdInsert { items: ops } => {
@@ -2372,10 +2409,17 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdLoop { block } => {
       ops = block[0]!.operators;
       op_nids = child_nids(r.sub_size, nid, len(ops));
-      run_loop(r, ops, op_nids, st_in)
+      outer = r.block_scope;
+      r.block_scope = block[0]!.scope;
+      out = run_loop(r, ops, op_nids, st_in);
+      r.block_scope = outer;
+      out
     }
     NdVar { n: x } => {
       st = clone_state(st_in);
+      if ret_temp >= 0 {
+        read_into(st, x, ret_temp);
+      }
       store_records_shapes::shapes_set_var_result(r, st, x);
       val = read_var(st, x);
       npts = val.pts;
@@ -2439,7 +2483,9 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         _ => false,
       };
       r.refilled = [];
+      r.answers_into = if var_name(r, x).starts_with("__ret_") { x } else { -1 };
       asg = assign_var(r, v, nid, x, val, val_nid, st);
+      r.answers_into = -1;
       if asg == null {
         return null;
       }
@@ -2590,11 +2636,14 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       if guard != null {
         r.distinct_guards += [guard!];
       }
+      r.answers_into = ret_temp;
       then_out = if then_st != null { eval_expr(r, then_v, cnids[1]!, then_st!) } else { null };
       if guard != null {
         r.distinct_guards = r.distinct_guards[0..len(r.distinct_guards) - 1];
       }
+      r.answers_into = ret_temp;
       else_out = if else_st != null { eval_expr(r, else_v, cnids[2]!, else_st!) } else { null };
+      r.answers_into = -1;
       r.after_hook = store_records_unbuilt::is_guarded_hook(r, cond, then_v, else_v);
       out = join_out(r, then_out, else_out);
       if out == null {
@@ -2863,6 +2912,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdIter { var: _, create: _, next: _, init: _ } => {
       r.imprecise = true;
       StepOut { st: clone_state(st_in), val: val_unknown() }
+    }
+    NdParallel { arms } => {
+      store_records_ends::par_arms(r, arms);
+      StepOut { st: clone_state(st_in), val: val_null() }
     }
     _ => {
       st = clone_state(st_in);

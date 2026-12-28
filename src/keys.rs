@@ -4377,6 +4377,24 @@ pub fn viewed_value_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEWED_VALUE_CAPTURE"))
 }
 
+/// `LOFT_NO_SLICE_SOURCE=1` — the vector a slice reads out of a call (`for x in made()[0..2]`)
+/// is held by a borrowing work ref in place of a local (`Parser::name_slice_source`,
+/// `@FR-H-Drop`): the drop hooks of its elements never run.
+#[must_use]
+pub fn slice_source() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SLICE_SOURCE"))
+}
+
+/// `LOFT_NO_JOINED_VIEW_CAPTURE=1` — a captured local bound by a branch that views a container on one
+/// path (`c = w[i] ?? d`) keeps the view (`scopes::joined_captures`), and a temp such a
+/// local is read from is released against its buffer alone: the store is freed twice.
+#[must_use]
+pub fn joined_view_capture_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_JOINED_VIEW_CAPTURE"))
+}
+
 /// `LOFT_NO_LOOP_BUILDS_COEXIST=1` — two closures built in opposite arms inside a loop count as
 /// never built on one run (`@FR-L-CapOne`), though two passes run two arms: both own the value
 /// and it is freed twice, and a written scalar both share is not refused.
@@ -4815,6 +4833,32 @@ pub fn literal_member_view() -> bool {
 pub fn checked_member_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_CHECKED_MEMBER_COPY"))
+}
+
+/// `LOFT_NO_LENT_ANSWER_COPY=1` — a droppable record a call lends (`-> const &R`) is copied into a
+/// member or an element without the refusal again, and its hook runs twice (loft#3185,
+/// `lease::lent_root`).
+#[must_use]
+pub fn lent_answer_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER_COPY"))
+}
+
+/// `LOFT_NO_CHECKED_PRODUCER=1` — a vector local bound through a `!` or a `?? return` is not read as
+/// named by the call's buffer again, and its elements' hooks never run (loft#3134,
+/// `backings::producer_of`).
+#[must_use]
+pub fn no_checked_producer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CHECKED_PRODUCER"))
+}
+
+/// `LOFT_NO_UNNAMED_VECTOR=1` — a droppable vector a call answers and nothing names is read without a
+/// name again, and its elements' hooks never run (loft#3134, `scopes::unnamed_vectors`).
+#[must_use]
+pub fn no_unnamed_vector() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNNAMED_VECTOR"))
 }
 
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing

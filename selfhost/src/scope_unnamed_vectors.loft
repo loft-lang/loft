@@ -1,0 +1,357 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — scope and lifetime tracker.
+//
+// `@FR-H-Drop` for a vector a call answers and no local names: `len(mk(1))` is given the spelling
+// a program would write for it, `{ arg = mk(1); len(arg) }`.
+//
+// The elements of a call's vector are released through the local that names it
+// (`scope_drops::drop_hook`), so one nobody named was released by nobody.  With a name every later
+// step sees the bound form, a `!`, a `?? return` and a `??` around the call included, and the
+// elements are released where the call that reads them ends.
+//
+// Only an answer that is READ: an operator that takes the elements into another vector or a record
+// hands them over, and is left alone.
+
+use ir;
+use binds;
+use own;
+use ir_pass_tree;
+use opt_names;
+use scope_fn;
+use scope_scan;
+use scope_drops;
+use scope_backings;
+use scope_loop_names;
+use scope_inline_returns;
+
+// The operators that answer a place inside their first argument.
+const PROJECTIONS = ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"];
+
+struct Namer {
+  cascades: vector<integer>,
+  count: integer,
+  // The locals the reader's block declares, for a bind that stands in a block of its own.
+  declared: vector<integer>
+}
+
+// Name every droppable vector `code` reads straight out of a call.  `LOFT_NO_UNNAMED_VECTOR=1`
+// leaves them out.
+pub fn name_read_answers(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_UNNAMED_VECTOR") != null {
+    return code;
+  }
+  nm = Namer { cascades: ops.vec_cascades, count: 0, declared: [] };
+  for v in 0..scope_fn::count(f) {
+    if scope_fn::fn_label(f, v).starts_with("__ref_") && droppable_vector(nm, b, scope_fn::tp(f, v)) {
+      return visit(nm, b, f, code);
+    }
+  }
+  code
+}
+
+fn droppable_vector(nm: Namer, b: ir::Bundle, t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyVector { inner } => scope_drops::vector_cascade_of(b, nm.cascades, inner) != opt_names::NONE,
+    _ => false
+  }
+}
+
+// A value that keeps nothing of what it was computed from.
+fn is_scalar(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+fn visit(nm: &Namer, b: ir::Bundle, f: ir::Function, n: ir::Node) -> ir::Node {
+  kids = scope_fn::children(n);
+  node = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { visit(nm, b, f, c) }]) };
+  match node {
+    NdSet { var, inner } => {
+      if is_choice_of_calls(nm, b, f, inner) && !scope_fn::is_argument(f, var) && !scope_fn::is_compiler_generated(f, var)
+        && droppable_vector(nm, b, scope_fn::tp(f, var)) {
+        buffers: vector<integer> = [];
+        buffers_of(b, f, inner, buffers);
+        bound = bound_by(f, inner, var);
+        // The holders are `var` itself now: it views the buffers they viewed.
+        deps: vector<integer> = [for d in scope_fn::deps(f, var) if !scope_fn::fn_label(f, d).starts_with("__ncc_") { d }];
+        for buffer in buffers {
+          if !scope_fn::has(deps, buffer) {
+            deps += [buffer];
+          }
+        }
+        f.variables[var].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, var), deps)];
+        return ir::NdInsert { items: bound };
+      }
+      if scope_fn::unspan(inner) is NdTuple {
+        return ir::NdSet { var: var, inner: bind_members(nm, b, f, scope_fn::tp(f, var), inner) };
+      }
+    },
+    _ => {}
+  }
+  result = reader_result(b, f, node);
+  if result == null {
+    return node;
+  }
+  before = nm.count;
+  read = name_args(nm, b, f, node, false);
+  if nm.count == before {
+    return node;
+  }
+  body: vector<ir::Node> = [for v in nm.declared { scope_fn::v_set(v, ir::NdNull) }];
+  nm.declared = [];
+  body += [read];
+  ir::NdBlock { block: [ir_pass_tree::block("read answer", body, result, 0)] }
+}
+
+// `@FR-T-Cons` — a tuple local's vector member has a local of its own, which the member's type
+// names; an answer under a `!` or a `??` is bound to it as a bare call's is.
+fn bind_members(nm: Namer, b: ir::Bundle, f: ir::Function, tuple: ir::TypeT, value: ir::Node) -> ir::Node {
+  types = match scope_fn::base(tuple) { TyTuple { elems } => elems, _ => [] };
+  match value {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: bind_members(nm, b, f, tuple, inner) },
+    NdTuple { items } => ir::NdTuple { items: [for m in items { if m#index < len(types) { bind_member(nm, b, f, types[m#index]!, m) } else { m } }] },
+    _ => value
+  }
+}
+
+fn bind_member(nm: Namer, b: ir::Bundle, f: ir::Function, t: ir::TypeT, member: ir::Node) -> ir::Node {
+  match scope_fn::unspan(member) {
+    NdTuple => bind_members(nm, b, f, t, member),
+    NdBlock { block } => {
+      deps = own::depend_of(t);
+      if !is_holder_block(block[0].name) || len(deps) != 1 {
+        return member;
+      }
+      holder = deps[0]!;
+      own_type = answer_type(nm, b, f, member);
+      if own_type == null || scope_fn::is_compiler_generated(f, holder) || scope_fn::is_argument(f, holder) {
+        return member;
+      }
+      f.variables[holder].type_def = [own_type];
+      ir::NdInsert { items: bound_by(f, member, holder) + [ir::NdVar { n: holder }] }
+    },
+    _ => member
+  }
+}
+
+// Is `value` a `!` or a `?? return` over a choice, each arm of which a call delivers?  Bound as one
+// value, no buffer names what the local holds.
+fn is_choice_of_calls(nm: Namer, b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => {
+      if block[0].name != "ncr" || len(block[0].operators) == 0 {
+        return false;
+      }
+      one_call = match scope_fn::unspan(block[0].operators[0]!) {
+        NdSet { inner } => scope_backings::call_buffer_of(inner, f) >= 0,
+        _ => false
+      };
+      !one_call && answer_type(nm, b, f, value) != null
+    },
+    _ => false
+  }
+}
+
+// The type of a call that reads its arguments and keeps nothing of them, or null.
+fn reader_result(b: ir::Bundle, f: ir::Function, node: ir::Node) -> ir::TypeT? {
+  match scope_fn::unspan(node) {
+    NdCall { def_nr } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      // The text read out of an element is copied before the element goes.
+      if name == "OpAppendText" || name == "OpFormatText" {
+        return ir::TyVoid;
+      }
+      result = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+      if is_scalar(result) || (result is TyVoid && binds::loft_defined(b, def_nr)) {
+        return scope_fn::without_deps(result);
+      }
+    },
+    NdCallRef { var } => match scope_fn::base(scope_fn::tp(f, var)) {
+      TyFunction { result } => if is_scalar(result) || result is TyVoid {
+        return scope_fn::without_deps(result);
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  null
+}
+
+// Bind each droppable vector answer below the arguments of `node` to a local, where it stands: what
+// is evaluated ahead of it stays ahead of it.  `inside`: `node` stands in a block of its own, which
+// ends before the reader does.
+fn name_args(nm: &Namer, b: ir::Bundle, f: ir::Function, node: ir::Node, inside: boolean) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: name_args(nm, b, f, inner, inside) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { name_arg(nm, b, f, a, inside) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { name_arg(nm, b, f, a, inside) }] },
+    NdIf { cond, t, f: other } => {
+      then = name_arg(nm, b, f, t, true);
+      els = name_arg(nm, b, f, other, true);
+      ir::NdIf { cond: cond, t: then, f: els }
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      last = len(ops) - 1;
+      // The subject of a `!` or a `??` is read through its holder.
+      holds = is_holder_block(block[0].name);
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, [for op in ops {
+        first = if op#index == 0 && holds { name_subject(nm, b, f, op) } else { op };
+        if op#index == last { name_arg(nm, b, f, first, true) } else { first }
+      }])] }
+    },
+    _ => node
+  }
+}
+
+fn name_subject(nm: &Namer, b: ir::Bundle, f: ir::Function, op: ir::Node) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: name_subject(nm, b, f, inner) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: name_arg(nm, b, f, inner, true) },
+    _ => op
+  }
+}
+
+fn name_arg(nm: &Namer, b: ir::Bundle, f: ir::Function, arg: ir::Node, inside: boolean) -> ir::Node {
+  t = answer_type(nm, b, f, arg);
+  if t != null {
+    nm.count += 1;
+    v = scope_fn::add_temp_var(f, "arg#{nm.count}", t);
+    if inside {
+      nm.declared += [v];
+    }
+    return ir::NdInsert { items: bound_by(f, arg, v) + [ir::NdVar { n: v }] };
+  }
+  reads_on = match scope_fn::unspan(arg) {
+    NdCall { def_nr } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      name == "OpGetText" || binds::loft_defined(b, def_nr) || len([for p in PROJECTIONS if p == name { p }]) > 0
+    },
+    NdCallRef => true,
+    NdIf => true,
+    NdBlock { block } => block[0].name != "Object" && block[0].name != "Vector" && block[0].name != "read answer",
+    _ => false
+  };
+  if reads_on { name_args(nm, b, f, arg, inside) } else { arg }
+}
+
+// The type of a local that names `value`, where that is a droppable vector its calls deliver.
+fn answer_type(nm: Namer, b: ir::Bundle, f: ir::Function, value: ir::Node) -> ir::TypeT? {
+  buffers: vector<integer> = [];
+  if !buffers_of(b, f, value, buffers) || len(buffers) == 0 {
+    return null;
+  }
+  t = scope_fn::tp(f, buffers[0]!);
+  if !droppable_vector(nm, b, t) {
+    return null;
+  }
+  scope_inline_returns::with_deps(scope_fn::base(t), buffers)
+}
+
+// The buffers `value` is delivered through; false where some path answers anything else.
+fn buffers_of(b: ir::Bundle, f: ir::Function, value: ir::Node, out: &vector<integer>) -> boolean {
+  match scope_fn::unspan(value) {
+    NdCall { def_nr } => {
+      buffer = scope_backings::call_buffer_of(value, f);
+      // (A read of the buffer, `OpLengthVector(__ref_1)`, is handed it as well.)
+      ret = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
+      if buffer < 0 || !(scope_fn::base(ret) is TyVector) || own::returns_borrowed_view(b.data.definitions[def_nr]!) {
+        return false;
+      }
+      out += [buffer];
+      true
+    },
+    NdIf { t, f: other } => buffers_of(b, f, t, out) && buffers_of(b, f, other, out),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 0 || block[0].name == "Object" {
+        return false;
+      }
+      tail = ops[len(ops) - 1]!;
+      if !is_holder_block(block[0].name) {
+        return buffers_of(b, f, tail, out);
+      }
+      match scope_fn::unspan(ops[0]!) {
+        NdSet { var, inner } => buffers_of(b, f, inner, out) && arms_of(b, f, tail, var, out),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// The arms of a `??`: its holder, or a call.
+fn arms_of(b: ir::Bundle, f: ir::Function, tail: ir::Node, holder: integer, out: &vector<integer>) -> boolean {
+  match scope_fn::unspan(tail) {
+    NdVar { n: v } => v == holder,
+    NdIf { t, f: other } => arms_of(b, f, t, holder, out) && arms_of(b, f, other, holder, out),
+    _ => buffers_of(b, f, tail, out)
+  }
+}
+
+// `v = value` as statements, each call of `value` (`buffers_of`) bound by a `Set` of its own: a
+// holder is `v` itself, and a choice writes the bind out into its arms.
+fn bound_by(f: ir::Function, value: ir::Node, v: integer) -> vector<ir::Node> {
+  match scope_fn::unspan(value) {
+    NdIf { cond, t, f: other } => {
+      then = sunk_arm(f, t, v);
+      els = sunk_arm(f, other, v);
+      [ir::NdIf { cond: cond, t: then, f: els }]
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      out: vector<ir::Node> = [];
+      if len(ops) == 0 {
+        return out;
+      }
+      holder = -1;
+      for op in ops[..len(ops) - 1] {
+        subject = if holder < 0 && is_holder_block(block[0].name) { scope_fn::unspan(op) } else { ir::NdNull };
+        match subject {
+          NdSet { var, inner } => {
+            holder = var;
+            out += bound_by(f, inner, v);
+          },
+          _ => { out += [op]; }
+        }
+      }
+      out += bound_by(f, ops[len(ops) - 1]!, v);
+      if holder < 0 {
+        return out;
+      }
+      views_now_name(f, holder, v);
+      [for op in out { scope_loop_names::rename_all(op, holder, v) }]
+    },
+    // The holder: `v` has it already.
+    NdVar => [],
+    _ => [scope_fn::v_set(v, value)]
+  }
+}
+
+fn sunk_arm(f: ir::Function, arm: ir::Node, v: integer) -> ir::Node {
+  ir::NdBlock { block: [ir_pass_tree::block("sunk arm", bound_by(f, arm, v), ir::TyVoid, 0)] }
+}
+
+// What viewed the holder `h` views `v`, which took its place.
+fn views_now_name(f: ir::Function, h: integer, v: integer) {
+  for x in 0..scope_fn::count(f) {
+    deps = scope_fn::deps(f, x);
+    if x != v && x != h && scope_fn::has(deps, h) {
+      f.variables[x].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, x), [for d in deps { if d == h { v } else { d } }])];
+    }
+  }
+}
+
+// A block that takes a value into a holder first and answers the holder.
+fn is_holder_block(name: text) -> boolean {
+  name == "ncr" || name == "ncc" || name == "inline_container"
+}

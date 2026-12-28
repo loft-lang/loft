@@ -24,6 +24,7 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use walk_view;
 use ir_pass_tree;
 use own;
 use opt_vr_leaves;
@@ -35,7 +36,6 @@ use scope_closure_keep;
 use scope_fn;
 use scope_loop_names;
 use scope_move_elide;
-use scope_place_result;
 
 struct Cut {
   get_field: integer,
@@ -230,7 +230,7 @@ fn cut(b: ir::Bundle, ops: vector<ir::Node>, q: integer, f: ir::Function, c: Cut
     at = behind_last_bind(out[..k], q, f, c);
     elem = match scope_fn::base(scope_fn::tp(f, q)) { TyVector { inner } => inner, _ => ir::TyVoid };
     wv = scope_args::wrapper_of(b, elem);
-    if at >= 0 && wv != null && scope_place_result::heap_def_nr(elem) >= 0 && !viewed_across(out, at, q, f) {
+    if at >= 0 && wv != null && walk_view::heap_def_nr(elem) >= 0 && !viewed_across(out, at, q, f) {
       w = backing(f, wv!.wrapper);
       head = apart(out[..at], q, f, c);
       move = moved_into(b, q, head.local, wv!, w, elem, f);
@@ -271,7 +271,7 @@ fn lent_until(b: ir::Bundle, ops: vector<ir::Node>, leaves: integer, q: integer,
   at = behind_last_bind(ops[..leaves], q, f, c);
   elem = match scope_fn::base(scope_fn::tp(f, q)) { TyVector { inner } => inner, _ => ir::TyVoid };
   wv = scope_args::wrapper_of(b, elem);
-  if at < 0 || wv == null || scope_place_result::heap_def_nr(elem) < 0 || viewed_across(ops, at, q, f) {
+  if at < 0 || wv == null || walk_view::heap_def_nr(elem) < 0 || viewed_across(ops, at, q, f) {
     return null;
   }
   w = backing(f, wv!.wrapper);
@@ -512,8 +512,8 @@ pub fn lending_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector
 }
 
 fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { lending_walk(b, f, inner, set_ref, out); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == set_ref && len(args) > 2 {
       w = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
       q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
@@ -528,8 +528,22 @@ fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, o
     },
     _ => {}
   }
-  for k in scope_fn::children(u) {
-    lending_walk(b, f, k, set_ref, out);
+  match n {
+    NdCall { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdCallRef { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdBlock { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdLoop { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdInsert { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdTuple { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdParallel { arms } => for kid in arms { lending_walk(b, f, kid, set_ref, out); },
+    NdSet { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdReturn { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdDrop { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdYield { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdTuplePut { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdIf { cond: when, t: yes, f: no } => { lending_walk(b, f, when, set_ref, out); lending_walk(b, f, yes, set_ref, out); lending_walk(b, f, no, set_ref, out); },
+    NdIter { create, next, init } => { lending_walk(b, f, create, set_ref, out); lending_walk(b, f, next, set_ref, out); lending_walk(b, f, init, set_ref, out); },
+    _ => {}
   }
 }
 
@@ -812,7 +826,7 @@ pub fn backing(f: ir::Function, wrapper: integer) -> integer {
 // is written.  A nullable vector's null is carried along.
 fn moved_into(b: ir::Bundle, q: integer, p: integer, wv: scope_args::Wrapper, w: integer, elem: ir::TypeT, f: ir::Function) -> ir::Node {
   copy = if scope_fn::tp(f, q) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
-  row = b.data.definitions[scope_place_result::heap_def_nr(elem)]!.known_type;
+  row = b.data.definitions[walk_view::heap_def_nr(elem)]!.known_type;
   ir::NdInsert { items: [
     scope_fn::op(b, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: wv.row }]),
     ir::NdSet { var: q, inner: scope_fn::op(b, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, ir::NdInt { n: wv.vec_row }]) },

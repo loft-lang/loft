@@ -239,13 +239,7 @@ pub(super) fn escaping_record_holds(
         return false;
     }
     let name = function.name(witness);
-    data.def(d_nr).returned().depend().iter().any(|raw| {
-        let crate::data::DepEntry::CalleeFrame(w) = crate::data::DepEntry::decode(*raw) else {
-            return false;
-        };
-        if w >= function.count() {
-            return false;
-        }
+    (0..function.count()).any(|w| {
         let Type::Reference(record, _) = function.tp(w) else {
             return false;
         };
@@ -259,7 +253,9 @@ pub(super) fn escaping_record_holds(
         // capture it does not follow — a record `Enum`, whose attribute is not a `Reference` —
         // is adopted for the free-suppression's purposes and freed by nobody, so the frame's
         // release is still the only one.
-        a != usize::MAX && capture_attr_is_cascade_relevant(data, record, a)
+        a != usize::MAX
+            && capture_attr_is_cascade_relevant(data, record, a)
+            && super::capture_adoption::record_store_leaves_frame(data, function, d_nr, w)
     })
 }
 
@@ -509,10 +505,15 @@ pub(crate) fn capture_build_backings(
             match crate::use_analysis::view_root_slots(data, rhs).as_deref() {
                 Some([root]) if bind_views_root(function, *v, rhs, *root) => {
                     let holder = store_holder(&latest, *root);
-                    latest.insert(*v, holder);
+                    // A root that is itself a view releases nothing: the store the build adopts is
+                    // released by the local at the end of what it views (`m = many(7)[0]!; w =
+                    // m.i.xs` reads the call's buffer, `@FR-H-FreeTwice`).
+                    let releases = backing_chain(function, holder).last().copied();
+                    latest.insert(*v, releases.unwrap_or(holder));
                     root_now = Some(
                         root_of
-                            .get(&holder)
+                            .get(root)
+                            .or_else(|| root_of.get(&holder))
                             .copied()
                             .unwrap_or((holder, *generation.get(&holder).unwrap_or(&0))),
                     );
@@ -600,7 +601,14 @@ pub(crate) fn capture_build_backings(
                 if super::witness::is_value_branch(rhs) {
                     out.branch_bound.insert(*v);
                 }
-                join_arm_stores(rhs, function, data)
+                // A copy of a place read out of a choice (`c = b.t?.v`) is no arm of it.
+                if function.materialised_views.contains(v)
+                    && matches!(rhs.unspan(), Value::Call(..))
+                {
+                    Vec::new()
+                } else {
+                    join_arm_stores(rhs, function, data)
+                }
             } else {
                 Vec::new()
             };
@@ -628,6 +636,10 @@ pub(crate) fn capture_build_backings(
             }
             let mut bufs = Vec::new();
             adopted_work_refs(rhs, function, data, &mut bufs);
+            // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the
+            // local is that store's one name (loft#3239).
+            let moved = super::scan_set::moved_join_holders(rhs, function);
+            bufs.retain(|b| !moved.contains(b));
             if bufs.is_empty() {
                 minted.remove(v);
             } else {
@@ -1454,7 +1466,8 @@ pub(super) fn rebound_join_capture(builds: &CaptureBuilds, c: u16) -> bool {
 /// captures ask it, and the captured local cannot answer for either: one assigned again behind
 /// its build or built in a loop ([`rebound_join_capture`]), whose local names another store or
 /// null by then, and one whose build may not run, whose
-/// local names the arm that ran though no record holds it (loft#3118).  Every record that owns
+/// local names the arm that ran though no record holds it (loft#3118).  Nor can one whose block has
+/// `ended`: `r = { c = …; f = fn() { c.x }; f() }` (loft#3198).  Every record that owns
 /// the capture is listed: each holds the store the local named at its own build.  One that stays
 /// in the frame only borrows a capture bound again behind it (`mark_borrowed_captures`), so there
 /// the frame's plain release stands.
@@ -1467,6 +1480,7 @@ pub(super) fn join_capture_slots(
     d_nr: u32,
     built_with: &CaptureBuilds,
     v: u16,
+    ended: impl Fn(u16) -> bool,
 ) -> Vec<(u16, u16)> {
     let rebound = (0..function.next_var()).find(|&c| {
         c != v
@@ -1482,7 +1496,18 @@ pub(super) fn join_capture_slots(
     }
     let Some(c) = rebound.or_else(|| {
         join_capture_witness(data, function, built_with, v)
-            .filter(|&c| adoption_build_is_conditional(function, built_with, c))
+            .filter(|&c| ended(c) || adoption_build_is_conditional(function, built_with, c))
+            .or_else(|| {
+                // The buffer of a literal the capture took: a local that is still there answers
+                // for it (`pair_literal_buffers`), and one whose block has ended cannot
+                // (loft#3239).
+                built_with
+                    .buffer_adopted
+                    .get(&v)?
+                    .iter()
+                    .map(|&(_, c)| c)
+                    .find(|&c| ended(c) && captured_adopter_released(data, function, built_with, c))
+            })
     }) else {
         return Vec::new();
     };
@@ -1559,6 +1584,9 @@ pub(super) fn rebound_capture_slots(
 /// loft#1721), else a value branch's per-arm constructions ([`construction_work_refs`]).
 /// Read off the assignment, so it stays true of the build it reaches however often the
 /// destination is assigned afterwards.  loft#1725.
+///
+/// A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
+/// the bind, and the destination owns whichever store ran (loft#3239).
 fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
     rhs.walk(&mut |node: &Value| {
@@ -1586,6 +1614,10 @@ fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
         if (branch || !out.is_empty()) && !out.contains(&a) {
             out.push(a);
         }
+    }
+    let moved = super::scan_set::moved_join_holders(rhs, function);
+    if out.iter().all(|a| moved.contains(a)) {
+        out.clear();
     }
     out
 }
@@ -2210,6 +2242,16 @@ pub(super) fn viewed_without_a_backing(
         && backing_chain(function, c).contains(&v)
 }
 
+/// The locals whose stores the capture `c` may have handed to a record: `c` itself, the backing
+/// of each of its builds and each arm of a choice it was bound to.
+pub(super) fn capture_stores(builds: &CaptureBuilds, c: u16) -> Vec<u16> {
+    let mut out = vec![c];
+    out.extend(builds.backing.get(&c).copied());
+    out.extend(builds.backings_at_builds.get(&c).into_iter().flatten());
+    out.extend(builds.join_arms_at_build.get(&c).into_iter().flatten());
+    out
+}
+
 /// Release `v`'s store unless the closure record in `record` was built.
 ///
 /// `@FR-L-CapOwn` — the store is freed ONCE, and where the build is conditional only the run
@@ -2466,13 +2508,14 @@ pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usi
 }
 
 /// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
-/// template it is an instance of (a template's lambdas were laid out under the template).
-fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
-    let d = data.fn_def_nr(function);
-    if d == u32::MAX {
-        return [u32::MAX; 2];
-    }
-    [d, data.def(d).instance_of]
+/// template it is an instance of (a template's lambdas were laid out under the template), or
+/// the function an arm of a `parallel` block was taken from (`scopes::arm_bodies`).
+fn frame_ids(data: &Data, function: &Function) -> Vec<u32> {
+    let known = |d: u32| (d != u32::MAX).then_some(d);
+    std::iter::successors(known(data.fn_def_nr(function)), |&d| {
+        known(data.def(d).instance_of)
+    })
+    .collect()
 }
 
 /// loft#2886, `@FR-L-CapOwn` — the attribute of closure record `record` that holds capture
@@ -2482,11 +2525,9 @@ fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
 /// frame that fills it; every other capture's slot is its name.
 pub(crate) fn capture_slot(data: &Data, function: &Function, record: u32, name: &str) -> usize {
     for f in frame_ids(data, function) {
-        if f != u32::MAX {
-            let a = data.attr(record, &format!("f{f}__{name}"));
-            if a != usize::MAX {
-                return a;
-            }
+        let a = data.attr(record, &format!("f{f}__{name}"));
+        if a != usize::MAX {
+            return a;
         }
     }
     data.attr(record, name)

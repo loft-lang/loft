@@ -341,20 +341,7 @@ fn named_in(n: &Value) -> Vec<u16> {
 
 /// The local the node itself names, its children apart.
 pub(super) fn mentioned(n: &Value) -> Option<u16> {
-    match n {
-        Value::Var(v)
-        | Value::Set(v, _)
-        | Value::CallRef(v, _)
-        | Value::FnRef(_, v, _)
-        | Value::FnRefDnr(v)
-        | Value::TupleGet(v, _)
-        | Value::TuplePut(v, _, _)
-        | Value::Iter(v, ..) => Some(*v),
-        // The walk reaches the node under a `Span` by itself.
-        Value::Span(..) => None,
-        // Every other node names no local, or only through a child.
-        _ => None,
-    }
+    n.frame_var()
 }
 
 /// [`mentioned`], to write.

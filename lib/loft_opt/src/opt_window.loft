@@ -8,6 +8,7 @@
 // for its trips, the length written back at the loop's one exit.
 
 use ir;
+use own;
 use binds;
 use cgen_types;
 use el_ir;
@@ -259,7 +260,7 @@ fn vector_elem(t: ir::TypeT, hit: &boolean) -> ir::TypeT {
 fn scalar_vector(t: ir::TypeT) -> boolean {
   hit = false;
   e = vector_elem(t, hit);
-  hit && opt_writes::is_scalar(e)
+  hit && own::is_scalar(e)
 }
 
 // `scalar_vector_apart`: two vectors of scalars whose elements are stored differently — never
@@ -269,7 +270,7 @@ fn scalar_vector_apart(a: ir::TypeT, c: ir::TypeT) -> boolean {
   ea = vector_elem(a, ha);
   hc = false;
   ec = vector_elem(c, hc);
-  ha && hc && opt_writes::is_scalar(ea) && opt_writes::is_scalar(ec) && !same_storage(ea, ec)
+  ha && hc && own::is_scalar(ea) && own::is_scalar(ec) && !same_storage(ea, ec)
 }
 
 // `names_beside_file_reads`: does `n` name `x` anywhere but as the file of a scalar read?
@@ -283,7 +284,7 @@ fn names_beside_file_reads(b: ir::Bundle, d: ir::Definition, n: ir::Node, x: int
           NdCall { def_nr: c, args: inner } => {
             if def_name(b, c) == "OpCreateStack" && len(inner) > 0 {
               t = loop_shape::var_of(loop_shape::unspan(inner[0]));
-              scalar = t >= 0 && t < len(d.variables.variables) && opt_writes::is_scalar(d.variables.variables[t]!.type_def[0] ?? ir::TyVoid);
+              scalar = t >= 0 && t < len(d.variables.variables) && own::is_scalar(d.variables.variables[t]!.type_def[0] ?? ir::TyVoid);
             }
           },
           _ => {},
@@ -389,7 +390,7 @@ fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vec
     if facts != null && opt_facts::enabled() && x != root && opt_facts::distinct(b, facts, x, root) {
       continue;
     }
-    if x == root || opt_writes::is_scalar(tp) || (cgen_types::base(tp) is TyText) || opt_hoist::owned_local(d, x) || (v.argument && !root_is_retbuf) {
+    if x == root || own::is_scalar(tp) || (cgen_types::base(tp) is TyText) || opt_hoist::owned_local(d, x) || (v.argument && !root_is_retbuf) {
       continue;
     }
     // A view of a plain no-heap record reads fields, never a length.

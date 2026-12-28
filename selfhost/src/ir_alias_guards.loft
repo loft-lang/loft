@@ -74,8 +74,23 @@ fn collect_guards(n: ir::Node, guarded: integer, distinct: integer, present: int
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    collect_guards(ch, guarded, distinct, present, out);
+  match n {
+    NdSpan { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdSet { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdReturn { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdDrop { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdYield { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdTuplePut { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdIf { cond, t, f: e } => { collect_guards(cond, guarded, distinct, present, out); collect_guards(t, guarded, distinct, present, out); collect_guards(e, guarded, distinct, present, out); },
+    NdIter { create, next, init } => { collect_guards(create, guarded, distinct, present, out); collect_guards(next, guarded, distinct, present, out); collect_guards(init, guarded, distinct, present, out); },
+    NdCall { args } => { for ch in args { collect_guards(ch, guarded, distinct, present, out); } },
+    NdCallRef { args } => { for ch in args { collect_guards(ch, guarded, distinct, present, out); } },
+    NdInsert { items } => { for ch in items { collect_guards(ch, guarded, distinct, present, out); } },
+    NdTuple { items } => { for ch in items { collect_guards(ch, guarded, distinct, present, out); } },
+    NdParallel { arms } => { for ch in arms { collect_guards(ch, guarded, distinct, present, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_guards(ch, guarded, distinct, present, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { collect_guards(ch, guarded, distinct, present, out); } },
+    _ => {}
   }
 }
 

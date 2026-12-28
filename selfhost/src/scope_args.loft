@@ -23,7 +23,7 @@ use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
 use opt_names;
-use opt_writes;
+use opt_lease;
 use lower;
 use scope_handoff;
 use scope_backings;
@@ -63,8 +63,7 @@ pub fn def_returned(b: ir::Bundle, d: integer) -> ir::TypeT {
 
 // The name of definition `d`, "" for none.
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // A value no release is ever owed for, nor a store: a scalar, or a text.
@@ -407,7 +406,7 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
     if bound != scope_fn::NONE && bound >= 0 {
       return no_bind();
     }
-    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given!), [])), elem: 0 };
+    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given!), [])), elem: 0 };
   }
   d = b.data.definitions[d_nr];
   if d == null || !binds::loft_defined(b, d_nr) {
@@ -422,6 +421,16 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
   };
   if t is TyVoid {
     return no_bind();
+  }
+  // `@FR-B-RefType-Return`, `@FR-H-DropOnce` — a call that answers a place binds as that place
+  // does.  A record with a drop hook and no copy of its own stays a view: a temp copied from
+  // it runs the hook of a record its owner still holds (loft#3185).
+  // `LOFT_NO_LENT_ANSWER_COPY=1` copies it.
+  if d!.returned_ref && env_variable("LOFT_NO_LENT_ANSWER_COPY") == null {
+    r = match t { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+    if r >= 0 && opt_names::drop_cascade_nr(b, r) != opt_names::NONE && !opt_lease::leases_whole(b, r) {
+      return no_bind();
+    }
   }
   match scope_scan::ownership(s, b, tail) {
     Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 } } else { no_bind() },
@@ -644,7 +653,8 @@ pub fn pre_make_loop_arm_lifts(s: scope_scan::Scopes, b: ir::Bundle, lp: ir::Blo
 }
 
 fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Function) {
-  match scope_fn::unspan(node) {
+  match node { NdSpan { inner } => { walk_pre_lift(s, b, inner, f); return; }, _ => {} }
+  match node {
     NdSet { var: ov, inner: rhs } => {
       v = scope_scan::mapped(s, ov);
       home = scope_scan::get(s.var_scope, v);
@@ -667,8 +677,22 @@ fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Fu
     },
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    walk_pre_lift(s, b, c, f);
+  match node {
+    NdCall { args: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdCallRef { args: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_pre_lift(s, b, kid, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_pre_lift(s, b, kid, f); },
+    NdInsert { items: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdTuple { items: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdParallel { arms: kids } => for kid in kids { walk_pre_lift(s, b, kid, f); },
+    NdSet { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdReturn { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdDrop { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdYield { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdTuplePut { inner: sub } => { walk_pre_lift(s, b, sub, f); },
+    NdIf { cond: when, t: yes, f: no } => { walk_pre_lift(s, b, when, f); walk_pre_lift(s, b, yes, f); walk_pre_lift(s, b, no, f); },
+    NdIter { create: made, next: walked, init: start } => { walk_pre_lift(s, b, made, f); walk_pre_lift(s, b, walked, f); walk_pre_lift(s, b, start, f); },
+    _ => {}
   }
 }
 
@@ -1927,7 +1951,7 @@ fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -
 
 fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
   p = b.data.definitions[d]!.attributes[k];
-  p != null && opt_writes::is_scalar(p!.typedef[0] ?? ir::TyVoid)
+  p != null && own::is_scalar(p!.typedef[0] ?? ir::TyVoid)
 }
 
 // The answer a header carries for `d` (`vector_writes`): each parameter `k` whose vector the body

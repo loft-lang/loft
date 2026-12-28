@@ -709,7 +709,7 @@ return response.to_json_pretty();
 | Expression | Description |
 |---|---|
 | `"{value:j}"` | Serialise any struct/enum/vector to JSON text |
-| `Type.parse(text)` | Parse JSON or loft-native text into a struct; `Type.parse(JsonValue)` is the staged form.  Refused for a struct with a bare enum field and no default — parse with `text as Type?`, which answers null when such a field is left out or a value does not fit |
+| `Type.parse(text)` | Parse JSON or loft-native text into a struct; `Type.parse(JsonValue)` is the staged form.  A field the text leaves out takes its default (an enum field its first variant).  `text as Type?` answers null when a value does not fit |
 | `vector<T>.parse(text)` | Parse a JSON array into an iterable vector |
 | `record#errors` | The errors of the `Type.parse(…)` call that built `record`, as a `vector<text>` with one entry per value that did not fit — the one-step `Type.parse(text)` and the staged `Type.parse(json_parse(text))` form alike, every mismatch, the misfit field left at its default; empty after a success, unchanged by a read, and carried with the whole value (@C148) |
 

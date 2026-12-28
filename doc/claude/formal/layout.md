@@ -119,7 +119,9 @@ can measure differently in two programs. A store written by one program is reada
               other narrow alias hold their whole width and take the DEFAULT.  Where the language can
               demand the author say what an unfitting value becomes it refuses instead; where it
               cannot — the compound step `x += n`, whose written-out form IS refused — the
-              default is the fallback and the `narrow-fallback` advice says so.
+              default is the fallback and the `narrow-fallback` advice says so.  A DOCUMENT's
+              number has no author to ask either: outside the declared range it is a misfit, whether
+              or not the width codes it, and the field's row carries that range (`Field::range`).
   (L-Narrow-Enc) a width does NOT determine how its bytes decode.  At 2 and 4 bytes a
               non-negative range running past the signed maximum stores UNSIGNED, and its `τ?`
               form reserves the TOP code for absence; a signed range stores two's-complement and
@@ -523,6 +525,29 @@ build is refused by this rule or converted by the upgrade map
                       conversion a carried field takes; a field of O the stored record lacks
                       takes the value a constructor gives an omitted field (O's default),
                       never a value from another field.  O holds no reference.
+  (L-Upgrade-Null)    a value T declares without `?`, stored with one — a field, the elements
+                      of a list at any level, a member of a tuple: a stored value is carried, and
+                      a stored null becomes the default, the value a constructor gives an omitted
+                      field (its declared `= expr`, else the type's zero, for an enum the
+                      variant of D-Enum; for `S?` to `S` the struct with its defaults).  This needs no routine, and holds for a store of
+                      any release, also where the two layouts are otherwise equal (`integer?` and
+                      `integer` are one layout): such a store is converted, not read raw, and one
+                      that lost no `?` is read raw as before.  An O that declares the field with
+                      `?` reads the null in old, and what the routine writes stands; a routine
+                      that never writes the field is warned about where it is written.
+                      Where the type has no default (an enum none of whose variants comes to an
+                      end, D-Enum) and the field declares none, a store that holds such a null is
+                      refused by the field's name, unless a routine runs on its record.  The row
+                      of a stored reference allows null whatever its field declares, so it keeps
+                      one.  The `?` of a list's elements is the sidecar's `elements=` fact; a
+                      store without it is judged by its layout alone.
+                      A loader that reads page by page does the same to each entry it copies,
+                      before it is filed, where the two layouts are otherwise equal.  It runs no
+                      expression, so where an entry asked for needs a default that is computed,
+                      the whole load is refused by the field's name before anything is filed; the
+                      way out is to load the store whole and save it again.  Entries that need
+                      none load.
+                      Why: an old store stays readable without a routine (@C216).
   (L-Upgrade-Source)  a project baseline records, per computed field (a default that reads
                       the record), the stored fields it reads — through nested structs too —
                       and the release that first recorded that line, carried across later
@@ -585,7 +610,7 @@ falsifier ([@PLN97](../plans/97-layout-contract/README.md)):
   spanning every storage kind. Any change is a red diff; proven to fail on a #477-class
   perturbation. The **coverage audit** (exhaustive over `Parts`) keeps a new storage kind from
   slipping in unpinned.
-- **`L-Release` / `L-Upgrade-Routine` / `L-Upgrade-Old`** — `tests/store_upgrade.rs`, the
+- **`L-Release` / `L-Upgrade-Routine` / `L-Upgrade-Old` / `L-Upgrade-Null`** — `tests/store_upgrade.rs`, the
   `cell_a_*` step-9 cells: a store two releases back converted through the routine on every
   element and on the root, read by `store_load` and after `loft layout upgrade`, both backends;
   the same change refused without a routine, naming the release; a store that already took a

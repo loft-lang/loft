@@ -61,3 +61,15 @@ fn test_a_name_newer_than_the_floor() {
 fn test_a_registry_dependency_is_handed_back() {
   holds("[dependencies]\nserver = \">=0.7\"\nown = {{ path = \"../own\" }}\n", "2:1 wants server\n");
 }
+
+// A constraint reaches a version by a lower bound, in any of its parts; an upper bound claims nothing.
+#test
+fn test_a_floor_reaches_a_version_by_its_lower_bound() {
+  v = "2026.10.1";
+  for yes in [">=2026.10.1", ">2026.10.1", "=2026.10.1", "2026.10.1", ">=2026.11", ">= 2027", "<2028, >=2026.10.1"] {
+    assert(manifest_judge::floor_reaches(yes, v), "{yes} reaches {v}");
+  }
+  for no in ["", "<2028", "<=2028.1.1", ">=2026.10.0", ">=2026.9.99", "2026", ">=", ">=2026.x", ">=2027.1.1.1"] {
+    assert(!manifest_judge::floor_reaches(no, v), "{no} does not reach {v}");
+  }
+}

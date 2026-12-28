@@ -99,8 +99,23 @@ fn find_sites(n: ir::Node, f: ir::Function, o: Ops, sites: vector<Site>) {
       sites += [a.site];
     }
   }
-  for c in scope_fn::children(n) {
-    find_sites(c, f, o, sites);
+  match n {
+    NdSpan { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdCall { args: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdCallRef { args: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find_sites(kid, f, o, sites); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find_sites(kid, f, o, sites); },
+    NdInsert { items: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdTuple { items: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdParallel { arms: kids } => for kid in kids { find_sites(kid, f, o, sites); },
+    NdSet { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdReturn { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdDrop { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdYield { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdTuplePut { inner: sub } => { find_sites(sub, f, o, sites); },
+    NdIf { cond: when, t: yes, f: no } => { find_sites(when, f, o, sites); find_sites(yes, f, o, sites); find_sites(no, f, o, sites); },
+    NdIter { create: made, next: walked, init: start } => { find_sites(made, f, o, sites); find_sites(walked, f, o, sites); find_sites(start, f, o, sites); },
+    _ => {}
   }
 }
 

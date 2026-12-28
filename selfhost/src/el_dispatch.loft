@@ -26,7 +26,30 @@ use el_ex_generic;
 use el_ex_base;
 use el_definitions;
 use diagnostics;
+use el_diag;
 use el_ex_substitute;
+
+// `identity` for an OPEN instance, bound to another template's variable: that variable is spelled by
+// its placeholder's name, `U#2`, alone (`i_3U#2_n_hole`) or as a tuple's member (`__tuple<integer,T#4>`).
+pub fn open_identity(e: el::El, t: ir::TypeT) -> text {
+  if el_types::type_var(e, el_types::base(t)) >= 0 {
+    return match el_types::base(t) { TyReference { n } => el::def(e, n).name, _ => "" };
+  }
+  match t {
+    TyTuple { elems } => {
+      parts: vector<text> = [];
+      for m in elems {
+        sp = open_identity(e, el_types::without_deps(m));
+        if sp == "" {
+          return "";
+        }
+        parts += [sp];
+      }
+      "__tuple<{join(parts, ",")}>"
+    },
+    _ => identity(e, t)
+  }
+}
 
 // `Data::identity_spelling`: what tells one type from another in a definition key — the alias
 // or the range of an integer with its forced width, a struct or an enum by its name, a vector by
@@ -1665,6 +1688,94 @@ fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
     }
   }
   true
+}
+
+// port: check_instance_shapes — `@FR-G-Mono`: an instance is what its hand-written twin would be, so
+// a type the twin could not declare is refused where the variable is bound: a keyed collection as a
+// vector element (@C114), a nullable tuple in a field or an element (@C119).  Reports the first of
+// `types` that holds one, before token `past`; true where none does.
+pub fn check_instance_shapes(e: el::El, types: vector<ir::TypeT>, past: integer) -> boolean {
+  seen: vector<integer> = [];
+  for t in types {
+    part = undeclarable_part(e, t, false, seen);
+    if part != null {
+      if el_ex_base::keyed_kind(part!) {
+        el_ex_base::refuse_keyed_element(e, part!, past);
+      } else {
+        el::error_past(e, past, el_diag::nullable_tuple_refusal(el_convert::source_type_name(e, part!)));
+      }
+      return false;
+    }
+  }
+  true
+}
+
+// port: check_named_instance — `check_instance_shapes` of a type instance the program names or builds,
+// reported before token `past`, where it is first met.
+pub fn check_named_instance(e: el::El, inst: integer, past: integer) {
+  if e.first_pass || inst < 0 || el_types::is_open_instance(e, inst) || e.refused_shapes.contains(inst) {
+    return;
+  }
+  if !check_instance_shapes(e, [el::def(e, inst).returned[0] ?? ir::TyVoid], past) {
+    e.refused_shapes += [inst];
+  }
+}
+
+// port: undeclarable_part — the part of `t` no declaration can spell: the tuple of a stored `(…)?`,
+// or a vector's keyed element.  `stored` is true inside a field or an element; a nullable tuple that
+// is only passed or answered is no stored form.
+fn undeclarable_part(e: el::El, t: ir::TypeT, stored: boolean, seen: &vector<integer>) -> ir::TypeT? {
+  match t {
+    TyOptional { inner } => {
+      ib = el_types::base(inner);
+      if stored {
+        if ib is TyTuple {
+          return ib;
+        }
+        if ib is TyReference { n } {
+          if el::def(e, n).name.starts_with("__tuple<") {
+            return ir::TyTuple { elems: [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] };
+          }
+        }
+      }
+      return undeclarable_part(e, inner, stored, seen);
+    },
+    TyRefVar { inner } => return undeclarable_part(e, inner, stored, seen),
+    TyVector { inner } => return if el_ex_base::keyed_kind(inner) { inner } else { undeclarable_part(e, inner, true, seen) },
+    TyTuple { elems } => {
+      for m in elems {
+        part = undeclarable_part(e, m, stored, seen);
+        if part != null {
+          return part;
+        }
+      }
+    },
+    TyReference { n } | TyEnum { n } => {
+      tuple = el::def(e, n).name.starts_with("__tuple<");
+      if (el::def(e, n).instance_of < 0 && !tuple) || el_types::is_open_instance(e, n) || seen.contains(n) {
+        return null;
+      }
+      seen += [n];
+      records = [n];
+      if t is TyEnum {
+        for d in e.b.data.definitions {
+          if d.parent == n {
+            records += [d#index];
+          }
+        }
+      }
+      for r in records {
+        for a in el::def(e, r).attributes {
+          part = undeclarable_part(e, a.typedef[0] ?? ir::TyVoid, !tuple || stored, seen);
+          if part != null {
+            return part;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  null
 }
 
 // port: check_satisfaction / satisfaction_messages — I6 (@FR-G-Sat): the concrete

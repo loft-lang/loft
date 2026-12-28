@@ -100,15 +100,29 @@ pub fn is_shared(b: ir::Bundle, held: Held, x: integer, f: ir::Function) -> bool
 }
 
 fn find(n: ir::Node, f: ir::Function, held: Held) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { find(inner, f, held); return; }, _ => {} }
+  match n {
     NdSet { var: x, inner } => if scope_fn::base(scope_fn::tp(f, x)) is TyFunction {
       given(held, x, inner, f);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    find(c, f, held);
+  match n {
+    NdCall { args: kids } => for kid in kids { find(kid, f, held); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, f, held); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, f, held); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, f, held); },
+    NdInsert { items: kids } => for kid in kids { find(kid, f, held); },
+    NdTuple { items: kids } => for kid in kids { find(kid, f, held); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, f, held); },
+    NdSet { inner: sub } => { find(sub, f, held); },
+    NdReturn { inner: sub } => { find(sub, f, held); },
+    NdDrop { inner: sub } => { find(sub, f, held); },
+    NdYield { inner: sub } => { find(sub, f, held); },
+    NdTuplePut { inner: sub } => { find(sub, f, held); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, f, held); find(yes, f, held); find(no, f, held); },
+    NdIter { create: made, next: walked, init: start } => { find(made, f, held); find(walked, f, held); find(start, f, held); },
+    _ => {}
   }
 }
 

@@ -503,7 +503,7 @@ fn holds_schema_type(b: ir::Bundle, t: ir::TypeT, tp: integer) -> boolean {
     TyOptional { inner } => return holds_schema_type(b, inner, tp),
     _ => {},
   }
-  if opt_writes::is_scalar(pl) || (pl is TyText) || (pl is TyBoolean) {
+  if own::is_scalar(pl) || (pl is TyText) || (pl is TyBoolean) {
     return false;
   }
   match pl {
@@ -595,7 +595,7 @@ fn native_writes_existing(b: ir::Bundle, d: ir::Definition, def: ir::Definition,
   }
   for a in def.attributes {
     at = a.typedef[0] ?? ir::TyVoid;
-    value = opt_writes::is_scalar(at) || (cgen_types::base(at) is TyText);
+    value = own::is_scalar(at) || (cgen_types::base(at) is TyText);
     if a.value_const || value {
       continue;
     }
@@ -798,10 +798,23 @@ fn has_yield(n: ir::Node) -> boolean {
   if n is NdYield {
     return true;
   }
-  for c in el_ir::children(n) {
-    if has_yield(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_yield(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_yield(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_yield(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_yield(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_yield(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_yield(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_yield(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_yield(kid) { return true; } },
+    NdSet { inner: sub } => { if has_yield(sub) { return true; } },
+    NdReturn { inner: sub } => { if has_yield(sub) { return true; } },
+    NdDrop { inner: sub } => { if has_yield(sub) { return true; } },
+    NdYield { inner: sub } => { if has_yield(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_yield(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_yield(when) { return true; } if has_yield(yes) { return true; } if has_yield(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_yield(made) { return true; } if has_yield(walked) { return true; } if has_yield(start) { return true; } },
+    _ => {}
   }
   false
 }

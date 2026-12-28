@@ -50,6 +50,33 @@ fn test_a_program_reaches_for_methods_types_and_bare_calls() {
   same(reached("struct K {{ names: sorted<Bag[key]>, w: Way }}\nfn f(a: Shape) -> Out {{\n  b = Lit {{ }};\n  c = Way2.Left;\n  d = Lone;\n}}\n"), "||Bag,Way,Shape,Out,Lit,Way2|");
 }
 
+// A library named before `::` is loaded without a `use`; what it answers is no builder of another.
+#test
+fn test_a_program_reaches_for_a_library_by_its_name() {
+  same(reached("fn f() {{ x = regex::find(\"a\", line); }}\n"), "regex|||");
+  same(reached("fn f() {{ print(\"hit at {{regex::find(p, s)}}\\n\"); }}\n"), "regex|||print");
+  // in the text of a string and in a comment it is no name
+  same(reached("// see regex::docs for more\nfn f() {{ s = \"path is a::b not a lib\"; }}\n"), "|||");
+  // a type's variant is no library
+  same(reached("fn f() {{ match c {{ Color::Red => 1, Shape::Box => 2 }} }}\n"), "|||");
+  // each once, in the order they are first named
+  same(reached("fn f() {{ a::x; b::y; a::z; }}\n"), "a,b|||");
+  same(reached("fn f() {{\n  if regex::matches(p, s) {{ println(\"{{time::now()}}\"); }}\n}}\n"), "regex,time|||println");
+}
+
+#test
+fn test_what_is_near_a_call_or_a_type_is_none() {
+  same(reached("fn f() {{ print(\"{{s.matches(p)}}\"); for i in 0..3 {{}} }}\n"), "|matches||print");
+  same(reached("// set(commented)\nfn main() {{\n  s = set([\"a\"]);\n  t = x.set(1);\n  u = script::set([]);\n  println(\"{{count(s)}} set(\");\n  c = '(';\n  v = keep (2);\n}}\npub fn count(s: Bag) -> integer {{ 1 }}\noperator to_text(self: Bag) -> text {{ \"\" }}\n"), "script|set|Bag|set,println,keep");
+  // a comparison before a bracket is no call of what stands before it
+  same(reached("fn put < T > (self: vector<T>, s: vector<T>) {{ }}\nfn get<T: Ordered>(self: vector<T>) -> T {{ self[0] }}\nfn make<T>(n: integer) -> vector<T> {{ [] }}\nfn main() {{ v.put(w); w.get(); m = make(2); b = a < c (d); }}\n"), "||T,Ordered|c");
+  // every place a type can stand, and three that only look like one
+  same(reached("// c: Commented = 1\nfn f(a: Alpha, n: integer) -> Beta? {{ x = (\"g: Quoted\" as Gamma); d = Delta {{ k: 1 }}; e = Epsilon.One; v: vector<Zeta> = []; lower {{}} Theta }}\n"), "||Alpha,Beta,Gamma,Delta,Epsilon,Zeta|");
+  // a letter that starts no name is stepped over
+  same(reached("fn f(a: Alpha) {{ ä = 1; x → Beta; c: Gamma = 1; }}\n"), "||Alpha,Gamma|");
+  same(reached("enum Mode {{ Idle, Run {{ to: Path, n: integer }}, Halt }}\npub enum G<T> {{ Stop, Go {{ v: T }} }}\nenum Plain {{ A, B }};\nfn f() {{ x = Idle {{ }}; y = Go {{ }}; z = B {{ }}; w = Halt {{ }}; o = Other {{ }}; }}\n"), "||Path,T,Other|");
+}
+
 #test
 fn test_what_the_file_declares_is_never_reached_for() {
   // its functions and its methods

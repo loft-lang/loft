@@ -39,28 +39,6 @@ impl Drop for CwdGuard {
         }
     }
 }
-/// @PLN86 / #631 — the `[sandbox]` policy governing `file`, or `None` when no
-/// package above it declares one.
-///
-/// The run path reads `loft.toml` from the directory beside the file it loads, but
-/// a test file lives in `tests/` while the code it exercises lives in `src/`, so the
-/// policy is at the package ROOT.  Walking up finds it from either place; without
-/// that walk `loft test` would keep silently skipping admission for every package
-/// laid out normally, which is the whole defect.
-fn sandbox_policy_for(file: &str) -> Option<loft::sandbox::SandboxConfig> {
-    let mut dir = std::path::Path::new(file).parent()?;
-    for _ in 0..4 {
-        if let Ok(content) = fa::read_to_string(dir.join("loft.toml")) {
-            let cfg = loft::sandbox::parse_sandbox_config(&content);
-            if cfg.is_active() {
-                return Some(cfg);
-            }
-        }
-        dir = dir.parent()?;
-    }
-    None
-}
-
 /// The root of the package a test file belongs to — the nearest ancestor holding a
 /// `loft.toml`.  A test lives in `tests/` while the code it drives lives in `src/`, so
 /// the walk starts beside the file and climbs.  `None` for a loose script with no
@@ -1329,7 +1307,8 @@ pub(crate) fn run_tests(
             // first, then the file is parsed with them placed and its unit linked beside theirs.
             // @PLN86 / #631 — the package's `[sandbox]` policy.  A file it governs is built whole:
             // admission judges bodies, and a placed library has none (`@FR-Cap-Deny`).
-            let sandbox_policy = sandbox_policy_for(&abs_file);
+            let sandbox_policy = Some(loft::sandbox::policy_of(&abs_file))
+                .filter(loft::sandbox::SandboxConfig::is_active);
             let per_file = if per_file_build && !whole && sandbox_policy.is_none() {
                 match crate::per_file_build::prepare(
                     &abs_file,

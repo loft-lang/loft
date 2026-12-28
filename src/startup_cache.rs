@@ -449,6 +449,13 @@ fn manifest_state(
         decided = Some(rest);
         next = lines.next();
     }
+    // `seen <what> <path>`: the places the `use`s looked at ([`crate::resolution_inputs`]).
+    while let Some(rest) = next.and_then(|l| l.strip_prefix("seen ")) {
+        if let Some(path) = crate::resolution_inputs::changed(rest) {
+            return manifest_miss(&format!("a `use` may resolve otherwise: {path} changed"));
+        }
+        next = lines.next();
+    }
     // Remaining lines: `<hexhash> <path>` for every parsed source.
     let mut read = Vec::new();
     let mut cur = next;
@@ -931,6 +938,7 @@ fn manifest_body(
         "rlsd {}",
         resolved_by(script_abspath, paths.iter().map(String::as_str))
     );
+    lines.push_str(&p.resolution_inputs.lines(&paths));
     for path in &paths {
         let Some(h) = crate::cache::file_hash(path) else {
             return None; // an unreadable source → don't cache (would never validate)
@@ -1242,6 +1250,46 @@ pub fn save_program(
 #[cfg(all(test, feature = "mmap"))]
 mod ncrate_manifest_tests {
     use super::*;
+
+    /// A kept program follows what its resolution read: a feed file of another length, and a
+    /// place that comes to hold something, each make the manifest a miss (loft#3173).
+    ///
+    /// @falsified-at: hand-measured — `resolution_inputs::changed` answering
+    ///   `None` for a stamp: the longer feed still validates.  CHANNEL: `manifest_state`.
+    #[test]
+    fn a_manifest_is_stale_once_a_file_its_resolution_read_changed() {
+        let dir = std::env::temp_dir().join(format!("loft_seen_{}", std::process::id()));
+        crate::file_access::create_dir_all(&dir).unwrap();
+        let src = dir.join("s.loft").to_string_lossy().to_string();
+        let feed = dir.join("advisories.json");
+        let place = dir.join("lib/probe.loft");
+        crate::file_access::write(&src, "fn main() {}\n").unwrap();
+        crate::file_access::write(&feed, "{}").unwrap();
+        let inputs = crate::resolution_inputs::ResolutionInputs::default();
+        inputs.stamped(&feed);
+        inputs.place(&place.to_string_lossy());
+        let manifest = dir.join("m.manifest");
+        let save = || {
+            let content = format!(
+                "sig {}\nstdk k\nactx c\n{}{} {src}\n",
+                crate::cache::build_signature(),
+                inputs.lines(std::slice::from_ref(&src)),
+                hex32(&crate::cache::file_hash(&src).expect("hash source")),
+            );
+            crate::file_access::write(&manifest, content).unwrap();
+        };
+        let kept = || manifest_state(&manifest, "k", &src).is_some();
+        save();
+        assert!(kept(), "nothing changed");
+        crate::file_access::write(&feed, "{ }").unwrap();
+        assert!(!kept(), "the feed has another length");
+        save();
+        assert!(kept(), "written again beside the new feed");
+        crate::file_access::create_dir_all(place.parent().unwrap()).unwrap();
+        crate::file_access::write(&place, "").unwrap();
+        assert!(!kept(), "a place that held nothing holds a file");
+        let _ = crate::file_access::remove_dir_all(&dir);
+    }
 
     /// The cache manifest must replay an `ncrate <crate> <pkg_dir>` header so a warm `--native`
     /// build repopulates `native_packages` (the ssh-lib P269 regression). Exercises the read

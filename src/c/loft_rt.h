@@ -7880,13 +7880,18 @@ static void loft_show_top(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref r,
 LOFT_STATE int loft_argc LOFT_INIT(0);
 LOFT_STATE char **loft_argv LOFT_INIT(0);
 
-/* arguments(): a fresh `vector<text>` of them. */
+static loft_text loft_text_from_cstr(loft_cx *cx, const char *c);
+
+/* arguments(): a fresh `vector<text>` of them, one that is not UTF-8 with U+FFFD for what is not
+ * (`@FR-Path-Utf8`). */
 static loft_ref loft_arguments(loft_cx *cx) {
     loft_ref r = loft_ref_null(cx);
     loft_vector_store(cx, &r);
     for (int i = 1; i < loft_argc; i++) {
         loft_ref e = loft_vec_append(cx, r, 4);
-        loft_set_text(cx, e, 0, loft_lit(cx, loft_argv[i], strlen(loft_argv[i])));
+        loft_text a = loft_text_from_cstr(cx, loft_argv[i]);
+        loft_set_text(cx, e, 0, loft_view(cx, &a));
+        loft_text_free(cx, &a);
         loft_vec_finish(cx, r);
     }
     return r;

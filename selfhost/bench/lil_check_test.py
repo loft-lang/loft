@@ -63,7 +63,7 @@ class SlowPrograms(unittest.TestCase):
         self.assertTrue(all(parts))
         self.assertEqual(sorted(n for p in parts for n in p), sorted(lil_check.in_shard(names, (1, 40))))
 
-    def test_rusts_run_gets_the_tools_and_its_failure_is_not_kept(self):
+    def test_rusts_run_gets_the_tools_and_no_failed_run_is_kept(self):
         """A program that runs `lil_loft.py` built the compiler inside Rust's run, until the limit."""
         vc = lil_check.verdict_cache
         with tempfile.TemporaryDirectory() as d:
@@ -84,10 +84,12 @@ class SlowPrograms(unittest.TestCase):
                 self.assertEqual(run()[:2], (0, "the-writer\n"))
                 self.assertTrue(os.path.exists(os.path.join(d, "kept.zp")))
         kept = {"a": {"v": "differ silent-pass (oracle exit -9)"}, "b": {"fr": "oracle-fail exit 1"},
-                "c": {"v": "agree"}, "d": {"fr": "fault exit 1"}, "e": {"co": "pass"}}
+                "c": {"v": "agree"}, "d": {"fr": "fault exit 2"}, "e": {"co": "pass"},
+                "f": {"co": "nobuild cc error"}, "g": {"stop": "exit 2"}, "h": {"stop": ""},
+                "i": {"v": "refused a form"}, "j": {"v": "refused (exit 2)"}}
         with mock.patch.object(vc, "_read_vfile", lambda *_: kept), \
                 mock.patch.object(vc, "_stage_verdict_file", lambda *_: ""):
-            self.assertEqual(sorted(vc._stage_records("", {}, "")), ["c", "d", "e"])
+            self.assertEqual(sorted(vc._stage_records("", {}, "")), ["c", "e", "h", "i"])
 
     @unittest.skipUnless(sys.platform == "linux", "the bound is Linux's")
     def test_a_process_past_its_memory_fails_by_itself(self):

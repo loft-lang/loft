@@ -45,11 +45,9 @@ use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
 
-// `kept` with every user-named local of `all` put back, in `all`'s order, and the record a template
-// builds into (`c: Cmd = if q { "a{n}" } else { "b{n}" }`): `__fmt_N` owns it for the whole frame and
-// releases it, so an arm that answers it lends it, where a literal's `__ref_p2_N` hands its record over.
+// `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
-  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && (!starts_with(el_vars::label(vars, d), "_") || starts_with(el_vars::label(vars, d), "__fmt_"))) { d }]
+  [for d in all if kept.contains(d) || (d >= 0 && d < len(vars.vars) && !starts_with(el_vars::label(vars, d), "_")) { d }]
 }
 
 // `Parser::parse_if_expecting`: the condition (a boolean, which `convert_condition` leaves as it
@@ -79,6 +77,12 @@ pub fn int_arm_union(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
   }
 }
 
+// Does an expected type say how an arm's own literal is built?  A vector and a keyed collection do, and a
+// type a template builds (`interpolation_target`).
+pub fn reads_arms(e: el::El, expected: ir::TypeT) -> boolean {
+  el_types::base(expected) is TyVector || keyed_kind(el_types::base(expected)) || el_ex_format::interpolation_target(e, expected) >= 0
+}
+
 // An arm whose tail is a literal of records, under an expected plain vector of records: the
 // literal is read against it (Rust's `parse_vector` handed the expected type as `var_tp`, its
 // element temp typed by its content).  The caller restores `expect_node` / `expect`.
@@ -89,8 +93,8 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (`@FR-F-Target-Pos`: an arm whose value is a template, under an expected type that takes one
   // — `-> Q { if c { "b{n}" } else { "s{n}" } }` — builds that type.)
   if el_ex_format::interpolation_target(e, expected) >= 0 {
-    tst = if (e.p.nodes[arm] is SString) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
-    if tst >= 0 && e.p.nodes[tst] is SString {
+    tst = if (e.p.nodes[arm] is SBlock) { el_ex_deliver::tail_syntax(e, arm) } else { arm };
+    if tst >= 0 && (e.p.nodes[tst] is SString || e.p.nodes[tst] is SIf || e.p.nodes[tst] is SMatch) {
       vars.expect_node = tst;
       vars.expect = el_types::without_deps(el_types::base(expected));
       return;

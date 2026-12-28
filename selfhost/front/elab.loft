@@ -19,6 +19,7 @@ use el_ex_instance;
 use el_ex_match;
 use el_ex_match_checks;
 use el_loop_walk;
+use el_schema;
 use report;
 use load;
 use el_buffers;
@@ -140,6 +141,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
     el::reset_uses(e);
     el_definitions::elab_file(e, tree ?? 0);
     el_definitions::finish_deferred_imports(e);
+    el_schema::fold_late_defaults(e);
     el_loop_walk::decide(e);
     // `resolve_deferred_unknowns`: the instances made above their template are filled now.
     el_ex_instance::rebuild_stale(e);

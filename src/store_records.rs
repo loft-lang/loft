@@ -1434,8 +1434,15 @@ struct Run<'a> {
     /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
     /// of one ends no alias of its store — the names holding it are the closure that took it.
     escape_moved: BTreeSet<u16>,
+    /// The scope of the block or loop being read.  An inlined call's body carries the scope of
+    /// the block it stands in, so its end is no scope's.
+    block_scope: u16,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
+    /// The return temp the node about to be read answers into: set at its bind, handed down to
+    /// the value of a block and the arms of an `if`, and dropped by every other node
+    /// ([`Run::read_into`]).
+    answers_into: Option<u16>,
     /// The function's return buffer, where its type runs a hook (`unbuilt.rs`).
     buffer: Option<u16>,
     /// The function's return buffer, where it is a vector whose elements run a hook.
@@ -2074,7 +2081,9 @@ fn run_fn<'a>(
         keyed_ended: Vec::new(),
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
+        block_scope: u16::MAX,
         distinct_guards: Vec::new(),
+        answers_into: None,
         buffer: None,
         vector_buffer: None,
         after_hook: false,

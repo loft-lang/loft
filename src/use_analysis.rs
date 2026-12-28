@@ -4147,10 +4147,16 @@ pub fn borrowing_unwrap(node: &Value) -> Option<&Value> {
     }
 }
 
-/// An `if`, or a value block that ends in one (a `??`, a `match`).
+/// An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
+/// it are not the value: the scan writes the null of a literal arm's temporary there
+/// (`LOFT_NO_SPLICED_CHOICE=1`).
 fn is_value_choice(node: &Value) -> bool {
     match node.unspan() {
         Value::If(..) => true,
+        Value::Insert(ops) => {
+            ops.last().is_some_and(is_value_choice)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_SPLICED_CHOICE").is_some())
+        }
         Value::Block(bl) => bl.operators.last().is_some_and(is_value_choice),
         _ => false,
     }
@@ -10100,6 +10106,29 @@ struct FieldUses<'a> {
 enum Reach {
     Whole,
     Field(i32),
+}
+
+/// The fields of parameter `v` that function `d_nr` writes, by their byte offset in its record;
+/// `None` when the function uses `v` whole, so that anything may be written through it.
+pub(crate) fn parameter_fields_written(data: &Data, d_nr: u32, v: u16) -> Option<HashSet<i32>> {
+    let def = data.def(d_nr);
+    let mut walk = FieldUses {
+        data,
+        func: &def.variables,
+        v,
+        copied: true,
+        projs: &data.op_sets().projections,
+        writes: &data.op_sets().write_first_arg,
+        copy_record: data.def_nr("OpCopyRecord"),
+        database: data.def_nr("OpDatabase"),
+        cur: None,
+        line: None,
+        written: Vec::new(),
+        read: HashSet::default(),
+        whole: false,
+    };
+    walk.visit(&def.code);
+    (!walk.whole).then(|| walk.written.into_iter().map(|(field, _)| field).collect())
 }
 
 impl FieldUses<'_> {

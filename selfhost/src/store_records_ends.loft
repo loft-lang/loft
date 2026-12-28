@@ -1102,6 +1102,23 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   }
 }
 
+// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+// An arm is a call of a function that is followed as any other is (`scope_arm_bodies`).  An arm
+// still written out in this body makes values no release is placed for.
+pub fn par_arms(r: Run, arms: vector<ir::Node>) {
+  for arm in arms {
+    if !(scope_fn::unspan(arm) is NdCall) {
+      add_finding(r, "leak", UMAX, "what an arm of a `parallel` block makes has no release");
+    }
+  }
+}
+
+fn par_left(r: Run, how: text) {
+  detail = "a path reaches {how} with the results of a `par` loop standing";
+  r.par_left_found += [Finding { kind: "leak", site: UMAX, detail: detail, line: r.line }];
+  add_finding(r, "leak", UMAX, detail);
+}
+
 pub fn check_exit(r: Run, st: State, how: text) {
   store_records_shapes::shapes_exit(r, st);
   buffer_params: vector<integer> = [];
@@ -1115,9 +1132,7 @@ pub fn check_exit(r: Run, st: State, how: text) {
   }
   // `@FR-O-Complete`, loft#3054: an exit that leaves a `par` loop drops its results.
   if len(st.par_open) > 0 {
-    detail = "a path reaches {how} with the results of a `par` loop standing";
-    r.par_left_found += [Finding { kind: "leak", site: UMAX, detail: detail, line: r.line }];
-    add_finding(r, "leak", UMAX, detail);
+    par_left(r, how);
   }
   for info in st.stores {
     if !sinfo_has(info, ST_LIVE) || len(iset_inter(info.live, info.handed_by)) > 0 {

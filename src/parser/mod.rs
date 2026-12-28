@@ -1152,6 +1152,9 @@ pub struct Parser {
     /// ([`Parser::read_manifest`]), each once — the parse's own (`@FR-C-Own`).  A cell, because
     /// a manifest is read from helpers that see the parser through `&`.
     manifest_errors: std::cell::RefCell<Vec<crate::manifest::ManifestError>>,
+    /// The places this parse's `use`s were answered from or looked at, for the manifest of a
+    /// kept program.
+    pub resolution_inputs: crate::resolution_inputs::ResolutionInputs,
     /// The source line the parse is on, for the report of an internal panic (`parse_file`).
     compile_pos: Option<crate::lexer::Position>,
     /// A parse is running: a nested one (an import) leaves the panic report to it.
@@ -2027,6 +2030,8 @@ pub struct Parser {
     pub(crate) discovering: u32,
     /// A short lambda was stepped over by that read: the value it sits in binds nothing.
     pub(crate) discovery_skipped_lambda: bool,
+    /// The type instances `check_named_instance` refused, each reported once.
+    pub(crate) refused_shapes: std::collections::HashSet<u32>,
     /// The variables a `struct` / `enum` header wrote where the language refuses one: its
     /// fields may name them, and the header's refusal already covers that.
     pub(crate) refused_header_vars: Vec<String>,
@@ -3060,6 +3065,7 @@ impl Parser {
             reported_manifest_errors: Vec::new(),
             judged_own_manifest: false,
             manifest_errors: std::cell::RefCell::default(),
+            resolution_inputs: crate::resolution_inputs::ResolutionInputs::default(),
             compile_pos: None,
             parsing: false,
             auto_use_catalog_map: None,
@@ -3125,6 +3131,7 @@ impl Parser {
             forward_generic_returns: Vec::new(),
             discovering: 0,
             discovery_skipped_lambda: false,
+            refused_shapes: std::collections::HashSet::new(),
             refused_header_vars: Vec::new(),
             context_type_template: u32::MAX,
             type_var_holders: std::collections::HashMap::new(),
@@ -3285,6 +3292,10 @@ impl Parser {
     /// lowered in the monomorph's frame through `emit_tuple_set_ops`, the concrete append's
     /// own member-by-member write.
     pub(crate) const TV_TUPLE_ELEM: &'static str = "tvtupleelem";
+    /// A tuple literal boxed into the record of a tuple of a type VARIABLE: `[w, literal]`, its
+    /// result that record.  The members have no offsets yet, so each monomorph boxes the literal
+    /// into the record it closes to (`Parser::rewrite_tail_tuple_with_work_ref`).
+    pub(crate) const TV_TUPLE_BOX: &'static str = "tvtuplebox";
     /// An element READ of a `vector<T>` whose `T` is bound to a TUPLE: the template read a
     /// reference to the stored element, and every consumer of the value — a callback, a
     /// return, a local — expects the stack tuple the concrete twin unboxes it into.  The
@@ -4311,6 +4322,7 @@ impl Parser {
         self.apply_pending_imports();
         self.file += 1;
         self.line = 0;
+        let mut said = false;
         loop {
             if self.walk_ahead() {
                 continue;
@@ -4330,6 +4342,8 @@ impl Parser {
                 self.test_mark = false;
                 self.routine_marks.clear();
                 if !(self.read_forward_constant() || self.step_over_item()) {
+                    // The header sweep stopped at this item too, and said why.
+                    said = self.lexer.diagnostics().level() >= Level::Error;
                     break;
                 }
                 continue;
@@ -4389,7 +4403,7 @@ impl Parser {
             self.walk_back();
         }
         let res = self.lexer.peek().clone();
-        if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
+        if !said && res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
             self.lexer.note_stopped();
             if self.lexer.peek_token("use") {
                 diagnostic!(

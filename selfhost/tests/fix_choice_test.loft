@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I75 — which fixes `loft fix --apply` writes by itself (`fix_choice`).  Two over the same text spoil
+// what stands after it, and one with a condition is a person's to accept.
+//
+// CHANNEL: the source as it is written.
+// @ARGS: --lib selfhost/src --lib lib/loft_syntax/src
+use diagnostics;
+use diagnostics_fixes;
+use fix_choice;
+
+fn fix(col: integer, length: integer, put: text, condition: text = "") -> diagnostics_fixes::Fix {
+  diagnostics_fixes::Fix { title: "t", condition: condition, door: "", edit: [diagnostics_fixes::Edit { line: 1, col: col, len: length, text: put }] }
+}
+
+// `source` with what may be written of `fixes`, each reported by a diagnostic of its own.
+fn written(source: text, fixes: vector<diagnostics_fixes::Fix>) -> text {
+  d = diagnostics::new_diagnostics();
+  for f in fixes {
+    d.entries += [diagnostics::DiagEntry { level: 1, code: "c", message: "m", file: "f", line: 1, col: 1, fixes: [f] }];
+  }
+  taken: vector<diagnostics_fixes::Edit> = [];
+  for c in fix_choice::candidate_fixes(d) { _ = fix_choice::take(c, taken); }
+  // Named first: a text answered by a call as the last thing is not freed by the interpreter (loft#3144).
+  out = diagnostics_fixes::apply_edits(source, taken);
+  out
+}
+
+fn same(got: text, want: text, why: text) { assert(got == want, "{why}: `{got}`, not `{want}`"); }
+
+#test
+fn test_overlapping_edits_do_not_both_apply() {
+  same(written("{{  }} x", [fix(1, 4, "[]"), fix(1, 4, "[]")]), "[] x", "the same fix reported twice");
+  same(written("abcdef", [fix(1, 3, "X"), fix(3, 2, "Y")]), "Xdef", "one character shared: the first stands");
+  same(written("abcdef", [fix(3, 0, "!"), fix(3, 0, "!")]), "ab!cdef", "one insertion twice");
+  same(written("abcdef", [fix(1, 3, "X"), fix(4, 2, "Y")]), "XYf", "side by side, both");
+}
+
+#test
+fn test_a_conditional_fix_is_never_written_unattended() {
+  same(written("a as integer", [fix(6, 7, "integer?", "null is meant")]), "a as integer", "a person's to accept");
+  same(written("a as integer", [fix(6, 7, "integer?", "null is meant"), fix(6, 7, "text")]), "a as text", "and it stands in no other's way");
+}
+
+#test
+fn test_a_fix_that_spells_no_edit_writes_nothing() {
+  same(written("abc", [diagnostics_fixes::Fix { title: "t", condition: "", door: "" }]), "abc", "told only");
+}

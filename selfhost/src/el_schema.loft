@@ -14,6 +14,8 @@ use ir;
 use el;
 use el_types;
 use el_diag;
+use el_default;
+use el_ir;
 use el_dispatch;
 use diagnostics;
 use program_layouts;
@@ -186,6 +188,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   record_reference_targets(e);
+  el_default::record_default_variants(e);
   for ld in start_def..len(e.b.data.definitions) {
     lkt = el::def(e, ld).known_type;
     if lkt != NO_TYPE && element_is_link_word(e, ld) {
@@ -200,21 +203,21 @@ fn layout_blocked(e: el::El, d: integer, seen: vector<integer>) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return true;
   }
-  df = el::def(e, d);
-  if df.def_type == el::DT_UNKNOWN {
+  kind = el::def(e, d).def_type;
+  if kind == el::DT_UNKNOWN {
     return true;
   }
-  if df.known_type != NO_TYPE {
+  if el::def(e, d).known_type != NO_TYPE {
     return false;
   }
-  if df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM_VALUE {
+  if kind != el::DT_STRUCT && kind != el::DT_ENUM_VALUE {
     return false;
   }
   if seen.contains(d) {
     return false;
   }
   next = seen + [d];
-  for a in df.attributes {
+  for a in el::def(e, d).attributes {
     if !a.constant && type_blocked(e, a.typedef[0] ?? ir::TyVoid, next) {
       return true;
     }
@@ -411,17 +414,20 @@ fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, ou
       dnm = el::def(e, d).name;
       earlier = false;
       for fd in 0..d {
-        fdef = el::def(e, fd);
-        ft = fdef.def_type;
-        if fdef.name == dnm && !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
+        // (The name first, read in place: this walks every earlier definition.)
+        if el::def(e, fd).name != dnm {
+          continue;
+        }
+        ft = el::def(e, fd).def_type;
+        if !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
           earlier = true;
           break;
         }
       }
       if earlier {
         seen += [d];
-        de = el::def(e, d);
-        owner = if de.def_type == el::DT_ENUM_VALUE && de.parent >= 0 { "{el::def(e, de.parent).name}::" } else { "" };
+        parent = if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::def(e, d).parent } else { -1 };
+        owner = if parent >= 0 { "{el::def(e, parent).name}::" } else { "" };
         out += "#{owner}{el_dispatch::declared(e, d)}";
       }
       return;
@@ -479,8 +485,47 @@ pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   schema_type(e, "vector<{nm}>")
 }
 
-pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT = ir::TyVoid) -> boolean {
-  el::def_nr(e, "vector<{nm}>") < 0 || wrapper_def_of(e, t, nm) < 0
+// The `vector<T>` definition of element type `t`, `nm` its name, as this source reads it; -1 for
+// none.  A second type of one name — a program's `Ch` beside a library's — has its vector under
+// `apart_vector_name`.
+pub fn vector_def(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  d = el::def_nr(e, "vector<{nm}>");
+  if d < 0 || is_vector_of(e, d, t) { d } else { el::def_nr(e, apart_vector_name(e, t, nm)) }
+}
+
+// `Data::is_vector_of`: is `d`, named as a vector of `t` is, the vector of that very type?  One
+// made for a layout alone says its element as its parent.
+fn is_vector_of(e: el::El, d: integer, t: ir::TypeT) -> boolean {
+  own = element_definition(t);
+  match el::def(e, d).returned[0] ?? ir::TyVoid {
+    TyVector { inner } => element_definition(inner) == own,
+    _ => own < 0 || el_types::base(t) is TyVector || el::def(e, d).parent == own
+  }
+}
+
+// The one definition an element of type `t` is spelled from, past `?` and nested vectors: a
+// record, an enum or a keyed collection's record; -1 for any other.
+fn element_definition(t: ir::TypeT) -> integer {
+  match el_types::base(t) {
+    TyVector { inner } => element_definition(inner),
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    TyHash { n } => n,
+    _ => -1
+  }
+}
+
+fn apart_vector_name(e: el::El, t: ir::TypeT, nm: text) -> text {
+  d = element_definition(t);
+  if d < 0 { "vector<{nm}>" } else { "vector<{nm}>#{el_dispatch::declared(e, d)}" }
+}
+
+pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT) -> boolean {
+  vector_def(e, t, nm) < 0 || wrapper_def_of(e, t, nm) < 0
 }
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
@@ -491,8 +536,9 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   // (`collect_stage` reads `[for __chain_item in __chain_stage { __chain_item }]` as a text of
   // its own: a type first made there stands at that text's end, line 1 column 53.)
   at = if e.chain_collecting { ir::Position { file: pos.file, line: 1, pos: 53 } } else { pos };
-  if el::def_nr(e, "vector<{nm}>") < 0 {
-    vd = el::add_def(e, "vector<{nm}>", at, el::DT_VECTOR);
+  if vector_def(e, t, nm) < 0 {
+    // (The plain name, unless another type of the element's name has it here.)
+    vd = el::add_def(e, if el::def_nr(e, "vector<{nm}>") < 0 { "vector<{nm}>" } else { apart_vector_name(e, t, nm) }, at, el::DT_VECTOR);
     e.b.data.definitions[vd].returned = [vt];
     e.b.data.definitions[vd].parent = match t {
       TyReference { n } => n,
@@ -721,7 +767,7 @@ pub fn tuple_wrapper(e: el::El, inner: ir::TypeT, pos: ir::Position, typed: bool
       if tsp == "" && el_types::nameable_members(e, te) {
         tsp = join([for m in te { el_types::key_name(e, el_types::without_deps(m)) }], ", ");
       }
-      if tsp != "" && el::def_nr(e, "main_vector<({tsp})>") < 0 && !el_types::any_names_type_var(e, te) {
+      if tsp != "" && wrapper_def_of(e, inner, "({tsp})") < 0 && !el_types::any_names_type_var(e, te) {
         for m in te {
           tuple_wrapper_records(e, m, pos);
         }
@@ -891,8 +937,8 @@ pub fn lay_out_late_enum(e: el::El, d: integer) {
   register_enum(e, d);
   is_ref_en = e.b.data.definitions[d]!.returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
   for v in 0..len(e.b.data.definitions) {
-    vdef = el::def(e, v);
-    if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
+    if el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == d {
+      vdef = el::def(e, v);
       if is_ref_en && len(vdef.attributes) == 0 {
         ord = 0;
         for ea in el::def(e, d).attributes {
@@ -1082,11 +1128,20 @@ fn fill_database(e: el::El, d: integer) {
     if a.nullable {
       set_field_nullable(e, s, f);
     }
-    if len(a.value) > 0 {
-      dc = fold_declared_default(e, a.value[0]!);
-      if dc != null {
-        set_field_default(e, s, f, dc!);
-      }
+    rg = declared_range(e, ft, c);
+    if len(rg) > 0 {
+      set_field_range(e, s, f, rg);
+    }
+    levels = nullable_elements(ft);
+    if levels != 0 {
+      set_field_elem_null(e, s, f, levels);
+    }
+    dc = if len(a.value) > 0 { fold_declared_default(e, a.value[0]!) } else { null };
+    if dc != null {
+      set_field_default(e, s, f, dc!);
+    } else if !a.nullable {
+      dr = range_default(e, ft, c);
+      if dr != null { set_field_default(e, s, f, ir::DcLong { v: dr! }); }
     }
     // A function field a capturing lambda was assigned to is split: its closure half is a
     // child record of the lambda's closure record, right after the function's number.
@@ -1536,7 +1591,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       vt = vector_type(e, c);
       // `check_vector` finds the store type by the definition's name, which a narrow element's
       // (`vector<integer(0, 255)>` over `vector<byte>`) does not carry.
-      vd = el::def_nr(e, "vector<{nm}>");
+      vd = vector_def(e, inner, nm);
       // (A type variable the PROGRAM mints: `check_vector` names the definition after the
       // placeholder's own name, `vector<T#n>`, made where missing at the registered one's
       // place and given the store type; the `vector<__typevar_T#n>` one keeps none.)
@@ -2085,10 +2140,18 @@ fn known(e: el::El, name: text) -> integer {
 
 // `Stores::position`: a field's byte offset in store type `t`, `u16::MAX` when it has none.
 pub fn field_position(e: el::El, t: integer, name: text) -> integer {
-  for f in struct_fields(e, t) {
-    if f.name == name {
-      return f.position;
-    }
+  match e.b.types[t].parts[0] {
+    PtStruct { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    PtEnumValue { fields } => for f in fields {
+      if f.name == name {
+        return f.position;
+      }
+    },
+    _ => {}
   }
   NO_TYPE
 }
@@ -2249,7 +2312,10 @@ pub fn field(e: el::El, s: integer, name: text, content: integer) -> integer {
     default: [],
     other_indexes: others,
     nullable: false,
-    target: NO_TYPE
+    target: NO_TYPE,
+    range: [],
+    elem_null: 0,
+    computed: false
   }];
   mark_group_views(e, fields, matched, num);
   set_fields(e, s, fields);
@@ -2301,10 +2367,143 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   set_fields(e, s, fields);
 }
 
-// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-NoEnumF`)
+fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
+  fields = struct_fields(e, s);
+  fields[f].elem_null = (levels & 255) as u8;
+  set_fields(e, s, fields);
+}
+
+// Which elements of the collection `tp` are declared nullable (`DbField.elem_null`).
+fn nullable_elements(tp: ir::TypeT) -> integer {
+  match tp {
+    TyOptional { inner } => nullable_elements(inner),
+    TyRewritten { inner } => nullable_elements(inner),
+    TyVector { inner } => ((nullable_elements(inner) & 127) << 1) | if inner is TyOptional { 1 } else { 0 },
+    _ => 0
+  }
+}
+
+fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
+  fields = struct_fields(e, s);
+  fields[f].range = range;
+  set_fields(e, s, fields);
+}
+
+// The bounds of the number type `tp`, or of the elements of the vector `tp`, where the storage
+// `content` codes more numbers than it has, and the absent value of such an element
+// (`DbField.range`); empty otherwise.
+fn declared_range(e: el::El, tp: ir::TypeT, content: integer) -> vector<integer> {
+  match tp {
+    TyOptional { inner } => {
+      r = declared_range(e, inner, content);
+      if len(r) == 3 && el_types::base(inner) is TyInteger { [r[0]!, r[1]!, null] } else { r }
+    },
+    TyRewritten { inner } => declared_range(e, inner, content),
+    TyVector { inner } => match e.b.types[content].parts[0] {
+      PtVector { content: c } => declared_range(e, inner, c),
+      _ => []
+    },
+    TyInteger { spec } => {
+      full = match e.b.types[content].size {
+        1 => spec.max - spec.min == 255,
+        2 => spec.max - spec.min == 65535,
+        4 => (spec.min == -2147483647 && spec.max == 2147483647) || (spec.min == 0 && spec.max == 4294967295),
+        _ => spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
+      };
+      if full { [] } else { [spec.min, spec.max, if spec.min > 0 { spec.min } else if spec.max < 0 { spec.max } else { 0 }] }
+    },
+    _ => []
+  }
+}
+
+// The type a text read as a list of `elem` (named `nm`) names to the runtime
+// (`Parser::text_list_type`): the list's own `list`, or, where `elem` is a number whose declared
+// range its storage does not say, the record that wraps such a list, whose field carries the range.
+pub fn text_list_type(e: el::El, elem: ir::TypeT, nm: text, list: integer, at: ir::Position) -> integer {
+  if len(declared_range(e, ir::TyVector { inner: elem, dep: [] }, list)) == 0 {
+    return list;
+  }
+  make_vector_def(e, elem, nm, at, true);
+  w = wrapper_def_of(e, elem, nm);
+  if el::def(e, w).known_type == NO_TYPE {
+    fill_database(e, w);
+  }
+  el::def(e, w).known_type
+}
+
+// `@FR-E-Uncomp-NN`: the default of a number whose declared range excludes zero, where the store
+// cannot tell it from the encoding `content` of the slot: the bound nearest zero.  Null where the store
+// answers it: a range that holds zero, and one whose lowest value is both the default and the start of
+// the encoding (`limit(5, 300)`).
+fn range_default(e: el::El, tp: ir::TypeT, content: integer) -> integer? {
+  match tp {
+    TyInteger { spec } => {
+      if spec.min <= 0 && spec.max >= 0 {
+        return null;
+      }
+      nearest = if spec.min > 0 { spec.min } else { spec.max };
+      starts_there = match e.b.types[content].parts[0] {
+        PtByte { start, nullable: _ } => start == nearest,
+        PtShort { start, nullable: _ } => start == nearest,
+        PtShortRaw { start, nullable: _ } => start == nearest,
+        _ => false
+      };
+      if starts_there { null } else { nearest }
+    },
+    _ => null
+  }
+}
+
+// The tag the literal of a unit variant writes (`OpSetEnum`).
+fn unit_literal_tag(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpSetEnum" && len(args) > 0 {
+          return fold_declared_default(e, args[-1]!);
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The constant a function's body answers, where only the clearing of its locals precedes it.
+fn body_answer(e: el::El, ops: vector<ir::Node>) -> ir::DbContent? {
+  for i in 0..len(ops) - 1 {
+    clears = match el_ir::unspan(ops[i]!) { NdSet { var: _, inner } => inner is NdNull, _ => false };
+    if !clears {
+      return null;
+    }
+  }
+  if len(ops) == 0 { null } else { fold_declared_default(e, ops[-1]!) }
+}
+
+// `typedef::fold_late_defaults`: the fields whose declared default is known to be constant only
+// after the second pass, such as one that names a variant of an enum declared further down.
+pub fn fold_late_defaults(e: el::El) {
+  for df in e.b.data.definitions {
+    if df.known_type == NO_TYPE || !(df.def_type == el::DT_STRUCT || df.def_type == el::DT_ENUM_VALUE) {
+      continue;
+    }
+    for a in df.attributes {
+      if len(a.value) > 0 && el_ir::unspan(a.value[0]!) is NdCall {
+        dc = fold_declared_default(e, a.value[0]!);
+        fnr = field_nr(e, df.known_type, a.name);
+        if dc != null && fnr >= 0 {
+          set_field_default(e, df.known_type, fnr, dc!);
+        }
+      }
+    }
+  }
+  el_default::record_default_variants(e);
+}
+
+// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-Rec`)
 // when it is a literal, else null: a constant default is part of the type, a computed one part
 // of construction (LOFT.md).  An enum default is its 1-based discriminant (loft#2079).
-fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
+pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
   match val {
     NdSpan { inner } => fold_declared_default(e, inner),
     NdInt { n } => ir::DcLong { v: n },
@@ -2314,6 +2513,18 @@ fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
     NdFloat { f } => ir::DcFloat { v: f },
     NdSingle { f } => ir::DcSingle { v: f },
     NdText { s } => ir::DcStr { v: s },
+    // A default lowered into a function of its own, because the enum is declared further down or
+    // the field narrows it (`u8? = 3`), is as constant as its body.
+    NdCall { def_nr, args: _ } if starts_with(ir::def_label(el::def(e, def_nr)), "n___dflt_") => {
+      body = el::def(e, def_nr).code;
+      if len(body) == 0 { null } else { fold_declared_default(e, body[0]!) }
+    },
+    // A struct enum's unit variant, built as a record: the tag it is given.  A function's body:
+    // what it answers, when nothing comes before that but the clearing of its locals.
+    NdBlock { block } => {
+      if block[0].name == "EnumUnitLit" { unit_literal_tag(e, block[0].operators) } else if block[0].name == "block" { body_answer(e, block[0].operators) } else { null }
+    },
+    NdReturn { inner } => fold_declared_default(e, inner),
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 1 && (nm == "OpMinSingleInt" || nm == "OpMinSingleFloat" || nm == "OpMinSingleSingle") {

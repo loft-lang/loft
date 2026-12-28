@@ -21,6 +21,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use walk_view;
 use scope_fn;
 use binds;
 use own;
@@ -219,15 +220,6 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
     }
   }
   u
-}
-
-// `Type::heap_def_nr` — through `base()`, -1 for none.
-pub fn heap_def_nr(t: ir::TypeT) -> integer {
-  match scope_fn::base(t) {
-    TyReference { n } => n,
-    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    _ => -1
-  }
 }
 
 // `Data::source_nr(0, name)`.
@@ -1233,10 +1225,10 @@ fn admitted_loops(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector
 
 // Collects into `plans` the loop binds of `node0` the rewrite admits, with their paths.
 fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: vector<integer>, loop_depth: integer, plans: vector<LoopPlan>, top: ir::Node) {
-  node = scope_fn::unspan(node0);
+  match node0 { NdSpan { inner } => { find_loop_binds(b, bs, inner, ops, path, loop_depth, plans, top); return; }, _ => {} }
   stmts: vector<ir::Node> = [];
   depth = loop_depth;
-  match node {
+  match node0 {
     NdBlock { block } => { stmts = block[0]!.operators; },
     NdLoop { block } => {
       stmts = block[0]!.operators;
@@ -1289,7 +1281,7 @@ fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: v
 // `v`'s record has one heap-owning field, of runtime
 // type `ftp`, every other field scalar.
 fn one_heap_field(b: ir::Bundle, f: ir::Function, v: integer, ftp: integer) -> boolean {
-  td = heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
+  td = walk_view::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
   if td < 0 || td >= defs_len(b) {
     return false;
   }

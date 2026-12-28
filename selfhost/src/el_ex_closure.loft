@@ -24,6 +24,7 @@ use el_definitions;
 use el_dispatch;
 use el_trace;
 use own;
+use borrow_reach;
 use binds;
 use el_ex_place;
 use el_ex_object;
@@ -419,6 +420,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           hint = ir::TyFunction { args: [for _ in names { ir::TyUnknown { n: 0 } }], result: ir::TyUnknown { n: 0 }, dep: [], consts: 0 };
         }
       }
+      // (`box_fn_tuple_return`: a type variable bound to `(integer, text)` gives a result the declared
+      // `fn(…) -> (integer, text)` boxes, and the lambda answers what the parameter is checked at.)
+      hint = el_types::box_fn_tuple_return(e, hint);
       if body == null {
         el::refuse(e, "a lambda outside a function or with no body");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -464,7 +468,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         viewed: vector<text> = [];
         // `own::viewed_values` reads a loop variable off the variables themselves.
         el_vars::mark_loop_vars(vars, vars.vars);
-        droppable = [for x in vars.vars { opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
+        reach = borrow_reach::borrow_reach(vars.vars, [for rc in raw_caps { el_vars::program_var(vars, rc) }]);
+        droppable = [for x in vars.vars { reach[x#index]! && opt_vr_leaves::owns_droppable(e.b, x.type_def[0] ?? ir::TyVoid) }];
         for rc in raw_caps {
           rv = el_vars::program_var(vars, rc);
           if rv >= 0 && !vars.vars[rv].argument {
@@ -516,11 +521,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         if chd < 0 && outer_capture(e, c) != null {
           chd = outer_capture(e, c)!.held_d;
         }
-        // (A `&` record or vector shares its referent, as the value itself is shared, and a `&`
+        // (A `&` record, vector or function shares its referent, as the value itself is shared, and a `&`
         // plain scalar is copied as the scalar is — `closure_attr_type` reads `peel_link`.)
         match ct {
           TyRefVar { inner: rvi } => {
-            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_convert::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
+            if record_type(e, rvi) || el_types::base(rvi) is TyVector || el_types::base(rvi) is TyFunction || el_convert::plain_scalar(el_types::base(rvi)) || el_convert::plain_enum(el_types::base(rvi)) || (el_types::base(rvi) is TyText && !(rvi is TyOptional)) {
               ct = rvi;
             }
           },

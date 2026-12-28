@@ -1139,7 +1139,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     // parse's body (`declaration_of`): the copy still needs the scope pass, which a decoded
     // table says has run.  `read_values_again` reads it with every number bound.
     for &d in placed {
-        if data.body_travels(d)
+        if (data.body_travels(d) || data.is_plain_default_fn(d))
             && !data.is_generic_template(d)
             && *data.def(d).code() != Value::Null
         {
@@ -1196,7 +1196,13 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         .extend(header.never_mints.iter().map(|&i| placed[i as usize]));
     for (i, name, answer) in &header.facts {
         if let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied()) {
+            let late = (name == crate::scopes::FACT_LATE_TEXT)
+                .then(|| crate::data::LateText::decode(&answer))
+                .flatten();
             put_fact(data, placed[*i as usize], name, answer);
+            if let Some(late) = late {
+                data.withhold_late_text(placed[*i as usize], late);
+            }
         }
     }
     for &(i, p, bits) in &header.closure_params {
@@ -1872,7 +1878,13 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
         return declaration(def);
     }
     let mut whole = def.clone();
-    if let Some((code, vars)) = data.parse_bodies.get(&d) {
+    // A placed function's body is no part of its declaration here: it waits apart
+    // ([`note_bodies`]), and a header holds it all the same.
+    if let Some((code, vars)) = data
+        .parse_bodies
+        .get(&d)
+        .or_else(|| data.bodies_elsewhere.get(&d))
+    {
         whole.code = code.clone();
         whole.variables = vars.clone();
     }
@@ -2775,7 +2787,12 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
             def.code = decl.code;
             def.variables = decl.variables;
         }
-        for (a, b) in def.attributes.iter_mut().zip(decl.attributes) {
+        // A buffer the declaration waits for is not among its parameters yet.
+        let waits = data.withheld_text.contains_key(&d);
+        let skip = data.late_text.get(&d).filter(|_| waits).map(|l| l.attr);
+        let given = decl.attributes.into_iter().enumerate();
+        let given = given.filter(|(i, _)| skip.is_none_or(|k| *i != usize::from(k)));
+        for (a, (_, b)) in def.attributes.iter_mut().zip(given) {
             a.value = b.value;
             a.check = b.check;
             a.check_message = b.check_message;

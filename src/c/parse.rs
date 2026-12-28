@@ -120,7 +120,7 @@ impl Cx<'_> {
             out,
             "static const loft_pfield loft_pf{tp}[] = {{ {} }};",
             if field_rows.is_empty() {
-                "{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }".to_string()
+                "{ \"\", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }".to_string()
             } else {
                 field_rows.join(", ")
             }
@@ -253,10 +253,11 @@ impl Cx<'_> {
                     );
                     let strict = !t.declared_name().starts_with("__") && t.name != "JsonValue";
                     format!(
-                        ".kind = LOFT_P_ENUM, .n = {}, .vnames = {}, .vtypes = loft_pv{tp}, .strict_enum = {}{}",
+                        ".kind = LOFT_P_ENUM, .n = {}, .vnames = {}, .vtypes = loft_pv{tp}, .strict_enum = {}, .dflt = {}{}",
                         values.len(),
                         self.enum_names(tp),
                         u8::from(strict),
+                        t.default_tag,
                         self.nullable_some(tp, values)
                     )
                 }
@@ -362,10 +363,20 @@ impl Cx<'_> {
         )
     }
 
+    /// The type a field of store type `content` holds a value of: itself, or the type of the
+    /// record an out-of-line field names.
+    fn held_type(&self, content: u16) -> usize {
+        match self.stores.types[content as usize].parts {
+            Parts::ChildRec(held) => held as usize,
+            _ => content as usize,
+        }
+    }
+
     fn parse_field(&self, f: &crate::database::Field, group: &str) -> String {
         let (dkind, di, dbits, ds) = match &f.default {
             None => ("LOFT_PD_NONE", 0, 0, String::new()),
-            Some(Content::Long(n)) => match &self.stores.types[f.content as usize].parts {
+            // (A variant of an enum held out of line is written by name too.)
+            Some(Content::Long(n)) => match &self.stores.types[self.held_type(f.content)].parts {
                 Parts::Enum(vals) if *n > 0 && (*n as usize) <= vals.len() => {
                     ("LOFT_PD_STR", 0, 0, vals[*n as usize - 1].1.clone())
                 }
@@ -378,6 +389,11 @@ impl Cx<'_> {
             }
             Some(Content::Str(s)) => ("LOFT_PD_STR", 0, 0, s.str().to_string()),
         };
+        let computed = if f.computed {
+            " | LOFT_PD_COMPUTED"
+        } else {
+            ""
+        };
         // Every field written, positionally: a row that stopped early would leave the group and
         // the target to the compiler's zero, which `-Wextra` reports at every row.
         let group = if group.is_empty() {
@@ -386,8 +402,16 @@ impl Cx<'_> {
             group
         };
         let target = self.reference_target(f).unwrap_or(0);
+        let range = f.range.map_or("0, 0, 0, 0".to_string(), |r| {
+            format!(
+                "1, INT64_C({}), INT64_C({}), {}",
+                r.low,
+                r.high,
+                c_int64(r.absent)
+            )
+        });
         format!(
-            "{{ {}, {}, {}, {}, {}, {}, {dkind}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target} }}",
+            "{{ {}, {}, {}, {}, {}, {}, {dkind}{computed}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range} }}",
             c_string(&f.name),
             f.content,
             f.position,
@@ -396,13 +420,18 @@ impl Cx<'_> {
             // its owner holds fill it (`write_absent_fields`).
             u8::from(f.name == "enum" || f.other_indexes().first() == Some(&u16::MAX)),
             u8::from(f.name == "type" && f.position == 0),
-            if di == i64::MIN {
-                "INT64_MIN".to_string()
-            } else {
-                format!("INT64_C({di})")
-            },
+            c_int64(di),
             c_string(&ds),
             ds.len()
         )
+    }
+}
+
+/// `n` in a table's initialiser: `INT64_C` cannot spell the lowest number.
+fn c_int64(n: i64) -> String {
+    if n == i64::MIN {
+        "INT64_MIN".to_string()
+    } else {
+        format!("INT64_C({n})")
     }
 }

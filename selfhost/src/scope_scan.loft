@@ -70,6 +70,8 @@ pub struct Ops {
   // The `vector<T>` definitions (`DefType::Vector`) with a drop cascade, the ones
   // `Data::collection_def_nr` can name for a release.
   pub vec_cascades: vector<integer>,
+  // By definition: is it a drop hook or a drop cascade?
+  pub drop_hooks: vector<boolean>,
   // `disturbed_params_map`: the places each loft function disturbs through its
   // parameters, built by `check` before its loop.
   pub disturbed: vector<opt_vr_disturb::DPlace>,
@@ -106,6 +108,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     put_ref: scope_fn::def_nr(b, "OpPutRef"),
     any_closure_drop: any_closure_drop(b),
     vec_cascades: vec_cascades(b),
+    drop_hooks: drop_hooks(b),
     disturbed: [],
     cw_done: [],
     cw_mask: [],
@@ -122,6 +125,13 @@ fn vec_cascades(b: ir::Bundle) -> vector<integer> {
     }
   }
   out
+}
+
+fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
+  own_hooks = env_variable("LOFT_NO_OWN_HOOK_GUARD") == null;
+  [for d in b.data.definitions {
+    d.name.ends_with("_OpDropAll") || (own_hooks && d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAllExcept")))
+  }]
 }
 
 // Does any lambda's closure record have a drop cascade?
@@ -1300,11 +1310,11 @@ fn respelled_group_write(s: Scopes, b: ir::Bundle, elm_in: integer, value: ir::N
 }
 
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
-  // @PLN239 P4 S5 — a bound move's let-go (`scope_variants::LET_GO`): the local handed its store
+  // @PLN239 P4 S5 — a bound move's let-go (`scope_fn::LET_GO`): the local handed its store
   // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
   // rebind; the local is in scope, so each null is spelled as this pass now names the local.
   match val {
-    NdBlock { block } => if block[0]!.name == scope_variants::LET_GO {
+    NdBlock { block } => if block[0]!.name == scope_fn::LET_GO {
       bl = block[0]!;
       ops2: vector<ir::Node> = [];
       // A witnessed local's witness lets the moved store go too, to the sentinel, unreleased.
@@ -2175,7 +2185,8 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // The same, asked with the operators alone.
 pub fn freed_var(o: Ops, n: ir::Node) -> integer {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return freed_var(o, inner); }, _ => {} }
+  match n {
     NdIf { cond, t, f } => {
       if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
         gv = match scope_fn::unspan(cond) {
@@ -2219,6 +2230,17 @@ fn hooks_a_local(o: Ops, n: ir::Node) -> boolean {
       hooked = match scope_fn::unspan(t) { NdCall { def_nr, args } => if is_free_op(o, def_nr) { -1 } else { match scope_fn::unspan(args[0] ?? ir::NdNull) { NdVar { n: w } => w, _ => -1 } }, _ => -1 };
       asked >= 0 && asked == hooked && scope_fn::unspan(f) is NdNull
     },
+    _ => false
+  }
+}
+
+// `scope_drops::hook_var` for a pass that holds the operators only: is `n` the hook of a local?
+pub fn is_drop_hook(o: Ops, n: ir::Node) -> boolean {
+  if !hooks_a_local(o, n) {
+    return false;
+  }
+  match scope_fn::unspan(n) {
+    NdIf { t } => match scope_fn::unspan(t) { NdCall { def_nr } => o.drop_hooks[def_nr] ?? false, _ => false },
     _ => false
   }
 }
@@ -2269,7 +2291,7 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
       NdSet { var, inner } => {
         // (Assigned a branch, the variable may point into what any arm delivers.)
         tails: vector<ir::Node> = [];
-        scope_witness::value_tails(inner, tails);
+        scope_fn::value_tails(inner, tails);
         into: vector<integer> = [];
         for t in tails {
           r = borrow_root(b, t);
@@ -2969,17 +2991,7 @@ fn release_moved_subject_on_default(n: ir::Node, resets: vector<integer>, free_r
       if k == 0 {
         return n;
       }
-      // The block's first `Set` binds the subject (a release of the temp's earlier store may
-      // stand ahead of it).
-      subject = -1;
-      if bl.name == "ncc" {
-        for o in bl.operators {
-          match scope_fn::unspan(o) {
-            NdSet { var, inner: _ } => if subject < 0 { subject = var; },
-            _ => {}
-          }
-        }
-      }
+      subject = if bl.name == "ncc" { binds::coalesce_holder(bl.operators) } else { -1 };
       last = bl.operators[k - 1]!;
       if subject >= 0 && resets.contains(subject) {
         match scope_fn::unspan(last) {

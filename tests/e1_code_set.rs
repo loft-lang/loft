@@ -261,7 +261,7 @@ const CODES: &[(&str, &str)] = &[
     // loft#2079 — a parse that can leave a bare enum field without a value, asserted.
     (
         "text-parse-may-leave-a-field-unfilled",
-        "enum C { R, G }\n\
+        "enum C { R { c: C }, G { d: C } }\n\
          struct P { c: C, x: integer }\n\
          fn main() { p = \"{{}}\" as P; print(\"{p.x}\"); }",
     ),
@@ -541,6 +541,13 @@ const CODES: &[(&str, &str)] = &[
     (
         "layout-upgrade-refused",
         "fn main() { print(\"needs a project with a release baseline in layout.lock\"); }",
+    ),
+    // `@FR-L-Upgrade-Null` — the routine sees the stored null and gives the field nothing.
+    (
+        "upgrade-null-dropped",
+        "struct T { k: integer, i: i32 }\nstruct Old { i: i32? }\n\
+         fn upgrade(from: Release, old: Old, item: T) { if from < \"2.0\" { print(\"{old.i}\"); } }\n\
+         fn main() { t = T { k: 1, i: 2 }; print(\"{t.i}\"); }",
     ),
     (
         "persist-through-field",

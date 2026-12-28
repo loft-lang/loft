@@ -17,6 +17,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -142,7 +143,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     el_vars::set_defined(vars, own);
     el_vars::depend(vars, elm, own);
     el_ex_literal::vector_of(e, inner);
-    db = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>"), dep: [] });
+    db = el_vars::work_vec_db(vars, ir::TyReference { n: el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner)), dep: [] });
     el_vars::depend(vars, own, db);
     vars.own_buffer_hit = true;
     return [];
@@ -468,7 +469,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       out += fstage;
       xs = fs4;
     } else if !keyed && el_ex_into::indexes_name(e, n, el_vars::name_of(vars, froot)) {
-      fmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>");
+      fmd = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner));
       if fmd >= 0 {
         fsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
         el_vars::set_defined(vars, fsrc);
@@ -643,6 +644,10 @@ pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
       return ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } };
     }
   }
+  // (A type a template builds, `@FR-F-Target-Pos`: a template in an arm of the value builds it.)
+  if el_ex_format::interpolation_target(e, tp) >= 0 {
+    return tp;
+  }
   match el_types::base(tp) {
     TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },
     TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },
@@ -741,6 +746,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     ei = -1;
   }
   if ei >= 0 && el::def(e, ei).instance_of == template {
+    el_dispatch::check_named_instance(e, ei, e.at);
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   probe_vars = el_vars::Vars { ..vars };
@@ -838,6 +844,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   e.ca_at = e.ca_at[..ca_len];
   e.carriers = e.carriers[..car_len];
   if ei >= 0 && el::def(e, ei).instance_of == template {
+    el_dispatch::check_named_instance(e, ei, e.at);
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   if from_base >= 0 && !(el_types::is_open_instance(e, from_base) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC)) {
@@ -872,6 +879,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
     return -1;
   }
   inst = el_types::instance_def(e, template, args);
+  el_dispatch::check_named_instance(e, inst, e.at);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
 }
 
@@ -1154,13 +1162,16 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
 pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
   match t {
     TyBoolean => ir::NdBoolean { b: false },
-    // An integer's default is its RANGE's: zero, or `min` when the range lies wholly above
-    // zero (`@FR-E-Uncomp-NN`).
-    TyInteger { spec } => ir::NdInt { n: if spec.min > 0 { spec.min } else { 0 } },
+    // An integer's default is its RANGE's: zero, or the bound nearest zero of a range that
+    // excludes it (`@FR-E-Uncomp-NN`).
+    TyInteger { spec } => ir::NdInt { n: if spec.min > 0 { spec.min } else if spec.max < 0 { spec.max } else { 0 } },
     TySingle => ir::NdSingle { f: 0.0f },
     TyFloat => ir::NdFloat { f: 0.0 },
     TyCharacter => ir::NdInt { n: 0 },
     TyText { dep: _ } => ir::NdText { s: "" }, // `@FR-D-Text`
+    // A plain enum's default is a variant (`@FR-D-Enum`); a struct enum's is a record of its
+    // variant, which only a construction site can build: the null tag stands for it.
+    TyEnum { n, is_ref } => ir::NdEnum { ord: if is_ref { 0 } else { el_default::default_variant(e, n) + 1 }, tp: el::def(e, n).known_type },
     // A nullable number or plain enum is absent: its type's own null (`@FR-D-Opt`).
     TyOptional { inner } => {
       // (An absent plain enum is ordinal 0 of its store type.)
@@ -2056,6 +2067,14 @@ pub fn write_op(at: ir::Attribute) -> text {
   }
 }
 
+// `@FR-B-Copy`, `@FR-H-FreeTwice` — a keyed member a destructure binds is copied into the local's own
+// store, as `a = t.0` copies it: the tuple it is read off releases the member itself.
+fn keyed_member_bind(e: el::El, vars: el_vars::Vars, v: integer, read: ir::Node, tp: ir::TypeT) -> vector<ir::Node> {
+  el_vars::set_var_type(vars, v, el_types::without_deps(tp));
+  kt = el_schema::keyed_type(e, el_types::base(tp));
+  [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [read, ir::NdVar { n: v }, ir::NdInt { n: kt }])]
+}
+
 // `Parser::parse_place_destructure`, `(a, b) = value` (`@FR-T-Destr`, a `&(…)` binding unpacked
 // as the tuple it names): the tuple held in a fresh `__ref_N`
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
@@ -2212,7 +2231,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [bpw!];
         continue;
       }
-      if !(plain || bvec || biter || bol || btup || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
+      bkeyed = keyed_kind(el_types::base(bt));
+      if !(plain || bvec || bkeyed || biter || bol || btup || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2229,6 +2249,11 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       el_vars::set_defined(vars, bv);
       if plain {
         bsteps += [el_ir::v_set(bv, el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]))];
+      } else if bkeyed {
+        if !e.first_pass {
+          bkk = ir::NdInt { n: el_schema::keyed_type(e, el_types::base(bt)) };
+          bsteps += keyed_member_bind(e, vars, bv, el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, bkk]), bt);
+        }
       } else if biter {
         bsteps += [el_ir::v_set(bv, el::cl(e, "OpGetDbRef", [ir::NdVar { n: btmp }, bpos]))];
       } else if btag {
@@ -2443,12 +2468,16 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else { ir::NdTupleGet { var: tmp, idx: i } };
     // A member binds as its own type binds (@C64, @C65): a collection read off an owned tuple
     // local is copied, anything else is read where it lives.
-    if owned_base && el_types::is_collection(etb) && !e.first_pass {
+    if owned_base && el_types::is_collection(etb) && !keyed_kind(etb) && !e.first_pass {
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {
         read = ocp!.code;
         _ = el_vars::change_var_type(e, vars, v, ocp!.tp);
       }
+    }
+    if !e.first_pass && keyed_kind(etb) {
+      steps += keyed_member_bind(e, vars, v, ir::NdTupleGet { var: tmp, idx: i }, et);
+      continue;
     }
     steps += [el_ir::v_set(v, read)];
   }

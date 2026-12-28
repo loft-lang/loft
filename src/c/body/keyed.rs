@@ -934,6 +934,9 @@ impl FnWriter<'_> {
             Some(_) => None,
         };
         self.cx.name_types();
+        // An entry whose stored null the type has no room for is given its default
+        // (`@FR-L-Upgrade-Null`), through the converter's tables.
+        self.cx.upgrade_of(root);
         let sc = self.cx.sidecar_of(root);
         let (content, keys, nk) = match (content, &refusal) {
             (Some(c), None) => {

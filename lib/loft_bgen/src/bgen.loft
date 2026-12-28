@@ -379,6 +379,15 @@ fn stack_effect(g: Gen, op: integer) {
   g.position += pushed(def.returned[0] ?? ir::TyVoid) - popped;
 }
 
+// `@FR-B-Ref-Intro` (loft#3270) — is `v` a `&fn(…)` link?  Its slot holds a reference to the function
+// value, so a read of either half (the function's number at 0, the closure record at 8) goes through it.
+fn fn_link(g: Gen, v: integer) -> boolean {
+  match base(var_of(g, v).type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner } => base(inner) is TyFunction,
+    _ => false
+  }
+}
+
 // The node under any source span.
 fn unspan(n: ir::Node) -> ir::Node {
   match n {
@@ -1272,6 +1281,12 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // Each names the fn-ref VARIABLE, read in place: only its distance is written (loft#1609,
   // loft#1636).
+  if name == "OpFnRefClosure" && first >= 0 && fn_link(g, first) {
+    init_slot(g, first, "OpVarRef");
+    add_op(g, "OpGetStackRef");
+    put_u16(g.o, 8);
+    return true;
+  }
   if (name == "OpDropFnRef" || name == "OpFnRefClosure") && first >= 0 {
     at = var_pos(g, first);
     add_op(g, name);
@@ -2532,8 +2547,8 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
 
 // `Data::has_default`: does a value of `t` take a default when nothing chooses one (`@FR-N-Default`)?
 // A record does when every field supplies one (`@FR-D-Rec`): an explicit default, a constant, a
-// hidden or a computed field, a nullable one; a bare enum field needs an explicit choice, and a
-// `reference<T>` pointer has none.
+// hidden or a computed field, a nullable one; an enum when its row names a variant
+// (`@FR-D-Enum`); a `reference<T>` pointer has none.
 fn has_default(g: Gen, t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
@@ -2551,7 +2566,7 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
     TyOptional { inner: _ } => true,
     TyNull => true,
     TyFunction { args: _, result: _, dep: _, consts: _ } => true,
-    TyEnum { n: _, is_ref: _, dep: _ } => true,
+    TyEnum { n, is_ref: _, dep: _ } => def_of(g, n).name.starts_with("__") || default_tag(g, n) != 0,
     TyTuple { elems } => {
       for e in elems {
         if !has_default(g, e) {
@@ -2583,9 +2598,11 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
         }
         match ftp {
           TyEnum { n: e, is_ref: _, dep: _ } => {
-            nm = def_of(g, e).name;
-            if !nm.starts_with("__") && nm != "JsonValue" {
-              return false;
+            if !def_of(g, e).name.starts_with("__") {
+              if default_tag(g, e) == 0 {
+                return false;
+              }
+              continue;
             }
           }
           _ => {}
@@ -2609,6 +2626,11 @@ fn has_default(g: Gen, t: ir::TypeT) -> boolean {
     }
     _ => false,
   }
+}
+
+// The tag of the variant enum `n` defaults to (`Data::default_variant`), 0 for none.
+fn default_tag(g: Gen, n: integer) -> integer {
+  g.b.types[def_of(g, n).known_type]?.default_tag ?? 0
 }
 
 // `Deps::is_pointer_marker`: a shared pointer's dep list holds the `u16::MAX` marker.
@@ -3258,7 +3280,13 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdTupleGet { var, idx } => bgen_tuple::get(g, var, idx),
     NdTuplePut { var, idx, inner } => bgen_tuple::put(g, var, idx, inner),
     NdFnRefDnr { n } => {
-      init_slot(g, n, "OpVarInt");
+      if fn_link(g, n) {
+        init_slot(g, n, "OpVarRef");
+        add_op(g, "OpGetInt");
+        put_u16(g.o, 0);
+      } else {
+        init_slot(g, n, "OpVarInt");
+      }
       ir::TyInteger { spec: ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } }
     }
     _ => unwritten(g, "a node of another kind"),
@@ -3639,8 +3667,9 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
         TySingle => { kind = 1; dflt = ir::NdSingle { f: 0.0 as single }; }
         TyCharacter => { kind = 1; dflt = ir::NdInt { n: 0 }; }
         TyText { dep: _ } => { kind = 1; dflt = ir::NdText { s: "" }; }
-        TyEnum { n: _, is_ref, dep: _ } => {
-          if is_ref { kind = 2; } else { kind = 1; dflt = ir::NdEnum { ord: 0, tp: 0 }; }
+        TyEnum { n: ren, is_ref, dep: _ } => {
+          // (An optional's default is the null, `@FR-D-Opt`.)
+          if is_ref { kind = 2; } else { kind = 1; dflt = ir::NdEnum { ord: if ret_t is TyOptional { 0 } else { default_tag(g, ren) }, tp: 0 }; }
         }
         TyVector { inner: _, dep: _ } => { kind = 2; }
         TySorted { n: _, keys: _, dep: _ } => { kind = 2; }

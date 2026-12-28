@@ -9,12 +9,18 @@
 
 use ir;
 
-// `Value::unspan`: the node under its source spans.
+// `Value::unspan`: the node under its source spans.  Written as a walk of one cursor, so that
+// `match unspan(n)` reads the node where it stands (`el_ir::unspan`); a bind of the answer copies.
 pub fn unspan(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { pos: _, inner } => unspan(inner),
-    _ => n,
+  at = n;
+  #ends "each round steps one span down a finite tree"
+  while at is NdSpan {
+    match at {
+      NdSpan { inner } => { at = inner; },
+      _ => {},
+    }
   }
+  at
 }
 
 // The name of the definition a call names, or the empty text for any other node.

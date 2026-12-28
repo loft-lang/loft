@@ -462,6 +462,16 @@ pub struct DbField {
   // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
   // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
+  // The lowest and highest number of the declared type, or of a vector's elements, where the
+  // storage codes more (`@FR-L-Narrow-Spare`), and what such an element holds without a value;
+  // empty otherwise.  Carried like `target`.
+  pub range: vector<integer>,
+  // Which elements of a collection are declared nullable: bit `n` for those `n + 1` levels in
+  // (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub elem_null: u8,
+  // The program computes the declared default (`integer = $.id * 10`), which no loader that reads
+  // page by page can write (`@FR-L-Upgrade-Null`).  Carried like `target`.
+  pub computed: boolean,
 }
 
 pub struct EnumPair {
@@ -515,6 +525,9 @@ pub struct DbType {
   pub size: integer,
   pub align: integer,
   pub field_groups: vector<LinkedFieldGroup>,
+  // For an enum, the tag of the variant it defaults to (`@FR-D-Enum`); 0 for one that has no
+  // default, and for any other type.
+  pub default_tag: u8,
 }
 
 // `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put
@@ -570,7 +583,14 @@ pub struct Bundle {
   // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
   // the parser admitted, which the pass must find again in the lowered body.
   pub tail_self_admitted: vector<integer>,
+  // What the C is built into: a program of this machine, a WASI module, or a page's module, which
+  // opens no library and waits by giving the stack back (`cgen_page.loft`).
+  pub target: integer,
 }
+
+pub const HOST = 0;
+pub const WASM = 1;
+pub const PAGE = 2;
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
 // rewritten or optional wrapper; -1 for any other type.
@@ -655,7 +675,7 @@ pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
 // schema for the same graph falls out of it
 // The empty bundle a program image is read into (`load.loft`).
 pub fn empty_bundle() -> Bundle {
-  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [] }
+  Bundle { data: Data { definitions: [], source: 0 }, types: [], cwd: false, c_libraries: [], sidecars: [], upgrades: [], upgrade_types: [], oldest: "", bridge: "", version: "", reflect: "", tls_lines: "", sql_plans: [], lazy_drivers: [], lazy_refusal: "", open_world: false, consts: [], target: HOST }
 }
 
 // @PLN91 the RUN image (`loft --emit-run-image`): the bytecode the Rust writer produced
@@ -972,9 +992,17 @@ pub fn reader_name_of_key(key: text) -> text {
 // host, and a Windows one names `D:\a\loft\default\01_code.loft` (loft#1860).
 pub fn is_stdlib_source(file: text) -> boolean {
   parts = file.replace("\\", "/").split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
+  // A `..` leaves the directory before it: `default/../x.loft` lies beside the library.
+  up = 0;
+  for i in rev(0..len(parts) - 1) {
+    if parts[i]! == ".." {
+      up += 1;
+    } else if parts[i]! != "" && parts[i]! != "." {
+      if up > 0 {
+        up -= 1;
+      } else if parts[i]! == "default" {
+        return true;
+      }
     }
   }
   false

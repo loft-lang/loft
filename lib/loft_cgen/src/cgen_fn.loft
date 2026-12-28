@@ -399,13 +399,33 @@ fn arg_with(x: Cx, w: W, operand: ir::Node, later_writes: boolean, ind: integer)
   shape = shape_of_kind(value.kind);
   if value.kind == K_TUP || value.kind == K_PTR {
     held_tuple = temp(w, value.tup);
-    line(w, ind, "{held_tuple} = {value.code};");
+    if (bare_operand is NdVar) && tuple_has_text(value.tup) {
+      // The variable keeps its texts; the temporary owns copies, which it frees.
+      copy_tuple_members(w, held_tuple, value.code, value.tup, ind);
+    } else {
+      line(w, ind, "{held_tuple} = {value.code};");
+    }
     return E { code: held_tuple, kind: value.kind, tup: value.tup };
   }
   code = if shape == "bool" { as_bool(w, value) } else { value.code };
   t = temp(w, shape);
   line(w, ind, "{t} = {code};");
   E { code: t, kind: kind_of(shape) }
+}
+
+// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+fn copy_tuple_members(w: W, to: text, from: text, shape: text, ind: integer) {
+  for m in tuple_members(shape) {
+    at = "{to}.f{m#index}";
+    read = "{from}.f{m#index}";
+    if m == "text" {
+      line(w, ind, "loft_text_set(cx, &{at}, loft_view(cx, &{read}));");
+    } else if is_tuple(m) {
+      copy_tuple_members(w, at, read, m, ind);
+    } else {
+      line(w, ind, "{at} = {read};");
+    }
+  }
 }
 
 // `plain_form`: the plain C form of an integer operator `opt_range` may prove fault-free.
@@ -1057,7 +1077,7 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
 // The C shape an operator's value is held in (`op_shape`), for the operators carried; "" for
 // any other.
 fn op_shape(name: text) -> text {
-  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeScalar", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
+  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeScalar", "OpSizeHash", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeVector", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
   bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
   refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCoroutineRetain", "OpCoroutineAdopt", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
   enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
@@ -4160,7 +4180,11 @@ fn empty_stub_default(b: ir::Bundle, d: ir::Definition, code: ir::Node) -> ir::N
     TyBoolean => ir::NdBoolean { b: false },
     TyCharacter => ir::NdInt { n: 0 },
     TyText { dep: _ } => ir::NdText { s: "" },
-    TyEnum { n, is_ref, dep: _ } => if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: 0, tp: b.data.definitions[n]!.known_type } },
+    TyEnum { n, is_ref, dep: _ } => {
+      // (A plain enum's default is a variant, `@FR-D-Enum`.)
+      ekt = b.data.definitions[n]!.known_type;
+      if is_ref { null_ref_sentinel(b) } else { ir::NdEnum { ord: b.types[ekt]?.default_tag ?? 0, tp: ekt } }
+    },
     TyReference { n: _, dep: _ } => null_ref_sentinel(b),
     TyVector { inner: _, dep: _ } => null_ref_sentinel(b),
     TyHash { n: _, names: _, dep: _ } => null_ref_sentinel(b),
@@ -4809,8 +4833,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {
-    x.gen_decls += armed[0]!;
-    x.gen_bodies += armed[1]!;
+    arm_decls = resolve_tuples(x, armed[0]!);
+    x.gen_decls += arm_decls;
+    arm_bodies = resolve_tuples(x, armed[1]!);
+    x.gen_bodies += arm_bodies;
   }
   if len(closed) == 2 {
     decls = resolve_tuples(x, closed[0]!);

@@ -1,0 +1,210 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — what `loft build` and a project's `loft check` read from `loft.toml`, and do.
+//
+// CHANNEL: the plan as it is read, the reason a step runs for, and, for the commands themselves, the
+// loft beside this program run in a project made here: its exit code, its words and the files it left.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+use lil_build_plan;
+use process;
+
+const GAME = "[package]\nname = \"game\"\n\n[build]\ndefault-targets = [\"native\", \"html\"]\n\n[build.target.html.requires]\nrust-targets = [\"wasm32-unknown-unknown\"]\ntools = [\"wasm-opt\", \"wasm-strip\"]\n\n[build.target.html]\nfeatures = [\"random\", \"png\"]\n\n[build.target.mobile]\nshape = \"html\"\n\n[build.target.weird]\nshape = \"banana\"\n\n# made from files that lie here\n[[build.asset]]\nname    = \"atlas\"\nrun     = \"scripts/pack_atlas.loft\"\ninputs  = [\"art/**/*.png\"]      # only when one changes\noutputs = [\"assets/atlas.bin\"]\ntargets = [\"html\"]\n\n[[build.asset]]\nname     = \"dataset\"\nrun      = \"scripts/fetch.loft\"\noutputs  = [\"assets/dataset.pak\"]\nlifetime = \"30d\"\n\n[[test]]\nname    = \"smoke\"\nrun     = \"tests/smoke.loft\"\ntargets = [\"interpret\", \"native\"]\nneeds   = [\"atlas\"]\n\n[[test]]\nname   = \"whole\"\nrun    = \"tests/whole.loft\"\ninputs = [\"assets/atlas.bin\"]\n";
+
+fn test_a_manifest_is_read_in_order() {
+  p = lil_build_plan::read(GAME);
+  assert(p.default_targets == ["native", "html"] && len(p.targets) == 3, "{p.targets}");
+  assert(len(p.assets) == 2 && p.assets[0].name == "atlas" && p.assets[0].run == "scripts/pack_atlas.loft", "{p.assets}");
+  assert(p.assets[0].inputs == ["art/**/*.png"] && p.assets[0].outputs == ["assets/atlas.bin"] && p.assets[0].targets == ["html"] && p.assets[0].lifetime == "", "{p.assets}");
+  assert(p.assets[1].name == "dataset" && p.assets[1].lifetime == "30d" && len(p.assets[1].inputs) == 0, "{p.assets}");
+  assert(len(p.tests) == 2 && p.tests[0].targets == ["interpret", "native"] && p.tests[0].needs == ["atlas"], "{p.tests}");
+  assert(p.tests[1].inputs == ["assets/atlas.bin"] && len(p.tests[1].needs) == 0, "{p.tests}");
+  none = lil_build_plan::read("[package]\nname = \"plain\"\n");
+  assert(len(none.targets) == 0 && len(none.assets) == 0 && len(none.tests) == 0, "{none}");
+}
+
+fn test_a_target_is_the_built_in_one_with_what_the_manifest_says() {
+  p = lil_build_plan::read(GAME);
+  t = lil_build_plan::target(p, "html");
+  assert(t.problem == "" && t.shape == lil_build_plan::Html && t.triple == "wasm32-unknown-unknown", "{t}");
+  assert(t.features == ["random", "png"] && t.tools == ["wasm-opt", "wasm-strip"], "{t}");
+  assert(lil_build_plan::target(p, "mobile").shape == lil_build_plan::Html, "a target of its own, with a shape");
+  assert(lil_build_plan::target(p, "weird").problem.contains("`banana`"), "a shape there is none of");
+  none = lil_build_plan::read("");
+  assert(lil_build_plan::target(none, "nope").problem.contains("unknown build target `nope`"), "nobody's target");
+  assert(lil_build_plan::target(none, "html").tools == ["wasm-opt"] && lil_build_plan::target(none, "wasi").shape == lil_build_plan::Wasi, "built in");
+  native = lil_build_plan::target(none, "native");
+  assert(native.problem == "" && native.shape == lil_build_plan::Native && len(native.tools) == 0, "{native}");
+  assert(lil_build_plan::default_targets(none) == ["native"] && lil_build_plan::default_targets(p) == ["native", "html"], "the targets nobody named");
+}
+
+fn test_an_asset_is_made_for_its_targets() {
+  p = lil_build_plan::read(GAME);
+  assert(lil_build_plan::assets_for(p, ["native"]) == [1], "the one that names no target");
+  assert(lil_build_plan::assets_for(p, ["html"]) == [0, 1], "both");
+}
+
+fn test_a_span_is_a_number_and_a_unit() {
+  for c in [("30d", 2592000), ("4w", 2419200), ("1mo", 2592000), ("90s", 90), ("2h", 7200), ("5m", 300), ("1y", 31536000)] {
+    assert(lil_build_plan::span(c.0) == c.1, "{c.0}: {lil_build_plan::span(c.0)}");
+  }
+  for bad in ["", "30", "xd", "3 days", "-1d", "1.5h", "d"] { assert(lil_build_plan::span(bad) == null, bad); }
+}
+
+fn why(key: text, last: lil_build_plan::Stamp?, outputs: boolean, life: integer?, at: integer, force: boolean) -> lil_build_plan::Staleness {
+  lil_build_plan::staleness(key, last, outputs, life, at, force)
+}
+
+fn test_a_step_runs_for_the_first_reason_that_holds() {
+  s = lil_build_plan::Stamp { key: "a", at: 100 };
+  assert(why("a", s, true, null, 200, true) == lil_build_plan::Forced, "asked for");
+  assert(why("a", s, false, null, 200, false) == lil_build_plan::OutputMissing, "an output gone");
+  assert(why("a", null, true, null, 200, false) == lil_build_plan::FirstBuild, "never run");
+  assert(why("b", s, true, null, 200, false) == lil_build_plan::InputsChanged, "other inputs");
+  assert(why("a", s, true, 50, 201, false) == lil_build_plan::Expired, "older than it may be");
+  assert(why("a", s, true, 50, 150, false) == lil_build_plan::Fresh, "just as old as it may be");
+  assert(why("a", s, true, null, 999999, false) == lil_build_plan::Fresh, "no limit");
+}
+
+fn test_a_part_of_a_path_fits_a_pattern() {
+  for c in [("atlas.png", "*.png"), ("atlas.png", "atlas.*"), ("a.png", "?.png"), ("x", "*"), ("aXbXc", "a*X*c"), ("aab", "*ab"), ("é.png", "?.png"), ("a", "a**")] {
+    assert(lil_build_plan::fits(c.0, c.1), "{c.0} fits {c.1}");
+  }
+  for c in [("atlas.jpg", "*.png"), ("ab.png", "?.png"), ("png", "?png"), ("ab", "a"), ("a", "ab"), ("abc", "a*b")] {
+    assert(!lil_build_plan::fits(c.0, c.1), "{c.0} does not fit {c.1}");
+  }
+}
+
+fn put(at: text, content: text) {
+  _ = mkdir_all(at[..size(at) - size(at.basename()) - 1]);
+  _ = file(at).write(content);
+}
+
+fn place(what: text) -> text { "{temp_dir() ?? "."}/loft-{what}-{now()}-{ticks()}" }
+
+fn away(d: text) {
+  if !exists("/bin/rm") { return; }
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn test_the_key_of_the_inputs_follows_the_files_a_pattern_names() {
+  d = place("inputs");
+  put("{d}/art/a.png", "aaa");
+  put("{d}/art/sub/deep/b.png", "bbb");
+  put("{d}/art/notes.txt", "txt");
+  assert(lil_build_plan::files_named(d, "art/**/*.png") == ["{d}/art/a.png", "{d}/art/sub/deep/b.png"], "at any depth");
+  assert(lil_build_plan::files_named(d, "art/*.png") == ["{d}/art/a.png"], "at its own");
+  assert(lil_build_plan::files_named(d, "art/notes.txt") == ["{d}/art/notes.txt"] && len(lil_build_plan::files_named(d, "art")) == 0, "a file by its name, and no directory");
+  all = ["art/**/*.png"];
+  first = lil_build_plan::inputs_key(d, all);
+  assert(first == lil_build_plan::inputs_key(d, ["art/*.png", "art/**/*.png"]), "a file named twice counts once");
+  put("{d}/art/notes.txt", "other");
+  assert(first == lil_build_plan::inputs_key(d, all), "a file it does not name");
+  put("{d}/art/a.png", "aba");
+  second = lil_build_plan::inputs_key(d, all);
+  assert(second != first, "a file changed");
+  put("{d}/art/c.png", "");
+  assert(lil_build_plan::inputs_key(d, all) != second, "a file more, with nothing in it");
+  away(d);
+}
+
+fn test_a_green_run_is_kept_for_its_backend_script_and_inputs() {
+  d = place("green");
+  put("{d}/tests/smoke.loft", "fn main() {{}}");
+  put("{d}/assets/data.bin", "v1");
+  reads = ["assets/data.bin"];
+  base = lil_build_plan::test_key(d, "tests/smoke.loft", reads, "interpret");
+  assert(base == lil_build_plan::test_key(d, "tests/smoke.loft", reads, "interpret"), "the same twice");
+  assert(base != lil_build_plan::test_key(d, "tests/smoke.loft", reads, "native"), "one backend does not speak for the other");
+  put("{d}/assets/data.bin", "v2");
+  assert(base != lil_build_plan::test_key(d, "tests/smoke.loft", reads, "interpret"), "what it reads");
+  put("{d}/assets/data.bin", "v1");
+  put("{d}/tests/smoke.loft", "fn main() {{ }}");
+  assert(base != lil_build_plan::test_key(d, "tests/smoke.loft", reads, "interpret"), "the script");
+  assert(lil_build_plan::runner("interpret") == [] && lil_build_plan::runner("") == [] && lil_build_plan::runner("native") == ["--native"] && lil_build_plan::runner("html") == null, "how each is run");
+  away(d);
+}
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  own = "{program_directory()}/loft";
+  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+}
+
+struct Said { out: text, code: integer }
+
+fn loft_in(d: text, words: vector<text>, option: text = "") -> Said {
+  c: process::Command = "/bin/sh -c {process::args(["cd \"$1\" && shift && exec \"$@\" {option}", "sh", d, beside()] + words)}";
+  r = c.run(timeout: 240000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+fn project(rest: text) -> text {
+  d = place("project");
+  put("{d}/loft.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n{rest}");
+  put("{d}/src/demo.loft", "fn main() {{ println(\"RAN\"); }}\n");
+  d
+}
+
+fn test_a_target_nobody_declared_is_refused() {
+  if !exists("/bin/sh") { return; }
+  d = project("");
+  s = loft_in(d, ["build", "nope"]);
+  assert(s.code == 1 && s.out.contains("unknown build target `nope`") && !exists("{d}/dist/demo"), "{s.code}: {s.out}");
+  s = loft_in(d, ["build"]);
+  assert(s.code == 0 && !s.out.contains("RAN") && exists("{d}/dist/demo"), "the native program, made and not run: {s.code}: {s.out}");
+  away(d);
+}
+
+fn test_a_tool_that_is_not_there_is_told_and_no_more() {
+  if !exists("/bin/sh") { return; }
+  d = project("[build.target.native.requires]\ntools = [\"sh\", \"no-such-tool-of-loft\"]\n");
+  s = loft_in(d, ["build"]);
+  assert(s.code == 0 && s.out.contains("not on PATH: no-such-tool-of-loft (") && exists("{d}/dist/demo"), "{s.code}: {s.out}");
+  away(d);
+}
+
+// A step runs when it must, a step without its output has failed, and a build with a failed step has too.
+fn test_the_asset_steps_of_a_build() {
+  if !exists("/bin/sh") { return; }
+  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"cat art/*.txt > pack.bin; echo step >> log.txt\"\ninputs = [\"art/*.txt\"]\noutputs = [\"pack.bin\"]\n[[build.asset]]\nname = \"page\"\nrun = \"false\"\ntargets = [\"html\"]\n");
+  put("{d}/art/a.txt", "one");
+  ran = 0;
+  for c in [("output missing", true, ""), ("skipping", false, ""), ("inputs changed", true, "two"), ("skipping", false, "")] {
+    if c.2 != "" { put("{d}/art/a.txt", c.2); }
+    s = loft_in(d, ["build"]);
+    if c.1 { ran += 1; }
+    steps = len((file("{d}/log.txt").content() ?? "").split('\n')) - 1;
+    assert(s.code == 0 && s.out.contains(c.0) && steps == ran, "{c.0}, {steps} runs: {s.code}: {s.out}");
+  }
+  s = loft_in(d, ["build"], "--force");
+  assert(s.code == 0 && s.out.contains("(forced)"), "{s.out}");
+  away(d);
+  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"true\"\noutputs = [\"pack.bin\"]\n");
+  s = loft_in(d, ["build"]);
+  assert(s.code == 1 && s.out.contains("did not produce: pack.bin") && !s.out.contains("`pack` ✓"), "{s.code}: {s.out}");
+  put("{d}/pack.bin", "");
+  s = loft_in(d, ["build"]);
+  assert(s.code == 0, "with it: {s.code}: {s.out}");
+  away(d);
+}
+
+// The gate: the declared tests after the build, each on its backends, a green one remembered.
+fn test_the_declared_tests_of_a_project() {
+  if !exists("/bin/sh") { return; }
+  d = project("[[build.asset]]\nname = \"pack\"\nrun = \"echo x > pack.bin\"\noutputs = [\"pack.bin\"]\n[[test]]\nname = \"smoke\"\nrun = \"tests/smoke.loft\"\ntargets = [\"interpret\", \"native\", \"html\"]\nneeds = [\"pack\"]\n");
+  put("{d}/tests/smoke.loft", "fn main() {{ println(\"SMOKE\"); }}\n");
+  s = loft_in(d, ["check"]);
+  assert(s.code == 0 && s.out.size() - s.out.replace("SMOKE", "").size() == 10 && s.out.contains("no headless runner for target `html`") && s.out.contains("1 passed, 0 failed, 0 skipped"), "{s.code}: {s.out}");
+  s = loft_in(d, ["check"]);
+  assert(s.code == 0 && !s.out.contains("SMOKE") && s.out.contains("cached (green)"), "remembered: {s.code}: {s.out}");
+  put("{d}/tests/smoke.loft", "fn main() {{ println(\"SMOKE\"); assert(false, \"no\"); }}\n");
+  s = loft_in(d, ["check"]);
+  assert(s.code == 1 && s.out.contains("0 passed, 1 failed"), "red: {s.code}: {s.out}");
+  away(d);
+  d = project("[[test]]\nname = \"ghost\"\nrun = \"src/demo.loft\"\nneeds = [\"nobody\"]\n");
+  s = loft_in(d, ["check"]);
+  assert(s.code == 1 && s.out.contains("nobody (unknown asset)") && !s.out.contains("RAN"), "a step nobody declared: {s.code}: {s.out}");
+  away(d);
+}

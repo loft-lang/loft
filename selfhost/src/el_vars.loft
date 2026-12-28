@@ -258,6 +258,10 @@ pub struct Vars {
   pub adopted: vector<integer>,
   // The visible parameters a mid-body `return` hands back as they are (`mid_return_param_deps`).
   pub mid_params: vector<integer>,
+  // The visible parameters a mid-body `return` of a vector borrows, by attribute, and those of
+  // them it hands back whole (`return w`).
+  pub mid_vec_params: vector<integer> = [],
+  pub mid_vec_whole: vector<integer> = [],
   // The `SIndex` node an assignment is about to bind, whose vector slice it lowers itself
   // (`materialize_iterator`); -1 for none.
   pub slice_node: integer = -1,
@@ -1826,6 +1830,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.built = [];
   v.adopted = [];
   v.mid_params = [];
+  v.mid_vec_params = [];
+  v.mid_vec_whole = [];
   v.allocs = [];
   v.viewed_argument = [];
   v.buffer_bound = [];

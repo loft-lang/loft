@@ -353,8 +353,7 @@ fn names(n: ir::Node, local: integer) -> boolean {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if d < 0 || x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // One statement of the construction: the leaf offsets a

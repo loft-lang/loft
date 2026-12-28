@@ -376,7 +376,8 @@ fn scope_capture_builds_record(f: ir::Function, v: integer) -> integer {
 
 // The closure record a fn-ref value is built on, through the tails of its blocks; -1 for none.
 fn built_record(v: ir::Node) -> integer {
-  match scope_fn::unspan(v) {
+  match v { NdSpan { inner } => { return built_record(inner); }, _ => {} }
+  match v {
     NdFnRef { var: rec } => if rec != scope_fn::NONE { rec } else { -1 },
     NdBlock { block } => {
       n = len(block[0].operators);
@@ -407,8 +408,8 @@ fn is_loft_fn(w: CWalk, d: integer) -> boolean {
 // is a flow into `g`, judged in `confined`, not a value read of `f` (loft#2514).
 #long "inherited"
 fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
-  u = scope_fn::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { cwalk(b, w, inner, lp); return; }, _ => {} }
+  match node {
     NdCall { args } => if len(args) > 2 {
       r = var_of(args[0]);
       match scope_fn::unspan(args[2]!) {
@@ -426,7 +427,7 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
     _ => {}
   }
   loop_id = lp;
-  match u {
+  match node {
     NdSet { var: v, inner: rhs } => {
       r = scope_fn::unspan(rhs);
       if scope_fn::has(w.keep_temps, v) && r is NdVar {
@@ -529,8 +530,22 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
     },
     _ => {}
   }
-  for ch in scope_fn::children(u) {
-    cwalk(b, w, ch, loop_id);
+  match node {
+    NdCall { args } => for kid in args { cwalk(b, w, kid, loop_id); },
+    NdCallRef { args } => for kid in args { cwalk(b, w, kid, loop_id); },
+    NdBlock { block } => for kid in block[0]!.operators { cwalk(b, w, kid, loop_id); },
+    NdLoop { block } => for kid in block[0]!.operators { cwalk(b, w, kid, loop_id); },
+    NdInsert { items } => for kid in items { cwalk(b, w, kid, loop_id); },
+    NdTuple { items } => for kid in items { cwalk(b, w, kid, loop_id); },
+    NdParallel { arms } => for kid in arms { cwalk(b, w, kid, loop_id); },
+    NdSet { inner } => { cwalk(b, w, inner, loop_id); },
+    NdReturn { inner } => { cwalk(b, w, inner, loop_id); },
+    NdDrop { inner } => { cwalk(b, w, inner, loop_id); },
+    NdYield { inner } => { cwalk(b, w, inner, loop_id); },
+    NdTuplePut { inner } => { cwalk(b, w, inner, loop_id); },
+    NdIf { cond: when, t: yes, f: no } => { cwalk(b, w, when, loop_id); cwalk(b, w, yes, loop_id); cwalk(b, w, no, loop_id); },
+    NdIter { create, next, init } => { cwalk(b, w, create, loop_id); cwalk(b, w, next, loop_id); cwalk(b, w, init, loop_id); },
+    _ => {}
   }
 }
 
@@ -704,8 +719,8 @@ pub fn argument_only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integ
 // there a `Var(p)` in tail position (a returned value, an arm of one, a block's last operator)
 // reads as `Null`.
 fn escapes_in(b: ir::Bundle, w: CWalk, node: ir::Node, p: integer, asked: vector<integer>, strip: boolean, tail: boolean) -> boolean {
-  u = scope_fn::unspan(node);
-  match u {
+  match node { NdSpan { inner } => { return escapes_in(b, w, inner, p, asked, strip, tail); }, _ => {} }
+  match node {
     NdVar { n: v } => if v == p {
       return !(strip && tail);
     },
@@ -744,10 +759,22 @@ fn escapes_in(b: ir::Bundle, w: CWalk, node: ir::Node, p: integer, asked: vector
     },
     _ => {}
   }
-  for ch in scope_fn::children(u) {
-    if escapes_in(b, w, ch, p, asked, strip, false) {
-      return true;
-    }
+  match node {
+    NdCall { args } => for kid in args { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdCallRef { args } => for kid in args { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdInsert { items } => for kid in items { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdTuple { items } => for kid in items { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdParallel { arms } => for kid in arms { if escapes_in(b, w, kid, p, asked, strip, false) { return true; } },
+    NdSet { inner } => { if escapes_in(b, w, inner, p, asked, strip, false) { return true; } },
+    NdReturn { inner } => { if escapes_in(b, w, inner, p, asked, strip, false) { return true; } },
+    NdDrop { inner } => { if escapes_in(b, w, inner, p, asked, strip, false) { return true; } },
+    NdYield { inner } => { if escapes_in(b, w, inner, p, asked, strip, false) { return true; } },
+    NdTuplePut { inner } => { if escapes_in(b, w, inner, p, asked, strip, false) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if escapes_in(b, w, when, p, asked, strip, false) { return true; } if escapes_in(b, w, yes, p, asked, strip, false) { return true; } if escapes_in(b, w, no, p, asked, strip, false) { return true; } },
+    NdIter { create, next, init } => { if escapes_in(b, w, create, p, asked, strip, false) { return true; } if escapes_in(b, w, next, p, asked, strip, false) { return true; } if escapes_in(b, w, init, p, asked, strip, false) { return true; } },
+    _ => {}
   }
   false
 }
@@ -1813,9 +1840,9 @@ fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
 }
 
 fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, database: integer, kw: KeepWalk) {
-  u = scope_fn::unspan(n);
-  inner = in_loop || u is NdLoop;
-  match u {
+  match n { NdSpan { inner } => { keep_walk(b, inner, in_loop, k, database, kw); return; }, _ => {} }
+  inner = in_loop || n is NdLoop;
+  match n {
     NdCall { def_nr, args } => if in_loop && def_nr == database && len(args) > 0 && scope_fn::has(k.records, var_of(args[0])) {
       kw.built_in_loop = true;
       scope_scan::set_add(k.loop_built, var_of(args[0]));
@@ -1858,8 +1885,22 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
     },
     _ => {}
   }
-  for ch in scope_fn::children(u) {
-    keep_walk(b, ch, inner, k, database, kw);
+  match n {
+    NdCall { args: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
+    NdCallRef { args: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { keep_walk(b, kid, inner, k, database, kw); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { keep_walk(b, kid, inner, k, database, kw); },
+    NdInsert { items: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
+    NdTuple { items: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
+    NdParallel { arms: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
+    NdSet { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
+    NdReturn { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
+    NdDrop { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
+    NdYield { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
+    NdTuplePut { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
+    NdIf { cond: when, t: yes, f: no } => { keep_walk(b, when, inner, k, database, kw); keep_walk(b, yes, inner, k, database, kw); keep_walk(b, no, inner, k, database, kw); },
+    NdIter { create: made, next: walked, init: start } => { keep_walk(b, made, inner, k, database, kw); keep_walk(b, walked, inner, k, database, kw); keep_walk(b, start, inner, k, database, kw); },
+    _ => {}
   }
 }
 
@@ -2281,7 +2322,8 @@ pub fn let_go_at_pass_end(s: scope_scan::Scopes, frees: vector<ir::Node>) -> vec
 
 // port: captures_the_frame_holds — the slots of closure record `r`, which ends with the block
 // `bl`, whose store the frame still holds at that end: the record lets go of those.  Every
-// capture the block does not bind; a closure bound in the block has a record local of its own;
+// capture the block does not bind; a closure built in the block has a record local of its own, one
+// a call answered has none and ends with the record that captured it;
 // any other capture bound there is the frame's where its local outlives the block and is not
 // bound again after the build.
 fn captures_the_frame_holds(s: scope_scan::Scopes, r: integer, bl: ir::Block, here: vector<integer>) -> vector<ir::Node> {
@@ -2309,7 +2351,7 @@ fn captures_the_frame_holds(s: scope_scan::Scopes, r: integer, bl: ir::Block, he
       continue;
     }
     x = k.fn_capture_locals[fi]!;
-    if bound_place(s, bb, x) < 0 || lives_in_block(s, here, x) {
+    if bound_place(s, bb, x) < 0 || (lives_in_block(s, here, x) && has_a_record(s, x)) {
       out += [k.fn_capture_offsets[fi]!];
     }
   }
@@ -2324,6 +2366,16 @@ fn bound_place(s: scope_scan::Scopes, bb: BlockBinds, x: integer) -> integer {
     }
   }
   -1
+}
+
+// Is a closure this frame builds bound to `x`?
+fn has_a_record(s: scope_scan::Scopes, x: integer) -> boolean {
+  for e in s.closure_keep.targets {
+    if scope_fn::has(e.items, x) || scope_fn::has(e.items, scope_scan::mapped(s, x)) {
+      return true;
+    }
+  }
+  false
 }
 
 fn lives_in_block(s: scope_scan::Scopes, here: vector<integer>, x: integer) -> boolean {
@@ -2379,6 +2431,7 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     return [];
   }
   kl = closure_keep_links(s, f);
+  in_scope = scope_scan::variables(s, 0);
   out: vector<ir::Node> = [];
   out += kl.pre;
   // `@FR-H-Drop` — each release with where its fn-ref was declared: the last declared goes first,
@@ -2437,6 +2490,14 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     release += [scope_fn::v_set(r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
     for t in built_for {
       release += [scope_fn::v_set(t, ir::NdNull)];
+    }
+    // A closure a call answered ended with this record, so its name holds nothing now: the
+    // frame's own release of it runs where the record was not built.
+    for fi in 0..len(s.closure_keep.fn_capture_records) {
+      x = scope_scan::mapped(s, s.closure_keep.fn_capture_locals[fi]!);
+      if s.closure_keep.fn_capture_records[fi]! == r && !lets_go(outer, s.closure_keep.fn_capture_offsets[fi]!) && (here[x] ?? 0) > 0 && scope_fn::has(in_scope, x) {
+        release += [scope_fn::v_set(x, ir::NdNull)];
+      }
     }
     at = if len(built_for) == 0 { len(s.var_order) } else { 0 };
     for t in built_for {
@@ -2785,8 +2846,8 @@ struct SlotCollect {
 }
 
 fn walk_owner_slots(n: ir::Node, f: ir::Function, set_dbref: integer, sc: SlotCollect) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { walk_owner_slots(inner, f, set_dbref, sc); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == set_dbref && len(args) > 2 {
       w = ir_pass_tree::var_of(args[0]!);
       off = ir_pass_tree::int_of(args[1]!);
@@ -2825,8 +2886,22 @@ fn walk_owner_slots(n: ir::Node, f: ir::Function, set_dbref: integer, sc: SlotCo
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    walk_owner_slots(c, f, set_dbref, sc);
+  match n {
+    NdCall { args: kids } => for kid in kids { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdCallRef { args: kids } => for kid in kids { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdInsert { items: kids } => for kid in kids { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdTuple { items: kids } => for kid in kids { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdParallel { arms: kids } => for kid in kids { walk_owner_slots(kid, f, set_dbref, sc); },
+    NdSet { inner: sub } => { walk_owner_slots(sub, f, set_dbref, sc); },
+    NdReturn { inner: sub } => { walk_owner_slots(sub, f, set_dbref, sc); },
+    NdDrop { inner: sub } => { walk_owner_slots(sub, f, set_dbref, sc); },
+    NdYield { inner: sub } => { walk_owner_slots(sub, f, set_dbref, sc); },
+    NdTuplePut { inner: sub } => { walk_owner_slots(sub, f, set_dbref, sc); },
+    NdIf { cond: when, t: yes, f: no } => { walk_owner_slots(when, f, set_dbref, sc); walk_owner_slots(yes, f, set_dbref, sc); walk_owner_slots(no, f, set_dbref, sc); },
+    NdIter { create: made, next: walked, init: start } => { walk_owner_slots(made, f, set_dbref, sc); walk_owner_slots(walked, f, set_dbref, sc); walk_owner_slots(start, f, set_dbref, sc); },
+    _ => {}
   }
 }
 
@@ -3006,8 +3081,8 @@ fn loop_fills(s: scope_scan::Scopes, rec: integer) -> boolean {
 }
 
 fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, seen: vector<text>, out: vector<ir::Node>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { walk_adopted_detach(s, b, f, inner, seen, out); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == s.ops.set_dbref && len(args) > 2 {
       rec = var_of(args[0]!);
       x = var_of(args[2]!);
@@ -3045,8 +3120,22 @@ fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n:
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    walk_adopted_detach(s, b, f, c, seen, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdCallRef { args: kids } => for kid in kids { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdInsert { items: kids } => for kid in kids { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdTuple { items: kids } => for kid in kids { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdParallel { arms: kids } => for kid in kids { walk_adopted_detach(s, b, f, kid, seen, out); },
+    NdSet { inner: sub } => { walk_adopted_detach(s, b, f, sub, seen, out); },
+    NdReturn { inner: sub } => { walk_adopted_detach(s, b, f, sub, seen, out); },
+    NdDrop { inner: sub } => { walk_adopted_detach(s, b, f, sub, seen, out); },
+    NdYield { inner: sub } => { walk_adopted_detach(s, b, f, sub, seen, out); },
+    NdTuplePut { inner: sub } => { walk_adopted_detach(s, b, f, sub, seen, out); },
+    NdIf { cond: when, t: yes, f: no } => { walk_adopted_detach(s, b, f, when, seen, out); walk_adopted_detach(s, b, f, yes, seen, out); walk_adopted_detach(s, b, f, no, seen, out); },
+    NdIter { create: made, next: walked, init: start } => { walk_adopted_detach(s, b, f, made, seen, out); walk_adopted_detach(s, b, f, walked, seen, out); walk_adopted_detach(s, b, f, start, seen, out); },
+    _ => {}
   }
 }
 

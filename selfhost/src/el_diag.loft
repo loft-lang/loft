@@ -22,6 +22,7 @@ use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
 use el_groups;
+use el_default;
 use el_ex_base;
 use el_registry_hint;
 
@@ -486,8 +487,7 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
       check_syn_type(e, el_t);
     }
     if nullable {
-      spelled = syn_type_spelling(e.p, tp_idx);
-      el::diag_error(e, at, "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`");
+      el::diag_error(e, at, nullable_tuple_refusal(syn_type_spelling(e.p, tp_idx)));
     }
   } else if nd is STyFn { args, ret } {
     for a in args {
@@ -497,6 +497,11 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     }
     check_syn_type(e, ret);
   }
+}
+
+// @C119 — a tuple type is never nullable: the refusal of `spelled` with a `?`.
+pub fn nullable_tuple_refusal(spelled: text) -> text {
+  "`{spelled}?` is not allowed — a tuple is its members' bytes, with no sentinel and no discriminant to spend on absence; make the MEMBERS nullable (`(integer?, text?)`), or wrap the tuple in a `struct`, which can be `?`"
 }
 
 pub fn is_iterator_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -3560,8 +3565,8 @@ fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text
           en = match el_types::base(ftp) { TyEnum { n: en0 } => en0, _ => -1 };
           if en >= 0 {
             enm = el::def(e, en).name;
-            if !enm.starts_with("__") && enm != "JsonValue" {
-              return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no explicit choice — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
+            if el_default::declared_enum(e, en) && el_default::default_variant(e, en, stored: true) < 0 {
+              return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no default — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
             }
           }
         }
@@ -3599,6 +3604,12 @@ pub fn parse_unfillable_err(e: el::El, tp: ir::TypeT) -> text {
 fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
   match tp {
     TyOptional => "",
+    TyEnum { n: en } => {
+      if el_default::declared_enum(e, en) && el_default::default_variant(e, en) < 0 {
+        return "enum `{el::def(e, en).name}` has no default: every variant holds a value without one";
+      }
+      ""
+    },
     TyTuple { elems } => {
       for m in elems {
         sub = has_default_in(e, m, seen);
@@ -3633,8 +3644,11 @@ fn has_default_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
         en = match ftp { TyEnum { n: en0 } => en0, _ => -1 };
         if en >= 0 {
           enm = el::def(e, en).name;
-          if !enm.starts_with("__") && enm != "JsonValue" {
-            return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no explicit choice — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
+          if el_default::declared_enum(e, en) {
+            if el_default::default_variant(e, en) >= 0 {
+              continue;
+            }
+            return "record `{rec}` has no default: field `{at.name}: {enm}` is an enum with no default — add `{at.name}: {enm} = <variant>`, or make it `{enm}?` (defaults null)";
           }
         }
         pointer = el_types::is_pointer(el_types::base(ftp));

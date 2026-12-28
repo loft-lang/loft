@@ -75,10 +75,23 @@ fn builds_a_tuple(n: ir::Node) -> boolean {
   if n is NdTuple {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if builds_a_tuple(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if builds_a_tuple(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if builds_a_tuple(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if builds_a_tuple(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if builds_a_tuple(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if builds_a_tuple(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if builds_a_tuple(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if builds_a_tuple(kid) { return true; } },
+    NdSet { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdReturn { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdDrop { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdYield { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if builds_a_tuple(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if builds_a_tuple(when) { return true; } if builds_a_tuple(yes) { return true; } if builds_a_tuple(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if builds_a_tuple(made) { return true; } if builds_a_tuple(walked) { return true; } if builds_a_tuple(start) { return true; } },
+    _ => {}
   }
   false
 }

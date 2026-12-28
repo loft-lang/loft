@@ -39,6 +39,7 @@ use el_ex_closure;
 use el_ex_base;
 use consts;
 use el_ex_assign;
+use el_ex_into;
 use el_dispatch;
 use el_op_def;
 use el_schema;
@@ -751,8 +752,11 @@ fn lay_out_deferred(e: el::El) {
   el_headers::settle_rows(e);
   el_head_cells::close_cursor_breaks(e);
   for ed in 0..len(e.b.data.definitions) {
+    if el::def(e, ed).synthetic != "enum_dispatcher" {
+      continue;
+    }
     edef = el::def(e, ed);
-    if edef.synthetic == "enum_dispatcher" && edef.returned_ref {
+    if edef.returned_ref {
       eret = edef.returned[0] ?? ir::TyVoid;
       erb = el_types::base(eret);
       if !(erb is TyTuple) && !(erb is TyRefVar) {
@@ -1816,7 +1820,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.loops_p1 += [e.context * 65536 + vars.loops_started];
     }
     if infers && e.first_pass {
-      it = boxed_tuple_return(e, el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid));
+      // (A tail read out of a `vector<S?>` element answers the `S?` its author wrote, loft#3229.)
+      it = boxed_tuple_return(e, el_ex_into::slot_value_type(e, el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid)));
       // (A text answer takes the lambda's hidden `&text` buffer, `__work_ret`, which is made
       // with a DECLARED text result; any answer but a plain scalar is not carried here.)
       // (A record or a vector answer takes the lambda's late return buffer, reserved between the
@@ -1877,6 +1882,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         },
         _ => {}
       }
+    }
+    el_ex_return::settle_vector_borrows(e, vars);
+    // (`Parser::block_result`: a body's block is typed as the result stood when the pass began,
+    // whatever its tail delivers.)
+    if !e.first_pass && !ret_amp {
+      code = typed_as_result(code, rt, vars.start_ret_deps);
     }
     if ret_amp && el::def(e, e.context).def_type != el::DT_GENERIC {
       code = el_def_place_return::finalize_place_return(e, vars, code, rt);
@@ -2723,6 +2734,30 @@ fn promote_forward_value_params(e: el::El) {
     if grown {
       e.b.data.definitions[d].variables = el_vars::stored(vars);
     }
+  }
+}
+
+// The body `code` typed as the result `rt` with the borrows `deps`, where `rt` is a record, a
+// struct enum or a vector, nullable or not; an empty body keeps its own type.
+fn typed_as_result(code: ir::Node, rt: ir::TypeT, deps: vector<integer>) -> ir::Node {
+  base = el_types::base(rt);
+  stored = match base {
+    TyVector { inner: _ } => true,
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  };
+  match code {
+    NdBlock { block } => {
+      if !stored || len(block[0].operators) == 0 {
+        return code;
+      }
+      bl = block[0];
+      own = el_types::with_deps(el_types::without_deps(base), deps);
+      bl.result = [if rt is TyOptional { ir::TyOptional { inner: own } } else { own }];
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
   }
 }
 

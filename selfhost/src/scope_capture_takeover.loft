@@ -509,8 +509,8 @@ fn has_capture(caps: vector<Capture>, c: Capture) -> boolean {
 }
 
 fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Function, n: ir::Node, out: &vector<OwnerEntry>, refused: &vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collect_owners_walk(b, ops, root_code, f, inner, out, refused); return; }, _ => {} }
+  match n {
     NdCall { def_nr: fn_nr, args } => {
       for c in factory_captures(b, fn_nr) {
         if c.fn_ref {
@@ -569,8 +569,22 @@ fn collect_owners_walk(b: ir::Bundle, ops: Ops, root_code: ir::Node, f: ir::Func
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    collect_owners_walk(b, ops, root_code, f, ch, out, refused);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdCallRef { args: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdInsert { items: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdTuple { items: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdParallel { arms: kids } => for kid in kids { collect_owners_walk(b, ops, root_code, f, kid, out, refused); },
+    NdSet { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdReturn { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdDrop { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdYield { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdTuplePut { inner: sub } => { collect_owners_walk(b, ops, root_code, f, sub, out, refused); },
+    NdIf { cond: when, t: yes, f: no } => { collect_owners_walk(b, ops, root_code, f, when, out, refused); collect_owners_walk(b, ops, root_code, f, yes, out, refused); collect_owners_walk(b, ops, root_code, f, no, out, refused); },
+    NdIter { create: made, next: walked, init: start } => { collect_owners_walk(b, ops, root_code, f, made, out, refused); collect_owners_walk(b, ops, root_code, f, walked, out, refused); collect_owners_walk(b, ops, root_code, f, start, out, refused); },
+    _ => {}
   }
 }
 

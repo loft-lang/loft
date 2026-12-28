@@ -135,8 +135,8 @@ fn named(b: ir::Bundle, arg: ir::Node) -> integer {
 }
 
 fn collect_calls(b: ir::Bundle, d: integer, n: ir::Node, t: Targets) {
-  u = loop_shape::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { collect_calls(b, d, inner, t); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args } => {
       t.callee += [def_nr];
       t.caller += [d];
@@ -150,8 +150,22 @@ fn collect_calls(b: ir::Bundle, d: integer, n: ir::Node, t: Targets) {
     },
     _ => {},
   }
-  for k in el_ir::children(u) {
-    collect_calls(b, d, k, t);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_calls(b, d, kid, t); },
+    NdCallRef { args: kids } => for kid in kids { collect_calls(b, d, kid, t); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_calls(b, d, kid, t); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_calls(b, d, kid, t); },
+    NdInsert { items: kids } => for kid in kids { collect_calls(b, d, kid, t); },
+    NdTuple { items: kids } => for kid in kids { collect_calls(b, d, kid, t); },
+    NdParallel { arms: kids } => for kid in kids { collect_calls(b, d, kid, t); },
+    NdSet { inner: sub } => { collect_calls(b, d, sub, t); },
+    NdReturn { inner: sub } => { collect_calls(b, d, sub, t); },
+    NdDrop { inner: sub } => { collect_calls(b, d, sub, t); },
+    NdYield { inner: sub } => { collect_calls(b, d, sub, t); },
+    NdTuplePut { inner: sub } => { collect_calls(b, d, sub, t); },
+    NdIf { cond: when, t: yes, f: no } => { collect_calls(b, d, when, t); collect_calls(b, d, yes, t); collect_calls(b, d, no, t); },
+    NdIter { create: made, next: walked, init: start } => { collect_calls(b, d, made, t); collect_calls(b, d, walked, t); collect_calls(b, d, start, t); },
+    _ => {}
   }
 }
 
@@ -204,8 +218,23 @@ fn note_taken(b: ir::Bundle, d_nr: integer, n: ir::Node, slot: integer, returns_
       }
     },
     _ => {
-      for k in el_ir::children(n) {
-        note_taken(b, d_nr, k, -1, returns_fn, t);
+      match n {
+        NdSpan { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdCall { args: kids } => for kid in kids { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdCallRef { args: kids } => for kid in kids { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdBlock { block: blk } => for kid in blk[0]!.operators { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdLoop { block: blk } => for kid in blk[0]!.operators { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdInsert { items: kids } => for kid in kids { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdTuple { items: kids } => for kid in kids { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdParallel { arms: kids } => for kid in kids { note_taken(b, d_nr, kid, -1, returns_fn, t); },
+        NdSet { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdReturn { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdDrop { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdYield { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdTuplePut { inner: sub } => { note_taken(b, d_nr, sub, -1, returns_fn, t); },
+        NdIf { cond: when, t: yes, f: no } => { note_taken(b, d_nr, when, -1, returns_fn, t); note_taken(b, d_nr, yes, -1, returns_fn, t); note_taken(b, d_nr, no, -1, returns_fn, t); },
+        NdIter { create: made, next: walked, init: start } => { note_taken(b, d_nr, made, -1, returns_fn, t); note_taken(b, d_nr, walked, -1, returns_fn, t); note_taken(b, d_nr, start, -1, returns_fn, t); },
+        _ => {}
       }
     },
   }

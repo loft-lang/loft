@@ -911,6 +911,18 @@ pub fn null_of(e: el::El, t: ir::TypeT) -> ir::Node? {
   null
 }
 
+// port: absent_tuple — the absent value of a `T?` bound to a tuple: the tuple of its members' nulls,
+// which is what the presence test reads and how an absent `-> T?` arrives at its reader.
+pub fn absent_tuple(e: el::El, t: ir::TypeT) -> ir::Node? {
+  match el_types::base(t) {
+    TyTuple { elems } => ir::NdTuple { items: [for m in elems {
+      mb = el_types::base(m);
+      if mb is TyTuple { absent_tuple(e, mb) ?? ir::NdNull } else { null_of(e, el_types::without_deps(if struct_enum(mb) { ir::TyReference { n: 0, dep: [] } } else { mb })) ?? ir::NdNull }
+    }] },
+    _ => null
+  }
+}
+
 // A plain scalar or a text: the values whose null is a sentinel of their own type.
 pub fn sentinel_value(t: ir::TypeT) -> boolean {
   plain_scalar(t) || t is TyText
@@ -1445,6 +1457,21 @@ pub fn refuse_link_apart(e: el::El, vars: el_vars::Vars, v: integer, have: ir::T
     return false;
   }
   el::error_past(e, el::past_node(e, rhs), "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from &{source_type_name(e, to)} to {source_type_name(e, have)}; use a new variable name or cast with 'as'");
+  true
+}
+
+// An empty `[]` (`n`) where a value of `want` is asked: it has no element to be typed by, so only a place
+// that holds a collection says what it is, and any other place is the program's error.  Taken silently
+// it wrote 0 into a number and handed a function a reference for one.  Answers whether it was reported.
+pub fn refuse_empty_vector(e: el::El, n: integer, want: ir::TypeT) -> boolean {
+  if e.first_pass || n < 0 || !match e.p.nodes[n] { SVecLit { items } => len(items) == 0, _ => false } {
+    return false;
+  }
+  kind = value_kind(e, want);
+  if kind == 0 || kind == 7 || kind >= 10 {
+    return false;
+  }
+  el::diag_error(e, e.p.nodes[n].at, "an empty vector `[]` is not a value of type {source_type_name(e, want)}");
   true
 }
 
@@ -2116,6 +2143,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         // null waits for its binding (Rust's `TV_NULL_BLOCK`): not carried.
         if inner is TyReference && el_types::type_var(e, inner) >= 0 {
           return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(should), "tvnull");
+        }
+        // A tuple has no sentinel op: `f(t, null)` at a generic's `d: T?` passes the absent tuple.
+        if inner is TyTuple {
+          return absent_tuple(e, inner);
         }
         if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || struct_enum(inner) {
           d = el::def_nr(e, "OpNullRefSentinel");

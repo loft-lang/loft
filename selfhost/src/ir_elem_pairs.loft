@@ -627,8 +627,23 @@ fn count_sets(b: ir::Bundle, n: ir::Node, f: ir::Function, counts: vector<intege
     },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    count_sets(b, k, f, counts);
+  match n {
+    NdSpan { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdCall { args: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdCallRef { args: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_sets(b, kid, f, counts); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_sets(b, kid, f, counts); },
+    NdInsert { items: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdTuple { items: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdParallel { arms: kids } => for kid in kids { count_sets(b, kid, f, counts); },
+    NdSet { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdReturn { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdDrop { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdYield { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdTuplePut { inner: sub } => { count_sets(b, sub, f, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_sets(b, when, f, counts); count_sets(b, yes, f, counts); count_sets(b, no, f, counts); },
+    NdIter { create: made, next: walked, init: start } => { count_sets(b, made, f, counts); count_sets(b, walked, f, counts); count_sets(b, start, f, counts); },
+    _ => {}
   }
 }
 
@@ -1222,8 +1237,23 @@ fn rows_walk(b: ir::Bundle, cx: Cx, n: ir::Node, found: vector<ElemFirst>, comps
       }
     }
   }
-  for k in scope_fn::children(n) {
-    rows_walk(b, cx, k, found, comps);
+  match n {
+    NdSpan { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdCall { args: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdCallRef { args: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { rows_walk(b, cx, kid, found, comps); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { rows_walk(b, cx, kid, found, comps); },
+    NdInsert { items: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdTuple { items: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdParallel { arms: kids } => for kid in kids { rows_walk(b, cx, kid, found, comps); },
+    NdSet { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdReturn { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdDrop { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdYield { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdTuplePut { inner: sub } => { rows_walk(b, cx, sub, found, comps); },
+    NdIf { cond: when, t: yes, f: no } => { rows_walk(b, cx, when, found, comps); rows_walk(b, cx, yes, found, comps); rows_walk(b, cx, no, found, comps); },
+    NdIter { create: made, next: walked, init: start } => { rows_walk(b, cx, made, found, comps); rows_walk(b, cx, walked, found, comps); rows_walk(b, cx, start, found, comps); },
+    _ => {}
   }
 }
 

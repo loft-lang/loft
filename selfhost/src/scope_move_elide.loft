@@ -467,19 +467,35 @@ fn disturbed_scan(ops: vector<ir::Node>, mo: MoveOps, copy_op: integer, src_arg:
 
 // The `_elm_N = OpNewRecord(…)` slots.
 fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_element_vars(inner, mo, out); return; }, _ => {} }
+  match n {
     NdSet { var: v, inner } => if ir_pass_tree::is_call(inner, mo.op_new_record) && !scope_fn::has(out, v) { out += [v]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_element_vars(c, mo, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_element_vars(kid, mo, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_element_vars(kid, mo, out); },
+    NdInsert { items: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdTuple { items: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_element_vars(kid, mo, out); },
+    NdSet { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdReturn { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdDrop { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdYield { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdTuplePut { inner: sub } => { collect_element_vars(sub, mo, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_element_vars(when, mo, out); collect_element_vars(yes, mo, out); collect_element_vars(no, mo, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_element_vars(made, mo, out); collect_element_vars(walked, mo, out); collect_element_vars(start, mo, out); },
+    _ => {}
   }
 }
 
 // Vars `OpDatabase`d more than once (a spanned
 // mint is met twice, as Rust's walk meets it).
 fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_multi_database(inner, mo, seen, multi); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == mo.op_database {
       v = first_var(args);
       if v >= 0 {
@@ -494,8 +510,22 @@ fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_multi_database(c, mo, seen, multi);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdCallRef { args: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_multi_database(kid, mo, seen, multi); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_multi_database(kid, mo, seen, multi); },
+    NdInsert { items: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdTuple { items: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdParallel { arms: kids } => for kid in kids { collect_multi_database(kid, mo, seen, multi); },
+    NdSet { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdReturn { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdDrop { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdYield { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdTuplePut { inner: sub } => { collect_multi_database(sub, mo, seen, multi); },
+    NdIf { cond: when, t: yes, f: no } => { collect_multi_database(when, mo, seen, multi); collect_multi_database(yes, mo, seen, multi); collect_multi_database(no, mo, seen, multi); },
+    NdIter { create: made, next: walked, init: start } => { collect_multi_database(made, mo, seen, multi); collect_multi_database(walked, mo, seen, multi); collect_multi_database(start, mo, seen, multi); },
+    _ => {}
   }
 }
 
@@ -512,8 +542,23 @@ fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: ve
     order_i += [idx[0]];
   }
   idx[0] = idx[0] + 1;
-  for c in scope_fn::children(n) {
-    collect_def_order(c, mo, idx, order_v, order_i);
+  match n {
+    NdSpan { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdCall { args: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdCallRef { args: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdInsert { items: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdTuple { items: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdParallel { arms: kids } => for kid in kids { collect_def_order(kid, mo, idx, order_v, order_i); },
+    NdSet { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdReturn { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdDrop { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdYield { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdTuplePut { inner: sub } => { collect_def_order(sub, mo, idx, order_v, order_i); },
+    NdIf { cond: when, t: yes, f: no } => { collect_def_order(when, mo, idx, order_v, order_i); collect_def_order(yes, mo, idx, order_v, order_i); collect_def_order(no, mo, idx, order_v, order_i); },
+    NdIter { create: made, next: walked, init: start } => { collect_def_order(made, mo, idx, order_v, order_i); collect_def_order(walked, mo, idx, order_v, order_i); collect_def_order(start, mo, idx, order_v, order_i); },
+    _ => {}
   }
 }
 

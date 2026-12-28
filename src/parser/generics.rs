@@ -552,6 +552,12 @@ impl Parser {
             if !elems.iter().any(crate::data::has_lifetime_concern) {
                 return returned;
             }
+            // An instance still at a type variable (`mix<integer, T>`, called inside a generic)
+            // answers as its template does: whether the shape is boxed turns on what `T` becomes,
+            // and the real instance is asked again (`Parser::unbox_record_answers`).
+            if elems.iter().any(|e| self.data.mentions_type_var(e)) {
+                return returned;
+            }
             let elems_clone = elems.clone();
             let synth = self.data.tuple_def(&mut self.lexer, &elems_clone);
             // A member still a forward stub mints no record yet (`Data::tuple_def`): keep the
@@ -1308,6 +1314,19 @@ impl Parser {
         // the answer, so the call reports no "unknown function"; parsing halts on the error.
         if !self.check_satisfaction(g_nr, &var_bindings, &bindings[var_bindings.len()..]) {
             return d_nr;
+        }
+        if !self.first_pass {
+            let own = self.data.def(d_nr);
+            let mut shapes: Vec<Type> =
+                own.attributes().iter().map(|a| a.typedef.clone()).collect();
+            shapes.push(own.returned().clone());
+            shapes.extend(
+                (0..tmpl_vars.count())
+                    .map(|v| Self::substitute_all(tmpl_vars.tp(v).clone(), &bindings)),
+            );
+            if !self.check_instance_shapes(&shapes) {
+                return d_nr;
+            }
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
@@ -2598,6 +2617,7 @@ impl Parser {
         } else {
             self.promote_monomorph_text_return(d_nr);
             self.promote_monomorph_tuple_return(d_nr);
+            self.settle_absent_tuples(d_nr);
             let from_open = matches!(self.data.def(d_nr).returned().base(),
                 Type::Reference(td, _) if bindings.iter().any(|(h, b)|
                     self.data.is_open_instance(*h)
@@ -2625,6 +2645,26 @@ impl Parser {
         // loft#1040 — and lower any `par` clause the template could not: it needs the
         // types this body now carries, so it runs after every substitution above.
         self.expand_deferred_par(d_nr, bindings);
+    }
+
+    /// `@FR-L-Null`, `@FR-G-Mono` — a template's `null` for a `T?` (`TV_NULL_BLOCK`) that is bound or
+    /// passed at a tuple is the absent tuple.  Runs once the answers are boxed: a `null` answered
+    /// as a tuple's record is that record's absence, and is typed as the record by then.
+    fn settle_absent_tuples(&mut self, d_nr: u32) {
+        fn settle(p: &mut Parser, v: &mut Value) {
+            if let Value::Block(bl) = v
+                && bl.name == Parser::TV_NULL_BLOCK
+                && let Some(absent) = p.absent_tuple(&bl.result)
+            {
+                *v = absent;
+                return;
+            }
+            v.for_each_child_mut(&mut |c| settle(p, c));
+        }
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        settle(self, &mut code);
+        self.data.definitions[d_nr as usize].code = code;
     }
 
     /// `@FR-F-Ret`, `@FR-I-Peek` — a monomorph that returns an item a cursor keeps (`peek(c)`,

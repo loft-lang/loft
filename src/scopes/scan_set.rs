@@ -5,6 +5,7 @@
 //! One ASSIGNMENT: `scan_set` decides what a `Set` owns, borrows, releases and witnesses.
 
 use super::alias_partition::type_holds_store;
+use super::arm_lift::is_discharge_hoist;
 use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
@@ -553,6 +554,12 @@ impl Scopes<'_> {
             // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
             && (!function.is_skip_free(v)
                 || function.owner_witness(v).is_some()
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
+            // @FR-O-Proxy asks copy — a holder that views nothing is written out as any local is; authorises no free.
+            // The holder of a `!` or a `?? return` that views a place on one arm is the same: what
+            // stands around its block borrows it, and nothing releases for it.
+            && (!is_discharge_hoist(function, v)
+                || function.tp(v).depend().is_empty()
                 || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
             && matches!(
                 function.tp(v).base(),
@@ -1191,7 +1198,10 @@ impl Scopes<'_> {
         // scope's exit while `v` still reads through the chain (`ops = block[0].operators` for
         // a `match` capture `block` of a call's result: `ops` → `_mv_block` → `_match_subj`).
         let mut pending: Vec<u16> = function.tp(v).depend().clone();
-        let mut seen: Vec<u16> = Vec::new();
+        // `v` itself is bound here, not reserved: two locals can each borrow from the other
+        // (`tl = f(c); c = tl!`), and a `v` reserved in its own bind had its next one read as the
+        // first (loft#3247).
+        let mut seen: Vec<u16> = vec![v];
         while let Some(d) = pending.pop() {
             if seen.contains(&d) {
                 continue;
@@ -1354,14 +1364,22 @@ impl Scopes<'_> {
             || !crate::keys::join_buffer_witness_enabled()
         {
             Vec::new()
-        } else if branch {
-            tail_calls(unspanned_value)
         } else {
-            coalesce_tail_calls(unspanned_value)
+            // Each call with whether a block that may leave delivers it.
+            let mut calls: Vec<(&Value, bool)> = Vec::new();
+            if branch {
+                calls.extend(tail_calls(unspanned_value).into_iter().map(|c| (c, false)));
+            }
+            calls.extend(
+                coalesce_tail_calls(unspanned_value)
+                    .into_iter()
+                    .map(|c| (c, true)),
+            );
+            calls
         };
         if !arm_calls.is_empty() {
             let v_scope = self.var_scope.get(&v).copied().unwrap_or(u16::MAX);
-            for call in arm_calls {
+            for (call, may_leave) in arm_calls {
                 let Value::Call(fn_nr, args) = call else {
                     continue;
                 };
@@ -1381,13 +1399,13 @@ impl Scopes<'_> {
                     // function's top) takes `v`-side guard as well: `v`'s free declines while it
                     // names the buffer, whose own free then releases it once.  Unguarded, both
                     // freed it (`@FR-H-FreeTwice`).  `LOFT_NO_COALESCE_SAME_SCOPE_WITNESS=1`.
-                    let same_scope_coalesce = !branch
+                    let same_scope_coalesce = may_leave
                         && v_scope == av_scope
                         && !crate::env_once!(
                             std::env::var_os("LOFT_NO_COALESCE_SAME_SCOPE_WITNESS").is_some()
                         );
                     if v_scope <= av_scope && v_scope != u16::MAX && !same_scope_coalesce {
-                        if branch {
+                        if !may_leave {
                             self.paired_witness.entry(*av).or_insert(v);
                         }
                     } else if v_scope != u16::MAX && av_scope != u16::MAX && v_scope >= av_scope {
@@ -3919,7 +3937,7 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     }
 }
 
-fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
+pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
     fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {

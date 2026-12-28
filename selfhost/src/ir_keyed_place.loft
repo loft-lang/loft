@@ -49,11 +49,11 @@ fn pure_key(v: ir::Node) -> boolean {
 // The statement `stmt` of function `d_nr`, when it is a keyed
 // literal assignment the clause admits.
 pub fn site(b: ir::Bundle, stmt: ir::Node, d_nr: integer) -> Site {
-  u = scope_fn::unspan(stmt);
-  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(u)) != "OpSetKeyed" {
+  match stmt { NdSpan { inner } => { return site(b, inner, d_nr); }, _ => {} }
+  if ir_pass_tree::def_name(b, ir_pass_tree::call_def(stmt)) != "OpSetKeyed" {
     return none();
   }
-  args = ir_pass_tree::args_of(u);
+  args = ir_pass_tree::args_of(stmt);
   if len(args) < 4 {
     return none();
   }

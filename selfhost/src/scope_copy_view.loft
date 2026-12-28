@@ -136,8 +136,23 @@ fn candidates(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, ts
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    candidates(b, f, cx, c, ts, shapes);
+  match n {
+    NdSpan { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdCall { args: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdCallRef { args: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { candidates(b, f, cx, kid, ts, shapes); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { candidates(b, f, cx, kid, ts, shapes); },
+    NdInsert { items: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdTuple { items: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdParallel { arms: kids } => for kid in kids { candidates(b, f, cx, kid, ts, shapes); },
+    NdSet { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdReturn { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdDrop { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdYield { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdTuplePut { inner: sub } => { candidates(b, f, cx, sub, ts, shapes); },
+    NdIf { cond: when, t: yes, f: no } => { candidates(b, f, cx, when, ts, shapes); candidates(b, f, cx, yes, ts, shapes); candidates(b, f, cx, no, ts, shapes); },
+    NdIter { create: made, next: walked, init: start } => { candidates(b, f, cx, made, ts, shapes); candidates(b, f, cx, walked, ts, shapes); candidates(b, f, cx, start, ts, shapes); },
+    _ => {}
   }
 }
 
@@ -503,8 +518,23 @@ fn walk_cands(b: ir::Bundle, f: ir::Function, cx: walk_view::Cx, n: ir::Node, ca
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    walk_cands(b, f, cx, c, cands);
+  match n {
+    NdSpan { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdCall { args: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdCallRef { args: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_cands(b, f, cx, kid, cands); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_cands(b, f, cx, kid, cands); },
+    NdInsert { items: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdTuple { items: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdParallel { arms: kids } => for kid in kids { walk_cands(b, f, cx, kid, cands); },
+    NdSet { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdReturn { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdDrop { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdYield { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdTuplePut { inner: sub } => { walk_cands(b, f, cx, sub, cands); },
+    NdIf { cond: when, t: yes, f: no } => { walk_cands(b, f, cx, when, cands); walk_cands(b, f, cx, yes, cands); walk_cands(b, f, cx, no, cands); },
+    NdIter { create: made, next: walked, init: start } => { walk_cands(b, f, cx, made, cands); walk_cands(b, f, cx, walked, cands); walk_cands(b, f, cx, start, cands); },
+    _ => {}
   }
 }
 

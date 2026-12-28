@@ -75,7 +75,7 @@ pub fn refresh(dir: text, index: const JsonValue, length: integer, rules: const 
   path = "{dir}/index.json";
   at = mtime(path);
   // (Another length is another index: somebody fetched one since.)
-  if file(path).size != length || el_triggers::is_derived_from(file("{dir}/triggers.json").content() ?? "", length, at) {
+  if !exists(path) || file(path).size != length || el_triggers::is_derived_from(file("{dir}/triggers.json").content() ?? "", length, at) {
     return;
   }
   _ = lil_registry_cache::replace_file("{dir}/triggers.json", lil_registry_cache::bytes_of(derived(index, rules, length, at)));

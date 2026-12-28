@@ -126,7 +126,7 @@ fn mention(b: ir::Bundle, s: Walk, x: integer, ctx: integer) {
   f = b.data.definitions[s.d]!.variables;
   inside = x >= 0 && x < len(f.variables);
   tp = if inside { binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
-  if inside && ((tp is TyText) || opt_writes::is_scalar(tp)) {
+  if inside && ((tp is TyText) || own::is_scalar(tp)) {
     return;
   }
   named = owners_of(b, s, x);
