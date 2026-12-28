@@ -1457,7 +1457,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (Not a `return if …` reading a tuple parameter's shadow: `branch_view_return` copies that
     // inside its `return`, `returned_branch_reads_shadow`.)
     leaves = !was_null_tail && el_ex_deliver_exit::leaves_on_every_path(body_tail(code)) && !returned_branch_reads_shadow(vars, code);
-    delivered = if was_null_tail { null } else if leaves { code } else { var_return(e, vars, code, rb) };
+    // (A written branch tail stands in a `return` too where its arms' work refs were unified,
+    // `unify_if_branches_work_refs`; it keeps the delivery its first pass chose, `Bind`.)
+    bound_join = if leaves && expr_tail && e.ret_site_unsettled && !e.first_pass { param_join_return(e, vars, code) } else { null };
+    view_answer = bound_join != null;
+    delivered = if was_null_tail { null } else if bound_join != null { bound_join } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
       delivered = branch_view_return(e, vars, code, rb);

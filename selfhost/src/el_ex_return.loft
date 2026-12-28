@@ -2308,7 +2308,7 @@ pub fn unsettled_call_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir
     return null;
   }
   callee = match x { NdCall { def_nr } => def_nr, _ => -1 };
-  td = struct_ref(e, el_types::base(result));
+  td = heap_def(result);
   if callee < 0 || td < 0 || projection_op(el::def(e, callee).name) || !returns_argument_view(el::def(e, callee)) {
     return null;
   }
