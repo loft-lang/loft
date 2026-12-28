@@ -799,6 +799,55 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   }
 }
 
+// Is one of `ops` called anywhere in `n`?  It reads the tree in place, where `children` answers
+// copies: a pass that rebuilds a body asks this first, as most bodies hold nothing for it.
+pub fn calls_any(n: ir::Node, ops: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr } => if ops.contains(def_nr) { return true; },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner } => calls_any(inner, ops),
+    NdSet { inner } => calls_any(inner, ops),
+    NdReturn { inner } => calls_any(inner, ops),
+    NdDrop { inner } => calls_any(inner, ops),
+    NdYield { inner } => calls_any(inner, ops),
+    NdTuplePut { inner } => calls_any(inner, ops),
+    NdIf { cond, t, f } => calls_any(cond, ops) || calls_any(t, ops) || calls_any(f, ops),
+    NdIter { create, next, init } => calls_any(create, ops) || calls_any(next, ops) || calls_any(init, ops),
+    NdCall { args } => { for c in args { if calls_any(c, ops) { return true; } } false },
+    NdCallRef { args } => { for c in args { if calls_any(c, ops) { return true; } } false },
+    NdInsert { items } => { for c in items { if calls_any(c, ops) { return true; } } false },
+    NdTuple { items } => { for c in items { if calls_any(c, ops) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if calls_any(c, ops) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if calls_any(c, ops) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if calls_any(c, ops) { return true; } } false },
+    _ => false
+  }
+}
+
+// Is there a loop anywhere in `n`?
+pub fn has_loop(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => has_loop(inner),
+    NdSet { inner } => has_loop(inner),
+    NdReturn { inner } => has_loop(inner),
+    NdDrop { inner } => has_loop(inner),
+    NdYield { inner } => has_loop(inner),
+    NdTuplePut { inner } => has_loop(inner),
+    NdIf { cond, t, f } => has_loop(cond) || has_loop(t) || has_loop(f),
+    NdIter { create, next, init } => has_loop(create) || has_loop(next) || has_loop(init),
+    NdCall { args } => { for c in args { if has_loop(c) { return true; } } false },
+    NdCallRef { args } => { for c in args { if has_loop(c) { return true; } } false },
+    NdInsert { items } => { for c in items { if has_loop(c) { return true; } } false },
+    NdTuple { items } => { for c in items { if has_loop(c) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if has_loop(c) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if has_loop(c) { return true; } } false },
+    NdLoop => true,
+    _ => false
+  }
+}
+
 // The argument a shadow local stands for, -1 for none.
 // The image does not carry the field: the parser names every shadow it promotes `__tp_<arg>`
 // (a text or tuple parameter) or `__bx_<arg>` (a boxed scalar a closure mutates), so the

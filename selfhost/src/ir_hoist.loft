@@ -50,10 +50,23 @@ pub fn yields_or_par(n: ir::Node) -> boolean {
     NdParallel => return true,
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if yields_or_par(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if yields_or_par(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if yields_or_par(kid) { return true; } },
+    NdSet { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdReturn { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdDrop { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdYield { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if yields_or_par(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if yields_or_par(when) { return true; } if yields_or_par(yes) { return true; } if yields_or_par(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if yields_or_par(made) { return true; } if yields_or_par(walked) { return true; } if yields_or_par(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -89,9 +102,9 @@ struct LbScan {
 // `walk_loops` with `loop_buffers`' visitor: the candidate mints under a loop
 // and the null declarations under one.
 fn lb_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, s: LbScan) {
-  u = scope_fn::unspan(n);
+  match n { NdSpan { inner } => { lb_walk(b, f, inner, in_loop, s); return; }, _ => {} }
   if in_loop {
-    match u {
+    match n {
       NdCall { def_nr, args } => {
         nm = ir_pass_tree::def_name(b, def_nr);
         if (nm == "OpDatabase" || nm == "OpDatabaseNP") && len(args) == 2 {
@@ -110,9 +123,23 @@ fn lb_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, s: LbS
       _ => {}
     }
   }
-  deeper = in_loop || u is NdLoop;
-  for c in scope_fn::children(u) {
-    lb_walk(b, f, c, deeper, s);
+  deeper = in_loop || n is NdLoop;
+  match n {
+    NdCall { args: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdCallRef { args: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { lb_walk(b, f, kid, deeper, s); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { lb_walk(b, f, kid, deeper, s); },
+    NdInsert { items: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdTuple { items: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdParallel { arms: kids } => for kid in kids { lb_walk(b, f, kid, deeper, s); },
+    NdSet { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdReturn { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdDrop { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdYield { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdTuplePut { inner: sub } => { lb_walk(b, f, sub, deeper, s); },
+    NdIf { cond: when, t: yes, f: no } => { lb_walk(b, f, when, deeper, s); lb_walk(b, f, yes, deeper, s); lb_walk(b, f, no, deeper, s); },
+    NdIter { create: made, next: walked, init: start } => { lb_walk(b, f, made, deeper, s); lb_walk(b, f, walked, deeper, s); lb_walk(b, f, start, deeper, s); },
+    _ => {}
   }
 }
 

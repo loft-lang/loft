@@ -1233,10 +1233,10 @@ fn admitted_loops(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector
 
 // Collects into `plans` the loop binds of `node0` the rewrite admits, with their paths.
 fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: vector<integer>, loop_depth: integer, plans: vector<LoopPlan>, top: ir::Node) {
-  node = scope_fn::unspan(node0);
+  match node0 { NdSpan { inner } => { find_loop_binds(b, bs, inner, ops, path, loop_depth, plans, top); return; }, _ => {} }
   stmts: vector<ir::Node> = [];
   depth = loop_depth;
-  match node {
+  match node0 {
     NdBlock { block } => { stmts = block[0]!.operators; },
     NdLoop { block } => {
       stmts = block[0]!.operators;

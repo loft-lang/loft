@@ -296,10 +296,23 @@ pub fn guard_escapes(node: ir::Node, target: integer) -> boolean {
   if hit {
     return true;
   }
-  for c in scope_fn::children(node) {
-    if guard_escapes(c, target) {
-      return true;
-    }
+  match node {
+    NdSpan { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdCall { args: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if guard_escapes(kid, target) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if guard_escapes(kid, target) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if guard_escapes(kid, target) { return true; } },
+    NdSet { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdReturn { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdDrop { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdYield { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdTuplePut { inner: sub } => { if guard_escapes(sub, target) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if guard_escapes(when, target) { return true; } if guard_escapes(yes, target) { return true; } if guard_escapes(no, target) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if guard_escapes(made, target) { return true; } if guard_escapes(walked, target) { return true; } if guard_escapes(start, target) { return true; } },
+    _ => {}
   }
   false
 }

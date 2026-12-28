@@ -116,8 +116,7 @@ pub fn call_def(v: ir::Node) -> integer {
 
 // `data.def(d).name()`
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // `Value::any_node` for a block of `name` (spans seen through).

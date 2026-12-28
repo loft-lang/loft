@@ -64,8 +64,7 @@ pub struct Site {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 fn has_body(d: ir::Definition) -> boolean {

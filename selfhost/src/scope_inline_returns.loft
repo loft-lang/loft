@@ -69,8 +69,7 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 }
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x!.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 fn has_attr(d: ir::Definition, nm: text) -> boolean {
@@ -122,8 +121,23 @@ fn collect_returns(n: ir::Node, out: vector<ir::Node>) {
     NdReturn { inner } => { out += [inner]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_returns(c, out);
+  match n {
+    NdSpan { inner: sub } => { collect_returns(sub, out); },
+    NdCall { args: kids } => for kid in kids { collect_returns(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_returns(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_returns(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_returns(kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_returns(kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_returns(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_returns(kid, out); },
+    NdSet { inner: sub } => { collect_returns(sub, out); },
+    NdReturn { inner: sub } => { collect_returns(sub, out); },
+    NdDrop { inner: sub } => { collect_returns(sub, out); },
+    NdYield { inner: sub } => { collect_returns(sub, out); },
+    NdTuplePut { inner: sub } => { collect_returns(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_returns(when, out); collect_returns(yes, out); collect_returns(no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_returns(made, out); collect_returns(walked, out); collect_returns(start, out); },
+    _ => {}
   }
 }
 

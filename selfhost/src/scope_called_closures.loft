@@ -226,10 +226,23 @@ fn has_generator_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   if generator_call(b, f, n) {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if has_generator_call(b, f, c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if has_generator_call(b, f, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_generator_call(b, f, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if has_generator_call(b, f, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if has_generator_call(b, f, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_generator_call(b, f, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_generator_call(b, f, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_generator_call(b, f, kid) { return true; } },
+    NdSet { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdReturn { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdDrop { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdYield { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if has_generator_call(b, f, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_generator_call(b, f, when) { return true; } if has_generator_call(b, f, yes) { return true; } if has_generator_call(b, f, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_generator_call(b, f, made) { return true; } if has_generator_call(b, f, walked) { return true; } if has_generator_call(b, f, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -496,7 +509,22 @@ fn takers(n: ir::Node, adopt: integer, out: vector<integer>) {
     NdCall { def_nr, args } => if def_nr == adopt { out += [ir_pass_tree::var_of(args[1]!) ?? -1]; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    takers(c, adopt, out);
+  match n {
+    NdSpan { inner: sub } => { takers(sub, adopt, out); },
+    NdCall { args: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdCallRef { args: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { takers(kid, adopt, out); },
+    NdInsert { items: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdTuple { items: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdParallel { arms: kids } => for kid in kids { takers(kid, adopt, out); },
+    NdSet { inner: sub } => { takers(sub, adopt, out); },
+    NdReturn { inner: sub } => { takers(sub, adopt, out); },
+    NdDrop { inner: sub } => { takers(sub, adopt, out); },
+    NdYield { inner: sub } => { takers(sub, adopt, out); },
+    NdTuplePut { inner: sub } => { takers(sub, adopt, out); },
+    NdIf { cond: when, t: yes, f: no } => { takers(when, adopt, out); takers(yes, adopt, out); takers(no, adopt, out); },
+    NdIter { create: made, next: walked, init: start } => { takers(made, adopt, out); takers(walked, adopt, out); takers(start, adopt, out); },
+    _ => {}
   }
 }
