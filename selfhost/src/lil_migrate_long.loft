@@ -111,8 +111,9 @@ pub fn changes(old: text, new: text) -> vector<text> {
 
 pub fn run(args: vector<text>) -> integer {
   dry_run = args.contains("--dry-run");
-  names = [for a in args if !a.starts_with("-") { a }];
-  if len(names) != 1 {
+  names = [for a in args if a != "--dry-run" { a }];
+  // (A misspelled `--dry-run` would rewrite the sources.)
+  if len(names) != 1 || names[0]!.starts_with("-") {
     eprintln("usage: loft --migrate-long [--dry-run] <path-or-dir>");
     return 1;
   }

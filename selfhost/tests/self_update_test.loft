@@ -353,6 +353,24 @@ fn test_the_command_with_a_bundle_at_hand() {
   remove_tree(base);
 }
 
+// loft#3353: what the command does not know is no update.
+#test
+fn test_a_word_it_does_not_know_changes_nothing() {
+  base = pair("unknown");
+  root = "{base}/root";
+  own = "{root}/default";
+  o = options(base);
+  for w in ["--dryrun", "--dry-run=yes", "-n", "2027.1.0", ""] {
+    assert(run(["--from", "{base}/new", w], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "after: `{w}`");
+    assert(run([w, "--from", "{base}/new", "--force"], "2026.12.0", root, own, HERE, o) == 1 && held(root) == "OLD OLD", "before: `{w}`");
+  }
+  for h in ["--help", "-h"] {
+    assert(run(["--from", "{base}/new", h], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "OLD OLD", h);
+  }
+  assert(run(["--force", "--from", "{base}/new"], "2026.12.0", root, own, HERE, o) == 0 && held(root) == "NEW NEW", "each it knows, in any order");
+  remove_tree(base);
+}
+
 #test
 fn test_the_command_with_a_registry() {
   base = pair("registry");

@@ -463,9 +463,31 @@ fn tell_flags(o: const lil_install::Options) {
   }
 }
 
+const USAGE = "usage: loft self-update [--dry-run] [--refresh] [--allow-unsigned]\n       loft self-update --from <dir> [--dry-run] [--force]";
+
+// The first word this command does not know, null when there is none.  (What takes a loft's place asks to be
+// understood whole: a misspelled `--dry-run` would be an update, loft#3353.)
+fn unknown_word(args: const vector<text>) -> text? {
+  for a in args {
+    if ["--dry-run", "--refresh", "--allow-unsigned", "--force", "--from"].contains(a) { continue; }
+    if a#index > 0 && args[a#index - 1] == "--from" { continue; }
+    return a;
+  }
+  null
+}
+
 // `loft self-update [--dry-run] [--refresh] [--allow-unsigned] [--from <dir> [--force]]`.  `root` is the
 // installation, `loaded` where its standard library is read, `version` this loft's as it says it.
 pub fn run(args: const vector<text>, version: text, root: text, loaded: text, triple: text, given: const lil_install::Options) -> integer {
+  if args.contains("--help") || args.contains("-h") {
+    println(USAGE);
+    return 0;
+  }
+  odd = unknown_word(args);
+  if odd != null {
+    eprintln("loft self-update: unknown option `{odd!}`, nothing was changed\n{USAGE}");
+    return 1;
+  }
   dry_run = args.contains("--dry-run");
   force = args.contains("--force");
   from = -1;

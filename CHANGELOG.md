@@ -21,6 +21,10 @@ which named another such file, are no longer read, and a `LOFT_REGISTRY_URL` tha
 file is refused.  The list had no hashes and no signatures, and the registry stopped serving it.
 For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delete the old file.
 
+**`loft self-update` refuses a word it does not know.**  `--dryrun` for `--dry-run` replaced the
+installation, and so did `--help`; the first is an error now and the second prints the usage, and
+neither changes anything (loft#3353).
+
 ### May need a change in your code
 
 **A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
