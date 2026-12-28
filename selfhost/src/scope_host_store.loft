@@ -26,7 +26,8 @@ struct Ids {
   adopt: integer,
   store_buf: integer,
   get_field: integer,
-  from_child: integer
+  from_child: integer,
+  is_null: integer
 }
 
 // The function being rewritten, its body as it was before the rewrite, the functions settled
@@ -52,7 +53,8 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
     adopt: scope_fn::def_nr(b, "OpAdoptChildRec"),
     store_buf: scope_fn::def_nr(b, "OpStoreBuf"),
     get_field: scope_fn::def_nr(b, "OpGetField"),
-    from_child: scope_fn::def_nr(b, "OpRefFromChildRec")
+    from_child: scope_fn::def_nr(b, "OpRefFromChildRec"),
+    is_null: scope_fn::def_nr(b, "OpRefIsNull")
   };
   if ids.adopt < 0 || ids.store_buf < 0 {
     return refused;
@@ -136,6 +138,10 @@ fn rewrite(b: ir::Bundle, n: ir::Node, ids: Ids, me: Me) -> ir::Node {
         if plan != null {
           ops[0] = replace_bound_arg(ops[0]!, plan!.buf_at, ir::NdCall { def_nr: ids.store_buf, args: [ir::NdVar { n: plan!.host }] });
           ops[1] = with_op(ops[1]!, ids.adopt, false);
+          // The release of an answer in a store of its own goes where no answer can be one.
+          if len(ops) == 3 && guards_a_distinct_free(ops[2]!, ids) && answer_in_host(b, ids, me, plan!) {
+            ops = [ops[0]!, ops[1]!];
+          }
           changed = true;
         }
       }
@@ -394,7 +400,85 @@ fn mentions(n: ir::Node, x: integer) -> boolean {
   false
 }
 
-struct Plan { host: integer, buf_at: integer }
+// (`callee` is handed the field's child as its argument `arg_at`.)
+struct Plan { host: integer, buf_at: integer, callee: integer, arg_at: integer }
+
+// `if … OpFreeRefIfDistinct(…)`: the release a write-back guards, known by its branch.
+fn guards_a_distinct_free(n: ir::Node, ids: Ids) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { cond: _, t, f: _ } => match scope_fn::unspan(t) { NdCall { def_nr, args: _ } => def_nr == ids.free_distinct, _ => false },
+    _ => false
+  }
+}
+
+// Is every answer of an admitted write-back in the host's own store, so that the release after
+// the adopt can never free?  The callee answers its argument, its buffer or null.  The argument is
+// the field's child, a record in the host's store, unless the callee rebinds it; the buffer names
+// the host's store unless the host is null at the call.  So: the host is not null there, by its
+// type or by a leading `if host == null { return … }` after which nothing rebinds it, and the
+// callee never writes the slot the child arrives in.
+fn answer_in_host(b: ir::Bundle, ids: Ids, me: Me, plan: Plan) -> boolean {
+  if (env_variable("LOFT_NO_HOST_STORE_STATIC") ?? "0") != "0" {
+    return false;
+  }
+  tp = scope_fn::tp(b.data.definitions[me.d_nr]!.variables, plan.host);
+  if !(scope_fn::base(tp) is TyReference) {
+    return false;
+  }
+  if tp is TyOptional && !guarded_after(b, me.code, ids, plan.host) {
+    return false;
+  }
+  !callee_rebinds(b, me, plan.callee, plan.arg_at)
+}
+
+// Does `code` open — past null inits and binds of `host` — with `if OpRefIsNull(host) {…}` whose
+// branch never falls through, with no statement after it writing `host`'s slot?
+fn guarded_after(b: ir::Bundle, code: ir::Node, ids: Ids, host: integer) -> boolean {
+  ops = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.operators, _ => return false };
+  at = -1;
+  for op in ops {
+    if at >= 0 {
+      if rebinds(b, op, host) {
+        return false;
+      }
+      continue;
+    }
+    match scope_fn::unspan(op) {
+      NdLine => {},
+      NdNull => {},
+      NdSet { var, inner } => {
+        if var != host && !(scope_fn::unspan(inner) is NdNull) {
+          return false;
+        }
+      },
+      NdIf { cond, t, f: _ } => {
+        tests = match scope_fn::unspan(cond) {
+          NdCall { def_nr, args } => def_nr == ids.is_null && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == host, _ => false },
+          _ => false
+        };
+        leaves = match scope_fn::unspan(t) { NdBlock { block: tb } => scope_fn::base(tb[0]!.result[0] ?? ir::TyVoid) is TyNever, _ => false };
+        if !tests || !leaves {
+          return false;
+        }
+        at = op#index;
+      },
+      _ => return false
+    }
+  }
+  at >= 0
+}
+
+// Does callee `f` write the slot of its parameter `arg`?  A placed callee answers as its header
+// says, and one whose header holds no answer for `arg` is read as rebinding it.
+fn callee_rebinds(b: ir::Bundle, me: Me, f: integer, arg: integer) -> boolean {
+  fact = own::placed_fact(b, f, "host_answers");
+  if fact != null {
+    told = fact!.split(' ');
+    return !told.contains("{arg}") || told.contains("r{arg}");
+  }
+  code = code_of(b, me, f);
+  code == null || rebinds(b, code!, arg)
+}
 
 // The host variable and the buffer's argument position of an
 // admitted write-back.  A callee whose literal exits build into its buffer (`@FR-R-Place`'s callee
@@ -449,7 +533,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> Plan? {
   if arg_at < 0 {
     return null;
   }
-  if callee_answers_only(b, me, f, arg_at, buf_at) { Plan { host: host, buf_at: buf_at } } else { null }
+  if callee_answers_only(b, me, f, arg_at, buf_at) { Plan { host: host, buf_at: buf_at, callee: f, arg_at: arg_at } } else { null }
 }
 
 // The value a node answers: a block's last operator, read through.
