@@ -523,14 +523,24 @@ struct IndexMemoKey {
     idx: PathBuf,
     sig: PathBuf,
     idx_stamp: (u64, u128),
-    sig_stamp: (u64, u128),
+    /// `.sig`, which is absent for an unsigned mirror / fixture index (`--allow-unsigned`).
+    sig_stamp: Option<(u64, u128)>,
     /// The purpose-prefixed `.sig2`, which may be absent.
     sig2_stamp: Option<(u64, u128)>,
     allow_unsigned: bool,
 }
 
-static INDEX_MEMO: std::sync::Mutex<Option<(IndexMemoKey, RegistryIndex)>> =
+static INDEX_MEMO: std::sync::Mutex<Option<(IndexMemoKey, std::sync::Arc<RegistryIndex>)>> =
     std::sync::Mutex::new(None);
+
+fn index_memo_matches(have: &IndexMemoKey, want: &IndexMemoKey) -> bool {
+    have.idx == want.idx
+        && have.sig == want.sig
+        && have.idx_stamp == want.idx_stamp
+        && have.sig_stamp == want.sig_stamp
+        && have.sig2_stamp == want.sig2_stamp
+        && (!have.allow_unsigned || want.allow_unsigned)
+}
 
 fn file_stamp(p: &Path) -> Option<(u64, u128)> {
     let meta = crate::file_access::metadata(p).ok()?;
@@ -548,10 +558,34 @@ fn index_memo_key(idx: &Path, sig: &Path, opts: &InstallOptions) -> Option<Index
         idx: idx.to_path_buf(),
         sig: sig.to_path_buf(),
         idx_stamp: file_stamp(idx)?,
-        sig_stamp: file_stamp(sig)?,
+        sig_stamp: file_stamp(sig),
         sig2_stamp: file_stamp(&registry_index::sig2_path(sig)),
         allow_unsigned: opts.allow_unsigned,
     })
+}
+
+fn load_index_arc(opts: &InstallOptions) -> Result<std::sync::Arc<RegistryIndex>, String> {
+    let url = registry_index::registry_url();
+    if let Some(why) = registry_index::flat_list_refusal(&url) {
+        return Err(why);
+    }
+    let (idx_path, sig_path, _) = registry_index::index_paths();
+    let fetch = !opts.offline && (opts.refresh || index_stale(&idx_path));
+    if !fetch
+        && let Some(key) = index_memo_key(&idx_path, &sig_path, opts)
+        && let Ok(memo) = INDEX_MEMO.lock()
+        && let Some((k, index)) = memo.as_ref()
+        && index_memo_matches(k, &key)
+    {
+        return Ok(index.clone());
+    }
+    let loaded = load_index_inner(opts, false)?;
+    if let Ok(memo) = INDEX_MEMO.lock()
+        && let Some((_, index)) = memo.as_ref()
+    {
+        return Ok(index.clone());
+    }
+    Ok(std::sync::Arc::new(loaded.index))
 }
 
 fn load_index_inner(
@@ -573,18 +607,15 @@ fn load_index_inner(
     let fetch = !opts.offline && (opts.refresh || index_stale(&idx_path));
     // Taken BEFORE the read: if a file changes between the stat and the read, the entry is
     // stored under the pre-read stamps so the next call misses rather than serving stale data.
-    let memo_key = if fetch {
-        None
-    } else {
-        index_memo_key(&idx_path, &sig_path, opts)
-    };
-    if let Some(key) = &memo_key
+    let pre_key = index_memo_key(&idx_path, &sig_path, opts);
+    if !fetch
+        && let Some(key) = &pre_key
         && let Ok(memo) = INDEX_MEMO.lock()
         && let Some((k, index)) = memo.as_ref()
-        && k == key
+        && index_memo_matches(k, key)
     {
         return Ok(LoadedIndex {
-            index: index.clone(),
+            index: (**index).clone(),
             stale_fallback: false,
         });
     }
@@ -622,7 +653,24 @@ fn load_index_inner(
                 verify_or_explain(&fetched.content, &sig_bytes, opts)
                     .map_err(|verdict| fetched_pair_verdict(verdict, &fetched, &sig_bytes, &url))?;
                 // Signed is not fresh: an index older than the verified one cached is refused.
-                if let Ok(cached) = read_cached_index_verified(&idx_path, &sig_path, opts)
+                // Reuse the already-verified stamp in `INDEX_MEMO` when it matches the files on
+                // disk so a refresh after a cache lookup does not read `index.json` twice (loft#3321).
+                let memo_updated = pre_key.as_ref().and_then(|key| {
+                    INDEX_MEMO.lock().ok().and_then(|memo| {
+                        memo.as_ref()
+                            .filter(|(k, _)| index_memo_matches(k, key))
+                            .map(|(_, idx)| idx.updated.clone())
+                    })
+                });
+                if let Some(old_updated) = memo_updated {
+                    if let Some(why) = registry_index::rollback_refusal_stamp(
+                        "index",
+                        &fetched.content,
+                        &old_updated,
+                    ) {
+                        return Err(why);
+                    }
+                } else if let Ok(cached) = read_cached_index_verified(&idx_path, &sig_path, opts)
                     && let Some(why) =
                         registry_index::rollback_refusal("index", &fetched.content, &cached)
                 {
@@ -669,10 +717,17 @@ fn load_index_inner(
     // parse for it; a command that already holds the parsed index is the cheapest
     // place to keep its sidecar current.
     registry_index::refresh_trigger_sidecar(&index, content_bytes.len() as u64);
-    if let Some(key) = memo_key
+    let store_key = if fetch {
+        index_memo_key(&idx_path, &sig_path, opts)
+    } else {
+        pre_key
+    };
+    let arc = std::sync::Arc::new(index.clone());
+    registry_index::seed_cached_index(&idx_path, arc.clone());
+    if let Some(key) = store_key
         && let Ok(mut memo) = INDEX_MEMO.lock()
     {
-        *memo = Some((key, index.clone()));
+        *memo = Some((key, arc));
     }
     Ok(LoadedIndex {
         index,
@@ -1382,12 +1437,28 @@ fn build_lockfile(graph: &[ResolvedPackage]) -> LockFile {
 }
 
 /// Why [`auto_install_if_in_catalog`] could not supply a package.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct AutoInstallFailure {
     pub message: String,
     /// The index the refusal was decided on was fetched in that call: the registry was
     /// reached and holds nothing that fits, as opposed to being unreachable.
     pub registry_answered: bool,
+}
+
+/// Per-run registry index state shared across every `use` probe of one compilation
+/// (loft#3321): a miss refreshes the index at most once per run, and a cold-cache or
+/// verification failure is remembered so later unresolved `use`s do not re-read or
+/// re-fetch the index.
+#[derive(Debug, Default, Clone)]
+pub struct AutoInstallRun {
+    /// The verified index already read for this run: every later `use` answers from it.
+    pub index: Option<std::sync::Arc<RegistryIndex>>,
+    /// A registry refresh was already attempted in this run.
+    pub asked: bool,
+    /// The cached index was freshly answered by the registry in this run.
+    pub answered: bool,
+    /// Initial `load_index` failure in this run, replayed for subsequent probes.
+    pub load_failure: Option<AutoInstallFailure>,
 }
 
 /// The versions a published library's declared ranges resolve to TOGETHER (@C166): the
@@ -1456,17 +1527,61 @@ pub fn auto_install_if_in_catalog(
     opts: &InstallOptions,
     line: Option<&str>,
 ) -> Result<Option<InstallReport>, AutoInstallFailure> {
-    // Load the index FIRST so we can check membership without
-    // committing to a network fetch for the tarball.  load_index
+    auto_install_for_run(
+        name,
+        constraint,
+        opts,
+        line,
+        &mut AutoInstallRun::default(),
+    )
+}
+
+/// [`auto_install_if_in_catalog`] sharing `run` across every `use` probe of one compilation
+/// so an unresolved `use` refreshes the index at most once per run (loft#3321).
+///
+/// # Errors
+/// Returns [`AutoInstallFailure`] on index load/verification error or package resolution/install
+/// failure.
+pub fn auto_install_for_run(
+    name: &str,
+    constraint: Option<&str>,
+    opts: &InstallOptions,
+    line: Option<&str>,
+    run: &mut AutoInstallRun,
+) -> Result<Option<InstallReport>, AutoInstallFailure> {
+    if let Some(err) = &run.load_failure {
+        return Err(err.clone());
+    }
+    // Load the index ONCE per run so every later `use` answers from what was read without
+    // re-reading, re-verifying, or re-parsing `index.json` (loft#3321).  `load_index`
     // honours `opts.offline` — if true, only uses cached index.
-    let (idx_path, _, _) = registry_index::index_paths();
-    let from_cache = !opts.offline && !opts.refresh && !index_stale(&idx_path);
-    let mut index = load_index(opts).map_err(|message| AutoInstallFailure {
-        message,
-        registry_answered: false,
-    })?;
-    // Was this index fetched in this call?  Then a refusal below is the registry's own.
-    let mut registry_answered = !opts.offline && !from_cache;
+    let (from_cache, mut index) = if let Some(existing) = &run.index {
+        (!opts.offline && !opts.refresh && !run.answered, existing.clone())
+    } else {
+        let (idx_path, _, _) = registry_index::index_paths();
+        let from_cache = !opts.offline && !opts.refresh && !index_stale(&idx_path);
+        match load_index_arc(opts) {
+            Ok(idx) => {
+                if !opts.offline && !from_cache {
+                    run.asked = true;
+                    run.answered = true;
+                }
+                run.index = Some(idx.clone());
+                (from_cache, idx)
+            }
+            Err(message) => {
+                let err = AutoInstallFailure {
+                    message,
+                    registry_answered: false,
+                };
+                run.asked = true;
+                run.load_failure = Some(err.clone());
+                return Err(err);
+            }
+        }
+    };
+    // Was this index fetched in this run?  Then a refusal below is the registry's own.
+    let mut registry_answered = (!opts.offline && !from_cache) || run.answered;
     // The toolchain is in the index but is not a library, so it is not something a bare
     // `use` should ever pull in.  Falling through (rather than erroring) is what keeps
     // publishing the entry from changing the meaning of an existing program: before the
@@ -1477,20 +1592,23 @@ pub fn auto_install_if_in_catalog(
     }
     // A cached index is up to its TTL old, so a release published since is not in it: a
     // `use` it cannot satisfy — a package it does not list, or no version in range — asks
-    // the registry once before it fails, rather than failing for up to an hour on a release
-    // that is out.  Only a miss pays the fetch, and a fetch that fails leaves the cached
-    // answer standing.  The refreshed index is on disk afterwards, so `install_one` reads it
-    // as the fresh cache it now is.
+    // the registry once per run before it fails, rather than failing for up to an hour on a
+    // release that is out or re-fetching on every unresolved `use` (loft#3321).
     if from_cache
+        && !run.asked
         && (!index.packages.contains_key(name)
             || resolve_named(&index, name, constraint, opts, true, line).is_err())
-        && let Ok(fresh) = load_index(&InstallOptions {
+    {
+        run.asked = true;
+        if let Ok(fresh) = load_index_arc(&InstallOptions {
             refresh: true,
             ..opts.clone()
-        })
-    {
-        index = fresh;
-        registry_answered = true;
+        }) {
+            run.index = Some(fresh.clone());
+            index = fresh;
+            run.answered = true;
+            registry_answered = true;
+        }
     }
     if !index.packages.contains_key(name) {
         return Ok(None);
