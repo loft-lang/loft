@@ -1152,6 +1152,9 @@ pub struct Parser {
     /// ([`Parser::read_manifest`]), each once — the parse's own (`@FR-C-Own`).  A cell, because
     /// a manifest is read from helpers that see the parser through `&`.
     manifest_errors: std::cell::RefCell<Vec<crate::manifest::ManifestError>>,
+    /// The places this parse's `use`s were answered from or looked at, for the manifest of a
+    /// kept program.
+    pub resolution_inputs: crate::resolution_inputs::ResolutionInputs,
     /// The source line the parse is on, for the report of an internal panic (`parse_file`).
     compile_pos: Option<crate::lexer::Position>,
     /// A parse is running: a nested one (an import) leaves the panic report to it.
@@ -3065,6 +3068,7 @@ impl Parser {
             reported_manifest_errors: Vec::new(),
             judged_own_manifest: false,
             manifest_errors: std::cell::RefCell::default(),
+            resolution_inputs: crate::resolution_inputs::ResolutionInputs::default(),
             compile_pos: None,
             parsing: false,
             auto_use_catalog_map: None,

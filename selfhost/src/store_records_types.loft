@@ -1018,6 +1018,9 @@ pub struct Run {
   // block it stands in, so its end is no scope's.
   pub block_scope: integer = -1,
   pub distinct_guards: vector<integer>,
+  // The return temp the node about to be read answers into, or -1: set at its bind, handed down to
+  // the value of a block and the arms of an `if`, and dropped by every other node (`read_into`).
+  pub answers_into: integer,
   // The function's return buffer, where its type runs a hook (`store_records_unbuilt`); -1: none.
   pub buffer: integer,
   // The function's return buffer, where it is a vector whose elements run a hook; -1 for none.

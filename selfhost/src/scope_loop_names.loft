@@ -389,12 +389,29 @@ pub fn mentioned(n: ir::Node) -> integer {
     NdVar { n: v } => v,
     NdSet { var: v } => v,
     NdCallRef { var: v } => v,
-    NdFnRef { var: v } => v,
+    // (65535: a function value that keeps nothing.)
+    NdFnRef { var: v } => if v == 65535 { -1 } else { v },
     NdFnRefDnr { n: v } => v,
     NdTupleGet { var: v } => v,
     NdTuplePut { var: v } => v,
     NdIter { var: v } => v,
     _ => -1
+  }
+}
+
+// The locals `n` names, and those it binds.
+pub fn named_and_bound(n: ir::Node, named: &vector<integer>, bound: &vector<integer>) {
+  v = mentioned(n);
+  if v >= 0 {
+    if !named.contains(v) {
+      named += [v];
+    }
+    if n is NdSet {
+      bound += [v];
+    }
+  }
+  for c in scope_fn::children(n) {
+    named_and_bound(c, named, bound);
   }
 }
 

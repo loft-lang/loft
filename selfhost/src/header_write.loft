@@ -98,7 +98,7 @@ pub fn as_parsed(b: ir::Bundle, st: per_file::PlacedState) -> AsParsed {
   if per_file::write_dir() == "" && per_file::check_dir() == "" {
     return out;
   }
-  out.bodies = parse_bodies(b);
+  out.bodies = parse_bodies(b, st);
   walk = fact_walk(b, st);
   for d in b.data.definitions {
     if d.def_type == 1 && d.rust == "" && len(d.code) > 0 && !(d.code[0]! is NdNull) {
@@ -141,10 +141,13 @@ fn facts_at(b: ir::Bundle, walk: FactWalk, d: integer) -> vector<scope_placed_fa
 }
 
 // The bodies of `b` a header carries, taken before the scope pass changes them.
-fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
+fn parse_bodies(b: ir::Bundle, placed: per_file::PlacedState) -> hash<ParseBody[d]> {
   out: hash<ParseBody[d]> = [];
+  for tb in placed.templates_before {
+    out += [ParseBody { d: tb.d, code: tb.code, variables: tb.variables }];
+  }
   for d in b.data.definitions {
-    if len(d.code) > 0 && per_file::body_carried(b, d#index) {
+    if len(d.code) > 0 && out[d#index] == null && per_file::body_carried(b, d#index) {
       out += [ParseBody { d: d#index, code: d.code, variables: d.variables }];
     }
   }
@@ -1214,6 +1217,11 @@ fn write_header_for_source(
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
         shown += " {fp.name}={stamped_answer(fp.name, scope_placed_facts::renumber_defs(fp.answer, from_defs, to_keys))}";
+      }
+      late = per_file::late_text_fact(st, d_nr);
+      if late != "" {
+        fact_lines += ["@fact {i} {scope_placed_facts::FACT_LATE_TEXT} {late}"];
+        shown += " {scope_placed_facts::FACT_LATE_TEXT}={late}";
       }
       shown_facts[i] = "{shown_facts[i]!}{shown}";
     }

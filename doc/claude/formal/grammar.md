@@ -61,6 +61,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
              chaining is rejected):
                  2 ** 3 ** 2  ==  2 ** (3 ** 2)  ==  512       (matches maths / most languages)
                  x ?? y ?? d  ==  x ?? (y ?? d)                 (same VALUE either way; see below)
+                 (x ?? y) ?? d  ==  x ?? (y ?? d)               (brackets round a chain add nothing,
+                                unless a `return`, `break` or `continue` stands in them)
                  x as integer as float  ==  (x as integer) as float   (`as` stays left-assoc)
                  a == b == c   → COMPILE ERROR (would be `(a == b) == c`, a bool vs c compare;
                                 parenthesise, or use `&&` for a range: `1 < x && x < 10`)

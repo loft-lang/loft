@@ -740,7 +740,6 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
       }
     },
-    NdParallel { arms: _ } => { return "a parallel block"; },
     _ => {}
   }
   for c in scope_fn::children(n) {
@@ -919,6 +918,7 @@ fn collapse_tmc_walk(e: el::El, n: ir::Node, dropped: &vector<integer>) -> ir::N
     NdBlock { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped) }]; ir::NdBlock { block: [bl] } },
     NdLoop { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { collapse_tmc_walk(e, o, dropped) }]; ir::NdLoop { block: [bl] } },
     NdInsert { items } => ir::NdInsert { items: [for o in items { collapse_tmc_walk(e, o, dropped) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { collapse_tmc_walk(e, o, dropped) }] },
     NdSet { var, inner } => ir::NdSet { var: var, inner: collapse_tmc_walk(e, inner, dropped) },
     NdReturn { inner } => ir::NdReturn { inner: collapse_tmc_walk(e, inner, dropped) },
     NdDrop { inner } => ir::NdDrop { inner: collapse_tmc_walk(e, inner, dropped) },
@@ -1127,6 +1127,7 @@ fn bind_lambda_returns_owned(e: el::El, vars: el_vars::Vars, n: ir::Node, owned_
     NdBlock { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { bind_lambda_returns_owned(e, vars, o, owned_tp, vec_row) }]; ir::NdBlock { block: [bl] } },
     NdLoop { block } => { bl = block[0]!; bl.operators = [for o in bl.operators { bind_lambda_returns_owned(e, vars, o, owned_tp, vec_row) }]; ir::NdLoop { block: [bl] } },
     NdInsert { items } => ir::NdInsert { items: [for o in items { bind_lambda_returns_owned(e, vars, o, owned_tp, vec_row) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { bind_lambda_returns_owned(e, vars, o, owned_tp, vec_row) }] },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: bind_lambda_returns_owned(e, vars, t, owned_tp, vec_row), f: bind_lambda_returns_owned(e, vars, f, owned_tp, vec_row) },
     _ => n
   }
@@ -1303,6 +1304,7 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
       ir::NdLoop { block: [b0] }
     },
     NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, rebound, declared) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, rebound, declared) }] },
     NdIf { cond, t, f } => ir::NdIf { cond: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, cond, rebound, declared), t: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, t, rebound, declared), f: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, f, rebound, declared) },
     NdReturn { inner } => ir::NdReturn { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, rebound, declared) },
     NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, rebound, declared) },
@@ -1487,7 +1489,11 @@ pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, give
 
 pub fn arity_error_result(e: el::El, def: ir::Definition, rtp0: ir::TypeT, tok: integer, msg: text) -> Ex {
   if !e.first_pass {
-    el::diag_error(e, tok, msg);
+    if tok >= 0 {
+      el::error_past(e, el::past_call(e, tok), msg);
+    } else {
+      el::diag_error(e, tok, msg);
+    }
   }
   rtp = el_types::without_deps(rtp0);
   code = if el_convert::plain_scalar(rtp) { el_ex_object::to_default(e, rtp) } else { ir::NdNull };
@@ -1595,6 +1601,7 @@ fn deliver_returns(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
     NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { deliver_returns(e, cx, x) }] },
     NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { deliver_returns(e, cx, x) }] },
     NdInsert { items } => ir::NdInsert { items: [for x in items { deliver_returns(e, cx, x) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { deliver_returns(e, cx, x) }] },
     NdTuple { items } => ir::NdTuple { items: [for x in items { deliver_returns(e, cx, x) }] },
     NdBlock { block } => {
       b = block[0]!;

@@ -19,9 +19,11 @@ operand it chose — so the destination shared that operand's store (a record on
 vector and a call-first chain on both).  Either grouping answers the same operand in the same
 order, so no program's value moves with it.  **`LOFT_COALESCE_LEFT_ASSOC=1`** parses the old form
 and is the first bisect step for a wrong value, a leak or a double release out of a chain of three
-or more operands.  A chain the AUTHOR parenthesised still hands the parser a hoisted subject, and
-is right-associated in the SCOPES pass instead (**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's
-destination gate, the bisect step for that spelling).  A hoist that holds a whole LOCAL rather
+or more operands.  A chain the AUTHOR parenthesised with a default after it is
+read without its brackets (`Parser::open_coalesce_group`), so it is the same chain; the same switch
+keeps them.  One with a `return`, `break` or `continue` in it keeps its brackets, and any other
+chain that hands the parser a hoisted subject is right-associated in the SCOPES pass
+(**`LOFT_NO_COALESCE_REASSOC=1`** keeps the destination gate (`@FR-G-Assoc`), the bisect step for that).  A hoist that holds a whole LOCAL rather
 than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
 as that local, so the destination copies it as `(B-Copy)` says
 (`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
@@ -299,3 +301,19 @@ test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
 **`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
 `return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
 `loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.
+
+A discharge or a diverging coalesce is the bound value wherever it stands: at the tail of a value
+block (`x = { f()! }`), in an arm of an `if` or a `match`, as a comprehension's body
+(`@FR-H-FreeTwice`, `@FR-O-Buffer`; `scopes::buffers::coalesce_tail_calls`), so the local and the
+buffer the call was handed release one store once.  **`LOFT_NO_NESTED_COALESCE_WITNESS=1`** reads
+the value alone, and both release it.  Guard
+`H-FreeTwice/a-call-that-ends-a-value-block-is-released-once.loft` in
+`doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/suite/`.
+
+A call that answers a keyed collection of its own is handed no buffer, so `f()!` and
+`f() ?? return` hold its store in a work-ref the frame releases, and the value is copied out of it
+or viewed (`@FR-H-FreeAll`, `@FR-H-FreeTwice`; `null_coalesce_exit`, `container_dep`).
+**`LOFT_NO_KEYED_DISCHARGE_OWNER=1`** holds it in a plain temp: the store leaks, and a `match`
+around two such arms reads it after its release.  Guard
+`H-FreeAll/a-discharged-call-that-answers-a-keyed-collection-is-released-once.loft` beside the
+last.

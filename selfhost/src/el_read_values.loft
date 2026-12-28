@@ -109,6 +109,8 @@ fn rv_node(e: el::El, vars: el_vars::Vars, op: ir::Node, tp: ir::TypeT) -> ir::N
     NdLoop { block } => ir::NdLoop { block: [rebuilt(block[0], rv_list(e, vars, block[0].operators, result_of(block[0])))] },
     // A test is its own full expression; the arms are statement lists of their own.
     NdIf { cond, t, f } => ir::NdIf { cond: rv_wrap(e, vars, cond, ir::TyBoolean, false), t: rv_arm(e, vars, t), f: rv_arm(e, vars, f) },
+    // Each arm of a `parallel` block is a statement of its own.
+    NdParallel { arms } => ir::NdParallel { arms: [for arm in arms { rv_node(e, vars, arm, ir::TyVoid) }] },
     // The bound value itself is handed on; what it reads is not.
     NdSet { var, inner } => {
       x_tp = el_vars::tp(vars, var);

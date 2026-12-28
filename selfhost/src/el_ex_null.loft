@@ -113,6 +113,15 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // on a `p: &integer?`, `got ?? "<null>"` on a `&text?`).
   x = peel_coalesce_link(e, x0);
   d = peel_coalesce_link(e, d0);
+  // `@FR-L-Null-Which` (loft#3232): a default that is a tagged slot (`v[0] ?? v[1]` over a
+  // `vector<S?>`, an `S?` field) is read through its tag, as the subject is (`coalesce`).
+  if env_variable("LOFT_NO_COALESCE_DEFAULT_TAG") == null {
+    dr = el_ex_into::read_through_tag(e, vars, d);
+    if dr == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    d = dr!;
+  }
   if el_types::is_unknown(x.tp) || el_types::is_unknown(d.tp) {
     // `build_null_coalesce_default` holds a subject that is no local in a `__ncc_N` whatever
     // its type, so a call to a function declared below mints it on the first pass too: it
@@ -1605,7 +1614,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) && !el_convert::plain_enum(b) {
+    // (An enum without fields is tested by its own truth, `OpConvBoolFromEnum`.)
     // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
@@ -1620,12 +1630,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // agrees across both passes.
     held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) && !(e.p.nodes[pe!] is SName) {
-      held1 = el_vars::create_unique(vars, "ncr", b);
+      held1 = ncr_temp(e, vars, x.code, b);
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
-    bt1 = ncr_type(e, x.code, b);
+    bt1 = ncr_type(e, x.code, b, held1);
     if record || el_convert::struct_enum(b) || b is TyVector {
       ops1: vector<ir::Node> = if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
       return ex(el_ir::v_block(ops1, bt1, "ncr"), bt1);
@@ -1663,7 +1673,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   match code {
     NdVar { n: _ } => {},
     _ => {
-      held = el_vars::create_unique(vars, "ncr", b);
+      held = ncr_temp(e, vars, code, b);
       // (Its second-pass type: a call's answer borrows the buffer this pass minted for it,
       // `vector<integer>["__ref_2"]`, which the first pass's type could not name.)
       el_vars::set_var_type(vars, held, b);
@@ -1687,14 +1697,53 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     ops += [el_ir::v_set(held, code)];
   }
   ops += [test, subject];
-  bt = ncr_type(e, x.code, b);
+  bt = ncr_type(e, x.code, b, held);
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
+}
+
+// `@FR-H-FreeAll` — does `subject` answer a KEYED collection of its own (`f()!`)?  Such a call is
+// handed no buffer, so its store has no holder but the discharge's temp.
+fn keyed_answer(e: el::El, subject: ir::Node, b: ir::TypeT) -> boolean {
+  // (A callee that may answer its argument leaves the caller's store in the temp.)
+  keyed_kind(el_types::base(b)) && el_ex_assign::minting_call(e, subject) && match el_ir::unspan(subject) {
+    NdCall { def_nr } => !own::returns_borrowed_view(el::def(e, def_nr)),
+    _ => false
+  }
+}
+
+// The local a discharge holds `subject` in: `_ncr_N`, or — over a keyed collection a call
+// answers — a work-ref the frame releases, as an inline container is held, which the block's
+// type names (`ncr_type`).  The bind, the return or the index of the value copies out of it or
+// views it.
+pub fn ncr_temp(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::TypeT) -> integer {
+  if keyed_answer(e, subject, b) {
+    w = el_vars::work_ref_p2(vars, el_types::without_deps(b));
+    el_vars::mark_inline(vars, w, "ncr_temp");
+    return w;
+  }
+  el_vars::create_unique(vars, "ncr", b)
+}
+
+// The work-ref a discharged keyed call (`f()![k]`) is held in, or -1 (`container_dep`).
+pub fn ncr_owner(vars: el_vars::Vars, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0].name == "ncr" && len(block[0].operators) > 0 {
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdVar { n: w } => if vars.inline_refs.contains(w) { w } else { -1 },
+        _ => -1
+      }
+    } else { -1 },
+    _ => -1
+  }
 }
 
 // `null_coalesce_exit`'s block type (loft#2481): a record a loft function answers is a fresh one
 // the block hands over — its call's borrows dropped (`LOFT_NO_NCR_CALL_OWNS` unset) — any other
 // subject keeps them.
-pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT) -> ir::TypeT {
+pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT, held: integer) -> ir::TypeT {
+  if held >= 0 && keyed_answer(e, subject, b) {
+    return el_types::with_deps(el_types::without_deps(b), [held]);
+  }
   heap = struct_ref(e, b) >= 0 || el_convert::struct_enum(b);
   match el_ir::unspan(subject) {
     NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref && (binds::loft_defined(e.b, def_nr) || def_nr == e.context) { el_types::without_deps(b) } else { b },

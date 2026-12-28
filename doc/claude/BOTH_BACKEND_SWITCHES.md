@@ -513,6 +513,11 @@ the element's own storage and stays bound, so an instance's `vector<T?>` is its 
 `vector<__nullable<S>>`.  **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the wrapper for a value
 too, so the call's answer is a wrapper record the caller never releases, and a `T?` template
 or a `Box<T>` built from it is refused.  Guards `loft-suite/rules/interfaces/G-Mono/2729-…`.
+A short lambda that answers such an element answers the `S?` of its source (`@FR-N-Shape`,
+`Data::slot_value_type`); **`LOFT_NO_LAMBDA_ANSWERS_VALUE=1`** makes it answer the wrapper, and
+`map(n, |e| { e })` over a `vector<S?>` gives empty items or other data.
+The default of a `??` is read through its tag as its value is;
+**`LOFT_NO_COALESCE_DEFAULT_TAG=1`** reads the record alone, so an absent one is a record of zeroes.
 A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
 is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
 `typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
@@ -856,12 +861,14 @@ and records and vectors leak.  The cure is `Scopes::par_rows`: the loop's `par_l
 results, and every sweep that ends it drops them.  The records report a leak ("the results of a
 `par` loop standing"); guard `loft-suite/rules/concurrency/C-Par/3054-…`.
 
-**`LOFT_NO_PAR_ARM_DROP=1`** (`@FR-C-Par`, `@FR-O-Complete`, default-ON, the scope pass, BOTH
-backends) leaves the results of every `par` loop inside an arm of a `parallel { }` block standing:
-an outer `par` loop in that arm then reads the inner loop's rows, and a compiled program loses the
-memory of each loop.  The sweeps above do not walk an arm, so `end_par_rows` (`convert.rs`) places
-the drops there.  The records report a leak ("the results of a `par` loop standing"); guard
-`loft-suite/rules/concurrency/C-Par/3211-…`.
+**`LOFT_NO_ARM_BODY=1`** (`@FR-C-Arms`, `@FR-O-Complete`, default-ON, the scope pass, BOTH
+backends) leaves the arms of a `parallel { }` block in the body around them, which the sweeps
+that place releases and hooks do not walk: what an arm makes is never released, no
+`operator drop` runs in it, and two arms that use one name share a slot.  The cure is
+`arm_bodies::arms_apart`: before any pass of the scope pass an arm becomes a function of its own,
+called with the enclosing locals it reads.  The records report a leak ("what an arm of a
+`parallel` block makes has no release"); guards `loft-suite/rules/concurrency/C-Arms/3213-…`,
+`3214-…`, `3215-…` and `C-Par/3211-…`.
 
 **`LOFT_NO_PAR_PACK=1`** (`@FR-C-Adopt`, default-ON, at lowering, BOTH backends) hands over a store
 per row of a `par` loop whose worker answers a record or a vector, so a loop of more rows than the

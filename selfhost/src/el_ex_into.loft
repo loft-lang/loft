@@ -46,6 +46,7 @@ use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
 use el_ex_return;
+use el_ex_tail_view;
 use el_ex_name;
 use el_ex_proof;
 use el_ex_tuple;
@@ -73,6 +74,24 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
 pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
+  }
+  match e.p.nodes[n] {
+    SStructLit { at: fat0, name: sn0, member: sm0, via: slv0, fields: fs0, base: sb0 } => {
+      if ends_with(slv0, ".") {
+        o0 = el_ex_object::dot_variant_object(e, vars, fat0, n, sn0, sm0, slv0, fs0, sb0);
+        if v >= 0 {
+          if vars.bind_declares && !el_types::is_unknown(o0.tp) && !(o0.tp is TyNever) {
+            _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o0.tp));
+          }
+          if e.first_pass {
+            return ex(ir::NdNull, ir::TyRewritten { inner: el_types::without_deps(o0.tp) });
+          }
+          return ex(el_ir::v_set(v, o0.code), ir::TyRewritten { inner: el_types::without_deps(o0.tp) });
+        }
+        return o0;
+      }
+    },
+    _ => {}
   }
   name = "";
   qual = "";
@@ -1170,8 +1189,8 @@ pub fn keyed_source(e: el::El, x: Ex, to: ir::TypeT) -> integer {
   }
   xc = el_ir::unspan(x.code);
   // (A nullable place — a `τ?` local or field — is replaced in as a dense one is: an absent
-  // source copies nothing.  A nullable call's answer is not carried.)
-  if x.tp is TyOptional && !(xc is NdVar || calls(e, xc, "OpGetField")) {
+  // source copies nothing.  So is a nullable call's answer, `h: may(i)`: it leaves the place null.)
+  if x.tp is TyOptional && !(xc is NdVar || xc is NdCall) {
     return -1;
   }
   if xc is NdVar || calls(e, xc, "OpGetField") || xc is NdIf || xc is NdBlock {
@@ -1766,8 +1785,8 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           vd = -1;
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
-            SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vb == null && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
+            SStructLit { name: vn, member: vm, via: vv, fields: vf, base: vb } => {
+              if vb == null && !ends_with(vv, ".") && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
                 vd = el::qualified_def(e, vn, vm);
                 if (vd < 0 || el::def(e, vd).parent != sed) && el::def(e, sed).instance_of >= 0 {
                   ivd = el::variant_of(e, sed, if vm == "" { vn } else { vm });
@@ -2734,6 +2753,16 @@ pub fn linked_offsets(e: el::El, d: integer) -> vector<integer> {
   out
 }
 
+// `Data::slot_value_type`: the `S?` a value has that is read from a slot typed `__nullable<S>`;
+// any other type is answered as it is (`@FR-L-Null`).
+pub fn slot_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  if !(t is TyEnum) || !is_nullable_wrapper(e, t) || env_variable("LOFT_NO_LAMBDA_ANSWERS_VALUE") != null {
+    return t;
+  }
+  sd = nullable_payload(e, el_types::struct_enum_def(t));
+  if sd < 0 { t } else { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [] } } }
+}
+
 // `nullable_payload_struct`: the struct a `__nullable<S>` holds in its `Some`, or -1.
 pub fn nullable_payload(e: el::El, syn: integer) -> integer {
   some_d = el::variant_of(e, syn, "Some");
@@ -2863,6 +2892,8 @@ fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
     NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
     NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
     NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
+    // The absent arm of a slot read through its tag is no record, so nobody holds one.
+    NdCall { def_nr: hd } if el::def(e, hd).name == "OpNullRefSentinel" => true,
     NdCall { def_nr: hd, args: ha } => len(ha) > 0 && ["OpGetField", "OpGetVector", "OpVectorRef", "OpGetRecord", "OpRefFromChildRec", "OpGetDbRef"].contains(el::def(e, hd).name) && arm_holders(e, ha[0]!, out),
     _ => false
   }
@@ -2941,6 +2972,14 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   s_kt = el::def(e, sd).known_type;
   if e.first_pass || some_kt == el_schema::NO_TYPE || s_kt == el_schema::NO_TYPE {
     return ex(x.code, rt);
+  }
+  // A choice (an `if`, a `match`) between slots is read at the arm it takes, so each arm is a
+  // place read where it stands (loft#3229).
+  if !(el_ir::unspan(x.code) is NdReturn) && el_ex_tail_view::tail_is_join(x.code) {
+    leaves = el_ex_return::tag_leaves(e, vars, x.code, x.tp, rt);
+    if leaves != null {
+      return ex(leaves!, rt);
+    }
   }
   pp = el_schema::field_position(e, some_kt, "payload");
   homed = el_schema::payload_has_home(e, sd);

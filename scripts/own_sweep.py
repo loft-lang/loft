@@ -20,6 +20,8 @@ Each run gets one verdict:
           nothing new — a MISS hidden behind a false finding
   STATIC  only the checker found something (a false finding, or a fault this
           run did not reach)
+  CRASH   the run ended by a signal or a panic, and neither a detector nor the checker named
+          a fault: what it would have found is unknown, so this is never CLEAN
   CLEAN   neither found anything
 
 A refusal cell (`@EXPECT_ERROR`) never runs under --tests, so a switched run of one is
@@ -82,6 +84,8 @@ FAULTS = [
                            # the C runtime's refusal of the same free (`loft_free_ref`)
                            r"|a store was freed twice")),
 ]
+# The interpreter's own end, not a loft assertion's: a panic, or a signal it reports itself.
+PANIC = re.compile(r"panicked at |caught signal|SIGSEGV|SIGABRT|overflowed its stack", re.I)
 # A checker finding: the store records' (`RED`) or the heap graphs' (`SHAPE … store-<kind>`;
 # a `SHAPE <fn>: gave up` line is none) — one checker, two layers (@PLN237 H1).
 RED = re.compile(r"^(?:RED |SHAPE [^:]*: store-)", re.M)
@@ -217,6 +221,8 @@ def run(loft, cell, switch, timeout):
     # CLEAN — a fault of the checker's own, which no finding answers (a MISS).
     if "panicked at src/store_records" in out:
         kinds.append("checker-panic")
+    elif crashed(p.returncode, out):
+        kinds.append("crash")
     if WRONG[0] and FAILED_TEST.search(out):
         kinds.append("wrong")
     for k in logged_kinds(fault_log):
@@ -228,6 +234,11 @@ def run(loft, cell, switch, timeout):
     red_kinds = ",".join(sorted(set(RED_KIND.findall(out))))
     red_lines = tuple(red_identity(ln) for ln in RED_LINE.findall(out))
     return cell, switch, ",".join(kinds), reds, first_red, red_kinds, red_lines
+
+
+def crashed(returncode, out):
+    """Did the run end by a signal (raw, or as a shell reports one) or a Rust panic?"""
+    return returncode < 0 or 128 < returncode < 160 or returncode == 101 or PANIC.search(out)
 
 
 def run_refusal(loft, cell, switch, timeout, env, fault_log):
@@ -296,7 +307,7 @@ def compare(before_path, rows):
             if len(f) >= 5 and f[0] != "verdict":
                 before[(f[4], f[1])] = (f[0], f[3])
     worse = better = 0
-    rank = {"CLEAN": 0, "CAUGHT": 1, "STATIC": 2, "MASKED": 3, "MISS": 3, "TIMEOUT": 4}
+    rank = {"CLEAN": 0, "CAUGHT": 1, "STATIC": 2, "MASKED": 3, "MISS": 3, "TIMEOUT": 4, "CRASH": 4}
     for cell, sw, _kinds, reds, _first, v, _rk in rows:
         key = (os.path.relpath(cell, ROOT), sw)
         old = before.get(key)
@@ -315,6 +326,9 @@ def compare(before_path, rows):
 def verdict(kinds, reds):
     if kinds == "timeout":
         return "TIMEOUT"
+    # A crash that a detector or the checker explains is their finding; alone it is no answer.
+    if kinds == "crash" and not reds:
+        return "CRASH"
     if kinds and reds:
         return "CAUGHT"
     if kinds:
@@ -388,10 +402,10 @@ def main():
             tally["UNMATCHED"] = tally.get("UNMATCHED", 0) + 1
     print("  ".join(f"{k}={tally[k]}" for k in sorted(tally)) + f"  over {len(rows)} run(s)")
     for cell, sw, kinds, reds, _, v, _rk in rows:
-        if v in ("MISS", "MASKED", "TIMEOUT"):
+        if v in ("MISS", "MASKED", "TIMEOUT", "CRASH"):
             print(f"{v:7} {sw or '-':28} {kinds:16} {os.path.relpath(cell, ROOT)}")
     worse = compare(a.compare, rows) if a.compare else 0
-    return 1 if tally.get("MISS") or tally.get("MASKED") or worse else 0
+    return 1 if tally.get("MISS") or tally.get("MASKED") or tally.get("CRASH") or worse else 0
 
 
 if __name__ == "__main__":

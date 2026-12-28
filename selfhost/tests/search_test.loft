@@ -7,6 +7,7 @@
 use lil_api_items;
 use lil_search;
 use lil_release;
+use lil_registry_hint;
 
 fn rules() -> lil_release::Rules { lil_release::Rules { running: "2026.12.0", prereleases: false } }
 
@@ -110,4 +111,42 @@ fn test_what_is_printed_is_of_the_newest_release_and_five_at_most() {
   assert(j.len() == 6 && j.item(5).field("signature").as_text() == "pub fn draw6(p: Pen)" && j.item(5).field("get").as_text() == "loft install pen", j.to_json());
   j = lil_search::as_json(lil_search::search(i, [], "", rules()).hits);
   assert(j.len() == 1 && j.item(0).field("signature").kind() == "JNull" && j.item(0).field("doc").as_text() == "a pen", j.to_json());
+}
+
+#test
+fn test_registry_hint_reads_newest_non_yanked_exports_and_collisions() {
+  assert(lil_registry_hint::exported_free_fn_name("pub fn render(w: integer, h: integer) -> Canvas") == "render", "free fn");
+  assert(lil_registry_hint::exported_free_fn_name("pub fn first<T>(v: vector<T>) -> T?") == "first", "generic free fn");
+  assert(lil_registry_hint::exported_free_fn_name("pub fn draw(self: Canvas, x: integer)") == "", "self method excluded");
+  assert(lil_registry_hint::exported_free_fn_name("pub fn mix(both: Color, other: Color) -> Color") == "", "both method excluded");
+  assert(lil_registry_hint::exported_free_fn_name("fn internal_helper(x: integer)") == "", "non-pub excluded");
+  assert(lil_registry_hint::exported_type_name("pub struct Canvas {{ width: integer }}") == "Canvas", "struct");
+  assert(lil_registry_hint::exported_type_name("pub value struct Rect {{ w: integer }}") == "Rect", "value struct");
+  assert(lil_registry_hint::exported_type_name("pub enum Blend {{ Over, Add }}") == "Blend", "enum");
+  assert(lil_registry_hint::exported_type_name("pub type Handle = integer") == "Handle", "type alias");
+  assert(lil_registry_hint::exported_type_name("pub interface Drawable") == "Drawable", "interface");
+
+  raw = "{{\"schema_version\": 1, \"packages\": {{"
+    + "\"graphics\": {{\"yanked\": [\"0.3.0\"], \"versions\": {{"
+    + release("0.1.0", offer("pub fn old_only()", ""), "") + ", "
+    + release("0.2.0", [offer("pub fn canvas(w: integer)", ""), offer("pub fn draw(self: Canvas)", ""), offer("pub struct Canvas {{ w: integer }}", "")].join(", "), "") + ", "
+    + release("0.3.0", offer("pub fn yanked_only()", ""), "") + ", "
+    + release("0.4.0-rc1", offer("pub fn pre_only()", ""), "")
+    + "}}}}, "
+    + "\"ui\": {{\"versions\": {{" + release("0.1.0", offer("pub fn canvas(w: integer)", ""), "") + "}}}}"
+    + "}}}}";
+  fns: vector<text> = [];
+  tps: vector<text> = [];
+  lil_registry_hint::load_index_raw(raw, fns, tps);
+  assert(lil_registry_hint::lookup_exports(fns, "old_only") == [], "older version skipped");
+  assert(lil_registry_hint::lookup_exports(fns, "yanked_only") == [], "yanked version skipped");
+  assert(lil_registry_hint::lookup_exports(fns, "pre_only") == [], "prerelease skipped");
+  assert(lil_registry_hint::lookup_exports(fns, "draw") == [], "method skipped");
+
+  two = lil_registry_hint::format_fn_hint("canvas", lil_registry_hint::lookup_exports(fns, "canvas"), []);
+  assert(two == "Unknown function canvas — the `graphics` / `ui` packages provide it; call `graphics::canvas(…)`, or add `use graphics::(canvas);` and call it bare", two);
+  clash = lil_registry_hint::format_fn_hint("canvas", lil_registry_hint::lookup_exports(fns, "canvas"), ["graphics"]);
+  assert(clash == "Unknown function canvas — the `graphics` this build resolved does not have it, and the registry's `graphics` does. These are different packages of the same name", clash);
+  tp_one = lil_registry_hint::format_type_hint("Undefined type", "Canvas", lil_registry_hint::lookup_exports(tps, "Canvas"), []);
+  assert(tp_one == "Undefined type Canvas — the `graphics` package provides it; write `graphics::Canvas` after `use graphics;`, or add `use graphics::(Canvas);` and write it bare", tp_one);
 }

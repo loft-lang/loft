@@ -7,7 +7,7 @@
 // CHANNEL: what a manifest declares, the sentence a declaration is refused with, the script a page is
 // given, and the page around a module written out here by hand.  That a page runs is
 // `tests/wasm/`'s to show.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_ir/src
 use lil_html;
 use lil_wasm;
 use lil_shim;

@@ -37,29 +37,34 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// `{ t = call(…); if !t { return }; t }`, the call a
-// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).  A block that
-// ends in such a block (`x = { k = i; mk(k)! }`) hands on what that one yields.
+// `{ t = call(…); if !t { return }; t }`, the call a block that may leave delivers (a
+// diverging `??`, a `!`), adopted as a branch's tail call is (loft#2219).  Read wherever such a
+// block is the VALUE: the tail of a value block and the arm of a branch, so how the bind is
+// spelled does not decide who releases the store.  Any other tail contributes no call, and
+// neither does a call that fills `t` itself (`{ t = call(…, t); t }`, an arm that owns its
+// buffer): there `t` is the buffer, not a temp that adopts it.
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
     NdBlock { block } => { ops = block[0].operators; },
+    NdIf { t, f } => {
+      out = coalesce_tail_calls(t);
+      out += coalesce_tail_calls(f);
+      return out;
+    },
     _ => { return []; }
   }
   k = len(ops);
   if k == 0 {
     return [];
   }
-  if scope_fn::unspan(ops[k - 1]!) is NdBlock {
-    return coalesce_tail_calls(ops[k - 1]!);
-  }
   t = match scope_fn::unspan(ops[k - 1]!) { NdVar { n } => n, _ => -1 };
   if t < 0 {
-    return [];
+    return coalesce_tail_calls(ops[k - 1]!);
   }
   for op in ops {
     match scope_fn::unspan(op) {
-      NdSet { var, inner } => if var == t { return tail_calls(inner); },
+      NdSet { var, inner } => if var == t { return [for c in tail_calls(inner) if !hands_over(c, t) { c }]; },
       _ => {}
     }
   }
@@ -121,6 +126,18 @@ fn captured_with_its_sources(ops: vector<ir::Node>, f: ir::Function) -> vector<i
     i += 1;
   }
   out
+}
+
+// Does the call `c` take the local `t` as an argument?
+fn hands_over(c: ir::Node, t: integer) -> boolean {
+  if c is NdCall { args } {
+    for a in args {
+      if (ir_pass_tree::var_of(a) ?? -1) == t {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // `@FR-R-Reuse`: a call's hidden RECORD buffer an

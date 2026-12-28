@@ -700,6 +700,25 @@ impl Value {
         }
     }
 
+    /// The local the node itself names, its children apart: a walk reaches the node under a
+    /// `Span` by itself, and every other node names none, or only through a child.  A function
+    /// value that keeps nothing (`FnRef` at `u16::MAX`) names no local either.
+    #[must_use]
+    pub fn frame_var(&self) -> Option<u16> {
+        match self {
+            Value::FnRef(_, u16::MAX, _) => None,
+            Value::Var(v)
+            | Value::Set(v, _)
+            | Value::CallRef(v, _)
+            | Value::FnRef(_, v, _)
+            | Value::FnRefDnr(v)
+            | Value::TupleGet(v, _)
+            | Value::TuplePut(v, _, _)
+            | Value::Iter(v, ..) => Some(*v),
+            _ => None,
+        }
+    }
+
     pub fn renumber_frame_var(&mut self, from: u16, to: u16) {
         match self {
             Value::Var(n) if *n == from => *n = to,
@@ -749,7 +768,7 @@ impl Value {
                 b.renumber_frame_var(from, to);
                 c.renumber_frame_var(from, to);
             }
-            Value::TupleGet(v, _) => {
+            Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
                 if *v == from {
                     *v = to;
                 }
@@ -5224,7 +5243,8 @@ pub struct Definition {
     pub type_params: Vec<u32>,
     /// @PLN165 D3 — the type template this struct was minted from (`Box<integer>` → `Box`), or
     /// `u32::MAX`.  A stored fact: reading it back out of the instance's NAME is the decoder
-    /// problem finding 3 names.
+    /// problem finding 3 names.  For an arm of a `parallel` block, the function it was taken
+    /// from (`scopes::arm_bodies`).
     pub instance_of: u32,
     /// @PLN165 D3 — the instance's type arguments, in the template's header order.
     pub instance_args: Vec<Type>,
@@ -5317,7 +5337,8 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), or a
+    /// A function the COMPILER wrote, not the author: a lambda's body (`__lambda_*`), an arm of a
+    /// `parallel` block (`__arm_*`), or a
     /// default value lowered into a function of its own (`__dflt_*`, loft#699 for a parameter,
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
@@ -5328,6 +5349,7 @@ impl Definition {
     pub fn is_compiler_written_fn(&self) -> bool {
         self.label().starts_with("n___lambda_")
             || self.label().starts_with("n___dflt_")
+            || self.label().starts_with("n___arm_")
             || self.label() == "n___par_template"
     }
 
@@ -6657,6 +6679,44 @@ pub const PARAMS_REBINDS_OWNED: u8 = 1;
 /// … writes whole (a reassignment, or a record copied into a `&` place).
 pub const PARAMS_WHOLE_WRITES: u8 = 2;
 
+/// When and how a function's text answer got a buffer of its caller's after the second pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LateText {
+    /// The round of `Parser::after_pass2`'s loop that gave it, from 1.
+    pub round: u16,
+    /// The buffer's place among the parameters.
+    pub attr: u16,
+    /// The parameters the answer borrowed before.
+    pub borrows: Vec<u16>,
+}
+
+impl LateText {
+    /// As a header's `@fact` holds it: `<round> <place> <borrowed parameter>…`.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut out = format!("{} {}", self.round, self.attr);
+        for b in &self.borrows {
+            out.push(' ');
+            out.push_str(&b.to_string());
+        }
+        out
+    }
+
+    /// [`Self::encode`] read back; `None` for a text that is not one.
+    #[must_use]
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut parts = text.split(' ').map(|n| n.parse::<u16>().ok());
+        let round = parts.next()??;
+        let attr = parts.next()??;
+        let borrows = parts.collect::<Option<Vec<u16>>>()?;
+        Some(Self {
+            round,
+            attr,
+            borrows,
+        })
+    }
+}
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6734,6 +6794,15 @@ pub struct Data {
     /// ([`Self::note_swept_borrows`]); for a function placed from its header, only where its
     /// final return has others (`headers::Header::swept`).
     pub swept_borrows: HashMap<u32, Vec<u16>>,
+    /// The functions whose text answer got its hidden buffer after the second pass
+    /// (`Parser::targeted_tret_promotion`): a header names them (`scopes::FACT_LATE_TEXT`).
+    pub late_text: HashMap<u32, LateText>,
+    /// For each of [`Self::late_text`] placed from its header and not yet given its buffer:
+    /// the buffer's parameter and the return type that borrows it ([`Self::withhold_late_text`]).
+    pub withheld_text: HashMap<u32, (Attribute, Type)>,
+    /// The body and variables of each template before a call in it took a late text buffer
+    /// ([`Self::late_text`]).  Its instances were made from that body, so its header holds it.
+    pub templates_before_late_text: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -8001,6 +8070,9 @@ impl Data {
             returns_elsewhere: HashMap::new(),
             declared_attrs: HashMap::new(),
             swept_borrows: HashMap::new(),
+            late_text: HashMap::new(),
+            withheld_text: HashMap::new(),
+            templates_before_late_text: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
@@ -14260,6 +14332,23 @@ impl Data {
         }
     }
 
+    /// The `S?` a value has that is read from a slot typed `__nullable<S>`, or `None` for any
+    /// other type.  `LOFT_NO_LAMBDA_ANSWERS_VALUE=1` knows none.
+    #[must_use]
+    pub fn slot_value_type(&self, tp: &Type) -> Option<Type> {
+        if !matches!(tp, Type::Enum(_, true, _))
+            || !self.is_nullable_wrapper(tp)
+            || crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_ANSWERS_VALUE").is_some())
+        {
+            return None;
+        }
+        let payload = self.nullable_struct_payload(tp)?;
+        Some(Type::Optional(Box::new(Type::Reference(
+            payload,
+            Deps::none(),
+        ))))
+    }
+
     /// The two spellings of a nullable STRUCT, compared as one type: `τ?` written by the
     /// author (`Optional(Reference(S))`) against the synthetic enum the field rewrite
     /// produces (`Enum(__nullable<S>, true)`).
@@ -16788,6 +16877,54 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// Take the late text buffer `late` off the declaration of `d`, a function placed from its
+    /// header: the second pass of the whole build read `d`'s callers before `d` had it, and a
+    /// file built alone reads them as that pass did ([`Self::give_late_text`]).
+    pub fn withhold_late_text(&mut self, d: u32, late: LateText) {
+        let k = usize::from(late.attr);
+        let def = &mut self.definitions[d as usize];
+        if k >= def.attributes.len() || self.withheld_text.contains_key(&d) {
+            return;
+        }
+        let buffer = def.attributes.remove(k);
+        def.attr_names.remove(&buffer.name);
+        for at in def.attr_names.values_mut().filter(|at| **at > k) {
+            *at -= 1;
+        }
+        let plain = def
+            .returned
+            .clone()
+            .rewrap_deps(&Deps::attrs(late.borrows.clone()));
+        let full = std::mem::replace(&mut def.returned, plain);
+        self.withheld_text.insert(d, (buffer, full));
+        self.late_text.insert(d, late);
+    }
+
+    /// Give each placed function that got its text buffer in `round` that buffer back, and
+    /// answer them, in the order of their numbers.
+    pub fn give_late_text(&mut self, round: u16) -> Vec<u32> {
+        let mut due: Vec<u32> = self
+            .withheld_text
+            .keys()
+            .copied()
+            .filter(|d| self.late_text[d].round <= round)
+            .collect();
+        due.sort_unstable();
+        for &d in &due {
+            let k = usize::from(self.late_text[&d].attr);
+            if let Some((buffer, full)) = self.withheld_text.remove(&d) {
+                let def = &mut self.definitions[d as usize];
+                for at in def.attr_names.values_mut().filter(|at| **at >= k) {
+                    *at += 1;
+                }
+                def.attr_names.insert(buffer.name.clone(), k);
+                def.attributes.insert(k, buffer);
+                def.returned = full;
+            }
+        }
+        due
     }
 
     /// @PLN253 — the bodies are swept and none is walked for good yet: what each function's

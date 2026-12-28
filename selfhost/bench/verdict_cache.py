@@ -958,8 +958,8 @@ HANDED = {}
 _FAILED_RUNS = {}
 
 
-def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False):
-    """Return `(rc, stdout, stderr)` of `loft --interpret` (script) or `loft --tests`, with `native`
+def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp="", native=False, user_args=()):
+    """Return `(rc, stdout, stderr)` of `loft --interpret` (script/plain) or `loft --tests`, with `native`
     of the program `loft` compiles, cached when deterministic."""
     cl = closures(root, loft, cenv)
     pk = prog_digest(path, libs)
@@ -971,14 +971,18 @@ def tests_oracle(root, loft, path, libs, is_script, cwd, cenv, timeout, job_tmp=
         )
     )
     mode = ("script" if is_script else "tests") + ("-native" if native else "")
-    key = _sha256_bytes(f"{pk}|{mode}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
+    args_part = f"|{tuple(user_args)}" if (is_script and user_args) else ""
+    key = _sha256_bytes(f"{pk}|{mode}{args_part}|{os.path.abspath(cwd)}|{sw_keys}".encode("utf-8"))[:24]
     cpath = _oracle_path(root, cl["oracle"], "tests_oc", key)
     hit = _FAILED_RUNS.get(cpath) or _read_zlib_pickle(cpath)
     if hit is not None and (hit[0] == 0 or cpath in _FAILED_RUNS):
         return hit
-    flags = [*(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
+    # A test file's own `@ARGS` give way to a published package of the module's name; the flags do not.
+    lib_flags = [a for d in libs for a in ("--lib", d)]
+    tail_args = list(user_args) if is_script else []
+    flags = [*lib_flags, *(["--tests"] if not is_script else []), *(["--native"] if native else ["--interpret"] if is_script else [])]
     try:
-        p = subprocess.run([loft, *flags, path], capture_output=True, text=True, errors="replace",
+        p = subprocess.run([loft, *flags, path, *tail_args], capture_output=True, text=True, errors="replace",
                            env={**cenv, **HANDED}, timeout=timeout, cwd=cwd)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:

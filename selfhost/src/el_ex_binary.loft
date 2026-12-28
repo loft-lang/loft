@@ -108,6 +108,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
   a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  el_ex_vector::check_known_operand(e, vars, a, l);
   if a.tp is TyVoid && void_left_operator(op) {
     no_left_value(e, l, op);
     _ = el_ex_assign::expression(e, vars, r);
@@ -138,6 +139,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     }
   }
   b = el_ex_assign::expression(e, vars, r);
+  el_ex_vector::check_known_operand(e, vars, b, r);
   refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
   vars.wide_lit_ok = keep_bin_wlo;
@@ -326,7 +328,7 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op_at: integer, op: text
 pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   b = el_types::base(x.tp);
   record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
-  vec = b is TyVector;
+  vec = b is TyVector || keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.
   txt = b is TyText;
   // A struct enum is tested by its own null test (`null_test`'s enum arm), as `!` tests it.
@@ -342,10 +344,11 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if e.first_pass {
+    held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) {
-      _ = el_vars::create_unique(vars, "ncr", b);
+      held1 = el_ex_null::ncr_temp(e, vars, x.code, b);
     }
-    return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
+    return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
   code = if record || senum || vec { nullable_getter(e, x.code) } else if txt { x.code } else { nullable_arith(e, x.code, true) };
   held = -1;
@@ -353,7 +356,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   match code {
     NdVar { n: _ } => {},
     _ => {
-      held = el_vars::create_unique(vars, "ncr", b);
+      held = el_ex_null::ncr_temp(e, vars, code, b);
       subject = ir::NdVar { n: held };
     }
   }
@@ -372,7 +375,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
     ops += [el_ir::v_set(held, code)];
   }
   ops += [test, subject];
-  bt = el_ex_null::ncr_type(e, x.code, b);
+  bt = el_ex_null::ncr_type(e, x.code, b, held);
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
 }
 
@@ -676,6 +679,17 @@ fn branch_mints_on_every_arm(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// Is the value `n` answers present by its form: a literal, or a value a `!`, a `?? return`, a
+// `?? break` or a `?? panic(…)` has already asked about (the "ncr" block)?  Its default is never
+// run, so the `??` answers the value itself (`@FR-N-Coal`, loft#3248): held in a `__ncc_N` beside
+// its own buffer, the record had two owners.  Anything else keeps the test and the default.
+fn is_never_absent(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "ncr" || block[0].name == "Object" || block[0].name == "EnumUnitLit",
+    _ => false
+  }
+}
+
 // Does the arm `n` of a branch hand on a store this frame mints — a literal, an owned call, or a
 // branch of them — or none at all (`null`)?  Anything else answers no: a local or a place is not
 // minted.
@@ -809,6 +823,10 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   }
   // Minted on both passes, as the Rust mints it, so it numbers before the second pass's buffers.
   held = el_vars::create_unique(vars, "_ncc", lhs);
+  if is_never_absent(x.code) {
+    el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+    return ex(x.code, res_base);
+  }
   holder_free(e, vars, held, x.code);
   if e.first_pass {
     // A view of what the subject borrows is answered as the "ncc" block it becomes, so a
@@ -947,6 +965,10 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   }
   owned = owned_subject(e, x.code);
   held = el_vars::create_unique(vars, "_ncc", if owned { el_types::without_deps(lhs) } else { lhs });
+  if is_never_absent(x.code) {
+    el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
+    return ex(x.code, lhs);
+  }
   holder_free(e, vars, held, x.code);
   rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };
   if e.first_pass {

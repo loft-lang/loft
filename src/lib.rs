@@ -369,6 +369,7 @@ pub mod pure_reuse;
 pub mod rebind_place;
 pub mod repeat_run;
 pub mod resolution;
+pub mod resolution_inputs;
 pub mod resolution_scope;
 pub mod return_field;
 pub mod rewrite_census;

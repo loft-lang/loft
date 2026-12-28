@@ -521,6 +521,8 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// group), `p13.loft` fails (`us::Holder differs`: a default's type row left unset), `p15.loft`
 /// fails (`tw::t_17__closure_small_0_OpDropAll` only in the program: the retired cascade made
 /// again).
+/// @falsified-at: 351a6b769f — `p5.loft` fails (`f::n___dflt_Part_shape differs`) and so does
+/// `p16.loft` (`tx::n_add differs`): a placed function's body, kept apart, read as none.
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
@@ -542,6 +544,7 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         ("p13.loft", &["en", "us", "ow"][..], &[][..], &[][..]),
         ("p14.loft", &["ca", "cb"][..], &[][..], &[][..]),
         ("p15.loft", &["tn", "tw"][..], &[][..], &[][..]),
+        ("p16.loft", &["tx"][..], &[][..], &[][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));

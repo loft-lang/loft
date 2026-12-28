@@ -215,6 +215,36 @@ impl Scopes<'_> {
         (pos != u16::MAX).then_some(i32::from(pos))
     }
 
+    /// `@FR-L-CapOwn` — each closure record that captured the closure in record `w`, or the fn
+    /// local `name` (`u16::MAX` for none), and is not among `except`, lets go of it: that closure
+    /// leaves the frame or is released by itself.
+    pub(super) fn captors_let_go(
+        &self,
+        data: &Data,
+        function: &Function,
+        w: Option<u16>,
+        name: u16,
+        except: &[u16],
+    ) -> Vec<Value> {
+        super::capture_adoption::captors_of_record(
+            data,
+            function,
+            self.d_nr,
+            &self.capture_build_backing,
+            w,
+            name,
+        )
+        .into_iter()
+        .filter(|(r, _)| !except.contains(r))
+        .filter_map(|(r, c)| {
+            // A captured fn-ref lies in the record as its function's number and, four bytes on,
+            // the closure it carries.
+            let off = self.capture_release_slot(function, data, r, c)? + 4;
+            Some(super::capture_builds::record_lets_go(r, off, data))
+        })
+        .collect()
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);

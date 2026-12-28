@@ -257,7 +257,7 @@ fn fetched(w: const Work, v: text) -> text {
     return "";
   }
   aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{crt::scratch_tag()}";
-  if !mkdir_all(aside) {
+  if !mkdir_all(aside).ok() {
     return "cannot make {aside}";
   }
   o = lil_install::Options { home: w.o.home, url: w.o.url, project: aside, allow_unsigned: w.o.allow_unsigned, refresh: w.o.refresh, offline: w.o.offline, prereleases: true, allow_stale: w.o.allow_stale, lock_path: "{aside}/loft.lock", running: w.o.running, keys: w.o.keys };
@@ -531,7 +531,7 @@ fn copy_all(from: text, to: text) -> boolean {
   if !is_dir(from) {
     return write_bytes(to, read_bytes(from) ?? return false);
   }
-  if !mkdir_all(to) {
+  if !mkdir_all(to).ok() {
     return false;
   }
   for n in list_dir(from) ?? [] {
@@ -546,7 +546,7 @@ fn copy_all(from: text, to: text) -> boolean {
 // The source of one package with the tests of another.  The directory has the package's name, by which
 // a test finds it.
 fn staged(source: text, tests: text, to: text) -> boolean {
-  if !mkdir_all(to) {
+  if !mkdir_all(to).ok() {
     return false;
   }
   for item in ["loft.toml", "src", "native", "c"] {

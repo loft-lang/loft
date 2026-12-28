@@ -716,6 +716,48 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
+## C218 — A closure over a closure has one name, and so has the closure it calls
+
+**Decision.** After `sent = fn() { price() + 2 }`, `price` is not given another closure, and
+`sent` is not given one either.  The refusal names the other closure and the cure: a name of its
+own for the new one (`price2 = fn(…)`).  A name bound again BEFORE a closure captures it, and a
+name whose closure calls no other closure, are free.
+**Why.** `sent` goes on calling the closure `price` held when `sent` was made, and a reader of
+`price = fn(…)` two lines later expects `sent` to charge the new price: the line reads wrong
+(@C215).  It is also the shape in which who releases the first closure was a fact of the run.  Of
+1120 generated programs that rebind such a name, the 952 refused ones held every double release and
+wrong answer, and the 168 that remain are right.  What a captured name may hold when it is bound
+once is @C217.
+**What it costs.** Programs that were right are refused with the rest, also where the two binds lie
+in blocks that never run together.  The libraries, the games and the compiler's own sources hold
+none.
+**Revisit when.** A program has no plain way to give the second closure a name of its own.
+Decided 2026-12-27 (owner, loft#3075).
+**Holds at:** `@C218` — `src/scopes/kept_closure.rs` (`rebound_closure_refusals`); `(L-CapOnce)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_REBOUND_CLOSURE_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapOnce/a-name-in-a-chain-of-closures-is-bound-once-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapOnce)` · narrows `(L-CapKeep)`.
+
+## C217 — A captured name holds the closure of one owner
+
+**Decision.** A closure does not capture a name that may hold another name's closure
+(`price = if member { off } else { add }`), nor one that holds a closure written in the function on
+one run and one a call answered on another.  The refusal names the capture, the line that gives the
+name its closure, and the cure: a name for each closure, and the choice inside the closure that
+calls them (`twice = fn(x) { if member { off(x) * 2 } else { add(x) * 2 } }`).
+**Why.** Who releases the closure such a name holds is a fact of the run, so the compiler guessed:
+in a function that returns in two places the closure was released twice, left in memory, or read
+after its release.  With a name for each, the owner is read off the text, and so is what the closure
+calls.
+**What it costs.** Programs that return in one place were right and are refused with the rest.  The
+libraries, the games and the compiler's own sources hold none.
+**Revisit when.** A closure is a value with a copy of its own (@PLN239 P5).
+Decided 2026-12-27 (owner, loft#3224).
+**Holds at:** `@C217` — `src/scopes/kept_closure.rs` (`Body::unowned`); `(L-CapName)` in
+[formal/closures.md](formal/closures.md); switch `LOFT_NO_MIXED_CLOSURE_REFUSAL=1`; guard
+`loft-suite/rules/closures/L-CapName/3224-a-captured-name-holds-the-closure-of-one-owner-refused.loft`.
+**Catalogue:** `formal/closures.md` `(L-CapName)` · narrows `(L-CapOne)`.
+
 ## C213 — A loop has no `else` arm; a search that can miss is a function answering `T?`
 
 **Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the

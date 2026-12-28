@@ -513,7 +513,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // not outlive its source, and the source's source is a source too (`@FR-O-Borrow`).
   depend: vector<integer> = [];
   pending = scope_fn::deps(f, v);
-  seen: vector<integer> = [];
+  // `v` itself is bound here, not reserved: two locals can each borrow from the other (`tl = f(c);
+  // c = tl!`), and a `v` reserved in its own bind had its next one read as the first (loft#3247).
+  seen: vector<integer> = [v];
   #ends "each variable is expanded once: seen holds it, and only variables below count(f) push their deps"
   while len(pending) > 0 {
     d = pending[len(pending) - 1]!;
@@ -569,14 +571,20 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // Arms of a value branch that end in buffer-delivering calls: each arm's buffer is `v`'s
   // witness (@PLN157 § V-af, `@FR-O-Buffer` per path under `@FR-O-Complete`).  The block a
   // diverging `??` lowers to delivers its call's answer the same way (loft#2219).
-  branch = unspanned is NdIf;
   arm_calls: vector<ir::Node> = [];
+  // The calls from here on are the ones a block that may leave delivers.
+  may_leave_from = 0;
   if record_shaped && !publishes_through_ref {
-    arm_calls = if branch { scope_buffers::tail_calls(unspanned) } else { scope_buffers::coalesce_tail_calls(unspanned) };
+    if unspanned is NdIf {
+      arm_calls = scope_buffers::tail_calls(unspanned);
+      may_leave_from = len(arm_calls);
+    }
+    arm_calls += scope_buffers::coalesce_tail_calls(unspanned);
   }
   if len(arm_calls) > 0 {
     v_scope = scope_of(s, v);
     for c in arm_calls {
+      may_leave = c#index >= may_leave_from;
       match c {
         NdCall { def_nr: fn_nr, args } => {
           d = b.data.definitions[fn_nr];
@@ -593,9 +601,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
               continue;
             }
             av_scope = scope_of(s, av);
-            same_scope_coalesce = !branch && v_scope == av_scope;
+            same_scope_coalesce = may_leave && v_scope == av_scope;
             if v_scope <= av_scope && v_scope != scope_fn::NONE && !same_scope_coalesce {
-              if branch {
+              if !may_leave {
                 scope_scan::put_if_absent(s.paired_witness, av, v);
               }
             } else if v_scope != scope_fn::NONE && av_scope != scope_fn::NONE && v_scope >= av_scope {
@@ -874,7 +882,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
   // subject temp and the temps holding its defaults are reset behind the bind.
-  moved_joins = moved_join_holders(value, f);
+  moved_joins = scope_inline_returns::moved_join_holders(value, f);
   if len(moved_joins) > 0 {
     unmoved: vector<integer> = [];
     for vt in viewed {
@@ -1844,7 +1852,7 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   adopted: vector<integer> = [];
   scope_capture_builds::adopted_work_refs(b, unspanned, f, s.ops.database, adopted);
   // `@FR-H-Move` — a work-ref an owned-join bind took is reset behind it: never paired.
-  moved_joins = moved_join_holders(rhs, f);
+  moved_joins = scope_inline_returns::moved_join_holders(rhs, f);
   for av in adopted {
     if av == v || scope_fn::has(moved_joins, av) {
       continue;
@@ -2753,70 +2761,6 @@ fn has_fn_value(n: ir::Node) -> boolean {
     }
   }
   false
-}
-
-// The compiler temps of each owned-join `??` in `value`
-// a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
-fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
-  out: vector<integer> = [];
-  moved_join_walk(value, f, out);
-  out
-}
-
-// The variables the binds of holder `jt` in `n` hand on, added to `out`.
-fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
-  match n {
-    NdSet { var: t, inner: made } => if t == jt {
-      arms: vector<ir::Node> = [];
-      scope_fn::value_tails(made, arms);
-      for a in arms {
-        match a {
-          NdVar { n: h } => if h != jt { out += [h]; },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    arm_holders(c, jt, out);
-  }
-}
-
-fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
-  match scope_fn::unspan(val) {
-    NdIf { t, f: e } => {
-      moved_join_walk(t, f, out);
-      moved_join_walk(e, f, out);
-    },
-    NdInsert { items } => if len(items) > 0 {
-      moved_join_walk(items[len(items) - 1]!, f, out);
-    },
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name == "ncc" && len(bl.operators) > 0 {
-        jt = binds::coalesce_holder(bl.operators);
-        if jt >= 0 && scope_fn::is_join_moved(f, jt) {
-          out += [jt];
-          // The buffers of a literal the subject's own arms build move with it, as a default's
-          // do (loft#3177).
-          holders = scope_inline_returns::ncc_fallback_holders(bl.operators);
-          for op in bl.operators {
-            arm_holders(op, jt, holders);
-          }
-          for h in holders {
-            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
-              out += [h];
-            }
-          }
-        }
-      }
-      if len(bl.operators) > 0 {
-        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
-      }
-    },
-    _ => {}
-  }
 }
 
 // Is the pair (`a`, `x`) one of the flat pairs in `pairs`?

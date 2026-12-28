@@ -20,6 +20,7 @@
  * without it, shares the stores unchanged). */
 #define LOFT_JSON 1
 #define LOFT_PARSE 1
+#define LOFT_UPGRADE 1
 /* A mapped file (`file_map`): a store whose bytes are the mapping's, read-only. */
 #define LOFT_FOREIGN 1
 /* The engine-host kernel (`lib/engine_host`): the runtime's own (`loft_engine.h`), its sockets
@@ -90,7 +91,6 @@ static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #include "loft_sock.h"
 #include "loft_https.h"
 #include "loft_process.h"
-#include "loft_engine.h"
 
 /* The text parser (`loft_parse.h`, `loft_json.h`) reads its unit's type table and asks which
  * types are a vector variable's own store (`main_vector<T>`); for the runner both come from the
@@ -117,6 +117,17 @@ static uint32_t loft_crt_jl[11];
 #define LOFT_JV_FIELDS loft_crt_jl[10]
 #include "loft_json.h"
 #include "loft_parse.h"
+static uint32_t loft_crt_ntypes = 0;
+static loft_ptype *loft_crt_ptypes = 0;
+static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_crt_ptypes; }
+#define loft_ntn loft_crt_ntypes
+#if defined(__has_include) && __has_include("loft_upgrade.h")
+#include "loft_upgrade.h"
+#else
+#include "../../../src/c/loft_upgrade.h"
+#endif
+#undef loft_ntn
+#include "loft_engine.h"
 #include "loft_log.h"
 
 /* Leaf fault containment for the self-hosted test runner (`@PLN91` Sub-arc A): while
@@ -2271,7 +2282,6 @@ int64_t loft_crt_ref_part(int64_t store, int64_t rec, int64_t pos, int64_t which
 static loft_tdesc *loft_crt_types = 0;
 /* Counts the loads: what a holder of a verdict on the table (the compiled bodies) keys it by. */
 static uint32_t loft_crt_types_gen = 0;
-static uint32_t loft_crt_ntypes = 0;
 
 static void loft_crt_drop_types(loft_cx *cx) {
     /* The walk's per-type cache is keyed by the table's address, which the next table may
@@ -2631,12 +2641,83 @@ void loft_crt_set_child_rec(int64_t tp, int64_t fs, int64_t fr, int64_t fp, int6
 static loft_sidecar *loft_crt_sidecars = 0;
 static int64_t loft_crt_nsidecars = 0;
 
+typedef struct {
+    uint16_t tp;
+    loft_upgrade *up;
+    const char **names;
+    uint16_t *ids;
+    int64_t count;
+} loft_crt_up_entry;
+
+static loft_crt_up_entry *loft_crt_ups = 0;
+static int64_t loft_crt_nups = 0;
+static int64_t loft_crt_ups_start = 0;
+
 static const char *loft_crt_cstr(loft_cx *cx, const char *p, int64_t n) {
     char *c = (char *) malloc((size_t) n + 1);
     if (!c) { fputs("loft: out of memory\n", stderr); abort(); }
     if (n > 0) memcpy(c, p, (size_t) n);
     c[n] = 0;
     return c;
+}
+
+void loft_crt_upgrades_reset(void) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_ups_start = loft_crt_nups;
+    loft_uo_reset(cx);
+    cx->ur_n = 0;
+}
+
+int64_t loft_crt_upgrade_begin(int64_t tp, const char *desc, int64_t dlen, int64_t count, const char *ver, int64_t vlen) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_up_entry *t = (loft_crt_up_entry *) realloc(loft_crt_ups, (size_t) (loft_crt_nups + 1) * sizeof *t);
+    if (!t) { fputs("loft: out of memory\n", stderr); abort(); }
+    loft_crt_ups = t;
+    loft_upgrade *u = (loft_upgrade *) calloc(1, sizeof *u);
+    const char **names = count > 0 ? (const char **) calloc((size_t) count, sizeof *names) : 0;
+    uint16_t *ids = count > 0 ? (uint16_t *) calloc((size_t) count, sizeof *ids) : 0;
+    if (!u || (count > 0 && (!names || !ids))) { fputs("loft: out of memory\n", stderr); abort(); }
+    u->desc = loft_crt_cstr(cx, desc, dlen);
+    u->names = (const char *const *) names;
+    u->types = ids;
+    u->n = (uint32_t) count;
+    u->version = loft_crt_cstr(cx, ver, vlen);
+    loft_crt_up_entry *e = &t[loft_crt_nups];
+    e->tp = (uint16_t) tp;
+    e->up = u;
+    e->names = names;
+    e->ids = ids;
+    e->count = count;
+    return loft_crt_nups++;
+}
+
+void loft_crt_upgrade_item(int64_t uix, int64_t k, const char *name, int64_t nlen, int64_t id) {
+    loft_cx *cx = &loft_main_cx;
+    if (uix < 0 || uix >= loft_crt_nups) return;
+    loft_crt_up_entry *e = &loft_crt_ups[uix];
+    if (k < 0 || k >= e->count) return;
+    e->names[k] = loft_crt_cstr(cx, name, nlen);
+    e->ids[k] = (uint16_t) id;
+}
+
+int64_t loft_crt_upgrade_owed_next(void) {
+    return loft_store_upgrade_owed_next(&loft_main_cx);
+}
+
+int64_t loft_crt_upgrade_owed_finish(void) {
+    return loft_store_upgrade_owed_finish(&loft_main_cx) ? 1 : 0;
+}
+
+void loft_crt_upgrade_owed_ref(int64_t which, int64_t *out, int64_t nout) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref r = which == 0 ? loft_store_upgrade_owed_record(cx)
+               : which == 1 ? loft_store_upgrade_owed_old(cx)
+                            : loft_store_upgrade_owed_from(cx);
+    loft_crt_put_ref(cx, out, nout, r);
+}
+
+void loft_crt_upgrade_routine(int64_t tp, int64_t old, int64_t version) {
+    loft_store_upgrade_routine(&loft_main_cx, tp, old, version);
 }
 
 /* One sidecar added; its index. */
@@ -2657,6 +2738,16 @@ int64_t loft_crt_sidecar_add(int64_t tp, int64_t hash, int64_t walks, const char
     c->oldest = loft_crt_cstr(cx, oldest, olen);
     c->bridge = loft_crt_cstr(cx, bridge, brlen);
     c->types = walks ? (const loft_tdesc *) loft_crt_types : 0;
+    if (strstr(c->dump, ",order=1") != 0) {
+        c->rekey = (const loft_tdesc *) loft_crt_types;
+        c->rekey_n = loft_crt_ntypes;
+    }
+    for (int64_t i = loft_crt_ups_start; i < loft_crt_nups; i++) {
+        if (loft_crt_ups[i].tp == (uint16_t) tp) {
+            c->up = loft_crt_ups[i].up;
+            break;
+        }
+    }
     return loft_crt_nsidecars++;
 }
 
@@ -2809,7 +2900,6 @@ static const loft_tdesc *loft_parse_types(loft_cx *cx) {
 
 /* ── The parse table (`loft_ptypes`, the C backend's `parse_table`), built at run time from the
  * rows the runner derives from the schema (selfhost/src/ptypes.loft). ─────────────────────── */
-static loft_ptype *loft_crt_ptypes = 0;
 static uint32_t loft_crt_nptypes = 0;
 
 /* A type is a vector variable's own store (`main_vector<T>`). */

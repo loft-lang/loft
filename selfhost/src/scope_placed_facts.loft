@@ -53,6 +53,9 @@ pub const FACT_REMOVES = "removes";
 pub const FACT_HANDS_ON = "hands_on";
 pub const FACT_REASSIGNS_REF = "reassigns_ref";
 pub const FACT_FRAME_RECORDS = "frame_records";
+// The function got its text buffer after the second pass, when its callers were already read
+// (`per_file::late_text_fact`).
+pub const FACT_LATE_TEXT = "late_text";
 pub const FACT_WRITES_BUFFER = "writes_buffer";
 pub const FACT_KEEPS_CLOSURE = "keeps_closure";
 pub const FACT_RETURNS_NON_SENTINEL = "returns_non_sentinel";
@@ -86,6 +89,7 @@ pub const ALL_FACT_NAMES = [
   "buffer_complete",
   "return_class",
   "rebind_safe",
+  "late_text",
   "writes_buffer",
   "keeps_offered",
   "host_answers",

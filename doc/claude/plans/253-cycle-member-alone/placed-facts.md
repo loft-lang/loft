@@ -30,6 +30,7 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 | `buffer_complete` | `complete_writes.rs` | written and read | |
 | `writes_buffer`, `keeps_offered` | `place_result.rs` | written and read | |
 | `vector_writes` | `scopes/args.rs` | written and read | |
+| `late_text`: the text buffer a function got after the second pass, and in which round | `Data::withhold_late_text` | written and read | |
 | `fills_buffer`, `returns_non_sentinel`, `c_refuses` | `opt/`, `c/emit_per_file` | written and read | |
 | `disturbs`, `removes` | `scopes/disturbance.rs` | written and read | `scopes_disturbance` |
 | `walk_effects` | `parser/walk_position.rs` | written and read; a field step names the struct it sits in (`g0=F8.Acc`), read from the variables of the function the place is in | `parser_walk_position` |

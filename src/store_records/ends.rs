@@ -1426,16 +1426,17 @@ impl Run<'_> {
         }
     }
 
-    /// `@FR-O-Complete`, loft#3211 — the arms of a `parallel` block, each on a worker of its own.
-    /// What an arm mints ends with its worker, so only its `par` loops are followed: a way out of
-    /// a loop, or the arm's end, that leaves a loop's results standing hands them to the reader of
-    /// the loop around it.
+    /// `@FR-O-Complete`, `@FR-C-Arms` — the arms of a `parallel` block, each on a worker of its own.
+    /// An arm is a call of a function that is followed as any other is (`scopes::arm_bodies`).  An
+    /// arm still written out in this body makes values no release is placed for.
     pub(super) fn par_arms(&mut self, arms: &[Value]) {
         for arm in arms {
-            let mut standing = 0;
-            let end = self.par_arm(arm, &mut standing, &mut Vec::new());
-            if end && standing > 0 {
-                self.par_left("the end of its arm");
+            if !matches!(arm.unspan(), Value::Call(..)) {
+                self.find(
+                    "leak",
+                    u32::MAX,
+                    "what an arm of a `parallel` block makes has no release".to_string(),
+                );
             }
         }
     }
@@ -1448,69 +1449,6 @@ impl Run<'_> {
             detail: detail.clone(),
         });
         self.find("leak", u32::MAX, detail);
-    }
-
-    /// One node of an arm: `standing` counts the results made and not dropped, `loops` what it was
-    /// where each loop around the node began.  Answers whether the path goes on after it.
-    fn par_arm(&mut self, v: &Value, standing: &mut usize, loops: &mut Vec<usize>) -> bool {
-        match v {
-            Value::Span(b) => self.par_arm(&b.1, standing, loops),
-            Value::Parallel(arms) => {
-                self.par_arms(arms);
-                true
-            }
-            Value::Call(d, args) => {
-                if !args.iter().all(|a| self.par_arm(a, standing, loops)) {
-                    return false;
-                }
-                let name = self.data.def(*d).name();
-                if name.starts_with("n_parallel_queue") {
-                    *standing += 1;
-                } else if name.starts_with("n_parallel_buf_drop") {
-                    *standing = standing.saturating_sub(1);
-                }
-                true
-            }
-            Value::If(c, t, e) => {
-                if !self.par_arm(c, standing, loops) {
-                    return false;
-                }
-                let mut other = *standing;
-                let then = self.par_arm(t, standing, loops);
-                let els = self.par_arm(e, &mut other, loops);
-                if els && (!then || other > *standing) {
-                    *standing = other;
-                }
-                then || els
-            }
-            Value::Loop(bl) => {
-                let entry = *standing;
-                loops.push(entry);
-                let round = bl
-                    .operators
-                    .iter()
-                    .all(|op| self.par_arm(op, standing, loops));
-                loops.pop();
-                if round && *standing > entry {
-                    self.par_left("the next round of a loop");
-                }
-                *standing = entry;
-                true
-            }
-            Value::Break(n) | Value::Continue(n) => {
-                let entry = loops.len().checked_sub(1 + *n as usize).map(|i| loops[i]);
-                if entry.is_some_and(|entry| *standing > entry) {
-                    self.par_left("a way out of a loop");
-                }
-                false
-            }
-            Value::Return(_) => false,
-            _ => {
-                let mut on = true;
-                v.for_each_child(&mut |c| on = on && self.par_arm(c, standing, loops));
-                on
-            }
-        }
     }
 
     /// Every store that may still be live at an exit is a leak; the graphs judge the same exit

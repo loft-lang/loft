@@ -56,18 +56,29 @@ pub(super) fn tail_calls(v: &Value) -> Vec<&Value> {
     }
 }
 
-/// loft#2219 — the call a diverging `??` block delivers: `{ t = call(…); if !t { return };
-/// t }` (`x = f() ?? return`, also `break` / `continue`) yields its temp `t`, set from the
-/// call at the block's top level, so the binding adopts what the call answered, as it does
-/// for a branch's tail call.  A block that ends in such a block (`x = { k = i; mk(k)! }`)
-/// hands on what that one yields.  Empty for any other block.
+/// loft#2219 — the call a block that may leave delivers: `{ t = call(…); if !t { return };
+/// t }` (`x = f() ?? return`, also `break` / `continue`, and `x = f()!`) yields its temp `t`,
+/// set from the call at the block's top level, so the binding adopts what the call answered, as
+/// it does for a branch's tail call.  Read wherever such a block is the VALUE: the tail of a
+/// value block (`x = { f()! }`, a comprehension's body, a `match`) and the arm of a branch, so
+/// how the bind is spelled does not decide who releases the store.  Any other tail contributes
+/// no call, and neither does a call that fills `t` itself (`{ t = call(…, t); t }`, an arm that
+/// owns its buffer): there `t` is the buffer, not a temp that adopts it.
+/// `LOFT_NO_NESTED_COALESCE_WITNESS=1` reads the whole value alone.
 pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
-    let Value::Block(bl) = v.unspan() else {
-        return Vec::new();
+    let nested = !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_COALESCE_WITNESS").is_some());
+    let bl = match v.unspan() {
+        Value::Block(bl) => bl,
+        Value::If(_, a, b) if nested => {
+            let mut out = coalesce_tail_calls(a);
+            out.extend(coalesce_tail_calls(b));
+            return out;
+        }
+        _ => return Vec::new(),
     };
     let t = match bl.operators.last().map(Value::unspan) {
         Some(Value::Var(t)) => t,
-        Some(inner @ Value::Block(_)) => return coalesce_tail_calls(inner),
+        Some(tail) if nested => return coalesce_tail_calls(tail),
         _ => return Vec::new(),
     };
     bl.operators
@@ -77,6 +88,12 @@ pub(super) fn coalesce_tail_calls(v: &Value) -> Vec<&Value> {
             _ => None,
         })
         .unwrap_or_default()
+        .into_iter()
+        .filter(|call| {
+            !matches!(call, Value::Call(_, args)
+            if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == t)))
+        })
+        .collect()
 }
 
 /// The locals handed to a `&` heap parameter anywhere in `ops` — `OpCreateStack(Var(v))` as a

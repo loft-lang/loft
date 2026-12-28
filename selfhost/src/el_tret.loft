@@ -18,6 +18,7 @@ use el_expressions;
 use el_ex_base;
 use el_buffers;
 use own;
+use per_file;
 use el_ex_text_return;
 use el_ex_substitute;
 
@@ -35,15 +36,22 @@ pub fn promote_text_returns(e: el::El) {
   asked: vector<integer> = [for d in e.b.data.definitions { d#index }];
   // (Each round gives at least one function its buffer, and a function takes one once.)
   rounds = len(asked);
-  for _round in 0..rounds {
+  for round in 1..=rounds {
     promote = to_promote(e, asked);
-    if len(promote) == 0 {
+    if len(promote) == 0 && !per_file::waits_for_late_text(e.placed) {
       break;
     }
     for d in promote {
+      before = len(e.b.data.definitions[d]!.attributes);
+      borrows = el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid);
       promote_def(e, d);
+      if len(e.b.data.definitions[d]!.attributes) > before {
+        e.placed.late_text += [per_file::LateText { d: d, round: round, attr: before, borrows: borrows, withheld: false, buffer: [], full: [] }];
+      }
     }
-    asked = patch_callers(e, promote);
+    // A function of another file that got its buffer in this round gets it back here, so its
+    // callers take it where the whole build's do.
+    asked = patch_callers(e, promote + per_file::give_late_text(e.b, e.placed, round));
   }
 }
 
@@ -306,6 +314,9 @@ fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = fa
       continue;
     }
     callers += [cd];
+    if c.def_type == el::DT_GENERIC && !after_decls && len([for tb in e.placed.templates_before if tb.d == cd { 1 }]) == 0 {
+      e.placed.templates_before += [per_file::TemplateBody { d: cd, code: c.code, variables: c.variables }];
+    }
     vars = el_vars::load(c.variables);
     before = len(vars.vars);
     code = patch(e, vars, body, promoted);

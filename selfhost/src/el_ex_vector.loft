@@ -264,7 +264,8 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if x.tp is TyText && match el_ir::unspan(x.code) { NdVar { n: tpv } => starts_with(el_vars::label(vars, tpv), "__tp_"), _ => false } {
     x = ex(x.code, el_types::without_deps(x.tp));
   }
-  if x.tp is TyTrie || x.tp is TyRadix {
+  is_coord_slice = len(lo) == 1 && e.p.nodes[lo[0]] is STupleLit;
+  if x.tp is TyTrie || (x.tp is TyRadix && is_coord_slice) {
     return keyed_slice(e, vars, x, lo, hi, null);
   }
   if bound && el_types::base(x.tp) is TyVector {
@@ -297,9 +298,9 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
-    if keyed_slice_value(e, x.tp) {
-      kel = el_types::keyed_elem(el_types::base(x.tp));
-      return ex(ir::NdNull, if kel >= 0 { ir::TyReference { n: kel, dep: [] } } else { ir::TyNever });
+    krs = keyed_range_slice(e, vars, x, at, lo, hi, inclusive);
+    if krs != null {
+      return krs!;
     }
     if !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index that is a range, a key list or a limit");
@@ -1137,9 +1138,9 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(ir::NdBlock { block: [bl] }, mt)
 }
 
-// `@FR-Slice-KeyedIter`: a range slice of a sorted or an index is a `for`-loop iterator, which a
-// loop lowers on its own road (`key_range_local`); met here it stands as a value, the program's
-// error.  False for any other collection.
+// `@FR-Slice-KeyedIter` (loft#689): a scalar range slice over a keyed collection is a `for`-loop
+// iterator, and only `sorted` / `index` can step a scalar key range (`hash` is unordered and
+// `spatial` steps coordinate bounding-box slices).
 fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
   bt = el_types::base(t);
   if bt is TySorted || bt is TyIndex {
@@ -1149,6 +1150,51 @@ fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
     return true;
   }
   false
+}
+
+fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
+  bt = el_types::base(x.tp);
+  if !(bt is TySorted || bt is TyIndex || bt is TyHash || bt is TyRadix) {
+    return null;
+  }
+  el_d = el_types::keyed_elem(bt);
+  names = el_types::key_names(bt);
+  key_d = if el_d >= 0 { el_types::key_bearing_def(e, el_d) } else { -1 };
+  for side in [lo, hi] {
+    for k in side {
+      a = if key_d >= 0 && k#index < len(names) { attr_nr(el::def(e, key_d), names[k#index] ?? "") } else { -1 };
+      kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
+      sv_en = vars.expect_node;
+      sv_et = ex(ir::NdNull, vars.expect);
+      if !(kt is TyUnknown) {
+        vars.expect_node = k;
+        vars.expect = kt;
+      }
+      _ = el_ex_assign::expression(e, vars, k);
+      vars.expect_node = sv_en;
+      vars.expect = sv_et.tp;
+    }
+  }
+  dd = if len(lo) > 0 { el::past_node(e, lo[-1]!) } else { at };
+  #decreases len(e.p.src) - dd
+  while dd < len(e.p.src) && !(e.p.src[dd] is lex::DotDot) {
+    dd += 1;
+  }
+  peek_tok = if dd < len(e.p.src) { dd + (if inclusive { 2 } else { 1 }) } else { at };
+  if !e.first_pass {
+    if !vars.iterable_context {
+      el::error_past(e, peek_tok, "a keyed range slice is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[lo..hi] {{ … }}`) or materialise a vector with a comprehension (`[for x in coll[lo..hi] {{ x }}]`)");
+    }
+    if bt is TyHash {
+      el::error_past(e, peek_tok, "a range needs an ordered collection, and `hash` is unordered — use `sorted<…>` or `index<…>` for a range, look one key up with `h[key]`, or iterate the whole collection with `for x in h`");
+    } else if bt is TyRadix {
+      el::error_past(e, peek_tok, "a `spatial` range is a COORDINATE slice, not a scalar one — write `s[(x1, y1)..(x2, y2)]` (the bounding box), or iterate the whole collection with `for x in s`");
+    }
+  }
+  if vars.iterable_context {
+    return ex(x.code, bt);
+  }
+  ex(ir::NdNull, if el_d >= 0 { ir::TyReference { n: el_d, dep: [] } } else { ir::TyNever })
 }
 
 // `Parser::parse_index` / `parse_vector_index` for one index into a vector, read as a value: the
@@ -1214,14 +1260,20 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       return ex(ir::NdNull, ir::TyNever);
     }
   }
-  if ranged && (x.tp is TyTrie || x.tp is TyRadix) {
+  is_coord_range = len(keys) == 1 && e.p.nodes[keys[0]] is STupleLit || (len(keys) > 1 && limit != null && len(hi) == 0) || match e.p.nodes[vars.site] { SIndex { spatial: sp } => sp, _ => false };
+  if ranged && (x.tp is TyTrie || (x.tp is TyRadix && is_coord_range)) {
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
-  if ranged {
-    if keyed_slice_value(e, x.tp) {
-      kel = el_types::keyed_elem(el_types::base(x.tp));
-      return ex(ir::NdNull, if kel >= 0 { ir::TyReference { n: kel, dep: [] } } else { ir::TyNever });
+  if ranged && limit == null {
+    inc_idx = match e.p.nodes[vars.site] { SIndex { inclusive: inc0 } => inc0, _ => false };
+    krs2 = keyed_range_slice(e, vars, x, at, keys, hi, inc_idx);
+    if krs2 != null {
+      return krs2!;
     }
+    el::refuse(e, "an index that is a range, a key list or a limit");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if ranged {
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1872,6 +1924,9 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   if pcw >= 0 {
     lifted = pcw;
     subject = el_ex_assign::bind_root(e, x.code, pcw, el_vars::tp(vars, pcw));
+  } else if el_ex_null::ncr_owner(vars, x.code) >= 0 {
+    // (A discharged call, `f()![k]`, is held by the work-ref its `!` bound it to.)
+    lifted = el_ex_null::ncr_owner(vars, x.code);
   } else if el_ex_assign::minting_call(e, x.code) {
     lifted = el_vars::work_ref_p2(vars, x.tp);
     el_vars::mark_inline(vars, lifted, "bind_inline_container");
@@ -2811,6 +2866,20 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
 // whose FIRST operand is a text concatenates — every operand of the run read in order, then
 // `parse_append_text` — and any other run applies the builtin `+` left to right.
 #long "inherited"
+pub fn check_known_operand(e: el::El, vars: el_vars::Vars, op_ex: Ex, syn_n: integer) {
+  if e.first_pass || !el_types::is_unknown(op_ex.tp) || len(e.refused) > 0 {
+    return;
+  }
+  v = match el_ir::unspan(op_ex.code) { NdVar { n } => n, _ => -1 };
+  if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
+    saved_at = e.at;
+    st = el_ex_null::node_start(e, syn_n);
+    e.at = if st > 0 { st } else { e.p.nodes[syn_n].at };
+    el_diag::unknown_variable(e, vars, el_vars::name_of(vars, v), "`{el_vars::name_of(vars, v)}` is not declared");
+    e.at = saved_at;
+  }
+}
+
 pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: integer) -> Ex {
   rights: vector<integer> = [r];
   ats: vector<integer> = [at];
@@ -2844,6 +2913,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   } else {
     el_ex_assign::expression(e, vars, first)
   };
+  check_known_operand(e, vars, a, first);
   // `@FR-B-Ref-Uniform`: a `&τ` first operand concatenates as its `τ` — a `&vector` joins as the
   // vector it names (`@FR-Col-Concat`).
   match a.tp {
@@ -2923,6 +2993,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
       vars.wide_lit_ok = true;
     }
     b = if n#index == 0 && first_b != null { first_b! } else { el_ex_assign::expression(e, vars, n) };
+    check_known_operand(e, vars, b, n);
     vars.wide_lit_ok = keep_plus_wlo;
     x = el_ex_operator::builtin_op(e, vars, "+", acc, b);
     x = el_ex_binary::width32_op(e, "+", acc.tp, b.tp, x);

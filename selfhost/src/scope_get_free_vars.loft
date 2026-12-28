@@ -276,6 +276,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
   readers_before_their_witnesses(s, ls);
+  fn_refs_let_go_before_records(s, ls);
   for r in pass_records {
     ls += [scope_fn::v_set(r, ir::NdNull)];
   }
@@ -504,6 +505,8 @@ fn closure_leaf(f: ir::Function, n: ir::Node, to: integer, v: integer, out: &Nam
       out.known = false;
     },
     NdNull => {},
+    // A function without captures holds no closure.
+    NdInt { n: _ } => {},
     NdFnRef { var: w } => if to == v {
       if !scope_capture_builds::is_record_local(f, w) {
         out.known = false;
@@ -621,11 +624,19 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   adopted = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
   // `@FR-H-FreeTwice` — the return being swept releases this fn-ref's local records inside its
   // arms (`free_record_in_omitting_arms`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`.
+  // The type names the last closure the text gave it, and the frame may have given it an earlier
+  // one (`s2 = fn…; if c { s2 = s1; }`).
   local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") { r }];
+  for r in scope_arm_release::records_behind(f, s.def_code, v) {
+    if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") {
+      scope_scan::set_add(local_records, r);
+    }
+  }
   arm_released = !one_name && len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
   // An arm that answers another name which may hold the record leaves it alone (`r = pick(f); r`):
-  // then this name's release, which stands down for that one, is the record's.
-  if keep_holder && ret_var >= 0 && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
+  // then this name's release, which stands down for that one, is the record's.  Where the text or
+  // the arm says which closure leaves (`answer_settles_records`), the arm released the others.
+  if keep_holder && ret_var >= 0 && !scope_arm_release::answer_settles_records(f, s.def_code, ret_var) && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
     for r in local_records {
       if scope_capture_adoption::arm_value_delivers_record(ir::NdVar { n: ret_var }, r, f, s.def_code) {
         arm_released = false;
@@ -640,8 +651,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   may_free = !leaves_frame && !scope_fn::is_skip_free(f, v) && !record_outlives && !arm_released;
   // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run that skips it
   // leaves the release with the frame, as for a captured struct.
-  if may_free && adopted && env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") == null
-    && scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, v) {
+  if may_free && adopted && frame_releases_closure(s, b, f, v) {
     records = scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, v);
     if len(records) > 0 {
       hook: ir::Node? = if s.ops.any_closure_drop { ir::NdCall { def_nr: s.ops.drop_fn_ref, args: [ir::NdVar { n: v }] } } else { null };
@@ -651,7 +661,7 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       // the last lambda alone.
       any_of = false;
       for w in named.records {
-        if !scope_fn::has(scope_fn::depend(tp), w) {
+        if !scope_fn::has(scope_fn::deps(f, v), w) {
           any_of = true;
         }
       }
@@ -678,6 +688,38 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       releases += [scope_scan::VarList { v: v, items: held }];
     }
   }
+}
+
+// `@FR-L-CapOwn` — does the sweep of an exit with the locals `in_scope` release capture `c` by
+// itself on the runs that built no record over it?
+pub fn frame_releases_capture(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, in_scope: vector<integer>, c: integer) -> boolean {
+  if scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
+    return scope_fn::has(in_scope, c) && frame_releases_closure(s, b, f, c);
+  }
+  // A local of a block or a pass that has ended is not among them: this exit's sweep does not
+  // reach it, and its record is the only one left to release it.
+  (scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c)
+    || scope_capture_builds::rebound_join_capture(s.capture_build_backing, c))
+    && len([for x in scope_capture_builds::capture_stores(s.capture_build_backing, c) if scope_fn::has(in_scope, x) { 1 }]) > 0
+}
+
+// The same of the closure in fn local `c`.  In a frame whose names are compared by store, its
+// record local lets go of what `c` holds, so an exit ahead of the build that captures `c` leaves
+// the release with `c` too.
+fn frame_releases_closure(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, c: integer) -> boolean {
+  if env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") != null || scope_fn::is_skip_free(f, c) {
+    return false;
+  }
+  if !(s.closure_keep.gated && scope_fn::has(s.closure_keep.holders, c))
+    && !scope_capture_builds::adoption_build_is_conditional(f, s.capture_build_backing, c) {
+    return false;
+  }
+  if len(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, c)) == 0 {
+    return false;
+  }
+  named = Named { known: true, answered: false, records: [] };
+  closure_sources(f, b.data.definitions[s.d_nr]!.code[0] ?? ir::NdNull, c, named);
+  named.known && !(named.answered && len(named.records) > 0)
 }
 
 // The statement of `ls` that is `op(Var(v))`, -1 for none.
@@ -1043,7 +1085,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     // loft#1446 — a closure record that LEAVES this frame adopted the store this buffer minted:
     // the record's cascade is its release.
   } else if is_work_ref && lw >= 0 && (lw == ret_var || scope_fn::has(delivered.sources, lw)
-      || (scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, lw) && scope_capture_builds::escaping_record_holds(b, f, s.d_nr, lw))) {
+      || (scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, lw) && scope_capture_builds::escaping_record_holds(s, b, f, lw))) {
     // loft#1317 — the buffer an inline record literal minted, handed to the caller by its
     // adopter; loft#1439 — or adopted by a record that leaves the frame.
     ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: lw }] }];
@@ -1362,6 +1404,97 @@ pub fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node
     } else {
       i += 1;
     }
+  }
+}
+
+// port: fn_refs_let_go_before_records — `@FR-H-FreeTwice`: a fn-ref that stands down against a
+// closure record (`if OpDistinctStore(OpFnRefClosure(f), r) null else f = null`) does so before the
+// sweep releases `r`: a released record may read back as null, so it compares as distinct, and
+// `f`'s own release then ends the same store again.  A stand-down listed after the release moves to
+// just before it, ahead of the record's hook.  A fn-ref that lets go of the closure another one
+// holds (`OpFnRefDetachShared(f, g)`, where `g = back(f)` may be the same one) does so before `g`
+// is released, for the same reason.
+fn fn_refs_let_go_before_records(s: scope_scan::Scopes, ls: vector<ir::Node>) {
+  j = 1;
+  #ends "j climbs to len(ls), which a move leaves as it is"
+  while j < len(ls) {
+    r = stands_down_for(s, ls[j]!);
+    at = -1;
+    if r >= 0 {
+      for o in ls {
+        if o#index >= j {
+          break;
+        }
+        if freed_var(s, o) == r || freed_unless(s, o, r) {
+          at = o#index;
+          break;
+        }
+      }
+    }
+    if at >= 0 {
+      // The hook, or the drop of a closure's captures, is one release with the free after it.
+      if at > 0 && (hook_of(s, ls[at - 1]!) == r || drop_fn_of(s, ls[at - 1]!, r)) {
+        at -= 1;
+      }
+      moved: vector<ir::Node> = [];
+      for o in ls {
+        if o#index == at {
+          moved += [ls[j]!];
+        }
+        if o#index != j {
+          moved += [o];
+        }
+      }
+      ls.clear();
+      ls += moved;
+    }
+    j += 1;
+  }
+}
+
+// Does `op` release `r` under the test of the record that took it?
+fn freed_unless(s: scope_scan::Scopes, op: ir::Node, r: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdIf { cond: _, t: _, f } => match scope_fn::unspan(f) {
+      NdInsert { items } => {
+        for o in items {
+          if freed_var(s, o) == r {
+            return true;
+          }
+        }
+        false
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// The closure record, or the fn-ref, that a fn-ref stands down against in `op`, -1 for any other
+// statement.
+fn stands_down_for(s: scope_scan::Scopes, op: ir::Node) -> integer {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => {
+      if def_nr != s.ops.fn_ref_detach_shared {
+        return -1;
+      }
+      match scope_fn::unspan(args[1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 }
+    },
+    NdIf { cond, t, f } => {
+      if !(scope_fn::unspan(t) is NdNull) || !(match scope_fn::unspan(f) { NdSet { inner } => scope_fn::unspan(inner) is NdNull, _ => false }) {
+        return -1;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => {
+          if def_nr != s.ops.distinct_store || len(args) != 2 || !(scope_fn::unspan(args[0]!) is NdCall) {
+            return -1;
+          }
+          match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 }
+        },
+        _ => -1
+      }
+    },
+    _ => -1
   }
 }
 

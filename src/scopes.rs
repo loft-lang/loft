@@ -77,6 +77,7 @@ use std::collections::BTreeMap;
 pub(crate) mod alias_partition;
 pub(crate) mod args;
 mod arm_binds;
+mod arm_bodies;
 mod arm_lift;
 mod backings;
 mod branches;
@@ -189,7 +190,9 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
-pub use par_writes::{closure_written_captures, worker_calls_parent_write_deep};
+pub use par_writes::{
+    arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
+};
 pub(crate) use phase::{
     collect_fnref_captures, collect_fnref_targets, droppable_par_rows, multi_assigned_in,
 };
@@ -946,6 +949,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
+    // reads a body or places a release.
+    fresh.extend(arm_bodies::arms_apart(data, &fresh));
     crate::use_analysis::pin_return_classes(data, &fresh);
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,

@@ -1078,7 +1078,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   rec
 }
 
-fn renumber_types_in_fn(f: ir::Function, from: integer, to: integer) {
+pub fn renumber_types_in_fn(f: ir::Function, from: integer, to: integer) {
   for v in f.variables {
     f.variables[v#index].type_def = [for t in v.type_def { ir_type_deps::renumber_type(t, from, to) }];
   }

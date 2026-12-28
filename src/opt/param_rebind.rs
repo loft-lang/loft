@@ -41,7 +41,7 @@
 //! `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them; `LOFT_PARAM_REBIND=report` lists them too.
 
 use crate::data::{Data, DefType, Type, Value};
-use crate::live_buffer::answers_live_buffer;
+use crate::live_buffer::{answer_buffer, answers_live_buffer};
 use crate::use_analysis::writes_slot_here;
 
 struct Ops {
@@ -291,15 +291,15 @@ fn fresh_rebind(op: &Value, param: u16, wit: u16, cx: &Cx) -> bool {
             Value::Block(bl) => matches!(bl.operators.last().map(Value::unspan),
                 Some(Value::Var(x)) if *x != param && *x != wit && minted_only(cx.code, *x, cx)),
             Value::Call(callee, args) => {
-                let Some(Value::Var(buf)) = args.last().map(Value::unspan) else {
+                let Some(buf) = answer_buffer(cx.data, *callee, args) else {
                     return false;
                 };
-                *buf != param
-                    && *buf != wit
-                    && !args[..args.len() - 1].iter().any(|arg| var_is(arg, *buf))
+                buf != param
+                    && buf != wit
+                    && !args[..args.len() - 1].iter().any(|arg| var_is(arg, buf))
                     && cx.data.def(*callee).def_type == DefType::Function
                     && answers_live_buffer(cx.data, *callee, &mut Vec::new())
-                    && fresh_buffer(cx.code, *buf, cx.data, cx.d, cx.ops.free)
+                    && fresh_buffer(cx.code, buf, cx.data, cx.d, cx.ops.free)
             }
             _ => false,
         },

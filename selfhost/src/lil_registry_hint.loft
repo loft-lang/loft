@@ -1,0 +1,200 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 (loft#789) — reading the local registry `index.json` to map public free-function and type
+// signatures of each package's newest non-yanked release to diagnostic hints for unresolved names.
+
+use semver;
+
+fn is_pkg_char(c: character) -> boolean {
+  (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+fn valid_pkg_name(pkg: text) -> boolean {
+  if pkg == "" {
+    return false;
+  }
+  for c in pkg {
+    if !is_pkg_char(c) {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_ident_char(c: character) -> boolean {
+  c.is_alphanumeric() || c == '_'
+}
+
+// Does `sig` declare a public free function (not a `self` / `both` method) and what is its name?
+pub fn exported_free_fn_name(sig0: text) -> text {
+  sig = sig0.trim();
+  if !sig.starts_with("pub fn ") {
+    return "";
+  }
+  rest = sig[7..].trim();
+  open = rest.find("(") ?? -1;
+  if open <= 0 {
+    return "";
+  }
+  head = rest[..open];
+  lt = head.find("<") ?? -1;
+  fname = (if lt >= 0 { head[..lt] } else { head }).trim();
+  if fname == "" {
+    return "";
+  }
+  for c in fname {
+    if !is_ident_char(c) {
+      return "";
+    }
+  }
+  args = rest[open + 1..];
+  comma = args.find(",") ?? -1;
+  close = args.find(")") ?? size(args);
+  end0 = if comma >= 0 && comma < close { comma } else { close };
+  first = args[..end0].trim();
+  colon = first.find(":") ?? -1;
+  recv = (if colon >= 0 { first[..colon] } else { first }).trim();
+  if recv == "self" || recv == "both" { "" } else { fname }
+}
+
+// Does `sig` declare a public type (`struct`, `value struct`, `enum`, `type`, `typedef`,
+// `interface`) and what is its name?
+pub fn exported_type_name(sig0: text) -> text {
+  sig = sig0.trim();
+  rest = "";
+  for kw in ["pub struct ", "pub value struct ", "pub enum ", "pub type ", "pub typedef ", "pub interface "] {
+    if sig.starts_with(kw) {
+      rest = sig[size(kw)..].trim();
+      break;
+    }
+  }
+  if rest == "" {
+    return "";
+  }
+  end_i = size(rest);
+  for c in rest {
+    if !is_ident_char(c) {
+      end_i = c#index;
+      break;
+    }
+  }
+  if end_i == 0 { "" } else { rest[..end_i] }
+}
+
+fn add_export(map: &vector<text>, item: text, pkg: text) {
+  prefix = "{item}\t";
+  for row in map {
+    if row.starts_with(prefix) {
+      cur = row[size(prefix)..].split(',');
+      if !cur.contains(pkg) {
+        map[row#index] = "{row},{pkg}";
+      }
+      return;
+    }
+  }
+  map += ["{item}\t{pkg}"];
+}
+
+pub fn lookup_exports(map: const vector<text>, item: text) -> vector<text> {
+  if item == "" {
+    return [];
+  }
+  prefix = "{item}\t";
+  for row in map {
+    if row.starts_with(prefix) {
+      return row[size(prefix)..].split(',');
+    }
+  }
+  []
+}
+
+pub fn load_index_raw(raw: text, fns: &vector<text>, types: &vector<text>) {
+  if raw == "" {
+    return;
+  }
+  doc = json_parse(raw);
+  pkgs = doc.field("packages");
+  owners = pkgs.keys();
+  owners.sort();
+  for pkg in owners {
+    if !valid_pkg_name(pkg) {
+      continue;
+    }
+    pobj = pkgs.field(pkg);
+    yanked_j = pobj.field("yanked");
+    yanked: vector<text> = [];
+    for yi in 0..yanked_j.len() {
+      yv = yanked_j.item(yi).as_text() ?? "";
+      if yv != "" {
+        yanked += [yv];
+      }
+    }
+    vers = pobj.field("versions");
+    best = "";
+    for v in vers.keys() {
+      if v == "" || v.contains("-") || yanked.contains(v) {
+        continue;
+      }
+      if best == "" || semver::semver_cmp(v, best) > 0 {
+        best = v;
+      }
+    }
+    if best == "" {
+      continue;
+    }
+    api = vers.field(best).field("api");
+    for ai in 0..api.len() {
+      sig = api.item(ai).field("sig").as_text() ?? "";
+      if sig == "" {
+        continue;
+      }
+      fnm = exported_free_fn_name(sig);
+      if fnm != "" {
+        add_export(fns, fnm, pkg);
+      } else {
+        tnm = exported_type_name(sig);
+        if tnm != "" {
+          add_export(types, tnm, pkg);
+        }
+      }
+    }
+  }
+}
+
+pub fn format_fn_hint(name: text, pkgs: const vector<text>, resolved: const vector<text>) -> text {
+  if len(pkgs) == 0 {
+    return "";
+  }
+  for p in pkgs {
+    if resolved.contains(p) {
+      return "Unknown function {name} — the `{p}` this build resolved does not have it, and the registry's `{p}` does. These are different packages of the same name";
+    }
+  }
+  first = pkgs[0]!;
+  provider = if len(pkgs) == 1 {
+    "the `{first}` package provides it"
+  } else {
+    "the {join([for p in pkgs { \"`{p}`\" }], \" / \")} packages provide it"
+  };
+  "Unknown function {name} — {provider}; call `{first}::{name}(…)`, or add `use {first}::({name});` and call it bare"
+}
+
+pub fn format_type_hint(what: text, name: text, pkgs: const vector<text>, resolved: const vector<text>) -> text {
+  if len(pkgs) == 0 {
+    return "";
+  }
+  for p in pkgs {
+    if resolved.contains(p) {
+      return "{what} {name} — the `{p}` this build resolved does not have it, and the registry's `{p}` does. These are different packages of the same name";
+    }
+  }
+  first = pkgs[0]!;
+  provider = if len(pkgs) == 1 {
+    "the `{first}` package provides it"
+  } else {
+    "the {join([for p in pkgs { \"`{p}`\" }], \" / \")} packages provide it"
+  };
+  "{what} {name} — {provider}; write `{first}::{name}` after `use {first};`, or add `use {first}::({name});` and write it bare"
+}

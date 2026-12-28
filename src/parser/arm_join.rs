@@ -479,7 +479,7 @@ impl Parser {
     }
 
     fn read_leaves_through_tag(&mut self, v: &mut Value, slot: &Type) {
-        match v {
+        match v.unspan_mut() {
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last_mut() {
                     self.read_leaves_through_tag(last, slot);
@@ -488,11 +488,17 @@ impl Parser {
                     bl.result = pointer;
                 }
             }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.read_leaves_through_tag(last, slot);
+                }
+            }
             Value::If(_, then_v, else_v) => {
                 self.read_leaves_through_tag(then_v, slot);
                 self.read_leaves_through_tag(else_v, slot);
             }
-            Value::Null => {}
+            // A leaf that leaves the function answers nothing here.
+            Value::Null | Value::Return(_) => {}
             Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => {}
             other => {
                 let mut t = slot.clone();

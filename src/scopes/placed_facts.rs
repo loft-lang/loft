@@ -97,6 +97,9 @@ pub(crate) const FACT_HOST_ANSWERS: &str = "host_answers";
 /// The parameters whose vector a body writes, and at which depths of the walk below an append
 /// (`args::vector_writes_fact`): `<parameter>:<depths>`.
 pub(crate) const FACT_VECTOR_WRITES: &str = "vector_writes";
+/// The function got its text buffer after the second pass, when its callers were already read
+/// ([`crate::data::LateText::encode`]).
+pub(crate) const FACT_LATE_TEXT: &str = "late_text";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -309,6 +312,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| crate::rebind_place::rebind_safe_fact(cx.data, cx.stores, d)),
     },
     Fact {
+        name: FACT_LATE_TEXT,
+        compute: Compute::One(|cx, d| cx.data.late_text.get(&d).map(crate::data::LateText::encode)),
+    },
+    Fact {
         name: FACT_WRITES_BUFFER,
         compute: Compute::One(|cx, d| {
             buffer_where(
@@ -503,10 +510,10 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
     data.parse_bodies = (0..data.definitions())
         .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)
         .map(|d| {
-            (
-                d,
-                (data.def(d).code().clone(), data.def(d).variables().clone()),
-            )
+            let before = data.templates_before_late_text.get(&d).cloned();
+            let body = before
+                .unwrap_or_else(|| (data.def(d).code().clone(), data.def(d).variables().clone()));
+            (d, body)
         })
         .collect();
 }

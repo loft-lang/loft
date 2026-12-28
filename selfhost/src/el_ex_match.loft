@@ -1026,7 +1026,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           }
           result = el_types::with_deps(result, vjoined);
         }
-        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) {
+        // (A keyed collection as a record.)
+        if el_types::is_heap_record(el_types::base(result)) && el_types::is_heap_record(el_types::base(b.tp)) || keyed_kind(el_types::base(result)) && keyed_kind(el_types::base(b.tp)) {
           joined = el_types::deps(result);
           for x2 in outside_deps(e, b.code, el_types::deps(b.tp)) {
             if !joined.contains(x2) {
@@ -1739,10 +1740,10 @@ fn slot_beside_record(e: el::El, result: ir::TypeT, b: Ex) -> ir::TypeT? {
   ir::TyOptional { inner: ir::TyReference { n: pay, dep: deps } }
 }
 
-// `own_joined_call_arms` (loft#1019) for a `match`: where the merged record borrows, an arm whose
-// value is a call answering a fresh record is given a home in this frame (`own_join_arm`).
+// `own_joined_call_arms` (loft#1019) for a `match`: where the merged record or keyed
+// collection borrows, an arm whose value is a call answering a fresh one is given a home in this frame (`own_join_arm`).
 pub fn own_match_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
-  if e.first_pass || !el_types::is_heap_record(el_types::base(x.tp)) || len(el_types::deps(x.tp)) == 0 {
+  if e.first_pass || !(el_types::is_heap_record(el_types::base(x.tp)) || keyed_kind(el_types::base(x.tp))) || len(el_types::deps(x.tp)) == 0 {
     return x;
   }
   ex(el_ex_if::own_join_arm(e, vars, x.code, x.tp), x.tp)

@@ -11,7 +11,9 @@ mod equality;
 mod field_groups;
 mod image_sound;
 mod layout_parse;
+#[cfg(paged_store)]
 mod paged_nulls;
+#[cfg(paged_store)]
 pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};

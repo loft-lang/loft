@@ -196,6 +196,7 @@ src/radix_tree.rs	runtime
 src/repl.rs	host
 src/repl_doc.rs	host
 src/resolution.rs	not ported
+src/resolution_inputs.rs	host
 src/resolution_scope.rs	not ported
 src/rewrite_census.rs	host
 src/rpc.rs	host

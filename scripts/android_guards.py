@@ -21,6 +21,7 @@ import os
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +29,8 @@ from c_sweep import LOFT, ROOT, adb, run  # noqa: E402
 
 GUARDS = ROOT / "tests" / "android"
 RUN_LIMIT = 90
+# Seconds before a guard whose site did not answer is run again.
+SITE_PAUSE = 30
 
 
 def read_file(a, pkg, name):
@@ -101,6 +104,25 @@ def emulator_lost(why: str) -> bool:
     return why.startswith("no exit status") or why.startswith("exit 0, stdout b''")
 
 
+def silent_site(why: str, expected: str) -> str:
+    """The first address that should have answered 200 and gave 0, or "": the site or the network
+    was silent, or the program cannot reach it.  A second run and `answers_here` tell which."""
+    for line in expected.splitlines():
+        url, _, status = line.partition(" -> ")
+        if status == "200" and f"{url} -> 0\\n" in why.partition(", expected ")[0]:
+            return url
+    return ""
+
+
+def answers_here(url: str) -> bool:
+    """Does the site answer this machine?"""
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
 def main(argv) -> int:
     if any(a in ("-h", "--help") for a in argv[1:]):
         print(__doc__.strip())
@@ -129,6 +151,13 @@ def main(argv) -> int:
             print(f"RETRY {g.relative_to(ROOT)} — the emulator lost the run ({why.splitlines()[0][:120]})")
             run([a, "wait-for-device"], 120)
             ok, why = one(g, libs)
+        url = "" if ok else silent_site(why, g.with_suffix(".expected").read_text(encoding="utf-8"))
+        if url:
+            print(f"RETRY {g.relative_to(ROOT)} — {url} did not answer")
+            time.sleep(SITE_PAUSE)
+            ok, why = one(g, libs)
+            if not ok and silent_site(why, f"{url} -> 200") and not answers_here(url):
+                why = f"the network: {url} answers neither the device nor this machine\n    {why}"
         if not ok:
             failed += 1
             print(f"FAIL  {g.relative_to(ROOT)} — {why}")
