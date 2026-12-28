@@ -15,8 +15,8 @@
 // (loft#2984): `q = a(1)` is written `q = { __ref_p2_N = a(1); __ref_p2_N }`.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use ir_pass_tree;
-use opt_vr_leaves;
 use scope_backings;
 use scope_fn;
 use scope_move_elide;
@@ -132,7 +132,7 @@ fn asks(arms: Arms, q: integer) -> boolean {
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   // A closure's record takes the store over: its release is `@FR-L-CapOwn`'s.
-  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {
@@ -206,7 +206,7 @@ fn hands_on(n: ir::Node, arms: Arms) -> boolean {
 }
 
 fn holds_droppables(b: ir::Bundle, tp: ir::TypeT) -> boolean {
-  scope_fn::base(tp) is TyVector && opt_vr_leaves::owns_droppable(b, tp)
+  scope_fn::base(tp) is TyVector && type_hooks::owns_droppable(b, tp)
 }
 
 // Is `n` a branch with an arm that is a literal of droppables?  Appended there, the literal's

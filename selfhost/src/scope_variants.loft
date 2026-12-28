@@ -23,6 +23,7 @@
 // switch the same parts off; `LOFT_MOVED_VARIANT=report` prints the line Rust prints per site.
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
@@ -32,7 +33,6 @@ use ir_buffer_guards;
 use ir_vr_shape;
 use ir_loop_records;
 use ir_ctor_literal;
-use opt_vr_leaves;
 use scope_witness;
 use scope_displaced_closure;
 use scope_held_answer;
@@ -1340,7 +1340,7 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
     return no("a record the loop may keep across its passes");
   }
   // A droppable's hook runs at the local's block end (@FR-H-Drop), not at the callee's exit.
-  if opt_vr_leaves::owns_droppable(b, scope_fn::base(tp(f, t))) {
+  if type_hooks::owns_droppable(b, scope_fn::base(tp(f, t))) {
     return no("the store owns a droppable: its hook runs at the local's end");
   }
   for w in 0..scope_fn::count(f) {

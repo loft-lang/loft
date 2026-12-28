@@ -43,28 +43,6 @@ pub fn writes_slot(b: ir::Bundle, code: ir::Node, slot: integer, fresh: boolean)
   }
 }
 
-pub fn reads_var(n: ir::Node, v: integer) -> boolean {
-  match n {
-    NdSpan { inner } => reads_var(inner, v),
-    NdVar { n: x } => x == v,
-    NdTupleGet { var: tx } => tx == v,
-    NdFnRef { var: fx } => fx == v,
-    NdFnRefDnr { n: dx } => dx == v,
-    NdCallRef { var: cx, args } => if cx == v { true } else { for ch in args { if reads_var(ch, v) { return true; } } false },
-    NdSet { inner } => reads_var(inner, v), NdReturn { inner } => reads_var(inner, v),
-    NdDrop { inner } => reads_var(inner, v), NdYield { inner } => reads_var(inner, v), NdTuplePut { inner } => reads_var(inner, v),
-    NdIf { cond, t, f } => reads_var(cond, v) || reads_var(t, v) || reads_var(f, v),
-    NdIter { create, next, init } => reads_var(create, v) || reads_var(next, v) || reads_var(init, v),
-    NdCall { args } => { for ch in args { if reads_var(ch, v) { return true; } } false },
-    NdInsert { items } => { for ch in items { if reads_var(ch, v) { return true; } } false },
-    NdTuple { items } => { for ch in items { if reads_var(ch, v) { return true; } } false },
-    NdParallel { arms } => { for ch in arms { if reads_var(ch, v) { return true; } } false },
-    NdBlock { block } => { for ch in block[0]!.operators { if reads_var(ch, v) { return true; } } false },
-    NdLoop { block } => { for ch in block[0]!.operators { if reads_var(ch, v) { return true; } } false },
-    _ => false
-  }
-}
-
 fn tail_node(v: ir::Node) -> ir::Node {
   u = scope_fn::unspan(v);
   match u {
@@ -421,7 +399,7 @@ fn binding_call(b: ir::Bundle, op: ir::Node, v: integer, wide: boolean) -> BindC
             return null;
           }
           for k in 0..len(args) - 1 {
-            if reads_var(args[k]!, buf) {
+            if scope_fn::names_local(args[k]!, buf) {
               return null;
             }
           }
@@ -762,7 +740,7 @@ fn walk_live_guards(b: ir::Bundle, n: ir::Node, fs: FrameStack, buffers: vector<
           buf = binds::answer_buffer(b, f, args);
           reads_buf = false;
           for k in 0..len(args) - 1 {
-            if reads_var(args[k]!, buf) {
+            if scope_fn::names_local(args[k]!, buf) {
               reads_buf = true;
             }
           }

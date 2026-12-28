@@ -11,10 +11,10 @@
 // (`@I60`).
 
 use ir;
+use type_hooks;
 use binds;
 use ir_pass_tree;
 use ir_vr_shape;
-use opt_names;
 use scope_fn;
 use scope_scan;
 use scope_drops;
@@ -39,10 +39,10 @@ pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, cod
   }
   for v in 0..scope_fn::count(f) {
     cascade = match scope_fn::base(scope_fn::tp(f, v)) {
-      TyVector { inner } => if scope_fn::is_argument(f, v) && scope_drops::promoted_ret_buffer(b, d_nr, f, v) { scope_drops::vector_cascade_of(b, ops.vec_cascades, inner) } else { opt_names::NONE },
-      _ => opt_names::NONE
+      TyVector { inner } => if scope_fn::is_argument(f, v) && scope_drops::promoted_ret_buffer(b, d_nr, f, v) { scope_drops::vector_cascade_of(b, ops.vec_cascades, inner) } else { type_hooks::NONE },
+      _ => type_hooks::NONE
     };
-    if cascade == opt_names::NONE {
+    if cascade == type_hooks::NONE {
       continue;
     }
     bound: vector<integer> = [];
