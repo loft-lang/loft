@@ -35,9 +35,8 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | Order for `tuxedo-porter` | Part 13 | Why here |
 |---|---|---|
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 4 | [No test is left out](#4-no-test-is-left-out) | five programs are not checked, or listed as failing |
-| 5 | [Four older programs](#5-four-older-programs-the-port-answers-otherwise) | the port answers otherwise than Rust, and nothing lists them |
 | 6 | [A link parameter appended](#6-a-link-parameter-appended-to-a-list-in-a-field) | loft#3318: the port refuses what Rust takes |
+| 7 | [A library that is not found](#7-a-library-that-is-not-found-is-looked-up-once) | loft#3321: every unresolved `use` reads the registry index again |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -508,19 +507,27 @@ offer, as two hands work on the same tools.
 
 ### 5. Four older programs the port answers otherwise
 
-They stand in the suite's `attic/scripts`, the Rust loft runs each of them right, and they are on no list.
+Done (`dc819112` in `loft-suite`): all four `attic/scripts` programs and their `rules/` cells pass both
+halves (`lil_vm` and `cgen`) with byte-for-byte identical C on every C-emitting program (`0` of `148`
+functions differing):
 
-| Order | Program | What the port does |
-|---|---|---|
-| 1 | `562-ncc-owned-subject-consumers` | refuses "a vector `??` on something other than a local or a buffered loft call: block Vector" |
-| 2 | `a-json-document-reads-and-refuses-the-same-on-every-backend` | the test `test_an_errors_offset_is_in_bytes` fails |
-| 3 | `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise` | its own check of the refusal fails |
-| 4 | `the-reference-par-refuses-the-two-shapes-it-warns-about` | stops with code 1 |
+- `562-ncc-owned-subject-consumers.loft`: vector literal / comprehension / `ncr` blocks on the left of
+  `??` (from `(mkv() ?? [1]) ?? [2]` right-associating to `mkv() ?? ([1] ?? [2])`) hold a view `__ncc_N`
+  of their backing store (`el_ex_binary.loft`, `el_ex_null.loft`); guarded by
+  `rules/heap/H-FreeTwice/a-vector-default-after-a-chain-in-brackets-is-released-once.loft`.
+- `a-json-document-reads-and-refuses-the-same-on-every-backend.loft`: `test_an_errors_offset_is_in_bytes`
+  aligned with `ec301a26e6` (`loft#3149`, character-counted `col 16` at byte 16, covered by
+  `rules/types/D-Json/3149-the-column-and-caret-of-a-parse-error-count-characters.loft`).
+- `c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise.loft`: aligned with `@FR-D-Enum`
+  (`694f54aeb7`) using a non-terminating enum field for the no-default `as Dot` refusal, and added
+  `rules/types/N-Cast/c131-a-cast-to-a-variant-is-refused-where-it-cannot-keep-its-promise.loft`.
+- `the-reference-par-refuses-the-two-shapes-it-warns-about.loft`: `check_known_operand` skips compiler-made
+  and already-defined bindings (`_p_b_par1` after an invalid `par` worker) so no cascade `Unknown variable`
+  blocks peeling (`el_ex_vector.loft`); guarded by
+  `rules/concurrency/C-Det/a-free-function-called-as-a-method-in-par-is-refused-once.loft`.
 
 `bodies.loft`, `fill_test.loft` and `run_test.loft` in `selfhost/tests` stop on their time in the
 elaborator and the middle step: other hands have those.
-
-**Done when** each passes both halves and has a cell in the suite's `rules/` where none covers it yet.
 
 ### 6. A link parameter appended to a list in a field
 
@@ -549,7 +556,7 @@ refuses it ("cannot change type"); the Rust accepts it.  Claim it first.
 **Done when** both halves accept the program of the issue and answer as the Rust does, with a cell that
 holds one name of each family the port makes.
 
-Rows 1 to 4 stand on `refs/keep/next-pass`, joined from `15dc8844f7`.  One line of it was put back: in
+Rows 1 to 5 stand on `refs/keep/next-pass`, joined from `02163c122f`.  One line of it was put back: in
 `el_walk_places::walk_local_links` a link bound to a place (`amp_link`) still counts, as a function that
 replaces the place through its link must be seen; the bind itself is taken by the cure in
 `el_walk_replace.loft`.  Merge that ref before the next offer.
