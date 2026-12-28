@@ -2123,6 +2123,7 @@ pub fn read_open_field(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer
   if tagged == null { read } else { tagged!.code }
 }
 
+// (`@FR-H-TextReplace`: a text field written here releases the text it replaces.)
 pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 4 {
     return ir::NdBlock { block: [bl] };
