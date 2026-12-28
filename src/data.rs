@@ -7179,6 +7179,11 @@ pub struct Data {
     op_sets: OpSetCache,
     /// @PLN187 — the name-only types ([`Self::is_name_only`]).
     name_only: NameOnlyCache,
+    /// The enums, and the interface default bodies by their name, in definition order: what a
+    /// lookup of either asks instead of every definition of the program.  Filled where a
+    /// definition enters the table, and by the index rebuild.
+    enum_defs: Vec<u32>,
+    iface_default_defs: Vec<u32>,
     /// `@PLN226` — the range analysis's call memo (`opt::range`).
     pub(crate) range_memo: PassAny,
     /// `@PLN226` — the non-null analysis's answers (`opt::non_sentinel`).
@@ -7446,7 +7451,7 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
         }
     }
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             // A wrapper says nothing about what its value can hold, so it is looked
@@ -7454,17 +7459,17 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
             // holds it as surely as a plain one, and a wrapper inside another is peeled
             // on the next turn.
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
         };
-        if goals.iter().any(|g| shape_eq(&t, g)) {
+        if goals.iter().any(|g| shape_eq(t, g)) {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7476,12 +7481,8 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -7498,11 +7499,11 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
 #[must_use]
 pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
     let mut seen: Vec<u32> = Vec::new();
-    let mut work = vec![from.clone()];
+    let mut work = vec![from];
     while let Some(t) = work.pop() {
         let t = match t {
             Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                work.push(*b);
+                work.push(b);
                 continue;
             }
             other => other,
@@ -7512,8 +7513,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
             return true;
         }
         match t.base() {
-            Type::Vector(e, _) => work.push((**e).clone()),
-            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Vector(e, _) => work.push(e),
+            Type::Tuple(ms) => work.extend(ms),
             Type::Reference(d, _)
             | Type::Enum(d, true, _)
             | Type::Sorted(d, _, _)
@@ -7525,12 +7526,8 @@ pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
                     continue;
                 }
                 seen.push(*d);
-                let mut defs = vec![*d];
-                defs.extend(data.children_of(*d));
-                for r in defs {
-                    for a in 0..data.attributes(r) {
-                        work.push(data.attr_type(r, a));
-                    }
+                for r in std::iter::once(*d).chain(data.children_of(*d)) {
+                    work.extend(data.def(r).attributes.iter().map(|a| &a.typedef));
                 }
             }
             Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
@@ -8152,6 +8149,8 @@ impl Data {
             caller_index: std::sync::OnceLock::new(),
             op_sets: OpSetCache::default(),
             name_only: NameOnlyCache::default(),
+            enum_defs: Vec::new(),
+            iface_default_defs: Vec::new(),
             range_memo: PassAny::default(),
             nn_memo: PassAny::default(),
             fn_dups_memo: PassAny::default(),
@@ -8324,6 +8323,21 @@ impl Data {
         }
     }
 
+    /// Take `d_nr` into the enums, or the interface default bodies, where it is one.
+    pub(crate) fn note_kind(&mut self, d_nr: u32) {
+        let def = &self.definitions[d_nr as usize];
+        let list = if def.def_type == DefType::Enum {
+            &mut self.enum_defs
+        } else if def.name.starts_with(Self::IFACE_DEFAULT_PREFIX) {
+            &mut self.iface_default_defs
+        } else {
+            return;
+        };
+        if let Err(at) = list.binary_search(&d_nr) {
+            list.insert(at, d_nr);
+        }
+    }
+
     /// Rebuild the derived lookup indices from
     /// `definitions` alone, for the startup-cache load path.
     ///
@@ -8357,6 +8371,11 @@ impl Data {
         // is the one place that happens, and dropping the cache here costs one rebuild.
         self.op_sets = OpSetCache::default();
         self.name_only = NameOnlyCache::default();
+        self.enum_defs.clear();
+        self.iface_default_defs.clear();
+        for d_nr in 0..self.definitions.len() as u32 {
+            self.note_kind(d_nr);
+        }
         self.def_names.clear();
         // loft#788 — derived from the imports exactly as `def_names` is, so it
         // is rebuilt by the same replay. Keeping stale entries would refuse a
@@ -8920,6 +8939,7 @@ impl Data {
             synthetic: None,
         };
         self.definitions.push(new_def);
+        self.note_kind(rec);
         rec
     }
 
@@ -8957,6 +8977,7 @@ impl Data {
         self.definitions.push(def);
         self.twins
             .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
+        self.note_kind(rec);
         rec
     }
 
@@ -12101,7 +12122,7 @@ impl Data {
             self.source
         };
         let mut out = Vec::new();
-        for d_nr in 0..self.definitions.len() as u32 {
+        for &d_nr in &self.iface_default_defs {
             let def = &self.definitions[d_nr as usize];
             if def.def_type != DefType::Generic {
                 continue;
@@ -15739,7 +15760,25 @@ impl Data {
     /// [`Self::owns_droppable`], for a container that has no def of its own (a `vector<S>`).
     #[must_use]
     pub fn type_owns_droppable_anywhere(&self, t: &Type) -> bool {
-        self.type_owns_droppable(t, &mut HashSet::new())
+        let mut inner = t;
+        while let Type::Vector(b, _) | Type::Optional(b) | Type::RefVar(b) | Type::Rewritten(b) =
+            inner
+        {
+            inner = b;
+        }
+        let (Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _)) = inner
+        else {
+            return self.type_owns_droppable(inner, &mut HashSet::new());
+        };
+        crate::use_analysis::span_droppable(self, *d, || {
+            self.owns_droppable_walk(*d, &mut HashSet::new())
+        })
     }
 
     /// Does a value of this TYPE hold a generator handle somewhere inside it — the part of
@@ -18031,7 +18070,7 @@ impl Data {
     #[must_use]
     pub fn enums_with_variant(&self, name: &str) -> Vec<u32> {
         let mut out = Vec::new();
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def_type(i) == DefType::Enum && self.variant_of(i, name) != u32::MAX {
                 out.push(i);
             }
@@ -18046,7 +18085,7 @@ impl Data {
     /// `u32::MAX` when no enum in `source` has the variant.
     #[must_use]
     pub fn variant_in_source(&self, source: u16, name: &str) -> u32 {
-        for i in 0..self.definitions.len() as u32 {
+        for &i in &self.enum_defs {
             if self.def(i).source == source && self.def_type(i) == DefType::Enum {
                 let v = self.variant_of(i, name);
                 if v != u32::MAX {
@@ -18887,6 +18926,43 @@ mod caller_graph_tests {
         assert!(d.caller_index.get().is_some());
         // Second call returns the same answer cheaply.
         assert_eq!(d.callers_of(1), vec![0]);
+    }
+
+    /// The kept lists of enums and interface default bodies hold what a scan of the whole
+    /// table finds: after a parse, where a name is used ahead of its enum, after the index
+    /// rebuild, and after a rollback.
+    #[test]
+    fn the_kept_kinds_are_what_a_scan_finds() {
+        fn scan(d: &Data) -> (Vec<u32>, Vec<u32>) {
+            let all = 0..d.definitions.len() as u32;
+            (
+                all.clone()
+                    .filter(|&n| d.def_type(n) == DefType::Enum)
+                    .collect(),
+                all.filter(|&n| d.def(n).name.starts_with(Data::IFACE_DEFAULT_PREFIX))
+                    .collect(),
+            )
+        }
+        let mut p = crate::parser::Parser::new();
+        p.parse_dir("default", true, false).expect("stdlib");
+        let keep = p.data.definitions();
+        p.parse_str(
+            "struct Shape { hue: Hue }\n\
+             enum Hue { Red, Green }\n\
+             interface Named { fn label(self: Self) -> text { \"none\" } }\n\
+             fn main() { s = Shape { hue: Green }; println(\"{s.hue}\"); }\n",
+            "<kinds>",
+            false,
+        );
+        let kept = |d: &Data| (d.enum_defs.clone(), d.iface_default_defs.clone());
+        let found = scan(&p.data);
+        assert!(found.0.iter().any(|&n| n >= keep), "the program's enum");
+        assert!(found.1.iter().any(|&n| n >= keep), "the program's default");
+        assert_eq!(kept(&p.data), found);
+        p.data.rebuild_indices();
+        assert_eq!(kept(&p.data), found);
+        p.data.rollback_to(keep);
+        assert_eq!(kept(&p.data), scan(&p.data));
     }
 
     /// A call reached only through a `Return` must still record its edge.
