@@ -3560,7 +3560,7 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
     vars_in_discounted(stmt, disc, used);
   }
   match scope_fn::unspan(stmt) {
-    NdSet { var, inner } => if scope_fn::is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, inner) {
+    NdSet { var, inner } => if writes_through(w, b, var, inner) {
       used += [var];
     },
     _ => {}
@@ -3669,6 +3669,11 @@ fn clear_stepped(w: VW) {
   w.step_f = [];
 }
 
+// Is `var = rhs` a write to the place that `var`, a `&` local or parameter, names, not a new binding?
+fn writes_through(w: VW, b: ir::Bundle, var: integer, rhs: ir::Node) -> boolean {
+  (scope_fn::base(scope_fn::tp(w.f, var)) is TyRefVar) && !link_set_repoints(b, w.f, var, rhs)
+}
+
 // A `Set` ends the old binding's troubles and opens the
 // view it binds, in the frame that owns its variable (loft#1184).  Which bindings can be views
 // at all is a type list read through `base()` (`@FR-L-Null`) with collections in it (loft#1377,
@@ -3709,10 +3714,10 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if relink >= 0 {
     return;
   }
-  // Nor does a place link that does not repoint, a `&` link to a whole container
+  // Nor does a place link, local or `&` parameter, that does not repoint, a `&` link to a whole container
   // (`d = &cv.data`) among them: it names the field slot, which a growth of the container
   // does not end (`@FR-B-Ref-Alias`'s in-versus-to).
-  if scope_fn::is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, rhs) {
+  if writes_through(w, b, var, rhs) {
     return;
   }
   note_stepped(w, var);
