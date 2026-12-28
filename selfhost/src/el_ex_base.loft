@@ -2595,6 +2595,11 @@ pub fn const_view_root(e: el::El, n: ir::Node, bare: boolean) -> integer {
   }
 }
 
+// `@FR-Const-ScalarCollapse` — a local scalar declared `const`: its binding is all there is of it.
+pub fn const_scalar(vars: el_vars::Vars, v: integer) -> boolean {
+  vars.const_bindings.contains(v) && is_scalar(el_types::base(el_vars::tp(vars, v)))
+}
+
 // `mark_const_view`'s type test: only a record, a struct enum, a collection — or a `&` link at
 // any type — can be a view; a scalar or a text read out of one is its own copy.
 pub fn view_type(t: ir::TypeT) -> boolean {
@@ -2669,6 +2674,11 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
               }
               return "value-const field '{el::def(e, base_d).name}.{fa.name}'";
             }
+            // `@FR-Const-ScalarCollapse` — a binding-const scalar has no inside apart from its
+            // place: a link to it, or a `&` argument of it, is read-only.
+            if fa.const_field && !fa.hidden && is_scalar(el_types::base(fa.typedef[0] ?? ir::TyVoid)) && field_position(e, base_d, fa.name) == off {
+              return "const field '{el::def(e, base_d).name}.{fa.name}'";
+            }
           }
         }
       }
@@ -2692,7 +2702,7 @@ pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir
     return;
   }
   root = const_view_root(e, source, bare);
-  if root >= 0 && root < len(vars.vars) && vars.vars[root].value_const {
+  if root >= 0 && root < len(vars.vars) && (vars.vars[root].value_const || const_scalar(vars, root)) {
     el_vars::set_value_const(vars, view, "mark_const_view");
     if vars.foreign_bound.contains(root) && !vars.foreign_bound.contains(view) {
       vars.foreign_bound += [view];

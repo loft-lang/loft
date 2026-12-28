@@ -2033,7 +2033,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
               }
               // `@FR-Const-VirtualReject`: `const`, before the name or the type, on a virtual field is refused.
               if has_const_mod && has_virtual_mod {
-                el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
+                el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only; drop `const`");
               }
             }
             SFieldType { tp } => {
@@ -3395,6 +3395,8 @@ pub fn check_iter_safety(e: el::El, vars: el_vars::Vars, at: integer, to: ir::No
     if hit {
       el::diag_error(e, at, "Cannot add elements to '{el_vars::written_name_of(vars, lhs_nr)}' while it is being iterated — use a separate collection or add after the loop");
     }
+  } else if len([for lc in vars.loop_colls if vars.active_loops.contains(lc.lv) && !(lc.place is NdNull) && el_ex_base::same_expression(lc.place, uto) { 1 }]) > 0 {
+    el::diag_error(e, at, "Cannot add elements to a collection while it is being iterated — use a separate collection or add after the loop");
   }
 }
 
@@ -3436,7 +3438,7 @@ fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
   if rv < 0 {
     rv = peel_caller_value_root(e, arg_node);
   }
-  if rv < 0 || rv >= len(vars.vars) || !vars.vars[rv]!.value_const {
+  if rv < 0 || rv >= len(vars.vars) || !(vars.vars[rv]!.value_const || el_ex_base::const_scalar(vars, rv)) {
     return "";
   }
   for cv in vars.const_view_vars {
@@ -3784,8 +3786,15 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   def = el::def(e, vd);
   owner_nr = if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 { visibility_def(e, def.parent) } else { vd };
   owner = el::def(e, owner_nr);
-  if owner.source == el::STD_SOURCE || owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) || el::is_importer_type(e, owner_nr, e.source) {
+  if owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) || el::is_importer_type(e, owner_nr, e.source) {
     return false;
+  }
+  // A method is stored as a member too: its visibility is its function's.
+  if f_nr >= 0 && f_nr < len(def.attributes) {
+    fm = def.attributes[f_nr]!;
+    if fm.hidden || fm.name.starts_with("__") || el_types::base(fm.typedef[0] ?? ir::TyVoid) is TyRoutine {
+      return false;
+    }
   }
   lib = library_of(owner.position.file);
   shown = def.name;

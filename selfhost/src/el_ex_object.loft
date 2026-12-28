@@ -779,6 +779,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
   waiting = "";
   bound_by: vector<text> = [];
   conflicted = false;
+  e.lit_clashed = false;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -798,6 +799,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: v
               bound_by += [fname];
             } else {
               conflicted = true;
+              e.lit_clashed = true;
             }
           } else {
             waiting = fname;
@@ -1086,7 +1088,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
         // At the literal's name, as Rust reports it.
         el::diag_error(e, lit_at, unbound_literal_note(e, d));
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     } else if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
       if !e.first_pass {
         shown_nm = if member != "" { "{name}::{member}" } else { name };
@@ -1098,6 +1100,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
         }
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    } else if e.lit_clashed && !e.first_pass {
+      return ex(ir::NdNull, ir::TyNever);
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });

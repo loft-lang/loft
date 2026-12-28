@@ -689,6 +689,8 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
+  // The last literal bound one of its type variables to two types, which was refused.
+  pub lit_clashed: boolean = false,
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,

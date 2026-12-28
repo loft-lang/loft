@@ -266,7 +266,8 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
         continue;
       }
       other = resolve_tv_in_param(e, vis_tps[pi2]!, tv2, types[pi2]!);
-      if el_types::is_unknown(other) || el_types::is_equal(e, other, b0) {
+      // By the whole type: `u8` and `integer` convert into each other and are two types here.
+      if el_types::is_unknown(other) || other == b0 {
         continue;
       }
       expected = el_ex_generic::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
@@ -355,7 +356,10 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if has_body(e, g) {
     for sh in fb.vars {
       if !el_ex_generic::stubs_resolve(e, code_of(tmpl), sh, fb.types[sh#index] ?? ir::TyVoid) {
-        el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        // (The second pass asks the bounds first and names the one that is not met.)
+        if !e.first_pass {
+          el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+        }
         return -1;
       }
     }
@@ -893,7 +897,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   if !el_ex_generic::stubs_resolve(e, code_of(tmpl), h, bound) {
-    el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    if !e.first_pass {
+      el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
+    }
     return false;
   }
   code = el_ex_substitute::substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
