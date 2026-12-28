@@ -2721,7 +2721,7 @@ fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -
 // program declared (a hidden `__…` hand-over keeps the test).
 fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
   r = binds::projection_container_var(b, scope_fn::unspan(value));
-  r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
+  r != null && scope_fn::is_argument(f, r!) && !scope_fn::fn_label(f, r!).starts_with("__")
 }
 
 // A projection rooted at a LOCAL that no value of

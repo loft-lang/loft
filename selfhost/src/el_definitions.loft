@@ -1527,8 +1527,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   for so in e.step_over {
-    if so.d == e.context && el_vars::var(vars, so.name) >= 0 {
-      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
+    if so.d == e.context && el_vars::var(vars, so.name, el_vars::Made) >= 0 {
+      vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name, el_vars::Made), site: so.site }];
     }
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
@@ -1739,8 +1739,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // closure that captures it, a whole write and its release are a local's.
     if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
-        hv = el_vars::var(vars, ha.name);
-        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && el_def_types::is_hook_key(el::def(e, e.context).name)) {
+        hv = el_vars::var(vars, ha.name, el_vars::kind_of(ha.name_made));
+        if hv < 0 || ha.name_made || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && el_def_types::is_hook_key(el::def(e, e.context).name)) {
           continue;
         }
         match ha.typedef {
@@ -2705,7 +2705,8 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       linked = ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [] } };
       e.b.data.definitions[d].attributes[a].typedef = [linked];
       vars = el_vars::load(el::def(e, d).variables);
-      v = el_vars::var(vars, e.b.data.definitions[d]!.attributes[a]!.name);
+      ra_def = e.b.data.definitions[d]!.attributes[a]!;
+      v = el_vars::var(vars, ra_def.name, el_vars::kind_of(ra_def.name_made));
       if v >= 0 {
         el_vars::set_type(vars, v, linked);
         e.b.data.definitions[d].variables = el_vars::stored(vars);

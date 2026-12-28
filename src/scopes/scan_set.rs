@@ -3836,7 +3836,7 @@ fn place_return_callref(function: &Function, value: &Value) -> bool {
 /// frame's results, so this frame's own values may live in its store.  Anything else — a local,
 /// a hidden parameter — answers false, which keeps the caller's store-identity test.
 fn is_user_parameter(function: &Function, r: u16) -> bool {
-    function.is_argument(r) && !function.name(r).starts_with("__")
+    function.is_argument(r) && !function.label(r).starts_with("__")
 }
 
 /// Is `value` the null a rebind to null binds (`x = null`: the sentinel, or a bare `Null`)?

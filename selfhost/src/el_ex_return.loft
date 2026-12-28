@@ -2484,7 +2484,7 @@ pub fn view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
   for a in el::def(e, e.context).attributes {
     if a.hidden && !a.work_buffer && heap_def(a.typedef[0]) >= 0 {
-      return el_vars::var(vars, a.name);
+      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
     }
   }
   -1
@@ -2495,7 +2495,7 @@ pub fn return_buffer(e: el::El, vars: el_vars::Vars) -> integer {
 pub fn vector_buffer(e: el::El, vars: el_vars::Vars) -> integer {
   for a in el::def(e, e.context).attributes {
     if a.hidden && !a.work_buffer && el_types::base(a.typedef[0]) is TyVector {
-      return el_vars::var(vars, a.name);
+      return el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
     }
   }
   -1
