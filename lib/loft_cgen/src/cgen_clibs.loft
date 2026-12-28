@@ -17,6 +17,11 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_types;
 use cgen_names;
+use cgen_page;
+
+// What a refusal starts with that is no gap of this writer: the program asks for what the target has
+// not, and the sentence behind it is the whole message.
+pub const CONTRACT = "contract: ";
 
 fn lines(t: text) -> vector<text> {
   out: vector<text> = [];
@@ -87,6 +92,19 @@ pub fn bind_twins(b: ir::Bundle) {
 // `binding`: a `#c` binding's signature and body, or why not.
 pub fn binding(x: Cx, d: integer) -> Written {
   def = x.b.data.definitions[d]!;
+  // A wasm module opens no library: only a package whose own C is built into it can be called
+  // (PACKAGES_C_BINDING.md § The wasm and browser targets).  Refused here, where the function and its
+  // package have a name; at the link neither has.
+  if x.b.target != ir::HOST {
+    pkg = owner_pkg(x.b, def.position.file);
+    built = len([for l in x.b.c_libraries if pkg != "" && l.pkg_dir == pkg && l.shim != "" { l#index }]) > 0;
+    if !built {
+      which = if x.b.target == ir::PAGE { "browser" } else { "wasm (wasip2)" };
+      flag = if x.b.target == ir::PAGE { "--html" } else { "--native-wasm" };
+      from = if pkg == "" { "" } else { " (package `{file_name(pkg)}`)" };
+      return Written { text: "", refused: "{CONTRACT}`{cgen_names::original_name(def)}` is bound to the C symbol '{def.c_symbol}' with #c{from}, and the {which} target has no C ABI to reach it — a wasm module cannot open a shared library.  Give the library a wasm implementation (a `[c] shim`), host it out of process, or drop the {flag} claim" };
+    }
+  }
   why = "";
   sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return Written { text: "", refused: "a C binding whose signature does not parse" };
   // (Every binding is called through its prototype here, so a float crosses as itself; a `#c` binding
@@ -412,11 +430,14 @@ pub fn in_binary(native: text) -> text {
 // Is `d` a native of loft's binary the unit forwards to its runtime (`forwarded_native`)?
 pub fn is_forwarded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && in_binary(def.native) != ""
+  (len(def.code) == 0 || def.code[0]! == NdNull) && def.native != "" && (in_binary(def.native) != "" || cgen_page::serves(b, d))
 }
 
 // `forwarded_native`: a one-line forward to the runtime, `static inline`.
 pub fn forwarded(x: Cx, d: integer) -> Written {
+  if cgen_page::serves(x.b, d) {
+    return cgen_page::native(x, d);
+  }
   def = x.b.data.definitions[d]!;
   ret = if len(def.returned) == 0 { "void" } else { cgen_types::ctype(def.returned[0]!) ?? "" };
   if ret == "" || held(ret) == "" {

@@ -214,6 +214,26 @@ def store_type():
             if not skip.match(line) and re.search(r"(\.|->)known(?!\w)", line)]
 
 
+def published_call(line):
+    """A `LOFT_PUB_…` use in `line` with a call among what it is given."""
+    for m in re.finditer(r"\bLOFT_PUB_[A-Z]+\(", line):
+        depth, at = 1, m.end()
+        while at < len(line) and depth:
+            depth += {"(": 1, ")": -1}.get(line[at], 0)
+            at += 1
+        if re.search(r"\w\(", line[m.end():at]):
+            return True
+    return False
+
+
+@rule("published-call", "tests/hosted_unit.rs: a_published_value_is_worked_out_before_the_lock")
+def published_calls():
+    """No call stands inside LOFT_PUB_SET and its siblings: they hold the lock while it runs."""
+    return [f"{f}:{n}: {line.strip()}" for f in files("src/c", ends=(".h", ".rs"))
+            for n, line in enumerate(text(f).splitlines(), 1)
+            if not re.match(r"\s*(/\*|\*|//|#define)", line) and published_call(line)]
+
+
 @functools.cache
 def platform_words():
     return re.compile("|".join(re.escape(w) if '"' in w else rf"(?<![A-Za-z0-9_]){w}(?![A-Za-z0-9_])"

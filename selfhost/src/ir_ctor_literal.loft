@@ -75,7 +75,7 @@ fn non_line(ops: vector<ir::Node>) -> vector<ir::Node> {
 fn non_line_unspanned(ops: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for o in ops {
-    if !(scope_fn::unspan(o) is NdLine) {
+    if !(scope_fn::is_line(o)) {
       out += [o];
     }
   }
@@ -138,10 +138,23 @@ fn mentions(v: ir::Node, x: integer) -> boolean {
     NdSet { var } => if var == x { return true; },
     _ => {}
   }
-  for k in scope_fn::children(v) {
-    if mentions(k, x) {
-      return true;
-    }
+  match v {
+    NdSpan { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdCall { args: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions(kid, x) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions(kid, x) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions(kid, x) { return true; } },
+    NdSet { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdReturn { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdDrop { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdYield { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions(sub, x) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions(when, x) { return true; } if mentions(yes, x) { return true; } if mentions(no, x) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions(made, x) { return true; } if mentions(walked, x) { return true; } if mentions(start, x) { return true; } },
+    _ => {}
   }
   false
 }
@@ -300,7 +313,7 @@ fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   for k in 0..len(ops) - 1 {
     match scope_fn::unspan(ops[k]!) {
       NdSet { var, inner } => {
-        if !(scope_fn::unspan(inner) is NdNull) {
+        if !(scope_fn::is_null(inner)) {
           return null;
         }
         unused += [var];
@@ -401,7 +414,7 @@ fn literal_pushes(b: ir::Bundle, blk: ir::Node, field: ir::Node, vtp: integer, t
       NdCall { def_nr: op, args: a } => {
         handled = true;
         n = name(b, op);
-        on_vdb = len(a) > 0 && (scope_fn::unspan(a[0]!) is NdVar) && (vdb < 0 || is_var(a[0]!, vdb));
+        on_vdb = len(a) > 0 && (scope_fn::is_var(a[0]!)) && (vdb < 0 || is_var(a[0]!, vdb));
         if n == "OpDatabase" && len(a) == 2 && on_vdb {
           vdb = var_n(a[0]!);
         } else if n == "OpSetInt4" && len(a) == 3 && on_vdb && int_n(a[1]!) != null && int_n(a[1]!)! == 0 && int_n(a[2]!) != null && int_n(a[2]!)! == 0 {
@@ -495,7 +508,7 @@ fn pool_walk(b: ir::Bundle, node: ir::Node, buf: integer, target: integer, st: v
       return;
     },
     NdSet { var, inner } => if var == buf {
-      if !(scope_fn::unspan(inner) is NdNull) {
+      if !(scope_fn::is_null(inner)) {
         st[1] = 0;
       }
       return;
@@ -544,7 +557,7 @@ fn vdb_uses(b: ir::Bundle, n: ir::Node, vdb: integer) -> integer {
         }
       }
     },
-    NdSet { var, inner } => if var == vdb && !(scope_fn::unspan(inner) is NdNull) { c += 100; },
+    NdSet { var, inner } => if var == vdb && !(scope_fn::is_null(inner)) { c += 100; },
     _ => {}
   }
   for k in scope_fn::children(n) {
@@ -712,8 +725,23 @@ fn count_sets(n: ir::Node, counts: vector<integer>) {
     NdSet { var } => if var >= 0 && var < len(counts) { counts[var] = counts[var]! + 1; },
     _ => {}
   }
-  for k in scope_fn::children(n) {
-    count_sets(k, counts);
+  match n {
+    NdSpan { inner: sub } => { count_sets(sub, counts); },
+    NdCall { args: kids } => for kid in kids { count_sets(kid, counts); },
+    NdCallRef { args: kids } => for kid in kids { count_sets(kid, counts); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { count_sets(kid, counts); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { count_sets(kid, counts); },
+    NdInsert { items: kids } => for kid in kids { count_sets(kid, counts); },
+    NdTuple { items: kids } => for kid in kids { count_sets(kid, counts); },
+    NdParallel { arms: kids } => for kid in kids { count_sets(kid, counts); },
+    NdSet { inner: sub } => { count_sets(sub, counts); },
+    NdReturn { inner: sub } => { count_sets(sub, counts); },
+    NdDrop { inner: sub } => { count_sets(sub, counts); },
+    NdYield { inner: sub } => { count_sets(sub, counts); },
+    NdTuplePut { inner: sub } => { count_sets(sub, counts); },
+    NdIf { cond: when, t: yes, f: no } => { count_sets(when, counts); count_sets(yes, counts); count_sets(no, counts); },
+    NdIter { create: made, next: walked, init: start } => { count_sets(made, counts); count_sets(walked, counts); count_sets(start, counts); },
+    _ => {}
   }
 }
 
@@ -792,10 +820,23 @@ fn blocked(n: ir::Node) -> boolean {
   if n is NdYield || n is NdParallel {
     return true;
   }
-  for k in scope_fn::children(n) {
-    if blocked(k) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if blocked(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if blocked(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if blocked(kid) { return true; } },
+    NdSet { inner: sub } => { if blocked(sub) { return true; } },
+    NdReturn { inner: sub } => { if blocked(sub) { return true; } },
+    NdDrop { inner: sub } => { if blocked(sub) { return true; } },
+    NdYield { inner: sub } => { if blocked(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if blocked(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if blocked(when) { return true; } if blocked(yes) { return true; } if blocked(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if blocked(made) { return true; } if blocked(walked) { return true; } if blocked(start) { return true; } },
+    _ => {}
   }
   false
 }

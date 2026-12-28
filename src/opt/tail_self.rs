@@ -64,10 +64,9 @@ fn trace() -> bool {
 
 /// Rewrite every admitted function of the program; answers the number of self-calls made
 /// jumps, which the rewrite census records as `R-TailSelf`.
-/// # Panics
-/// An internal compiler error — the finder saw a self-call in tail position that the lowered
-/// body shows no shape for, so the parser admitted what the pass cannot make a jump; the
-/// message names the function and `LOFT_NO_TAIL_SELF=1`, which keeps the call.
+///
+/// Where the parser admitted a frame and the lowered body shows no shape the pass can make a
+/// jump, the call is kept and warned about here (`warn_kept`).
 pub fn rewrite_program(data: &mut Data) -> usize {
     if off() {
         return 0;
@@ -84,8 +83,12 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         }
         let name = def.name().to_string();
+        splice_to_find(data, d);
+        let def = data.def(d);
         if tail_calls(def.code(), d, def.variables(), data).is_empty() {
-            assert_none_admitted(data, d, &name);
+            if data.tail_self_admitted.contains(&d) {
+                warn_kept(data, d);
+            }
             continue;
         }
         if let Err((clause, why)) = admit_frame_clause(
@@ -110,32 +113,13 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             &params,
             &tail_calls(data.def(d).code(), d, data.def(d).variables(), data),
         );
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = data.def(d).code().clone();
         let scope = match &code {
             Value::Block(b) => b.scope,
             _ => 0,
         };
-        // The temporary holds a POINTER for the length of the jump — never a view into another
-        // variable, never a container of its own — so it is typed a plain reference to the
-        // parameter's type definition: declared with `null` it is a null pointer, where a
-        // container-typed slot declared with `null` is a minted store nothing frees.  A scalar
-        // temporary keeps the scalar's type.
-        let temp_types: Vec<Type> = params
-            .iter()
-            .map(|&p| {
-                let tp = data.def(d).variables().tp(p);
-                if crate::data::is_dbref_slot(tp.base()) {
-                    let def = data.type_def_nr(tp.base());
-                    if def == u32::MAX {
-                        tp.without_deps()
-                    } else {
-                        Type::Reference(def, crate::data::Deps::default())
-                    }
-                } else {
-                    tp.without_deps()
-                }
-            })
-            .collect();
+        let temp_types = temp_types(data, d, &params);
+        let kept_vars = data.def(d).variables().clone();
         let vars = &mut data.definitions[d as usize].variables;
         let temps: Vec<u16> = temp_types
             .iter()
@@ -154,20 +138,20 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 null_ref: data.def_nr("OpNullRefSentinel"),
                 jumps: 0,
             };
-            rewrite_body(&mut code, voids, &mut cx);
-            cx.jumps
+            if rewrite_body(&mut code, voids, &mut cx) {
+                cx.jumps
+            } else {
+                0
+            }
         };
+        // A lowered shape the walk does not know leaves the call, and a call that stops at
+        // `MAX_CALL_DEPTH` is never left silently (@C155).
+        if n == 0 {
+            data.definitions[d as usize].variables = kept_vars;
+            warn_kept(data, d);
+            continue;
+        }
         data.definitions[d as usize].code = code;
-        // The parser admitted this frame on the source shape, so every tail self-call the
-        // finder saw there must be a jump here: a lowered shape the walk does not know would
-        // leave a call that stops at `MAX_CALL_DEPTH`, which the rule forbids (@C155).  That is
-        // a defect of this pass, reported as one, with the switch that restores the call.
-        assert!(
-            n > 0,
-            "internal compiler error — `{name}` calls itself in tail position, but the lowered \
-             body shows no shape (R-TailSelf) can make a jump; LOFT_NO_TAIL_SELF=1 keeps the \
-             call — please report this program"
-        );
         if trace() {
             eprintln!("tail-self: fn {name} — {n} self-call(s) made jumps");
         }
@@ -180,18 +164,86 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     jumps
 }
 
+/// The types of the temporaries a jump binds its arguments to, in the parameters' order.
+/// The temporary holds a POINTER for the length of the jump — never a view into another
+/// variable, never a container of its own — so it is typed a plain reference to the
+/// parameter's type definition: declared with `null` it is a null pointer, where a
+/// container-typed slot declared with `null` is a minted store nothing frees.  A scalar
+/// temporary keeps the scalar's type.
+fn temp_types(data: &Data, d: u32, params: &[u16]) -> Vec<Type> {
+    params
+        .iter()
+        .map(|&p| {
+            let tp = data.def(d).variables().tp(p);
+            if crate::data::is_dbref_slot(tp.base()) {
+                let def = data.type_def_nr(tp.base());
+                if def == u32::MAX {
+                    tp.without_deps()
+                } else {
+                    Type::Reference(def, crate::data::Deps::default())
+                }
+            } else {
+                tp.without_deps()
+            }
+        })
+        .collect()
+}
+
+/// A `return` of a buffer the parser made late comes out of the scope pass as one spliced list
+/// (`x = f(…); Insert([releases, return x])`), which stands in its block as its items do: where
+/// that hides every tail self-call of `d`, the lists are spliced into their blocks.
+fn splice_to_find(data: &mut Data, d: u32) {
+    let def = data.def(d);
+    if !calls(def.code(), d) || !tail_calls(def.code(), d, def.variables(), data).is_empty() {
+        return;
+    }
+    let mut code = def.code().clone();
+    splice_lists(&mut code);
+    if !tail_calls(&code, d, def.variables(), data).is_empty() {
+        data.definitions[d as usize].code = code;
+    }
+}
+
+/// Every list in statement position of a block or a loop under `v`, spliced into it.
+fn splice_lists(v: &mut Value) {
+    v.for_each_child_mut(&mut splice_lists);
+    if let Value::Block(b) | Value::Loop(b) = v
+        && b.operators.iter().any(|op| matches!(op, Value::Insert(_)))
+    {
+        b.operators = std::mem::take(&mut b.operators)
+            .into_iter()
+            .flat_map(|op| match op {
+                Value::Insert(items) => items,
+                other => vec![other],
+            })
+            .collect();
+    }
+}
+
 /// The parser found a tail self-call on the source shape and admitted the frame, so it warned
-/// nothing: a lowered body that hides the call (behind a release the finder does not read as
-/// one) would leave a call that stops at `MAX_CALL_DEPTH` silently, which the rule forbids
-/// (@C155).
-/// # Panics
-/// An internal compiler error when the parser admitted `d`.
-fn assert_none_admitted(data: &Data, d: u32, name: &str) {
-    assert!(
-        !data.tail_self_admitted.contains(&d),
-        "internal compiler error — `{name}` calls itself in tail position, but the lowered body \
-         hides the call from (R-TailSelf); LOFT_NO_TAIL_SELF=1 keeps the call — please report \
-         this program"
+/// nothing, and the lowered body hides the call or shows no shape the pass can make a jump.
+/// The program is right as a call, so it stays one; it would stop at `MAX_CALL_DEPTH`, which
+/// the author is told here as the parser tells it of a frame it refuses (@C155).
+fn warn_kept(data: &Data, d: u32) {
+    let def = data.def(d);
+    crate::rewrite_census::declined(
+        "R-TailSelf",
+        def.name(),
+        "a lowered shape the jump does not read",
+    );
+    if !crate::keys::tail_warn_enabled() {
+        return;
+    }
+    let at = def.position();
+    eprintln!(
+        "warning[tail-call-not-jumped]: `{}` calls itself in tail position, but this call stays \
+         an ordinary call, which a development build stops at 10 000 frames: the compiler does \
+         not recognise the call in the code it made of this body.  Write the recursion as a \
+         loop (`while`)\n  --> {}:{}:{}",
+        def.original_name(),
+        at.file,
+        at.line,
+        at.pos
     );
 }
 
@@ -217,15 +269,15 @@ struct Cx<'a> {
 
 /// Wrap the body in the loop — the block's operators, or the items of the `Insert` the join
 /// lowering splices around the block (its `___ret_join_N = null` runs once per pass, as it
-/// would per call).
-fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) {
+/// would per call).  Answers whether it did: `code` is spoilt where it did not.
+fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) -> bool {
     if let Value::Span(bx) = code {
         return rewrite_body(&mut bx.1, voids, cx);
     }
     let mut ops = match code {
         Value::Block(b) => std::mem::take(&mut b.operators),
         Value::Insert(items) => std::mem::take(items),
-        _ => return,
+        _ => return false,
     };
     // `@FR-O-Buffer` — a return buffer's ENTRY witness names the store the caller handed, and
     // the jump forwards the buffer to the next pass, so the snapshot is taken once, before the
@@ -253,12 +305,10 @@ fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) {
         let (seed, rest): (Vec<Value>, Vec<Value>) =
             ops.into_iter().partition(|op| is_seed(op, p, q, cx.data));
         ops = rest;
-        assert!(
-            !seed.is_empty(),
-            "internal compiler error — (R-TailSelf) found no entry seed for the frame's copy of \
-             a parameter it hands on; LOFT_NO_TAIL_SELF=1 keeps the call — please report this \
-             program"
-        );
+        // Without its seed the copy cannot be made once: no jump.
+        if seed.is_empty() {
+            return false;
+        }
         entry.extend(seed);
     }
     let pos = if voids { Pos::Void } else { Pos::Return };
@@ -303,6 +353,7 @@ fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) {
         Value::Insert(items) => *items = ops,
         _ => {}
     }
+    true
 }
 
 /// The releases among `ops[from..to]`, then `epi`: the epilogue a jump from inside must run.
@@ -610,7 +661,7 @@ fn deliver_in(v: Value, x: u16, epi: &[Value], depth: usize, cx: &mut Cx) -> Val
         Value::Block(mut bl) => {
             let ops = std::mem::take(&mut bl.operators);
             let steps: Vec<bool> = (0..ops.len())
-                .map(|i| two_step(&ops, i, x, cx.vars).is_some())
+                .map(|i| two_step(&ops, i, x, cx.vars, cx.data).is_some())
                 .collect();
             // What this block releases after the write is skipped by a jump from inside it, so
             // each write carries those releases ahead of the enclosing delivery's.

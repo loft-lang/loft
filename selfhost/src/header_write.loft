@@ -70,10 +70,13 @@ pub struct ParseBody {
 }
 
 // The bodies of `b` a header carries, taken before the scope pass changes them.
-pub fn parse_bodies(b: ir::Bundle) -> hash<ParseBody[d]> {
+pub fn parse_bodies(b: ir::Bundle, placed: per_file::PlacedState) -> hash<ParseBody[d]> {
   out: hash<ParseBody[d]> = [];
+  for tb in placed.templates_before {
+    out += [ParseBody { d: tb.d, code: tb.code, variables: tb.variables }];
+  }
   for d in b.data.definitions {
-    if len(d.code) > 0 && per_file::body_carried(b, d#index) {
+    if len(d.code) > 0 && out[d#index] == null && per_file::body_carried(b, d#index) {
       out += [ParseBody { d: d#index, code: d.code, variables: d.variables }];
     }
   }
@@ -733,6 +736,10 @@ pub fn write_header_for_source(
       for fp in scope_placed_facts::facts_of_fn(b, c_refuses, proof, scope_call_writes::hand_ons(b, d_nr, cw_done, cw_mask), d_nr) {
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
+      }
+      late = per_file::late_text_fact(st, d_nr);
+      if late != "" {
+        fact_lines += ["@fact {i} {scope_placed_facts::FACT_LATE_TEXT} {late}"];
       }
     }
   }

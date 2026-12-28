@@ -589,8 +589,17 @@ impl Parser {
         // `LOFT_NO_MATCH_ARM_RECORD_DEP=1` drops it again.
         let fn_ref = matches!(tp.base(), Type::Function(..))
             && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_RECORD_DEP").is_some());
+        // A TEMPLATE arm's record is its builder's, `__fmt_N`, which the frame releases: the arm
+        // lends it (`@FR-F-Target-Pos`), where a literal's `__ref_p2_N` hands its record over.
+        // Dropped here, `match n { 0 => Cmd { … }, _ => "b{n}" }` typed the join an owner, and
+        // the binding and the builder each released the record (`@FR-H-FreeTwice`).
+        // `LOFT_NO_MATCH_ARM_TEMPLATE_DEP=1` drops it again.
+        let template =
+            !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_TEMPLATE_DEP").is_some());
         kept.retain(|v| {
-            !minted.contains(v) || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+            !minted.contains(v)
+                || (fn_ref && self.vars.label(*v).starts_with("___clos_"))
+                || (template && self.vars.label(*v).starts_with("__fmt_"))
         });
         if kept.len() == deps.len() {
             return tp.clone();

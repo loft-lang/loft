@@ -310,6 +310,65 @@ fn the_c_runtime_reaches_a_stores_type_only_through_its_translation() {
     );
 }
 
+/// `@FR-C-Publish`, loft#3212 — `LOFT_PUB_SET` and its siblings hold the lock of the published data
+/// while they work out what they are given, where the compiler has no atomics.  A call there may
+/// want that lock itself, and the thread then waits for itself: `loft_now_us` on Windows did, at
+/// the first fault a program with threads logged.
+///
+/// @falsified-at: 4f46e552e7 — the scan names two lines.  CHANNEL: the assertion.  WITNESS:
+///   "loft_log.h: LOFT_PUB_SET(loft_lg.checked_us, loft_now_us(cx));".
+#[test]
+fn a_published_value_is_worked_out_before_the_lock() {
+    fn holds_a_call(line: &str) -> bool {
+        line.match_indices("LOFT_PUB_").any(|(at, _)| {
+            let Some(open) = line[at..].find('(') else {
+                return false;
+            };
+            let given = &line[at + open + 1..];
+            let mut depth = 1;
+            let mut before = ' ';
+            for c in given.chars() {
+                match c {
+                    '(' if before.is_alphanumeric() || before == '_' => return true,
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    return false;
+                }
+                before = c;
+            }
+            false
+        })
+    }
+    assert!(holds_a_call("LOFT_PUB_SET(a, b(c));"));
+    assert!(!holds_a_call("LOFT_PUB_SET(a, (long) c); f(d);"));
+    let mut calls = Vec::new();
+    for p in
+        fa::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/c")).expect("src/c")
+    {
+        if p.extension().is_none_or(|e| e != "h") {
+            continue;
+        }
+        for (i, line) in fa::read_to_string(&p).expect("read").lines().enumerate() {
+            let t = line.trim_start();
+            let prose = ["/*", "*", "//", "#define"]
+                .iter()
+                .any(|w| t.starts_with(w));
+            if !prose && holds_a_call(line) {
+                let name = p.file_name().unwrap_or_default();
+                calls.push(format!("{name}:{}: {t}", i + 1));
+            }
+        }
+    }
+    assert!(
+        calls.is_empty(),
+        "a call inside LOFT_PUB_…, which holds the lock while it runs (take the value first):\n{}",
+        calls.join("\n")
+    );
+}
+
 /// `@PLN206 P5` — a library's `[c] shim` is one image in the process: the hosted unit links the
 /// shim's shared library, the one the interpreter opened for the parse, so a shim's state (a
 /// counter, a generator, a device table) is one whichever side calls it.  A copy linked in from

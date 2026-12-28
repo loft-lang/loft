@@ -5,6 +5,7 @@
 //! One ASSIGNMENT: `scan_set` decides what a `Set` owns, borrows, releases and witnesses.
 
 use super::alias_partition::type_holds_store;
+use super::arm_lift::is_discharge_hoist;
 use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
@@ -553,6 +554,12 @@ impl Scopes<'_> {
             // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
             && (!function.is_skip_free(v)
                 || function.owner_witness(v).is_some()
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
+            // @FR-O-Proxy asks copy — a holder that views nothing is written out as any local is; authorises no free.
+            // The holder of a `!` or a `?? return` that views a place on one arm is the same: what
+            // stands around its block borrows it, and nothing releases for it.
+            && (!is_discharge_hoist(function, v)
+                || function.tp(v).depend().is_empty()
                 || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
             && matches!(
                 function.tp(v).base(),
@@ -3932,7 +3939,7 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     }
 }
 
-fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
+pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
     fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
         match val.unspan() {
             Value::If(_, t, f) => {

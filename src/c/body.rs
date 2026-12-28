@@ -9596,8 +9596,33 @@ impl FnWriter<'_> {
             _ => (CType::Bool, as_bool(value)?),
         };
         let temp = self.temp(shape);
-        self.line(ind, &format!("{temp} = {code};"));
+        if let CType::Tuple(id) = shape
+            && matches!(operand.unspan(), Value::Var(_))
+            && self.cx.tuple_has_text(id)
+        {
+            // The variable keeps its texts; the temporary owns copies, which it frees.
+            self.copy_tuple_members(&temp, &code, id, ind);
+        } else {
+            self.line(ind, &format!("{temp} = {code};"));
+        }
         Ok(E::new(temp, kind_of(shape)))
+    }
+
+    /// The tuple `from` copied into `to`, member by member, its texts as copies of their own.
+    fn copy_tuple_members(&mut self, to: &str, from: &str, id: u32, ind: usize) {
+        for (i, shape) in self.cx.tuple_shapes(id).into_iter().enumerate() {
+            let (to, from) = (format!("{to}.f{i}"), format!("{from}.f{i}"));
+            match shape {
+                CType::Text => {
+                    self.line(
+                        ind,
+                        &format!("loft_text_set(cx, &{to}, loft_view(cx, &{from}));"),
+                    );
+                }
+                CType::Tuple(inner) => self.copy_tuple_members(&to, &from, inner, ind),
+                _ => self.line(ind, &format!("{to} = {from};")),
+            }
+        }
     }
 
     /// May evaluating `v` write a variable?  A statement, a block or a call that is not a

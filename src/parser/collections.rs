@@ -5191,13 +5191,93 @@ use #count instead"
                 return None;
             }
         }
-        let var = self.create_var(crate::variables::VarName::written(&name), in_type);
+        let source_tp = self.viewing_its_holder(expr, in_type.clone());
+        let var = self.create_var(crate::variables::VarName::written(&name), &source_tp);
         if !self.first_pass {
-            self.vars.set_type(var, in_type.clone());
+            self.vars.set_type(var, source_tp);
         }
         self.vars.defined(var);
         *in_type = in_type.without_deps().depending(var);
         Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
+    /// The type of the local that names `value`, of type `tp`.  A field read out of what a `!` or a
+    /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
+    /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
+    /// `@FR-H-FreeTwice`).
+    fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+        let projection = matches!(value.unspan(), Value::Call(d, _)
+            if crate::use_analysis::is_projection_op(&self.data, *d));
+        if !projection || !tp.depend().is_empty() {
+            return tp;
+        }
+        let mut roots = Vec::new();
+        crate::scopes::projection_roots(value, &self.data, true, &mut roots);
+        if roots.is_empty() {
+            return tp;
+        }
+        tp.with_deps(&crate::data::Deps::frame(roots))
+    }
+
+    /// `@FR-H-Drop` for the source of a slice, `data` of type `tp`, that no local names:
+    /// `for x in made()[0..2]` is `v = made(); for x in v[0..2]`, for every source
+    /// [`Self::name_loop_source`] names in a loop over the whole vector.  The elements' hooks are
+    /// run through the local that names the vector, so one a borrowing work ref held was released
+    /// with none of them run.  What a function value answers is named whatever its elements are
+    /// (`f()[0..2]`): no buffer of this frame holds it, so the local is its one owner
+    /// (`@FR-O-Owner`), where the work ref leaked it or an element's own release freed it.
+    /// `LOFT_NO_SLICE_SOURCE=1` leaves the work ref.
+    pub(crate) fn names_slice_source(&self, data: &Value, tp: &Type) -> bool {
+        crate::keys::slice_source()
+            && *data != Value::Null
+            && matches!(tp.base(), Type::Vector(..))
+            && !Self::is_source_place(data, &self.data)
+            && (Self::of_a_function_value(data) || self.data.type_owns_droppable_anywhere(tp))
+    }
+
+    /// Does a function value answer `data`, directly or under the `!` or `??` that discharges it?
+    /// Any other node answers through a buffer or a local, which has its own release.
+    fn of_a_function_value(data: &Value) -> bool {
+        match data.unspan() {
+            Value::CallRef(..) => true,
+            Value::Block(bl) => {
+                bl.name == "fn_call_tmp"
+                    || matches!(bl.name, "ncr" | "ncc")
+                        && bl.operators.iter().any(|op| {
+                            matches!(op.unspan(), Value::Set(_, v) if Self::of_a_function_value(v))
+                        })
+            }
+            _ => false,
+        }
+    }
+
+    /// The local of [`Self::names_slice_source`], named for its site so that both passes name it
+    /// alike.  Answers the bind and leaves `data` naming the local.
+    pub(crate) fn name_slice_source(&mut self, data: &mut Value, tp: &Type) -> Value {
+        let (mut value, mut tp) = (std::mem::replace(data, Value::Null), tp.base().clone());
+        // A call held in its container (`{ w = made(); w }`): the local takes the container's
+        // place, so that the vector has one owner.
+        if let Value::Block(bl) = value.unspan()
+            && bl.name == "inline_container"
+            && let [bind, _] = &bl.operators[..]
+            && let Value::Set(container, call) = bind.unspan()
+        {
+            let container = *container;
+            tp = self.vars.tp(container).clone();
+            value = (**call).clone();
+            self.vars.set_type(container, tp.without_deps());
+        }
+        tp = self.viewing_its_holder(&value, tp);
+        let at = *self.lexer.pos();
+        let var = self
+            .vars
+            .slice_source((at.line, at.pos), &tp, &mut self.lexer);
+        if !self.first_pass {
+            self.vars.set_type(var, tp);
+        }
+        self.vars.defined(var);
+        *data = Value::Var(var);
+        v_set(var, value)
     }
 
     /// `@FR-I-For` — a loop's source is evaluated ONCE (iteration.md), whichever spelling walks

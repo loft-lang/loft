@@ -269,3 +269,92 @@ fn an_edited_manifest_is_a_miss_even_when_no_source_changed() {
 
     let _ = fa::remove_dir_all(&home);
 }
+
+/// A `use` takes the first place that holds the name, so a kept program answers only while the
+/// places before the one it took are still empty (loft#3173).  Each cell runs a program whose
+/// `probe` came from the last place, fills an earlier one, and expects that copy at once:
+/// taken from the cache, the answer stayed `last`.
+///
+/// @falsified-at: hand-measured (2026-12-27) — without the `seen` lines every cell answers
+///   `last` with `[warm] hit`.  CHANNEL: the value, and the cache verdict beside it.
+#[test]
+fn a_place_that_comes_to_hold_the_name_is_a_miss() {
+    let root = std::env::temp_dir().join(format!("loft_3173_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&root);
+    let source = |answer: &str| format!("pub fn from() -> text {{ \"{answer}\" }}\n");
+    // The cell's name, whether its script lies in a project, and the place that fills.
+    let cells: [(&str, bool, &str); 6] = [
+        ("flag", true, "flags/probe.loft"),
+        ("project_lib", false, "app/lib/probe.loft"),
+        ("beside", false, "app/probe.loft"),
+        ("sibling", true, "probe/src/probe.loft"),
+        ("loft_lib", true, "env/probe.loft"),
+        ("user_lib", true, "home/.loft/lib/probe/src/probe.loft"),
+    ];
+    for (name, project, fills) in cells {
+        let at = root.join(name);
+        let release = at.join("home/.loft/registry/probe-0.1.0");
+        write(
+            &release.join("loft.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n\
+             [library]\nentry = \"src/probe.loft\"\n",
+        );
+        write(&release.join("src/probe.loft"), &source("last"));
+        if project {
+            write(
+                &at.join("app/loft.toml"),
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+                 [dependencies]\nprobe = \">=0.1\"\n",
+            );
+        }
+        write(
+            &at.join("app/s.loft"),
+            "use probe;\nfn main() { println(\"from {probe::from()}\"); }\n",
+        );
+        let run = || {
+            let out =
+                loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+                    .args(["--interpret", "--lib"])
+                    .arg(at.join("flags"))
+                    .arg("s.loft")
+                    .env("LOFT_HOME", at.join("home"))
+                    .env("HOME", at.join("home"))
+                    .env("USERPROFILE", at.join("home"))
+                    .env("LOFT_LIB", at.join("env"))
+                    // One cache for all cells: the standard library is made ready once.
+                    .env("XDG_CACHE_HOME", root.join("cache"))
+                    .env("LOFT_TRACE_WARM", "1")
+                    .env("LOFT_OFFLINE", "1")
+                    .env("LOFT_NO_NATIVE_LIBS", "1")
+                    .env_remove("LOFT_NO_CACHE")
+                    .env("LOFT_TIMEOUT", "240")
+                    .current_dir(at.join("app"))
+                    .output()
+                    .expect("spawn loft");
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        };
+        let cold = run();
+        assert!(cold.contains("from last"), "{name}, cold:\n{cold}");
+        let warm = run();
+        assert!(
+            warm.contains("from last") && warm.contains("[warm] hit"),
+            "{name}, warm:\n{warm}"
+        );
+        write(&at.join(fills), &source("first"));
+        let filled = run();
+        assert!(
+            filled.contains("from first") && !filled.contains("[warm] hit"),
+            "{name}, after {fills} came:\n{filled}"
+        );
+        let again = run();
+        assert!(
+            again.contains("from first") && again.contains("[warm] hit"),
+            "{name}, warm again:\n{again}"
+        );
+    }
+    let _ = fa::remove_dir_all(&root);
+}

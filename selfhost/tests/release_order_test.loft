@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 — a release that reads another local runs before that local's own release (`@FR-H-FreeTwice`,
+// `scope_release_order::readers_before_their_witnesses`).  After it the witness is null in a compiled
+// program and the old store under the interpreter: one store freed twice, and only one of the two says so.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// CHANNEL: the assertions, on the order of a sweep built by hand.
+use ir;
+use scope_release_order;
+
+const FREE = 0;
+const FREE_IF = 1;
+const DISTINCT = 2;
+const PRESENT = 3;
+const HOOK = 4;
+
+fn read(v: integer) -> ir::Node { ir::NdVar { n: v } }
+
+fn call(op: integer, args: vector<ir::Node>) -> ir::Node { ir::NdCall { def_nr: op, args: args } }
+
+fn free(v: integer) -> ir::Node { call(FREE, [read(v)]) }
+
+// Release `v` unless it is the store `w` holds.
+fn free_if(v: integer, w: integer) -> ir::Node { call(FREE_IF, [read(v), read(w)]) }
+
+fn hook(v: integer) -> ir::Node { ir::NdIf { cond: call(PRESENT, [read(v)]), t: call(HOOK, [read(v)]), f: ir::NdNull } }
+
+fn becomes(sweep: vector<ir::Node>, want: vector<ir::Node>) {
+  s = scope_release_order::ReleaseOps { free_ref: FREE, free_if_distinct: FREE_IF, distinct_store: DISTINCT, conv_bool_from_ref: PRESENT };
+  got = [for op in sweep { op }];
+  scope_release_order::readers_before_their_witnesses(s, got);
+  assert(got == want, "{got}\nnot\n{want}");
+}
+
+fn stays(sweep: vector<ir::Node>) { becomes(sweep, sweep); }
+
+#test
+fn test_a_reader_runs_before_the_release_it_reads() {
+  becomes([free_if(1, 9), free_if(3, 9), free_if(2, 1)], [free_if(2, 1), free_if(1, 9), free_if(3, 9)]);
+  guarded = ir::NdIf { cond: call(DISTINCT, [read(3), read(1)]), t: free(3), f: ir::NdNull };
+  becomes([free(1), guarded], [guarded, free(1)]);
+}
+
+#test
+fn test_what_stands_right_keeps_its_turn() {
+  stays([free_if(2, 1), free_if(1, 9)]);
+  // Each reads the other: no order is right for both.
+  stays([free_if(1, 2), free_if(2, 1)]);
+}
+
+#test
+fn test_a_reader_passes_releases_and_nothing_else() {
+  reset = ir::NdInsert { items: [free(4), ir::NdSet { var: 4, inner: ir::NdNull }] };
+  becomes([free_if(1, 9), reset, free_if(2, 1)], [free_if(2, 1), free_if(1, 9), reset]);
+  stays([free_if(1, 9), ir::NdSet { var: 5, inner: ir::NdNull }, free_if(2, 1)]);
+}
+
+// Between a hook and its release, the reader would leave the hook to be taken for its own.
+#test
+fn test_a_reader_goes_before_the_drop_hook_too() {
+  becomes([hook(4), free(4), free_if(3, 4), hook(6), free_if(6, 2)], [free_if(3, 4), hook(4), free(4), hook(6), free_if(6, 2)]);
+}

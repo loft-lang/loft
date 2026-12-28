@@ -17,6 +17,7 @@ use el_vars;
 use el_types;
 use binds;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -2174,10 +2175,10 @@ pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
   }
 }
 
-// `Data::parse_unfillable` — loft#2079, `@FR-D-NoEnumF` / `@FR-N-Cast`: can a text parse
+// `Data::parse_unfillable` — loft#2079, `@FR-D-Enum` / `@FR-N-Cast`: can a text parse
 // into `t` leave a field without a value?  A parse fills an omitted field with its default, so a
-// type a parse reaches that has none — a record whose bare enum field declares no
-// `= <variant>`, at any depth: an inline record, a nullable record, a collection's element, a
+// type a parse reaches that has none — a record with a field of an enum that has no default and
+// declares no `= <variant>`, at any depth: an inline record, a nullable record, a collection's element, a
 // struct-enum variant's payload — answers the reason; "" where every field is filled.
 pub fn parse_unfillable(e: el::El, t: ir::TypeT) -> text {
   seen: vector<integer> = [];
@@ -2231,11 +2232,10 @@ fn parse_unfillable_in(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> text 
     if !((at.value[0] ?? ir::NdNull) is NdNull) || at.constant || at.hidden {
       continue;
     }
-    // A bare enum field with no `= <variant>` — `JsonValue` aside: a field of it captures
-    // whatever JSON stands there, so a parse always gives it one.
-    if !(ftp is TyOptional) && match el_types::base(ftp) { TyEnum { n: fen } => !starts_with(el::def(e, fen).name, "__") && el::def(e, fen).name != "JsonValue", _ => false } {
+    // A field of an enum that has no default, with no `= <variant>` of its own.
+    if match ftp { TyEnum { n: fen } => el_default::declared_enum(e, fen) && el_default::default_variant(e, fen, stored: true) < 0, _ => false } {
       tn = display_type_name(e, ftp);
-      return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no explicit choice — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
+      return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no default — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
     }
     why = parse_unfillable_in(e, ftp, seen);
     if why != "" {
@@ -2265,8 +2265,8 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if e.first_pass {
     return ex(if into_target >= 0 { ir::NdVar { n: into_target } } else { ir::NdNull }, rt);
   }
-  // `T.parse(…)` answers a T, so a field the parse can leave without a value (a bare enum with
-  // no default, `@FR-D-NoEnumF`) is refused here as `text as T` is (`@FR-N-Cast`).
+  // `T.parse(…)` answers a T, so a field the parse can leave without a value (an enum with no
+  // default, `@FR-D-Enum`) is refused here as `text as T` is (`@FR-N-Cast`).
   why = parse_unfillable(e, rt);
   if why != "" {
     t = el::def(e, d).name;

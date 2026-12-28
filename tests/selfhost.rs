@@ -59,6 +59,7 @@ selfhost_files! {
     the_selfhost_fill_tests_pass => "fill_test.loft",
     the_selfhost_fold_tests_pass => "fold_test.loft",
     the_selfhost_frame_tests_pass => "frame_test.loft",
+    the_selfhost_frame_step_tests_pass => "frame_step_test.loft",
     the_selfhost_governing_lock_tests_pass => "governing_lock_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_key_names_tests_pass => "key_names_test.loft",
@@ -72,6 +73,24 @@ selfhost_files! {
     the_selfhost_lower_tests_pass => "lower_test.loft",
     the_selfhost_maintain_tests_pass => "maintain_test.loft",
     the_selfhost_manifest_judge_tests_pass => "manifest_judge_test.loft",
+    the_selfhost_manifest_read_tests_pass => "manifest_read_test.loft",
+    the_selfhost_free_order_tests_pass => "free_order_test.loft",
+    the_selfhost_sandbox_policy_tests_pass => "sandbox_policy_test.loft",
+    the_selfhost_slot_check_tests_pass => "slot_check_test.loft",
+    the_selfhost_exit_tests_pass => "exit_test.loft",
+    the_selfhost_release_order_tests_pass => "release_order_test.loft",
+    the_selfhost_cgen_reltable_tests_pass => "cgen_reltable_test.loft",
+    the_selfhost_fix_choice_tests_pass => "fix_choice_test.loft",
+    the_selfhost_type_shape_tests_pass => "type_shape_test.loft",
+    the_selfhost_test_target_tests_pass => "test_target_test.loft",
+    the_selfhost_kept_build_tests_pass => "kept_build_test.loft",
+    the_selfhost_doc_tests_pass => "doc_test.loft",
+    the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
+    the_selfhost_html_tests_pass => "html_test.loft",
+    the_selfhost_optional_library_tests_pass => "optional_library_test.loft",
+    the_selfhost_started_program_tests_pass => "started_program_test.loft",
+    the_selfhost_scope_check_tests_pass => "scope_check_test.loft",
+    the_selfhost_store_records_tests_pass => "store_records_test.loft",
     the_selfhost_migrate_long_tests_pass => "migrate_long_test.loft",
     the_selfhost_narrow_tests_pass => "narrow_test.loft",
     the_selfhost_new_tests_pass => "new_test.loft",
@@ -87,6 +106,7 @@ selfhost_files! {
     the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
     the_selfhost_sandbox_check_tests_pass => "sandbox_check_test.loft",
+    the_selfhost_script_tests_pass => "script_test.loft",
     the_selfhost_search_tests_pass => "search_test.loft",
     the_selfhost_shim_tests_pass => "shim_test.loft",
     the_selfhost_source_files_tests_pass => "source_files_test.loft",
@@ -216,6 +236,7 @@ fn selfhost_file_passes(file: &str) {
         .env("LOFT_SELFHOST_IMAGE", &image)
         .env("LOFT_SELFHOST_KERNELS", &kernels)
         .env("LOFT_SELFHOST_NOT_AN_IMAGE", &not_an_image)
+        .env("LOFT_SELFHOST_LOFT", loft())
         .env("LOFT_TIMEOUT", "120")
         .output()
         .expect("run loft test");

@@ -1,0 +1,181 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which variant an enum defaults to (`Data::default_variant`, `@FR-D-Enum`): the one answer
+// that `e?`, a field a constructor or a text leaves out, and through the type's row the run time
+// ask for.
+//
+// Part of the type resolver (`@I59`).
+
+use ir;
+use el;
+use el_types;
+use el_schema;
+
+// The variant each enum met defaults to, as a number past the last for one that has none.
+struct Choice {
+  en: integer,
+  at: integer
+}
+
+// The variants of enum `d`, in order: each one's definition.
+fn variants_of(e: el::El, d: integer) -> vector<integer> {
+  [for a in el::def(e, d).attributes if el_types::base(a.typedef[0] ?? ir::TyVoid) is TyEnum { el::variant_of(e, d, a.name) }]
+}
+
+// Is `d` an enum a program declares: no `__nullable<S>`?
+pub fn declared_enum(e: el::El, d: integer) -> boolean {
+  d >= 0 && !el::def(e, d).name.starts_with("__")
+}
+
+// `Data::default_variant`: the number (from 0) of the first variant of enum `d` that has a
+// default, which for an enum without payloads is its first; -1 when none has.  With `stored`
+// (`Data::stored_default_variant`) as the run time can build it: a field whose declared value is
+// computed takes its type's default there.
+pub fn default_variant(e: el::El, d: integer, stored: boolean = false) -> integer {
+  payload = match el::def(e, d).returned[0] ?? ir::TyVoid { TyEnum { n: _, is_ref } => is_ref, _ => false };
+  if !payload {
+    return if len(el::def(e, d).attributes) > 0 { 0 } else { -1 };
+  }
+  vs = variants_of(e, d);
+  if len(vs) == 0 {
+    return -1;
+  }
+  // The common answer without the walk: a first variant that holds no record and no enum.
+  parts: vector<integer> = [];
+  if vs[0]! >= 0 && default_parts(e, vs[0]!, stored, parts) && len(parts) == 0 {
+    return 0;
+  }
+  at = default_choices(e, d, stored)[d]?.at ?? 0;
+  if at < len(vs) { at } else { -1 }
+}
+
+// `Data::default_choices`: every enum a value of enum `d` can hold starts at its first variant,
+// and each whose choice leads back to itself, or to a type without a default, goes to its next,
+// all at once — so an enum's default is the same whichever type is asked first.
+fn default_choices(e: el::El, d: integer, stored: boolean) -> hash<Choice[en]> {
+  choice: hash<Choice[en]> = [];
+  met: vector<integer> = [];
+  todo = [d];
+  at = 0;
+  #ends "a definition is walked once, and a program has finitely many"
+  while at < len(todo) {
+    t = todo[at]!;
+    at += 1;
+    if t < 0 || met.contains(t) {
+      continue;
+    }
+    met += [t];
+    if el::def(e, t).def_type == el::DT_ENUM {
+      choice += [Choice { en: t, at: 0 }];
+      todo += variants_of(e, t);
+    } else {
+      _ = default_parts(e, t, stored, todo);
+    }
+  }
+  enums = [for t in met if choice[t] != null { t }];
+  #ends "each round moves an enum on by one, and none moves past its last variant"
+  while true {
+    stuck = [for t in enums if default_stuck(e, t, choice, stored) { t }];
+    if len(stuck) == 0 {
+      break;
+    }
+    for t in stuck {
+      choice[t]!.at += 1;
+    }
+  }
+  choice
+}
+
+// The record of the variant `choice` gives enum `d`: null past the last variant.
+fn chosen(e: el::El, d: integer, choice: hash<Choice[en]>) -> integer? {
+  variants_of(e, d)[choice[d]!.at]
+}
+
+// `Data::default_stuck`: does the variant `choice` gives enum `d` lead back to `d`, or to a type
+// without a default?
+fn default_stuck(e: el::El, d: integer, choice: hash<Choice[en]>, stored: boolean) -> boolean {
+  first = chosen(e, d, choice);
+  if first == null {
+    return false;
+  }
+  met: vector<integer> = [];
+  todo = [first!];
+  at = 0;
+  #ends "a definition is walked once, and a program has finitely many"
+  while at < len(todo) {
+    t = todo[at]!;
+    at += 1;
+    if t == d {
+      return true;
+    }
+    if t < 0 || met.contains(t) {
+      continue;
+    }
+    met += [t];
+    if choice[t] != null {
+      v = chosen(e, t, choice);
+      if v == null {
+        return true;
+      }
+      todo += [v!];
+    } else if !default_parts(e, t, stored, todo) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Data::default_parts`: adds to `parts` the records and enums the default of record `d` is made
+// of, those of the fields that may not be null and declare no value; false when a field has no
+// default at all (`@FR-D-NoRef`).  With `stored`, a field whose declared value is computed counts too.
+fn default_parts(e: el::El, d: integer, stored: boolean, parts: &vector<integer>) -> boolean {
+  for a in el::def(e, d).attributes {
+    declared = a.value[0] ?? ir::NdNull;
+    own = !(declared is NdNull) || a.constant || a.hidden;
+    if own && !(stored && !a.constant && !a.hidden && el_schema::fold_declared_default(e, declared) == null) {
+      continue;
+    }
+    if !parts_of(e, a.typedef[0] ?? ir::TyVoid, parts) && !own {
+      return false;
+    }
+  }
+  true
+}
+
+fn parts_of(e: el::El, t: ir::TypeT, parts: &vector<integer>) -> boolean {
+  match t {
+    TyEnum { n } => {
+      if declared_enum(e, n) {
+        parts += [n];
+      }
+    },
+    TyReference { n, dep } => {
+      if dep.contains(el_types::MARKER) {
+        return false;
+      }
+      if n >= 0 && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) {
+        parts += [n];
+      }
+    },
+    TyTuple { elems } => {
+      for m in elems {
+        if !parts_of(e, m, parts) {
+          return false;
+        }
+      }
+    },
+    _ => {}
+  }
+  true
+}
+
+// `typedef::record_default_variants`: gives every enum's row the tag of the variant it defaults
+// to, which the run time writes wherever a value that may not be null is given none.
+pub fn record_default_variants(e: el::El) {
+  for df in e.b.data.definitions {
+    if df.def_type == el::DT_ENUM && df.known_type >= 0 && df.known_type < len(e.b.types) && !df.name.starts_with("__") {
+      e.b.types[df.known_type].default_tag = (default_variant(e, df#index, stored: true) + 1) & 255;
+    }
+  }
+}

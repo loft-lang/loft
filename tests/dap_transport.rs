@@ -382,6 +382,34 @@ fn launch_runs_to_termination_and_streams_output() {
     let _ = fa::remove_file(&path);
 }
 
+/// A program that fails is no clean end: the message on the `stderr` category, then an exit code
+/// that is not zero (loft#3199).
+#[test]
+fn a_failed_program_says_so_and_exits_nonzero() {
+    let mut d = Dap::start();
+    d.handshake();
+    let path = d.launch(
+        "fails",
+        "fn main() {\n  assert(1 > 2, \"too few\");\n}\n",
+        false,
+    );
+
+    d.configuration_done();
+    let out = d.recv_event("output");
+    assert_eq!(field_str(&out, "category").as_deref(), Some("stderr"));
+    let said = field_str(&out, "output").unwrap_or_default();
+    assert!(
+        said.starts_with("assertion failed: too few at "),
+        "the message and its place: {said}"
+    );
+    let exited = d.recv_event("exited");
+    assert_eq!(field_i64(&exited, "exitCode"), Some(1));
+    let _ = d.recv_event("terminated");
+
+    d.disconnect();
+    let _ = fa::remove_file(&path);
+}
+
 // ── D2 — stopOnEntry pauses before the first statement ───────────────────────────────
 #[test]
 fn stop_on_entry_pauses_at_entry() {

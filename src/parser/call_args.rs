@@ -316,6 +316,7 @@ impl Parser {
                 && !scalar_place
                 && !callref_place
                 && !Self::is_addressable(&actual_code, &self.data)
+                && !self.place_in_a_capture(&actual_code)
                 // A closure's capture is the variable it names (`@FR-L-CapHeap`), read whole out
                 // of the record: a place, as the variable is outside the closure (P17-G6).  A
                 // NULLABLE pointee is refused below, with its reason.

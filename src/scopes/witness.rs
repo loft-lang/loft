@@ -1324,7 +1324,7 @@ fn collect_view_bases(
 /// (`sa!.f` reads `f` off the null check's block, `(if c { a } else { b }).f`) is rooted at
 /// every local that operand can deliver; `through_blocks` false stops there.  A chain over any
 /// other operand (a call's answer) names no local.
-fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<u16>) {
+pub(crate) fn projection_roots(n: &Value, data: &Data, through_blocks: bool, out: &mut Vec<u16>) {
     match n.unspan() {
         Value::Var(b) => out.push(*b),
         // The child record an out-of-line field names is in its host's store (`@FR-L-OutOfLine`).

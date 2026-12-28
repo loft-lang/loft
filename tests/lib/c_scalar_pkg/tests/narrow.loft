@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Num, @F92 — a C function's result narrower than `int` keeps its sign: read whole, -300
+// answered by a `short` would be 65236.
+//
+// @falsified-at: none — written for loft in loft; the Rust compiler answered right when it was added.
+// CHANNEL: the values, at the ends of each range.
+use c_scalar_pkg::*;
+
+fn main() {
+  assert_eq(native_low16(65236), -300, "16 bits");
+  assert_eq(native_low16(32767), 32767, "the highest of 16");
+  assert_eq(native_low16(32768), -32768, "the lowest of 16");
+  assert_eq(native_low16(65535), -1, "minus one");
+  assert_eq(native_low8(251), -5, "8 bits");
+  assert_eq(native_low8(127), 127, "the highest of 8");
+  assert_eq(native_low8(128), -128, "the lowest of 8");
+}

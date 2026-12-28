@@ -61,7 +61,7 @@
 
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
-use crate::live_buffer::{is_null, live_buffer_verdict};
+use crate::live_buffer::{answer_buffer, is_null, live_buffer_verdict};
 use crate::use_analysis::{slots_written_here, writes_slot_here};
 
 /// The slots a piece of code may write, gathered in one walk ([`slots_written_here`]): what
@@ -342,11 +342,11 @@ fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: L
     let mut buffers: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
         if let Value::Set(_, val) = n
-            && let Value::Call(_, args) = tail(val)
-            && let Some(Value::Var(b)) = args.last().map(Value::unspan)
-            && !buffers.contains(b)
+            && let Value::Call(f, args) = tail(val)
+            && let Some(b) = answer_buffer(data, *f, args)
+            && !buffers.contains(&b)
         {
-            buffers.push(*b);
+            buffers.push(b);
         }
         false
     });
@@ -465,8 +465,8 @@ impl SlotWrites {
         for (i, st) in top.iter().enumerate() {
             st.any_node(&mut |node| {
                 if let Value::Set(slot, val) = node
-                    && let Value::Call(_, args) = tail(val)
-                    && let Some(buf) = args.last().and_then(var_of)
+                    && let Value::Call(f, args) = tail(val)
+                    && let Some(buf) = answer_buffer(data, *f, args)
                 {
                     sw.first_bind.entry((*slot, buf)).or_insert(i);
                 }
@@ -492,7 +492,7 @@ impl SlotWrites {
                 self.nulls.entry(slot).or_default().push(at);
             }
             Value::Set(_, val) => match tail(val) {
-                Value::Call(_, args) if let Some(buf) = args.last().and_then(var_of) => {
+                Value::Call(f, args) if let Some(buf) = answer_buffer(data, *f, args) => {
                     self.binds.entry(slot).or_default().insert(buf);
                 }
                 _ => {
@@ -562,15 +562,15 @@ fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
     if let Some(found) = &walk.bindings
         && let Value::Set(v, val) = &*n
         && let Value::Call(f, args) = tail(val)
-        && let Some(Value::Var(b)) = args.last().map(Value::unspan)
-        && b != v
-        && !args[..args.len() - 1].iter().any(|a| a.reads_var(*b))
+        && let Some(b) = answer_buffer(walk.data, *f, args)
+        && b != *v
+        && !args[..args.len() - 1].iter().any(|a| a.reads_var(b))
         && !walk.data.def(*f).name().starts_with("Op")
     {
-        let live = state_at(&[], 0, None, up, *b, walk.data, walk.wide) == BufState::Live;
+        let live = state_at(&[], 0, None, up, b, walk.data, walk.wide) == BufState::Live;
         found.borrow_mut().push(Binding {
             v: *v,
-            b: *b,
+            b,
             f: *f,
             live,
         });
@@ -710,13 +710,11 @@ fn binding_call(op: &Value, v: u16, data: &Data, wide: bool) -> Option<(u32, u16
     let Value::Call(f, args) = tail(val) else {
         return None;
     };
-    let Some(Value::Var(b)) = args.last().map(Value::unspan) else {
-        return None;
-    };
-    if *x != v || *b == v || args[..args.len() - 1].iter().any(|a| a.reads_var(*b)) {
+    let b = answer_buffer(data, *f, args)?;
+    if *x != v || b == v || args[..args.len() - 1].iter().any(|a| a.reads_var(b)) {
         return None;
     }
-    Some((*f, *b))
+    Some((*f, b))
 }
 
 /// [`drop_live_buffer`]'s decision over one statement list: each guard `OpFreeRefIfDistinct`

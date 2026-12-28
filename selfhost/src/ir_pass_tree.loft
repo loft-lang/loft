@@ -116,8 +116,7 @@ pub fn call_def(v: ir::Node) -> integer {
 
 // `data.def(d).name()`
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // `Value::any_node` for a block of `name` (spans seen through).
@@ -298,6 +297,7 @@ pub fn renumber(n: ir::Node, from: integer, to: integer) -> ir::Node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renumber(inner, from, to) },
     NdIter { var, create, next, init } => ir::NdIter { var: if var == from { to } else { var }, create: renumber(create, from, to), next: renumber(next, from, to), init: renumber(init, from, to) },
     NdTupleGet { var, idx } => ir::NdTupleGet { var: if var == from { to } else { var }, idx: idx },
+    NdFnRefDnr { n: v } => ir::NdFnRefDnr { n: if v == from { to } else { v } },
     NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: if var == from { to } else { var }, idx: idx, inner: renumber(inner, from, to) },
     NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: if var == from { to } else { var }, t: [for x in t { ir_type_deps::renumber_type(x, from, to) }] },
     _ => n

@@ -15,6 +15,7 @@ use scope_tuple_members;
 use scope_backings;
 use scope_phase;
 use binds;
+use type_hooks;
 
 fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
   match val {
@@ -118,7 +119,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   arm_scoped: vector<integer> = [];
   kept: vector<integer> = [];
   for v in pre_inits {
-    if confined_to_one_arm(s, v, t_val, f_val, f) {
+    if confined_to_one_arm(s, b, v, t_val, f_val, f) {
       arm_scoped += [v];
     } else {
       kept += [v];
@@ -354,9 +355,15 @@ fn arm_bind_find(n: ir::Node, v: integer, out: vector<ir::Node>) {
   bind_find(n, v, true, out);
 }
 
-fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {
+// The holder of a call's answer, declared in the arm by the parser (`declared_in_its_block`,
+// loft#3288), is an owner like a local the program wrote.
+fn holds_answered_record(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
+  scope_fn::has(f.inline_refs, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
+}
+
+fn confined_to_one_arm(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {
   total = scope_scan::get(s.mentions, v);
-  if total <= 0 || scope_fn::has(s.sunk, v) || scope_fn::is_compiler_generated(f, v) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
+  if total <= 0 || scope_fn::has(s.sunk, v) || (scope_fn::is_compiler_generated(f, v) && !holds_answered_record(b, f, v)) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
     return false;
   }
   in_t = scope_phase::mentions_of(t_val, v);
@@ -370,7 +377,7 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
     return false;
   }
   if (env_variable("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE") ?? "") == ""
-    && ((in_t > 0 && !arm_opens_scope(s, v, t_val, f)) || (in_f > 0 && !arm_opens_scope(s, v, f_val, f)))
+    && ((in_t > 0 && !arm_opens_scope(s, b, v, t_val, f)) || (in_f > 0 && !arm_opens_scope(s, b, v, f_val, f)))
   {
     return false;
   }
@@ -393,16 +400,17 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
 }
 
 // `@FR-H-Drop`'s scope-end clause (`loft#2759`).
-fn arm_opens_scope(s: scope_scan::Scopes, v: integer, arm: ir::Node, f: ir::Function) -> boolean {
+fn arm_opens_scope(s: scope_scan::Scopes, b: ir::Bundle, v: integer, arm: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(arm) {
     NdBlock => true,
-    NdIf { cond, t, f: fb } => scope_phase::mentions_of(cond, v) == 0 && confined_to_one_arm(s, v, t, fb, f),
+    NdIf { cond, t, f: fb } => scope_phase::mentions_of(cond, v) == 0 && confined_to_one_arm(s, b, v, t, fb, f),
     _ => false
   }
 }
 
 fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_assigned_vars(s, inner, result); return; }, _ => {} }
+  match val {
     NdSet { var, inner } => {
       r = scope_scan::mapped(s, var);
       if !scope_fn::has(result, r) {
@@ -447,7 +455,8 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
 // pre-init declares (loft#2636).  A nested `if`'s test is walked too: a guarded match arm binds
 // in its test (`@FR-M-Once`).
 fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_first_ref_vars(s, inner, f, result); return; }, _ => {} }
+  match val {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       ready = true;
@@ -487,7 +496,8 @@ fn dead(s: scope_scan::Scopes, v: integer) -> boolean {
 }
 
 fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
-  match scope_fn::unspan(val) {
+  match val { NdSpan { inner } => { find_split_first_vars(s, inner, f, result); return; }, _ => {} }
+  match val {
     NdSet { var: ov } => {
       m = scope_scan::get(s.var_mapping, ov);
       deps_ready = true;

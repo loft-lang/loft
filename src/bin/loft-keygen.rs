@@ -45,7 +45,7 @@ use std::path::Path;
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let args = loft::file_access::command_line();
     // `-h`/`--help` ANYWHERE prints help and exits 0 — BEFORE dispatch.  Without
     // this, `loft-keygen generate --help` fell through to `cmd_generate` (which
     // ignored its args) and *generated a keypair* instead of showing help, and a

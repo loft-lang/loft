@@ -125,8 +125,8 @@ fn score_solid(s: const Solid, bonus: integer) -> integer {
     pt2 = Pt { x: x + bonus, ..pt };
     step = fn(k: integer) -> integer { pt.x + pt.y + k };
     outer = fn(k: integer) -> integer { step(k) };
-    step = fn(k: integer) -> integer { pt2.x + pt2.y + k };
-    combined = outer(narrowed) + step(0);
+    step2 = fn(k: integer) -> integer { pt2.x + pt2.y + k };
+    combined = outer(narrowed) + step2(0);
     // W5b: explicit `return` wrapping a synchronous call with a heap-capturing closure.
     return run_fn(fn(z: integer) -> integer { len(tag) + z }, combined);
 }

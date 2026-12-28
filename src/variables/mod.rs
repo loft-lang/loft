@@ -4142,6 +4142,19 @@ impl Function {
         }
     }
 
+    /// The local that holds the vector a slice reads out of a call, named for its SITE as
+    /// [`Self::site_temp`] names a temp.  `slice#source1` starts with no `_`: it stands for a
+    /// local the program could have written (`v = made(); v[0..2]`), and owns as one does.
+    pub fn slice_source(&mut self, site: (u32, u32), tp: &Type, lexer: &mut Lexer) -> u16 {
+        const FAMILY: &str = "slice#source";
+        let count = self.subject_sites.keys().filter(|k| k.0 == FAMILY).count() as u16;
+        let nr = *self
+            .subject_sites
+            .entry((FAMILY, site.0, site.1))
+            .or_insert(count + 1);
+        self.add_variable(VarName::written(&format!("{FAMILY}{nr}")), tp, lexer)
+    }
+
     /// loft#2326 — `v` is a match capture pass 1 bound at `Unknown` (its subject's enum not
     /// declared yet); pass 2 types it by its field ([`Self::unique`]).
     pub fn mark_blind_capture(&mut self, v: u16) {
@@ -5346,6 +5359,16 @@ impl Function {
         self.variables[var_nr as usize].argument = true;
         self.variables[var_nr as usize].defined = true;
         self.variables[var_nr as usize].stack_allocated = true;
+    }
+
+    /// No variable is a parameter: what a function made of a part of this one's body starts from.
+    pub fn no_arguments(&mut self) {
+        for v in &mut self.variables {
+            if v.argument {
+                v.argument = false;
+                v.stack_allocated = false;
+            }
+        }
     }
 
     /// @PLN104 — renumber a FRAME variable `from` → `to` through every variable's
@@ -7562,6 +7585,12 @@ impl Function {
         self.variables[v as usize].captured = true;
     }
 
+    /// No closure of this function keeps `v`: the one that does went to another function with a
+    /// part of the body (`scopes::arm_bodies`).
+    pub fn not_captured(&mut self, v: u16) {
+        self.variables[v as usize].captured = false;
+    }
+
     /// `LOFT_TRACE_VARFLAGS=<name>|*` — which line set a variable flag the image carries
     /// (`skip_free`, `value_const`, `inline_ref`, `captured`, `user_named`, `user_appended`,
     /// `copy_bound`): the flags `LOFT_REPORT_STATE` compares.  The function enclosing the
@@ -7859,6 +7888,30 @@ impl Function {
                 var.user_appended = false;
                 var.value_const = false;
                 var.type_def = var.type_def.without_deps();
+            }
+        }
+    }
+
+    /// The locals `code` does not name went with a part of the body to another function
+    /// (`scopes::arm_bodies`), and what the parser marked on them went too: the table keeps their
+    /// numbers alone.
+    pub fn retire_unnamed(&mut self, code: &Value) {
+        let mut named = vec![false; self.variables.len()];
+        code.walk(&mut |n| {
+            if let Some(v) = n.frame_var()
+                && let Some(slot) = named.get_mut(v as usize)
+            {
+                *slot = true;
+            }
+        });
+        for (var, named) in self.variables.iter_mut().zip(named) {
+            if !named && !var.argument {
+                var.user_named = false;
+                var.user_appended = false;
+                var.value_const = false;
+                // (No pass may take it for a local of its type: a closure record nothing here
+                // builds reads as one that borrows its captures.)
+                var.type_def = crate::data::I32.clone();
             }
         }
     }

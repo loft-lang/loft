@@ -23,7 +23,7 @@ or more operands.  A chain the AUTHOR parenthesised with a default after it is
 read without its brackets (`Parser::open_coalesce_group`), so it is the same chain; the same switch
 keeps them.  One with a `return`, `break` or `continue` in it keeps its brackets, and any other
 chain that hands the parser a hoisted subject is right-associated in the SCOPES pass
-(**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's destination gate, the bisect step for that).  A hoist that holds a whole LOCAL rather
+(**`LOFT_NO_COALESCE_REASSOC=1`** keeps the destination gate (`@FR-G-Assoc`), the bisect step for that).  A hoist that holds a whole LOCAL rather
 than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
 as that local, so the destination copies it as `(B-Copy)` says
 (`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
@@ -52,6 +52,10 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+the list it came from after `e` is written, and its store is released twice
+(`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
 only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
 body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
@@ -59,7 +63,8 @@ where the return site made its free conditional on the store not being the one r
 temp whose record the returned local took runs the hook the caller runs again.  **`LOFT_NO_BUFFER_HOOK_SCOPE=1`** lets a call's vector buffer run its hook at the function's
 end over a binding whose own block has ended (`if c { w = mkv(); }`): that binding ran the hook
 at its block's end and emptied the vector, so the second run releases nothing, and it names a
-local outside its block.  Each is the
+local outside its block; the same in front of the call that fills the buffer, where the binding
+does not exist yet (`if c { return []; } return f() ?? [S { .. }];`).  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
 **`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store
@@ -203,6 +208,13 @@ writes it, so `return <call>` binds the answer to a local the scope frees and co
 again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
+
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
 
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value

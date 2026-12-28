@@ -36,8 +36,10 @@ impl Parser {
         let mut arms = Vec::new();
         while !self.lexer.peek_token("}") {
             let mut arm = Value::Null;
-            self.expression(&mut arm);
+            let answers = self.expression(&mut arm);
             if arm != Value::Null {
+                // An arm is a statement: what it answers, nothing reads.
+                self.held_discard(&mut arm, &answers);
                 arms.push(arm);
             }
             self.lexer.has_token(";");
@@ -61,8 +63,56 @@ impl Parser {
                 });
             }
             self.reject_unsound_parallel_captures(&arms, &enclosing);
+            self.reject_leaving_an_arm(&arms);
         }
         *code = Value::Parallel(arms);
+    }
+
+    /// `@FR-C-Arms` — the block ends when every arm has ended, so an arm leaves neither the
+    /// function nor a loop around the block: a `return` in it, and a `break` or `continue` of
+    /// such a loop, is refused.
+    fn reject_leaving_an_arm(&mut self, arms: &[Value]) {
+        fn walk(
+            n: &Value,
+            loops: u16,
+            at: &mut crate::lexer::Position,
+            out: &mut Vec<(&'static str, &'static str, crate::lexer::Position)>,
+        ) {
+            match n {
+                Value::Span(b) => {
+                    let around = std::mem::replace(at, b.0);
+                    walk(&b.1, loops, at, out);
+                    *at = around;
+                    return;
+                }
+                // (The statements after it stand on this line.)
+                Value::Line(l) => at.line = *l,
+                Value::Return(_) => out.push(("return", "the function", *at)),
+                Value::Break(l) if *l >= loops => out.push(("break", "a loop", *at)),
+                Value::Continue(l) if *l >= loops => out.push(("continue", "a loop", *at)),
+                // An inner block refuses its own arms.
+                Value::Parallel(_) => return,
+                _ => {}
+            }
+            let loops = loops + u16::from(matches!(n, Value::Loop(_)));
+            n.for_each_child(&mut |c| walk(c, loops, at, out));
+        }
+        let mut found = Vec::new();
+        for arm in arms {
+            let mut at = *self.lexer.pos();
+            at.pos = 1;
+            walk(arm, 0, &mut at, &mut found);
+        }
+        for (word, what, at) in found {
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "`{word}` leaves {what} around this `parallel` block from inside one of its arms — \
+                 the block waits for every arm, so an arm ends by reaching its own end: put what \
+                 the arm skips in the `else` of an `if`, or `{word}` after the block"
+            );
+        }
     }
 
     /// Soundness floor for `parallel {}` (plan-57 Bug 2).  An arm runs in an
@@ -151,8 +201,11 @@ impl Parser {
             }
             // In-place / element / field mutation hides the host in args[0].
             Value::Call(d, args) => {
-                if is_mutating_op(self.data.def(*d).name())
-                    && let Some(host) = args.first().and_then(Value::base_var)
+                let name = self.data.def(*d).name();
+                // A copy writes into its second operand and reads the first.
+                let into = usize::from(name == "OpCopyRecord");
+                if is_mutating_op(name)
+                    && let Some(host) = args.get(into).and_then(Value::base_var)
                 {
                     self.note_mutation(host, encl, out);
                 }

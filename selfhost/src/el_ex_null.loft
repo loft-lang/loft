@@ -17,6 +17,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_schema;
+use el_default;
 use el_convert;
 use frame;
 use el_length;
@@ -146,7 +147,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // A text local is tested where it stands; the result borrows it (`["t"]`).
   if lhs is TyText {
     d_text = el_types::base(d.tp) is TyText || d.tp is TyNull;
-    d_code = if d.tp is TyNull && !e.first_pass { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
+    d_code = if d.tp is TyNull { el::cl(e, "OpConvTextFromNull", []) } else { d.code };
     match x.code {
       NdVar { n: tv } => {
         // (A default that never finishes, a labelled `i#break`, fits too.)
@@ -398,16 +399,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     te = match lhs { TyTuple { elems } => elems, _ => [] };
     xc = x.code;
     xtp = lhs;
-    vec_elem = calls(e, el_ir::unspan(xc), "OpGetVector") || calls(e, el_ir::unspan(xc), "OpGetVectorNullable") || calls(e, el_ir::unspan(xc), "OpVectorRef") || calls(e, el_ir::unspan(xc), "OpVectorRefNullable");
-    if len(te) > 0 && vec_elem {
-      utd = el_types::tuple_def_of(e, [for m in te { el_types::without_deps(m) }]);
-      if utd >= 0 {
-        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(xc), utd, te, force_p1: true);
-        if ub != null {
-          xc = el_ir::respan(xc, ub!.code);
-          xtp = ub!.tp;
-        }
-      }
+    ube = unbox_tuple_element(e, vars, xc, te);
+    if ube != null {
+      xc = ube!.code;
+      xtp = ube!.tp;
     }
     dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
     if dc_t == null {
@@ -859,7 +854,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
       nm = el_types::elem_name(e, inner);
       // (loft#899: the read declares its vector here — `vector_def` — where nothing declared it,
       // for any element it names; a refused read registers it first.)
-      if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
+      if nm != "" && el_schema::wrapper_def_of(e, inner, nm) < 0 {
         // (At the lexer's place once the cast is read, the token after its `>`; `vector_def`
         // registers no store type of its own, a narrow element's either.)
         ci = at;
@@ -1531,7 +1526,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     if b is TyVector {
       nrin = match b { TyVector { inner: nri2 } => nri2, _ => ir::TyVoid };
       nrnm = el_types::elem_name(e, nrin);
-      if nrnm != "" && el_schema::wants_vector_def(e, nrnm) {
+      if nrnm != "" && el_schema::wants_vector_def(e, nrnm, nrin) {
         el_schema::make_vector_def(e, nrin, nrnm, ir::Position { file: e.file, line: 1, pos: 3 }, true);
       }
       // (loft#2567: the default is a fresh expression — it never takes the subject chain's
@@ -1554,7 +1549,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       kw = ir::NdVar { n: kvb };
       return coalesce_with(e, vars, x, ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct));
     }
-    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, D-Enum).
+    // A plain enum defaults to its first-declared variant (`build_default`'s enum arm, `@FR-D-Enum`).
     match b {
       TyEnum { n: pen, is_ref: per } => {
         if !per && pen >= 0 {
@@ -1563,16 +1558,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       },
       _ => {}
     }
-    // A struct enum defaults to its first-declared variant with its fields at their defaults
+    // A struct enum defaults to the first variant that has a default, its fields at theirs
     // (`build_default`'s enum arm): `x?` is `x ?? <that variant>`.
     sen = el_types::struct_enum_def(b);
     if sen >= 0 {
-      first = -1;
-      for vdef in e.b.data.definitions {
-        if first < 0 && vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == sen {
-          first = vdef#index;
-        }
-      }
+      sdv = el_default::default_variant(e, sen);
+      first = if sdv < 0 { -1 } else { el::variant_of(e, sen, el::def(e, sen).attributes[sdv]!.name) };
       if first >= 0 {
         return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
       }
@@ -1606,6 +1597,15 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if !e.first_pass && nn_field != "" && !(x.tp is TyOptional) {
     el::diag_warn(e, "redundant-present", at, "Redundant `!` — '{nn_field}' is 'not null', so it is never absent");
   }
+  match el_types::base(x.tp) {
+    TyTuple { elems } => {
+      ubp = unbox_tuple_element(e, vars, x.code, elems);
+      if ubp != null {
+        x = ubp!;
+      }
+    },
+    _ => {}
+  }
   b = el_types::base(x.tp);
   // `@FR-F-Order` — a `τ?` whose `τ` is declared further down is unknown inside its `?` on
   // the first pass, as a wholly unknown subject is above: the second pass reads it.
@@ -1620,7 +1620,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if record {
     // Any record subject — a local, a slot, a call's answer, a field or an element — is tested
     // where it stands or held in an `_ncr_N` first (below), as `handle_present`'s record arm does.
-  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !el_convert::struct_enum(b) {
+  } else if !el_convert::plain_scalar(b) && !(b is TyVector) && !keyed_kind(b) && !(b is TyText) && !(b is TyFunction) && !(b is TyTuple) && !el_convert::struct_enum(b) && !el_convert::plain_enum(b) {
+    // (An enum without fields is tested by its own truth, `OpConvBoolFromEnum`.)
+    // (A tuple is absent where every member is null, `present_check`'s tuple arm.)
     // (A function value is tested by its definition's number.)
     // (A text is tested by its own truth, `OpConvBoolFromText`, its read made nullable as a
     // scalar's is.)
@@ -1753,6 +1755,21 @@ pub fn ncr_type(e: el::El, subject: ir::Node, b: ir::TypeT, held: integer) -> ir
     NdCall { def_nr } => if heap && !starts_with(el::def(e, def_nr).name, "Op") && loft_defined(el::def(e, def_nr)) { el_types::without_deps(b) } else { b },
     _ => b
   }
+}
+
+// A vector's tuple element read as the stack tuple, its members borrowing the vector; null where
+// `code` reads no element, or the tuple has no record yet.
+fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems: vector<ir::TypeT>) -> Ex? {
+  u = el_ir::unspan(code);
+  if len(elems) == 0 || !(calls(e, u, "OpGetVector") || calls(e, u, "OpGetVectorNullable") || calls(e, u, "OpVectorRef") || calls(e, u, "OpVectorRefNullable")) {
+    return null;
+  }
+  td = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+  if td < 0 {
+    return null;
+  }
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, u, td, elems, force_p1: true);
+  if ub == null { null } else { ex(el_ir::respan(code, ub!.code), ub!.tp) }
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.

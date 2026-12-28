@@ -6383,8 +6383,7 @@ impl Parser {
         // `base()`, `c?` on a `&vector<T>?` was refused with "`&vector<T>?` has no default".
         let base = ctp.peel_link().clone();
         // The single well-definedness check (the home `S{}` shares): a bare reference,
-        // or a record with an un-defaulted non-null field or a bare enum field with no
-        // explicit choice, has no default.  `x?` needing one there is a COMPILE error —
+        // or a record with an un-defaulted non-null field whose type has no default, has none.  `x?` needing one there is a COMPILE error —
         // a static check, consistent with "no runtime errors ever" (@C80).  `x?` is new
         // syntax (no program relies on it), so this always fires when the base lacks a
         // default; the message names the culprit and the remedy.
@@ -6642,17 +6641,13 @@ impl Parser {
             }
             // Collections are handled by the caller via `pending_default_src` (parsed
             // in-context), never here — see `handle_default_fallback`.
-            // An enum defaults to its first-defined variant (a marked default variant
-            // would override — arc B; no marker exists yet).  `emit_variant_value`
-            // handles both a unit enum (the discriminant) and a struct-enum (an
-            // allocated variant record with its own fields defaulted).
+            // @FR-D-Enum — `emit_variant_value` handles both a unit enum (the discriminant)
+            // and a struct-enum (an allocated variant record with its own fields defaulted).
             Type::Enum(enum_nr, _, _) => {
-                let first = self.data.attr_name(*enum_nr, 0);
-                if first.is_empty() {
-                    return None;
-                }
+                let variant = self.data.default_variant(*enum_nr)?;
+                let name = self.data.attr_name(*enum_nr, variant);
                 let mut v = Value::Null;
-                let t = self.emit_variant_value(*enum_nr, &first, &mut v);
+                let t = self.emit_variant_value(*enum_nr, &name, &mut v);
                 Some((v, t))
             }
             // A TYPE VARIABLE has no default of its own.  `construct_default` is a
@@ -7295,8 +7290,8 @@ impl Parser {
                 //    the checked `as τ?` (value or null) or the assert-or-default `as τ ?? d`. A
                 //    `?? d` immediately after IS that form — allowed, and typed `τ?` so the `??`
                 //    discharges it (mirrors the DN4 narrowing `coalesced` rule above).
-                // `@FR-D-NoEnumF` — `text as T` asserts the parse produces a T; a field it can leave
-                // without a value (a bare enum with no default) makes that unprovable, so the
+                // `@FR-D-Enum` — `text as T` asserts the parse produces a T; a field it can leave
+                // without a value (an enum with no default) makes that unprovable, so the
                 // asserting cast is refused and the checked `as T?` named — it answers null.
                 if !self.first_pass
                     && !nullable_cast

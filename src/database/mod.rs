@@ -11,6 +11,10 @@ mod equality;
 mod field_groups;
 mod image_sound;
 mod layout_parse;
+#[cfg(paged_store)]
+mod paged_nulls;
+#[cfg(paged_store)]
+pub(crate) use paged_nulls::LostNulls;
 mod release;
 pub use release::{Release, version_triple};
 mod upgrade;
@@ -116,6 +120,24 @@ pub enum VarValueSnapshot {
     Other(String),
 }
 
+/// The numbers a declared integer type has, where its storage codes more ([`Field::range`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumberRange {
+    pub low: i64,
+    pub high: i64,
+    /// What a list's element of the type holds when nothing gave it a value: the wide null for a
+    /// `T?`, else the type's default, 0 or the bound nearest to it (`@FR-E-Uncomp-NN`).
+    pub absent: i64,
+}
+
+impl NumberRange {
+    /// Whether `n` is a number of the type.
+    #[must_use]
+    pub fn holds(&self, n: i64) -> bool {
+        self.low <= n && n <= self.high
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub name: String,
@@ -156,6 +178,21 @@ pub struct Field {
     /// (`Stores::eq_content`).  Carried like `nullable`, never RENDERED, so the @PLN97 layout
     /// identity is untouched.  Set by `typedef::fill_all` once every target has its row.
     pub target: u16,
+    /// `@FR-L-Narrow-Spare` — the lowest and highest number the field's DECLARED type has, where
+    /// that is less than its storage codes (`limit(0, 100)` in one byte); for a vector field the
+    /// same of its elements.  What a program assigns is held to the range by the parser; a number
+    /// read from a document has only this row to be held to ([`Stores::number_fits`]).  Carried
+    /// like `nullable`, never RENDERED.
+    pub range: Option<NumberRange>,
+    /// `@FR-L-Upgrade-Null` — which elements of a collection field were DECLARED nullable: bit
+    /// `n` for those `n + 1` levels in (`vector<integer?>` is 1, `vector<vector<text?>>` is 2),
+    /// eight levels at most.  A collection's row does not say it, for the reason `nullable`
+    /// gives.  Carried like `nullable`, never RENDERED.
+    pub elem_null: u8,
+    /// `@FR-L-Upgrade-Null` — whether the declared default is one the program computes
+    /// (`integer = $.id * 10`), which no loader that reads page by page can write.  Carried like
+    /// `nullable`, never RENDERED.
+    pub computed: bool,
     pub(self) other_indexes: Vec<u16>, // For now only fields on the same record
 }
 
@@ -235,6 +272,9 @@ impl Field {
             default: Self::default_from_wire(default),
             nullable,
             target,
+            range: None,
+            elem_null: 0,
+            computed: false,
             other_indexes,
         }
     }
@@ -719,6 +759,10 @@ pub struct Stores {
     /// `@PLN226` (`@FR-F-Read-Ref`) — what the top-level text read in progress knows about
     /// places and references; `None` outside one.
     read_refs: Option<structures::ReadRefs>,
+    /// The declared range ([`Field::range`]) of the field a document's value is being read into,
+    /// for the number it holds or the elements of its list.  Only such a field sets one, and
+    /// nothing under it is a record, so there is never an outer one to come back to.
+    pub(crate) read_range: Option<NumberRange>,
     /// `@PLN226` — what this run has reported once and its store timeline ([`RunDiagnostics`]).
     pub(crate) run: RunDiagnostics,
     /// `@PLN226` — the render in progress (`format::RenderState`).
@@ -1023,6 +1067,7 @@ impl Clone for Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_range: None,
             wired: self.wired.clone(),
             bridge_labels: self.bridge_labels.clone(),
             bt_hints: crate::btree::WalkHints::default(),
@@ -1926,6 +1971,7 @@ impl Stores {
             host_state: std::ptr::null_mut(),
             claim_log: None,
             read_refs: None,
+            read_range: None,
             wired: std::sync::Arc::new(()),
             bridge_labels: std::sync::Arc::default(),
             bt_hints: crate::btree::WalkHints::default(),

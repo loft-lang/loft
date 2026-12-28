@@ -36,11 +36,11 @@ pub struct TrState {
   pub keys: vector<text>,
   pub names: vector<text>,
   pub order: vector<text>,
-  pub protos: text,
-  pub bodies: text,
+  pub protos: vector<text>,
+  pub bodies: vector<text>,
 }
 
 pub fn no_state() -> TrState {
-  TrState { parents: [], groups: [], members: [], zeros: [], seals: [], keys: [], names: [], order: [], protos: "", bodies: "" }
+  TrState { parents: [], groups: [], members: [], zeros: [], seals: [], keys: [], names: [], order: [], protos: [], bodies: [] }
 }
 

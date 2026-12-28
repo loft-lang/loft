@@ -700,7 +700,7 @@ impl Parser {
     /// retbuf); Phase B then patches each direct caller to push the retbuf arg.  A must run
     /// before B (callers need the promoted signature).  Runs post-pass-2, pre-`scopes::check`,
     /// so the added work-text delivery/frees are woven in by the normal scope pass.
-    pub(crate) fn targeted_tret_promotion(&mut self) -> Vec<u32> {
+    pub(crate) fn targeted_tret_promotion(&mut self, round: u16) -> Vec<u32> {
         // v1 SCOPE — promote only the class Phase A/B lower correctly on BOTH backends:
         // an **owned-by-value** text return (the fn-ref-call / built-local #568 tail) on a
         // def that is CALLED directly.  Defer, with a loud log, the classes that need more
@@ -743,8 +743,21 @@ impl Parser {
         // callers of exactly the defs whose signature actually changed.
         self.force_tret = promote.iter().copied().collect();
         for &d in &promote {
+            let before = self.data.def(d).attributes.len();
+            let borrows = self.data.def(d).returned.depend();
             self.promote_text_return_def(d);
+            if self.data.def(d).attributes.len() > before {
+                let late = crate::data::LateText {
+                    round,
+                    attr: before as u16,
+                    borrows,
+                };
+                self.data.late_text.insert(d, late);
+            }
         }
+        // A function of another file that got its buffer in this round gets it back here, so its
+        // callers take it where the whole build's do.
+        self.force_tret.extend(self.data.give_late_text(round));
         self.patch_tret_callers()
     }
 
@@ -776,6 +789,14 @@ impl Parser {
                 continue;
             }
             callers.push(c);
+            if self.data.is_generic_template(c) {
+                let def = self.data.def(c);
+                let before = (def.code().clone(), def.variables().clone());
+                self.data
+                    .templates_before_late_text
+                    .entry(c)
+                    .or_insert(before);
+            }
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,

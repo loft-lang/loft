@@ -188,6 +188,25 @@ impl Parser {
         self.convert_store_as(code, is_type, should, ctx)
     }
 
+    /// The work-ref that carries a link to a place, for a `&` parameter.
+    ///
+    /// In a lambda it is numbered apart from the `__ref_N` that hold values: pass 1 reads a
+    /// captured record as a local and pass 2 as a place in the closure record, so one pass takes
+    /// a carrier where the other links directly.  Counted together, the return buffer behind it
+    /// was `__ref_1` on one pass and `__ref_3` on the other.
+    fn link_carrier(&mut self, tp: &Type) -> u16 {
+        if self
+            .data
+            .def(self.context)
+            .label()
+            .starts_with("n___lambda_")
+        {
+            self.vars.work_refs_p2(tp, &mut self.lexer)
+        } else {
+            self.vars.work_refs(tp, &mut self.lexer)
+        }
+    }
+
     pub(super) fn convert_store_as(
         &mut self,
         code: &mut Value,
@@ -1305,6 +1324,10 @@ impl Parser {
         {
             return false;
         }
+        // Reported: `true` keeps the caller from a second refusal of the same value.
+        if Self::is_untyped_empty_literal(code, is_type) && self.refuses_empty_vector(should) {
+            return true;
+        }
         if self.slice_as_cursor(code, is_type, should) {
             return self.admit_unwrap == 0;
         }
@@ -1530,6 +1553,12 @@ impl Parser {
                 // base's null→sentinel coercion, not a second store: the OUTER target holds
                 // null, so @FR-N-Store's bare-null ask at the entry must not see the peeled
                 // base (`File { ref: null }` on an `i32?` field read as a narrow refusal).
+                // A tuple has no sentinel op: `f(t, null)` at a generic's `d: T?` passes the
+                // absent tuple.
+                if let Some(absent) = self.absent_tuple(inner) {
+                    *code = absent;
+                    return true;
+                }
                 self.convert_admitting(code, is_type, inner);
                 return true;
             }
@@ -1959,10 +1988,10 @@ impl Parser {
                 let viewed = Type::Optional(Box::new(
                     Type::Reference(struct_d, Deps::none()).with_deps_of(is_type),
                 ));
-                let view = self.vars.work_refs(&viewed, &mut self.lexer);
+                let view = self.link_carrier(&viewed);
                 self.vars.set_skip_free(view);
                 self.vars.mark_inline_ref(view);
-                let tmp = self.vars.work_refs(&held, &mut self.lexer);
+                let tmp = self.link_carrier(&held);
                 let absent = self.cl("OpRefIsNull", &[Value::Var(view)]);
                 let present = self.cl("OpNot", &[absent]);
                 let mint = self.cl("OpDatabase", &[Value::Var(tmp), kt.clone()]);
@@ -2008,7 +2037,7 @@ impl Parser {
                     );
                     let dense = Type::Reference(struct_d, Deps::none());
                     let sub = self.get_val(&dense, false, payload_pos, code.clone(), u32::MAX);
-                    let wv = self.vars.work_refs(&dense, &mut self.lexer);
+                    let wv = self.link_carrier(&dense);
                     self.vars.set_skip_free(wv);
                     *code = Value::Insert(vec![
                         v_set(wv, sub),
@@ -2207,7 +2236,7 @@ impl Parser {
                     // leaks (the p179 `&`-field-arg cell; the counter-
                     // coupling hazard, COMPILER.md).  Pass-1 IR is discarded,
                     // so the stamp's only lasting effect IS the poison.
-                    let wv = self.vars.work_refs(is_type, &mut self.lexer);
+                    let wv = self.link_carrier(is_type);
                     if !self.first_pass {
                         self.vars.set_skip_free(wv);
                         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's
@@ -2449,6 +2478,22 @@ impl Parser {
             )
     }
 
+    /// The type a text read as a list of `elem` names to the runtime: the list's own `list`, or,
+    /// where `elem` is a number whose declared range its storage does not say, the record that
+    /// wraps such a list, whose field carries the range (`@FR-L-Narrow-Spare`,
+    /// `Stores::text_shape`).
+    pub(super) fn text_list_type(&mut self, elem: &Type, list: u16) -> u16 {
+        let tp = Type::Vector(Box::new(elem.without_deps()), crate::data::Deps::none());
+        if crate::typedef::declared_range(&tp, &self.database, list).is_none() {
+            return list;
+        }
+        let wrapper = self.data.vector_def(&mut self.lexer, elem);
+        if self.data.def(wrapper).known_type() == u16::MAX {
+            crate::typedef::fill_database(&mut self.data, &mut self.database, wrapper);
+        }
+        self.data.def(wrapper).known_type()
+    }
+
     /// Record that this cast ALLOCATED its result, so the `as` handler hands back
     /// `should` as written instead of grafting the source's deps onto it.
     ///
@@ -2489,6 +2534,7 @@ impl Parser {
             return true;
         }
         let mut should_nr = self.data.type_def_nr(should);
+        let mut text_list = None;
         if let Type::Vector(c_tp, _) = should {
             let c_nr = self.data.type_def_nr(c_tp);
             // route through `vector_of` so narrow aliases
@@ -2497,8 +2543,13 @@ impl Parser {
             // fields.
             let tp = self.vector_of(c_tp);
             should_nr = self.data.check_vector(c_nr, c_tp, tp, self.lexer.pos());
+            if Self::cast_allocates(is_type, should) {
+                text_list = Some(self.text_list_type(c_tp, tp));
+            }
         }
-        let should_kt = if should_nr == u32::MAX {
+        let should_kt = if let Some(list) = text_list {
+            list
+        } else if should_nr == u32::MAX {
             u16::MAX
         } else {
             self.data.def(should_nr).known_type()

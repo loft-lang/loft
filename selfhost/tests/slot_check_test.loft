@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I61 — where a function's locals lie (`scope::assign_slots`): no two that live at once in the same
+// bytes, none in the arguments, none past what a slot can name, and no release of what a slot no
+// longer holds (`slot_check.loft`).  First that the check sees each of these, on placements made
+// wrong by hand; then that it sees none in the placement of every function of the kernels.
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// CHANNEL: the assertions; the kernels' images are what the harness wrote (LOFT_SELFHOST_KERNELS).
+use ir;
+use load;
+use scope;
+use slot_check;
+
+const NOWHERE = 65535;
+
+fn a_text() -> ir::TypeT { ir::TyText { dep: [] } }
+
+fn a_vector() -> ir::TypeT { ir::TyVector { inner: ir::TyFloat, dep: [] } }
+
+fn local(name: text, tp: ir::TypeT, scope: integer = 1, argument: boolean = false) -> ir::Variable {
+  ir::Variable { name: name, type_def: [tp], argument: argument, owner_witness: NOWHERE, rebind_orig: NOWHERE, scope: scope, stack_pos: NOWHERE }
+}
+
+fn read(v: integer) -> ir::Node { ir::NdVar { n: v } }
+
+fn set(v: integer) -> ir::Node { ir::NdSet { var: v, inner: ir::NdInt { n: 1 } } }
+
+fn block_of(scope: integer, ops: vector<ir::Node>) -> vector<ir::Block> {
+  [ir::Block { name: "test", operators: ops, result: [ir::TyVoid], scope: scope, var_size: 0 }]
+}
+
+// One after the other: the first local is done before the second begins.
+fn in_turn() -> vector<ir::Node> { [set(0), read(0), set(1), read(1)] }
+
+fn at_once() -> vector<ir::Node> { [set(0), set(1), read(0), read(1)] }
+
+// What the check says with the locals placed at `at`; where `at` is empty, as the allocator does.
+fn told(locals: vector<ir::Variable>, ops: vector<ir::Node>, at: vector<integer>) -> text {
+  f = ir::Function { name: "n_t", file: "t.loft", variables: locals, names: [], inline_refs: [] };
+  code = ir::NdBlock { block: block_of(1, ops) };
+  known = scope::ops_of(ir::Bundle { data: ir::Data { definitions: [], source: 1 } });
+  iv = scope::intervals(code, f, known);
+  if len(at) == 0 {
+    scope::assign_slots(f, iv, [], scope::local_start(f));
+  }
+  for p in at { f.variables[p#index].stack_pos = p; }
+  slot_check::fault(f, iv, [])
+}
+
+fn has(got: text, want: text) { assert(got.contains(want), "got `{got}`, want `{want}`"); }
+
+fn none(got: text) { assert(got == "", got); }
+
+#test
+fn test_a_local_lies_behind_the_arguments() {
+  takes = [local("a", ir::TyFloat, argument: true), local("x", ir::TyFloat)];
+  has(told(takes, [set(1), read(1)], [0, 8]), "`x` lies at 8, in the arguments, which end at 16");
+  none(told(takes, [set(1), read(1)], [0, 16]));
+  none(told(takes, [set(1), read(1)], []));
+}
+
+#test
+fn test_every_local_that_is_defined_has_a_slot() {
+  has(told([local("x", ir::TyFloat)], [set(0), read(0)], [NOWHERE]), "`x` is defined and has no slot");
+  none(told([local("x", ir::TyFloat)], [], [NOWHERE]));
+  has(told([local("x", ir::TyFloat)], [set(0), read(0)], [65528]), "`x` ends at 65536, past what a slot can name");
+  has(told([local("x", ir::TyFloat)], [set(0), read(0)], [12]), "does not align");
+}
+
+#test
+fn test_two_that_live_at_once_lie_apart() {
+  two = [local("x", ir::TyFloat), local("y", ir::TyFloat)];
+  has(told(two, at_once(), [8, 8]), "`x` and `y` live at once in the same bytes");
+  none(told(two, at_once(), [8, 16]));
+  none(told(two, in_turn(), [8, 8]));
+  none(told(two, at_once(), []));
+}
+
+// The release at the end of a local's life reads its slot as what the local was.
+#test
+fn test_a_slot_that_is_released_is_followed_by_its_like() {
+  has(told([local("t", a_text()), local("n", ir::TyFloat)], in_turn(), [8, 16]), "only one is released");
+  has(told([local("t", a_text()), local("v", a_vector())], in_turn(), [8, 8]), "in part of the same bytes");
+  has(told([local("t", a_text()), local("u", a_text())], in_turn(), [8, 16]), "in part of the same bytes");
+  none(told([local("t", a_text()), local("u", a_text())], in_turn(), [8, 8]));
+  none(told([local("t", a_text()), local("v", a_vector())], in_turn(), []));
+}
+
+// `x` is done before the loop's own `y` begins, and `y` begins again in the next pass.
+#test
+fn test_a_slot_is_not_shared_across_the_edge_of_a_loop() {
+  two = [local("x", ir::TyFloat), local("y", ir::TyFloat, scope: 2)];
+  ops = [set(0), read(0), ir::NdLoop { block: block_of(2, [set(1), read(1), ir::NdBreak { n: 0 }]) }];
+  has(told(two, ops, [8, 8]), "`x` and `y` share a slot across the edge of a loop");
+  none(told(two, ops, [8, 16]));
+  none(told(two, ops, []));
+}
+
+#test
+fn test_the_placement_of_every_kernel() {
+  dir = env_variable("LOFT_SELFHOST_KERNELS") ?? "";
+  n = 0;
+  for name in list_dir(dir) ?? [] {
+    if !name.ends_with(".store") { continue; }
+    b = load::load("{dir}/{name}");
+    assert(b != null, "the image of {name} opens");
+    ops = scope::ops_of(b!);
+    for d in b!.data.definitions {
+      if d.def_type != 1 || len(d.code) == 0 || d.code[0]! is NdNull { continue; }
+      iv = scope::intervals(d.code[0]!, d.variables, ops);
+      shared = scope::range_aliases(d.code[0]!, d.variables, ops);
+      scope::assign_slots(d.variables, iv, shared, scope::local_start(d.variables));
+      why = slot_check::fault(d.variables, iv, shared);
+      assert(why == "", "{name}, {d.name}: {why}");
+      n += 1;
+    }
+  }
+  assert(n >= 100, "functions looked at: {n}");
+}

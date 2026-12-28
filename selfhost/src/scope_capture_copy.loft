@@ -45,6 +45,9 @@ pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: s
   if env_variable("LOFT_NO_CAPTURED_CLOSURE_COPY") != null {
     return code;
   }
+  if !any_build(code) {
+    return code;
+  }
   held = held_of(code, f);
   taken = Taken { shared: [], copied: [] };
   out = lists(b, code, f, ops, held, taken, false);
@@ -100,15 +103,29 @@ pub fn is_shared(b: ir::Bundle, held: Held, x: integer, f: ir::Function) -> bool
 }
 
 fn find(n: ir::Node, f: ir::Function, held: Held) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { find(inner, f, held); return; }, _ => {} }
+  match n {
     NdSet { var: x, inner } => if scope_fn::base(scope_fn::tp(f, x)) is TyFunction {
       given(held, x, inner, f);
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    find(c, f, held);
+  match n {
+    NdCall { args: kids } => for kid in kids { find(kid, f, held); },
+    NdCallRef { args: kids } => for kid in kids { find(kid, f, held); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { find(kid, f, held); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { find(kid, f, held); },
+    NdInsert { items: kids } => for kid in kids { find(kid, f, held); },
+    NdTuple { items: kids } => for kid in kids { find(kid, f, held); },
+    NdParallel { arms: kids } => for kid in kids { find(kid, f, held); },
+    NdSet { inner: sub } => { find(sub, f, held); },
+    NdReturn { inner: sub } => { find(sub, f, held); },
+    NdDrop { inner: sub } => { find(sub, f, held); },
+    NdYield { inner: sub } => { find(sub, f, held); },
+    NdTuplePut { inner: sub } => { find(sub, f, held); },
+    NdIf { cond: when, t: yes, f: no } => { find(when, f, held); find(yes, f, held); find(no, f, held); },
+    NdIter { create: made, next: walked, init: start } => { find(made, f, held); find(walked, f, held); find(start, f, held); },
+    _ => {}
   }
 }
 
@@ -170,6 +187,32 @@ fn given(held: Held, x: integer, rhs: ir::Node, f: ir::Function) {
       held.locals[at].unknown = true;
     }
   }
+}
+
+// Does the tree build a capture record anywhere?
+fn any_build(n: ir::Node) -> boolean {
+  if is_build(n) {
+    return true;
+  }
+  match n {
+    NdSpan { inner: sub } => { if any_build(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if any_build(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if any_build(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if any_build(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if any_build(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if any_build(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if any_build(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if any_build(kid) { return true; } },
+    NdSet { inner: sub } => { if any_build(sub) { return true; } },
+    NdReturn { inner: sub } => { if any_build(sub) { return true; } },
+    NdDrop { inner: sub } => { if any_build(sub) { return true; } },
+    NdYield { inner: sub } => { if any_build(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if any_build(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if any_build(when) { return true; } if any_build(yes) { return true; } if any_build(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if any_build(made) { return true; } if any_build(walked) { return true; } if any_build(start) { return true; } },
+    _ => {}
+  }
+  false
 }
 
 fn is_build(n: ir::Node) -> boolean {

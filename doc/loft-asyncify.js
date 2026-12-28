@@ -38,6 +38,10 @@ function AsyncifyCtrl(instance) {
   const DATA_ADDR = E.loft_asyncify_data();
   const STACK_SIZE = E.loft_asyncify_size();
   this.sleeping = false;
+  // Waiting for an answer rather than for a frame: only `wake` goes on, and no frame may.
+  this.held = false;
+  // What goes on with the program on a page that draws; without one `wake` resumes it alone.
+  this.pump = null;
   this.exports = E;
   // The save-buffer top after the last unwind.  Asyncify writes the stack
   // UPWARD from the buffer base during an unwind (leaving `current` at the
@@ -113,6 +117,18 @@ function AsyncifyCtrl(instance) {
     this.sleeping = true;
     setStruct(DATA_ADDR + 8, DATA_ADDR + 8 + STACK_SIZE);
     E.asyncify_start_unwind(DATA_ADDR);
+  };
+
+  // Suspend until `wake`, for an import whose answer comes from elsewhere (a `fetch`).  A frame that
+  // resumed the program before that would hand it the answer that is not there yet.
+  this.hold = function() {
+    this.held = true;
+    this.suspend();
+  };
+
+  this.wake = function() {
+    this.held = false;
+    if (this.pump) this.pump(); else this.resume('loft_start');
   };
 }
 

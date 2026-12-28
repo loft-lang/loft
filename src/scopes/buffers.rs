@@ -209,6 +209,11 @@ pub(super) fn reuse_record_buffers(
             );
         }
     };
+    let captured = if guarded.is_empty() {
+        HashSet::default()
+    } else {
+        captured_with_its_sources(&bl.operators, function)
+    };
     for av in guarded {
         // @FR-O-Proxy asks alloc — decides whether to ALLOCATE the buffer's store here; a
         // buffer carrying a dep is a view of something else and gets no store of its own.
@@ -300,14 +305,15 @@ pub(super) fn reuse_record_buffers(
             && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_UNPOOLED").is_some())
             && fed_locals
                 .get(&av)
-                .is_some_and(|vs| vs.iter().any(|&v| function.is_captured(v)))
+                .is_some_and(|vs| vs.iter().any(|v| captured.contains(v)))
         {
             // `@FR-L-CapOwn` — a closure that captures the result local adopts its store, and
             // the closure record's cascade releases it; that release names the record, never
             // this buffer, so no free of the local in the body can ask it.  Pooled, the frame
             // releases the buffer's store as well (`@FR-H-FreeTwice`: `{ v = mk(1); f = fn()
             // { v.n }; }`, both backends, loft#2953).  Unpooled, the callee mints the store the
-            // closure takes.  `LOFT_NO_CAPTURED_UNPOOLED=1` pools anyway.
+            // closure takes.  A temp the captured local is read from (`c = mk() ?? d`) hands the
+            // closure the same store.  `LOFT_NO_CAPTURED_UNPOOLED=1` pools anyway.
             decline(av, "its result local is captured by a closure");
             continue;
         }
@@ -404,6 +410,39 @@ pub(super) fn reuse_record_buffers(
         );
         insert_before_uses(&mut bl.operators, av, &guard, &frees);
     }
+}
+
+/// The locals whose store a closure may take over: the captured ones, each local such a one views,
+/// and each temp its value is read from (`c = if p { made()! } else { … }`, held in `_ncr_N`).
+fn captured_with_its_sources(body: &[Value], function: &Function) -> HashSet<u16> {
+    let mut out: HashSet<u16> = HashSet::default();
+    let mut work: Vec<u16> = (0..function.count())
+        .filter(|&v| function.is_captured(v))
+        .collect();
+    if work.is_empty() {
+        return out;
+    }
+    let mut read: HashMap<u16, Vec<u16>> = HashMap::default();
+    for op in body {
+        op.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan() {
+                let mut tails: Vec<&Value> = Vec::new();
+                super::witness::value_tails(rhs, &mut tails);
+                let from = tails.iter().filter_map(|t| match t {
+                    Value::Var(x) => Some(*x),
+                    _ => None,
+                });
+                read.entry(*v).or_default().extend(from);
+            }
+        });
+    }
+    while let Some(v) = work.pop() {
+        if v < function.count() && out.insert(v) {
+            work.extend(function.tp(v).depend());
+            work.extend(read.get(&v).into_iter().flatten());
+        }
+    }
+    out
 }
 
 /// The function body's own statement block, which is where a statement that must run

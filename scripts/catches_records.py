@@ -128,8 +128,8 @@ def main():
     for key in todo:
         v = now.get(key, "NOT-RUN")
         if key in by_run:
-            # MISS: the run failed and the records said nothing, as the line claims.
-            if v != "MISS":
+            # The run failed or crashed and the records said nothing, as the line claims.
+            if v not in ("MISS", "CRASH"):
                 untrue.append((key, v))
             continue
         was = base.get(key, "CAUGHT")

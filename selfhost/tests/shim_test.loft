@@ -54,6 +54,38 @@ fn test_a_shim_is_named_by_all_it_is_made_of() {
   lil_shim::clear(p.dir);
 }
 
+fn banner(cc: text, version: text) { _ = file(cc).write("#!/bin/sh\necho cc {version}\n"); }
+
+// The key a built program and its units are kept under takes the compiler and the runtime as they are,
+// not as they are named: a stale one would answer an old program with nothing said.
+fn test_an_upgraded_compiler_or_runtime_is_another_toolchain() {
+  if lil_shim::host() == "Windows" { return; }
+  dir = "{temp_dir() ?? "/tmp"}/loft-shim-tools-{ticks()}";
+  _ = mkdir_all("{dir}/rt/tls");
+  cc = "{dir}/cc";
+  banner(cc, "1.0");
+  _ = file("{dir}/rt/a.h").write("one");
+  _ = file("{dir}/rt/tls/b.c").write("one");
+  made: process::Command = "chmod +x {process::path(cc)}";
+  assert(made.run(timeout: 5000).ok, "chmod");
+  first = lil_shim::toolchain(cc, "{dir}/rt");
+  assert(lil_shim::toolchain(cc, "{dir}/rt") == first, "nothing changed");
+  _ = file("{dir}/rt/notes.md").write("read by nobody");
+  assert(lil_shim::toolchain(cc, "{dir}/rt") == first, "nor by what is no C");
+  seen = [first];
+  banner(cc, "1.1");
+  seen += [lil_shim::toolchain(cc, "{dir}/rt")];
+  _ = file("{dir}/rt/a.h").write("three");
+  seen += [lil_shim::toolchain(cc, "{dir}/rt")];
+  _ = file("{dir}/rt/tls/b.c").write("three");
+  seen += [lil_shim::toolchain(cc, "{dir}/rt")];
+  for i in 0..len(seen) {
+    for j in 0..i { assert(seen[i]! != seen[j]!, "change {i} moved nothing since {j}"); }
+  }
+  assert(lil_shim::toolchain("{cc}-wrapper", "{dir}/rt") != lil_shim::toolchain("{cc}-other", "{dir}/rt"), "two names that say the same");
+  lil_shim::clear(dir);
+}
+
 fn test_a_shim_that_cannot_be_built_says_why() {
   if lil_shim::compiler() == "" { return; }
   p = place("bad");

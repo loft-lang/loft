@@ -115,10 +115,23 @@ fn any_call(n: ir::Node, d: integer) -> boolean {
     NdCall { def_nr } => if def_nr == d { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if any_call(c, d) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdCall { args: kids } => for kid in kids { if any_call(kid, d) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if any_call(kid, d) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if any_call(kid, d) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if any_call(kid, d) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if any_call(kid, d) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if any_call(kid, d) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if any_call(kid, d) { return true; } },
+    NdSet { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdReturn { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdDrop { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdYield { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdTuplePut { inner: sub } => { if any_call(sub, d) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if any_call(when, d) { return true; } if any_call(yes, d) { return true; } if any_call(no, d) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if any_call(made, d) { return true; } if any_call(walked, d) { return true; } if any_call(start, d) { return true; } },
+    _ => {}
   }
   false
 }
@@ -128,8 +141,23 @@ fn mark_fn_refs(n: ir::Node, out: vector<boolean>) {
     NdFnRef { def_nr } => if def_nr >= 0 && def_nr < len(out) { out[def_nr] = true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    mark_fn_refs(c, out);
+  match n {
+    NdSpan { inner: sub } => { mark_fn_refs(sub, out); },
+    NdCall { args: kids } => for kid in kids { mark_fn_refs(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { mark_fn_refs(kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { mark_fn_refs(kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { mark_fn_refs(kid, out); },
+    NdInsert { items: kids } => for kid in kids { mark_fn_refs(kid, out); },
+    NdTuple { items: kids } => for kid in kids { mark_fn_refs(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { mark_fn_refs(kid, out); },
+    NdSet { inner: sub } => { mark_fn_refs(sub, out); },
+    NdReturn { inner: sub } => { mark_fn_refs(sub, out); },
+    NdDrop { inner: sub } => { mark_fn_refs(sub, out); },
+    NdYield { inner: sub } => { mark_fn_refs(sub, out); },
+    NdTuplePut { inner: sub } => { mark_fn_refs(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { mark_fn_refs(when, out); mark_fn_refs(yes, out); mark_fn_refs(no, out); },
+    NdIter { create: made, next: walked, init: start } => { mark_fn_refs(made, out); mark_fn_refs(walked, out); mark_fn_refs(start, out); },
+    _ => {}
   }
 }
 
@@ -197,10 +225,23 @@ fn borrows_text(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if borrows_text(b, c, f) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdCall { args: kids } => for kid in kids { if borrows_text(b, kid, f) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if borrows_text(b, kid, f) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if borrows_text(b, kid, f) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if borrows_text(b, kid, f) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if borrows_text(b, kid, f) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if borrows_text(b, kid, f) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if borrows_text(b, kid, f) { return true; } },
+    NdSet { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdReturn { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdDrop { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdYield { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdTuplePut { inner: sub } => { if borrows_text(b, sub, f) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if borrows_text(b, when, f) { return true; } if borrows_text(b, yes, f) { return true; } if borrows_text(b, no, f) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if borrows_text(b, made, f) { return true; } if borrows_text(b, walked, f) { return true; } if borrows_text(b, start, f) { return true; } },
+    _ => {}
   }
   false
 }

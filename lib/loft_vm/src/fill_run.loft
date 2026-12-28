@@ -287,6 +287,7 @@ fn par_block(img: ir::RunImage, s: state::State) {
   args_base = frame.args_base;
   args_size = frame.args_size;
   snapshot = crt::stack_read_bytes(s.stk, 0, top);
+  par_mark = crt::serial_now();
   base_par = len(s.par_depths);
   base_work = len(s.fn_work);
   base_dest = len(s.dest_calls);
@@ -350,6 +351,7 @@ fn par_block(img: ir::RunImage, s: state::State) {
     }
   }
   if !s.stopped {
+    crt::release_stores_since(par_mark);
     s.depth = depth - 1;
     s.push_frame(d_nr, call_pos, args_base, args_size);
     crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
@@ -414,6 +416,11 @@ fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
 // the same program, each generator's stopped-frame drop routines (`install_gen_drops`).
 pub fn install_overrides(b: ir::Bundle, s: state::State) {
   install_gen_drops(b, s);
+  if len(b.upgrades) > 0 {
+    s.load_table();
+  }
+  natives::install_upgrades(b, s.ptold);
+  s.sidecar_ix = [];
   s.ov_tps = [];
   s.ov_fns = [];
   s.ov_plans = [];

@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @F48 — one code for several outcomes (`lil_exit.loft`): a milder one than what happened would tell a
+// script that a refused program merely failed.
+use lil_exit;
+
+#test
+fn test_the_higher_ranked_outcome_is_the_code() {
+  ranked = [0, 1, 2, 124, 4, 3, 101];
+  for low in ranked {
+    for high in ranked[low#index..len(ranked)] {
+      assert(lil_exit::worst(low, high) == high && lil_exit::worst(high, low) == high, "{low} and {high}, in either order");
+    }
+  }
+}
+
+#test
+fn test_a_programs_own_code_is_a_failed_run() {
+  assert(lil_exit::worst(7, 0) == 7 && lil_exit::worst(0, 7) == 7, "over none");
+  assert(lil_exit::worst(7, 3) == 3 && lil_exit::worst(124, 7) == 124, "under every other");
+  assert(lil_exit::worst(7, 1) == 7 && lil_exit::worst(1, 7) == 1, "the first of two that failed");
+}

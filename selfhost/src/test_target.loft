@@ -1,0 +1,31 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F48 — what `loft test <target>` runs.  A target is a test file, bare (`draw`), with its extension or
+// as `loft test` prints it (`tests/draw.loft`), with a `::name` or `::{a,b}` behind it; or a directory.
+
+// Does `path` say where it starts: at a root, a drive, above this directory, or in `tests` itself?
+// Anything else is a name, also `testsuite`.
+fn is_placed(path: text) -> boolean {
+  first = "";
+  for part in path.split('/') {
+    if part == "." { continue; }
+    first = part;
+    break;
+  }
+  path.starts_with("/") || first == ".." || first == "tests" || (size(path) > 1 && path[1..2] == ":")
+}
+
+/// The path of `target`, its `::` part kept.
+pub fn resolved(target: text) -> text {
+  at = target.find("::") ?? size(target);
+  named = target[0..at];
+  chosen = target[at..size(target)];
+  path = if is_placed(named) { named } else { "tests/{named}" };
+  // (A name is chosen in one file, so with one a directory is a mistake the run reports.)
+  if named.to_lowercase().ends_with(".loft") || (chosen == "" && is_dir(path)) {
+    return "{path}{chosen}";
+  }
+  "{path}.loft{chosen}"
+}

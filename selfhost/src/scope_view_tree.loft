@@ -1,0 +1,303 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What the view walk asks of a tree alone: the variables a statement reads, the captures a guard
+// tests, whether a statement yields.  No question here reads the walk's state.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use binds;
+use ir;
+use scope_args;
+use scope_fn;
+
+pub fn vars_in(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdVar { n: x } => out += [x],
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { vars_in(sub, out); },
+    NdCall { args: kids } => for kid in kids { vars_in(kid, out); },
+    NdCallRef { args: kids } => for kid in kids { vars_in(kid, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { vars_in(kid, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { vars_in(kid, out); },
+    NdInsert { items: kids } => for kid in kids { vars_in(kid, out); },
+    NdTuple { items: kids } => for kid in kids { vars_in(kid, out); },
+    NdParallel { arms: kids } => for kid in kids { vars_in(kid, out); },
+    NdSet { inner: sub } => { vars_in(sub, out); },
+    NdReturn { inner: sub } => { vars_in(sub, out); },
+    NdDrop { inner: sub } => { vars_in(sub, out); },
+    NdYield { inner: sub } => { vars_in(sub, out); },
+    NdTuplePut { inner: sub } => { vars_in(sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { vars_in(when, out); vars_in(yes, out); vars_in(no, out); },
+    NdIter { create: made, next: walked, init: start } => { vars_in(made, out); vars_in(walked, out); vars_in(start, out); },
+    _ => {}
+  }
+}
+
+pub fn vars_in_discounted(n: ir::Node, discount: vector<integer>, out: vector<integer>) {
+  match n {
+    NdVar { n: x } => {
+      if x >= 0 && x < len(discount) && discount[x]! > 0 {
+        discount[x] = discount[x]! - 1;
+      } else {
+        out += [x];
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdCall { args: kids } => for kid in kids { vars_in_discounted(kid, discount, out); },
+    NdCallRef { args: kids } => for kid in kids { vars_in_discounted(kid, discount, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { vars_in_discounted(kid, discount, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { vars_in_discounted(kid, discount, out); },
+    NdInsert { items: kids } => for kid in kids { vars_in_discounted(kid, discount, out); },
+    NdTuple { items: kids } => for kid in kids { vars_in_discounted(kid, discount, out); },
+    NdParallel { arms: kids } => for kid in kids { vars_in_discounted(kid, discount, out); },
+    NdSet { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdReturn { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdDrop { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdYield { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdTuplePut { inner: sub } => { vars_in_discounted(sub, discount, out); },
+    NdIf { cond: when, t: yes, f: no } => { vars_in_discounted(when, discount, out); vars_in_discounted(yes, discount, out); vars_in_discounted(no, discount, out); },
+    NdIter { create: made, next: walked, init: start } => { vars_in_discounted(made, discount, out); vars_in_discounted(walked, discount, out); vars_in_discounted(start, discount, out); },
+    _ => {}
+  }
+}
+
+pub fn reads_of(n: ir::Node, x: integer) -> integer {
+  c = match n {
+    NdVar { n: y } => if y == x { 1 } else { 0 },
+    _ => 0
+  };
+  match n {
+    NdSpan { inner: sub } => { c += reads_of(sub, x); },
+    NdCall { args: kids } => for kid in kids { c += reads_of(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { c += reads_of(kid, x); },
+    NdBlock { block: body } => for kid in body[0]!.operators { c += reads_of(kid, x); },
+    NdLoop { block: body } => for kid in body[0]!.operators { c += reads_of(kid, x); },
+    NdInsert { items: kids } => for kid in kids { c += reads_of(kid, x); },
+    NdTuple { items: kids } => for kid in kids { c += reads_of(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { c += reads_of(kid, x); },
+    NdSet { inner: sub } => { c += reads_of(sub, x); },
+    NdReturn { inner: sub } => { c += reads_of(sub, x); },
+    NdDrop { inner: sub } => { c += reads_of(sub, x); },
+    NdYield { inner: sub } => { c += reads_of(sub, x); },
+    NdTuplePut { inner: sub } => { c += reads_of(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { c += reads_of(when, x); c += reads_of(yes, x); c += reads_of(no, x); },
+    NdIter { create: made, next: walked, init: start } => { c += reads_of(made, x); c += reads_of(walked, x); c += reads_of(start, x); },
+    _ => {}
+  }
+  c
+}
+
+pub fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var } => if scope_fn::fn_label(f, var).starts_with("_mv_") { out += [var]; },
+    _ => {}
+  }
+  match n {
+    NdSpan { inner: sub } => { payload_sets(f, sub, out); },
+    NdCall { args: kids } => for kid in kids { payload_sets(f, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { payload_sets(f, kid, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { payload_sets(f, kid, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { payload_sets(f, kid, out); },
+    NdInsert { items: kids } => for kid in kids { payload_sets(f, kid, out); },
+    NdTuple { items: kids } => for kid in kids { payload_sets(f, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { payload_sets(f, kid, out); },
+    NdSet { inner: sub } => { payload_sets(f, sub, out); },
+    NdReturn { inner: sub } => { payload_sets(f, sub, out); },
+    NdDrop { inner: sub } => { payload_sets(f, sub, out); },
+    NdYield { inner: sub } => { payload_sets(f, sub, out); },
+    NdTuplePut { inner: sub } => { payload_sets(f, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { payload_sets(f, when, out); payload_sets(f, yes, out); payload_sets(f, no, out); },
+    NdIter { create: made, next: walked, init: start } => { payload_sets(f, made, out); payload_sets(f, walked, out); payload_sets(f, start, out); },
+    _ => {}
+  }
+}
+
+pub fn stmt_has_yield(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => { return stmt_has_yield(inner); }, _ => {} }
+  if n is NdYield {
+    return true;
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { if stmt_has_yield(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if stmt_has_yield(kid) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if stmt_has_yield(kid) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if stmt_has_yield(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if stmt_has_yield(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if stmt_has_yield(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if stmt_has_yield(kid) { return true; } },
+    NdSet { inner: sub } => { if stmt_has_yield(sub) { return true; } },
+    NdReturn { inner: sub } => { if stmt_has_yield(sub) { return true; } },
+    NdDrop { inner: sub } => { if stmt_has_yield(sub) { return true; } },
+    NdYield { inner: sub } => { if stmt_has_yield(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if stmt_has_yield(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if stmt_has_yield(when) { return true; } if stmt_has_yield(yes) { return true; } if stmt_has_yield(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if stmt_has_yield(made) { return true; } if stmt_has_yield(walked) { return true; } if stmt_has_yield(start) { return true; } },
+    _ => {}
+  }
+  false
+}
+
+// `@FR-P-Cap-View` — a pattern with a nested sub-pattern binds its captures inside the `if`
+// condition, and the arm reads them as views of the subject's place.
+pub fn collect_guard_captures(f: ir::Function, node: ir::Node, out: &vector<ir::Node>) {
+  match node { NdSpan { inner } => { collect_guard_captures(f, inner, out); return; }, _ => {} }
+  match node {
+    NdSet { var: p, inner: rhs } => {
+      if scope_fn::is_pattern_capture(f, p) && !(scope_fn::is_null(rhs)) {
+        out += [node];
+      }
+    },
+    _ => {}
+  }
+  match node {
+    NdCall { args: kids } => for kid in kids { collect_guard_captures(f, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_guard_captures(f, kid, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { collect_guard_captures(f, kid, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { collect_guard_captures(f, kid, out); },
+    NdInsert { items: kids } => for kid in kids { collect_guard_captures(f, kid, out); },
+    NdTuple { items: kids } => for kid in kids { collect_guard_captures(f, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_guard_captures(f, kid, out); },
+    NdSet { inner: sub } => { collect_guard_captures(f, sub, out); },
+    NdReturn { inner: sub } => { collect_guard_captures(f, sub, out); },
+    NdDrop { inner: sub } => { collect_guard_captures(f, sub, out); },
+    NdYield { inner: sub } => { collect_guard_captures(f, sub, out); },
+    NdTuplePut { inner: sub } => { collect_guard_captures(f, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_guard_captures(f, when, out); collect_guard_captures(f, yes, out); collect_guard_captures(f, no, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_guard_captures(f, made, out); collect_guard_captures(f, walked, out); collect_guard_captures(f, start, out); },
+    _ => {}
+  }
+}
+
+fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
+  match scope_fn::unspan(x) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+pub fn identity_compared_locals(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  match n { NdSpan { inner } => { identity_compared_locals(b, inner, out); return; }, _ => {} }
+  match n {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if (nm == "OpEqRef" || nm == "OpNeRef") && len(args) == 2 && !is_null_node(b, args[0]!) && !is_null_node(b, args[1]!) {
+        for side in args {
+          match scope_fn::unspan(side) {
+            NdVar { n: v } => if !scope_fn::has(out, v) { out += [v]; },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { identity_compared_locals(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { identity_compared_locals(b, kid, out); },
+    NdBlock { block: body } => for kid in body[0]!.operators { identity_compared_locals(b, kid, out); },
+    NdLoop { block: body } => for kid in body[0]!.operators { identity_compared_locals(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { identity_compared_locals(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { identity_compared_locals(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { identity_compared_locals(b, kid, out); },
+    NdSet { inner: sub } => { identity_compared_locals(b, sub, out); },
+    NdReturn { inner: sub } => { identity_compared_locals(b, sub, out); },
+    NdDrop { inner: sub } => { identity_compared_locals(b, sub, out); },
+    NdYield { inner: sub } => { identity_compared_locals(b, sub, out); },
+    NdTuplePut { inner: sub } => { identity_compared_locals(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { identity_compared_locals(b, when, out); identity_compared_locals(b, yes, out); identity_compared_locals(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { identity_compared_locals(b, made, out); identity_compared_locals(b, walked, out); identity_compared_locals(b, start, out); },
+    _ => {}
+  }
+}
+
+pub fn has_other_reshaped(b: ir::Bundle, f: ir::Function, n: ir::Node, skip_lv: integer) -> boolean {
+  match n { NdSpan { inner } => { return has_other_reshaped(b, f, inner, skip_lv); }, _ => {} }
+  match n {
+    NdSet { var: lv, inner: rhs } => {
+      ru = scope_fn::unspan(rhs);
+      is_repoint_call = match ru {
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_args::def_name(b, cd) == "OpCreateStack" || scope_args::def_name(b, cd) == "OpVarRef"),
+        _ => false
+      };
+      if lv != skip_lv && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
+        for c in scope_fn::deps(f, lv) {
+          if !scope_fn::is_compiler_generated(f, c) {
+            return true;
+          }
+        }
+      }
+    },
+    NdCall { def_nr: cd, args: cargs } => {
+      nm = scope_args::def_name(b, cd);
+      if nm == "OpRemove" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpHashRemove" {
+        return true;
+      }
+      if nm == "OpSetChildRec" && len(cargs) == 3 {
+        vb = scope_fn::unspan(cargs[1]!);
+        if !((vb is NdBlock) || (vb is NdInsert)) {
+          return true;
+        }
+      }
+      if cd >= 0 && cd < len(b.data.definitions) {
+        attrs = b.data.definitions[cd]!.attributes;
+        for arg in cargs {
+          i = arg#index;
+          if i < len(attrs) && binds::slot_link_def(b, attrs[i]!.typedef[0] ?? ir::TyVoid) != null {
+            match scope_fn::unspan(arg) {
+              NdVar { n: lv } => {
+                if lv != skip_lv && !scope_fn::is_argument(f, lv) && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null {
+                  for c in scope_fn::deps(f, lv) {
+                    if !scope_fn::is_compiler_generated(f, c) {
+                      return true;
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    NdInsert { items } => {
+      if len(items) == 2 {
+        match scope_fn::unspan(items[0]!) {
+          NdSet { inner } => match scope_fn::unspan(inner) {
+            NdCall { def_nr } => if scope_args::def_name(b, def_nr) == "OpSlotTag" {
+              if match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_args::def_name(b, cs) == "OpCreateStack", _ => false } {
+                return true;
+              }
+            },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  match n {
+    NdCall { args: kids } => for kid in kids { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdBlock { block: body } => for kid in body[0]!.operators { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdLoop { block: body } => for kid in body[0]!.operators { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if has_other_reshaped(b, f, kid, skip_lv) { return true; } },
+    NdSet { inner: sub } => { if has_other_reshaped(b, f, sub, skip_lv) { return true; } },
+    NdReturn { inner: sub } => { if has_other_reshaped(b, f, sub, skip_lv) { return true; } },
+    NdDrop { inner: sub } => { if has_other_reshaped(b, f, sub, skip_lv) { return true; } },
+    NdYield { inner: sub } => { if has_other_reshaped(b, f, sub, skip_lv) { return true; } },
+    NdTuplePut { inner: sub } => { if has_other_reshaped(b, f, sub, skip_lv) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if has_other_reshaped(b, f, when, skip_lv) { return true; } if has_other_reshaped(b, f, yes, skip_lv) { return true; } if has_other_reshaped(b, f, no, skip_lv) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if has_other_reshaped(b, f, made, skip_lv) { return true; } if has_other_reshaped(b, f, walked, skip_lv) { return true; } if has_other_reshaped(b, f, start, skip_lv) { return true; } },
+    _ => {}
+  }
+  false
+}

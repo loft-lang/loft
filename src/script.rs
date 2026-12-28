@@ -19,6 +19,7 @@
 //! `default/*.loft` + `tests/**` in the test below to prove that.
 
 use crate::parser::Parser;
+use crate::source_scan::{opaque_end, statement_incomplete, string_end};
 
 /// True when `src` is a beginner-style SCRIPT: it has ≥1 loose top-level statement
 /// and defines no `fn main`. False for every all-defs or `fn main`-bearing file.
@@ -149,7 +150,7 @@ pub fn script_desugar(src: &str) -> Option<String> {
 /// way but ALSO ends at the first depth-0 newline where what has been scanned is a
 /// complete statement — so a `;`-less script (`count = 0\nprint(count)`, @PLN13 step 4)
 /// splits into one item per line, while a `;`-less multi-line expression (a trailing
-/// operator, or an open bracket) is held together by [`Parser::statement_incomplete`].
+/// operator, or an open bracket) is held together by [`statement_incomplete`].
 pub fn split_top_level(src: &str) -> Vec<&str> {
     let b = src.as_bytes();
     let n = b.len();
@@ -248,70 +249,17 @@ fn skip_trivia(b: &[u8], mut i: usize) -> usize {
 /// `"` opens a nested string, `{`/`}` nest as code braces, and `'` / `` ` `` open literals
 /// that cannot contain one.
 fn scan_string_end(b: &[u8], open: usize) -> usize {
-    let n = b.len();
-    // `true` = inside a string literal, `false` = inside a `{…}` hole (code).
-    let mut ctx = vec![true];
-    let mut i = open + 1;
-    while i < n {
-        if b[i] == b'\\' {
-            i += 2;
-            continue;
-        }
-        if *ctx.last().unwrap_or(&true) {
-            match b[i] {
-                b'{' | b'}' if b.get(i + 1).copied() == Some(b[i]) => i += 2,
-                b'{' => {
-                    ctx.push(false);
-                    i += 1;
-                }
-                b'"' => {
-                    ctx.pop();
-                    if ctx.is_empty() {
-                        return i + 1;
-                    }
-                    i += 1;
-                }
-                _ => i += 1,
-            }
-        } else {
-            match b[i] {
-                b'"' => {
-                    ctx.push(true);
-                    i += 1;
-                }
-                b'{' => {
-                    ctx.push(false);
-                    i += 1;
-                }
-                b'}' => {
-                    ctx.pop();
-                    i += 1;
-                }
-                // A char or raw-string literal inside a hole cannot itself hold a hole, so
-                // it is skipped whole rather than pushed.
-                b'\'' | b'`' => {
-                    let close = b[i];
-                    i += 1;
-                    while i < n && b[i] != close {
-                        i += if b[i] == b'\\' { 2 } else { 1 };
-                    }
-                    i += 1;
-                }
-                _ => i += 1,
-            }
-        }
-    }
-    n
+    string_end(b, open).unwrap_or(b.len())
 }
 
 /// Scan one top-level item from `start`, tracking bracket depth and skipping string
-/// contents (both `"…"` and `` `…` `` raw strings) and comments, and return the offset
+/// contents (`"…"`, `` `…` `` raw strings, characters) and comments, and return the offset
 /// just past its end: the first depth-0 `;`, the `}` that closes a top-level body back
 /// to depth 0, or EOF.
 ///
 /// When `stmt_boundary` is true (a loose statement, not a def), the scan ALSO ends at the
 /// first depth-0 newline where `src[start..]` is already a complete statement — the
-/// `;`-less script boundary (@PLN13 step 4). [`Parser::statement_incomplete`] holds a
+/// `;`-less script boundary (@PLN13 step 4). [`statement_incomplete`] holds a
 /// multi-line expression together (a trailing binary operator, or an unclosed bracket),
 /// so only a genuinely finished line ends the item.
 ///
@@ -335,35 +283,11 @@ fn scan_item_end(src: &str, start: usize, stmt_boundary: bool, to_semi: bool) ->
     let mut i = start;
     let mut depth: i32 = 0;
     while i < n {
+        if let Some((end, _)) = opaque_end(b, i) {
+            i = end;
+            continue;
+        }
         match b[i] {
-            b'"' => {
-                i = scan_string_end(b, i);
-                continue;
-            }
-            b'`' => {
-                // a backtick raw string (loft's multi-line string — shader sources
-                // in `graphics/render.loft` embed GLSL braces that must NOT count).
-                i += 1;
-                while i < n && b[i] != b'`' {
-                    i += 1;
-                }
-                i += 1;
-                continue;
-            }
-            b'/' if i + 1 < n && b[i + 1] == b'/' => {
-                while i < n && b[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            b'/' if i + 1 < n && b[i + 1] == b'*' => {
-                i += 2;
-                while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(n);
-                continue;
-            }
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' => depth -= 1,
             b'}' => {
@@ -383,7 +307,7 @@ fn scan_item_end(src: &str, start: usize, stmt_boundary: bool, to_semi: bool) ->
             b'\n'
                 if stmt_boundary
                     && depth == 0
-                    && !Parser::statement_incomplete(src[start..i].trim())
+                    && !statement_incomplete(src[start..i].trim())
                     && !continues_with_else(b, i) =>
             {
                 return i;
@@ -1044,6 +968,26 @@ mod tests {
             3,
             "first literal is `\"a\"`"
         );
+    }
+
+    /// What holds no code cuts no statement (loft#3174).
+    /// @falsified-at 7a55ad76c — one item for `'('`, three for `';'`
+    #[test]
+    fn a_character_a_backtick_text_and_a_comment_cut_nothing() {
+        for word in [
+            "'('",
+            "'}'",
+            "';'",
+            "'\"'",
+            "'\\''",
+            "`a ( b;`",
+            "1 /* a (; */",
+        ] {
+            assert_eq!(
+                split_top_level(&format!("x = {word}\ny = 2\n")),
+                [format!("x = {word}"), "y = 2".to_string()]
+            );
+        }
     }
 
     // ── the corpus sweep: EVERY file the compiler accepts must be NOT-a-script ──

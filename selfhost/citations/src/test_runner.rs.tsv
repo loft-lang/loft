@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/test_target.loft
 port	selfhost/src/debug_log.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft

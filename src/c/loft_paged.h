@@ -54,6 +54,10 @@ typedef struct {
     /* PagedReader::legacy_nul: the image predates sidecar version 3, so a text record holding
      * one NUL byte is the null text. */
     int legacy_nul;
+    /* PagedReader::lost_nulls: the nulls of this image the program's types have no room for
+     * (`loft_lost`), and the path a refusal names. */
+    void *lost;
+    char *path;
     /* The words the entry now copied has taken so far (PagedReader::take). */
     uint64_t taken;
 } loft_pg;
@@ -173,6 +177,10 @@ static void loft_pg_close(loft_cx *cx, loft_pg *r) {
     free(r->pages);
     free(r->kbuf);
     free(r->url);
+    free(r->path);
+#ifdef LOFT_UPGRADE
+    loft_lost_free(cx, (loft_lost *) r->lost);
+#endif
     if (r->f) fclose(r->f);
     memset(r, 0, sizeof *r);
 }

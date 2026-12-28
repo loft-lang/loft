@@ -10,10 +10,10 @@
 // tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_confinement;
 use ir_pass_tree;
-use opt_names;
 use own;
 
 // Which store each local holds, and each store's
@@ -91,7 +91,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       }
     },
     NdSet { var, inner } => {
-      if scope_fn::unspan(inner) is NdNull {
+      if scope_fn::is_null(inner) {
         return;
       }
       live_walk(l, inner);
@@ -109,7 +109,7 @@ fn live_walk(l: Liveness, node: ir::Node) {
       put(l.holds, var, new_store);
     },
     NdCall { def_nr, args } => {
-      if def_nr == l.fr && len(args) == 1 && scope_fn::unspan(args[0]!) is NdVar {
+      if def_nr == l.fr && len(args) == 1 && scope_fn::is_var(args[0]!) {
         return;
       }
       if def_nr == l.db {
@@ -190,10 +190,23 @@ fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
   if is_alloc_of(node, store, db) {
     return true;
   }
-  for c in scope_fn::children(node) {
-    if contains_alloc(c, store, db) {
-      return true;
-    }
+  match node {
+    NdSpan { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdCall { args: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if contains_alloc(kid, store, db) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if contains_alloc(kid, store, db) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdSet { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdReturn { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdDrop { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdYield { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdTuplePut { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if contains_alloc(when, store, db) { return true; } if contains_alloc(yes, store, db) { return true; } if contains_alloc(no, store, db) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if contains_alloc(made, store, db) { return true; } if contains_alloc(walked, store, db) { return true; } if contains_alloc(start, store, db) { return true; } },
+    _ => {}
   }
   false
 }
@@ -201,9 +214,10 @@ fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
 // The allocation is reached from the body
 // outside every `if`, loop and fork.
 fn contains_alloc_unconditional(node: ir::Node, store: integer, db: integer) -> boolean {
-  match scope_fn::unspan(node) {
+  match node { NdSpan { inner } => { return contains_alloc_unconditional(inner, store, db); }, _ => {} }
+  match node {
     NdCall { args } => {
-      if is_alloc_of(scope_fn::unspan(node), store, db) {
+      if is_alloc_of(node, store, db) {
         return true;
       }
       for a in args {
@@ -367,10 +381,23 @@ fn bound_to_a_captured_local(code: ir::Node, f: ir::Function, st: integer) -> bo
     },
     _ => {}
   }
-  for c in scope_fn::children(code) {
-    if bound_to_a_captured_local(c, f, st) {
-      return true;
-    }
+  match code {
+    NdSpan { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdCall { args: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdSet { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdReturn { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdDrop { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdYield { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdTuplePut { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if bound_to_a_captured_local(when, f, st) { return true; } if bound_to_a_captured_local(yes, f, st) { return true; } if bound_to_a_captured_local(no, f, st) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if bound_to_a_captured_local(made, f, st) { return true; } if bound_to_a_captured_local(walked, f, st) { return true; } if bound_to_a_captured_local(start, f, st) { return true; } },
+    _ => {}
   }
   false
 }
@@ -425,7 +452,7 @@ pub fn drop_bearing_stores(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     d = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
-    if d != null && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE {
+    if d != null && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE {
       out += [v];
     }
   }
@@ -560,13 +587,13 @@ fn strip_frees_of(node: ir::Node, vars: vector<integer>, fr: integer, if_distinc
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops);
-      if k > 0 && scope_fn::unspan(ops[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(ops[k - 1]!) {
         n = ir_pass_tree::with_children(node, [for op in ops if !is_free_of(op, vars, fr, if_distinct) { op }]);
       }
     },
     NdInsert { items } => {
       k = len(items);
-      if k > 0 && scope_fn::unspan(items[k - 1]!) is NdReturn {
+      if k > 0 && scope_fn::is_return(items[k - 1]!) {
         n = ir::NdInsert { items: [for op in items if !is_free_of(op, vars, fr, if_distinct) { op }] };
       }
     },

@@ -119,15 +119,27 @@ fn marked(b: ir::Bundle, d: integer) -> boolean {
 }
 
 fn calls_one(b: ir::Bundle, n: ir::Node) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return calls_one(b, inner); }, _ => {} }
+  match n {
     NdCall { def_nr } => if marked(b, def_nr) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if calls_one(b, c) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if calls_one(b, kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if calls_one(b, kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if calls_one(b, kid) { return true; } },
+    NdSet { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdReturn { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdDrop { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdYield { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdTuplePut { inner: sub } => { if calls_one(b, sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if calls_one(b, when) { return true; } if calls_one(b, yes) { return true; } if calls_one(b, no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if calls_one(b, made) { return true; } if calls_one(b, walked) { return true; } if calls_one(b, start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -154,10 +166,11 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer, cw_done: vector<boolean> = [], cw_mask: vector<integer> = []) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  nd = len(b.data.definitions);
-  cd = if len(cw_done) >= 2 * nd { cw_done } else { scope_call_writes::memo_done(b) };
-  cm = if len(cw_mask) >= 2 * nd { cw_mask } else { scope_call_writes::memo_mask(b) };
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cd, cw_mask: cm, vc_key: [], vc_ans: [] };
+  if len(cw_done) == 0 {
+    return read_only_record_locals(b, body, n_vars, scope_call_writes::memo_done(b), scope_call_writes::memo_mask(b));
+  }
+  scope_call_writes::memo_ready(b, cw_done, cw_mask);
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cw_done, cw_mask: cw_mask, vc_key: [], vc_ans: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);
   for v in 0..len(ro.ok) {
@@ -323,9 +336,9 @@ fn ro_arg(b: ir::Bundle, ro: Ro, val: ir::Node, path: text, read: boolean, under
 }
 
 fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
-  u = scope_fn::unspan(node);
+  match node { NdSpan { inner } => { ro_walk(b, ro, inner, step(path, 0), read); return; }, _ => {} }
   up = unspan_path(node, path);
-  match u {
+  match node {
     NdCall { def_nr, args } => {
       name = scope_args::def_name(b, def_nr);
       writer = is_first_arg_write_name(name);
@@ -408,7 +421,7 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
       ro_walk(b, ro, t, step(up, 1), true);
       ro_walk(b, ro, f, step(up, 2), true);
     },
-    _ => for c in scope_fn::children(u) { ro_walk(b, ro, c, step(up, c#index), true); }
+    _ => for c in scope_fn::children(node) { ro_walk(b, ro, c, step(up, c#index), true); }
   }
 }
 
@@ -454,7 +467,7 @@ fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vec
   u = scope_fn::unspan(v);
   match u {
     NdVar { n: x } => return x == b,
-    NdSet { var: x, inner } => return (x == b && !(scope_fn::unspan(inner) is NdNull)) || mentions_outside_guards(inner, b, is_null, frees),
+    NdSet { var: x, inner } => return (x == b && !(scope_fn::is_null(inner))) || mentions_outside_guards(inner, b, is_null, frees),
     NdCall { def_nr } => if scope_fn::has(frees, def_nr) { return false; },
     _ => {}
   }

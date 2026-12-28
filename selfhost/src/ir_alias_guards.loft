@@ -41,7 +41,7 @@ fn var_pair(args: vector<ir::Node>) -> GuardPair? {
 fn hook_tests_presence(t: ir::Node, w: integer, present: integer) -> boolean {
   match scope_fn::unspan(t) {
     NdIf { cond, f } => {
-      if !(scope_fn::unspan(f) is NdNull) {
+      if !(scope_fn::is_null(f)) {
         return false;
       }
       match scope_fn::unspan(cond) {
@@ -61,7 +61,7 @@ fn collect_guards(n: ir::Node, guarded: integer, distinct: integer, present: int
         out += [pr!];
       }
     },
-    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+    NdIf { cond, t, f } => if scope_fn::is_null(f) {
       match scope_fn::unspan(cond) {
         NdCall { def_nr: dg, args: dargs } => if dg == distinct {
           dpr = var_pair(dargs);
@@ -74,8 +74,23 @@ fn collect_guards(n: ir::Node, guarded: integer, distinct: integer, present: int
     },
     _ => {}
   }
-  for ch in scope_fn::children(n) {
-    collect_guards(ch, guarded, distinct, present, out);
+  match n {
+    NdSpan { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdSet { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdReturn { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdDrop { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdYield { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdTuplePut { inner } => collect_guards(inner, guarded, distinct, present, out),
+    NdIf { cond, t, f: e } => { collect_guards(cond, guarded, distinct, present, out); collect_guards(t, guarded, distinct, present, out); collect_guards(e, guarded, distinct, present, out); },
+    NdIter { create, next, init } => { collect_guards(create, guarded, distinct, present, out); collect_guards(next, guarded, distinct, present, out); collect_guards(init, guarded, distinct, present, out); },
+    NdCall { args } => { for ch in args { collect_guards(ch, guarded, distinct, present, out); } },
+    NdCallRef { args } => { for ch in args { collect_guards(ch, guarded, distinct, present, out); } },
+    NdInsert { items } => { for ch in items { collect_guards(ch, guarded, distinct, present, out); } },
+    NdTuple { items } => { for ch in items { collect_guards(ch, guarded, distinct, present, out); } },
+    NdParallel { arms } => { for ch in arms { collect_guards(ch, guarded, distinct, present, out); } },
+    NdBlock { block } => { for ch in block[0]!.operators { collect_guards(ch, guarded, distinct, present, out); } },
+    NdLoop { block } => { for ch in block[0]!.operators { collect_guards(ch, guarded, distinct, present, out); } },
+    _ => {}
   }
 }
 
@@ -102,7 +117,7 @@ fn rewrite_node(n: ir::Node, guards: vector<GuardPair>, guarded: integer, distin
         return ir::NdCall { def_nr: plain, args: [ir::NdVar { n: pr!.w }] };
       }
     },
-    NdIf { cond, t, f } => if scope_fn::unspan(f) is NdNull {
+    NdIf { cond, t, f } => if scope_fn::is_null(f) {
       match scope_fn::unspan(cond) {
         NdCall { def_nr: dg, args: dargs } => if dg == distinct {
           dpr = var_pair(dargs);

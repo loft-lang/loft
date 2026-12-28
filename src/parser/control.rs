@@ -544,6 +544,38 @@ impl Parser {
         cc_ret
     }
 
+    /// `@FR-H-Drop` — a value no structure owns dies at the end of the statement that discarded
+    /// it (loft#2861).  Left to the scope pass it lived to the end of the enclosing block (a
+    /// lifted call, a literal's work ref), or nothing released it at all (a `vector` a call
+    /// answered, an `if` choosing between two calls), so `w.pass_into(t, c);` kept its pass open
+    /// for the rest of the function.  `n`, of type `t`, is bound to a hidden local in a block of
+    /// its own — `{ _discard_N = value; }`, exactly the user's `{ q = value; }` — so the bind's
+    /// own release runs at the statement's end on every shape.  It is marked as a name the user
+    /// wrote, so it is `{ _q = value; }` to the passes after this one: a compiler temp is homed at
+    /// the function's scope inside an `if` arm and its vector is never released there.  Only a
+    /// type that owns a droppable: a store's free has no observable moment.  Answers whether it
+    /// was bound.  `LOFT_NO_DISCARD_SCOPE=1` binds none.
+    pub(super) fn held_discard(&mut self, n: &mut Value, t: &Type) -> bool {
+        if !self.data.type_owns_droppable_anywhere(t)
+            || !discards_a_fresh_value(n, &self.data)
+            || crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
+        {
+            return false;
+        }
+        // A construction's deps name only its own work ref, which the bind takes over
+        // (`construction_work_ref`): no store the hidden local views.
+        let held_tp = if matches!(n.unspan(), Value::Block(bl) if bl.name == "Object") {
+            t.without_deps()
+        } else {
+            t.clone()
+        };
+        let held = self.create_unique("discard", &held_tp);
+        self.vars.mark_user_named(held);
+        let value = std::mem::replace(n, Value::Null);
+        *n = v_block(vec![v_set(held, value)], Type::Void, "discard");
+        true
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one loop over the statements, each check reading the flags the statement before it set"
@@ -1181,18 +1213,6 @@ impl Parser {
                 _ => true,
             } && (self.lexer.peek_token(";") || *result == Type::Void)
             {
-                // `@FR-H-Drop` — a value no structure owns dies at the end of the statement
-                // that discarded it (loft#2861).  Left to the scope pass it lived to the end of
-                // the enclosing block (a lifted call, a literal's work ref), or nothing released
-                // it at all (a `vector` a call answered, an `if` choosing between two calls), so
-                // `w.pass_into(t, c);` kept its pass open for the rest of the function.  It is
-                // bound to a hidden local in a block of its own — `{ _discard_N = value; }`,
-                // exactly the user's `{ q = value; }` — so the bind's own release runs at the
-                // statement's end on every shape.  It is marked as a name the user wrote, so it
-                // is `{ _q = value; }` to the passes after this one: a compiler temp is homed at
-                // the function's scope inside an `if` arm and its vector is never released
-                // there.  Only a type that owns a droppable: a store's free has no observable
-                // moment.  `LOFT_NO_DISCARD_SCOPE=1` keeps the `drop`.
                 // `@FR-F-Unread` (@C201) — a dropped call result is warned (`dropped-result`) and counted
                 // by the coding standard's census.  `_ = f()` drops one on purpose: that
                 // statement is a bind, not a value statement, so it never reaches here.
@@ -1225,20 +1245,8 @@ impl Parser {
                         self.warn_dropped_result(&callee, &stmt_start);
                     }
                 }
-                if self.data.type_owns_droppable_anywhere(&t)
-                    && discards_a_fresh_value(&n, &self.data)
-                    && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
-                {
-                    // A construction's deps name only its own work ref, which the bind takes
-                    // over (`construction_work_ref`): no store the hidden local views.
-                    let held_tp = if matches!(n.unspan(), Value::Block(bl) if bl.name == "Object") {
-                        t.without_deps()
-                    } else {
-                        t.clone()
-                    };
-                    let held = self.create_unique("discard", &held_tp);
-                    self.vars.mark_user_named(held);
-                    l.push(v_block(vec![v_set(held, n)], Type::Void, "discard"));
+                if self.held_discard(&mut n, &t) {
+                    l.push(n);
                 } else {
                     l.push(Value::Drop(Box::new(n)));
                 }
@@ -1851,6 +1859,9 @@ impl Parser {
         // is not, and is read as part of the statement that holds it.
         if context == "return from block" {
             self.ret_site_reads(tail_at, tail_mark);
+        }
+        if self.block_tail_empty_literal && self.refuses_empty_vector(result) {
+            t = Type::Never;
         }
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
         self.ret_site_unsettled = false;

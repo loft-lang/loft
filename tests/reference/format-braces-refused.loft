@@ -11,7 +11,6 @@
 // @EXPECT_ERROR: this format hole does not close here
 // @EXPECT_ERROR: Expect token ;
 // @EXPECT_ERROR: Expect token }
-// @EXPECT_ERROR: Syntax error: unexpected ')'
 
 struct Rgb { r: integer, g: integer, b: integer }
 

@@ -998,7 +998,9 @@ impl Parser {
                 // same position insert higher var_nr first so lower var_nr lands first.
                 insertions.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
                 for (pos, r) in insertions {
-                    ls.insert(pos, v_set(r, Value::Null));
+                    if !self.declared_in_its_block(ls, r) {
+                        ls.insert(pos, v_set(r, Value::Null));
+                    }
                 }
             }
             // Auto-lock the stores for every const Reference/Vector argument at the very
@@ -6871,6 +6873,11 @@ use a separate collection or add after the loop"
                 "`{name} = …` binds nothing: the right-hand side answers no value{cure}"
             );
             s_type = Type::Never;
+        }
+        // `p.n = []`: the later lowerings of an `Insert` take the empty marker for a finished value.
+        if Self::is_untyped_empty_literal(code, &s_type) && self.refuses_empty_vector(f_type) {
+            *code = Value::Null;
+            return Type::Void;
         }
         // `@FR-B-Ref-StoredRef` — the `&` a record place was handed, resolved as
         // the struct literal resolves it: a `reference<τ>` field (the pointer marker) holds

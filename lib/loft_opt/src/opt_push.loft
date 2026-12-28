@@ -82,6 +82,19 @@ fn is_pre_alloc(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// May a scalar push start at statement `op`?  `push_at` finds none where this says no.
+pub fn may_push(b: ir::Bundle, op: ir::Node) -> boolean {
+  match op {
+    NdSpan { inner } => may_push(b, inner),
+    NdInsert { items } => len(items) == 2 && is_pre_alloc(b, items[0]!),
+    NdCall { def_nr } => {
+      name = def_name(b, def_nr);
+      name == "OpPreAllocVector" || push_size(name) > 0
+    },
+    _ => false,
+  }
+}
+
 // `push_at`: the scalar push starting at statement `at` — a bare push, or the
 // `OpPreAllocVector(v, 1, w)` a push onto a local is lowered with, in an `Insert` pair or as
 // the statement before the push.

@@ -19,6 +19,7 @@
 // (`unspan`, `fn_body_tail`, `through_null_arm`), the port matches through the span instead, and
 // the definitions the Rust CLONES (`Defs.rhs`, the early returns) are copied here too.
 use ir;
+use binds;
 use walk_view;
 
 // ── `Own` ──
@@ -128,8 +129,7 @@ pub fn def_nr(b: ir::Bundle, name: text) -> integer {
 }
 
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
-  x = b.data.definitions[d];
-  if x == null { "" } else { x.name }
+  if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
 // The name of variable `v`; `??` out of range.
@@ -319,6 +319,19 @@ pub fn is_dbref(t: ir::TypeT) -> boolean {
     TyTrie { n: _, key: _, dep: _ } => true,
     TyEnum { n: _, is_ref, dep: _ } => is_ref,
     _ => false,
+  }
+}
+
+// `data::is_scalar`: a value stored in its own width (`τ?` as `τ`).
+pub fn is_scalar(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyBoolean => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
   }
 }
 
@@ -1497,7 +1510,8 @@ fn remove_value(v: vector<integer>, x: integer) {
 // spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
 // contract is stated over this notion.
 pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
-  match bare(op) {
+  match op {
+    NdSpan { pos: _, inner } => is_release_statement(b, inner),
     NdCall { def_nr: d, args: _ } => {
       if d < 0 || d >= len(b.data.definitions) {
         return false;
@@ -1529,9 +1543,10 @@ pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
 
 // The call a `place_ref_call` or `place_ref_ret` block binds, else null (`@FR-B-RefType-Return`).
 pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
-  match bare(n) {
+  match n {
+    NdSpan { inner } => place_ref_call_inner(inner),
     NdBlock { block } => {
-      bl = block[0]!;
+      bl = &block[0]!;
       if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
         return null;
       }

@@ -77,6 +77,7 @@ use std::collections::BTreeMap;
 pub(crate) mod alias_partition;
 pub(crate) mod args;
 mod arm_binds;
+mod arm_bodies;
 mod arm_lift;
 mod backings;
 mod branches;
@@ -124,6 +125,7 @@ mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod joined_captures;
 mod kept_closure;
 mod last_use;
 mod loop_captures;
@@ -159,11 +161,12 @@ mod text_return_check;
 mod tuple_binds;
 mod tuple_fn_mirror;
 mod tuple_members;
+mod unnamed_vectors;
 mod value_names;
 mod value_struct;
 mod view_walk;
 mod witness;
-pub(crate) use witness::{coalesce_holder, witnessed_mix_locals};
+pub(crate) use witness::{coalesce_holder, projection_roots, witnessed_mix_locals};
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
@@ -188,7 +191,9 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
-pub use par_writes::{closure_written_captures, worker_calls_parent_write_deep};
+pub use par_writes::{
+    arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
+};
 pub(crate) use phase::{
     collect_fnref_captures, collect_fnref_targets, droppable_par_rows, multi_assigned_in,
 };
@@ -946,6 +951,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
+    // reads a body or places a release.
+    fresh.extend(arm_bodies::arms_apart(data, &fresh));
     crate::use_analysis::pin_return_classes(data, &fresh);
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
@@ -1082,6 +1090,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
+        unnamed_vectors::name_read_answers(&mut orig_code, &mut orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
         called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);

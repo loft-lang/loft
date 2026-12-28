@@ -1067,6 +1067,22 @@ impl Parser {
         }
     }
 
+    /// The absent value of a `T?` bound to a tuple: the tuple of its members' nulls, which is what
+    /// the presence test reads and how an absent `-> T?` arrives at its reader.  `None` where `tp`
+    /// is no tuple.
+    pub(super) fn absent_tuple(&mut self, tp: &Type) -> Option<Value> {
+        let Type::Tuple(members) = tp.base() else {
+            return None;
+        };
+        let members = members.clone();
+        Some(Value::Tuple(
+            members
+                .iter()
+                .map(|m| self.absent_tuple(m).unwrap_or_else(|| self.null_value(m)))
+                .collect(),
+        ))
+    }
+
     /// `@FR-P-Opt-Ty` / `@FR-P-Alt-Diff` — the type of a capture only some branches bind: its
     /// field's type, nullable, in a form that HOLDS every value the field can.  A narrow integer
     /// that fills its width (`u8`, `i16`) gives one code to its null when nullable (`@FR-N-Reserve`:

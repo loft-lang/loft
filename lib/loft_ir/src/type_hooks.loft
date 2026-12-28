@@ -1,0 +1,334 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hooks of a type: which function runs when a value of it is dropped or copied, and whether
+// anything inside a value has one (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).  The
+// scope pass, the store-record checker and the optimiser ask it, so it needs none of them.
+// Part of the scope & lifetime tracker (`@I60`).
+
+use ir;
+use own;
+use binds;
+
+// No definition (`u32::MAX`, as the image stores it).
+pub NONE = 4294967295;
+
+pub ENUM_VALUE = 4;
+
+// The definition named `key` in source `source`, else the one of the program's own source or
+// of the standard library (`Data::source_nr`, then `Data::def_nr`); `NONE` for none.
+pub fn named(b: ir::Bundle, source: integer, key: text) -> integer {
+  fallback = NONE;
+  for d in b.data.definitions {
+    if d.name != key {
+      continue;
+    }
+    if d.source == source {
+      return d#index;
+    }
+    if d.source == b.data.source || d.source == 0 {
+      fallback = d#index;
+    }
+  }
+  fallback
+}
+
+// The type's own `OpDrop`, else NONE.
+pub fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def < 0 || type_def >= len(b.data.definitions) {
+    return NONE;
+  }
+  d = &b.data.definitions[type_def]!;
+  ir::kept_hook(b.data, named(b, d.source, "t_{d.name.size()}{d.name}_#drop"), type_def, NONE)
+}
+
+// `Data::drop_cascade_nr`: the cascade that releases what a record of type `type_def` owns
+// (`t_<LEN><Type>_OpDropAll`), else the type's own drop hook (`…_OpDrop`); `NONE` for none.
+pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return NONE;
+  }
+  def = &b.data.definitions[type_def]!;
+  spelling = def.name;
+  if def.def_type == ENUM_VALUE && def.parent != NONE && def.parent < len(b.data.definitions) {
+    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  nr = ir::kept_hook(b.data, named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll"), type_def, NONE);
+  if nr != NONE {
+    return nr;
+  }
+  ir::kept_hook(b.data, named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, NONE)
+}
+
+pub fn is_drop_function(d: ir::Definition) -> boolean {
+  d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept"))
+}
+
+// The type's own `OpCopy` (`t_<LEN><Type>_OpCopy`), else NONE.
+pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def < 0 || type_def >= len(b.data.definitions) {
+    return NONE;
+  }
+  d = &b.data.definitions[type_def]!;
+  ir::kept_hook(b.data, named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, NONE)
+}
+
+// The function a copy site calls on the new structure: the type's copy cascade when its members
+// lease, else its own `OpCopy`, else none.
+pub fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
+  if type_def == NONE || type_def < 0 || type_def >= len(b.data.definitions) {
+    return NONE;
+  }
+  def = &b.data.definitions[type_def]!;
+  spelling = def.name;
+  if def.def_type == ENUM_VALUE && def.parent != NONE && def.parent < len(b.data.definitions) {
+    spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
+  }
+  nr = named(b, def.source, "t_{spelling.size()}{spelling}_OpCopyAll");
+  if nr != NONE {
+    return nr;
+  }
+  copy_hook_nr(b, type_def)
+}
+
+// What a copy of a value meets inside it, at any depth: a
+// droppable with no `OpCopy` (`refused`, `@FR-H-Copy-Refuse`), a type that declares `OpCopy`
+// (`leases`, `@FR-H-Copy-Lease`).
+pub struct CopyReach {
+  pub refused: boolean,
+  pub leases: boolean
+}
+
+pub fn copy_reach(b: ir::Bundle, t: ir::TypeT) -> CopyReach {
+  out = CopyReach { refused: false, leases: false };
+  seen: vector<integer> = [];
+  iter_d = named(b, 0, "iterator");
+  reach_type(b, t, iter_d, seen, out);
+  out
+}
+
+fn reach_type(b: ir::Bundle, t: ir::TypeT, iter_d: integer, seen: &vector<integer>, out: CopyReach) {
+  match t {
+    TyReference { n } => reach_def(b, n, iter_d, seen, out),
+    TyEnum { n, is_ref } => if is_ref { reach_def(b, n, iter_d, seen, out); },
+    TySorted { n } => reach_def(b, n, iter_d, seen, out),
+    TyIndex { n } => reach_def(b, n, iter_d, seen, out),
+    TyRadix { n } => reach_def(b, n, iter_d, seen, out),
+    TyTrie { n } => reach_def(b, n, iter_d, seen, out),
+    TyHash { n } => reach_def(b, n, iter_d, seen, out),
+    TyVector { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyOptional { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyRefVar { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyRewritten { inner } => reach_type(b, inner, iter_d, seen, out),
+    TyTuple { elems } => for e in elems {
+      reach_type(b, e, iter_d, seen, out);
+    },
+    // A generator handle owns its frame (loft#1585) and has no way to take a second one.
+    TyIterator => { out.refused = true; },
+    _ => {}
+  }
+}
+
+fn reach_def(b: ir::Bundle, d_nr: integer, iter_d: integer, seen: &vector<integer>, out: CopyReach) {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || seen.contains(d_nr) || (out.refused && out.leases) {
+    return;
+  }
+  seen += [d_nr];
+  drops = drop_hook_nr(b, d_nr) != NONE;
+  copies = copy_hook_nr(b, d_nr) != NONE;
+  if d_nr == iter_d || (drops && !copies) {
+    out.refused = true;
+  }
+  if copies {
+    out.leases = true;
+  }
+  for a in b.data.definitions[d_nr]!.attributes {
+    reach_type(b, a.typedef[0] ?? ir::TyVoid, iter_d, seen, out);
+  }
+  // An enum's variants are its children, each with its own payload fields.
+  if b.data.definitions[d_nr]!.def_type == 3 {
+    for c in b.data.definitions {
+      if c.def_type == 4 && c.parent == d_nr {
+        reach_def(b, c#index, iter_d, seen, out);
+      }
+    }
+  }
+}
+
+// `Data::type_owns_droppable_anywhere`.
+pub fn owns_droppable(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  if !may_own_droppable_shape(t) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  type_droppable_seen(b, t, true, hooks_of(b), seen)
+}
+
+pub fn may_own_droppable_shape(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    TyHash => true,
+    TyVector { inner } => may_own_droppable_shape(inner),
+    TyOptional { inner } => may_own_droppable_shape(inner),
+    TyRefVar { inner } => may_own_droppable_shape(inner),
+    TyRewritten { inner } => may_own_droppable_shape(inner),
+    TyTuple { elems } => {
+      for e in elems {
+        if may_own_droppable_shape(e) {
+          return true;
+        }
+      }
+      false
+    },
+    TyIterator => true,
+    _ => false,
+  }
+}
+
+pub fn type_droppable_seen(b: ir::Bundle, t: ir::TypeT, settled: boolean, hooks: Hooks, seen: &vector<integer>) -> boolean {
+  match t {
+    TyReference { n, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyEnum { n, is_ref, dep: _ } => is_ref && droppable_walk_seen(b, n, settled, hooks, seen),
+    TySorted { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyIndex { n, keys: _, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyRadix { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyTrie { n, key: _, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyHash { n, names: _, dep: _ } => droppable_walk_seen(b, n, settled, hooks, seen),
+    TyVector { inner, dep: _ } => type_droppable_seen(b, inner, settled, hooks, seen),
+    TyOptional { inner } => type_droppable_seen(b, inner, settled, hooks, seen),
+    TyRefVar { inner } => type_droppable_seen(b, inner, settled, hooks, seen),
+    TyRewritten { inner } => type_droppable_seen(b, inner, settled, hooks, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_droppable_seen(b, e, settled, hooks, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    TyIterator { step: _, inner: _ } => true,
+    _ => false,
+  }
+}
+
+fn droppable_walk_seen(b: ir::Bundle, d: integer, settled: boolean, hooks: Hooks, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  if d == hooks.iter || hook_among(b, d, hooks) >= 0 {
+    return true;
+  }
+  for a in b.data.definitions[d]!.attributes {
+    if type_droppable_seen(b, a.typedef[0] ?? ir::TyVoid, settled, hooks, seen) || (settled && fn_field_record_with(b, a, hooks) >= 0) {
+      return true;
+    }
+  }
+  if b.data.definitions[d]!.def_type == 3 {
+    for c in b.data.definitions {
+      if c.def_type == 4 && c.parent == d && droppable_walk_seen(b, c#index, settled, hooks, seen) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// What a droppable walk asks of the whole program, read once for the whole question.
+struct Hooks {
+  iter: integer,          // the `iterator` definition; -1 none
+  drops: vector<integer>  // every function named as a type's `#drop` hook, in declaration order
+}
+
+pub fn hooks_of(b: ir::Bundle) -> Hooks {
+  h = Hooks { iter: -1, drops: [] };
+  for d in b.data.definitions {
+    if d.def_type == 1 {
+      if d.name.ends_with("_#drop") {
+        h.drops += [d#index];
+      }
+    }
+    if h.iter < 0 && d.source == 0 && d.name == "iterator" {
+      h.iter = d#index;
+    }
+  }
+  h
+}
+
+// The drop hook of `d`: the one in the type's own source, else the first anywhere; -1 none.
+fn hook_among(b: ir::Bundle, d: integer, hooks: Hooks) -> integer {
+  if len(hooks.drops) == 0 {
+    return -1;
+  }
+  def = &b.data.definitions[d]!;
+  key = "t_{def.name.size()}{def.name}_#drop";
+  found = -1;
+  for h in hooks.drops {
+    if b.data.definitions[h]!.name == key {
+      if b.data.definitions[h]!.source == def.source {
+        found = h;
+        break;
+      }
+      if found < 0 {
+        found = h;
+      }
+    }
+  }
+  ir::kept_hook(b.data, found, d, -1)
+}
+
+// The record `t` names holds, at any depth
+// of its record fields, a fn field whose closure record is known (`Data::fn_field_record`).
+pub fn holds_closure_field(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  d0 = own::heap_def_nr(t) ?? -1;
+  if d0 < 0 || d0 >= len(b.data.definitions) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  closure_field_walk_seen(b, d0, hooks_of(b), seen)
+}
+
+fn closure_field_walk_seen(b: ir::Bundle, d: integer, hooks: Hooks, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if fn_field_record_with(b, a, hooks) >= 0 || closure_field_walk_seen(b, own::heap_def_nr(a.typedef[0] ?? ir::TyVoid) ?? -1, hooks, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Data::fn_field_record`: the closure record a fn-typed field's assigned lambda carries, when it
+// holds a reference or owns a droppable; -1 none.
+fn fn_field_record_with(b: ir::Bundle, a: ir::Attribute, hooks: Hooks) -> integer {
+  if !(binds::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) || a.assigned_lambda_d_nr < 0 || a.assigned_lambda_d_nr >= len(b.data.definitions) {
+    return -1;
+  }
+  record = b.data.definitions[a.assigned_lambda_d_nr]!.closure_record;
+  if record < 0 || record >= len(b.data.definitions) {
+    return -1;
+  }
+  if closure_holds_ref_attr(b, record) {
+    return record;
+  }
+  seen_rec: vector<integer> = [];
+  if droppable_walk_seen(b, record, true, hooks, seen_rec) { record } else { -1 }
+}
+
+pub fn closure_holds_ref_attr(b: ir::Bundle, record: integer) -> boolean {
+  for c in b.data.definitions[record]!.attributes {
+    match binds::base(c.typedef[0] ?? ir::TyVoid) {
+      TyReference { n: _, dep } => if len(dep) > 0 { return true; },
+      _ => {},
+    }
+  }
+  false
+}

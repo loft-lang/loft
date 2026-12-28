@@ -11,13 +11,13 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
+use own;
 use cgen::(Cx);
 use cgen_w::*;
 use binds;
 use cgen_types;
 use loop_shape;
 use opt_non_sentinel;
-use opt_writes;
 
 const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
 
@@ -39,10 +39,10 @@ fn scalar_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
       }
       name = def_name(b, def_nr);
       def = b.data.definitions[def_nr]!;
-      SCALAR_GETTERS.contains(name) || is_free(name) || (!name.starts_with("Op") && opt_writes::is_scalar(def.returned[0] ?? ir::TyVoid))
+      SCALAR_GETTERS.contains(name) || is_free(name) || (!name.starts_with("Op") && own::is_scalar(def.returned[0] ?? ir::TyVoid))
     },
     NdCallRef { var, args: _ } => match cgen_types::base(f.variables[var]!.type_def[0] ?? ir::TyVoid) {
-      TyFunction { args: _, result, dep: _, consts: _ } => opt_writes::is_scalar(result),
+      TyFunction { args: _, result, dep: _, consts: _ } => own::is_scalar(result),
       _ => false,
     },
     _ => false,

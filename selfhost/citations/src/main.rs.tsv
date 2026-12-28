@@ -121,3 +121,4 @@ registered	tests/t1.loft	An example path in a comment, not a citation.
 registered	tests/unit	An example path in a comment, not a citation.
 registered	@C67	the port owes it: it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)
 registered	loft#3041	the port compares the layouts in its per-file driver	selfhost/src/lil_per_file.loft
+registered	@FR-Path-Utf8	The refusal of an argument that is not UTF-8.  The port's command line reads its arguments as text from the shared C runtime, spelled with the replacement character, and answers that such a file does not exist.

@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Structure allocation, initialization, field get/set, parsing operations.
 
-use crate::database::{Field, Parts, Stores};
+use crate::database::{Field, NumberRange, Parts, Stores};
 
 /// `LOFT_TRACE_VADD=1` — trace `vector_add` stride resolution (read once;
 /// `vector_add` is runtime-hot, a per-call `env::var` lookup is not).
@@ -3346,7 +3346,7 @@ impl Stores {
                 e.path.insert(0, format!("[{idx}]"));
             }
             if misfit {
-                self.set_default_value_nullable(content, true, Absent::Final, &res);
+                self.write_absent_element(content, &res);
             }
             self.record_finish(to, &res, rec_tp, field);
             next = rd.next_item(start)?;
@@ -3447,7 +3447,10 @@ impl Stores {
                     *to
                 };
                 let seen = failed.len();
-                self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at)?;
+                self.read_range = self.record_fields(tp)[f_nr as usize].range;
+                let r = self.read_into(rd, failed, value_at, f_content, tp, f_nr, &target, key_at);
+                self.read_range = None;
+                r?;
                 // The member's value ITSELF did not fit when an error's path is empty
                 // before its name goes in front: the field is then ABSENT, so the pass
                 // below writes its default.  An error deeper down (an element, a nested
@@ -3654,7 +3657,7 @@ impl Stores {
     }
 
     /// The fields of record type `tp`; none for a type that is not a record.
-    fn record_fields(&self, tp: u16) -> &[Field] {
+    pub(super) fn record_fields(&self, tp: u16) -> &[Field] {
         match &self.types[tp as usize].parts {
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields,
             _ => &[],
@@ -3698,14 +3701,15 @@ impl Stores {
         // round-tripping consistent.  Which
         // default is the FIELD's question, not the type's, and
         // [`Self::write_absent_value`] is where that question is answered.
-        if matches!(parsed, crate::json::Parsed::Null) {
-            self.write_absent_at(tp, rec_tp, field, to);
-            return Ok(());
-        }
         let mismatch = || WalkErr {
             at,
             path: path.clone(),
         };
+        if matches!(parsed, crate::json::Parsed::Null) {
+            let misfit = self.parse_checked && self.is_strict_enum_field(tp, rec_tp, field);
+            self.write_absent_at(tp, rec_tp, field, to);
+            return if misfit { Err(mismatch()) } else { Ok(()) };
+        }
         match self.types[tp as usize].parts.clone() {
             Parts::Base => self.walk_primitive_into(parsed, tp, to, path, at),
             Parts::Sorted(c, _)
@@ -3895,10 +3899,7 @@ impl Stores {
             | Parts::ShortRaw(_, _)
             | Parts::Int(_, _)
             | Parts::IntRaw(_, _) => {
-                let Some(n) = parsed
-                    .as_i64()
-                    .filter(|n| self.narrow_fits(tp, *n) != Some(false))
-                else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.write_narrow_value(tp, n, to);
@@ -3919,6 +3920,27 @@ impl Stores {
             // P213: a closure record's child — same JSON restriction as DbRef.
             Parts::ChildRec(_) => Err(mismatch()),
         }
+    }
+
+    /// `@FR-N-Cast?` — is field `field` of `rec_tp` an enum that may not be null and declares no
+    /// value, so that a `null` the text writes for it does not fit?  A field the text leaves out
+    /// is no misfit: it takes the default.
+    fn is_strict_enum_field(&self, tp: u16, rec_tp: u16, field: u16) -> bool {
+        if rec_tp == u16::MAX || field == u16::MAX || self.field_declared_nullable(rec_tp, field) {
+            return false;
+        }
+        let held = match self.types[tp as usize].parts {
+            Parts::ChildRec(held) => held,
+            _ => tp,
+        };
+        let row = &self.types[held as usize];
+        matches!(row.parts, Parts::Enum(_))
+            && !row.declared_name().starts_with("__")
+            && row.name != "JsonValue"
+            && self
+                .record_fields(rec_tp)
+                .get(field as usize)
+                .is_some_and(|f| f.default.is_none())
     }
 
     /// The absent value of the `tp` that `(to, rec_tp, field)` names, written to its slot.
@@ -4014,6 +4036,7 @@ impl Stores {
                     if let Some(r) = self.read_refs.as_mut() {
                         r.path.push(name.clone())
                     }
+                    self.read_range = f.range;
                     let res = if self.content(f.content) == u16::MAX {
                         let slot = DbRef {
                             store_nr: to.store_nr,
@@ -4032,6 +4055,7 @@ impl Stores {
                     } else {
                         self.walk_parsed_into(value, f.content, tp, f_nr as u16, to, path, *key_at)
                     };
+                    self.read_range = None;
                     self.read_refs.as_mut().map(|r| r.path.pop());
                     if f_nr < 64 {
                         found |= 1 << f_nr;
@@ -4117,7 +4141,7 @@ impl Stores {
         };
         match tp {
             0 => {
-                let Some(n) = parsed.as_i64() else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_int(to.rec, to.pos, n);
@@ -4145,7 +4169,7 @@ impl Stores {
                 Ok(())
             }
             1 => {
-                let Some(n) = parsed.as_i64() else {
+                let Some(n) = parsed.as_i64().filter(|n| self.number_fits(tp, *n)) else {
                     return Err(mismatch());
                 };
                 self.store_mut(to).set_long(to.rec, to.pos, n);
@@ -4241,7 +4265,11 @@ impl Stores {
         };
         // An enum field's default is its discriminant (`typedef::fold_declared_default`); the
         // walker's enum arm reads a variant by NAME, so it goes in as the name.
-        let variant = match (&c, &self.types[content as usize].parts) {
+        let held = match self.types[content as usize].parts {
+            Parts::ChildRec(held) => held,
+            _ => content,
+        };
+        let variant = match (&c, &self.types[held as usize].parts) {
             (crate::keys::Content::Long(n), Parts::Enum(vals)) if *n > 0 => {
                 vals.get(*n as usize - 1).map(|v| v.1.clone())
             }
@@ -4260,8 +4288,13 @@ impl Stores {
             crate::keys::Content::Str(s) => crate::json::Parsed::Str(s.str().to_string()),
         };
         let mut path = Vec::new();
-        self.walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut path, 0)
-            .is_ok()
+        // The declaration was checked where it stands.
+        let range = self.read_range.take();
+        let written = self
+            .walk_parsed_into(&parsed, content, rec_tp, field, slot, &mut path, 0)
+            .is_ok();
+        self.read_range = range;
+        written
     }
 
     /// What a slot holds when the document hands it no usable value — an omitted key, an
@@ -4303,15 +4336,15 @@ impl Stores {
                 .set_byte(slot.rec, slot.pos, 0, crate::native::JV_DISCR_NULL);
             return;
         }
-        // `@FR-D-NoEnumF`: a non-null enum field has no zero to take — its 0 IS its null — so a
-        // parse that leaves one without a value has not produced the record.  The
-        // checked cast reads this and answers null; the asserting forms are refused at compile
-        // time for a type where it can happen (`Data::parse_unfillable`).
+        // `@FR-D-Enum`: a non-null field of an enum that has no default has no value to take —
+        // the 0 IS its null — so a parse that leaves one without a value has not produced the
+        // record.  The checked cast reads this and answers null; the asserting forms are refused
+        // at compile time for a type where it can happen (`Data::parse_unfillable`).
         if !nullable
             && self.parse_unfilled.is_none()
             && matches!(self.types[tp as usize].parts, Parts::Enum(_))
             && !self.types[tp as usize].declared_name().starts_with("__")
-            && self.types[tp as usize].name != "JsonValue"
+            && self.types[tp as usize].default_tag == 0
         {
             let fname = self
                 .record_fields(rec_tp)
@@ -4320,7 +4353,49 @@ impl Stores {
                 .unwrap_or_default();
             self.parse_unfilled = Some(fname);
         }
+        if field == u16::MAX {
+            self.write_absent_element(tp, slot);
+        } else {
+            self.set_default_value_nullable(tp, nullable, Absent::Final, slot);
+        }
+    }
+
+    /// The absent value of a list's element of type `tp`: its null, or for a number of a declared
+    /// range that has none the default of that range (`@FR-E-Uncomp-NN`), which only the list's
+    /// field knows ([`NumberRange::absent`]).
+    fn write_absent_element(&mut self, tp: u16, slot: &DbRef) {
+        self.write_element_without_value(tp, true, self.read_range, slot);
+    }
+
+    /// `@FR-L-Upgrade-Null` — the default of a list's element of type `tp`, which may not be
+    /// null, in a list whose field declares its numbers' `range`.
+    pub(super) fn write_default_element(
+        &mut self,
+        tp: u16,
+        range: Option<NumberRange>,
+        slot: &DbRef,
+    ) {
+        self.write_element_without_value(tp, false, range, slot);
+    }
+
+    fn write_element_without_value(
+        &mut self,
+        tp: u16,
+        nullable: bool,
+        range: Option<NumberRange>,
+        slot: &DbRef,
+    ) {
         self.set_default_value_nullable(tp, nullable, Absent::Final, slot);
+        if let Some(range) = range
+            && range.absent != i64::MIN
+        {
+            if matches!(tp, 0 | 1) {
+                self.store_mut(slot)
+                    .set_int(slot.rec, slot.pos, range.absent);
+            } else {
+                self.write_narrow_value(tp, range.absent, slot);
+            }
+        }
     }
 
     /// Write `n` into a NARROW integer slot through the encoding its `Parts` declares,
@@ -4337,6 +4412,16 @@ impl Stores {
     /// makes the encoding part of the slot's LAYOUT, so it lives at one address.  A second
     /// writer re-deriving it does not fail loudly: it writes plausible bytes that decode to
     /// the wrong value, or to absence, for present input.
+    /// Has the type of the slot a document's number `n` is read into that number: the encoding of
+    /// `tp` codes it, and it lies in the declared range of the field being read
+    /// (`Self::read_range`)?  `@FR-L-Narrow-Spare`: a code left spare in the width is no number
+    /// of the type.  The wide null fits every type.
+    #[must_use]
+    pub(crate) fn number_fits(&self, tp: u16, n: i64) -> bool {
+        self.narrow_fits(tp, n) != Some(false)
+            && (n == i64::MIN || self.read_range.is_none_or(|r| r.holds(n)))
+    }
+
     /// Whether `n` fits the narrow encoding of `tp`, `None` when `tp` is not narrow.  A value
     /// read from a document has no author to name its fallback (`@FR-L-Narrow-Spare`), so a
     /// walker reads one that does not fit as a misfit — as it reads a string in that field —
@@ -4574,6 +4659,16 @@ impl Stores {
         true
     }
 
+    /// Has the value type `held` lays out in a record of its own a default: is it a record, or
+    /// an enum with one (`@FR-D-Enum`)?  The records a closure keeps are no values.
+    pub(super) fn has_default_record(&self, held: u16) -> bool {
+        self.child_rec_is_value(held)
+            && match self.types[held as usize].parts {
+                Parts::Enum(_) => self.types[held as usize].default_tag != 0,
+                _ => true,
+            }
+    }
+
     /// Whether every field the prefill walk of `tp` reaches is laid out — no `u16::MAX`
     /// content and no `u16::MAX` size on the inline record tree.  A struct field is
     /// INLINE (the walk recurses into it at its position); a pointer field is a
@@ -4705,31 +4800,44 @@ impl Stores {
         // record allocation (@PLN157 § V-e: ~5 % of the `smooth` row).
         enum Shape {
             Enum,
-            JsonNull,
-            Byte(bool),
-            Short(bool),
+            Variant(u8, u16),
+            Byte(i32, bool),
+            Short(i32, bool),
             ShortRaw(i32, bool),
             Int(bool),
             IntRaw(bool),
             Record(usize),
             DbRef,
             ChildRec,
+            Held(u16),
             Base,
             Other,
         }
         let shape = match &self.types[tp as usize].parts {
-            // `@FR-D-Json`: a non-null `JsonValue` defaults to `JNull`, not to the null tag.
-            Parts::Enum(_) if !nullable && self.types[tp as usize].name == "JsonValue" => {
-                Shape::JsonNull
+            // `@FR-D-Enum`: an enum that may not be null defaults to a variant, not to the null
+            // tag; a prefill, which the caller overwrites, writes only `JNull` (`@FR-D-Json`).
+            Parts::Enum(values)
+                if !nullable
+                    && self.types[tp as usize].default_tag != 0
+                    && (why == Absent::Final || self.types[tp as usize].name == "JsonValue") =>
+            {
+                let tag = self.types[tp as usize].default_tag;
+                Shape::Variant(tag, values[tag as usize - 1].0)
             }
             Parts::Enum(_) => Shape::Enum,
-            Parts::Byte(_, null) => Shape::Byte(*null),
-            Parts::Short(_, null) => Shape::Short(*null),
+            Parts::Byte(from, null) => Shape::Byte(*from, *null),
+            Parts::Short(from, null) => Shape::Short(*from, *null),
             Parts::ShortRaw(from, null) => Shape::ShortRaw(*from, *null),
             Parts::Int(_, null) => Shape::Int(*null),
             Parts::IntRaw(_, null) => Shape::IntRaw(*null),
             Parts::Struct(fields) | Parts::EnumValue(_, fields) => Shape::Record(fields.len()),
             Parts::DbRef => Shape::DbRef,
+            // `@FR-L-OutOfLine`: a value held in a record of its own gets that record.
+            Parts::ChildRec(held)
+                if !nullable && why == Absent::Final && self.has_default_record(*held) =>
+            {
+                Shape::Held(*held)
+            }
             Parts::ChildRec(_) => Shape::ChildRec,
             Parts::Base => Shape::Base,
             _ => Shape::Other,
@@ -4746,29 +4854,48 @@ impl Stores {
                     self.store_mut(rec).set_byte(rec.rec, rec.pos, 0, 0);
                 }
             }
-            Shape::JsonNull => {
+            Shape::Variant(tag, variant) => {
                 let size = u32::from(self.types[tp as usize].size);
                 if size > 1 && size != u32::from(u16::MAX) {
                     self.store_mut(rec).zero_range(rec.rec, rec.pos, size);
+                    if variant != u16::MAX && self.types[variant as usize].size > 1 {
+                        self.set_default_value_nullable(variant, false, why, rec);
+                    }
                 }
                 self.store_mut(rec)
-                    .set_byte(rec.rec, rec.pos, 0, crate::native::JV_DISCR_NULL);
+                    .set_byte(rec.rec, rec.pos, 0, i32::from(tag));
             }
-            Shape::Byte(null) => {
-                self.store_mut(rec)
-                    .set_byte(rec.rec, rec.pos, 0, if null { 255 } else { 0 });
+            // The value that stays is 0, or the value nearest to it that the slot can code
+            // (`@FR-E-Uncomp-NN`); a prefill, which the caller overwrites, is the zero byte.
+            Shape::Byte(from, null) => {
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(255))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_byte(rec.rec, rec.pos, from, v);
             }
-            Shape::Short(null) => {
-                self.store_mut(rec)
-                    .set_short(rec.rec, rec.pos, 0, if null { i32::MIN } else { 0 });
+            Shape::Short(from, null) => {
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(65534))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_short(rec.rec, rec.pos, from, v);
             }
             Shape::ShortRaw(from, null) => {
-                self.store_mut(rec).set_i16_raw(
-                    rec.rec,
-                    rec.pos,
-                    from,
-                    if null { i32::MIN } else { from },
-                );
+                let v = if null {
+                    i32::MIN
+                } else if why == Absent::Final {
+                    0.clamp(from, from.saturating_add(65535))
+                } else {
+                    from
+                };
+                self.store_mut(rec).set_i16_raw(rec.rec, rec.pos, from, v);
             }
             Shape::Int(null) => {
                 self.store_mut(rec)
@@ -4781,15 +4908,18 @@ impl Stores {
                     .set_u32_raw(rec.rec, rec.pos, if null { u32::MAX } else { 0 });
             }
             Shape::Record(n_fields) => {
-                // A record whose default is all zero bytes — no nullable field, no
+                // A record whose prefill is all zero bytes — no nullable field, no
                 // declared default, no text, no variant tag, recursively — is one
-                // `zero_range` rather than a walk writing each field's zero.
+                // `zero_range` rather than a walk writing each field's zero.  The value
+                // that stays is walked too: the zero byte of an `i16` is -32768.
                 let size = self.types[tp as usize].size;
                 if size != u16::MAX {
                     if self.heap_facts(tp).1 {
                         self.store_mut(rec)
                             .zero_range(rec.rec, rec.pos, u32::from(size));
-                        return;
+                        if why == Absent::Prefill {
+                            return;
+                        }
                     }
                     // @FR-R-Prefill — every other prefill is one block write of the
                     // type's image, captured from the walk's first run.
@@ -4836,6 +4966,19 @@ impl Stores {
             // empty / non-capturing).
             Shape::ChildRec => {
                 self.store_mut(rec).set_u32_raw(rec.rec, rec.pos, 0);
+            }
+            Shape::Held(held) => {
+                let words = self.child_rec_words(held);
+                let store = self.store_mut(rec);
+                let child = store.claim(words);
+                store.zero_fill(child);
+                store.set_u32_raw(rec.rec, rec.pos, child);
+                let at = DbRef {
+                    store_nr: rec.store_nr,
+                    rec: child,
+                    pos: 8,
+                };
+                self.set_default_value_nullable(held, false, why, &at);
             }
             Shape::Base => {
                 panic!(

@@ -1005,33 +1005,43 @@ typedef struct loft_frame { const char *fn, *file; uint32_t site, decl; } loft_f
 static void loft_stack_overflow(loft_cx *cx, const char *file, uint32_t line);
 #endif
 
-static void loft_frame_push(loft_cx *cx, const char *fn, const char *file, uint32_t decl) {
+/* The table of frames is full: the call-depth cap (`call_frames::cr_call_push`), or room for more.
+ * The table never grows past the cap, so a push asks one question.  The cap is checked BEFORE the
+ * push: a refused call never runs, and it is reported at the declaration of the function that is
+ * running — the frame below — as the interpreter's `State::fn_call` reports it (loft#1058). */
+static void loft_frames_full(loft_cx *cx, const char *file, uint32_t decl) {
+    size_t room = cx->capframes ? cx->capframes * 2 : 64;
 #ifdef LOFT_MAX_CALL_DEPTH
-    /* The call-depth cap (`call_frames::cr_call_push`): checked BEFORE the push, so a refused
-     * call never runs, and reported at the declaration of the function that is running — the
-     * frame below — as the interpreter's `State::fn_call` reports it (loft#1058). */
     if (cx->nframes >= LOFT_MAX_CALL_DEPTH) {
         const loft_frame *below = cx->nframes ? &cx->frames[cx->nframes - 1] : 0;
         loft_stack_overflow(cx, below ? below->file : file, below ? below->decl : decl);
     }
+    if (room > LOFT_MAX_CALL_DEPTH) room = LOFT_MAX_CALL_DEPTH;
+#else
+    (void) file;
+    (void) decl;
 #endif
-    if (cx->nframes == cx->capframes) {
-        cx->capframes = cx->capframes ? cx->capframes * 2 : 64;
-        cx->frames = (loft_frame *) realloc(cx->frames, cx->capframes * sizeof *cx->frames);
-        if (!cx->frames) { fputs("loft: out of memory\n", stderr); abort(); }
-    }
-    cx->frames[cx->nframes].fn = fn;
-    cx->frames[cx->nframes].file = file;
-    cx->frames[cx->nframes].site = 0;
-    cx->frames[cx->nframes].decl = decl;
-    cx->nframes++;
+    cx->capframes = room;
+    cx->frames = (loft_frame *) realloc(cx->frames, cx->capframes * sizeof *cx->frames);
+    if (!cx->frames) { fputs("loft: out of memory\n", stderr); abort(); }
 }
 
-static void loft_frame_pop(loft_cx *cx) {
+/* Inline: every call pushes and pops a frame, and every statement that can fault notes its line,
+ * in a program whose files are compiled apart too, where a call would leave the file. */
+LOFT_HOT_INLINE void loft_frame_push(loft_cx *cx, const char *fn, const char *file, uint32_t decl) {
+    if (LOFT_UNLIKELY(cx->nframes >= cx->capframes)) loft_frames_full(cx, file, decl);
+    loft_frame *f = &cx->frames[cx->nframes++];
+    f->fn = fn;
+    f->file = file;
+    f->site = 0;
+    f->decl = decl;
+}
+
+LOFT_HOT_INLINE void loft_frame_pop(loft_cx *cx) {
     if (cx->nframes) cx->nframes--;
 }
 
-static void loft_frame_site(loft_cx *cx, uint32_t line) {
+LOFT_HOT_INLINE void loft_frame_site(loft_cx *cx, uint32_t line) {
     if (cx->nframes) cx->frames[cx->nframes - 1].site = line;
 }
 #ifdef LOFT_ALLOC_TRACE
@@ -7923,13 +7933,18 @@ static void loft_show_top(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref r,
 LOFT_STATE int loft_argc LOFT_INIT(0);
 LOFT_STATE char **loft_argv LOFT_INIT(0);
 
-/* arguments(): a fresh `vector<text>` of them. */
+static loft_text loft_text_from_cstr(loft_cx *cx, const char *c);
+
+/* arguments(): a fresh `vector<text>` of them, one that is not UTF-8 with U+FFFD for what is not
+ * (`@FR-Path-Utf8`). */
 static loft_ref loft_arguments(loft_cx *cx) {
     loft_ref r = loft_ref_null(cx);
     loft_vector_store(cx, &r);
     for (int i = 1; i < loft_argc; i++) {
         loft_ref e = loft_vec_append(cx, r, 4);
-        loft_set_text(cx, e, 0, loft_lit(cx, loft_argv[i], strlen(loft_argv[i])));
+        loft_text a = loft_text_from_cstr(cx, loft_argv[i]);
+        loft_set_text(cx, e, 0, loft_view(cx, &a));
+        loft_text_free(cx, &a);
         loft_vec_finish(cx, r);
     }
     return r;

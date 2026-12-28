@@ -45,9 +45,10 @@ use el_ex_call;
 use el_ex_instance;
 use el_ex_substitute;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
-// builds — one with a method `lit` — or -1, the template then text.
+// builds — one with a method `lit` — or -1, the template then text.  A nullable one is no target:
+// `c: Cmd? = "b{n}"` is refused, as Rust refuses it.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
-  d = match el_types::base(t) { TyReference { n: rn } => rn, _ => -1 };
+  d = match t { TyReference { n: rn } => rn, _ => -1 };
   if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
     return -1;
   }
@@ -1093,7 +1094,8 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: 0 }, ir::NdInt { n: db }])];
         return;
       }
-      if vk < 0 || narrow || el::def_nr(e, "vector<{nm}>") < 0 {
+      // (A vector of nullable vectors read out of a field has its row and no definition of its own.)
+      if vk < 0 || narrow || el::def_nr(e, "vector<{nm}>") < 0 && !el_ex_base::has_nullable_vec_elem(inner) {
         why = if narrow { "a 4-byte element" } else if vk < 0 { "no store type" } else { "no vector definition" };
         el::refuse(e, "a formatted vector with no rows yet: {why} for `{nm}`");
         return;

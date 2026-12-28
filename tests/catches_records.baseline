@@ -45,6 +45,7 @@ rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.lof
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
+rules/closures/L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
 rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	MISS
@@ -75,6 +76,7 @@ rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.lof
 rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft	LOFT_NO_FN_PARAM_TARGETS	CLEAN
 rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-them.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/iteration/I-Replace/3084-the-item-of-a-round-keeps-its-value-when-the-body-gives-its-record-a-new-one.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS

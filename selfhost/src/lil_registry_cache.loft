@@ -332,6 +332,11 @@ pub struct Fetched {
 // learnt.  A signature the host does not have is empty; one that could not be fetched is a failure,
 // for read as absent it would be judged with the signature of the document before (loft#1991).
 pub fn fetch(url: text, scratch_dir: text) -> Fetched {
+  fetch_by(url, |at, seconds| { ask(at, scratch_dir, seconds) })
+}
+
+// `fetch`, with what answers an address within so many seconds: a test names its own host.
+pub fn fetch_by(url: text, ask_at: fn(text, integer) -> Answer) -> Fetched {
   from = url;
   commit = "";
   a = raw_address(url);
@@ -339,7 +344,7 @@ pub fn fetch(url: text, scratch_dir: text) -> Fetched {
     if is_commit(a.path.split('/')[0]!) {
       commit = a.path.split('/')[0]!;
     } else {
-      listed = ask("https://github.com/{a.commit}.git{REFS}", scratch_dir, 15);
+      listed = ask_at("https://github.com/{a.commit}.git{REFS}", 15);
       if listed.problem == "" {
         b = branch_commit(listed.bytes, a.path);
         if b.commit != "" {
@@ -350,18 +355,18 @@ pub fn fetch(url: text, scratch_dir: text) -> Fetched {
     }
   }
   out = Fetched { content: [], raw: [], prefixed: [], commit: commit, problem: "", absent: false };
-  main = ask(from, scratch_dir, 60);
+  main = ask_at(from, 60);
   if main.problem != "" {
     out.problem = "fetching {url}: {main.problem}";
     out.absent = main.absent;
     return out;
   }
-  raw = ask("{from}.sig", scratch_dir, 60);
+  raw = ask_at("{from}.sig", 60);
   if raw.problem != "" && !raw.absent {
     out.problem = "fetching {url}.sig: {raw.problem}";
     return out;
   }
-  prefixed = ask("{from}.sig2", scratch_dir, 60);
+  prefixed = ask_at("{from}.sig2", 60);
   if prefixed.problem != "" && !prefixed.absent {
     out.problem = "fetching {url}.sig2: {prefixed.problem}";
     return out;
@@ -552,9 +557,7 @@ pub fn read_copy(dir: text, doc: const Document, trust: const Trust) -> Copy {
     if out.problem == "" || i == 4 {
       break;
     }
-    until = ticks() + 10000;
-    #ends "the clock goes on until it has passed `until`"
-    while ticks() < until {}
+    crt::nap(10);
   }
   out
 }

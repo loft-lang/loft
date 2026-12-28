@@ -1,10 +1,11 @@
 uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_ask_registry.loft
+port	selfhost/src/el_registry_hint.loft
+port	selfhost/src/lil_registry_hint.loft
 port	selfhost/src/lil_auto_install.loft
 port	selfhost/src/loft_version.loft
 registered	@C165	The headers a shim takes from a dependency are found when it is built, not when the package is read.	selfhost/src/lil_shim.loft
 registered	PKG_REGISTRY.md	The failure path that names the declaring package's range; the port cites the doc at the choice of a release.	selfhost/src/lil_release.loft
 registered	loft#2755	A `--lib` copy inside the package root is no stray module; the port asks for that copy first and returns it unchecked.
-registered	loft#789	the port owes it: an unknown function gets no hint that a published package exports one of that name
 registered	loft#3022	The versions a package under no lock joins are chosen where a release is.	selfhost/src/lil_release.loft

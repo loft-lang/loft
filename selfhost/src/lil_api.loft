@@ -13,7 +13,7 @@ use lil_registry_cache;
 use lil_release;
 
 // One item: a type's members each on a line, with what is said of them.
-fn item_block(i: const lil_api_items::Item) -> text {
+pub fn item_block(i: const lil_api_items::Item) -> text {
   if len(i.members) == 0 { return i.sig; }
   out = "{i.head} {{\n";
   for m in i.members { out += if m.said == "" { "  {m.text},\n" } else { "  {m.text},  // {m.said}\n" }; }

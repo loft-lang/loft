@@ -11,6 +11,7 @@
 // Its `par` workers' facts are the parallel runtime's (`@I72`), its generators' the coroutine
 // runtime's (`@I84`).
 use ir;
+use type_names;
 use own;
 use binds;
 use c_signature;
@@ -695,7 +696,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
           // The store schema's own entry for the wrapper, by its name.
           // A record element is named as the schema names its type: a type variable's
           // placeholder is `__typevar_<name>` there, not its definition's name.
-          key = lower::type_key(b, inner);
+          key = type_names::type_key(b, inner);
           rec = match bgen::base(inner) {
             TyReference { n, dep: _ } => n,
             _ => -1,

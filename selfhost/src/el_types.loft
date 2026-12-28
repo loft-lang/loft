@@ -7,7 +7,9 @@ use syntax::*;
 use el;
 use el_schema;
 use narrow;
+use el_ir;
 use el_ex_substitute;
+use el_dispatch;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -581,7 +583,7 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     // the enum's records, null the zero tag.
     // A nullable plain integer, float or boolean is named the same way (`vector<integer?>`):
     // stored as the scalar it is, null its sentinel.
-    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyReference { n: rn, dep: rdp } => if !rdp.contains(MARKER) && el::def(e, rn).def_type == el::DT_STRUCT && !starts_with(el::def(e, rn).name, "__") { "{el::def(e, rn).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TySingle => "single?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyReference { n: rn, dep: rdp } => if !rdp.contains(MARKER) && el::def(e, rn).def_type == el::DT_STRUCT && !starts_with(el::def(e, rn).name, "__") { "{el::def(e, rn).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) || ons.forced_size == 0 { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TySingle => "single?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
     // A vector of vectors: its element is named as the inner vector's own type.
     TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
@@ -702,12 +704,13 @@ pub fn nullable_enum_for(e: el::El, sd: integer) -> integer {
   en
 }
 
-// The nullable scalars a vector's element may be, stored as the scalar itself: a plain
+// The nullable scalars a vector's element may be, stored as the scalar itself: an eight-byte
 // `integer?`, a `float?`, a `boolean?` — the scalar's name, or "" for any other type.
 pub fn nullable_scalar_elem(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => match inner {
-      TyInteger { spec } => if elem_name(e, inner) == "integer" && spec.forced_size == 0 { "integer" } else { "" },
+      // (A declared range of no narrow width keeps `integer`'s eight bytes and its null.)
+      TyInteger { spec } => if spec.forced_size == 0 && narrow_width(spec) == 0 { "integer" } else { "" },
       TyFloat => "float",
       TySingle => "single",
       TyBoolean => "boolean",
@@ -1226,6 +1229,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               if is_open_instance(e, inst) {
                 el_schema::lay_out_open_instance(e, inst);
               } else {
+                el_dispatch::check_named_instance(e, inst, el::past_node(e, n));
                 el_schema::lay_out_late(e, inst);
                 el_schema::lay_out_late_enum(e, inst);
               }
@@ -1824,8 +1828,8 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
-  df.def_type == el::DT_STRUCT && len(df.attributes) == 0 && match df.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
+  el::def(e, d).def_type == el::DT_STRUCT && len(el::def(e, d).attributes) == 0
+    && match el::def(e, d).returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
 // An instance of a generic struct, or a tuple record, whose arguments still name a type variable.
@@ -1833,18 +1837,20 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  df = el::def(e, d);
-  if df.def_type == el::DT_ENUM_VALUE && df.instance_of < 0 {
-    return df.parent >= 0 && el::def(e, df.parent).def_type == el::DT_ENUM && is_open_instance(e, df.parent);
+  // (Read in place: a local bound to a definition is a copy of it, its body included.)
+  instance_of = el::def(e, d).instance_of;
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && instance_of < 0 {
+    parent = el::def(e, d).parent;
+    return parent >= 0 && el::def(e, parent).def_type == el::DT_ENUM && is_open_instance(e, parent);
   }
   // `is_tuple_def`: told by its Tuple field group (kind 0), never by its name.
   tuple_record = false;
-  for g in df.field_groups {
+  for g in el::def(e, d).field_groups {
     if g.kind == 0 {
       tuple_record = true;
     }
   }
-  (df.instance_of >= 0 || tuple_record) && any_names_type_var(e, df.instance_args)
+  (instance_of >= 0 || tuple_record) && any_names_type_var(e, el::def(e, d).instance_args)
 }
 
 // A member's width on the eval stack: an integer 8 bytes whatever its range, a text the `Str`
@@ -2534,6 +2540,8 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   types: vector<ir::TypeT> = [for a in el::def(e, g).attributes { a.typedef[0] ?? ir::TyVoid }];
   types += [e.b.data.definitions[g]!.returned[0] ?? ir::TyVoid];
   types += [for v in el::def(e, g).variables.variables { v.type_def[0] ?? ir::TyVoid }];
+  // A member read of a call's answer (`mix(7, y).1`) names its tuple in the body alone.
+  types += fields_read_open(e.b.data.definitions[g]!.code[0] ?? ir::NdNull);
   walked = 0;
   #ends "a round goes on only when out gained a def, and out holds distinct definitions"
   while true {
@@ -2564,6 +2572,24 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
       wi += 1;
     }
     walked = len(out);
+  }
+  out
+}
+
+// The open instance each `tvfield` block of `n` reads its field of.
+fn fields_read_open(n: ir::Node) -> vector<ir::TypeT> {
+  out: vector<ir::TypeT> = [];
+  match n {
+    NdBlock { block } => if block[0]!.name == "tvfield" {
+      match el_ir::unspan(block[0]!.operators[0] ?? ir::NdNull) {
+        NdInt { n: open } => { out += [ir::TyReference { n: open, dep: [] }]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    out += fields_read_open(c);
   }
   out
 }

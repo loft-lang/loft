@@ -11,6 +11,7 @@ use ir;
 use own;
 use el;
 use el_ir;
+use el_schema;
 use syntax;
 use diagnostics;
 use scope_fn;
@@ -2016,6 +2017,51 @@ fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
     diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
     diagnostics::fix_last(e.diags, "bind a live reference: `{name} = &…`", "the write is meant to reach the place `{name}` was copied from", "reference · @F21");
     diagnostics::fix_last(e.diags, "read the field of `{name}` after the write", "a copy WAS intended — then the written field is what should be read", "copy · @F106");
+  }
+}
+
+// `upgrade-null-dropped` (`@FR-L-Upgrade-Null`): an `upgrade` routine that declares a stored field with
+// its `?` in `old` and never writes the field of that name in `item`, which has no `?`.  Quiet where it
+// uses `item` whole, as a call it makes may write any field.
+pub fn warn_upgrade_nulls(e: el::El, b: ir::Bundle) {
+  for def in b.data.definitions {
+    if def.def_type != el::DT_FUNCTION || (def.name != "n_upgrade" && !starts_with(def.name, "t_7Release_upgrade")) || len(def.attributes) != 3 {
+      continue;
+    }
+    from = struct_of(b, def.attributes[0]!);
+    old = struct_of(b, def.attributes[1]!);
+    item = struct_of(b, def.attributes[2]!);
+    if from < 0 || old < 0 || item < 0 || b.data.definitions[from]!.name != "Release" {
+      continue;
+    }
+    st = FieldUsesState { v: 2, copied: true, has_cur: false, cur: def.position, line: 0, written: [], read: [], whole: false };
+    field_uses_visit(b, def.variables, [], st, def.code[0] ?? ir::NdNull);
+    if st.whole {
+      continue;
+    }
+    written = [for w in st.written { w.off }];
+    into = def.attributes[2]!.name;
+    was = def.attributes[1]!.name;
+    for a in b.data.definitions[item]!.attributes {
+      stored_null = len([for o in b.data.definitions[old]!.attributes if o.name == a.name && o.nullable { 1 }]) > 0;
+      if !stored_null || a.nullable {
+        continue;
+      }
+      at = el_schema::field_position(e, b.data.definitions[item]!.known_type, a.name);
+      if at == el::NO_TYPE || written.contains(at) {
+        continue;
+      }
+      msg = "`{a.name}` lost its `?`, and this routine does not give it a value: a stored null becomes its default";
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "upgrade-null-dropped", msg, def.position.file, def.position.line, def.position.pos);
+      diagnostics::fix_last(e.diags, "write `{into}.{a.name} = {was}.{a.name} ?? <value>`", "an old record without a value needs one", "null coalescing · @F2");
+    }
+  }
+}
+
+fn struct_of(b: ir::Bundle, a: ir::Attribute) -> integer {
+  match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+    TyReference { n } => if b.data.definitions[n]!.def_type == el::DT_STRUCT { n } else { -1 },
+    _ => -1
   }
 }
 

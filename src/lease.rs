@@ -36,7 +36,7 @@
 //! views read after a copy point.  Nothing that emits code reads the verdicts.
 
 use crate::data::{Data, Definition, Type, Value};
-use crate::use_analysis::{projection_root, releases_first_arg};
+use crate::use_analysis::{place_root, projection_root, releases_first_arg};
 use crate::variables::Function;
 use std::collections::{HashMap, HashSet};
 
@@ -101,7 +101,10 @@ impl Refusal {
                  argument, or build a new value here"
             ),
             Self::Container(_) => {
-                let owner = who.map_or_else(|| "the container".to_string(), |n| format!("`{n}`"));
+                // A container the compiler named (`slice#source1`) has no name to show.
+                let owner = who
+                    .filter(|n| !n.contains('#'))
+                    .map_or_else(|| "the container".to_string(), |n| format!("`{n}`"));
                 format!(
                     "cannot copy a member of {owner} here — {owner} still owns that member and \
                      releases it when it goes, {twice}. Read it where it lives, or build a new \
@@ -205,7 +208,7 @@ impl<'a> Frame<'a> {
         let mut snapshots = HashMap::new();
         let append = data.def_nr("OpAppendVector");
         def.code.walk(&mut |n| match n {
-            Value::Set(v, rhs) => assignments.push((*v, leaves(data, &ops, rhs))),
+            Value::Set(v, rhs) => assignments.push((*v, leaves(data, func, &ops, rhs))),
             Value::Call(d, args) if *d == append && crate::keys::snapshot_release() => {
                 if let (Some(Value::Var(src)), Some(Value::Var(from))) = (
                     args.first().map(Value::unspan),
@@ -238,7 +241,7 @@ impl<'a> Frame<'a> {
     #[must_use]
     pub fn written_verdict(&self, src: &Value, placement: Placement) -> Lease {
         let mut followed = HashSet::new();
-        for leaf in leaves(self.data, &self.ops, src) {
+        for leaf in leaves(self.data, self.func, &self.ops, src) {
             let verdict = self.written_leaf(leaf, placement, &mut followed);
             if verdict != Lease::Move {
                 return verdict;
@@ -256,7 +259,7 @@ impl<'a> Frame<'a> {
     pub fn spends(&self, src: &Value, placement: Placement) -> Vec<u16> {
         let mut out = Vec::new();
         let mut followed = HashSet::new();
-        for leaf in leaves(self.data, &self.ops, src) {
+        for leaf in leaves(self.data, self.func, &self.ops, src) {
             self.spent_leaf(leaf, placement, &mut followed, &mut out);
         }
         out
@@ -321,7 +324,7 @@ impl<'a> Frame<'a> {
     /// a node of the function's body (it is found by identity).
     #[must_use]
     pub fn liveness_verdict(&self, site: &Value, src: &Value) -> Lease {
-        for leaf in leaves(self.data, &self.ops, src) {
+        for leaf in leaves(self.data, self.func, &self.ops, src) {
             let verdict = match leaf {
                 Leaf::Member(root) => Lease::Refuse(self.member_owner(self.resolve_view(root).0)),
                 Leaf::Var(v) | Leaf::Link(v) => self.whole_var(site, v),
@@ -385,7 +388,7 @@ impl<'a> Frame<'a> {
     /// copy into the return buffer, where the census finds it.
     #[must_use]
     pub fn return_refusal(&self, value: &Value) -> Option<Refusal> {
-        let mut work = leaves(self.data, &self.ops, value);
+        let mut work = leaves(self.data, self.func, &self.ops, value);
         let mut followed = HashSet::new();
         while let Some(leaf) = work.pop() {
             let root = match leaf {
@@ -755,13 +758,14 @@ fn member_read(item: &Value) -> Option<(u16, u16)> {
 }
 
 /// Every value `src` may produce — each arm of a join, the tail of a block — classified.
-fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
+fn leaves(data: &Data, func: &Function, ops: &Ops, src: &Value) -> Vec<Leaf> {
     let mut raw = Vec::new();
     source_leaves(src, &mut raw);
     raw.into_iter()
         .map(|leaf| {
-            if let Some(root) =
-                projection_root(leaf, data).or_else(|| block_member_root(leaf, data))
+            if let Some(root) = projection_root(leaf, data)
+                .or_else(|| block_member_root(leaf, data))
+                .or_else(|| lent_root(leaf, func, data))
             {
                 return Leaf::Member(root);
             }
@@ -807,6 +811,41 @@ fn block_member_root(leaf: &Value, data: &Data) -> Option<u16> {
         }
         _ => None,
     }
+}
+
+/// The variable whose record a call that LENDS answers a place of: `place(s)` with
+/// `fn place(s: S) -> const &R?` is a member of what `s` holds, as `s.r` is, so a copy of it is
+/// a second structure (`@FR-B-RefType-Return`, `@FR-H-Copy-Refuse`, loft#3185).  `None` where the
+/// call makes its answer, and where the argument it lends from is no place: a temp's own.
+fn lent_root(leaf: &Value, func: &Function, data: &Data) -> Option<u16> {
+    if !crate::keys::lent_answer_copy() {
+        return None;
+    }
+    match leaf.unspan() {
+        Value::Call(d, args) if data.def(*d).returned_ref => {
+            let param = data.def(*d).returned_ref_param as usize;
+            match args.get(param) {
+                Some(from) => place_root(from, data),
+                None => heap_roots(args, func, data),
+            }
+        }
+        Value::CallRef(f, args)
+            if func
+                .tp(*f)
+                .function_consts()
+                .is_some_and(crate::data::ConstParams::ret_ref) =>
+        {
+            heap_roots(args, func, data)
+        }
+        _ => None,
+    }
+}
+
+/// The first argument that is a place of a record or a collection.
+fn heap_roots(args: &[Value], func: &Function, data: &Data) -> Option<u16> {
+    args.iter()
+        .filter_map(|a| place_root(a, data))
+        .find(|&v| func.tp(v).peel_link().base().heap_dep().is_some())
 }
 
 fn source_leaves<'v>(src: &'v Value, out: &mut Vec<&'v Value>) {
