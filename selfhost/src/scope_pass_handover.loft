@@ -60,7 +60,7 @@ struct Fill { backing: integer, in_loop: integer }
 struct View { local: integer, code: ir::Node }
 
 // `record` in a fn field is built for lambda `lambda`, as the build writes its number.
-struct Built { record: integer, lambda: integer }
+pub struct Built { pub record: integer, pub lambda: integer }
 
 // `local` is mentioned in loop `in_loop` (0: outside every loop).
 struct Mention { local: integer, in_loop: integer }
@@ -328,8 +328,7 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
     NdBlock { block } => {
       replaces = block[0]!.name == "fn_ref_field_replace";
       if block[0]!.name == "fn_ref_field_set" {
-        made = Built { record: -1, lambda: -1 };
-        note_lambda(f, n, made);
+        made = built_for(f, n);
         if made.record >= 0 && made.lambda >= 0 {
           w.lambdas = [for x in w.lambdas if x.record != made.record { x }] + [made];
         }
@@ -389,6 +388,13 @@ fn walk(w: Found, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, in_l
   for c in scope_fn::children(n) {
     walk(w, b, f, o, c, inside, replaces);
   }
+}
+
+// The record a fn field's write builds, with its lambda; -1 where it builds none.
+pub fn built_for(f: ir::Function, write: ir::Node) -> Built {
+  made = Built { record: -1, lambda: -1 };
+  note_lambda(f, write, made);
+  made
 }
 
 // The record a fn field's write builds, with the number of the lambda it writes beside it.
@@ -1038,7 +1044,7 @@ fn place(m: Moves, b: ir::Bundle, f: ir::Function, o: HandOps, n0: ir::Node, aro
   // The struct ends, and with it what the frame keeps for its closures.
   ends = called_with(n0, o.free, 0);
   if ends >= 0 {
-    kept = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
+    kept: vector<ir::Node> = [for g in m.given if g.host == ends { ir::NdCall { def_nr: o.free, args: [ir::NdVar { n: g.kept }] } }];
     return if len(kept) == 0 { n0 } else { ir::NdInsert { items: [n0] + kept } };
   }
   head: vector<ir::Node> = [];

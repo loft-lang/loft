@@ -316,10 +316,11 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // (A format string handed to a parameter an interpolation targets is read against that
     // parameter, its expectation set for this argument alone — @PLN124; a generic literal or
     // template-qualified variant takes its expected instance from `hlc`, loft#2731.)
-    if k_lit || tup_hinted || !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && el_types::base(hpt) is TyFunction && !el_definitions::mentions_type_var(e, hpt)) {
+    arg_chain = if over_type_var(e, hpt) { -1 } else { chain_literal(e, node, hpt) };
+    if arg_chain >= 0 || k_lit || tup_hinted || !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && el_types::base(hpt) is TyFunction && !el_definitions::mentions_type_var(e, hpt)) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
-      vars.expect_node = node;
+      vars.expect_node = if arg_chain >= 0 { arg_chain } else { node };
       vars.expect = if k_lit { el_types::without_deps(hpt) } else if tup_hinted { th_arg } else if !(hlc is TyVoid) { hlc } else { hpt };
       sx = el_ex_assign::expression(e, vars, node);
       vars.expect_node = outer_en;

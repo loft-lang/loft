@@ -51,6 +51,7 @@ use loft::parser;
 use loft::platform;
 use loft::platform::process::{Program, Spawn, Tree};
 use loft::scopes;
+mod test_leaks;
 mod test_runner;
 mod unit_times;
 
@@ -494,10 +495,9 @@ fn print_help() {
     println!("                                subsequent runs use the pinned versions");
     println!("                                (--allow-unsigned: an index with no signature)");
     println!(
-        "  self-update [--dry-run]       report whether a newer release is published for this"
+        "  self-update [--dry-run]       replace this installation by a newer release, when there"
     );
-    println!("                                platform (resolve + report only; downloading is not");
-    println!("                                implemented yet — nothing is fetched or changed)");
+    println!("                                is one for this platform; --dry-run changes nothing");
     println!(
         "    --from <dir> [--force]      install an unpacked release bundle you already have,"
     );
@@ -1706,6 +1706,26 @@ fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
             println!("            fixed in {fixed}");
         }
     }
+}
+
+#[cfg(feature = "registry")]
+const SELF_UPDATE_USAGE: &str = "usage: loft self-update [--dry-run] [--refresh] [--allow-unsigned]
+       loft self-update --from <dir> [--dry-run] [--force]";
+
+/// The first word after `self-update` that it does not know.
+#[cfg(feature = "registry")]
+fn unknown_self_update_word(rest: &[String]) -> Option<&str> {
+    const KNOWN: [&str; 5] = [
+        "--dry-run",
+        "--refresh",
+        "--allow-unsigned",
+        "--force",
+        "--from",
+    ];
+    rest.iter()
+        .enumerate()
+        .find(|(i, a)| !KNOWN.contains(&a.as_str()) && (*i == 0 || rest[i - 1] != "--from"))
+        .map(|(_, a)| a.as_str())
 }
 
 /// How `loft self-update` was invoked.
@@ -8665,6 +8685,17 @@ fn main() {
             {
                 let rest = &argv[i..];
                 let has = |f: &str| rest.iter().any(|x| x == f);
+                if has("--help") || has("-h") {
+                    println!("{SELF_UPDATE_USAGE}");
+                    std::process::exit(0);
+                }
+                // A misspelled `--dry-run` would be an update (loft#3353).
+                if let Some(odd) = unknown_self_update_word(rest) {
+                    eprintln!(
+                        "loft self-update: unknown option `{odd}`, nothing was changed\n{SELF_UPDATE_USAGE}"
+                    );
+                    std::process::exit(1);
+                }
                 let from = rest
                     .iter()
                     .position(|x| x == "--from")

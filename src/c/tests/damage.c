@@ -143,10 +143,27 @@ static void an_empty_slot_is_copied_empty_and_not_released(void) {
     loft_free_ref(cx, to);
 }
 
+/* ---- a record that says it has no size ---- */
+
+static loft_ref sizeless;
+static void clears_it(void) { loft_zero_fill(cx, in(sizeless), sizeless.rec); }
+static void a_record_without_a_size_is_not_cleared(void) {
+    sizeless = empty(1);
+    loft_set_u32(cx, in(sizeless), sizeless.rec, 8, 7);
+    clears_it();
+    SAME(loft_u32(cx, in(sizeless), sizeless.rec, 8), 0);
+    uint32_t size = loft_u32(cx, in(sizeless), sizeless.rec, 0);
+    loft_set_u32(cx, in(sizeless), sizeless.rec, 0, 0);
+    STOPS(clears_it, "claims size 0");
+    loft_set_u32(cx, in(sizeless), sizeless.rec, 0, size);
+    loft_free_ref(cx, sizeless);
+}
+
 int main(void) {
     RUN(a_dangling_root_is_reported);
     RUN(a_copy_into_an_odd_gap_finds_every_key);
     RUN(nothing_is_released_of_a_null_reference);
     RUN(an_empty_slot_is_copied_empty_and_not_released);
+    RUN(a_record_without_a_size_is_not_cleared);
     DONE();
 }
