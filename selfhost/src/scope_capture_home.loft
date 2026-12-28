@@ -21,6 +21,8 @@ use scope_backings;
 use scope_move_elide;
 use ir_pass_tree;
 use scope_capture_adoption;
+use scope_call_writes;
+use scope_pass_handover;
 use scope_reshape_refusals;
 use type_hooks;
 
@@ -153,13 +155,20 @@ fn note_build(found: Found, x: integer, in_loop: boolean) {
 }
 
 // A closure record's build takes a local.
-struct Taken { record: integer, x: integer, line: integer }
+struct Taken { record: integer, x: integer, slot: integer, line: integer, around: vector<Around> }
+
+// A loop (`arm` 0) or one arm of a branch (1, 2) around a place, by its number in the text.
+struct Around { nr: integer, arm: integer }
+
+// A local handed whole to another, and the loops and arms around that.
+struct Moved { from: integer, to: integer, around: vector<Around> }
 
 // A local handed whole to another, or the struct (`to`) in whose field a record (`from`) is built.
 struct Pair { from: integer, to: integer }
 
 // What the structs of a frame hold by their closures.
-struct Held { hosts: vector<Pair>, captures: vector<Taken>, moved: vector<Pair> }
+// `lambdas`: the lambda each closure record is built for.  `met`: the loops and branches the walk has met.
+struct Held { hosts: vector<Pair>, captures: vector<Taken>, moved: vector<Moved>, lambdas: vector<Pair>, met: integer }
 
 // One list of statements around a statement: its number in the text, the statement in it, and
 // whether it is the body of a loop.
@@ -174,8 +183,9 @@ struct Places { lists: integer, wanted: vector<integer>, of: vector<Place> }
 struct Home { depth: integer, list: integer, at: integer, across_a_loop: boolean }
 
 // A local several builds in fields capture, with the line of the first build and where the
-// structs from outside its block are declared.
-struct Shared { x: integer, line: integer, homes: vector<Home> }
+// structs from outside its block are declared, and whether two structs from outside the pass
+// may each hold a closure over it, one of which writes it.
+struct Shared { x: integer, line: integer, homes: vector<Home>, written_by_one: boolean }
 
 // A local to declare ahead of statement `at` of list `list`.
 struct Lift { list: integer, at: integer, x: integer }
@@ -186,7 +196,7 @@ struct Lift { list: integer, at: integer, x: integer }
 // `scope_pass_handover` says what each of them reads.
 pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
   lifts: vector<Lift> = [];
-  for s in shared_captures(code, f, ops.set_dbref, ops.copy_record, ops.child_rec) {
+  for s in shared_captures(b, code, f, ops.set_dbref, ops.copy_record, ops.child_rec) {
     // A vector's store has a backing local, which the frame declares: only the hooks of its elements
     // go by its own name.
     own_store = match scope_fn::base(scope_fn::tp(f, s.x)) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
@@ -210,9 +220,10 @@ pub fn live_as_long_as_the_holders(b: ir::Bundle, code: ir::Node, f: ir::Functio
   declare(code, lifts, lists)
 }
 
-// `@FR-H-Drop`, `@FR-L-CapOwn` — the values two closures of a pass share past its end and whose
-// release runs a `drop`: the hook has to wait for the last closure, which is a fact of the run, and
-// a copy for each would run it once per copy.
+// The values two closures of a pass share past its end, and that no copy for each can stand for.
+// `@FR-L-CapOwn` — in two structs, where a closure writes the value: the other one has to see the write,
+// and which of the two reads the value last is a fact of the run.  `@FR-H-Drop` — where releasing the value
+// runs a `drop`: the hook has to wait for the last of them, and would run once per copy.
 pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
   out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   set_ref = scope_fn::def_nr(b, "OpSetDbRef");
@@ -224,22 +235,24 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
       continue;
     }
     f = def.variables;
-    for s in shared_captures(def.code[0]!, f, set_ref, copy, child) {
-      if len([for h in s.homes if h.across_a_loop { 1 }]) == 0 || !type_hooks::owns_droppable(b, scope_fn::tp(f, s.x)) {
-        continue;
-      }
+    for s in shared_captures(b, def.code[0]!, f, set_ref, copy, child) {
       x = scope_fn::name(f, s.x);
-      out += [scope_reshape_refusals::ReshapeRefusal {
-        file: def.position.file,
-        line: if s.line == 0 { def.position.line } else { s.line },
-        message: "closures made in this loop share `{x}` and are kept after its pass, and releasing `{x}` runs a `drop`, which has to wait for the last of them — read what they need of `{x}` into a variable of the loop first, or make them after the loop"
-      }];
+      why = if len([for h in s.homes if h.across_a_loop { 1 }]) > 0 && type_hooks::owns_droppable(b, scope_fn::tp(f, s.x)) {
+        "closures made in this loop share `{x}` and are kept after its pass, and releasing `{x}` runs a `drop`, which has to wait for the last of them — read what they need of `{x}` into a variable of the loop first, or make them after the loop"
+      } else if s.written_by_one {
+        "closures made in this loop share `{x}`, one of them writes it, and they are kept after its pass in two structs — give one of them a value of its own, or make `{x}` before the loop"
+      } else {
+        ""
+      };
+      if why != "" {
+        out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: if s.line == 0 { def.position.line } else { s.line }, message: why }];
+      }
     }
   }
   out
 }
 
-fn shared_captures(code: ir::Node, f: ir::Function, set_ref: integer, copy: integer, child: integer) -> vector<Shared> {
+fn shared_captures(b: ir::Bundle, code: ir::Node, f: ir::Function, set_ref: integer, copy: integer, child: integer) -> vector<Shared> {
   out: vector<Shared> = [];
   if env_variable("LOFT_NO_CAPTURE_OUTLIVES_BLOCK") != null {
     return out;
@@ -254,15 +267,15 @@ fn shared_captures(code: ir::Node, f: ir::Function, set_ref: integer, copy: inte
   if records < 2 {
     return out;
   }
-  held = Held { hosts: [], captures: [], moved: [] };
-  hold(code, 0, held, set_ref, copy, child);
+  held = Held { hosts: [], captures: [], moved: [], lambdas: [], met: 0 };
+  hold(f, code, 0, [], held, set_ref, copy, child);
   taken = [for c in held.captures if len([for h in held.hosts if h.from == c.record { 1 }]) > 0 { c }];
   for c in taken {
     x = c.x;
     if len([for o in taken if o.x == x { 1 }]) < 2 || len([for s in out if s.x == x { 1 }]) > 0 || scope_fn::is_argument(f, x) {
       continue;
     }
-    out += [Shared { x: x, line: c.line, homes: [] }];
+    out += [Shared { x: x, line: c.line, homes: [], written_by_one: false }];
   }
   if len(out) == 0 {
     return out;
@@ -270,12 +283,13 @@ fn shared_captures(code: ir::Node, f: ir::Function, set_ref: integer, copy: inte
   places = Places { lists: 0, wanted: [], of: [] };
   for s in out {
     places.wanted += [s.x];
-    for h in holders_of(s.x, taken, held) { places.wanted += [h]; }
+    for h in holders_of([for c in taken if c.x == s.x { c.record }], held.moved, held.hosts) { places.wanted += [h]; }
   }
   find_places(code, places, []);
   for s in out {
     made = place_of(places, s.x);
-    for h in holders_of(s.x, taken, held) {
+    s.written_by_one = written_by_one(b, f, s.x, made, places, taken, held);
+    for h in holders_of([for c in taken if c.x == s.x { c.record }], held.moved, held.hosts) {
       home = outside(place_of(places, h), made);
       if home != null {
         s.homes += [home!];
@@ -306,23 +320,80 @@ fn place_of(places: Places, x: integer) -> vector<Step> {
   []
 }
 
-// The structs that may hold a closure over `x`, by a build or by a move.
-fn holders_of(x: integer, taken: vector<Taken>, held: Held) -> vector<integer> {
+// How many loops lie around both places.
+fn loops_around_both(a: vector<Around>, b: vector<Around>) -> integer {
+  n = 0;
+  for p in a {
+    q = b[p#index];
+    if q == null || q!.nr != p.nr || q!.arm != p.arm { break; }
+    if p.arm == 0 { n += 1; }
+  }
+  n
+}
+
+// Can one pass of the `loops` loops around the value they capture run both builds?  Opposite arms of a
+// branch need two, which a loop inside those makes.
+fn in_one_pass(a: vector<Around>, b: vector<Around>, loops: integer) -> boolean {
+  if loops_around_both(a, b) > loops {
+    return true;
+  }
+  for p in a {
+    q = b[p#index];
+    if q == null { return true; }
+    if q!.nr != p.nr { return true; }
+    if q!.arm != p.arm { return false; }
+  }
+  true
+}
+
+// May two structs from outside the pass that made `x` each hold a closure over it, one of which writes it?
+fn written_by_one(b: ir::Bundle, f: ir::Function, x: integer, made: vector<Step>, places: Places, taken: vector<Taken>, held: Held) -> boolean {
+  loops = len([for k in made if k.of_loop { 1 }]);
+  built = [for c in taken if c.x == x { c }];
+  for p in built {
+    // Moved after the loop, it is the one closure the passes left.
+    moved = [for m in held.moved if loops_around_both(p.around, m.around) >= loops { m }];
+    for i in p#index + 1..len(built) {
+      q = built[i]!;
+      if !in_one_pass(p.around, q.around, loops) {
+        continue;
+      }
+      kept = 0;
+      for h in holders_of([p.record, q.record], moved, held.hosts) {
+        home = outside(place_of(places, h), made);
+        if home != null && home!.across_a_loop && !scope_fn::is_compiler_generated(f, h) { kept += 1; }
+      }
+      if kept > 1 && (writes(b, held, p) || writes(b, held, q)) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// Does the closure built here write the value it takes?
+fn writes(b: ir::Bundle, held: Held, c: Taken) -> boolean {
+  for l in held.lambdas {
+    if l.from == c.record { return scope_call_writes::writes_captured(b, l.to, c.slot); }
+  }
+  true
+}
+
+// The structs that may hold the closures of `records`, by a build or by one of the moves `moved`.
+fn holders_of(records: vector<integer>, moved: vector<Moved>, hosts: vector<Pair>) -> vector<integer> {
   out: vector<integer> = [];
-  for c in taken {
-    if c.x == x {
-      for h in held.hosts {
-        if h.from == c.record && !scope_fn::has(out, h.to) {
-          out += [h.to];
-        }
+  for r in records {
+    for h in hosts {
+      if h.from == r && !scope_fn::has(out, h.to) {
+        out += [h.to];
       }
     }
   }
   i = 0;
-  #decreases len(held.moved) + len(held.hosts) - i
+  #decreases len(moved) + len(hosts) - i
   while i < len(out) {
     from = out[i]!;
-    for m in held.moved {
+    for m in moved {
       if m.from == from && !scope_fn::has(out, m.to) {
         out += [m.to];
       }
@@ -332,11 +403,25 @@ fn holders_of(x: integer, taken: vector<Taken>, held: Held) -> vector<integer> {
   out
 }
 
-fn hold(n: ir::Node, line: integer, held: Held, set_ref: integer, copy: integer, child: integer) {
+fn hold(f: ir::Function, n: ir::Node, line: integer, around: vector<Around>, held: Held, set_ref: integer, copy: integer, child: integer) {
   u = scope_fn::unspan(n);
   match u {
+    NdIf { cond, t: yes, f: no } => {
+      held.met += 1;
+      nr = held.met;
+      hold(f, cond, line, around, held, set_ref, copy, child);
+      hold(f, yes, line, around + [Around { nr: nr, arm: 1 }], held, set_ref, copy, child);
+      hold(f, no, line, around + [Around { nr: nr, arm: 2 }], held, set_ref, copy, child);
+      return;
+    },
+    NdBlock => {
+      made = scope_pass_handover::built_for(f, u);
+      if made.record >= 0 && made.lambda >= 0 {
+        held.lambdas = [for l in held.lambdas if l.from != made.record { l }] + [Pair { from: made.record, to: made.lambda }];
+      }
+    },
     NdSet { var: to, inner } => match scope_fn::unspan(inner) {
-      NdVar { n: from } => { held.moved += [Pair { from: from, to: to }]; },
+      NdVar { n: from } => { held.moved += [Moved { from: from, to: to, around: around }]; },
       NdCall { def_nr, args } => if def_nr == child && len(args) > 0 {
         h = scope_capture_adoption::base_var(args[0]!);
         if h >= 0 {
@@ -349,16 +434,22 @@ fn hold(n: ir::Node, line: integer, held: Held, set_ref: integer, copy: integer,
       from = ir_pass_tree::var_of(args[0]!) ?? -1;
       to = ir_pass_tree::var_of(args[1]!) ?? -1;
       if from >= 0 && to >= 0 {
-        held.moved += [Pair { from: from, to: to }];
+        held.moved += [Moved { from: from, to: to, around: around }];
       }
     } else if def_nr == set_ref && len(args) > 2 {
       r = ir_pass_tree::var_of(args[0]!) ?? -1;
       x = ir_pass_tree::var_of(args[2]!) ?? -1;
-      if r >= 0 && x >= 0 {
-        held.captures += [Taken { record: r, x: x, line: line }];
+      slot = match scope_fn::unspan(args[1]!) { NdInt { n: at } => at, _ => -1 };
+      if r >= 0 && x >= 0 && slot >= 0 {
+        held.captures += [Taken { record: r, x: x, slot: slot, line: line, around: around }];
       }
     },
     _ => {}
+  }
+  inner = around;
+  if u is NdLoop {
+    held.met += 1;
+    inner = around + [Around { nr: held.met, arm: 0 }];
   }
   cur = line;
   for c in scope_fn::children(u) {
@@ -366,7 +457,7 @@ fn hold(n: ir::Node, line: integer, held: Held, set_ref: integer, copy: integer,
       NdLine { n: l } => { cur = l; },
       _ => {}
     }
-    hold(c, cur, held, set_ref, copy, child);
+    hold(f, c, cur, inner, held, set_ref, copy, child);
   }
 }
 

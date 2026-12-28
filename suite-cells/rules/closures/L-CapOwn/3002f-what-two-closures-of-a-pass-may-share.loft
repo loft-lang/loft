@@ -1,0 +1,123 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3002, `@FR-L-CapOwn` — WHAT TWO CLOSURES OF A LOOP PASS MAY SHARE WHERE STRUCTS KEEP THEM.
+//
+// The two ways out of the refusal (`3002e`): a value of its own for one of them (`a_value_each`), and a value
+// made before the loop, which both then share (`made_before`: the read sees the write).  And what is no such
+// sharing: closures that only read (`both_read`), one struct given a second closure (`one_struct`,
+// `moved_after`), opposite arms, of which a pass runs one (`opposite_arms`), and a closure that answers the
+// value whole (`answered_whole`).  Outside a loop two structs share what one closure writes (`no_loop`).
+//
+// @falsified-by: tests/falsified/3002f-a-share-outside-a-loop-is-refused.patch — interpret exit 1 -> 0, native exit 1 -> 0
+// CHANNEL: the asserts.  The patch asks for no loop between the value and the two structs.
+// WITNESS: `no_loop` is refused there.
+struct A { f: fn(integer) -> Q }
+struct Q { a: integer, b: integer }
+struct H { f: fn(integer) -> integer }
+
+fn a_value_each(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    y = Q { a: x.a, b: x.b };
+    h = H { f: fn(q: integer) -> integer { x.b = q; x.a } };
+    j = H { f: fn(q: integer) -> integer { q + y.b } };
+  }
+  h.f(90) * 1000 + j.f(2)
+}
+
+fn made_before(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  x = Q { a: 0, b: 0 };
+  for i in 0..n {
+    x.a = i;
+    x.b = 30 + i;
+    h = H { f: fn(q: integer) -> integer { x.b = q; x.a } };
+    j = H { f: fn(q: integer) -> integer { q + x.b } };
+  }
+  h.f(90) * 1000 + j.f(2)
+}
+
+fn both_read(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    h = H { f: fn(q: integer) -> integer { q + x.a } };
+    if i == 1 { j = H { f: fn(q: integer) -> integer { q + x.b } }; }
+  }
+  h.f(90) * 1000 + j.f(2)
+}
+
+fn one_struct(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    h = H { f: fn(q: integer) -> integer { x.b = q; x.a } };
+    if i == 1 { h = H { f: fn(q: integer) -> integer { q + x.b } }; }
+  }
+  h.f(1)
+}
+
+fn opposite_arms(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    if i == 0 { h = H { f: fn(q: integer) -> integer { q + x.a } }; } else { j = H { f: fn(q: integer) -> integer { q + x.b } }; }
+  }
+  h.f(90) * 1000 + j.f(2)
+}
+
+fn moved_after(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    h = H { f: fn(q: integer) -> integer { q + x.a } };
+    if i == 1 { h = H { f: fn(q: integer) -> integer { q + x.b } }; }
+  }
+  j = h;
+  j.f(1)
+}
+
+fn answered_whole(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  k = A { f: fn(q: integer) -> Q { Q { a: q, b: q } } };
+  for i in 0..n {
+    x = Q { a: i, b: 30 + i };
+    h = H { f: fn(q: integer) -> integer { q + x.b } };
+    k = A { f: fn(q: integer) -> Q { x } };
+  }
+  r = k.f(1);
+  r.b = 99;
+  h.f(1) * 1000 + r.a
+}
+
+fn no_loop(n: integer) -> integer {
+  h = H { f: fn(q: integer) -> integer { q } };
+  j = H { f: fn(q: integer) -> integer { q } };
+  if n > 0 {
+    x = Q { a: n, b: 30 + n };
+    h = H { f: fn(q: integer) -> integer { x.b = q; x.a } };
+    j = H { f: fn(q: integer) -> integer { q + x.b } };
+  }
+  a = h.f(90);
+  a * 1000 + j.f(2)
+}
+
+fn main() {
+  assert(a_value_each(3) == 2034, "a_value_each: {a_value_each(3)}");
+  assert(made_before(3) == 2092, "made_before: {made_before(3)}");
+  assert(both_read(3) == 92033, "both_read: {both_read(3)}");
+  assert(one_struct(3) == 2, "one_struct: {one_struct(3)}");
+  assert(opposite_arms(3) == 90034, "opposite_arms: {opposite_arms(3)}");
+  assert(moved_after(3) == 3, "moved_after: {moved_after(3)}");
+  assert(answered_whole(3) == 33002, "answered_whole: {answered_whole(3)}");
+  assert(no_loop(3) == 3092, "no_loop: {no_loop(3)}");
+}

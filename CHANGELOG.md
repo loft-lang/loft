@@ -33,6 +33,12 @@ a value that was already released, and for a list of such values the hooks ran t
 error now: read what the closures need into a variable of the loop first (`s = x.n;`), or make them
 after the loop (loft#3002, loft#3325).
 
+**Two structs cannot keep closures of one loop pass that share a value one of them writes.**  In
+`h = H { f: fn(q) { x.b = q; x.a } }; j = H { f: fn(q) { q + x.b } };`, with `x` made in the loop and `h` and
+`j` before it, a store was left behind in each pass.  It is an error now.  Give one of them a value of its own
+(`y = Q { a: x.a, b: x.b };`), or make `x` before the loop when the two are meant to share it.  Closures that
+only read `x`, and sharing outside a loop, are as they were (loft#3002).
+
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
 named before it, as a number or a text already did.  To use the changed index, make the value first:
