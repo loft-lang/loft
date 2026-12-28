@@ -465,14 +465,21 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           ofroot = place_root(e, el_ir::unspan(v.code));
           of_field = ofn == "OpGetField" && len(ofa) > 0 && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(ofa[0]!), "OpGetVectorNullable") && ofroot >= 0 && vars.vars[ofroot].argument && !hidden_param(e, vars, ofroot);
           // (So is a member of a record held in a work ref, `return boxed(i)!.w`.)
-          of_root = el_ex_base::held_record_root(e, v.code);
-          of_held = of_root >= 0 && !(v.tp is TyOptional);
+          // (…and so is a member of a copied part, or of a checked element, of such a record.)
+          of_root = el_ex_base::held_part_root(e, v.code);
+          of_held = of_root >= 0 && !(v.tp is TyOptional) && (starts_with(el_vars::label(vars, of_root), "__ref_") || el_ex_base::in_a_work_ref(vars, el_vars::tp(vars, of_root)));
+          // (A dense part of a local, or of a call's answer, is copied in where it stands, as under
+          // a dense result: the `?` is the result's, not the value's.)
+          of_call = len(ofa) > 0 && match el_ir::unspan(ofa[0]!) { NdCall { def_nr: ofcd, args: ofca } => ofcd >= 0 && (starts_with(el::def(e, ofcd).name, "n_") || starts_with(el::def(e, ofcd).name, "t_") || (el::def(e, ofcd).name == "OpGetField" && len(ofca) > 0 && arm_projects_call(e, ofa[0]!))), _ => false };
+          of_part = ofn == "OpGetField" && !(v.tp is TyOptional) && !of_held && (of_call || of_root >= 0 || (ofroot >= 0 && !vars.vars[ofroot].argument));
           // (That member is bound first, `__vtail = boxed(i)!.w`, as the tail's is: minted on
           // both passes, so the temps after it keep their numbers.)
           of_tmp = if of_held { el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: ofi } => ofi, _ => ir::TyVoid }, dep: [of_root] }) } else { -1 };
-          if of_field || of_held || ofn == "OpConstRef" {
+          if of_field || of_held || of_part || ofn == "OpConstRef" {
             if e.first_pass {
-              if of_held && !e.owed_buffer.contains(e.context) {
+              if of_held {
+                el_ex_base::name_buffer_ahead(e);
+              } else if of_call && !e.owed_buffer.contains(e.context) {
                 e.owed_buffer += [e.context];
               }
               if of_field {
@@ -509,6 +516,22 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
               }
               return ex(ir::NdInsert { items: copy_view_into(e, ofb, v.code, ofrow) + [ir::NdReturn { inner: ofb }] }, ir::TyNever);
             }
+          }
+        },
+        // An element checked to be present, `return vv[0]!`: held in a work ref it is copied whole
+        // where it stands; read off a local it is the body's end that delivers it.
+        NdBlock { block: _ } if el_ex_base::checked_list_element(v.code) => {
+          ce_site = el_ex_base::in_a_work_ref(vars, v.tp);
+          if e.first_pass || !ce_site {
+            if ce_site {
+              el_ex_base::name_buffer_ahead(e);
+            }
+            return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+          }
+          ce_buf = vector_buffer(e, vars);
+          ce_whole = el_ex_deliver::copied_whole(e, v.code, ce_buf, result);
+          if ce_whole != null {
+            return ex(ir::NdReturn { inner: ce_whole! }, ir::TyNever);
           }
         },
         _ => {}

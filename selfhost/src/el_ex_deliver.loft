@@ -521,7 +521,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       // itself: that `return` named the buffer first, `@FR-F-Ret`.  A `??` copied in names nothing:
       // the first pass gave the result no borrow, and the rename stands.)
       cview_exits = el_ex_copy::const_view_returns(e, mids) + el_ex_copy::const_view_deliveries(e, mids, rb);
-      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !(len(vars.start_ret_deps) > 0 && el_ex_copy::exit_filled(mids, rb)) && !answers_through_chain(mids, rb) && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) + el_ex_copy::null_returns_in(e, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
+      if tail_buf < 0 && tail_store >= 0 && row >= 0 && cview_exits == 0 && !(len(vars.start_ret_deps) > 0 && el_ex_copy::exit_filled(mids, rb)) && !answers_through_chain(mids, rb) && !held_exit(vars, mids) && !el_ex_copy::field_copy_returns(e, mids, rb) && len(el_ex_copy::returned_params(e, vars, mids, rb)) == 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) + el_ex_copy::null_returns_in(e, mids) + el_ex_copy::buffer_returns(mids, rb) && attr_nr(el::def(e, d), "__retbuf") >= 0 && starts_with(el_vars::label(vars, tail_store), "__vdb_") {
         rename_onto(e, vars, rb, tail_store);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
@@ -1054,6 +1054,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
             e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
           }
         },
+        // (So is an element checked to be present, `vv[0]!`.)
+        NdBlock { block: _ } if el_ex_base::checked_list_element(potail) => { el_ex_base::name_buffer_ahead(e); },
         NdBlock { block: vmb1 } => if vmb1[0].name == "vector_match" {
           for vmd1 in el_types::deps(vmb1[0].result[0] ?? ir::TyVoid) {
             if vmd1 >= 0 && vmd1 < len(vars.vars) && !vars.vars[vmd1].argument && (nullable_vector(el_vars::tp(vars, vmd1)) || el_ex_copy::views_an_argument(vars, vmd1)) {
@@ -1065,11 +1067,15 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           }
         },
         // (And a member of a record held in a work ref, `boxed(i)!.w`.)
-        NdCall { def_nr: _ } if el_ex_base::held_record_root(e, potail) >= 0 => {
+        NdCall { def_nr: _ } if el_ex_base::held_part_root(e, potail) >= 0 => {
           if !el_types::deps(oret).contains(ba) {
             e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
           }
-          _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [el_ex_base::held_record_root(e, potail)] });
+          _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [el_ex_base::held_part_root(e, potail)] });
+        },
+        // (And a part of a part of a call's answer, `dense(i).d.v`: held in a copy on the second.)
+        NdCall { def_nr: ocd, args: oca } if ocd >= 0 && el::def(e, ocd).name == "OpGetField" && len(oca) > 0 && calls(e, el_ir::unspan(oca[0]!), "OpGetField") && el_ex_return::arm_projects_call(e, oca[0]!) => {
+          el_ex_base::name_buffer_ahead(e);
         },
         // (And an element or a field of a local, `vv[0]`.)
         NdCall { def_nr: ord } => if projection_op(el::def(e, ord).name) && place_root(e, potail) >= 0 && !vars.vars[place_root(e, potail)]!.argument {
@@ -1128,6 +1134,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         was_return = false;
         keep_param_ret = false;
         keep_buf_ret = false;
+        held_ret = false;
         if len(ob.operators) > 0 {
           match el_ir::unspan(ob.operators[-1]) {
             NdReturn { inner: rti } => {
@@ -1136,14 +1143,15 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
                 _ => false
               };
               keep_buf_ret = el_ir::unspan(rti) == ir::NdVar { n: rb };
-              if !(rti is NdNull) && !keep_param_ret && !keep_buf_ret { ob.operators[-1] = el_ir::respan(ob.operators[-1], rti); was_return = true; }
+              held_ret = held_member_delivered(vars, el_ir::unspan(rti));
+              if !(rti is NdNull) && !keep_param_ret && !keep_buf_ret && !held_ret { ob.operators[-1] = el_ir::respan(ob.operators[-1], rti); was_return = true; }
             },
             _ => {}
           }
         }
         // (`return boxed(i)!.w;` bound its member and copied it into the buffer where it stood:
-        // the tail is delivered already.)
-        if was_return && held_member_delivered(vars, el_ir::unspan(ob.operators[-1]!)) {
+        // the tail is delivered already, and its `return` kept.  So is `return dense(i).vv[0]!;`.)
+        if held_ret || (was_return && match el_ir::unspan(ob.operators[-1]!) { NdBlock { block: wdb } => wdb[0].name == "one_buffer_vec_copy", _ => false }) {
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }
@@ -1273,11 +1281,20 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           ob.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
           return ir::NdBlock { block: [ob] };
         }
+        // (An element checked to be present cannot be null, `tail_cannot_be_null`: copied whole.)
+        if el_ex_base::checked_list_element(ptl) && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+          whole = copied_whole(e, ptl, rb, result);
+          if whole != null {
+            ob.operators[-1] = el_ir::respan(ob.operators[-1], whole!);
+            ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+            return ir::NdBlock { block: [ob] };
+          }
+        }
         // `vector_view_tail_root` (loft#2644): an `OpGetField` tail viewing one local's store is
         // bound first, `__vtail = <tail>`, and copied into the buffer where present — left raw the
         // answer was a view into a store the frame frees.
         // (…or the work ref that holds a temporary's record, `boxed(i)!.w`.)
-        vheld = el_ex_base::held_record_root(e, ptl);
+        vheld = el_ex_base::held_part_root(e, ptl);
         vroot = if vheld >= 0 { vheld } else { match ptl { NdCall { def_nr: vpd } => if el::def(e, vpd).name == "OpGetField" { place_root(e, ptl) } else { -1 }, _ => -1 } };
         if vroot >= 0 && !vars.vars[vroot]!.argument && nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           vtmp = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [vroot] });
@@ -2015,6 +2032,37 @@ fn held_member_delivered(vars: el_vars::Vars, tail: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// Is there a `return` among `ops`, at any depth, of such a member?  That exit named the buffer
+// (`RetPromotion::Bind`), so no later literal takes its place.
+fn held_exit(vars: el_vars::Vars, ops: vector<ir::Node>) -> boolean {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdReturn { inner } => { if held_member_delivered(vars, el_ir::unspan(inner)) { return true; } },
+      _ => {}
+    }
+    if held_exit(vars, el_ir::children(op)) {
+      return true;
+    }
+  }
+  false
+}
+
+// `materialize_vector_return_into` of a value that is always there: the buffer cleared, the value
+// appended, the buffer answered, as one block; the result names the buffer.  Null without one.
+// port: fn materialize_vector_return_into
+pub fn copied_whole(e: el::El, value: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  cw_row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  cw_ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if rb < 0 || cw_row < 0 || cw_ba < 0 {
+    return null;
+  }
+  cw_ret = el::def(e, e.context).returned[0] ?? result;
+  e.b.data.definitions[e.context].returned = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(cw_ret)), [cw_ba]) }];
+  cw_b = ir::NdVar { n: rb };
+  cw_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  el_ir::v_block([el::cl(e, "OpClearVector", [cw_b]), el::cl(e, "OpAppendVector", [cw_b, value, ir::NdInt { n: cw_row }]), cw_b], cw_own, "one_buffer_vec_copy")
 }
 
 // Is `x` what the last statement of this body returns (`return [7, 8];` at a lambda's end)?  Such a

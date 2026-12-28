@@ -1652,6 +1652,71 @@ pub fn held_record_root(e: el::El, n: ir::Node) -> integer {
   }
 }
 
+// `Parser::held_record_root`, whole: that work ref, or the local that holds a copy of a temporary's
+// part (`dense(i).d.v`, an `inline ref copy`), or the one an element is checked in
+// (`dense(i).ds[0]!.v`, an `ncr` that borrows); -1 for any other read.
+// port: fn held_record_root
+pub fn held_part_root(e: el::El, n: ir::Node) -> integer {
+  r = held_record_root(e, n);
+  if r >= 0 {
+    return r;
+  }
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if def_nr < 0 || el::def(e, def_nr).name != "OpGetField" || len(args) != 3 { -1 } else {
+      match el_ir::unspan(args[0]!) {
+        NdBlock { block } => {
+          hb = block[0]!;
+          keeps = hb.name == "inline ref copy" || (hb.name == "ncr" && len(el_types::deps(hb.result[0] ?? ir::TyVoid)) > 0);
+          if !keeps || len(hb.operators) == 0 { -1 } else {
+            match el_ir::unspan(hb.operators[-1]!) { NdVar { n: held } => held, _ => -1 }
+          }
+        },
+        _ => held_part_root(e, args[0]!)
+      }
+    },
+    _ => -1
+  }
+}
+
+// Does a value of type `t` live in a work ref of this frame (`__ref_N`, `site_refs` of
+// `parse_return`)?  Such a `return` names the buffer on the first pass.
+pub fn in_a_work_ref(vars: el_vars::Vars, t: ir::TypeT) -> boolean {
+  for d in el_types::deps(t) {
+    if d >= 0 && d < len(vars.vars) && !vars.vars[d]!.argument && starts_with(el_vars::label(vars, d), "__ref_") {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `n` an element of a list of lists that was checked to be present (`vv[0]!`, an `ncr` block
+// that borrows its holder)?
+pub fn checked_list_element(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      ct = block[0]!.result[0] ?? ir::TyVoid;
+      block[0]!.name == "ncr" && ct is TyVector && len(el_types::deps(ct)) > 0
+    },
+    _ => false
+  }
+}
+
+// The first pass's `Bind` of a `return` in this function: the result names the buffer from here on.
+// (A function whose buffer is made between the passes owes the name until the second starts.)
+pub fn name_buffer_ahead(e: el::El) {
+  nba = attr_nr(el::def(e, e.context), "__retbuf");
+  if nba < 0 {
+    if !e.owed_buffer.contains(e.context) {
+      e.owed_buffer += [e.context];
+    }
+    return;
+  }
+  nret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  if !el_types::deps(nret).contains(nba) {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(nret, el_types::deps(nret) + [nba])];
+  }
+}
+
 // The visible parameter a field read reads out of — `o` of `o.inner.items` — or -1.  A discharge
 // on the way (`o?.items`, `o!.items`, `(o ?? d).items`) reads from whichever arm it takes, so one
 // arm rooted there is enough: the other is a record this frame builds and frees.
