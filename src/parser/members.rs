@@ -1700,6 +1700,12 @@ impl Parser {
                 Value::Int(enum_kt),
             ],
         );
+        // `@FR-L-Null-Which` — a member read off a slot has its tag with it: the slot is copied whole.
+        if self.in_slot_form(syn, value) {
+            return Some(vec![
+                self.cl("OpCopyRecord", &[value.clone(), slot, Value::Int(enum_kt)]),
+            ]);
+        }
         Some(self.emit_nullable_slot_write(syn, &slot, value.clone(), false))
     }
 

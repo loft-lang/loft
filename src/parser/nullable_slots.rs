@@ -161,6 +161,18 @@ impl Parser {
         list
     }
 
+    /// `@FR-L-Null-Which` — does `value` hold `S?` as the slot `__nullable<S>` stores it, tag
+    /// first?  It is copied whole; read as a record, its tag would be the first field.
+    pub(super) fn in_slot_form(&self, syn: u32, value: &Value) -> bool {
+        let tp = match value.unspan() {
+            Value::Var(v) => self.vars.tp(*v),
+            Value::Block(bl) => &bl.result,
+            Value::Call(d, _) => self.data.def(*d).returned(),
+            _ => return false,
+        };
+        matches!(tp.base(), Type::Enum(s, true, _) if *s == syn)
+    }
+
     /// `@FR-O-Complete` — a `??` hands on the record of the arm it took, and each arm's record
     /// has its holder already: the subject's place, or the temp the default was built in.  Bound
     /// straight into the owning stash, a fresh default was released by both.  So the choice is
@@ -182,6 +194,16 @@ impl Parser {
                 .operators
                 .last()
                 .is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)),
+            // A template types `v[i]!` without the borrow its concrete twin has; the name the
+            // `!` tested says it.
+            Value::Block(bl) if bl.name == "ncr" && bl.result.depend().is_empty() => {
+                if let Some(Value::Var(v)) = bl.operators.last().map(Value::unspan)
+                    && !self.vars.tp(*v).depend().is_empty()
+                {
+                    holders.push(*v);
+                }
+                !holders.is_empty()
+            }
             Value::If(..) | Value::Block(..) => {
                 captured_arms(&value, &self.data, &mut holders);
                 !holders.is_empty()
@@ -217,6 +239,14 @@ impl Parser {
             && root < self.vars.count()
         {
             self.vars.depend(src, root);
+        } else if let Value::Block(bl) = val.unspan()
+            && matches!(bl.name, "tuple_member_copy" | "tuple_member_move")
+        {
+            // A tuple's member stands in a holder of its own, which the block ends in and which
+            // releases it.
+            if let Some(Value::Var(holder)) = bl.operators.last().map(Value::unspan) {
+                self.vars.depend(src, *holder);
+            }
         } else if let Value::Block(bl) = val.unspan()
             && bl.name == "nullable_slot_read"
         {

@@ -825,6 +825,14 @@ fn collect_is_binders(p: syntax::Syntax, idx: integer?, want_negated: boolean, s
   }
 }
 
+// Does condition `idx` capture `name` in the branch it guards: the taken one, or with
+// `want_negated` the other (`collect_is_binders`)?
+fn is_binds(p: syntax::Syntax, idx: integer?, name: text, want_negated: boolean) -> boolean {
+  st = SynDiagState {};
+  collect_is_binders(p, idx, want_negated, st);
+  st.live_vars.contains(name)
+}
+
 fn expr_reads_var_at(p: syntax::Syntax, idx: integer, target_nm: text, known_globals: vector<text>) -> integer {
   if known_globals.contains(target_nm) {
     return -1;
@@ -849,9 +857,11 @@ fn expr_reads_var_at(p: syntax::Syntax, idx: integer, target_nm: text, known_glo
       SUnary { e: se } => { if se != null { work += [se!]; } }
       SPostfix { e: se } => { if se != null { work += [se!]; } }
       SParen { e: se } => { if se != null { work += [se!]; } }
+      // (`w = if s is Pin { w } { w } …`: the branch reads the capture, not the local being bound.)
       SIf { cond, then, other } => {
-        work += [cond, then];
-        if other != null { work += [other!]; }
+        work += [cond];
+        if !is_binds(p, cond, target_nm, false) { work += [then]; }
+        if other != null && !is_binds(p, cond, target_nm, true) { work += [other!]; }
       }
       SCall { f: cf, args } => {
         // Note: if `cf` is `SName(target_nm)`, only treat as variable read if not a known global fn:

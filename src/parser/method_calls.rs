@@ -117,7 +117,7 @@ impl Parser {
         let elem = if let Some(item) = self.collected_item(receiver) {
             item
         } else if let Type::Vector(boxed, _) = src {
-            (**boxed).clone()
+            self.element_value_type(boxed)
         } else if matches!(name, "map" | "filter" | "reduce") {
             // A text is refused by the call (`refuse_combinator_source`); its lambda is still
             // typed with the character a `for` would bind, so the refusal is the one message

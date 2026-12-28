@@ -1329,7 +1329,8 @@ pub fn cursor_cast_value(e: el::El, vars: el_vars::Vars, x: Ex, rev_pending: boo
   match fb {
     TyVector { inner: ve } => {
       helper = if rev_pending { "__cursor_vector_rev" } else { "__cursor_vector" };
-      citem = ve;
+      // `@FR-L-Null-Tag` — a cursor yields values: an element stored tagged is `S?`.
+      citem = el_types::element_value_type(e, ve);
     },
     TyText => {
       if !rev_pending {

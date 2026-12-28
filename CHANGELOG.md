@@ -50,6 +50,13 @@ struct.  A parameter cannot be written outside either: give the answer a new nam
 function, that closure read released memory.  A choice that stayed in the function was right, and is refused with the
 rest.  Make the choice inside a closure, `s2 = fn() { if p { nine() } else { s1() } };`, or give each its own
 `return` (#3274).
+
+**All items of a list decide its type.**  `[S { n: 1 }, null]` was a `vector<S>` because of its first item:
+the `null` was stored as a record full of zeros, with a warning.  It is a `vector<S?>` now, as
+`[find(k), S { n: 1 }]` is, and the `null` reads back as absent.  The same holds for every kind of item
+and for a call that may answer nothing.  Where the list goes on to a place that takes no absent item,
+write the type (`v: vector<S> = [ … ]`) or leave the absent items out (loft#3357).
+
 **A value with a `drop` cannot be kept past a loop's pass by two closures.**  The hook has to wait for
 the last closure that reads the value, and which one that is differs from run to run.  The closures read
 a value that was already released, and for a list of such values the hooks ran twice, or never.  It is an
@@ -871,6 +878,21 @@ nothing reads afterwards is reported (`lost-write`).  The warning `variant-overw
 which reported a payload read after its subject got another variant, is gone: that read is right
 now.
 
+**A function that ends in a `text?` where it declares `text` is warned.**  `fn f() -> text { c: text? =
+null; c }` answered null and said nothing, where `return c;` and the same function over `integer`
+were warned.  Test it first, give a default (`c ?? ""`), or declare `-> text?`.
+
+**A text sum with a part that may be null may be null itself, wherever that part stands.**  `"a" + t` with
+`t: text?` was a plain `text`, so storing it in one said nothing, where `t + "a"` was warned.  Both are
+now.  Give the part a default, `"a" + (t ?? "")`, or declare `text?` (loft#3367).
+
+**A default that can never be used is reported.**  In `f()! ?? d`, `(x ?? return 0) ?? d`, `P { n: 1 } ?? d`
+and `[1, 2] ?? d` the value before the `??` is always there: `redundant-coalesce` now says so.  Delete
+the default.  One behind a plain call stays as it was.
+
+**Every part of a text sum runs.**  In `r + f()` with `r: text?` null, `f` was not called, where it was
+for `integer?` and for `r += f()`.  It is called now; the sum is null as before.
+
 ### New
 
 **`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
@@ -1022,6 +1044,10 @@ eighth faster, removing by an integer key about a tenth, and walks a few percent
 saved in the new form.  A store saved by this release can't be read by an earlier one: that
 release refuses it and says so, rather than reading it wrong.
 
+**Arms that split a variant by its fields count together.**  `match s { Pin { c: Red } => 1, Pin { c: Green }
+=> 2, Dot => 3 }` needs no `_` where `c` has those two values: enum and boolean fields count, as they
+do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
+
 ### Bug fixes
 
 **A call of a function that a text left out goes on.**  After `b = "{{\"n\":3}}" as Button;`, where `Button`
@@ -1035,6 +1061,16 @@ early `return` of such a tuple was refused by `--native`.  It answers what a str
 **A library's own type may have a name the standard library uses, wherever it is named.**  In a library,
 `fn pick(e: E)` above `enum E { One, Two }` was refused with "Expecting a type", because `E` was read as
 Euler's number.  The same text as a program was accepted, and now the library is too.
+
+**A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
+where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
+
+**A tuple literal that is returned keeps a record that may be absent.**  In `fn first(r: R) -> (S?, integer) {
+(r.s, 1) }`, with `s: S?` a field, and with `(v[i], 1)` from a list, the answer held the record's numbers in the
+wrong places and an absent one came back as a record of zeros (loft#3358).
+
+**A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
+on `--native`: the number was written over the null (#3368).
 
 **Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
 copy of it and wrote it back, so a text built from many small additions took longer for each one.  It
@@ -1077,6 +1113,12 @@ way of running (#3312).
 could refuse to build.  Each instance now stores and reads what `vector<integer?>`, `vector<R?>` or
 `vector<vector<integer>?>` does (#3216).  An enum with fields written into such a list is whole (#3243),
 and a list that no variable holds, `"{two(x)}"`, prints its elements (#3251).
+
+**A generic takes a list of records that may be absent.**  `app(v, one)` with `v: vector<R?>` and
+`fn one(e: R?)` was refused, because the list and the function named `T` as two types, and
+`two(x)`, `rot(v)` or `put(v, i, null)` lost which elements were there.  `T` is `R?` at every place
+the generic names it, for a record, an enum and a struct that holds itself; `map`, `filter` and
+`reduce` over such a list take a named function, a typed or a short lambda alike (#3229).
 
 **A comprehension fills a declared `vector<R?>` whole.**  `r: vector<R?> = [for e in v { e }]` left out
 that the element was there; into `vector<vector<integer>?>` it stopped with "a store was freed twice", and
