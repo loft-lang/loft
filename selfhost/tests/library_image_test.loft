@@ -6,6 +6,7 @@
 // give another.
 //
 // CHANNEL: the assertions — the names.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_syntax/src --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src --lib lib/loft_bgen/src --lib lib/loft_vm/src
 use lil_library_image;
 
 fn library(name: text) -> text {

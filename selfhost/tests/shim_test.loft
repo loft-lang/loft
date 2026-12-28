@@ -133,7 +133,7 @@ fn test_the_runtime_without_compiled_bodies_is_whole() {
   rt = lil_shim::runtime_dir();
   src = "{rt}/../../selfhost/crt/shim/crt.c";
   assert(exists(src), src);
-  c: process::Command = "{process::path(lil_shim::compiler())} -O0 -w -fPIC -shared -Wl,--no-undefined {process::flag("-I{dir}")} {process::flag("-I{rt}")} -o {process::path("{dir}/whole.so")} {process::path(src)} -lm -ldl -lpthread";
+  c: process::Command = "{process::path(lil_shim::compiler())} -O0 -w -fPIC -shared -Wl,--no-undefined {process::flag("-I{dir}")} {process::flag("-I{rt}")} {process::flag("-I{lil_shim::abi_dir(rt)}")} -o {process::path("{dir}/whole.so")} {process::path(src)} -lm -ldl -lpthread";
   r = c.run(timeout: 120000);
   assert(r.ok && exists("{dir}/whole.so"), r.stderr);
   lil_shim::clear(dir);

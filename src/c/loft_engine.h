@@ -909,7 +909,7 @@ LOFT_STATE loft_text loft_eh_live_asked LOFT_INIT({ 0, 0, 0 });
 
 /* 1 where the interpreter answers `cmd`, which waits for it then.  An `apply` is answered at once as
  * well: what it brings is told by the program's own output. */
-static int loft_eh_live_take(loft_cx *cx, int64_t cid, const char *cmd, size_t n) {
+static int loft_eh_live_take(loft_cx *cx, loft_word cid, const char *cmd, size_t n) {
     static const char *const own[] = { "bp", "flip", "eval", "resume", "reload", "apply" };
     if (!loft_eh_live) return 0;
     const char *sp = (const char *) memchr(cmd, ' ', n);
@@ -1082,7 +1082,7 @@ static void loft_ehk_debug(loft_cx *cx, size_t cid, const char *cmd, size_t n) {
         free(r.p);
         return;
     }
-    if (loft_eh_live_take(cx, (int64_t) cid, cmd, n)) return;
+    if (loft_eh_live_take(cx, (loft_word) cid, cmd, n)) return;
     if (loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_ehk_deliver(cx, cid, r.p, r.len, 0);
     free(r.p);
     if (loft_eh_quit) {
@@ -1518,7 +1518,7 @@ static void loft_ehc_pump_ctl(loft_cx *cx) {
                 size_t n = msg.len - 3;
                 loft_eh_trim(cx, &cmd, &n);
                 loft_text r = { 0, 0, 0 };
-                if (!loft_eh_live_take(cx, (int64_t) i, cmd, n) && loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_eh_write_frame(cx, loft_ehc.ctl_conns[i], 1, r.p, r.len, 0);
+                if (!loft_eh_live_take(cx, (loft_word) i, cmd, n) && loft_eh_debug_dispatch(cx, cmd, n, &r)) loft_eh_write_frame(cx, loft_ehc.ctl_conns[i], 1, r.p, r.len, 0);
                 free(r.p);
                 if (loft_eh_quit) {
                     fflush(0);
@@ -2497,7 +2497,7 @@ static loft_text loft_kernel_rebuild_artifact(loft_cx *cx) {
 }
 /* `debug_send` / `debug_pump`: the interpreter's answer to the peer that asked, on whichever role is up;
  * and the sockets served for a moment while the program stands still: what is not a command waits for it. */
-static void loft_eh_live_send(loft_cx *cx, int64_t cid, const char *msg, size_t n) {
+static void loft_eh_live_send(loft_cx *cx, loft_word cid, const char *msg, size_t n) {
 #if defined(LOFT_SOCKETS)
     if (cid < 0) return;
     if (loft_ehk.up) loft_ehk_deliver(cx, (size_t) cid, msg, n, 0);
