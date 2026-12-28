@@ -1221,6 +1221,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       e.b.data.definitions[d].variables = jf;
     }
   }
+  // The deferred `par` loops are built before the result's deps are read and before the nested
+  // calls are aimed: a `return` in such a loop is one of the body's return leaves.
+  par_hs = if len(all_hs) > 0 { all_hs } else { [h] };
+  par_bs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
+  el_par::expand_deferred_par(e, d, par_hs, par_bs);
   if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
     derive_monomorph_deps(e, d, g);
   }
@@ -1309,9 +1314,6 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_substitute::reconcile_monomorph_call_abis(e, f2, code);
   }
   e.b.data.definitions[d].code = [code];
-  par_hs = if len(all_hs) > 0 { all_hs } else { [h] };
-  par_bs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
-  el_par::expand_deferred_par(e, d, par_hs, par_bs);
   // The return deps again, now that the nested calls name their instances: a tail forwarding
   // a nested generic's borrow read the template's dep-free result before (loft#1934).
   if !join_bind && el::def(e, d).synthetic != "lambda_instance" {
