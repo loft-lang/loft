@@ -1471,25 +1471,17 @@ impl Parser {
         tmpl_vars: &Function,
     ) -> Value {
         for (holder, bound_to) in bindings {
-            if let Some(payload) = bound_to.tagged_element_payload() {
+            if let Some((payload, stored)) = bound_to.stored_element(*holder) {
                 code.map_nodes(&mut |v| {
                     if let Value::Block(bl) | Value::Loop(bl) = v {
                         let result = std::mem::replace(&mut bl.result, Type::Void);
-                        bl.result = result.tag_elements(payload, *holder);
+                        bl.result = result.store_elements(payload, &stored);
                     }
                 });
                 continue;
             }
             // The stride is of the element as it is stored.
-            let stored = bindings
-                .iter()
-                .find(|(_, rule)| {
-                    let payload = rule.tagged_element_payload();
-                    payload.is_some()
-                        && bound_to.is_optional()
-                        && matches!(bound_to.base(), Type::Reference(d, _) if Some(*d) == payload)
-                })
-                .map(|(wrapper, _)| Type::Enum(*wrapper, true, Deps::none()));
+            let stored = Self::stored_element_of(bound_to, bindings);
             let iter_stride = self.vector_elem_read(stored.as_ref().unwrap_or(bound_to));
             code = Self::substitute_type_in_value(
                 code,
@@ -3195,7 +3187,7 @@ impl Parser {
             .to_string();
         let shown: Vec<String> = bindings
             .iter()
-            .filter(|(_, t)| t.tagged_element_payload().is_none())
+            .filter(|(_, t)| !t.is_stored_element_rule())
             .map(|(_, t)| t.source_name(&self.data))
             .collect();
         let msg = format!(

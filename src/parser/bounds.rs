@@ -1725,6 +1725,15 @@ impl Parser {
             {
                 Type::optional(Type::Reference(payload, crate::data::Deps::none()))
             }
+            // The same inside a template, whose `vector<U?>` holds `U`'s element holder.
+            Type::Vector(elem, _)
+                if matches!(elem.as_ref(), Type::Reference(d, _) if *d == tv_nr)
+                    && let Type::Vector(held, _) = concrete_tp.base()
+                    && let Type::Reference(holder, _) = held.base()
+                    && let Some(var) = data.element_holder_var(*holder) =>
+            {
+                Type::optional(Type::Reference(var, crate::data::Deps::none()))
+            }
             // Every other former descends through the keystone pairing, so a type
             // variable under a `(T, U)`, a `fn(T) -> T`, an `iterator<T>`, a `T?` or
             // a `vector<T>` is found the same way.  `None` is "these two types do not

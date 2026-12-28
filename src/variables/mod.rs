@@ -3031,8 +3031,8 @@ impl Function {
     /// `[T ↦ C]` over one type — @FR-G-Mono's *"applied throughout"*, for the variable
     /// table.  Its twin for the signature is `Parser::substitute_type`.
     pub(crate) fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
-        if let Some(payload) = concrete.tagged_element_payload() {
-            return tp.tag_elements(payload, tv_nr);
+        if let Some((payload, stored)) = concrete.stored_element(tv_nr) {
+            return tp.store_elements(payload, &stored);
         }
         match tp {
             Type::Reference(d, deps) if d == tv_nr => {

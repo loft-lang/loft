@@ -364,11 +364,11 @@ impl Parser {
         // element of a record that may be absent is its tagged form (`@FR-L-Null-Tag`).
         let mut element_rows: Vec<(i32, i32)> = Vec::new();
         for (holder, bound_to) in bindings {
-            if bound_to.tagged_element_payload().is_some() {
+            if bound_to.is_stored_element_rule() {
                 continue;
             }
             let stale = i32::from(self.data.def(*holder).known_type());
-            if let Some(Type::Enum(wrapper, _, _)) = Self::tagged_element_of(bound_to, bindings) {
+            if let Some(Type::Enum(wrapper, _, _)) = Self::stored_element_of(bound_to, bindings) {
                 let fresh = i32::from(self.data.def(wrapper).known_type());
                 Self::note_row(&mut element_rows, stale, fresh);
             }
@@ -2069,7 +2069,15 @@ impl Parser {
             }
             Value::Block(bl) if bl.name == Self::TV_ELEM_READ && bl.operators.len() == 1 => {
                 let mut bl = *bl;
-                let slot = self.rewrite_generic_type_defaults(bl.operators.remove(0));
+                let mut slot = bl.operators.remove(0);
+                // The template's own `T?` read and the binding's (`wrap_vector_get_val`) are one.
+                while let Value::Block(inner) = &mut slot
+                    && inner.name == Self::TV_ELEM_READ
+                    && inner.operators.len() == 1
+                {
+                    slot = inner.operators.remove(0);
+                }
+                let slot = self.rewrite_generic_type_defaults(slot);
                 if let Some(syn) = self.tagged_element(&bl.result) {
                     return self.emit_nullable_slot_read(syn, slot, &bl.result);
                 }

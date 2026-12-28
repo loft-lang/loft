@@ -260,9 +260,9 @@ impl Parser {
         Value::Call(d, args)
     }
 
-    /// The tagged element a list of this instance stores a value of type `bound` in, where the
-    /// bindings say it has one (`Type::tagged_element_rule`).
-    pub(super) fn tagged_element_of(bound: &Type, bindings: &[(u32, Type)]) -> Option<Type> {
+    /// The element a list of this instance stores a value of type `bound` in, where the bindings
+    /// say it has one (`Type::stored_element_rule`).
+    pub(super) fn stored_element_of(bound: &Type, bindings: &[(u32, Type)]) -> Option<Type> {
         let Type::Optional(inner) = bound else {
             return None;
         };
@@ -271,8 +271,9 @@ impl Parser {
         };
         bindings
             .iter()
-            .find(|(_, rule)| rule.tagged_element_payload() == Some(*record))
-            .map(|(wrapper, _)| Type::Enum(*wrapper, true, crate::data::Deps::none()))
+            .filter_map(|(wrapper, rule)| rule.stored_element(*wrapper))
+            .find(|(payload, _)| payload == record)
+            .map(|(_, stored)| stored)
     }
 
     /// The element a write of a template's `vector<T?>` stores in this instance, where storing
@@ -288,7 +289,7 @@ impl Parser {
                 row != u16::MAX && i32::from(row) & mask == tp & mask
             })
             .and_then(|(_, bound)| {
-                Self::tagged_element_of(bound, bindings).or_else(|| {
+                Self::stored_element_of(bound, bindings).or_else(|| {
                     (data.is_nullable_wrapper(bound)
                         || (bound.is_optional()
                             && matches!(

@@ -2514,8 +2514,8 @@ impl Type {
     /// are all reached, and a new former fails the build there rather than staying parametric.
     #[must_use]
     pub fn substitute(self, holder: u32, bound: &Type) -> Type {
-        if let Some(payload) = bound.tagged_element_payload() {
-            return self.tag_elements(payload, holder);
+        if let Some((payload, stored)) = bound.stored_element(holder) {
+            return self.store_elements(payload, &stored);
         }
         match self {
             // `reference<X>` at a substituted `X` stays a POINTER: the marker lives in the
@@ -2544,29 +2544,46 @@ impl Type {
     }
 
     /// The bound of the pair `(__nullable<S>, …)` by which an instance's bindings say how a list
-    /// stores the `S?` its variable is bound to (`Data::element_bindings`).
+    /// stores the `S?` its variable is bound to (`Data::element_bindings`): `payload` is `S`, or
+    /// (`template`) the variable of the template the call stands in, whose list stores a holder.
     #[must_use]
-    pub(crate) fn tagged_element_rule(payload: u32) -> Type {
-        Type::Rewritten(Box::new(Type::Reference(payload, Deps::none())))
+    pub(crate) fn stored_element_rule(payload: u32, template: bool) -> Type {
+        let record = Type::Reference(payload, Deps::none());
+        Type::Rewritten(Box::new(if template {
+            Type::optional(record)
+        } else {
+            record
+        }))
     }
 
-    /// The `S` of such a bound; `None` for every other one.  A type variable is never bound to a
+    /// The `S` of such a bound and the element a list stores `S?` as, where `wrapper` is what the
+    /// bound is paired with; `None` for every other bound.  A type variable is never bound to a
     /// `Rewritten` type: the unifier strips the marker.
     #[must_use]
-    pub(crate) fn tagged_element_payload(&self) -> Option<u32> {
-        match self {
-            Type::Rewritten(inner) => match inner.as_ref() {
-                Type::Reference(payload, _) => Some(*payload),
+    pub(crate) fn stored_element(&self, wrapper: u32) -> Option<(u32, Type)> {
+        let Type::Rewritten(rule) = self else {
+            return None;
+        };
+        match rule.as_ref() {
+            Type::Reference(record, _) => Some((*record, Type::Enum(wrapper, true, Deps::none()))),
+            Type::Optional(var) => match var.as_ref() {
+                Type::Reference(var, _) => Some((*var, Type::Reference(wrapper, Deps::none()))),
                 _ => None,
             },
             _ => None,
         }
     }
 
-    /// `@FR-L-Null-Tag` — this type with each `vector<S?>` in it spelled as it is stored, its
-    /// element the tagged `wrapper` of the record `payload`.
+    /// Is this bound such a rule?
     #[must_use]
-    pub(crate) fn tag_elements(self, payload: u32, wrapper: u32) -> Type {
+    pub(crate) fn is_stored_element_rule(&self) -> bool {
+        self.stored_element(0).is_some()
+    }
+
+    /// `@FR-L-Null-Tag` — this type with each `vector<S?>` in it spelled as it is stored:
+    /// `stored` is the element that holds the `S?` of the record `payload`.
+    #[must_use]
+    pub(crate) fn store_elements(self, payload: u32, stored: &Type) -> Type {
         match self {
             Type::Vector(elem, deps) => match *elem {
                 Type::Optional(inner)
@@ -2576,11 +2593,11 @@ impl Type {
                     let Type::Reference(_, at) = *inner else {
                         unreachable!("the guard read a record");
                     };
-                    Type::Vector(Box::new(Type::Enum(wrapper, true, at)), deps)
+                    Type::Vector(Box::new(stored.with_deps(&at)), deps)
                 }
-                other => Type::Vector(Box::new(other.tag_elements(payload, wrapper)), deps),
+                other => Type::Vector(Box::new(other.store_elements(payload, stored)), deps),
             },
-            other => other.map_children(&mut |c| c.clone().tag_elements(payload, wrapper)),
+            other => other.map_children(&mut |c| c.clone().store_elements(payload, stored)),
         }
     }
 
@@ -2592,14 +2609,14 @@ impl Type {
     pub fn substitute_simultaneous(self, bindings: &[(u32, Type)]) -> Type {
         bindings
             .iter()
-            .filter(|(_, b)| b.tagged_element_payload().is_some())
+            .filter(|(_, b)| b.is_stored_element_rule())
             .fold(self.substitute_at_once(bindings), |t, (holder, rule)| {
                 t.substitute(*holder, rule)
             })
     }
 
     fn substitute_at_once(self, bindings: &[(u32, Type)]) -> Type {
-        let names = |(x, b): &&(u32, Type), h: u32| *x == h && b.tagged_element_payload().is_none();
+        let names = |(x, b): &&(u32, Type), h: u32| *x == h && !b.is_stored_element_rule();
         match self {
             Type::Optional(inner) => Type::optional(inner.substitute_at_once(bindings)),
             Type::Reference(h, _) | Type::Enum(h, _, _)
@@ -15378,7 +15395,18 @@ impl Data {
                 continue;
             };
             let payload = *payload;
-            if self.def_type(payload) != DefType::Struct || self.is_type_var_placeholder(payload) {
+            if self.is_type_var_placeholder(payload) {
+                // Two templates may share a variable, whose holder is then bound here as well.
+                if let Some(holder) = self.element_holder_of(payload)
+                    && !pairs
+                        .iter()
+                        .any(|(h, rule)| *h == holder && rule.is_stored_element_rule())
+                {
+                    pairs.push((holder, Type::stored_element_rule(payload, true)));
+                }
+                continue;
+            }
+            if self.def_type(payload) != DefType::Struct {
                 continue;
             }
             let stored = self.element_binding(lexer, bound.clone());
@@ -15386,7 +15414,7 @@ impl Data {
                 && self.is_nullable_wrapper(&stored)
                 && !bindings.iter().chain(&pairs).any(|(h, _)| *h == wrapper)
             {
-                pairs.push((wrapper, Type::tagged_element_rule(payload)));
+                pairs.push((wrapper, Type::stored_element_rule(payload, false)));
             }
         }
         pairs
