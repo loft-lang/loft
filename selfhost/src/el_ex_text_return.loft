@@ -22,6 +22,7 @@ use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
 use el_walk;
+use el_ex_tail_view;
 
 // `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
 // the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
@@ -461,6 +462,11 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   vars.match_tail = was_match;
   v = if tail is NdIf { el_expressions::arms_rename_candidate(e, vars, code, tail) } else { el_expressions::rename_candidate(e, vars, code, tail) };
   vars.match_tail = false;
+  // (A call that answers a local handed to it names that local, not its own buffer.)
+  lent = if tail is NdCall { el_ex_tail_view::call_lent_local(e, vars, tail, vars.tail_tp[0] ?? ir::TyVoid) } else { -1 };
+  if lent >= 0 && v >= 0 {
+    v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: lent });
+  }
   // (A match whose arms all stand aside — a call of this function itself, `null`, a fresh
   // literal — names the self-call's buffer: Rust's `ls` is `["__ref_1"]` there, and only a local
   // answered by another arm takes the buffer from it.)

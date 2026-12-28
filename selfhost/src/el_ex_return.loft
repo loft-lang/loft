@@ -1554,6 +1554,18 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       return ex(ir::NdReturn { inner: x }, ir::TyNever);
     }
   }
+  // `ref_return`'s `Bind`: a call answering a local that views a parameter is copied whole.
+  if w < 0 && rb >= 0 && el_ex_tail_view::call_bind_tail(e, vars, x, v.tp, result) {
+    borrow_attrs(e, [attr_nr(el::def(e, d), el_vars::name_of(vars, rb))]);
+    if e.first_pass {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+    cbuf = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+    cbx = el_ex_copy::copy_arms(e, vars, v.code, rb, heap_def(el_types::base(result)), cbuf);
+    if cbx != null {
+      return ex(ir::NdReturn { inner: cbx! }, ir::TyNever);
+    }
+  }
   unsettled = if w < 0 { unsettled_call_answer(e, vars, x, v.tp, result) } else { null };
   if unsettled != null {
     return ex(ir::NdReturn { inner: unsettled! }, ir::TyNever);

@@ -5,6 +5,7 @@
 // Expression elaboration, part: what a body's tail reads: a local it views or owns, a keyed
 // field to copy out, a stored reference, and the parameter a place is rooted at.
 use el_ex_base::*;
+use binds;
 use ir;
 use syntax::*;
 use el;
@@ -366,6 +367,38 @@ pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_t
     }
   }
   (e.first_pass || block) && local && !ls_views_local(e, vars, el_types::deps(body_tp)) && !reads_call_temp(e, vars, ts, body_tp)
+}
+
+// `ref_return`'s `ls` for a tail that is a call answering a record handed to it (`un(m)`): the
+// first local of this frame the call's type borrows, which the ladder judges in place of the call's
+// own buffer.  -1 for any other tail, and where the call borrows only parameters.
+pub fn call_lent_local(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::TypeT) -> integer {
+  match el_ir::unspan(tail) {
+    NdCall { def_nr, args } => {
+      own = hidden_ref_arg(vars, args);
+      if own < 0 || !binds::loft_defined(e.b, def_nr) || !returns_argument_view(el::def(e, def_nr)) {
+        return -1;
+      }
+      for d in el_types::deps(tp) {
+        if d >= 0 && d < len(vars.vars) && d != own && !vars.vars[d].argument && !starts_with(el_vars::label(vars, d), "__") {
+          return d;
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// …and is that local no buffer — a view of a parameter, or a variant's record under its enum?
+// The call's whole answer is copied into the return buffer then (`Bind`, the copy leg).
+pub fn call_bind_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node, tp: ir::TypeT, result: ir::TypeT) -> boolean {
+  m = call_lent_local(e, vars, tail, tp);
+  if m < 0 {
+    return false;
+  }
+  variant = el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::base(el_vars::tp(vars, m)) is TyReference;
+  el_ex_copy::views_an_argument(vars, m) || variant
 }
 
 // `Parser::return_tail_is_join`: an `if` at the tail, through blocks.
