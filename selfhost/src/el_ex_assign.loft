@@ -4066,10 +4066,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {
         // (A template lambda's capture is the whole variable, which the bind copies.)
         if reads_a_capture_whole(e, x.code) {
-          el_vars::drop_use(vars, v);
-          el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
-          kt_cap = el_schema::keyed_type(e, el_types::base(kcur));
-          return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt_cap }])] }, ir::TyVoid);
+          return el_keyed_assign::keyed_whole_copy(e, vars, v, x, kcur, kg);
         }
         if match el_ir::unspan(x.code) { NdBlock { block: tvkb } => tvkb[0].name == "tvfield" && len(tvkb[0].operators) >= 3, _ => false } {
           el_vars::drop_use(vars, v);

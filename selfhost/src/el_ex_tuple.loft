@@ -79,6 +79,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     el::diag_error(e, e.p.nodes[vars.site].at, "a tuple holds at most 300 elements, this literal has {len(elems)} — use a struct");
   }
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
+  raw_members = vars.raw_members_at >= 0 && vars.site == vars.raw_members_at;
   want_elems: vector<ir::TypeT> = if vars.expect_node == vars.site { match el_types::base(vars.expect) { TyTuple { elems: we0 } => we0, _ => [] } } else { [] };
   saved_expect_node = vars.expect_node;
   saved_expect = ex(ir::NdNull, vars.expect);
@@ -155,7 +156,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
         slot_copied = true;
       }
       kept_tdeps = el_types::deps(x.tp);
-      trx = el_ex_into::read_through_tag(e, vars, x);
+      trx = if raw_members { null } else { el_ex_into::read_through_tag(e, vars, x) };
       if trx != null {
         x = ex(trx!.code, el_types::with_deps(trx!.tp, kept_tdeps));
       }
@@ -202,6 +203,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (…and so is a FIELD of one, `(d.items, k)`: a projection rooted at a local.  Rooted at a
     // PARAMETER it is a view of the parameter, as the parameter member itself is.  A `&S?`
     // parameter is the link outside its `?`, so the bare `TyRefVar` test sees it, `@FR-N-Shape`.)
+    // (That view is a COLLECTION's alone: a record read off a parameter, `(o.inner, 1)`, is copied
+    // as one read off a local is, `@FR-T-Cons`.)
     field_member = match el_ir::unspan(x.code) { NdCall { def_nr: fmd } => projection_op(el::def(e, fmd).name) && place_root(e, el_ir::unspan(x.code)) >= 0, _ => false };
     child_member = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && place_root(e, el_ir::unspan(x.code)) >= 0;
     // (A tagged `S?` member of a boxed tail — a field or local read — is written through its tag
@@ -210,7 +213,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     if boxed_tagged && !e.first_pass {
       _ = el_vars::work_ref_p2(vars, el_types::with_deps(el_types::base(x.tp), []));
     }
-    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
+    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyVector || keyed_kind(x.tp)) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;

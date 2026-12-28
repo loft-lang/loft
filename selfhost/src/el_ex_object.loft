@@ -2109,7 +2109,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 };
+  outer_raw = vars.raw_members_at;
+  vars.raw_members_at = if e.p.nodes[rhs!] is STupleLit { rhs! } else { -1 };
   x = el_ex_assign::expression(e, vars, rhs!);
+  vars.raw_members_at = outer_raw;
   vars.boxed_tuple_at = outer_boxed;
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2354,7 +2357,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     if i >= len(elems) {
       break;
     }
-    et = elems[i] ?? ir::TyVoid;
+    raw_et = elems[i] ?? ir::TyVoid;
+    // `@FR-L-Null-Which` — a tagged `__nullable<S>` member is read through its tag into the name.
+    member = if is_nullable_wrapper(e, raw_et) { el_ex_into::read_through_tag(e, vars, ex(ir::NdTupleGet { var: tmp, idx: i }, raw_et)) } else { null };
+    et = if member == null { raw_et } else { member!.tp };
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
     // (A fn or iterator member is bound as its read, `g = tmp.0`: the local owns the closure or
@@ -2478,7 +2484,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       NdTuple { items } => match el_ir::unspan(items[i] ?? ir::NdNull) { NdInt { n: _ } => true, NdFloat { f: _ } => true, NdSingle { f: _ } => true, NdBoolean { b: _ } => true, _ => false },
       _ => false
     };
-    read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else { ir::NdTupleGet { var: tmp, idx: i } };
+    read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else if member != null { member!.code } else { ir::NdTupleGet { var: tmp, idx: i } };
     // A member binds as its own type binds (@C64, @C65): a collection read off an owned tuple
     // local is copied, anything else is read where it lives.
     if owned_base && el_types::is_collection(etb) && !keyed_kind(etb) && !e.first_pass {
