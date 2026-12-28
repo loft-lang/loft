@@ -864,6 +864,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A function that hands on an absent list element answers `null` alone.**  Called through a function
+value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller release the list (#3299).
+
+**A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
+in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
+stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
 

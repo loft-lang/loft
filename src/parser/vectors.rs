@@ -11334,23 +11334,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.vars.defined(o);
         let mut ops = self.vector_db(&elm, o);
-        ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
-        ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
-        ops.push(Value::Var(o));
-        let copy = v_block(
-            ops,
-            Type::Vector(Box::new(elm), Deps::frame1(o)),
-            "yield_copy",
-        );
-        // An absent vector stays absent: appended, it would become the empty one.
-        *val = if matches!(tp, Type::Optional(_))
-            && let Some(is_null) = self.null_test(val.clone(), tp, false)
-        {
-            v_if(is_null, self.null_value(tp), copy)
+        let args = [Value::Var(o), src, Value::Int(elem_tp)];
+        // An absent vector stays absent (`@FR-L-Null`): appended, it would become the empty one.
+        // The replace carries the absence over and reads the source once.
+        if matches!(tp, Type::Optional(_)) {
+            ops.push(self.cl("OpReplaceVector", &args));
         } else {
-            copy
-        };
+            ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
+            ops.push(self.cl("OpAppendVector", &args));
+        }
+        ops.push(Value::Var(o));
+        *val = v_block(ops, tp.with_deps(&Deps::frame1(o)), "yield_copy");
     }
 
     /// The tuple half of [`Self::yield_owned_value`].
@@ -11464,7 +11459,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         fn source_in(data: &crate::data::Data, ops: &[Value]) -> Option<Value> {
             ops.iter().rev().find_map(|op| match op.unspan() {
                 Value::Call(d, args) => match data.def(*d).name() {
-                    "OpAppendVector" => args.get(1).cloned(),
+                    "OpAppendVector" | "OpReplaceVector" => args.get(1).cloned(),
                     "OpReplaceKeyed" | "OpCopyRecord" => args.first().cloned(),
                     _ => None,
                 },
