@@ -479,6 +479,9 @@ with the closure's environment in scope.
   local holding a factory's closure is handed over as a copy, `src/closure_copy.rs`); a lambda that answers a closure it captured (freed twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a parameter given to a
   closure the caller links (`f: &fn() -> integer`, `f = g`: read after free); a name a choice
   may leave the closure it held, where nothing captures it (`f = if c { f } else { made(2) }`: leaked).
+  A name given a closure written in the frame and a call's closure in statements (`f = fn() { r.a }; if c { f =
+  made(2); }`) has one owner, the name.  Open there: `f` is returned and the frame reads `r` after the `if` (read
+  after free), or `r` is given another value after the build (freed twice).
   In a loop pass (loft#3002), a value two closures of the pass capture, kept in two structs <!-- doc-lint: ok -->
   that outlive it, where a closure writes the value or answers it whole (`h = H { f: fn(q) { x[0] = q; x[1]! } };
   if i == 2 { j = H { f: fn(q) { q + x[0]! } } }`): the structs share the value, and a store leaks.
