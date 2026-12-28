@@ -3041,13 +3041,12 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   }
   if el_types::base(a.tp) is TyVector && !(a.tp is TyOptional) {
     parts: vector<Ex> = [];
-    // (A literal operand is read against the first operand's element on the second pass —
-    // `a + [3]` over a `vector<u8>` is a `vector<u8>` literal — as a narrow or nullable
-    // (`v + [null]`) element needs; the first pass reads it as it is spelled.)
+    // (A literal operand is read against the first operand's element — `a + [3]` over a
+    // `vector<u8>` is a `vector<u8>` literal, `f + [7]` a list of floats, wherever it stands.)
     celm = match el_types::base(a.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
-    narrow_elm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => celm is TyOptional || el_types::stores_nullable(e, celm) || is_nullable_wrapper(e, celm) };
+    known_elm = !el_types::is_unknown(celm);
     for n in rights {
-      parts += [if narrow_elm && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
+      parts += [if known_elm && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
   }
@@ -3174,8 +3173,18 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest0: integer, a: Ex, part
         }
         continue;
       }
-      el::refuse(e, "a concatenation of vectors of different element types");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      // `@FR-Col-Concat`: one element type; an element that is never absent joins a list whose
+      // elements may be, where the two are stored alike.
+      if el_types::is_unknown(pelm) || el_types::is_unknown(elm) {
+        continue;
+      }
+      alike = (el_types::base(elm) is TyInteger && el_types::base(pelm) is TyInteger) || el_types::is_equal(e, el_types::base(elm), el_types::base(pelm));
+      if alike && (elm is TyOptional || !(pelm is TyOptional)) {
+        continue;
+      }
+      if !e.first_pass {
+        el::diag_error(e, -1, "cannot concatenate `{el_convert::source_type_name(e, el_types::peel_link(a.tp))}` with `{el_convert::source_type_name(e, el_types::peel_link(p.tp))}` — a vector holds elements of one type.  Append element by element instead, `for x in <source> {{ <dest> += [x]; }}`, with the conversion or the default for a `null` inside the brackets");
+      }
     }
   }
   first = el_ir::unspan(a.code);

@@ -3577,8 +3577,18 @@ impl Parser {
                 } else {
                     &mut *parent_tp
                 };
-                let mut tp =
-                    self.parse_operators(var_tp, &mut second_code, operand_parent, precedence + 1);
+                // …and its elements are the left operand's, so a literal is built as those:
+                // `f + [7]` over a `vector<float>` is a list of floats wherever it stands.
+                let left_tp = eff_type_for_plus.without_deps();
+                let of_left = matches!(&left_tp, Type::Vector(elem, _)
+                    if !elem.any_node(&mut |t| t.is_unknown()));
+                let operand_tp = if of_left { &left_tp } else { var_tp };
+                let mut tp = self.parse_operators(
+                    operand_tp,
+                    &mut second_code,
+                    operand_parent,
+                    precedence + 1,
+                );
                 // …and so is a slice joined onto a vector (`[x] + v[1..]`).
                 if let Type::Vector(want, _) = &eff_type_for_plus
                     && matches!(tp.base(), Type::Iterator(..))

@@ -151,13 +151,15 @@ impl Parser {
         narrow_elm_write(elm_tp, Value::Var(elm), val, &self.data)
     }
 
-    /// Refuse a vector concatenation whose two sides store their INTEGER elements
-    /// differently — a different width, or a different offset.
+    /// Refuse a vector concatenation whose operands are not vectors of one element type
+    /// (`@FR-Col-Concat`).
     ///
     /// `OpAppendVector` copies element BYTES: it is handed the destination's element
-    /// type and never learns the source's, so it cannot re-encode.  That is right for
-    /// every shape the type checker admits except this one: `u8` and `integer` are both
-    /// "integer" to it, so `vector<u8> + vector<integer>` type-checked and then copied
+    /// type and never learns the source's, so it cannot re-encode: a float read as an
+    /// integer, a number as a text's place in the store.  An element that is never absent
+    /// joins a list whose elements may be, where the two are stored alike; the other way
+    /// round puts a `null` in a list that has none.  `u8` and `integer` are two types here
+    /// too: `vector<u8> + vector<integer>` type-checked and then copied
     /// 8-byte elements into 1-byte slots — `[1,250] + [7,8]` answered `[1,250,7,0]`, and
     /// `vector<u8> + vector<i8>` answered `[1,250,123,133]` for `[-5,5]` because the two
     /// offsets differ.  Nothing reported it.
@@ -167,20 +169,32 @@ impl Parser {
     /// narrowing in one direction or the other at the element level.  A literal append
     /// (`v += [9]`) is unaffected — the literal is already built in the destination's
     /// encoding — and so is any concat of two vectors of one type.
-    fn refuse_mixed_element_encoding(&mut self, dest_tp: &Type, part_tp: &Type) {
+    fn refuse_mixed_elements(&mut self, dest_tp: &Type, part_tp: &Type) {
         if self.first_pass {
             return;
         }
-        let (Type::Vector(dest_c, _), Type::Vector(src_c, _)) = (dest_tp.base(), part_tp.base())
-        else {
+        let Type::Vector(dest_c, _) = dest_tp.base() else {
             return;
         };
+        let (Type::Vector(src_c, _) | Type::Iterator(src_c, ..)) = part_tp.base() else {
+            return;
+        };
+        let unresolved = |t: &Type| t.any_node(&mut |n| n.is_unknown());
+        if unresolved(dest_c) || unresolved(src_c) {
+            return;
+        }
         let int_of = |t: &Type| match t.base() {
             Type::Integer(spec) => Some((*spec, matches!(t, Type::Optional(_)))),
             _ => None,
         };
+        let may_be_absent = |t: &Type| matches!(t, Type::Optional(_));
         let (Some((d_spec, d_null)), Some((s_spec, s_null))) = (int_of(dest_c), int_of(src_c))
         else {
+            if !dest_c.base().is_equal(src_c.base())
+                || (may_be_absent(src_c) && !may_be_absent(dest_c))
+            {
+                self.refuse_unlike_elements(dest_tp, part_tp);
+            }
             return;
         };
         let (d_w, s_w) = (d_spec.byte_width(d_null), s_spec.byte_width(s_null));
@@ -189,6 +203,9 @@ impl Parser {
         let offset_differs =
             d_w <= 4 && d_spec.part_min(d_w, d_null) != s_spec.part_min(s_w, s_null);
         if d_w == s_w && !offset_differs {
+            if s_null && !d_null {
+                self.refuse_unlike_elements(dest_tp, part_tp);
+            }
             return;
         }
         let how = if d_w == s_w {
@@ -204,6 +221,18 @@ impl Parser {
              instead, which converts each value: `for x in <source> {{ <dest> += [x]; }}` \
              — with the checked cast inside the brackets if that step narrows \
              (`[(x as u8?) ?? 0]`)",
+            dest_tp.source_name(&self.data),
+            part_tp.source_name(&self.data),
+        );
+    }
+
+    fn refuse_unlike_elements(&mut self, dest_tp: &Type, part_tp: &Type) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "cannot concatenate `{}` with `{}` — a vector holds elements of one type.  Append \
+             element by element instead, `for x in <source> {{ <dest> += [x]; }}`, with the \
+             conversion or the default for a `null` inside the brackets",
             dest_tp.source_name(&self.data),
             part_tp.source_name(&self.data),
         );
@@ -275,7 +304,7 @@ impl Parser {
         self.build_snapshot_len += ops.len();
         ops.append(elms);
         for ((_, part_tp), val) in parts.iter().zip(&vals) {
-            self.refuse_mixed_element_encoding(tp, part_tp);
+            self.refuse_mixed_elements(tp, part_tp);
             ops.push(self.cl(
                 "OpAppendVector",
                 &[dest.clone(), val.clone(), Value::Int(rec_tp)],
@@ -497,7 +526,7 @@ impl Parser {
             orig_var
         };
         for (val, part_tp) in parts {
-            self.refuse_mixed_element_encoding(tp, part_tp);
+            self.refuse_mixed_elements(tp, part_tp);
             ls.push(self.cl(
                 "OpAppendVector",
                 &[Value::Var(var_nr), val.clone(), Value::Int(rec_tp)],
