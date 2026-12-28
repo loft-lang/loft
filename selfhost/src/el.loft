@@ -425,8 +425,8 @@ pub struct LambdaFrame {
 }
 
 pub struct LateSupers {
-  iface: integer,
-  names: vector<text>,
+  pub iface: integer,
+  pub names: vector<text>,
 }
 
 pub struct LateCallJoin {
