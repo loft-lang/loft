@@ -782,6 +782,10 @@ now.
 null; c }` answered null and said nothing, where `return c;` and the same function over `integer`
 were warned.  Test it first, give a default (`c ?? ""`), or declare `-> text?`.
 
+**A text sum with a part that may be null may be null itself, wherever that part stands.**  `"a" + t` with
+`t: text?` was a plain `text`, so storing it in one said nothing, where `t + "a"` was warned.  Both are
+now.  Give the part a default, `"a" + (t ?? "")`, or declare `text?` (loft#3367).
+
 **A default that can never be used is reported.**  In `f()! ?? d`, `(x ?? return 0) ?? d`, `P { n: 1 } ?? d`
 and `[1, 2] ?? d` the value before the `??` is always there: `redundant-coalesce` now says so.  Delete
 the default.  One behind a plain call stays as it was.
@@ -927,6 +931,10 @@ do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
 
 **A variant without fields keeps its room in a list.**  `[Ci { r: 1 }, Do {}]` stored `Do {}` as one byte
 where an element is a whole record, so it read back as nothing; `Do` without braces was right (loft#3377).
+
+**A tuple literal that is returned keeps a record that may be absent.**  In `fn first(r: R) -> (S?, integer) {
+(r.s, 1) }`, with `s: S?` a field, and with `(v[i], 1)` from a list, the answer held the record's numbers in the
+wrong places and an absent one came back as a record of zeros (loft#3358).
 
 **A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
 on `--native`: the number was written over the null (#3368).

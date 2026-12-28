@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3358: A RETURNED TUPLE LITERAL KEEPS ITS `S?` MEMBERS (`@FR-L-Null-Which`).  A member read
+// off a slot (a field, an element, one past the end) is copied with its tag, any other `S?` (a
+// call's answer, a block's, a template's) is tagged as it goes in, and each is released once
+// (`@FR-H-FreeTwice`).  Every form stands first, second and in a nested tuple; the record owns a
+// text, a list and a hash, and one type holds itself.
+//
+// @falsified-at: ba163d5d2 — interpret exit 101 -> 0, native-c exit 139 -> 0: a field's tag is read as
+//   the record's first field; the answers of a call, a block and a template are released twice.
+// CHANNEL: the values, and the exit code (a store freed twice, a leak).
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// HOLDS: `dense`, `choice` and `through_call`, right on both builds.
+struct K { k: integer }
+struct I { n: integer, v: vector<text>, h: hash<K[k]> }
+struct S { i: I?, k: integer, z: I }
+struct Tr { key: integer, left: Tr?, right: Tr? }
+
+fn mk(n: integer) -> I { I { n: n, v: ["a{n}", "b"], h: [K { k: n }] } }
+fn maybe(b: boolean) -> I? { if b { mk(9) } else { null } }
+fn show(e: I?) -> text { if e == null { "-" } else { "{e.n}{e.v[0] ?? "?"}{len(e.h)}" } }
+fn id<T>(x: T) -> T { x }
+
+fn field(s: S) -> (I?, integer) { (s.i, 1) }
+fn second(s: S) -> (integer, I?) { return (2, s.i); }
+fn nested(s: S) -> ((integer, I?), I?) { ((1, s.i), s.i) }
+fn elem(v: vector<I?>, i: integer) -> (I?, integer) { (v[i], i) }
+fn block(s: S) -> (I?, integer) { ({ y = s.i; y }, 3) }
+fn generic(s: S) -> (I?, integer) { (id(s.i), 4) }
+fn wider(s: S) -> ((I?, float), integer) { ((s.i, s.k), 4) }
+fn early(v: vector<I?>) -> (I?, integer) { for e in v { if e != null { return (e, e#index); } } (null, -1) }
+fn of<T>(v: vector<T?>, i: integer) -> (T?, integer) { (v[i], i) }
+fn of_nested<T>(v: vector<T?>, i: integer) -> ((integer, T?), integer) { ((i, v[i]), i) }
+fn children(t: Tr) -> ((Tr?, integer), Tr?) { ((t.left, t.key), t.right) }
+
+fn dense(s: S) -> (I, integer) { (s.z, 5) }
+fn choice(s: S, b: boolean) -> (I?, I?) { if b { (s.i, maybe(b)) } else { (maybe(b), s.i) } }
+fn through_call(b: boolean) -> (I?, integer) { (maybe(b), 6) }
+
+fn check(b: boolean, w: text) {
+  s = S { i: maybe(b), k: 3, z: mk(5) };
+  f = field(s);
+  g = second(s);
+  n = nested(s);
+  l = block(s);
+  c = generic(s);
+  d = wider(s);
+  // The answers are copies: what `s` holds afterwards does not reach them.
+  s.i = mk(1);
+  assert(show(f.0) == w && f.1 == 1, "a field: {show(f.0)}");
+  assert(show(g.1) == w && g.0 == 2, "second: {show(g.1)}");
+  assert(show(n.0.1) == w && show(n.1) == w && n.0.0 == 1, "nested: {show(n.0.1)} {show(n.1)}");
+  assert(show(l.0) == w && l.1 == 3, "a block: {show(l.0)}");
+  assert(show(c.0) == w && c.1 == 4, "a generic call: {show(c.0)}");
+  assert(show(d.0.0) == w && d.0.1 == 3.0 && d.1 == 4, "beside a wider member: {show(d.0.0)} {d.0.1}");
+  v = [maybe(b), mk(2)];
+  e = elem(v, 0);
+  assert(show(e.0) == w && e.1 == 0, "an element: {show(e.0)}");
+  assert(show(elem(v, 7).0) == "-", "past the end");
+  y = early(v);
+  assert(show(y.0) == (if b { w } else { "2a21" }) && y.1 == (if b { 0 } else { 1 }), "out of a loop: {show(y.0)} {y.1}");
+  assert(show(of(v, 0).0) == w && show(of(v, 1).0) == "2a21" && show(of(v, 5).0) == "-", "a template's");
+  assert(show(of_nested(v, 0).0.1) == w, "a template's nested: {show(of_nested(v, 0).0.1)}");
+  p = dense(s);
+  assert(show(p.0) == "5a51" && p.1 == 5, "a record that is there: {show(p.0)}");
+  s.i = maybe(b);
+  q = choice(s, b);
+  assert(show(q.0) == w && show(q.1) == w, "a choice: {show(q.0)} {show(q.1)}");
+  t = through_call(b);
+  assert(show(t.0) == w && t.1 == 6, "a call: {show(t.0)}");
+}
+
+fn main() {
+  check(true, "9a91");
+  check(false, "-");
+  t = Tr { key: 1, left: Tr { key: 2, left: Tr { key: 3 } } };
+  c = children(t);
+  t.left = null;
+  assert((c.0.0?.key ?? 0) == 2 && (c.0.0?.left?.key ?? 0) == 3 && c.0.1 == 1 && c.1 == null, "a type that holds itself: {c.0.0}");
+}
