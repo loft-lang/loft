@@ -212,3 +212,9 @@ may hold closures of different owners (`kept_closure::Body::unowned`).  Guard
 **`LOFT_NO_CHOSEN_CAPTURE_REFUSAL=1`** (`@FR-L-CapName`, BOTH backends) lets a choice hand out a closure that
 another closure captured (`kept_closure::Body::chosen_after_capture`).  Guard
 `L-CapName/3274-a-captured-closure-is-no-arm-of-a-choice-refused.loft`.
+
+**`LOFT_NO_TUPLE_FN_HOIST=1`** (`@FR-L-CapOwn`, `@FR-T-Ret`, BOTH backends) computes a tuple with a closure in it
+after the frame's releases, where a bare closure is computed ahead of them (`returns::answers_a_function`).
+**`LOFT_NO_TUPLE_ARM_DELIVERY=1`** takes an arm that answers a tuple to hand out every record of the frame, whichever
+closure is in it (`capture_adoption::arm_value_delivers_record`), so the arm's own releases are left out.  Guard for
+both: `L-CapOwn/3260-a-tuple-with-a-closure-in-it-is-answered-before-the-releases.loft`.
