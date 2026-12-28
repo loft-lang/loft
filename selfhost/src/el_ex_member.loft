@@ -473,6 +473,11 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     }
     return ex(cc, ct);
   }
+  // (A literal's record is nobody's yet: a member read straight off it is held
+  // (`hold_member_of_temp`), not a view of the buffer the literal was built in.)
+  if match el_ir::unspan(x.code) { NdBlock { block: obl } => obl[0].name == "Object", _ => false } {
+    x = ex(x.code, el_types::without_deps(x.tp));
+  }
   // (`stored_ref_read`: a stored `reference<E>` of a struct-enum reads as `E`.)
   t = el_types::stored_ref_read(e, def.attributes[a]!.typedef[0] ?? ir::TyVoid);
   for on in el_types::deps(x.tp) {
