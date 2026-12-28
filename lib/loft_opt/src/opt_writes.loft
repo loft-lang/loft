@@ -304,7 +304,8 @@ fn call_blocks(b: ir::Bundle, w: Writes, vd: integer, callee: integer, args: vec
         return false;
       }
     }
-    if allowed(b, d, name, args) {
+    // (A reference put into a local's frame slot writes the frame, not a store.)
+    if allowed(b, d, name, args) || frame_put(d, name, args) {
       return false;
     }
   }
