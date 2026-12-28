@@ -6,6 +6,7 @@
 
 use ir;
 use scope_fn;
+use ir_pass_tree;
 
 // The operators a release is written with.
 pub struct ReleaseOps {
@@ -30,9 +31,9 @@ pub fn readers_before_their_witnesses(s: ReleaseOps, ls: vector<ir::Node>) {
   #ends "each move puts a reader before a release it read after and spends the budget; a reader never moves back past a release it reads, and every other round steps i"
   while i < len(ls) {
     freed = release_frees(s, ls[i]!);
-    read = release_reads(s, ls[i]!);
     reader = -1;
     if len(freed) > 0 {
+      read = release_reads(s, ls[i]!);
       j = i + 1;
       #ends "j climbs to len(ls), or stops at the first statement that is no release"
       while reader < 0 && j < len(ls) {
@@ -110,9 +111,9 @@ fn release_frees(s: ReleaseOps, op: ir::Node) -> vector<integer> {
   match op {
     NdSpan { inner } => { out += release_frees(s, inner); },
     NdCall { def_nr, args } => if (def_nr == s.free_ref || def_nr == s.free_if_distinct) && len(args) > 0 {
-      match scope_fn::unspan(args[0]!) {
-        NdVar { n } => { out += [n]; },
-        _ => {}
+      x = ir_pass_tree::var_of(args[0]!) ?? -1;
+      if x >= 0 {
+        out += [x];
       }
     },
     NdIf { t, f } => {
@@ -137,26 +138,33 @@ fn release_reads(s: ReleaseOps, op: ir::Node) -> vector<integer> {
   [for x in out if !scope_fn::has(freed, x) { x }]
 }
 
+// The variables an `OpDistinctStore` guard compares.
+fn distinct_reads(s: ReleaseOps, cond: ir::Node, out: vector<integer>) {
+  match cond {
+    NdSpan { inner } => distinct_reads(s, inner, out),
+    NdCall { def_nr, args } => if def_nr == s.distinct_store {
+      for a in args {
+        x = ir_pass_tree::var_of(a) ?? -1;
+        if x >= 0 {
+          out += [x];
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
 fn release_reads_into(s: ReleaseOps, op: ir::Node, out: vector<integer>) {
-  match scope_fn::unspan(op) {
+  match op {
+    NdSpan { inner } => release_reads_into(s, inner, out),
     NdCall { def_nr, args } => if def_nr == s.free_if_distinct && len(args) > 1 {
-      match scope_fn::unspan(args[1]!) {
-        NdVar { n } => { out += [n]; },
-        _ => {}
+      x = ir_pass_tree::var_of(args[1]!) ?? -1;
+      if x >= 0 {
+        out += [x];
       }
     },
     NdIf { cond, t, f } => {
-      match scope_fn::unspan(cond) {
-        NdCall { def_nr, args } => if def_nr == s.distinct_store {
-          for a in args {
-            match scope_fn::unspan(a) {
-              NdVar { n } => { out += [n]; },
-              _ => {}
-            }
-          }
-        },
-        _ => {}
-      }
+      distinct_reads(s, cond, out);
       release_reads_into(s, t, out);
       release_reads_into(s, f, out);
     },

@@ -606,9 +606,7 @@ pub struct WalkCx {
 
 // What in `n` disturbs the walk's sources in its live range, as a reason; "" for nothing.
 pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: WalkCx, sources: vector<integer>) -> text {
-  if n is NdSpan {
-    return walk_disturbs(b, f, cx, unspan(n), wx, sources);
-  }
+  match n { NdSpan { inner } => { return walk_disturbs(b, f, cx, inner, wx, sources); }, _ => {} }
   match n {
     NdCall { def_nr, args } => {
       why = walk_disturbs_call(b, f, cx, def_nr, args, wx, sources);
@@ -621,11 +619,23 @@ pub fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: Wa
     NdParallel => return "its live range suspends or forks",
     _ => {}
   }
-  for c in binds::children(n) {
-    why = walk_disturbs(b, f, cx, c, wx, sources);
-    if why != "" {
-      return why;
-    }
+  match n {
+    NdSpan { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdCall { args: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdCallRef { args: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdInsert { items: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdTuple { items: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdParallel { arms: kids } => for kid in kids { w1 = walk_disturbs(b, f, cx, kid, wx, sources); if w1 != "" { return w1; } },
+    NdSet { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdReturn { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdDrop { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdYield { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdTuplePut { inner: sub } => { w1 = walk_disturbs(b, f, cx, sub, wx, sources); if w1 != "" { return w1; } },
+    NdIf { cond: when, t: yes, f: no } => { w1 = walk_disturbs(b, f, cx, when, wx, sources); if w1 != "" { return w1; } w2 = walk_disturbs(b, f, cx, yes, wx, sources); if w2 != "" { return w2; } w3 = walk_disturbs(b, f, cx, no, wx, sources); if w3 != "" { return w3; } },
+    NdIter { create: made, next: walked, init: start } => { w1 = walk_disturbs(b, f, cx, made, wx, sources); if w1 != "" { return w1; } w2 = walk_disturbs(b, f, cx, walked, wx, sources); if w2 != "" { return w2; } w3 = walk_disturbs(b, f, cx, start, wx, sources); if w3 != "" { return w3; } },
+    _ => {}
   }
   ""
 }

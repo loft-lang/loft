@@ -166,7 +166,9 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     f = b.data.definitions[caller]!.variables;
     body = b.data.definitions[caller]!.code[0]!;
     cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
+    own::share(ops, caller);
     sites(b, ops, from, cx, f, body);
+    own::unshare(ops);
     any = false;
     for dd in cx.out {
       if dd.why == "" {

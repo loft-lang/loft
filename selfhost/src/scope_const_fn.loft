@@ -65,7 +65,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), vc_key: [], vc_ans: [] };
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: scope_call_writes::memo_done(b), cw_mask: scope_call_writes::memo_mask(b), vc_key: [], vc_ans: [], vc_walked: [] };
     ro_walk(b, ro, out, "", true);
     settle_children(ro);
     for v in 0..len(ro.ok) {
@@ -170,7 +170,7 @@ pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer, c
     return read_only_record_locals(b, body, n_vars, scope_call_writes::memo_done(b), scope_call_writes::memo_mask(b));
   }
   scope_call_writes::memo_ready(b, cw_done, cw_mask);
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cw_done, cw_mask: cw_mask, vc_key: [], vc_ans: [] };
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: cw_done, cw_mask: cw_mask, vc_key: [], vc_ans: [], vc_walked: [] };
   ro_walk(b, ro, body, "", true);
   settle_children(ro);
   for v in 0..len(ro.ok) {
@@ -200,6 +200,8 @@ struct Ro {
   // visited walks every path below it, so its answer is final.
   vc_key: vector<integer>,
   vc_ans: vector<boolean>,
+  // The pairs those questions walked to their end without a value call: each answers no again.
+  vc_walked: vector<integer>,
   cw_mask: vector<integer>
 }
 
@@ -229,7 +231,7 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
   if op < 0 || op >= len(b.data.definitions) || i >= 60 {
     return false;
   }
-  d = b.data.definitions[op]!;
+  d = &b.data.definitions[op]!;
   if d.name.starts_with("Op") || len(d.code) == 0 || (d.code[0]! is NdNull) || i >= len(d.attributes) {
     return false;
   }
@@ -250,7 +252,11 @@ fn value_call(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
       return ro.vc_ans[k#index]!;
     }
   }
-  ans = scope_call_writes::hands_to_a_value_call(b, op, i, []);
+  walked: vector<integer> = [for k in ro.vc_walked { k }];
+  ans = scope_call_writes::hands_to_a_value_call(b, op, i, walked);
+  if !ans {
+    ro.vc_walked = walked;
+  }
   ro.vc_key += [key];
   ro.vc_ans += [ans];
   ans

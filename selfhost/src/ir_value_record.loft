@@ -288,7 +288,7 @@ fn ro_walk(b: ir::Bundle, body: ir::Node, n: ir::Node, a: integer, lent: vector<
           } else if !name.starts_with("Op") && has_var(x, a) {
             p = def.attributes[i];
             shares = p == null || match cgen_types::base(p.typedef[0] ?? ir::TyVoid) { TyReference => true, TyRefVar => true, _ => false };
-            if shares && ir_vr_plan::triple_get(lent, op, i) < 0 {
+            if shares && ir_vr_plan::sorted_triple_get(lent, op, i) < 0 {
               s.ok = false;
             }
           } else if name == "OpSetDbRef" && i == 2 && (yields_sub_place(x, a, get_field) || (view_of >= 0 && is_a)) {
@@ -431,7 +431,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   if !any_fn && len(vr.params) == 0 {
     return refused;
   }
-  w = ir_vr_plan::World { ops: ir_vr_shape::new_ops(b), layouts: [], cands: [], params: [], lendable: lendable_params(b), vl_d: [], vl: [], oops: own::ops_of(b) };
+  w = ir_vr_plan::World { ops: ir_vr_shape::new_ops(b), layouts: [], cands: [], params: [], received: [for _ in b.data.definitions { false }], lendable: lendable_params(b), vl_d: [], vl: [], oops: own::ops_of(b) };
   arms = fnref_arms(vr);
   hooks = any_drop_hook(b);
   for tp in vr.fns {
@@ -466,6 +466,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     key = ir_vr_plan::param_shape(b, w, p.d, p.idx, p.key);
     if key >= 0 {
       w.params += [p.d, p.idx, key];
+      w.received[p.d] = true;
     }
   }
   functions: vector<integer> = [];
@@ -565,6 +566,12 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       b.tail_self_admitted.sort();
     }
     twins += [d, t];
+    // The twin receives what its origin does; its number lies past the marks made at the start.
+    #decreases t - len(w.received)
+    while len(w.received) <= t {
+      w.received += [false];
+    }
+    w.received[t] = w.received[d]!;
     ps = [for x in w.params { x }];
     i = 0;
     #decreases len(ps) - (i + 2)

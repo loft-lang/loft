@@ -590,30 +590,36 @@ fn capture_join_candidates(f: ir::Function, c: integer) -> vector<integer> {
 // closure record ADOPTS it: the backing the capture named at its build (`@FR-O-Latest`), or, with
 // no build point, its backing chain where the capture is no join.
 pub fn backs_an_adopted_capture(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> boolean {
-  for c in 0..scope_fn::count(f) {
-    if c == v || !scope_fn::is_captured(f, c) || scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
-      continue;
-    }
-    // Asked first, as it reads two short lists: is `v` a backing of `c` at all?
-    bk = scope_scan::get(builds.backing, c);
-    backs = if bk >= 0 {
-      bk == v || (env_variable("LOFT_NO_EVERY_BUILD_BACKING") == null && scope_fn::has(scope_scan::list_of(builds.backings_at_builds, c), v))
-    } else {
-      scope_fn::has(backing_chain(f, c), v) && len(capture_join_candidates(f, c)) == 0 && !has_list(builds.join_arms_at_build, c)
-    };
-    if !backs {
-      continue;
-    }
-    // loft#3079 — a record built outside every loop is built once: it holds the backing of that
-    // build whatever a loop does with the capture.
-    if scope_fn::has(builds.rebound_in_loop, c) && !built_once_over(b, f, builds, c, v) {
-      continue;
-    }
-    if capture_is_adopted(b, f, builds, c) && !only_borrowed(b, f, builds, c, v) {
+  // Asked per local at every exit, and few locals are captured: the loop reads the mark alone.
+  for x in f.variables {
+    if x.captured && x#index != v && backs_adopted(b, f, builds, x#index, v) {
       return true;
     }
   }
   false
+}
+
+// `backs_an_adopted_capture` for the one captured local `c`.
+fn backs_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer, v: integer) -> boolean {
+  if scope_fn::base(scope_fn::tp(f, c)) is TyFunction {
+    return false;
+  }
+  // Asked first, as it reads two short lists: is `v` a backing of `c` at all?
+  bk = scope_scan::get(builds.backing, c);
+  backs = if bk >= 0 {
+    bk == v || (env_variable("LOFT_NO_EVERY_BUILD_BACKING") == null && scope_fn::has(scope_scan::list_of(builds.backings_at_builds, c), v))
+  } else {
+    scope_fn::has(backing_chain(f, c), v) && len(capture_join_candidates(f, c)) == 0 && !has_list(builds.join_arms_at_build, c)
+  };
+  if !backs {
+    return false;
+  }
+  // loft#3079 — a record built outside every loop is built once: it holds the backing of that
+  // build whatever a loop does with the capture.
+  if scope_fn::has(builds.rebound_in_loop, c) && !built_once_over(b, f, builds, c, v) {
+    return false;
+  }
+  capture_is_adopted(b, f, builds, c) && !only_borrowed(b, f, builds, c, v)
 }
 
 // The record locals whose build took capture `c` in backing `v`.

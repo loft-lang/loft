@@ -772,7 +772,7 @@ fn owned(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {
 fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {
   fn_nr = binds::callee_of(b, scope_scan::defs(s, b), value);
   if fn_nr != null {
-    d = b.data.definitions[fn_nr!]!;
+    d = &b.data.definitions[fn_nr!]!;
     if d.returned_ref {
       return false;
     }

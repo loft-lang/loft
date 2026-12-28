@@ -573,13 +573,19 @@ pub fn loop_step_view_places(b: ir::Bundle, code: ir::Node, f: ir::Function) -> 
   out
 }
 
-fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
-  match scope_fn::unspan(n) {
+// The step reads of `n` itself, where it sets a loop's step view.
+fn step_set(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  match n {
+    NdSpan { inner } => step_set(b, inner, f, code, out),
     NdSet { var, inner } => if own::is_loop_step_view(f, var) {
       step_reads_in(b, f, code, inner, var, out);
     },
     _ => {}
   }
+}
+
+fn step_sets_in(b: ir::Bundle, n: ir::Node, f: ir::Function, code: ir::Node, out: vector<StepPlace>) {
+  step_set(b, n, f, code, out);
   match n {
     NdSpan { inner } => { step_sets_in(b, inner, f, code, out); },
     NdCall { args } => for kid in args { step_sets_in(b, kid, f, code, out); },
