@@ -169,10 +169,15 @@ static void loft_sorted_finish(loft_cx *cx, loft_ref c, uint32_t size, const lof
     uint32_t p = loft_seq_search(cx, &q, len, 1, 0, 0, q.vrec, latest, keys, nk, &found);
     uint8_t *base = loft_at(cx, q.s, q.vrec, 0);
     if (found) {
+        LOFT_OP_MOVED_COPY(size);
         memmove(base + 8 + p * size, base + latest, size);
         return;
     }
-    if (p < len) memmove(base + 8 + (p + 1) * size, base + 8 + p * size, (size_t) (len - p) * size);
+    if (p < len) {
+        LOFT_OP_MOVED_COPY((size_t) (len - p) * size);
+        memmove(base + 8 + (p + 1) * size, base + 8 + p * size, (size_t) (len - p) * size);
+    }
+    LOFT_OP_MOVED_COPY(size);
     memmove(base + 8 + p * size, base + latest, size);
     loft_set_u32(cx, q.s, q.vrec, 4, len + 1);
     /* The records from `p` on moved up one: a walk over a vector inside one of them follows
@@ -188,6 +193,7 @@ static void loft_sorted_remove(loft_cx *cx, loft_ref c, loft_ref e, uint32_t siz
     uint32_t len = loft_u32(cx, s, r, 4), i = (e.pos - 8) / size;
     if (i >= len) return;
     uint8_t *base = loft_at(cx, s, r, 0);
+    LOFT_OP_MOVED_COPY((size_t) (len - i - 1) * size);
     memmove(base + 8 + i * size, base + 8 + (i + 1) * size, (size_t) (len - i - 1) * size);
     loft_set_u32(cx, s, r, 4, len - 1);
 }
@@ -213,7 +219,10 @@ static uint32_t loft_ordered_finish(loft_cx *cx, loft_ref c, loft_ref e, const l
         return old == e.rec ? 0 : old;
     }
     uint8_t *base = loft_at(cx, q.s, q.vrec, 0);
-    if (p < len) memmove(base + 12 + p * 4, base + 8 + p * 4, (size_t) (len - p) * 4);
+    if (p < len) {
+        LOFT_OP_MOVED_COPY((size_t) (len - p) * 4);
+        memmove(base + 12 + p * 4, base + 8 + p * 4, (size_t) (len - p) * 4);
+    }
     loft_set_u32(cx, q.s, q.vrec, 8 + p * 4, e.rec);
     loft_set_u32(cx, q.s, q.vrec, 4, len + 1);
     return 0;
@@ -243,6 +252,7 @@ static void loft_index_remove(loft_cx *cx, loft_ref c, loft_ref e) {
     for (uint32_t i = 0; i < len; i++) {
         if (loft_u32(cx, s, r, 8 + i * 4) != e.rec) continue;
         uint8_t *base = loft_at(cx, s, r, 0);
+        LOFT_OP_MOVED_COPY((size_t) (len - i - 1) * 4);
         memmove(base + 8 + i * 4, base + 8 + (i + 1) * 4, (size_t) (len - i - 1) * 4);
         loft_set_u32(cx, s, r, 4, len - 1);
         loft_walk_removed_rec(cx, c.store_nr, r, (loft_word) i, 4);

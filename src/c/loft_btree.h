@@ -89,9 +89,13 @@ static void loft_bt_put(loft_cx *cx, loft_store_t *s, uint32_t a, uint32_t n, ui
 }
 
 /* Slots [from, from + len) move to `to`, their children with them for an internal node. */
+#ifndef LOFT_OP_MOVED_COPY
+#define LOFT_OP_MOVED_COPY(n) ((void) 0)
+#endif
 static void loft_bt_shift(loft_cx *cx, loft_store_t *s, uint32_t a, uint32_t n, uint32_t from, uint32_t to, uint32_t len, int children) {
     if (len == 0 || from == to) return;
     uint8_t *b = loft_at(cx, s, a, loft_bt_node_at(cx, n));
+    LOFT_OP_MOVED_COPY((size_t) (children ? 16 : 12) * len);
     memmove(b + LOFT_BT_N_PART + 8 * to, b + LOFT_BT_N_PART + 8 * from, (size_t) 8 * len);
     memmove(b + LOFT_BT_N_REC + 4 * to, b + LOFT_BT_N_REC + 4 * from, (size_t) 4 * len);
     if (children) memmove(b + LOFT_BT_N_CHILD + 4 * to, b + LOFT_BT_N_CHILD + 4 * from, (size_t) 4 * len);

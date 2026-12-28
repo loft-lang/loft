@@ -130,10 +130,16 @@ fn target() -> Option<&'static str> {
     .as_deref()
 }
 
-/// Was `LOFT_OP_CENSUS` set?  Read when the run is armed; it also sets [`armed`].
+/// Was `LOFT_OP_CENSUS` or `LOFT_OP_NGRAMS` set?  Read when the run is armed; it also sets
+/// [`armed`].
 #[must_use]
 pub fn enabled() -> bool {
-    target().is_some()
+    let census = target().is_some();
+    let ngrams = ngram_target().is_some();
+    if ngrams {
+        ARMED.store(true, Ordering::Relaxed);
+    }
+    census || ngrams
 }
 
 /// Is the census counting?  One relaxed load: the per-op hook sits on the debugger's
@@ -290,35 +296,36 @@ pub struct Names<'a> {
 /// Write census `c` to `LOFT_OP_CENSUS`, one line per (segment, function, operator); `moved`
 /// is the context's byte totals at the end of the run.
 pub fn write(c: &mut Census, moved: [u64; 3], names: &Names) {
-    let Some(path) = target() else { return };
-    let mut out = String::from(if cfg!(feature = "op-census") {
-        "# bytes: counted\n"
-    } else {
-        "# bytes: not counted (build with --features op-census)\n"
-    });
-    c.settle(moved);
-    for row in &c.rows {
-        let function = if row.d_nr == u32::MAX {
-            "?".to_string()
+    if let Some(path) = target() {
+        let mut out = String::from(if cfg!(feature = "op-census") {
+            "# bytes: counted\n"
         } else {
-            (names.function)(row.d_nr)
-        };
-        for (op, &n) in row.count.iter().enumerate() {
-            if n == 0 {
-                continue;
+            "# bytes: not counted (build with --features op-census)\n"
+        });
+        c.settle(moved);
+        for row in &c.rows {
+            let function = if row.d_nr == u32::MAX {
+                "?".to_string()
+            } else {
+                (names.function)(row.d_nr)
+            };
+            for (op, &n) in row.count.iter().enumerate() {
+                if n == 0 {
+                    continue;
+                }
+                let name = u16::try_from(op)
+                    .ok()
+                    .and_then(|o| (names.operator)(o))
+                    .unwrap_or_else(|| format!("op#{op}"));
+                let [copy, relocate, text] = row.bytes[op];
+                let _ = writeln!(
+                    out,
+                    "{}\t{function}\t{name}\t{n}\t{copy}\t{relocate}\t{text}",
+                    row.line
+                );
             }
-            let name = u16::try_from(op)
-                .ok()
-                .and_then(|o| (names.operator)(o))
-                .unwrap_or_else(|| format!("op#{op}"));
-            let [copy, relocate, text] = row.bytes[op];
-            let _ = writeln!(
-                out,
-                "{}\t{function}\t{name}\t{n}\t{copy}\t{relocate}\t{text}",
-                row.line
-            );
         }
+        crate::platform::write_env_output(path, &out, "the op census");
     }
-    crate::platform::write_env_output(path, &out, "the op census");
     write_ngrams(c, names);
 }

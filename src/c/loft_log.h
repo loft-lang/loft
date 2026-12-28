@@ -383,6 +383,24 @@ static void loft_log_open(loft_cx *cx, const char *path) {
             }
         }
     }
+#elif defined(_WIN32)
+    /* `create_dir_all` on Windows, skipping any `C:` drive prefix. */
+    if (strcmp(dir, ".") != 0) {
+        size_t start = (dir[0] && dir[1] == ':') ? 3 : 1;
+        size_t i, n = strlen(dir);
+        for (i = start; i <= n; i++) {
+            if (dir[i] == '/' || dir[i] == '\\' || dir[i] == 0) {
+                char c = dir[i];
+                dir[i] = 0;
+                {
+                    wchar_t *wd = loft_wpath(dir);
+                    _wmkdir(wd);
+                    free(wd);
+                }
+                dir[i] = c;
+            }
+        }
+    }
 #endif
     free(dir);
 #if defined(LOFT_FD) && defined(_WIN32)
