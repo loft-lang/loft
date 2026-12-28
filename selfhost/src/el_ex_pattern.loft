@@ -745,12 +745,14 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   // (`_rep_base_N`) and what the arm advances the cursor past are all relative to it.
   cur = vars.cursor;
   for h0 in elems[0..gi] {
-    lh = el_ex_match::lexeme_lit_pattern(e, sed, h0);
-    h = if lh >= 0 { lh } else { h0 };
+    h = h0;
     at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h0#index }]) } else { ir::NdInt { n: h0#index } }]);
     nm = rename_of(e, h);
+    lext = el_ex_match::lexeme_test(e, vars, sed, h, slice_elem(e, elm, at));
     if e.p.nodes[h] is PWild {
       continue;
+    } else if lext != null {
+      head_conds += [lext!];
     } else if nm != "" {
       bv = pattern_bind(vars, nm, named_t, names);
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
@@ -845,7 +847,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     }
     sep_disc = match el::def(e, sed).attributes[sa].value[0] { NdEnum { ord: o } => o, _ => 0 };
     if lsep >= 0 {
-      sep_lpat = sep_n;
+      sep_lpat = sep!;
     }
   }
   // The tail after the run, and a rest after it.
@@ -882,19 +884,21 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   end = ir::NdVar { n: end_v };
   tail_conds: vector<ir::Node> = [];
   for t0 in tail {
-    lt = el_ex_match::lexeme_lit_pattern(e, sed, t0);
-    t = if lt >= 0 { lt } else { t0 };
+    t = t0;
     pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t0#index }]) } else { ir::NdInt { n: t0#index - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
     nm = rename_of(e, t);
+    lext = el_ex_match::lexeme_test(e, vars, sed, t, slice_elem(e, elm, at));
     if e.p.nodes[t] is PWild {
       continue;
+    } else if lext != null {
+      tail_conds += [lext!];
     } else if nm != "" {
       bv = pattern_bind(vars, nm, named_t, names);
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
       el_ex_match::slice_element_view(vars, bv, named_t);
       binds += [el_ir::v_set(bv, slice_elem(e, elm, at))];
-    } else if (e.p.nodes[t] is PName) || (lt >= 0 && (e.p.nodes[t] is PAlt)) {
+    } else if (e.p.nodes[t] is PName) {
       va = slice_variant(e, vars, t, sed, slice_elem(e, elm, at), names);
       if va == null {
         return null;
@@ -924,10 +928,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     next = el::cl(e, "OpAddInt", [end, ir::NdInt { n: 1 }]);
     sep_test = rep_tag(e, elm, sv, end, sep_disc);
     if sep_lpat >= 0 {
-      sva = slice_variant(e, vars, sep_lpat, sed, slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, end])), names);
-      if sva != null && sva!.fcond != null {
-        sep_test = el_ir::v_if(sep_test, sva!.fcond!, ir::NdBoolean { b: false });
-      }
+      sep_test = el_ex_match::lexeme_test(e, vars, sed, sep_lpat, slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, end]))) ?? sep_test;
     }
     run += [first_v, el_ir::v_loop([
       el_ir::v_if(el::cl(e, "OpLeInt", [ln, next]), ir::NdBreak { n: 0 }, ir::NdNull),

@@ -2546,6 +2546,43 @@ fn repeats_the_element(e: el::El, item: integer, element: ir::TypeT, sed: intege
   true
 }
 
+// `build_lexeme_literal_match`: is the token `x` some variant whose `#lexeme` field equals the text
+// literal the pattern node `n` writes?  The field is read where it stands, behind its variant's
+// tag.  Null where `n` is no text literal, or no variant of `sed` marks such a field.
+pub fn lexeme_test(e: el::El, vars: el_vars::Vars, sed: integer, n: integer, x: ir::Node) -> ir::Node? {
+  lit = match e.p.nodes[n] { PLit { e: le } => if le != null && (e.p.nodes[le!] is SString) { le! } else { -1 }, _ => -1 };
+  if sed < 0 || lit < 0 {
+    return null;
+  }
+  want = el_ex_pattern::pattern_literal(e, vars, lit);
+  test: ir::Node? = null;
+  for va in el::def(e, sed).attributes {
+    vd = el::variant_of(e, sed, va.name);
+    if vd < 0 {
+      continue;
+    }
+    for a in el::def(e, vd).attributes {
+      if !e.lexeme_fields.contains("{vd}:{a.name}") || !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyText) {
+        continue;
+      }
+      if e.first_pass {
+        return ir::NdBoolean { b: true };
+      }
+      held = el_ex_base::field_get(e, vd, a#index, x);
+      if held == null {
+        continue;
+      }
+      disc = match va.value[0] ?? ir::NdNull { NdEnum { ord: o } => o, _ => 0 };
+      tag = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [x, ir::NdInt { n: 0 }])]), ir::NdInt { n: disc }]);
+      same = el_ex_operator::builtin_op(e, vars, "==", ex(held!, a.typedef[0] ?? ir::TyVoid), want).code;
+      branch = el_ir::v_if(tag, same, ir::NdBoolean { b: false });
+      test = if test == null { branch } else { el_ir::v_if(test!, ir::NdBoolean { b: true }, branch) };
+      break;
+    }
+  }
+  test
+}
+
 pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
   if sed < 0 {
     return -1;
@@ -3511,7 +3548,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           if nm == "" && sed >= 0 && e.p.nodes[el0] is PName {
             pat = el0;
           } else if nm == "" && sed >= 0 && e.p.nodes[el0] is PLit {
-            pat = lexeme_lit_pattern(e, sed, el0);
+            pat = if lexeme_lit_pattern(e, sed, el0) >= 0 { el0 } else { -1 };
             if pat < 0 {
               el::refuse(e, "a cursor pattern element that is a rest, a group or a rule: {syn_kind(e, el0)}");
               return null;
@@ -3537,7 +3574,10 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       sidx = el::cl(e, "OpAddInt", [ir::NdVar { n: base }, ir::NdInt { n: sn#index }]);
       at = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, sidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, sidx]) };
       sp = seg_pats[sn#index] ?? -1;
-      if sp >= 0 {
+      lext = if sp >= 0 { lexeme_test(e, vars, sed, sp, rooted_elem(e, elm, at, sv)) } else { null };
+      if lext != null {
+        cond = both(cond, lext!);
+      } else if sp >= 0 {
         va = el_ex_pattern::slice_variant(e, vars, sp, sed, rooted_elem(e, elm, at, sv), names);
         if va == null {
           return null;
@@ -3946,11 +3986,13 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     at = slice_place_at(e, place, pos);
     lit = match e.p.nodes[pn] { PLit { e: le } => le ?? -1, _ => -1 };
     if lit >= 0 && sed >= 0 {
-      pn = lexeme_lit_pattern(e, sed, pn);
-      if pn < 0 {
+      lext = lexeme_test(e, vars, sed, pn, slice_elem(e, elm, at));
+      if lext == null {
         no_lexeme(e, np.pat, elm);
         return null;
       }
+      conds += [lext!];
+      continue;
     } else if lit >= 0 && np.name == "" {
       if !literal_fits(e, pn, elm) {
         return null;
