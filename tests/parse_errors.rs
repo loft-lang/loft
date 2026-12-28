@@ -7006,3 +7006,32 @@ fn a_droppable_write_is_never_a_dead_assignment() {
     )
     .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
 }
+
+/// #3273 — a closure that writes a captured `&fn(…)` parameter changes only its own copy.
+///
+/// A function-typed `&` link has no cell struct, so the scalar-`&` refusal (`(L-CapLink)`)
+/// did not fire and the write reached only the closure's copy, while the caller kept its
+/// function.  The write is refused the same way as a link to a scalar.  The way out
+/// (`fn put(link: &fn() -> integer) { link = eight; }`) stays a plain write and is not refused.
+#[test]
+fn a_closure_cannot_write_a_captured_fn_ref_parameter_3273() {
+    let src = "fn eight() -> integer { 8 }\n\
+               fn nine() -> integer { 9 }\n\
+               fn replace(link: &fn() -> integer) {\n  h = fn() { link = eight; };\n  h();\n}\n\
+               fn main() {\n  g: fn() -> integer = nine;\n  replace(g);\n  println(\"{g()}\");\n}\n";
+    let mut p = loft::parser::Parser::new();
+    if !loft::startup_cache::warm_load_stdlib(&mut p, "default") {
+        p.parse_dir("default", true, false).unwrap();
+    }
+    p.parse_str(src, "fn_ref_link_3273", false);
+    let lines = p.diagnostics.lines().join("\n");
+    assert!(
+        p.diagnostics.level() >= loft::diagnostics::Level::Error,
+        "#3273: a closure write of a captured `&fn` parameter must be refused.  \
+         Diagnostics: {lines}"
+    );
+    assert!(
+        lines.contains("Cannot write to the `&` parameter 'link' from a closure"),
+        "#3273: the refusal must name the `&` parameter, got: {lines}"
+    );
+}

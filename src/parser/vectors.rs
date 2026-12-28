@@ -3814,10 +3814,10 @@ that variable, field or element by its own name"
             // promoted to a hidden `&text` out-parameter — and for that one the record
             // stores the value inline and the existing write-back propagates it, which is
             // the pairing `finalize_capture_storage` keeps in step (#687).
-            // A DECLARED `&` SCALAR parameter written from inside a closure is the one
-            // capture shape that cannot be made to mean what it says, and it is refused HERE
+            // A DECLARED `&` SCALAR (or `&fn(…)`) parameter written from inside a closure is the
+            // one capture shape that cannot be made to mean what it says, and it is refused HERE
             // rather than allowed to compute quietly (the decision and why no code change
-            // closes it are @C115).
+            // closes it are @C115; the `&fn` case is #3273).
             //
             // Everything else about a `&` capture works, because `closure_attr_type` captures
             // the POINTEE: a `&S` / `&vector<τ>` shares its DbRef, so a field write, an
@@ -3849,7 +3849,10 @@ that variable, field or element by its own name"
                     .is_some_and(|a| !a.hidden);
             if is_user_ref_param
                 && let Type::RefVar(inner) = self.vars.tp(v_nr).clone()
-                && cell_struct_name(&inner, &self.data).is_some()
+                // A function-typed `&` link has no cell struct, but the closure's copy of it
+                // is just as detached: the write would reach only the closure's own copy.
+                && (cell_struct_name(&inner, &self.data).is_some()
+                    || matches!(inner.as_ref(), Type::Function(..)))
             {
                 self.lexer.to(self.vars.var_source(v_nr));
                 diagnostic!(
