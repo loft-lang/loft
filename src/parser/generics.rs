@@ -77,19 +77,20 @@ impl Parser {
         elem
     }
 
-    /// The element a written `vector<S?>` stores a record value of type `tp` = `S?` in, where
-    /// that is a form of its own (`@FR-L-Null-Tag`); `None` for every other value.
+    /// The element a written `vector<S?>` stores a record value of type `tp` = `S?` (or `&S?`,
+    /// `@FR-B-Ref-Uniform`) in, where that is a form of its own (`@FR-L-Null-Tag`); `None` for
+    /// every other value.
     pub(crate) fn nullable_record_element(&mut self, tp: &Type) -> Option<Type> {
-        let Type::Optional(inner) = tp else {
+        if !tp.link_nullable() {
             return None;
-        };
-        let Type::Reference(d, deps) = inner.base() else {
+        }
+        let Type::Reference(d, deps) = tp.peel_link() else {
             return None;
         };
         if deps.is_pointer_marker() || self.data.is_tuple_def(*d) {
             return None;
         }
-        let stored = self.e2_nullable_elem(inner.without_deps());
+        let stored = self.e2_nullable_elem(tp.peel_link().without_deps());
         (self.element_value_type(&stored) != stored).then_some(stored)
     }
 

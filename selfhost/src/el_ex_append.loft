@@ -517,7 +517,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         tx = el_ex_assign::expression(e, vars, it);
         if tx.tp is TyNull {
           steps = [];
-        } else if struct_ref(e, el_types::base(tx.tp)) == pay {
+        } else if struct_ref(e, el_types::peel_link(tx.tp)) == pay {
           if !e.first_pass {
             if el_ir::reads_var(tx.code, rec) {
               el::refuse(e, "a field append whose item reads the field's record");
@@ -1423,7 +1423,7 @@ fn keyed_field_elem_append(e: el::El, vars: el_vars::Vars, p: Ex, dest: ir::Type
   elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_d, dep: elm_dep });
   el_vars::set_skip_free(vars, elm, "parse_vector_inner");
   at = ir::NdVar { n: elm };
-  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::base(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
+  if is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && struct_ref(e, el_types::peel_link(x.tp)) == el_ex_into::nullable_payload(e, el_d) {
     steps = el_ex_into::nullable_slot_write(e, vars, el_d, at, x.code, fresh: true);
     return ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [holder, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + steps + [el::cl(e, "OpFinishRecord", [holder, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])] }, ir::TyVoid);
   }

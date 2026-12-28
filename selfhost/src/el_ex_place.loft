@@ -931,7 +931,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return ex(el_ex_into::nullable_set_null(e, vars, syn, place), ir::TyVoid);
     }
     place = el_ir::unspan(record_place_turn(e, vars, place, x));
-    if struct_ref(e, el_types::base(x.tp)) == pay_sd {
+    if struct_ref(e, el_types::peel_link(x.tp)) == pay_sd {
       gx = group_elem_begin(e, vars, place, p.tp);
       if gx != null {
         return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);

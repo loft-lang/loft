@@ -8781,13 +8781,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // item typed the literal as a view of its format buffer (`["a{n}", "b"]` was
             // `vector<text["__work_1"]>` while `["b", "a{n}"]` was `vector<text>`), so the
             // element type depended on which item came first.
-            *in_t = match t.base() {
-                Type::Reference(_, d) | Type::Enum(_, true, d) if !d.is_pointer_marker() => {
-                    t.without_deps()
-                }
-                Type::Text(_) => t.without_deps(),
-                Type::Tuple(_) => crate::data::Data::tuple_member_stored(&t),
+            let item_tp = match &t {
+                Type::RefVar(inner) => (**inner).clone(),
                 _ => t.clone(),
+            };
+            *in_t = match item_tp.base() {
+                Type::Reference(_, d) | Type::Enum(_, true, d) if !d.is_pointer_marker() => {
+                    item_tp.without_deps()
+                }
+                Type::Text(_) => item_tp.without_deps(),
+                Type::Tuple(_) => crate::data::Data::tuple_member_stored(&item_tp),
+                _ => item_tp,
             };
             if settles && !crate::data::Data::type_has_unresolved(in_t) {
                 *in_t = self.open_literal_item(open, in_t);
