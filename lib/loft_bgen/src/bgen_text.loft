@@ -28,7 +28,7 @@ fn native_nr(g: bgen::Gen, name: text) -> integer {
 // The three ways a call answers its text into a destination, each with the native it runs
 // (-1: not that way).  `is_c_text_call`, `is_cdylib_text_call`, `is_text_dest_def`.
 fn c_text_lib(g: bgen::Gen, op: integer) -> integer {
-  def = bgen::def_of(g, op);
+  def = g.b.data.definitions[op]!;
   text = match bgen::base(def.returned[0] ?? ir::TyVoid) {
     TyText { dep: _ } => true,
     _ => false,
@@ -37,7 +37,7 @@ fn c_text_lib(g: bgen::Gen, op: integer) -> integer {
 }
 
 fn library_text_lib(g: bgen::Gen, op: integer) -> integer {
-  def = bgen::def_of(g, op);
+  def = g.b.data.definitions[op]!;
   text = match def.returned[0] ?? ir::TyVoid {
     TyText { dep: _ } => true,
     _ => false,
@@ -49,7 +49,7 @@ fn library_text_lib(g: bgen::Gen, op: integer) -> integer {
 // (`@C97`), so the definition decides — the standard library's own, or a declared `#native`
 // (loft#2318).
 fn dest_text_lib(g: bgen::Gen, op: integer) -> integer {
-  def = bgen::def_of(g, op);
+  def = g.b.data.definitions[op]!;
   file = def.position.file;
   stdlib = ir::is_stdlib_source(file);
   if text_dest_native(def.name) && (def.native != "" || stdlib) { native_nr(g, def.name + "_dest") } else { -1 }
@@ -57,7 +57,7 @@ fn dest_text_lib(g: bgen::Gen, op: integer) -> integer {
 
 // `gen_dest_call_args`: the call's arguments, an untyped null as its parameter's.
 fn dest_call_args(g: bgen::Gen, op: integer, args: vector<ir::Node>) {
-  def = bgen::def_of(g, op);
+  def = g.b.data.definitions[op]!;
   for a in args {
     before = g.position;
     _ = bgen::generate(g, a, false);
@@ -74,7 +74,7 @@ fn dest_call_args(g: bgen::Gen, op: integer, args: vector<ir::Node>) {
 
 // The stack the call's arguments took, given back.
 fn pop_dest_args(g: bgen::Gen, op: integer) {
-  for a in bgen::def_of(g, op).attributes {
+  for a in g.b.data.definitions[op]!.attributes {
     g.position -= bgen::pushed(a.typedef[0] ?? ir::TyVoid);
   }
 }
@@ -106,7 +106,7 @@ fn text_dest_call(g: bgen::Gen, v: integer, op: integer, args: vector<ir::Node>,
 // destination-taking entry where the image holds one, else with the destination stashed
 // first (`n_set_bridge_dest`).
 fn library_text_call(g: bgen::Gen, v: integer, op: integer, args: vector<ir::Node>, lib: integer) {
-  dest_lib = native_nr(g, bgen::def_of(g, op).native + "#dest");
+  dest_lib = native_nr(g, g.b.data.definitions[op]!.native + "#dest");
   set_dest = native_nr(g, "n_set_bridge_dest");
   if set_dest < 0 {
     bgen::stop(g, "the image holds no destination bridge");
