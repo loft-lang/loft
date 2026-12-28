@@ -55,7 +55,8 @@ fn tail_node(v: ir::Node) -> ir::Node {
 }
 
 fn is_guard(op: ir::Node, guarded: integer, x: integer, y: integer) -> boolean {
-  match scope_fn::unspan(op) {
+  match op {
+    NdSpan { inner } => is_guard(inner, guarded, x, y),
     NdCall { def_nr: g, args } => g == guarded && len(args) == 2 && is_var(args[0]!, x) && is_var(args[1]!, y),
     _ => false
   }
@@ -158,7 +159,7 @@ fn makes_live(b: ir::Bundle, op: ir::Node, buf: integer, wide: boolean) -> boole
         NdCall { def_nr: cf, args: ca } => ir_pass_tree::def_name(b, cf).starts_with("OpClear") && len(ca) > 0 && is_var(ca[0]!, buf),
         _ => false
       };
-      e_clear || (wide && (scope_fn::unspan(other) is NdNull))
+      e_clear || (wide && (scope_fn::is_null(other)))
     },
     _ => is_mint_of(b, u, buf)
   }
@@ -441,7 +442,7 @@ fn guard_pair(op: ir::Node, guarded: integer, cnt: Count) -> GuardedPair? {
       null
     },
     NdIf { cond, t, f } => {
-      if !(scope_fn::unspan(f) is NdNull) || env_set("LOFT_NO_WITNESSED_BUFFER_GUARDS") {
+      if !(scope_fn::is_null(f)) || env_set("LOFT_NO_WITNESSED_BUFFER_GUARDS") {
         return null;
       }
       tested: GuardedPair? = match scope_fn::unspan(cond) {

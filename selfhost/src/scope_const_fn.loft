@@ -467,7 +467,7 @@ fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vec
   u = scope_fn::unspan(v);
   match u {
     NdVar { n: x } => return x == b,
-    NdSet { var: x, inner } => return (x == b && !(scope_fn::unspan(inner) is NdNull)) || mentions_outside_guards(inner, b, is_null, frees),
+    NdSet { var: x, inner } => return (x == b && !(scope_fn::is_null(inner))) || mentions_outside_guards(inner, b, is_null, frees),
     NdCall { def_nr } => if scope_fn::has(frees, def_nr) { return false; },
     _ => {}
   }

@@ -80,8 +80,23 @@ fn mentions(v: ir::Node, x: integer) -> integer {
     NdSet { var } => if var == x { 1 } else { 0 },
     _ => 0
   };
-  for c in scope_fn::children(v) {
-    k += mentions(c, x);
+  match v {
+    NdSpan { inner: sub } => { k += mentions(sub, x); },
+    NdCall { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdCallRef { args: kids } => for kid in kids { k += mentions(kid, x); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { k += mentions(kid, x); },
+    NdInsert { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdTuple { items: kids } => for kid in kids { k += mentions(kid, x); },
+    NdParallel { arms: kids } => for kid in kids { k += mentions(kid, x); },
+    NdSet { inner: sub } => { k += mentions(sub, x); },
+    NdReturn { inner: sub } => { k += mentions(sub, x); },
+    NdDrop { inner: sub } => { k += mentions(sub, x); },
+    NdYield { inner: sub } => { k += mentions(sub, x); },
+    NdTuplePut { inner: sub } => { k += mentions(sub, x); },
+    NdIf { cond: when, t: yes, f: no } => { k += mentions(when, x); k += mentions(yes, x); k += mentions(no, x); },
+    NdIter { create: made, next: walked, init: start } => { k += mentions(made, x); k += mentions(walked, x); k += mentions(start, x); },
+    _ => {}
   }
   k
 }
@@ -147,7 +162,7 @@ fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::
     if at == null {
       continue;
     }
-    if !(scope_fn::base(cd.attributes[at!]!.typedef[0] ?? ir::TyVoid) is TyVector) || !(scope_fn::unspan(cargs[at!] ?? ir::NdNull) is NdVar) {
+    if !(scope_fn::base(cd.attributes[at!]!.typedef[0] ?? ir::TyVoid) is TyVector) || !(scope_fn::is_var(cargs[at!] ?? ir::NdNull)) {
       continue;
     }
     // The append: `dst += k`, a later statement of this block.
@@ -245,7 +260,7 @@ fn rewrite_ops(b: ir::Bundle, v: ir::Node, operators: vector<ir::Node>, d_nr: in
 // An `OpAppendVector(_, Var(_), …)` anywhere in `n`.
 fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
   match n {
-    NdCall { def_nr, args } => if def_nr == append && scope_fn::unspan(args[1] ?? ir::NdNull) is NdVar {
+    NdCall { def_nr, args } => if def_nr == append && scope_fn::is_var(args[1] ?? ir::NdNull) {
       return true;
     },
     _ => {}

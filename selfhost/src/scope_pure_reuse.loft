@@ -251,7 +251,7 @@ fn significant(ops: vector<ir::Node>) -> vector<ir::Node> {
   for o in ops {
     keep = match scope_fn::unspan(o) {
       NdLine => false,
-      NdSet { inner } => !(scope_fn::unspan(inner) is NdNull),
+      NdSet { inner } => !(scope_fn::is_null(inner)),
       _ => true
     };
     if keep {
@@ -623,7 +623,7 @@ fn site_of(b: ir::Bundle, v: ir::Node, r: Rules) -> Site? {
   }
   if r.total[w] ?? false {
     kbuf = vector_buffer(b, w);
-    if kbuf >= 0 && kbuf < len(wargs) && scope_fn::unspan(wargs[kbuf]!) is NdVar {
+    if kbuf >= 0 && kbuf < len(wargs) && scope_fn::is_var(wargs[kbuf]!) {
       positions: vector<integer> = [for i in 0..len(wargs) if i != kbuf { i }];
       args: vector<integer> = [];
       if !vars_at(wargs, positions, args) {
@@ -712,7 +712,7 @@ fn leaves(arm: ir::Node) -> boolean {
       ops = block[0].operators;
       k = len(ops) - 1;
       #decreases k
-      while k >= 0 && scope_fn::unspan(ops[k]!) is NdLine {
+      while k >= 0 && scope_fn::is_line(ops[k]!) {
         k -= 1;
       }
       k >= 0 && leaves(ops[k]!)
@@ -1239,7 +1239,7 @@ fn buffer_uses_walk(n: ir::Node, u: BufferUses) {
     NdSet { var, inner } => {
       if var >= 0 && var < len(u.sets_count) {
         u.sets_count[var] = u.sets_count[var]! + 1;
-        if !(scope_fn::unspan(inner) is NdNull) {
+        if !(scope_fn::is_null(inner)) {
           u.sets_null[var] = false;
         }
       }

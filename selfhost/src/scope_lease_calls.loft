@@ -692,7 +692,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
         for o in bl.operators {
           if hold < 0 {
             match scope_fn::unspan(o) {
-              NdSet { var: h, inner: rhs } => if scope_fn::unspan(rhs) is NdVar && scope_fn::base(scope_fn::tp(cx.fr.f, h)) is TyTuple {
+              NdSet { var: h, inner: rhs } => if scope_fn::is_var(rhs) && scope_fn::base(scope_fn::tp(cx.fr.f, h)) is TyTuple {
                 hold = h;
               },
               _ => {}
@@ -723,7 +723,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
           copy_source_roots(b, args[0]!, cx.fr.f, from_vars);
           pl = if cx.placement == PL_READ_THROUGH || dv != null { cx.placement } else { PL_STRUCTURE };
           rec_d = copied_record_def(b, args[2]!);
-          fresh_src = !(scope_fn::unspan(args[0]!) is NdVar);
+          fresh_src = !(scope_fn::is_var(args[0]!));
           lease = written_verdict(b, cx.fr, args[0]!, pl);
           emit_site(b, cx, node, args[1]!, rec_d, from_vars, fresh_src, lease);
         }

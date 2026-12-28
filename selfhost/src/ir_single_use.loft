@@ -28,8 +28,23 @@ fn uses(node: ir::Node, u: Uses) {
     NdSet { var } => if var < len(u.sets) { u.sets[var] = u.sets[var]! + 1; },
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    uses(c, u);
+  match node {
+    NdSpan { inner: sub } => { uses(sub, u); },
+    NdCall { args: kids } => for kid in kids { uses(kid, u); },
+    NdCallRef { args: kids } => for kid in kids { uses(kid, u); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { uses(kid, u); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { uses(kid, u); },
+    NdInsert { items: kids } => for kid in kids { uses(kid, u); },
+    NdTuple { items: kids } => for kid in kids { uses(kid, u); },
+    NdParallel { arms: kids } => for kid in kids { uses(kid, u); },
+    NdSet { inner: sub } => { uses(sub, u); },
+    NdReturn { inner: sub } => { uses(sub, u); },
+    NdDrop { inner: sub } => { uses(sub, u); },
+    NdYield { inner: sub } => { uses(sub, u); },
+    NdTuplePut { inner: sub } => { uses(sub, u); },
+    NdIf { cond: when, t: yes, f: no } => { uses(when, u); uses(yes, u); uses(no, u); },
+    NdIter { create: made, next: walked, init: start } => { uses(made, u); uses(walked, u); uses(start, u); },
+    _ => {}
   }
 }
 
@@ -123,7 +138,7 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count)
     }
     value = bare(e);
     admitted = (u.reads[tmp] ?? 0) == 1 && (u.sets[tmp] ?? 0) == 1 && ir_same_read::pure(b, value)
-      && scope_fn::unspan(value) is NdCall && read_after_pure(b, st[at + 1]!, tmp) == 1;
+      && scope_fn::is_call(value) && read_after_pure(b, st[at + 1]!, tmp) == 1;
     if admitted {
       nx = substitute(st[at + 1]!, tmp, value, Sub { done: false });
       st = [for o in st if o#index != at { if o#index == at + 1 { nx } else { o } }];

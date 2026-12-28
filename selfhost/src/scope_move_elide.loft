@@ -366,14 +366,27 @@ fn vars_of(n: ir::Node, out: vector<integer>) {
 }
 
 pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { return mentions_var(inner, v); }, _ => {} }
+  match n {
     NdVar { n: x } => if x == v { return true; },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    if mentions_var(c, v) {
-      return true;
-    }
+  match n {
+    NdCall { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if mentions_var(kid, v) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if mentions_var(kid, v) { return true; } },
+    NdSet { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdReturn { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdDrop { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdYield { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdTuplePut { inner: sub } => { if mentions_var(sub, v) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if mentions_var(when, v) { return true; } if mentions_var(yes, v) { return true; } if mentions_var(no, v) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if mentions_var(made, v) { return true; } if mentions_var(walked, v) { return true; } if mentions_var(start, v) { return true; } },
+    _ => {}
   }
   false
 }
@@ -400,13 +413,28 @@ fn touches_var(n: ir::Node, v: integer) -> boolean {
 // names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
 // destination reads (its container, each index) is asked.
 pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
-  match scope_fn::unspan(n) {
+  match n { NdSpan { inner } => { collect_move_disturbed(inner, mo, copy_op, src_arg, dest, out); return; }, _ => {} }
+  match n {
     NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),
     NdInsert { items } => disturbed_scan(items, mo, copy_op, src_arg, dest, out),
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    collect_move_disturbed(c, mo, copy_op, src_arg, dest, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdCallRef { args: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdInsert { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdTuple { items: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdParallel { arms: kids } => for kid in kids { collect_move_disturbed(kid, mo, copy_op, src_arg, dest, out); },
+    NdSet { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdReturn { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdDrop { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdYield { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdTuplePut { inner: sub } => { collect_move_disturbed(sub, mo, copy_op, src_arg, dest, out); },
+    NdIf { cond: when, t: yes, f: no } => { collect_move_disturbed(when, mo, copy_op, src_arg, dest, out); collect_move_disturbed(yes, mo, copy_op, src_arg, dest, out); collect_move_disturbed(no, mo, copy_op, src_arg, dest, out); },
+    NdIter { create: made, next: walked, init: start } => { collect_move_disturbed(made, mo, copy_op, src_arg, dest, out); collect_move_disturbed(walked, mo, copy_op, src_arg, dest, out); collect_move_disturbed(start, mo, copy_op, src_arg, dest, out); },
+    _ => {}
   }
 }
 

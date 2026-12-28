@@ -590,7 +590,7 @@ fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) 
 // Does `n` build `buf`: a bind of it to a value, or a mint into it?
 fn builds_local(n: ir::Node, buf: integer, mint: integer) -> boolean {
   match n {
-    NdSet { var, inner } => var == buf && !(scope_fn::unspan(inner) is NdNull),
+    NdSet { var, inner } => var == buf && !(scope_fn::is_null(inner)),
     NdCall { def_nr, args } => def_nr == mint && len(args) > 0 && (ir_pass_tree::var_of(args[0]!) ?? -1) == buf,
     _ => binds::buffer_mint_if_absent(n, buf, mint)
   }
@@ -1017,7 +1017,7 @@ fn arm_proj_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, temps: vector<inte
     }
   } else {
     match n {
-      NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::unspan(rhs) is NdNull) && !is_proj_rhs(b, rhs) {
+      NdSet { var: sv, inner: rhs } => if scope_fn::has(temps, sv) && !(scope_fn::is_null(rhs)) && !is_proj_rhs(b, rhs) {
         scope_scan::set_remove(temps, sv);
       },
       _ => {}

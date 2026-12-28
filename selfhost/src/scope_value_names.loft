@@ -186,7 +186,7 @@ fn begins_its_list(n: ir::Node, at: text, mentions: vector<text>) -> boolean {
   if len(with) == 1 && !(list && mentions.contains(place)) {
     return begins_its_list(kids[first]!, place, mentions);
   }
-  list && mentions.contains(place) && scope_fn::unspan(kids[first]!) is NdSet
+  list && mentions.contains(place) && scope_fn::is_set(kids[first]!)
 }
 
 fn read(w: Reach, at: text, now: integer, captures: boolean) {

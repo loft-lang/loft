@@ -261,8 +261,8 @@ pub fn discharged_variable(v: ir::Node) -> ir::Node {
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "ncr" && len(bl.operators) == 2 {
-        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => unspan(f) is NdNull, _ => false };
-        if ok_test && (unspan(bl.operators[1]!) is NdVar) {
+        ok_test = match unspan(bl.operators[0]!) { NdIf { f } => is_null(f), _ => false };
+        if ok_test && (is_var(bl.operators[1]!)) {
           return unspan(bl.operators[1]!);
         }
       }
@@ -720,6 +720,51 @@ pub fn unspan(n: ir::Node) -> ir::Node {
     }
   }
   at
+}
+
+// What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+pub fn is_null(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
+}
+
+pub fn is_var(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_var(inner), NdVar => true, _ => false }
+}
+
+pub fn is_line(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_line(inner), NdLine => true, _ => false }
+}
+
+pub fn is_return(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_return(inner), NdReturn => true, _ => false }
+}
+
+pub fn is_int(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_int(inner), NdInt => true, _ => false }
+}
+
+pub fn is_call(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_call(inner), NdCall => true, _ => false }
+}
+
+pub fn is_block(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_block(inner), NdBlock => true, _ => false }
+}
+
+pub fn is_if(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_if(inner), NdIf => true, _ => false }
+}
+
+pub fn is_loop(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_loop(inner), NdLoop => true, _ => false }
+}
+
+pub fn is_insert(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_insert(inner), NdInsert => true, _ => false }
+}
+
+pub fn is_set(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_set(inner), NdSet => true, _ => false }
 }
 
 // `v_set`

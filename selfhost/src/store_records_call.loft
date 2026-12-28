@@ -2474,10 +2474,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
-  // A `-> T?` callee may answer null whichever store it answers otherwise: its summary names
-  // the stores alone.  Read as never null, the default of a `??` over the call was an arm that
+  // A `-> T?` callee with a return that answers null does so whichever store it answers
+  // otherwise: its summary names the stores alone.  Read as never null, the default of a `??` over the call was an arm that
   // cannot run, and what that arm released was followed by nothing (loft#3276).
-  if ret_opt && !pts_has(val.pts, pt_unknown()) && !env_on("LOFT_RECORDS_NO_NULL_ANSWER") {
+  if ret_opt && d >= 0 && d < len(r.nulls) && r.nulls[d]! && !pts_has(val.pts, pt_unknown()) && !env_on("LOFT_RECORDS_NO_NULL_ANSWER") {
     val = Val { pts: pts_add(val.pts, pt_null()), corr: val.corr };
   }
   // A buffer's store stays a placeholder only through a callee that answers a store of its own;

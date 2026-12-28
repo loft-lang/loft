@@ -255,7 +255,7 @@ fn wraps(v: ir::Node, vdb: integer, cx: Cx) -> boolean {
         return false;
       }
       last = items[last_i]!;
-      wraps(last, vdb, cx) && !(scope_fn::unspan(last) is NdInsert)
+      wraps(last, vdb, cx) && !(scope_fn::is_insert(last))
     },
     _ => false
   }
@@ -481,13 +481,13 @@ fn check_mentions(v: ir::Node, run: Run, vdb: integer, cx: Cx, stray: vector<boo
       if x == run.t && !in_run {
         gfa = call(rhs, cx.get_field);
         bind = gfa != null && len(gfa!) > 0 && var_of(gfa![0]!) == vdb;
-        if !bind && !(scope_fn::unspan(rhs) is NdNull) {
+        if !bind && !(scope_fn::is_null(rhs)) {
           stray[0] = true;
         }
         return;
       }
       if x == vdb && !in_run {
-        if !(scope_fn::unspan(rhs) is NdNull) && call(rhs, cx.place_record) == null {
+        if !(scope_fn::is_null(rhs)) && call(rhs, cx.place_record) == null {
           stray[0] = true;
         } else {
           check_mentions(rhs, run, vdb, cx, stray, in_run);

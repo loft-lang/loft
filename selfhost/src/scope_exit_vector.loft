@@ -72,8 +72,8 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
     if scope_fn::is_ref_home(f, c.vdb) || scope_fn::is_ref_home(f, c.v) {
       continue;
     }
-    cx = Cx { b: b, f: f, ops: ops, rb: rb, vdb: c.vdb, v: c.v, mint: c.mint, path: [], moves: [], frees: [] };
-    if scan(cx, code) && cx.mints == 1 && cx.inits == 1 && len(cx.frees) > 0 {
+    cx = Cx { ops: ops, rb: rb, vdb: c.vdb, v: c.v, mint: c.mint, path: [], moves: [], frees: [] };
+    if scan(b, cx, code) && cx.mints == 1 && cx.inits == 1 && len(cx.frees) > 0 {
       p = Plan { vdb: c.vdb, wtp: c.wtp, mint: c.mint, moves: cx.moves, frees: cx.frees, placed_buf: [], placed_tp: [] };
       placed_in(code, c.v, ops, p);
       plans += [p];
@@ -274,13 +274,11 @@ fn unsized(t: ir::TypeT) -> ir::TypeT {
 
 // The first statement of the first exit literal that
 // names and mints the buffer.
-fn guard_template(code: ir::Node, rb: integer, ops: Ops) -> ir::Node? {
-  u = scope_fn::unspan(code);
-  match u {
+fn guard_template(n: ir::Node, rb: integer, ops: Ops) -> ir::Node? {
+  match n {
     NdBlock { block } => {
-      bl = block[0]!;
-      if is_exit_block(bl, rb) && len(bl.operators) > 0 {
-        first = bl.operators[0]!;
+      if is_exit_block(block[0]!, rb) && len(block[0]!.operators) > 0 {
+        first = block[0]!.operators[0]!;
         if mentions(first, rb) && mints_buffer(first, rb, ops) {
           return first;
         }
@@ -288,11 +286,23 @@ fn guard_template(code: ir::Node, rb: integer, ops: Ops) -> ir::Node? {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    g = guard_template(c, rb, ops);
-    if g != null {
-      return g;
-    }
+  match n {
+    NdSpan { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdCall { args: kids } => for kid in kids { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdCallRef { args: kids } => for kid in kids { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdInsert { items: kids } => for kid in kids { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdTuple { items: kids } => for kid in kids { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdParallel { arms: kids } => for kid in kids { g1 = guard_template(kid, rb, ops); if g1 != null { return g1; } },
+    NdSet { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdReturn { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdDrop { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdYield { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdTuplePut { inner: sub } => { g1 = guard_template(sub, rb, ops); if g1 != null { return g1; } },
+    NdIf { cond: when, t: yes, f: no } => { g1 = guard_template(when, rb, ops); if g1 != null { return g1; } g2 = guard_template(yes, rb, ops); if g2 != null { return g2; } g3 = guard_template(no, rb, ops); if g3 != null { return g3; } },
+    NdIter { create: made, next: walked, init: start } => { g1 = guard_template(made, rb, ops); if g1 != null { return g1; } g2 = guard_template(walked, rb, ops); if g2 != null { return g2; } g3 = guard_template(start, rb, ops); if g3 != null { return g3; } },
+    _ => {}
   }
   null
 }
@@ -359,8 +369,6 @@ fn rooted_at(n: ir::Node, rb: integer, ops: Ops) -> boolean {
 }
 
 struct Cx {
-  b: ir::Bundle,
-  f: ir::Function,
   ops: Ops,
   rb: integer,
   vdb: integer,
@@ -389,35 +397,35 @@ fn same_path(a: vector<integer>, c: vector<integer>) -> boolean {
   true
 }
 
-fn child(cx: Cx, i: integer, node: ir::Node) -> boolean {
+fn child(b: ir::Bundle, cx: Cx, i: integer, node: ir::Node) -> boolean {
   cx.path += [i];
-  r = scan(cx, node);
+  r = scan(b, cx, node);
   cx.path = [for x in cx.path if x#index < len(cx.path) - 1 { x }];
   r
 }
 
 // True where every mention of the local and its wrapper is
 // one the rewrite can address.
-fn scan(cx: Cx, node: ir::Node) -> boolean {
+fn scan(b: ir::Bundle, cx: Cx, node: ir::Node) -> boolean {
   if cx.after_move && (names_var(node, cx.v) || mentions(node, cx.v)) {
     return false;
   }
   match node {
-    NdSpan { inner } => child(cx, 0, inner),
-    NdBlock { block } => scan_block(cx, block[0]!),
-    NdLoop { block } => scan_block(cx, block[0]!),
+    NdSpan { inner } => child(b, cx, 0, inner),
+    NdBlock { block } => scan_block(b, cx, block[0]!),
+    NdLoop { block } => scan_block(b, cx, block[0]!),
     NdInsert { items } => {
       for s in items {
-        if !child(cx, s#index, s) {
+        if !child(b, cx, s#index, s) {
           return false;
         }
       }
       true
     },
-    NdIf { cond, t, f } => child(cx, 0, cond) && child(cx, 1, t) && child(cx, 2, f),
+    NdIf { cond, t, f } => child(b, cx, 0, cond) && child(b, cx, 1, t) && child(b, cx, 2, f),
     NdSet { var: w, inner } => {
       if w == cx.v {
-        if scope_fn::unspan(inner) is NdNull {
+        if scope_fn::is_null(inner) {
           return true;
         }
         expect = [for x in cx.mint { x }];
@@ -431,16 +439,16 @@ fn scan(cx: Cx, node: ir::Node) -> boolean {
         return false;
       }
       if w == cx.vdb {
-        return scope_fn::unspan(inner) is NdNull;
+        return scope_fn::is_null(inner);
       }
       if is_var(inner, cx.v) || is_var(inner, cx.vdb) {
         return false;
       }
-      child(cx, 0, inner)
+      child(b, cx, 0, inner)
     },
-    NdReturn { inner } => !is_var(inner, cx.v) && !is_var(inner, cx.vdb) && child(cx, 0, inner),
-    NdDrop { inner } => !is_var(inner, cx.v) && !is_var(inner, cx.vdb) && child(cx, 0, inner),
-    NdCall { def_nr, args } => call(cx, def_nr, args),
+    NdReturn { inner } => !is_var(inner, cx.v) && !is_var(inner, cx.vdb) && child(b, cx, 0, inner),
+    NdDrop { inner } => !is_var(inner, cx.v) && !is_var(inner, cx.vdb) && child(b, cx, 0, inner),
+    NdCall { def_nr, args } => call(b, cx, def_nr, args),
     NdVar { n: x } => x != cx.v && x != cx.vdb,
     _ => {
       if names_var(node, cx.v) || names_var(node, cx.vdb) {
@@ -449,7 +457,7 @@ fn scan(cx: Cx, node: ir::Node) -> boolean {
       cx.foreign_depth += 1;
       r = true;
       for c in scope_fn::children(node) {
-        if r && !child(cx, c#index, c) {
+        if r && !child(b, cx, c#index, c) {
           r = false;
         }
       }
@@ -459,7 +467,7 @@ fn scan(cx: Cx, node: ir::Node) -> boolean {
   }
 }
 
-fn scan_block(cx: Cx, bl: ir::Block) -> boolean {
+fn scan_block(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
   exit = is_exit_block(bl, cx.rb);
   saved = cx.after_move;
   if exit {
@@ -467,7 +475,7 @@ fn scan_block(cx: Cx, bl: ir::Block) -> boolean {
   }
   r = true;
   for s in bl.operators {
-    if !child(cx, s#index, s) {
+    if !child(b, cx, s#index, s) {
       r = false;
       break;
     }
@@ -481,7 +489,7 @@ fn scan_block(cx: Cx, bl: ir::Block) -> boolean {
 
 // Is this call a use of the local the plan allows: its one mint, a free, or a move?  Notes each in
 // `cx`.
-fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
+fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
   ops = cx.ops;
   first = args[0];
   first_vdb = first != null && is_var(first!, cx.vdb);
@@ -510,19 +518,19 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
     cx.after_move = true;
     return true;
   }
-  loft_defined = d >= 0 && d < len(cx.b.data.definitions) && binds::loft_defined(cx.b, d);
+  loft_defined = d >= 0 && d < len(b.data.definitions) && binds::loft_defined(b, d);
   for a in args {
     i = a#index;
     if is_var(a, cx.vdb) {
       return false;
     }
     if is_var(a, cx.v) {
-      if (!loft_defined && i == 0) || transient_loft_arg(cx, d, i, loft_defined) {
+      if (!loft_defined && i == 0) || transient_loft_arg(b, cx, d, i, loft_defined) {
         continue;
       }
       return false;
     }
-    if !child(cx, i, a) {
+    if !child(b, cx, i, a) {
       return false;
     }
   }
@@ -533,11 +541,11 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
 // generator frame (an iterator) or a closure (a function) holds its heap argument past the call;
 // only a plain non-`&` loft callee whose answer cannot carry a suspended frame or borrow
 // argument `i` releases the argument when the call returns.
-fn transient_loft_arg(cx: Cx, d: integer, i: integer, loft_defined: boolean) -> boolean {
+fn transient_loft_arg(b: ir::Bundle, cx: Cx, d: integer, i: integer, loft_defined: boolean) -> boolean {
   if !loft_defined {
     return false;
   }
-  callee = cx.b.data.definitions[d]!;
+  callee = b.data.definitions[d]!;
   pa = callee.attributes[i];
   if pa != null && match scope_fn::base(pa!.typedef[0] ?? ir::TyVoid) { TyRefVar { inner: _ } => true, _ => false } {
     return false;

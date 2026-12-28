@@ -655,7 +655,7 @@ fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<bool
   sval = ir::NdNull;
   for op in ops {
     match scope_fn::unspan(op) {
-      NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+      NdSet { var, inner } => if !(scope_fn::is_null(inner)) {
         sv = var;
         sval = inner;
         break;

@@ -175,13 +175,13 @@ fn dropped(n: ir::Node, ops: ir_vr_shape::Ops, p: ir_vr_plan::Plan) -> boolean {
       }
       if ir_vr_shape::call_of(iu, ops.ref_alias) {
         a = ir_vr_shape::args(iu);
-        return len(a) == 1 && scope_fn::has(p.buffers, ir_vr_shape::var_of(a[0]!)) && scope_fn::unspan(a[0]!) is NdVar;
+        return len(a) == 1 && scope_fn::has(p.buffers, ir_vr_shape::var_of(a[0]!)) && scope_fn::is_var(a[0]!);
       }
       false
     },
     NdCall { def_nr: op, args: a } => {
       if op == ops.free_ref || op == ops.free_if_distinct {
-        return len(a) > 0 && scope_fn::unspan(a[0]!) is NdVar && carried(p, ir_vr_shape::var_of(a[0]!));
+        return len(a) > 0 && scope_fn::is_var(a[0]!) && carried(p, ir_vr_shape::var_of(a[0]!));
       }
       false
     },
@@ -216,7 +216,7 @@ fn uses(b: ir::Bundle, r: Rw, n: ir::Node) -> ir::Node {
     NdSet { var: v, inner } => {
       key = ir_vr_plan::carrier(r.plan, v);
       if key >= 0 {
-        if scope_fn::unspan(inner) is NdNull {
+        if scope_fn::is_null(inner) {
           return ir::NdSet { var: v, inner: null_tuple(ir_vr_plan::layout(r.w, key), ops) };
         }
         match scope_fn::unspan(inner) {
@@ -232,7 +232,7 @@ fn uses(b: ir::Bundle, r: Rw, n: ir::Node) -> ir::Node {
       }
     },
     NdCall { def_nr: op, args: a } => {
-      if (op == ops.bool_from_ref || op == ops.ref_is_null) && len(a) == 1 && scope_fn::unspan(a[0]!) is NdVar {
+      if (op == ops.bool_from_ref || op == ops.ref_is_null) && len(a) == 1 && scope_fn::is_var(a[0]!) {
         v = ir_vr_shape::var_of(a[0]!);
         key = ir_vr_plan::carrier(r.plan, v);
         if key >= 0 {
@@ -313,7 +313,7 @@ fn statements(b: ir::Bundle, r: Rw, list: vector<ir::Node>) -> vector<ir::Node> 
     u = scope_fn::unspan(o);
     if dropped(o, ops, r.plan) {
       a = ir_vr_shape::args(u);
-      if (ir_vr_shape::call_of(u, ops.free_ref) || ir_vr_shape::call_of(u, ops.free_if_distinct)) && len(a) > 0 && scope_fn::unspan(a[0]!) is NdVar {
+      if (ir_vr_shape::call_of(u, ops.free_ref) || ir_vr_shape::call_of(u, ops.free_if_distinct)) && len(a) > 0 && scope_fn::is_var(a[0]!) {
         t = pair_get(r.lends, ir_vr_shape::var_of(a[0]!));
         if t >= 0 {
           out += [call(ops.free_ref, [var(t)])];
@@ -337,7 +337,7 @@ fn statements(b: ir::Bundle, r: Rw, list: vector<ir::Node>) -> vector<ir::Node> 
       }
     }
     a = ir_vr_shape::args(u);
-    if ir_vr_shape::call_of(u, ops.copy_record) && len(a) == 3 && scope_fn::unspan(a[0]!) is NdVar {
+    if ir_vr_shape::call_of(u, ops.copy_record) && len(a) == 3 && scope_fn::is_var(a[0]!) {
       v = ir_vr_shape::var_of(a[0]!);
       key = ir_vr_plan::carrier(r.plan, v);
       if key >= 0 {
@@ -582,7 +582,7 @@ fn ex_stmts(b: ir::Bundle, e: Ex, list: vector<ir::Node>, tail: boolean) -> vect
   buf = e.c.buf;
   final_at = -1;
   for o in list {
-    if !(scope_fn::unspan(o) is NdLine) {
+    if !(scope_fn::is_line(o)) {
       final_at = o#index;
     }
   }
@@ -599,7 +599,7 @@ fn ex_stmts(b: ir::Bundle, e: Ex, list: vector<ir::Node>, tail: boolean) -> vect
     };
     guard = u is NdIf && ir_vr_shape::is_buffer_guard(u, buf, ops);
     ua = ir_vr_shape::args(u);
-    delivered_free = ir_vr_shape::call_of(u, ops.free_ref) && len(ua) == 1 && scope_fn::unspan(ua[0]!) is NdVar && scope_fn::has(e.c.delivered, ir_vr_shape::var_of(ua[0]!));
+    delivered_free = ir_vr_shape::call_of(u, ops.free_ref) && len(ua) == 1 && scope_fn::is_var(ua[0]!) && scope_fn::has(e.c.delivered, ir_vr_shape::var_of(ua[0]!));
     if alias || guard || delivered_free {
       continue;
     }
@@ -717,7 +717,7 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
         return respan(n, null_tuple(e.l, ops));
       }
       at = ir_vr_shape::buf_at(ops, d, len(a));
-      if at < len(a) && scope_fn::unspan(a[at]!) is NdVar {
+      if at < len(a) && scope_fn::is_var(a[at]!) {
         na: vector<ir::Node> = [for x in a if x#index != at { x }];
         ci = ir_vr_plan::cand(e.w, d);
         callee = if ci >= 0 { e.w.cands[ci]!.record } else { -1 };
@@ -744,8 +744,8 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
 fn ex_mv(b: ir::Bundle, e: Ex, n: ir::Node, r: integer) -> ir::Node {
   ops = e.w.ops;
   bl = match n { NdBlock { block } => block[0]!, _ => return n };
-  body: vector<ir::Node> = [for o in bl.operators if !(scope_fn::unspan(o) is NdLine) { o }];
-  returns = len(body) > 0 && scope_fn::unspan(body[len(body) - 1]!) is NdReturn;
+  body: vector<ir::Node> = [for o in bl.operators if !(scope_fn::is_line(o)) { o }];
+  returns = len(body) > 0 && scope_fn::is_return(body[len(body) - 1]!);
   ca = ir_vr_shape::args(scope_fn::unspan(body[1]!));
   src = ca[0]!;
   rv = add_unique(b, e.d, "vr_src", rec_type(e.c.record), e.scope);
@@ -836,7 +836,7 @@ pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer
     vars.variables[lv].type_def = [tuple];
   }
   code = retype_results(code, c.record, old, tuple);
-  if scope_fn::has(c.forwards, c.buf) && scope_fn::unspan(code) is NdBlock {
+  if scope_fn::has(c.forwards, c.buf) && scope_fn::is_block(code) {
     code = insert_first(code, ir::NdSet { var: c.buf, inner: null_tuple(l, w.ops) });
   }
   b.data.definitions[d].code = [code];
