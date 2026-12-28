@@ -1957,6 +1957,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       tw = el::made_nr(e, "__const_{el::def(e, e.context).name}");
       if tw >= 0 && el::def(e, tw).synthetic == "literal_const" {
         e.b.data.definitions[tw].returned = el::def(e, e.context).returned;
+        el_def_types::link_literal(e, code, tw);
       }
     }
     if !e.first_pass {

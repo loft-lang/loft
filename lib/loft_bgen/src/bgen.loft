@@ -195,6 +195,39 @@ fn note_type_at(g: Gen, pos: integer, tp: integer) {
   }
 }
 
+// `Data::narrow_element_name`: the name a vector's element of type `t` has its row under, "" for
+// one that is not stored narrow.
+fn narrow_element_name(t: ir::TypeT) -> text {
+  nullable = t is TyOptional;
+  match base(t) {
+    TyInteger { spec } => {
+      width = narrow::byte_width(spec, nullable);
+      if width != 1 && width != 2 && width != 4 {
+        return "";
+      }
+      sl = narrow::slot_of(spec, nullable, width, true);
+      low = if narrow::takes_min(sl.kind) { sl.min } else { spec.min };
+      if sl.kind == "Byte" || sl.kind == "ByteNullable" {
+        return if low == 0 && !nullable { "byte" } else { "byte<{low},{nullable}>" };
+      }
+      family = if sl.kind == "Short" { "short" } else if sl.kind == "Int4" { "int" } else if sl.kind == "Int4Raw" || sl.kind == "Int4Full" { "int_raw" } else { "short_raw" };
+      "{family}<{low},{nullable}>"
+    },
+    TyFunction { args: _ } => "int<0,false>",
+    _ => ""
+  }
+}
+
+// The row of `b.types` named `name`, 65535 for none.
+fn type_row(b: ir::Bundle, name: text) -> integer {
+  for t in b.types {
+    if t.name == name {
+      return t#index;
+    }
+  }
+  65535
+}
+
 fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match base(tp) {
     TyInteger { spec } => if spec.max - spec.min > 4294967296 { 1 } else { 0 },
@@ -206,7 +239,8 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyEnum { n, is_ref: _, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyReference { n, dep: _ } => b.data.definitions[n]?.known_type ?? 65535,
     TyVector { inner, dep: _ } => {
-      elem_tp = known_type_of(b, inner);
+      narrow_row = narrow_element_name(inner);
+      elem_tp = if narrow_row != "" { type_row(b, narrow_row) } else { known_type_of(b, inner) };
       if elem_tp >= 0 && elem_tp < len(b.types) {
         enm = b.types[elem_tp]!.name;
         vn = "vector<{enm}>";
@@ -231,32 +265,6 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
     TyTrie { n: _, key: _, dep: _ } => lower::hash_type_of(b, [tp]) ?? 65535,
     _ => 65535,
   }
-}
-
-// `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
-// (`"vector"`), minting that `PtVector` row in `b.types` if no earlier vector created it.
-fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
-  bt = base(tp);
-  if bt is TySorted || bt is TyHash || bt is TyIndex || bt is TyRadix || bt is TyTrie {
-    for ti in 0..len(b.types) {
-      if b.types[ti]!.name == "vector" {
-        return ti;
-      }
-    }
-    num = len(b.types);
-    b.types += [ir::DbType {
-      name: "vector",
-      parts: [ir::PtVector { content: 65535 }],
-      keys: [],
-      complex: true,
-      linked: false,
-      size: 4,
-      align: 4,
-      field_groups: [],
-    }];
-    return num;
-  }
-  known_type_of(b, tp)
 }
 
 // `data.def(data.type_def_nr(tp)).known_type`.
@@ -2780,7 +2788,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     return tp;
   }
   if g.dbg_on && (name == "OpVarRef" || name == "OpVarEnum" || name == "OpVarVector") {
-    note_type(g, var_debug_type(g.b, tp));
+    note_type(g, known_type_of(g.b, tp));
   }
   add_op(g, name);
   put_u16(g.o, at);

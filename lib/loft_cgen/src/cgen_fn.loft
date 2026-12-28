@@ -247,7 +247,7 @@ fn ranks_by_code(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
   rest: vector<text> = [];
   for v in vs {
     if used[v#index]! < 0 {
-      rest += ["{trimmed_name(v.name)}\x01{lower::type_key(b, v.type_def[0] ?? ir::TyVoid) ?? ""}\x01{v#index:05}"];
+      rest += ["{trimmed_name(v.name)}\x01{lower::type_name(b, v.type_def[0] ?? ir::TyVoid)}\x01{v#index:05}"];
     }
   }
   rest.sort();

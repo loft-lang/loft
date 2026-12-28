@@ -7942,6 +7942,19 @@ impl Data {
         Some((spec, nullable, spec.vector_narrow_width(nullable)?))
     }
 
+    /// The name [`Data::narrow_vector_content`] registers `content`'s row under, `None` for an
+    /// element that is not stored narrow.
+    #[must_use]
+    pub fn narrow_element_name(content: &Type) -> Option<String> {
+        if let Some((spec, nullable, n)) = Self::narrow_vector_element(content) {
+            return NarrowIntKind::of(n, nullable, true, spec.unsigned_wide())
+                .part_name(spec.part_min(n, nullable), nullable);
+        }
+        matches!(content, Type::Function(..))
+            .then(|| NarrowIntKind::Int4.part_name(0, false))
+            .flatten()
+    }
+
     pub fn narrow_vector_content(
         &self,
         content: &Type,
