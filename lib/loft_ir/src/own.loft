@@ -1307,13 +1307,14 @@ fn set_value(n: ir::Node, v: integer) -> ir::Node? {
 
 // The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its block hands
 // it on instead of owning it (`hand_over_discharged`, loft#3252): as an arm it is `f()`.  Null for
-// a block that answers a variable or a store it keeps.
+// a block that answers a variable or a store it keeps, and for a record: only a keyed collection is
+// handed on, the temp of a record's `!` still owns it.
 pub fn discharged_value(n: ir::Node) -> ir::Node? {
   match n {
     NdSpan { pos: _, inner } => discharged_value(inner),
     NdBlock { block } => {
       ops = block[0].operators;
-      if block[0].name != "ncr" || len(ops) == 0 {
+      if block[0].name != "ncr" || len(ops) == 0 || !binds::is_keyed(block[0].result[0] ?? ir::TyVoid) {
         return null;
       }
       tail = var_of(ops[len(ops) - 1]!) ?? -1;

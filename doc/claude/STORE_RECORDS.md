@@ -81,8 +81,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `wrong-end` finding, since the caller frees the answer and the closure frees it again.
   `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
   is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
-- **Call through a function value, a vector** — answers a store of its own, the buffer the
-  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922), <!-- doc-lint: ok -->
+- **Call through a function value, a record or a vector** — answers a store of its own, for a
+  vector the buffer the call hands its target, and never an argument's (`@FR-O-Opaque`'s exception), <!-- doc-lint: ok -->
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
@@ -771,7 +771,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
 - `LOFT_NO_LET_GO_ENTRY_INIT` — a let-go at the end of a statement reads a lift that no path has written (an unwritten read).
 - `LOFT_NO_MIXED_NAME_BORROW` — a name given a closure built in the frame on one path and a call's on another releases the built one, and its record local releases it again (all of it with `LOFT_NO_KEEP_MOVE`).
-- `LOFT_NO_CAPTOR_LEAVER` — the frame releases a capture that a returned closure holds through another.
+- `LOFT_NO_CAPTOR_LEAVER` — the frame releases a capture that a returned closure holds through another, or that the one a name was given on this run holds.  `LOFT_NO_MIXED_NAME_RELEASE` — a name that held a call's closure is released by nobody.
 - `LOFT_NO_LOOP_CAPTURE_COPY` — a closure kept from a loop and the frame both release a value from outside the pass.  `LOFT_NO_CAPTURED_LOCAL_COPY` — a captured local's record releases the vector its element came from.  `LOFT_NO_CAPTURED_BIND_COPY` — a captured local's record releases the argument a call answered a place of.  `LOFT_NO_BUILT_RECORD_LEAVES` — an exit releases the closure it returns.
 - `LOFT_NO_CAPTURED_COPY_BACKING` — a captured copy of a container's vector lies in a buffer the record and the frame both free.
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.

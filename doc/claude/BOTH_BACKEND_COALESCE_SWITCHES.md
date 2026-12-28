@@ -341,3 +341,12 @@ as long as the statement that reads the value (`Scopes::keyed_arguments_answered
 name bound to `f(a) ?? r(2)`, `r` a function value, owns its copy;
 **`LOFT_NO_KEYED_JOIN_OWNS=1`** makes it borrow the arm's temp, and the copy leaks.  Guard
 `H-FreeTwice/a-default-that-answers-its-own-argument-releases-it-once.loft`.
+
+A local that takes the store of a `??` (`Function::is_join_moved`) owns what every arm beside it
+hands over as well: the record a literal stands in and the copy of an answer that may be an
+argument's are reset behind the bind (`scopes::scan_set::moved_join_holders`), and the local
+borrows from none of the temps it took (`Scopes::lift_join_arm_tails`), so it releases what it holds.
+**`LOFT_NO_MOVED_ARM_STORE=1`** leaves the literal to its buffer, which releases it a second time
+once the local is bound again to a part of another value, and lets the local borrow from the temps
+that are reset, so that nothing releases the record.  Guard
+`H-FreeTwice/3291b-a-bind-to-an-if-takes-the-literal-and-the-call-beside-its-join.loft`.

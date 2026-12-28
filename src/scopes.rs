@@ -445,8 +445,8 @@ struct Scopes<'s> {
     /// it displaces disarms whichever work-ref names it, so the frame's exit does not release it
     /// again (`@FR-H-FreeTwice`, loft#2680) — as the scan does itself where it can name the one.
     construction_temps: HashMap<u16, Vec<u16>>,
-    /// Per local, the buffers of the literals any of its assignments takes, read from the whole
-    /// body before the scan: a rebind ahead of such a literal releases what it displaces only
+    /// Per local bound more than once in its first binding, the buffers of the literals those
+    /// binds take, read from the whole body before the scan (`literal_moves_in`): a rebind ahead of such a literal releases what it displaces only
     /// where none of them holds the store (`@FR-H-FreeTwice`, `@FR-O-Complete`, loft#3346).
     bound_buffers: HashMap<u16, Vec<u16>>,
     /// The `__fkeep_N` snapshot `closure_keep_rebind` took of the fn-ref the statement being

@@ -1555,6 +1555,9 @@ impl Scopes<'_> {
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))
+                    && !local_records.iter().any(|&r| {
+                        self.name_outlives_arm_release(function, data.def(self.d_nr).code(), v, r)
+                    })
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
                     );

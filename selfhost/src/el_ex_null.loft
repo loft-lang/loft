@@ -106,6 +106,17 @@ fn is_a_test(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// Is a value of type `t` held in a store its reference names: a record, a payload enum, a list or
+// a keyed collection?  (A tuple's record is read member by member.)
+fn names_a_store(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => n >= 0 && !starts_with(el::def(e, n).name, "__tuple<"),
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => true,
+    _ => keyed_kind(t)
+  }
+}
+
 #long "inherited"
 pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // `@FR-B-Ref-Uniform`: a link to a scalar or text place is read as the value it names (`p ?? 0`
@@ -139,6 +150,17 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   lhs = el_types::base(x.tp);
   if x.tp is TyNull {
     return d;
+  }
+  // `@FR-N-Coal` — `?? null` keeps the value nullable.  The null of a record, a payload enum, a
+  // list or a keyed collection is the reference that names no store, so the default is that one,
+  // of the value's own type.
+  if d.tp is TyNull && names_a_store(e, lhs) {
+    no_store = ex(el::cl(e, "OpNullRefSentinel", []), ir::TyOptional { inner: el_types::without_deps(lhs) });
+    kept = coalesce_with(e, vars, x, no_store);
+    if kept.tp is TyOptional || el_types::is_unknown(kept.tp) {
+      return kept;
+    }
+    return ex(kept.code, ir::TyOptional { inner: kept.tp });
   }
   if !e.first_pass && lhs is TyVector && (el_convert::vectors_apart(d.tp, lhs) || (el_types::base(d.tp) is TyVector && el_convert::apart(e, d.tp, lhs))) {
     return coalesce_mismatch(e, vars, d, lhs);

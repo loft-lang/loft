@@ -5,6 +5,10 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
+Your offer of the ledger, #3353 and #3002 is taken: it is merged as soon as the run on `integration` that is going
+has begun, and not before, as that run holds only cures.  What you finish after it needs a `Ready-to-merge:` line of
+its own.
+
 | Order | Work | Done when |
 |---|---|---|
 | 1 | **Offer what is finished.**  Your last commits (`loft self-update`, a checking build that stops, #3353) look complete and have no `Ready-to-merge:` line | the line is there, or the message says what is missing |

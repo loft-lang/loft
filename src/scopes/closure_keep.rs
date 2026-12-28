@@ -1187,7 +1187,7 @@ pub(crate) struct ClosureKeep {
     pub(super) kept: HashMap<(u16, u16), u16>,
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
-    loop_built: HashSet<u16>,
+    pub(super) loop_built: HashSet<u16>,
     /// The records each holder can name, read off its binds ([`records_held`]); a holder left
     /// out may name any.
     held: HashMap<u16, HashSet<u16>>,
@@ -1221,6 +1221,8 @@ impl ClosureKeep {
     /// The locals captured by a record a fn-ref can keep from one run of its build to the next
     /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
     /// slot carry the store (`owner_witness_locals`).
+    /// Only a build in a loop runs twice: records of builds outside one have a local each, and
+    /// which of them leaves is asked of the record (`capture_adoption::group_leaver_is_per_run`).
     pub(crate) fn kept_captures(&self) -> Vec<u16> {
         if !self.gated || self.one_name {
             return Vec::new();
@@ -1229,6 +1231,7 @@ impl ClosureKeep {
             .captures
             .iter()
             .filter(|(r, _, _)| self.kept_elsewhere(*r))
+            .filter(|(r, _, _)| self.loop_built.contains(r) || crate::keys::captor_leaver_off())
             .map(|(_, _, x)| *x)
             .collect();
         out.sort_unstable();

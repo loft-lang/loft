@@ -27,7 +27,9 @@ impl Run<'_> {
     /// one's answer in (`@PLN239` P4 S7 step 4a) — so the caller frees it.  Read so whatever the
     /// value's type says it borrows: with the cure on no function made a value publishes a
     /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
-    /// publishes is the defect.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// publishes is the defect.  A RECORD through a value nothing here resolves is read the same
+    /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
+    /// never an argument's store.  A place return (`-> &…`) answers a place, and stays unknown.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -40,9 +42,8 @@ impl Run<'_> {
             return Val::unknown();
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        if keyed && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
-            || !keyed && !self.vector_value_call(g)
-        {
+        let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
+        if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
@@ -61,14 +62,17 @@ impl Run<'_> {
         }
     }
 
-    /// Does a call through `g` answer a vector in the buffer it hands (no place return)?
-    fn vector_value_call(&self, g: u16) -> bool {
+    /// Does a call through `g` answer a store of its own (no place return): a vector in the
+    /// buffer it hands, or a record where no target is `resolved`?
+    fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         g < vars.count()
             && matches!(
                 vars.tp(g).base(),
                 crate::data::Type::Function(_, ret, _, consts)
-                    if matches!(ret.base(), crate::data::Type::Vector(..)) && !consts.ret_ref()
+                    if !consts.ret_ref()
+                        && (matches!(ret.base(), crate::data::Type::Vector(..))
+                            || !resolved && crate::variants::answers_a_store(ret.base()))
             )
     }
 

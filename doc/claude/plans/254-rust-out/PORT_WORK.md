@@ -37,8 +37,8 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 |---|---|---|
 | 2 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform) | the owner keeps them all, and stepping back stores only what changed |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 8 | [A variable named like a temporary](#8-a-variable-named-like-a-compiler-temporary) | loft#3329: the port refuses what Rust takes |
 | 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
+| 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 Its Parts 10, 3, 1 and 11 are done on `tuxedo-porter` at `603d5a6bc8`; their text here changes when that is
 joined.
@@ -562,11 +562,8 @@ hint and manifest lookups (`seed_cached_index` in `src/registry_index.rs`, `el_a
 
 ### 8. A variable named like a compiler temporary
 
-loft#3329: loft in loft takes a program's own `_elm_1` or `__work_1` for the temporary of that name and
-refuses it ("cannot change type"); the Rust accepts it.  Claim it first.
-
-**Done when** both halves accept the program of the issue and answer as the Rust does, with a cell that
-holds one name of each family the port makes.
+A program's own `_elm_1` or `__work_1` is the program's in both halves (`(B-Name)`,
+`B-Name/3329-a-variable-named-like-a-compiler-temporary-is-the-programs-own`).
 
 ### 9. A link stored into a nullable slot
 
