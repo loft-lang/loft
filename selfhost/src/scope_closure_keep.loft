@@ -26,6 +26,7 @@ use scope_handles;
 use ir_pass_tree;
 use scope_called_closures;
 use scope_phase;
+use scope_mixed_names;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -951,6 +952,12 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return out;
   }
   out.given = scope_called_closures::given_builds(b, f, code);
+  // What the record captured stays with the frame, so no backing goes along.
+  for r in scope_mixed_names::frame_builds(b, f, code) {
+    if !scope_scan::list_has_key(out.given, r) {
+      out.given += [scope_scan::VarList { v: r, items: [] }];
+    }
+  }
   confined = pass_confined_records(b, f, code);
   mirrored = false;
   for v in 0..scope_fn::count(f) {
@@ -992,7 +999,12 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       }
     }
   }
-  if !loop_or_shared && len(out.records) < 2 && !plain_holder {
+  // `f = fn() { k }; if c { f = made(2) }`: one name for a closure of the frame's own and for one
+  // that a call answers.  The type of `f` says the frame owns what it holds, so `f` releases it on
+  // every path; the frame's record has to be `f`'s from the build on.  Taken only where the text
+  // proves that (`binds_all_move`, `builds_all_move`): no store test is added for it.
+  call_rebound = len(out.records) == 1 && call_rebinds_a_build(out, b, f, code, database);
+  if !loop_or_shared && len(out.records) < 2 && !plain_holder && !call_rebound {
     return only_given(out);
   }
   targets: vector<scope_scan::VarList> = [];
@@ -1021,7 +1033,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   }
   out.gated = loop_or_shared || multi_bound || plain_rebound;
   out.plain_rebound = plain_rebound;
-  if !out.gated {
+  if !out.gated && !call_rebound {
     return only_given(out);
   }
   keep_captures(b, f, code, out);
@@ -1032,8 +1044,43 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     }
   }
   out.held = records_held(out, b, f, code);
-  out.one_name = !mirrored && binds_all_move(out, b, f, code) && builds_all_move(out, b, f, code);
+  out.one_name = !mirrored && binds_all_move(out, b, f, code) && builds_all_move(out, b, f, code, !out.gated);
+  if !out.gated {
+    if !out.one_name {
+      return only_given(out);
+    }
+    out.gated = true;
+  }
   out
+}
+
+// `@FR-L-CapOwn`, `@FR-H-FreeTwice` — is a holder given both a closure built in the frame and one
+// that a call answers for its caller?
+fn call_rebinds_a_build(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node, database: integer) -> boolean {
+  built: vector<integer> = [];
+  answered: vector<integer> = [];
+  holders_given(k, b, f, code, database, built, answered);
+  len([for h in answered if scope_fn::has(built, h) && scope_mixed_names::releases_its_closure(f, h) { h }]) > 0
+}
+
+fn holders_given(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, database: integer, built: vector<integer>, answered: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: h, inner: rhs } => {
+      build = closure_build(u);
+      if len(build) > 0 {
+        if len([for r in built_by(build, database) if scope_scan::list_has_key(k.given, r) { r }]) == 0 {
+          built += [h];
+        }
+      } else if scope_fn::has(k.holders, h) && (scope_fn::unspan(rhs) is NdCall) && rhs_is_another_closure(b, rhs, h, f) {
+        answered += [h];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    holders_given(k, b, f, c, database, built, answered);
+  }
 }
 
 // Nothing to keep, but for the records a generator's frame takes.
@@ -1138,7 +1185,7 @@ fn move_walk(k: ClosureKeep, b: ir::Bundle, f: ir::Function, n: ir::Node, w: Mov
 }
 
 // The operators of the build in the statement `f = fn() {…}`; none for any other statement.
-fn closure_build(stmt: ir::Node) -> vector<ir::Node> {
+pub fn closure_build(stmt: ir::Node) -> vector<ir::Node> {
   match scope_fn::unspan(stmt) {
     NdSet { inner } => match scope_fn::unspan(inner) {
       NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" { block[0]!.operators } else { [] },
@@ -1149,7 +1196,7 @@ fn closure_build(stmt: ir::Node) -> vector<ir::Node> {
 }
 
 // The record locals the operators of a build mint a store for.
-fn built_by(ops: vector<ir::Node>, database: integer) -> vector<integer> {
+pub fn built_by(ops: vector<ir::Node>, database: integer) -> vector<integer> {
   out: vector<integer> = [];
   for op in ops {
     match scope_fn::unspan(op) {
@@ -1210,7 +1257,7 @@ fn list_builds(k: ClosureKeep, database: integer, ops: vector<ir::Node>, w: Buil
 // (`d = D { … }`) moves as a literal does.  A closure that answers a generator moves
 // with what its frame reads: `scope_called_closures` keeps it until the handle ends, and with that
 // pass off the build answers no.
-fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node) -> boolean {
+fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Node, borrowed_params: boolean) -> boolean {
   if len(k.records) == 0 {
     return true;
   }
@@ -1238,7 +1285,7 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
       return false;
     }
     end = w.ends[i]!;
-    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, false);
+    m = build_moves(b, r, [for j in at..end { w.ops[j]! }], f, code, borrowed_params);
     if !m.ok {
       return false;
     }

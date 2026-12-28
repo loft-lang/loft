@@ -869,6 +869,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**One name may hold a function's own closure on one path and a call's closure on another.**  After `f = fn() { k };
+if c { f = made(2); }` the function's own closure was released twice where `c` is false.  Where the function returns
+`f`, or a loop calls it, the program read released memory.  The value `f` captured now ends where it did before, on both
+paths (#2929).
+
 **A field of a `??` keeps its value for as long as the local that took it.**  In `o = x.r; if a { o = (may(k) ??
 mk(7)).r; } else if b { o = make(8); }` the value was released at the end of its branch, and `o` read whatever was
 made next (#3276).
