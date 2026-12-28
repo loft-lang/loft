@@ -690,11 +690,6 @@ pub struct Vars {
   // `Parser::assign_target`: the local the statement being read assigns (-1: none) — a closure
   // built in its right-hand side does not release that local's previous capture
   pub assign_target: integer = -1,
-  // The local a vector match sank its bind into (`r = match v { [_, ..t] => t, _ => [] }`): each
-  // arm wrote it, so the bind declares it and takes the match as it stands; -1 for none.
-  pub sunk_bind: integer = -1,
-  // …and the type the local takes from it (the match itself is a statement, `void`).
-  pub sunk_tp: ir::TypeT = ir::TyVoid,
   // A slice arm's element binding was copied into the buffer through its own null check
   // (`materialize_arm`): the match and the body answer the buffer.
   pub mat_binding: boolean = false,

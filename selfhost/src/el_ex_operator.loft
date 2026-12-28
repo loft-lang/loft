@@ -466,6 +466,15 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       // `@FR-N-Index` — an element read at a trusted index carries no `?` and can still miss:
       // the element's place answers (`tuple_element_ref`).
       at = el_ex_null::tuple_element_ref(e, v.code);
+      // (The element is unboxed as any read of it is; the test asks its place and leaves the
+      // temporary unused.)
+      lte = match vb { TyTuple { elems } => elems, _ => [] };
+      if len(lte) > 0 && at != null && el_ir::unspan(v.code) is NdCall {
+        ltd = el_types::tuple_def_of(e, [for ltm in lte { el_types::without_deps(ltm) }]);
+        if ltd >= 0 {
+          _ = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(v.code), ltd, lte, force_p1: true);
+        }
+      }
       f = if at != null { el::cl(e, "OpRefIsNull", [at!]) } else { ir::NdBoolean { b: false } };
       return ex(if op == "==" { f } else { el::cl(e, "OpNot", [f]) }, ir::TyBoolean);
     }

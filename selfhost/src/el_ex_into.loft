@@ -3767,6 +3767,16 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   if elm >= 0 && bl.name == "Object" && w >= 0 && made >= 0 {
     steps: vector<ir::Node> = [];
     for op in bl.operators {
+      // (The reset that opens the literal's own store, `w = null; OpFreeRef(w)`, has no place
+      // here: the element temp owns no store.)
+      opens_own = op#index < made && match el_ir::unspan(op) {
+        NdSet { var, inner } => var == w && el_ir::unspan(inner) is NdNull,
+        NdCall { def_nr, args } => el::def(e, def_nr).name == "OpFreeRef" && el_ir::unspan(args[0] ?? ir::NdNull) == ir::NdVar { n: w },
+        _ => false
+      };
+      if opens_own {
+        continue;
+      }
       if op#index == made {
         steps += [el_ir::v_set(elm, el::cl(e, "OpChildRecInPlace", [field, k]))];
       } else if op#index + 1 < len(bl.operators) {
