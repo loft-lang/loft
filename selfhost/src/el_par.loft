@@ -532,6 +532,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return el_ex_base::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
   }
   if e.first_pass {
+    // (`build_parallel_for_ir` mints the row's own name on this pass too.)
+    if ln.label == " ref" && row_is_rebound(vars, b.code, bv) {
+      el_vars::set_defined(vars, el_vars::add_variable(vars, "_{result}_row{w.loop_nr}", b_tp, el_vars::Made));
+    }
     return void;
   }
   v = ir::NdVar { n: vec };
@@ -583,6 +587,17 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
 }
 
+// A row held in a store that the body gives another value: moved into a local first.
+fn row_is_rebound(vars: el_vars::Vars, body: ir::Node, bv: integer) -> boolean {
+  own_value = match el_types::base(el_vars::tp(vars, bv)) {
+    TyVector { inner: _ } => true,
+    TyReference { n: _ } => true,
+    TyEnum { n: _, is_ref } => is_ref,
+    _ => false
+  };
+  own_value && gives_value(body, bv)
+}
+
 // `@FR-C-Par`: the body, `bv` its row's value, read ONCE, where its round starts: the buffer `read`
 // reads is the topmost of its kind there, and a `par` loop inside the body stands its own on top
 // of it.  So a text row's bytes are copied: the body may write `b`, and may read it past an
@@ -595,13 +610,7 @@ fn bind_row(e: el::El, vars: el_vars::Vars, ln: Lane, body: ir::Node, bv: intege
     // body does with it is what it does with any local.
     el_vars::mark_user_named(vars, bv, "build_parallel_for_ir");
     views = if len(el_types::deps(b_tp)) == 0 { [len_var] } else { el_types::deps(b_tp) };
-    own_value = match el_types::base(el_vars::tp(vars, bv)) {
-      TyVector { inner: _ } => true,
-      TyReference { n: _ } => true,
-      TyEnum { n: _, is_ref } => is_ref,
-      _ => false
-    };
-    if own_value && gives_value(body, bv) {
+    if row_is_rebound(vars, body, bv) {
       row = el_vars::add_variable(vars, row_name, el_types::with_deps(b_tp, views), el_vars::Made);
       el_vars::set_defined(vars, row);
       el_vars::set_skip_free(vars, row, "build_parallel_for_ir");

@@ -3708,6 +3708,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         xs = pattern_bind(vars, rn, ir::TyVector { inner: rt, dep: [] }, names);
         el_vars::set_defined(vars, xs);
         if e.first_pass {
+          // (`subrule_run` mints the answer and its element on this pass too.)
+          el_vars::set_defined(vars, el_vars::create_unique(vars, "rule_x", rt));
+          el_vars::set_defined(vars, el_vars::create_unique(vars, "rule_elm", ir::TyReference { n: el_ex_substitute::type_def_nr(e, rt), dep: [] }));
           base = osg;
           seg_names = [];
           seg_pats = [];
