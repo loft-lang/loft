@@ -1117,7 +1117,9 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
     el_ex_literal::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
   }
-  w = el_vars::work_ref_p2(vars, wt);
+  home = vars.literal_home;
+  vars.literal_home = -1;
+  w = if home >= 0 { home } else { el_vars::work_ref_p2(vars, wt) };
   list = el_ex_into::object_fields(e, vars, w, d, fields);
   if list == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

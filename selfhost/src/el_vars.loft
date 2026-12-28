@@ -656,6 +656,8 @@ pub struct Vars {
   pub retype_to: vector<ir::TypeT>,
   // The bind `object_into` builds into declares its local (`assignment`'s `declaring`).
   pub bind_declares: boolean = false,
+  // The local a record literal read next is built in, in place of a buffer of its own; -1 for none.
+  pub literal_home: integer = -1,
   // The local whose binding the slice bind being lowered STARTS (`binding_starts`), or -1.
   pub bind_starts: integer = -1,
   // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:

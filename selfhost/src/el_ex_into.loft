@@ -3658,7 +3658,12 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     vars.expect_node = fe;
     vars.expect = if el::def(e, sd).def_type == el::DT_ENUM { ir::TyEnum { n: sd, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } };
   }
+  // An element's literal writes its fields into the element temp itself: no buffer is made for it.
+  if elm >= 0 && !e.first_pass && sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT && el_ex_base::struct_literal_def(e, fe) == sd && match e.p.nodes[fe] { SStructLit { base: ehb } => ehb == null, _ => false } {
+    vars.literal_home = elm;
+  }
   x = el_ex_assign::expression(e, vars, fe);
+  vars.literal_home = -1;
   ol_stage = if arm_ol_place { vars.lit_stage } else { [] };
   ol_decl = if arm_ol_place { vars.lit_declined } else { "" };
   if arm_ol_place && ol_decl != "" {
@@ -3856,7 +3861,9 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
         steps += [el_ex_base::rename_var(op, w, elm)];
       }
     }
-    el_vars::unregister_work_ref(vars, w);
+    if w != elm {
+      el_vars::unregister_work_ref(vars, w);
+    }
     return ir::NdInsert { items: steps };
   }
   plain = bl.name == "Object" && w >= 0 && made >= 0;
