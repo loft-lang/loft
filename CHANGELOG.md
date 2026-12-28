@@ -936,6 +936,10 @@ one arm and builds it from a template in a later one no longer stops with "a sto
 element of an outer list left a copy behind (#3214), and two arms that each had a text of the same name
 could end the program on the interpreter (#3215).
 
+**Two arms of a `parallel { }` block may each give one name a closure in a loop.**  Since the daily
+builds of 28 December such a program ended with "a store was freed twice" (#3336).  And arms that kept many elements
+of one outer collection in closures ended a compiled program with a crash (#3337).
+
 **Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
 when two of them did (#3230).
 
