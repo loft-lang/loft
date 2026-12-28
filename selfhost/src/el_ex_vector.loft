@@ -264,8 +264,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if x.tp is TyText && match el_ir::unspan(x.code) { NdVar { n: tpv } => starts_with(el_vars::label(vars, tpv), "__tp_"), _ => false } {
     x = ex(x.code, el_types::without_deps(x.tp));
   }
-  is_coord_slice = len(lo) == 1 && e.p.nodes[lo[0]] is STupleLit;
-  if x.tp is TyTrie || (x.tp is TyRadix && is_coord_slice) {
+  if x.tp is TyTrie || (x.tp is TyRadix && coordinate_range(e, n, lo)) {
     return keyed_slice(e, vars, x, lo, hi, null);
   }
   if bound && el_types::base(x.tp) is TyVector {
@@ -1152,6 +1151,13 @@ fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
   false
 }
 
+// `@FR-Slice-Box`: is the range written at index `n`, which begins at `lo`, one between points of a
+// spatial, `s[(x1, y1)..(x2, y2)]`?  The syntax tree marks it and keeps the points' coordinates.
+fn coordinate_range(e: el::El, n: integer, lo: vector<integer>) -> boolean {
+  marked = match e.p.nodes[n] { SIndex { spatial } => spatial, _ => false };
+  marked || (len(lo) == 1 && e.p.nodes[lo[0]] is STupleLit)
+}
+
 fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
   bt = el_types::base(x.tp);
   if !(bt is TySorted || bt is TyIndex || bt is TyHash || bt is TyRadix) {
@@ -1224,6 +1230,8 @@ pub fn linked_vector(t: ir::TypeT) -> ir::TypeT {
 
 #long "inherited"
 pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vector<integer>, ranged: boolean, hi: vector<integer> = [], limit: integer? = null) -> Ex {
+  // (Read before the collection is: elaborating that moves the site.)
+  written = vars.site;
   if c == null || len(keys) == 0 {
     el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1260,12 +1268,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       return ex(ir::NdNull, ir::TyNever);
     }
   }
-  is_coord_range = len(keys) == 1 && e.p.nodes[keys[0]] is STupleLit || (len(keys) > 1 && limit != null && len(hi) == 0) || match e.p.nodes[vars.site] { SIndex { spatial: sp } => sp, _ => false };
-  if ranged && (x.tp is TyTrie || (x.tp is TyRadix && is_coord_range)) {
+  if ranged && (x.tp is TyTrie || (x.tp is TyRadix && coordinate_range(e, written, keys))) {
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
   if ranged && limit == null {
-    inc_idx = match e.p.nodes[vars.site] { SIndex { inclusive: inc0 } => inc0, _ => false };
+    inc_idx = match e.p.nodes[written] { SIndex { inclusive: inc0 } => inc0, _ => false };
     krs2 = keyed_range_slice(e, vars, x, at, keys, hi, inc_idx);
     if krs2 != null {
       return krs2!;

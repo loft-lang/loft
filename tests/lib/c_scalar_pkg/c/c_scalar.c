@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Jurjen Stellingwerff
  * SPDX-License-Identifier: LGPL-3.0-or-later
  *
- * The native part of `c_scalar_pkg`: four C functions behind `#c` declarations.  The
+ * The native part of `c_scalar_pkg`: six C functions behind `#c` declarations.  The
  * values are the oracles the package's tests assert (tests/answer.loft). */
 #include <math.h>
 #include <stdint.h>
@@ -13,6 +13,18 @@ int64_t ns_answer(void) {
 /* -1: the value that makes an integer-width mismatch visible, as 4294967295. */
 int64_t ns_sentinel(void) {
     return -1;
+}
+
+/* The low 16 and 8 bits of `x`, as a signed number: results narrower than `int`, which a machine
+ * hands back in a register whose upper half means nothing. */
+short ns_low16(unsigned int x) {
+    int low = (int) (x & 0xffffu);
+    return (short) (low > 32767 ? low - 65536 : low);
+}
+
+signed char ns_low8(unsigned int x) {
+    int low = (int) (x & 0xffu);
+    return (signed char) (low > 127 ? low - 256 : low);
 }
 
 /* Writes 100, 101, … into the `n` elements loft hands over. */
