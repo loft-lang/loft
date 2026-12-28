@@ -637,6 +637,14 @@ impl Scopes<'_> {
         // #316 — capture BEFORE put_scope below: an ownership-transition free
         // only applies to a REassignment.
         let was_in_scope = self.var_scope.contains_key(&v);
+        let lifts_in_scope: Vec<u16> = self
+            .lift_viewers
+            .get(&v)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|l| self.var_scope.contains_key(l))
+            .collect();
         // Read before the retirement below clears it: a generator handle moved into a
         // container (loft#1585) is the container's, and its rebind must not free it.
         let handle_moved = self.drop_transferred.contains(&v);
@@ -2466,6 +2474,16 @@ impl Scopes<'_> {
                     v_set(v, Value::Null),
                 )
             }));
+        }
+        // `@FR-H-Read` — the let-go below may read a lift that the value computed after it writes
+        // for the first time (`r = if c { make(1) ?? return … }`), a slot nothing has written: such
+        // a lift, in no scope yet, is null from its scope's head.
+        // `LOFT_NO_LET_GO_ENTRY_INIT=1` leaves the read as it was.
+        if transition_free.is_some()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LET_GO_ENTRY_INIT").is_some())
+        {
+            let unwritten = lifts.iter().filter(|l| !lifts_in_scope.contains(l));
+            self.entry_inits.extend(unwritten.copied());
         }
         // #316 — the ownership-transition free runs FIRST: before the dep
         // inits, the hoisted RHS preamble, and the Set itself, so the owned

@@ -192,7 +192,7 @@ validation, returning `Other` on refused paths and `NotFound` when the path is a
 | `exists(path: text) -> boolean` | Returns `true` if the path exists. |
 | `exists(self: const File) -> boolean` | Method form: `f.exists()` or `exists(f)`. |
 | `delete(path: text) -> FileResult` | Removes a file. |
-| `move(from: text, to: text) -> FileResult` | Renames or relocates a file. |
+| `move(from: text, to: text, over: boolean = false) -> FileResult` | Renames or relocates a file. An existing destination is refused with `Other`; `over: true` replaces an existing file in one step, so a stop leaves the old contents or the new ones. A directory is not replaced and replaces nothing. To save safely, write a file beside the old one, then move it over. |
 | `mkdir(path: text) -> FileResult` | Creates a single directory level. |
 | `mkdir_all(path: text) -> FileResult` | Creates a directory and all missing parents. |
 | `rmdir(path: text) -> FileResult` | Removes an EMPTY directory; `NotEmpty` when it still holds entries. A recursive removal is the caller's walk — `list_dir`, `delete`, then `rmdir` deepest-first. |

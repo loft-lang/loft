@@ -731,8 +731,14 @@ impl Scopes<'_> {
             &mut left,
             &mut materialised,
         );
+        // Nor does it borrow a `??` temp an arm hands back (`f(a) ?? r(2)`, `r` a function value):
+        // named as borrowed, the binding's own copy was released by nothing
+        // (`LOFT_NO_KEYED_JOIN_OWNS=1` names it).
         if keyed {
             called.clear();
+            if !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_JOIN_OWNS").is_some()) {
+                viewed.clear();
+            }
         }
         // Each `__lift_N = a` is a whole-value copy the collector never saw when it first ran
         // (the lift is built after it), so the drop moves here by the same rule — and PER PATH

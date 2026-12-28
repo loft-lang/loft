@@ -820,10 +820,19 @@ impl Parser {
         let pending = std::mem::take(&mut self.pending_tuple_args);
         for (context, callee, index, local) in pending {
             let d = self.data.def_nr(&callee);
-            if d == u32::MAX {
-                continue;
-            }
-            let Some(param) = self.data.def(d).attributes().get(index) else {
+            // (A name with several definitions: one that links the argument is enough, since the
+            // choice between them may be made at run time, loft#3259.)
+            let callees = if d == u32::MAX {
+                self.data
+                    .overload_routines(callee.strip_prefix("n_").unwrap_or(&callee))
+            } else {
+                vec![d]
+            };
+            let Some(param) = callees
+                .iter()
+                .filter_map(|&c| self.data.def(c).attributes().get(index))
+                .find(|p| d != u32::MAX || matches!(p.typedef.base(), Type::RefVar(_)))
+            else {
                 continue;
             };
             let mut record_elems = None;
@@ -1798,14 +1807,15 @@ impl Parser {
                     || label.starts_with("__par_linked_w_")
                     || label.starts_with("__par_narrow_w_"));
             // The ninth: a function VALUE's twin (`Parser::fn_value_def`) — of an out-of-line
-            // place return (`__pv_<fn>`), or the value body of a borrowing return (`__vb_<fn>`).
+            // place return (`__pv_<fn>`), the value body of a borrowing return (`__vb_<fn>`), or the
+            // small function that leaves parameters to their defaults (`__fit<n>_<fn>`).
             // Pass-2-only by design: whether the callee hands back a child's slot, or borrows a
             // parameter, is decided where its body is parsed, which pass 1 may not have reached
             // at the value's site.  Name-keyed, idempotent, at the end.
             let lazy_place_value_twin = matches!(dt, DefType::Function)
                 && matches!(
                     self.data.def(d as u32).synthetic(),
-                    Some("place_value_twin" | "value_body")
+                    Some("place_value_twin" | "value_body" | "fitted_function")
                 );
             // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
             // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive

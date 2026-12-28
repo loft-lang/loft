@@ -769,6 +769,10 @@ pub struct FnSources {
     pub plain: bool,
     /// A value with a closure and no name of its own: a capturing lambda, a call's answer.
     pub unnamed: bool,
+    /// The functions named or built.
+    pub made: Vec<u32>,
+    /// A value whose function the text does not say: a call's answer, an element, a field.
+    pub opaque: bool,
 }
 
 /// One place of `Function::place_literals`: the byte offset the place starts at (`ANY_FIELD`
@@ -5334,6 +5338,18 @@ impl Function {
             );
             return;
         }
+        let cure = data.fewer_parameters_cure(type_def, var_tp);
+        if !cure.is_empty() {
+            diagnostic!(
+                lexer,
+                Level::Error,
+                "Variable '{}' cannot change type from {} to {}{cure}",
+                self.name(var_nr),
+                data.written_type_name(var_tp),
+                data.written_type_name(type_def)
+            );
+            return;
+        }
         diagnostic!(
             lexer,
             Level::Error,
@@ -7984,9 +8000,20 @@ impl Function {
                 entry.named.push(n);
             }
         }
+        for d in given.made {
+            if !entry.made.contains(&d) {
+                entry.made.push(d);
+            }
+        }
         entry.binds += 1;
+        entry.opaque |= given.opaque;
         entry.plain |= given.plain;
         entry.unnamed |= given.unnamed;
+    }
+
+    /// Fn local `fn_ref` is handed on by `&`: it may hold any function.
+    pub fn note_linked_fn(&mut self, fn_ref: u16) {
+        self.fn_sources.entry(fn_ref).or_default().opaque = true;
     }
 
     /// What the assignments of `fn_ref` so far may have given it.

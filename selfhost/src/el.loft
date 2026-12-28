@@ -57,11 +57,33 @@ pub struct Capture {
   pub name: text,
   pub tp: ir::TypeT,
   pub held_d: integer = -1,
+  // `@FR-F-Default-Held`: the functions a captured fn local may hold; empty where that is not known.
+  pub made: vector<integer> = [],
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
   pub linked: boolean = false,
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false
+}
+
+// `@FR-F-Default-Fit` — function `made` stands for `of` where a type with `named` parameters is written.
+pub struct Fitted {
+  pub of: integer,
+  pub named: integer,
+  pub made: integer
+}
+
+// `@FR-F-Default-Held` — a call through a variable that left the arguments `from..till` out, given the
+// defaults of function `given` (`el_held_defaults`): the function it is read in, the one around it once
+// a lambda's captured call moves out; the variable there, and its name.
+pub struct HeldDefault {
+  pub frame: integer,
+  pub v: integer,
+  pub name: text,
+  pub given: integer,
+  pub from: integer,
+  pub till: integer,
+  pub at: integer
 }
 
 // `CaptureProofs::reads` (`@FR-N-Guard`): a capture read on pass 2, as the read of its record's
@@ -849,6 +871,11 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  // `@FR-F-Default-Held` (`el_held_defaults`): the calls through a variable given a default, held
+  // against all the variable may hold at the end of its body.
+  pub held_defaults: vector<HeldDefault> = [],
+  // `@FR-F-Default-Fit` (`el_fitted_functions`): the small functions made so far.
+  pub fitted: vector<Fitted> = [],
   // `@FR-L-FnNested`: the name the nested `fn` about to be read calls itself by, "" for a lambda.
   pub own_fn_name: text = "",
   // `@FR-L-CapSelf`: the targets of the assignments being read, innermost last.
@@ -1579,6 +1606,15 @@ pub fn pending_import_names(el: El, name: text) -> boolean {
 pub fn source_nr(el: El, source: integer, name: text) -> integer {
   e = el.names[key(source, name)];
   if e == null { -1 } else { e.nr }
+}
+
+// `name` reads as definition `nr` in the current source.
+pub fn bind_name(el: El, name: text, nr: integer) {
+  k = key(el.source, name);
+  if el.names[k] == null {
+    el.names += [DefName { key: k, nr: nr }];
+    note_source_key(el, el.source, name);
+  }
 }
 
 fn note_source_key(el: El, source: integer, name: text) {

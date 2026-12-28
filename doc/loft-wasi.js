@@ -252,6 +252,8 @@
         const path = under(dirfd, ptr, len);
         if (path === null) return BADF;
         if (pageFS.exists(path)) return EXIST;
+        const parent = path.substring(0, path.lastIndexOf('/')) || '/';
+        if (!pageFS.isDirectory(parent)) return pageFS.exists(parent) ? NOTDIR : NOENT;
         pageFS.mkdir(path);
         persist();
         return 0;
@@ -270,8 +272,8 @@
         const path = under(dirfd, ptr, len);
         if (path === null) return BADF;
         if (!pageFS.isDirectory(path)) return pageFS.exists(path) ? NOTDIR : NOENT;
-        if (pageFS.readdir(path).length) return NOTEMPTY;
-        pageFS.delete(path);
+        if (path === '/' || pageFS.readdir(path).length) return NOTEMPTY;
+        pageFS.rmdir(path);
         persist();
         return 0;
       },
@@ -281,6 +283,8 @@
         const to = under(toFd, toPtr, toLen);
         if (from === null || to === null) return BADF;
         if (!pageFS.exists(from)) return NOENT;
+        // The page's files move; a directory does not, and is not replaced by a file.
+        if (pageFS.isDirectory(from) || pageFS.isDirectory(to)) return ISDIR;
         pageFS.move(from, to);
         persist();
         return 0;

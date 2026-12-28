@@ -3961,7 +3961,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       };
       if whole {
         stmt(x, w, inner, ind);
-      } else {
+      } else if !(loop_shape::unspan(inner) is NdNull) {
+        // (A dropped `null` has nothing to run and no type to ask for.)
         dropped(x, w, inner, ind);
       }
     },

@@ -30,6 +30,7 @@ use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
+use el_held_defaults;
 use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
@@ -1147,6 +1148,7 @@ fn fn_value_name(vars: el_vars::Vars, v: integer) -> text {
 
 #long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
+  site = vars.call_tok;
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
   rt = ir::TyVoid;
@@ -1190,7 +1192,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // handed to a function does — `hint_lambda`: the value's parameter list answers the same
     // question a named function's attribute does, loft#1280.)
     lpt = el_types::base(pts[len(given)] ?? ir::TyVoid);
-    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, _ => false } {
+    if lpt is TyFunction && match e.p.nodes[ae!] { SLambda { short: lsh } => lsh, SName { } => true, _ => false } {
       vars.lambda_node = ae!;
       vars.lambda_hint = lpt;
     }
@@ -1255,6 +1257,20 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     list += [c!];
+  }
+  // `fill_held_defaults` (`@FR-F-Default-Held`): the arguments left out are the function's defaults.
+  written = if e.first_pass { given } else { [for g in given { ex(list[g#index] ?? g.code, g.tp) }] };
+  for x in el_held_defaults::fill(e, vars, v, fn_value_name(vars, v), len(pts), written, site) {
+    if x#index < len(given) {
+      if !e.first_pass {
+        list[x#index] = x.code;
+      }
+      continue;
+    }
+    given += [x];
+    if !e.first_pass {
+      list += [stored(e, vars, x, pts[len(list)] ?? ir::TyVoid) ?? x.code];
+    }
   }
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
   // borrow; a record answered through a parameter that names none borrows its record arguments'

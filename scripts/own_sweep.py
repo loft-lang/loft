@@ -101,9 +101,9 @@ def red_identity(line):
     return RED_VOLATILE.sub(lambda m: m.group(1) + "N" if m.group(1) else "#N", line)
 # Which checker kinds answer a runtime fault kind: a CAUGHT whose findings answer none of the
 # run's faults is a coincidence, and `matched` says so.
-ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
+ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end", "unwritten-read"},
            "wrong": {"out-of-scope", "use-after-end", "copied-lease", "reset-read", "hook-lost", "null-buffer",
-                     "read-emptied"},
+                     "read-emptied", "unwritten-read"},
            "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free",
                        "parameter-answer"},
            # A bind the C writer lowered unlike the IR's decision (`store-diverge`,

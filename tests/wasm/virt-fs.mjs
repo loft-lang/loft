@@ -304,6 +304,8 @@ export class VirtFS {
     to = this.resolve(to);
     const srcNav = this._navigate(from);
     if (!srcNav || srcNav.node === undefined) throw new Error(`move: source not found: ${from}`);
+    // A file moved to where it lies stays: put there and then deleted, it would be gone.
+    if (from === to) return;
 
     const dstParent = to.substring(0, to.lastIndexOf('/')) || '/';
     this._mkdirAllInternal(dstParent);

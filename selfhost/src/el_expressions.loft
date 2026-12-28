@@ -52,6 +52,18 @@ use el_ex_deliver_exit;
 use el_ex_substitute;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
+
+// `boxed_tail_built`, or an arm that hands nothing on as it stands.
+pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
+  built = boxed_tail_built(e, vars, n, w, td);
+  // (An arm whose every path returns — `1 => { if j == 3 { return (5, "five"); } else { return
+  // (6, "six"); } }` — answers through those, each already a record of its own, `@FR-C-Never`.)
+  if built == null && el_ex_deliver_exit::leaves_on_every_path(n) && len([for x in el_ex_deliver_exit::returns_in(n) if !built_into_record(x) { 1 }]) == 0 {
+    return n;
+  }
+  built
+}
+
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
 // into the work ref `w` of the `__tuple<…>` record `td` — through an `if`'s arms and a block's
 // tail; a tuple literal's members, or a tuple local's read member by member (a leaf that is a
@@ -59,7 +71,7 @@ use el_ex_substitute;
 // (`synthetic_tuple_return`).  Null for a leaf that is neither, or a member that is no plain
 // scalar, text or record.
 #long "inherited"
-pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
+fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
   owned = ir::TyReference { n: td, dep: [w] };
   match n {
     NdSpan { pos, inner } => {
@@ -2107,6 +2119,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
 // calls, the first is renamed (`Rename`) and the others stay work refs of their own: the buffer
 // is bound by then, and the tail reads it (`SkipJoinArm`).
 pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: ir::Node) -> integer {
+  // (An arm that leaves the function on every path hands the join nothing, `@FR-C-Never`: it
+  // stands aside as a `null` arm does.)
+  if diverges(n) {
+    return -2;
+  }
   match n {
     NdSpan { pos: _, inner } => arms_rename_candidate(e, vars, code, inner),
     NdIf { cond: _, t, f } => {
@@ -2489,8 +2506,12 @@ pub fn step_arms(e: el::El, n: ir::Node) -> ir::Node? {
 
 // Is every arm of a `match` a record of its own: a literal in its work ref, or a call that builds
 // into a work ref it is handed (`rec(ns, l, k)`), discharged or not (`made(2)!`, loft#3077)?  Each
-// is handed up as it is.
+// is handed up as it is.  An arm that leaves the function on every path hands the join nothing
+// (`@FR-C-Never`), and is no answer to ask about.
 fn built_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if diverges(n) {
+    return true;
+  }
   match n {
     NdSpan { pos: _, inner } => built_arms_answer(e, vars, inner),
     NdIf { cond: _, t, f } => built_arms_answer(e, vars, t) && built_arms_answer(e, vars, f),

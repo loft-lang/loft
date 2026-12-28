@@ -3541,7 +3541,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   if boxed_td >= 0 {
     db_tp_b = el::def(e, boxed_td).known_type;
     ops = [el_ir::v_set(acc, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: acc }, ir::NdInt { n: db_tp_b }])];
-    tfs_b = el_ex_object::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, types[1]!, "tuple_field_set");
+    // (A call answers its tuple as a record; the fitted initial value is its members.)
+    init_tp = if !heap_acc && el_types::base(types[1]!) is TyReference { ir::TyTuple { elems: boxed_elems } } else { types[1]! };
+    tfs_b = el_ex_object::tuple_field_set(e, vars, boxed_elems, ir::NdVar { n: acc }, 0, init_code, init_tp, "tuple_field_set");
     if tfs_b == null {
       el::refuse(e, "a `reduce` into an unsupported tuple accumulator");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3561,7 +3563,10 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     vdb = el_vars::work_vec_db(vars, ir::TyReference { n: vrows.main_def, dep: [] });
     el_vars::set_skip_free(vars, vdb, "parse_reduce");
     el_vars::mark_inline(vars, vdb, "parse_reduce");
+    // `@FR-H-Alloc` — the mint reads the handle it fills (a null one is given a store), so it is null
+    // first: a generic's instance has no preamble that would make it so.
     ops = [
+      el_ir::v_set(vdb, el::cl(e, "OpNullRefSentinel", [])),
       el::cl(e, "OpDatabase", [ir::NdVar { n: vdb }, ir::NdInt { n: vrows.main_known }]),
       el_ir::v_set(acc, el::cl(e, "OpGetField", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, vrows) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: vdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),

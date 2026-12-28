@@ -1268,8 +1268,12 @@ impl Parser {
     }
 
     /// `@FR-Op-EnumNum` — the cure a refusal appends when a plain enum stands where a number
-    /// is expected: `as` the number type, which takes the variant number.  Empty otherwise.
+    /// is expected: `as` the number type, which takes the variant number; for a function value,
+    /// [`crate::data::Data::fewer_parameters_cure`].  Empty otherwise.
     pub(crate) fn enum_number_cure(&self, from: &Type, to: &Type) -> String {
+        if matches!(from.base(), Type::Function(..)) {
+            return self.data.fewer_parameters_cure(from, to);
+        }
         let from = from.peel_link();
         if !matches!(from.base(), Type::Enum(_, false, _))
             || !matches!(to.base(), Type::Integer(..) | Type::Float | Type::Single)

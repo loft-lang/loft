@@ -120,6 +120,7 @@
 @STD-010	tests/scripts/562-file-read-missing-null.loft:10	test	https://github.com/loft-lang/loft/blob/main/tests/scripts/562-file-read-missing-null.loft#L10
 @STD-011	tests/scripts/946-stdlib-file-worked-examples.loft:15	test_lines_normalises_crlf	https://github.com/loft-lang/loft/blob/main/tests/scripts/946-stdlib-file-worked-examples.loft#L15
 @STD-012	tests/scripts/946-stdlib-file-worked-examples.loft:30	test_fileresult_classifies_a_mutation	https://github.com/loft-lang/loft/blob/main/tests/scripts/946-stdlib-file-worked-examples.loft#L30
+@STD-013	tests/scripts/946-stdlib-file-worked-examples.loft:52	test_a_save_is_replaced_in_one_step	https://github.com/loft-lang/loft/blob/main/tests/scripts/946-stdlib-file-worked-examples.loft#L52
 @TIM-001	tests/fixtures/libs/time/tests/03-worked-examples.loft:33	test_a_reminder_three_days_before_a_deadline	https://github.com/loft-lang/loft-libs-game/blob/main/tests/fixtures/libs/time/tests/03-worked-examples.loft#L33
 @TIM-002	tests/fixtures/libs/time/tests/03-worked-examples.loft:72	test_a_date_the_user_typed	https://github.com/loft-lang/loft-libs-game/blob/main/tests/fixtures/libs/time/tests/03-worked-examples.loft#L72
 @TIM-003	tests/fixtures/libs/time/tests/03-worked-examples.loft:124	test_how_long_ago_was_this	https://github.com/loft-lang/loft-libs-game/blob/main/tests/fixtures/libs/time/tests/03-worked-examples.loft#L124
