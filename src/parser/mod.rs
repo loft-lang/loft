@@ -4809,10 +4809,23 @@ pub(crate) fn find_written_vars(
     written: &mut crate::fxhash::FxHashSet<u16>,
     callee_cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
 ) {
+    find_written_vars_by(code, data, vars, written, &mut |callee| {
+        callee_param_writes(callee, data, callee_cache)
+    });
+}
+
+/// [`find_written_vars`], what a called function writes answered by `callee_writes`.
+pub(crate) fn find_written_vars_by(
+    code: &Value,
+    data: &Data,
+    vars: &crate::variables::Function,
+    written: &mut crate::fxhash::FxHashSet<u16>,
+    callee_writes: &mut dyn FnMut(u32) -> Vec<bool>,
+) {
     match code {
         Value::Set(v, body) => {
             written.insert(*v);
-            find_written_vars(body, data, vars, written, callee_cache);
+            find_written_vars_by(body, data, vars, written, callee_writes);
         }
         Value::Call(fn_nr, args) => {
             let def = data.def(*fn_nr);
@@ -4838,7 +4851,7 @@ pub(crate) fn find_written_vars(
                 if i == 1 && second_arg_write {
                     collect_vars_in(arg, written);
                 }
-                find_written_vars(arg, data, vars, written, callee_cache);
+                find_written_vars_by(arg, data, vars, written, callee_writes);
             }
             // the callee may mutate one of its by-value parameters
             // through a field write (e.g. `fn add(self: Box, x) { self.items += [x] }`).
@@ -4851,9 +4864,9 @@ pub(crate) fn find_written_vars(
             // the hoisted-preamble path) still propagate the mutation to
             // their root var.
             if !data.is_native_callee(*fn_nr) {
-                let callee_writes = callee_param_writes(*fn_nr, data, callee_cache);
+                let writes = callee_writes(*fn_nr);
                 for (i, arg) in args.iter().enumerate() {
-                    if i < callee_writes.len() && callee_writes[i] {
+                    if i < writes.len() && writes[i] {
                         collect_vars_in(arg, written);
                     }
                 }
@@ -4874,7 +4887,7 @@ pub(crate) fn find_written_vars(
                 {
                     collect_vars_in(arg, written);
                 }
-                find_written_vars(arg, data, vars, written, callee_cache);
+                find_written_vars_by(arg, data, vars, written, callee_writes);
             }
         }
         Value::Block(block) | Value::Loop(block) => {
@@ -4886,33 +4899,33 @@ pub(crate) fn find_written_vars(
                 collect_write_roots(receiver, data, written);
             }
             for item in &block.operators {
-                find_written_vars(item, data, vars, written, callee_cache);
+                find_written_vars_by(item, data, vars, written, callee_writes);
             }
         }
         Value::Insert(list) => {
             for item in list {
-                find_written_vars(item, data, vars, written, callee_cache);
+                find_written_vars_by(item, data, vars, written, callee_writes);
             }
         }
         Value::If(cond, then, els) => {
-            find_written_vars(cond, data, vars, written, callee_cache);
-            find_written_vars(then, data, vars, written, callee_cache);
-            find_written_vars(els, data, vars, written, callee_cache);
+            find_written_vars_by(cond, data, vars, written, callee_writes);
+            find_written_vars_by(then, data, vars, written, callee_writes);
+            find_written_vars_by(els, data, vars, written, callee_writes);
         }
         Value::Return(v) | Value::Drop(v) => {
-            find_written_vars(v, data, vars, written, callee_cache);
+            find_written_vars_by(v, data, vars, written, callee_writes);
         }
         // T1.5: TuplePut writes to the ref-tuple variable via its element assignment.
         Value::TuplePut(var_nr, _, inner) => {
             written.insert(*var_nr);
-            find_written_vars(inner, data, vars, written, callee_cache);
+            find_written_vars_by(inner, data, vars, written, callee_writes);
         }
         Value::Iter(_, create, next, extra) => {
-            find_written_vars(create, data, vars, written, callee_cache);
-            find_written_vars(next, data, vars, written, callee_cache);
-            find_written_vars(extra, data, vars, written, callee_cache);
+            find_written_vars_by(create, data, vars, written, callee_writes);
+            find_written_vars_by(next, data, vars, written, callee_writes);
+            find_written_vars_by(extra, data, vars, written, callee_writes);
         }
-        Value::Span(b) => find_written_vars(&b.1, data, vars, written, callee_cache),
+        Value::Span(b) => find_written_vars_by(&b.1, data, vars, written, callee_writes),
         _ => {}
     }
 }
