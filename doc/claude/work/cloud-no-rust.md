@@ -5,6 +5,10 @@ How to work, offer and claim: [README.md](README.md).
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
+**First**: `loft self-update`, the checking build, the list of the tests inside `src/` and the cure of #3002 stand
+on your branch as whole commits, but none carries the line `Ready-to-merge:`, so none is merged.  Put that line in
+the newest commit up to which everything is finished; what is still open may follow after it.
+
 | Order | Work | Done when |
 |---|---|---|
 | 1 | **Offer what is finished.**  Your last commits (`loft self-update`, a checking build that stops, #3353) look complete and have no `Ready-to-merge:` line | the line is there, or the message says what is missing |
