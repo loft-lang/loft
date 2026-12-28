@@ -21,7 +21,7 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q6 | The advice of P7-Q5 uses the code `match-scalar-hole` | the same code | keep: one cure, and a code is a frozen surface |
 | P7-Q7 | `w: A \| B => …` | `w` is the value, whichever alternative matched | keep |
 | P7-Q8 | `A \| w: B => …`, and a name inside only one of several nested alternatives | refused: the name would be unbound in the other | keep |
-| P7-Q9 | Arms that split a variant by its fields: `Pin { c: R }`, `Pin { c: G }`, no `_` | refused as "missing: Pin", as ruled for C8 | reopen C8 and count them: Rust and OCaml do, and the row is C6 and C17 of the [bar](../../bars/OCAML_BAR_PATTERNS.md) |
+| P7-Q9 | Arms that split a variant by its fields: `Pin { c: R }`, `Pin { c: G }`, no `_` | counted together, as tuples and structs are; a value left out is named, `missing: Pin { c: Green }` (`(M-Total)`) | decided by the owner; C6 and C17 of the [bar](../../bars/OCAML_BAR_PATTERNS.md) |
 
 ## Values that may be absent
 
@@ -30,9 +30,9 @@ with no answer stays as it is today.  Part of [p7-match-completeness.md](p7-matc
 | P7-Q10 | A list whose items are `S?`, also from a comprehension or a `map` | `vector<S?>` | keep |
 | P7-Q11 | A list whose first item is `S` and a later one `S?` | `vector<S>`, with a warning at the later item | keep: the first item sets the type everywhere |
 | P7-Q12 | A block that ends in a local of type `S?` | answers `S?` | keep |
-| P7-Q13 | A default after a value that is always there: `f()! ?? d`, `S { … } ?? d`, `[1, 2] ?? d` | accepted in silence; the default never runs | add an advice: the code reads as if the value could be absent |
-| P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | null, in silence; the same with a parameter `t` warns, but not after `t += "x"` | warn there too, as `(N-Store)` says; it is new noise in programs that compile clean today |
-| P7-Q15 | `r + f()` where `r: text?` is null and `f` does something | `f` does not run, where it does run for `integer?` and for `r += f()` | run it: an operand of `+` is evaluated whatever the other holds |
+| P7-Q13 | A default after a value that is always there: `f()! ?? d`, `S { … } ?? d`, `[1, 2] ?? d` | warned, `redundant-coalesce`; a default behind a plain call stays silent, since it can still run | decided: warn (`(N-Coal)`) |
+| P7-Q14 | `fn f() -> text { c: text? = null; c }`: a `text?` local answered where `text` is declared | warned, as `return c;` and an `integer?` are; a parameter after `t += "x"` too | decided: warn (`(N-Store)`) |
+| P7-Q15 | `r + f()` where `r: text?` is null and `f` does something | `f` runs, and the sum is null | decided: run it (`(E-Left)`) |
 
 ## Open work
 

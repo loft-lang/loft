@@ -1843,6 +1843,9 @@ pub struct Parser {
     expr_not_null: bool,
     /// The field name for the most recently parsed `not null` field access (for diagnostics).
     expr_not_null_name: String,
+    /// Where the token after the last list literal starts, any `(…)` around the literal
+    /// included: a `??` that stands there has the whole literal as its subject.
+    list_literal_end: (u32, u32),
     /// The struct attribute the most recently parsed `fn(…)` FIELD read came from —
     /// `(struct def_nr, attribute index)`.
     ///
@@ -3095,6 +3098,7 @@ impl Parser {
             resolutions: Vec::new(),
             expr_not_null: false,
             expr_not_null_name: String::new(),
+            list_literal_end: (0, 0),
             fn_ref_read_attr: None,
             lambda_counters: HashMap::new(),
             lambdas_named: 0,

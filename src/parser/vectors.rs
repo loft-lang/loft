@@ -578,7 +578,15 @@ impl Parser {
     ) -> Type {
         let mut ls = Vec::new();
         let var_nr = if orig_var == u16::MAX {
-            let v = self.vars.work_text(&mut self.lexer);
+            // `@FR-E-NullArg` — a null operand makes the whole null, so the text built from one
+            // that may be null may itself be absent: typed so, no later operand is written
+            // over the null (`@FR-R-FormatAppend`).
+            let absent = std::iter::once(tp)
+                .chain(parts.iter().map(|(_, t)| t))
+                .find(|t| t.link_nullable());
+            let v = self
+                .vars
+                .work_text_of(absent.unwrap_or(&Type::Boolean), &mut self.lexer);
             let stack = matches!(self.vars.tp(v).base(), Type::RefVar(_));
             ls.push(self.cl(
                 if stack {
@@ -1300,7 +1308,11 @@ impl Parser {
                 if seeding {
                     self.expected = saved_expected;
                 }
+                let holds_list = self.list_literal_end == self.next_token_at();
                 self.lexer.token(")");
+                if holds_list {
+                    self.list_literal_end = self.next_token_at();
+                }
                 t
             }
         } else if self.lexer.peek_token("{") {
@@ -1483,6 +1495,7 @@ impl Parser {
             };
             self.open_literal = open.filter(|_| elem_tp.is_unknown());
             let t = self.parse_vector(elem_tp, val, lit_parent);
+            self.list_literal_end = self.next_token_at();
             // The field half of the post-parse recognition: record it for pass 2, and mint
             // the accumulator pass 2 will build in, so both passes number their temps alike.
             if field_unknown

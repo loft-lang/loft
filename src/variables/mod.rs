@@ -6641,7 +6641,9 @@ impl Function {
     #[track_caller]
     pub fn work_text_of(&mut self, place: &Type, lexer: &mut Lexer) -> u16 {
         let v = self.work_text(lexer);
-        if place.link_nullable() {
+        // One the first pass promoted to the return buffer keeps that type: the promotion
+        // recorded the absence (`mark_nullable_text_buffer`).
+        if place.link_nullable() && !matches!(self.tp(v), Type::RefVar(_)) {
             self.set_type(v, Type::Optional(Box::new(Type::Text(Deps::none()))));
         }
         v

@@ -772,6 +772,17 @@ nothing reads afterwards is reported (`lost-write`).  The warning `variant-overw
 which reported a payload read after its subject got another variant, is gone: that read is right
 now.
 
+**A function that ends in a `text?` where it declares `text` is warned.**  `fn f() -> text { c: text? =
+null; c }` answered null and said nothing, where `return c;` and the same function over `integer`
+were warned.  Test it first, give a default (`c ?? ""`), or declare `-> text?`.
+
+**A default that can never be used is reported.**  In `f()! ?? d`, `(x ?? return 0) ?? d`, `P { n: 1 } ?? d`
+and `[1, 2] ?? d` the value before the `??` is always there: `redundant-coalesce` now says so.  Delete
+the default.  One behind a plain call stays as it was.
+
+**Every part of a text sum runs.**  In `r + f()` with `r: text?` null, `f` was not called, where it was
+for `integer?` and for `r += f()`.  It is called now; the sum is null as before.
+
 ### New
 
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
@@ -902,7 +913,14 @@ eighth faster, removing by an integer key about a tenth, and walks a few percent
 saved in the new form.  A store saved by this release can't be read by an earlier one: that
 release refuses it and says so, rather than reading it wrong.
 
+**Arms that split a variant by its fields count together.**  `match s { Pin { c: Red } => 1, Pin { c: Green }
+=> 2, Dot => 3 }` needs no `_` where `c` has those two values: enum and boolean fields count, as they
+do in a tuple.  A value left out is named: `missing: Pin { c: Green }`.
+
 ### Bug fixes
+
+**A null in a text sum stays null in a compiled program.**  `"a" + t + "{n}"` with `t` null answered `7`
+on `--native`: the number was written over the null (#3368).
 
 **Adding to a text field costs what is added.**  `doc.out += "line"` read the whole text, added to a
 copy of it and wrote it back, so a text built from many small additions took longer for each one.  It

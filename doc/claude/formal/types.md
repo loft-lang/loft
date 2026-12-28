@@ -205,6 +205,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
   elimination (discharge — REQUIRED; there is NO implicit  τ? ⤳ τ: a value leaves `τ?` by
   `??`, `?`, `!` or `match`, and a variable reads as `τ` where a guard proved it, (N-Guard))
   (N-Coal)     Γ ⊢ e ⇒ τ?,  Γ ⊢ d ⇐ τ                ⟹   Γ ⊢ (e ?? d) ⇒ τ
+               An e whose form says it is always there (`f()!`, `x ?? return r`, a struct or a
+               list that is written out) never takes d, and the site is warned
+               (redundant-coalesce); behind a plain call d may still run, so that is silent.
   (N-Default)  Γ ⊢ e ⇒ τ?,  has_default(τ)           ⟹   Γ ⊢ e? ⇒ τ            (@PLN116)
                the TYPE's default discharges:  e?  ≡  e ?? construct_default(τ).
                `has_default(τ)` is a STATIC side-condition — where it fails, `e?` is a
@@ -302,7 +305,8 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                `s[a..b]` — a null index reads null).  Reading a τ? is not storing it: a
                comparison, a null test, a condition, `??`'s subject, `match`, a
                null-transparent callee and an `if` arm meeting its sibling's type
-               (`(N-Join)`) say nothing.
+               (`(N-Join)`) say nothing.  A body that ENDS in a `text?` local is a return of
+               it, whatever buffer holds that local.
                What the warned store WRITES: a local, a parameter, a text slot and a plain-enum
                slot hold the null.  A DENSE slot — a record or struct-enum field or vector
                element, stored inline — has no null to hold, so the null is

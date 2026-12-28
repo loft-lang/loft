@@ -1242,7 +1242,9 @@ pub fn may_be_absent(v: Vars, nr: integer) -> boolean {
 // (`@FR-R-FormatAppend`) reads the type.
 pub fn work_text_of(v: Vars, absent: boolean) -> integer {
   nr = work_text(v);
-  if absent {
+  // One the first pass promoted to the return buffer keeps that type: the promotion recorded the
+  // absence (`nullable_buffer`).
+  if absent && !(tp(v, nr) is TyRefVar) {
     set_type(v, nr, text_as(true));
   }
   nr

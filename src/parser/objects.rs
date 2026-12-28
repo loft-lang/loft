@@ -1422,6 +1422,14 @@ impl Parser {
             } else {
                 let v_nr = self.vars.var(crate::variables::VarName::written(name));
                 t = self.vars.tp(v_nr).depending(v_nr);
+                // `@FR-N-Store`, `@FR-N-Shape` — a `text?` local held in the caller's return
+                // buffer is a plain `&text` by its slot; a read of it is still a `text?`.
+                if self.vars.is_nullable_text_buffer(v_nr)
+                    && !self.at_binding_name()
+                    && let Type::RefVar(inner) = &t
+                {
+                    t = Type::RefVar(Box::new(Type::optional((**inner).clone())));
+                }
                 // @PLN25 DN3 flow-narrowing: proven non-null in this branch → peeled base.
                 if self.narrowed_non_null.contains(&v_nr) {
                     t = proven_present(&t);

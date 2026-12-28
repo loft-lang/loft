@@ -3396,55 +3396,15 @@ impl Parser {
                         } else {
                             orig_var
                         };
-                        // @PLN25 slice (c): nullable LEFT accumulator (`text? + …`) PROPAGATES —
-                        // if the left is null the whole concat is null (people must be aware of
-                        // nulls, not have them silently swept into "\0"/"null"). Build the concat
-                        // into a FRESH work-text off the left, then wrap:
-                        //   if is_not_null(left) { concat } else { null } : text?
-                        // (proven equivalent to `if s==null {null} else {(s??"")+parts}`).
+                        // @PLN25 slice (c): a nullable LEFT operand (`text? + …`) PROPAGATES —
+                        // the append carries a null text on (`@FR-E-NullArg`), so the answer is
+                        // `text?`.  It is one more operand: every other one is still evaluated,
+                        // left to right (`@FR-E-Left`).  The accumulator is a FRESH work text,
+                        // whose dep the type carries: a text return finds its buffer by it.
                         if matches!(&current_type, Type::Optional(inner) if matches!(**inner, Type::Text(_)))
                         {
-                            let base_text = Type::Text(crate::data::Deps::none());
-                            // The null arm must WRITE the null-text sentinel (`OpConvTextFromNull`),
-                            // not a bare `Value::Null` — for a buffer-backed return the bare null
-                            // leaves the return buffer empty and interp reads "" back instead of
-                            // null (the normal `else { null }` flow converts it the same way).
-                            // ADMITTING: this null is the compiler's propagate arm, typed
-                            // `text?` by the `Type::optional` below, not a store the author
-                            // wrote — asked through the store face, @FR-N-Store warned
-                            // *"`null` is stored into a slot of the non-null scalar type
-                            // `text`"* on every `t? + "a"`.
-                            let null_arm = |this: &mut Self| {
-                                let mut n = Value::Null;
-                                this.convert_admitting(&mut n, &Type::Null, &base_text);
-                                n
-                            };
-                            if matches!(code.unspan(), Value::Var(_)) {
-                                // simple var — reading twice is side-effect-free
-                                let mut is_not_null = code.clone();
-                                self.convert(&mut is_not_null, &base_text, &Type::Boolean);
-                                let mut concat = code.clone();
-                                // KEEP parse_append_text's return type — it carries the fresh
-                                // work-text's `frame1` dep, without which the text-return
-                                // conversion sees an empty work-var list and returns null.
-                                let ct =
-                                    self.parse_append_text(&mut concat, &base_text, &ls, u16::MAX);
-                                let n = null_arm(self);
-                                *code = v_if(is_not_null, concat, n);
-                                return Type::optional(ct);
-                            }
-                            // non-trivial left — materialise into a temp to avoid double-eval
-                            let tmp = self.create_unique("_nlhs", &current_type);
-                            let set_tmp = v_set(tmp, code.clone());
-                            let mut is_not_null = Value::Var(tmp);
-                            self.convert(&mut is_not_null, &base_text, &Type::Boolean);
-                            let mut concat = Value::Var(tmp);
-                            let ct = self.parse_append_text(&mut concat, &base_text, &ls, u16::MAX);
-                            let opt = Type::optional(ct);
-                            let n = null_arm(self);
-                            let if_expr = v_if(is_not_null, concat, n);
-                            *code = v_block(vec![set_tmp, if_expr], opt.clone(), "nullable_concat");
-                            return opt;
+                            let ct = self.parse_append_text(code, &current_type, &ls, u16::MAX);
+                            return Type::optional(ct);
                         }
                         return self.parse_append_text(code, &current_type, &ls, effective_orig);
                     } else if matches!(current_type, Type::Vector(_, _)) {
@@ -4883,6 +4843,32 @@ impl Parser {
             if matches!(self.data.def(*d).returned(), Type::Optional(_)))
     }
 
+    /// The start of the lookahead token, as (line, column).
+    pub(crate) fn next_token_at(&self) -> (u32, u32) {
+        let at = self.lexer.peek_pos();
+        (at.line, at.pos)
+    }
+
+    /// Why the subject of the `??` at `at` can never be absent, read from its form
+    /// (`@FR-N-Coal`): `e!`, `e ?? return` and `e ?? panic(…)` have stopped or left on an absent
+    /// `e` (the `ncr` block), and a struct or a list that is written out always exists.  `None`
+    /// for any other form — a plain call, an index or a name may be absent, and its default can
+    /// still run.
+    fn always_there(&self, code: &Value, tp: &Type, at: (u32, u32)) -> Option<&'static str> {
+        match code.unspan() {
+            Value::Block(bl) if bl.name == "ncr" => {
+                Some("an absent value has already stopped or left before it")
+            }
+            Value::Block(bl) if bl.name == "Object" => {
+                Some("a value that is written out is always there")
+            }
+            _ if self.list_literal_end == at && Self::is_collection_literal(code, tp) => {
+                Some("a value that is written out is always there")
+            }
+            _ => None,
+        }
+    }
+
     /// Desugar `lhs ?? ...` — both the plain-default form and the
     /// `?? return ret_expr` early-return form.  Lifted out of
     /// [`Self::handle_operator`] so each shape has its own focused helper.
@@ -4928,7 +4914,9 @@ impl Parser {
         // disagree about which stores are narrowings (loft#1593 sends every `limit(…)` slot
         // through here as well).
         let narrowing_fallback = Self::is_narrowing_int(ctp.base(), var_tp.base());
-        if self.expr_not_null
+        // (`op_pos` is the cursor just past the `??`, two columns wide.)
+        let there = self.always_there(code, ctp, (op_pos.line, op_pos.pos.saturating_sub(2)));
+        if (self.expr_not_null || there.is_some())
             && !self.first_pass
             && !matches!(ctp, Type::Optional(_))
             && !narrowing_fallback
@@ -4936,12 +4924,15 @@ impl Parser {
             && !matches!(ctp.base(), Type::Function(..))
             && !self.call_declares_nullable(code)
         {
+            let why = there.map_or_else(
+                || format!("'{}' is 'not null',", self.expr_not_null_name),
+                |there| format!("{there}, so the"),
+            );
             diagnostic!(
                 self.lexer,
                 Level::Warning,
                 code = "redundant-coalesce",
-                "Redundant null coalescing — '{}' is 'not null', default is never used",
-                self.expr_not_null_name,
+                "Redundant null coalescing — {why} default is never used",
             );
             self.lexer.fix_last(crate::diagnostics::Fix {
                 kind: crate::diagnostics::FixKind::Mechanical,

@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A DEFAULT BEHIND A VALUE THAT IS ALWAYS THERE IS REPORTED (`@FR-N-Coal`, redundant-coalesce).
+// `f()! ?? d` stops on an absent value, `(x ?? return r) ?? d` leaves on one, and a struct or a
+// list that is written out exists, so the default after it never runs.  Each site in `warned` is
+// reported once: a `!` over a call, a parameter, a record and a list; a struct, a variant and a
+// record update; a list, a comprehension and one in parentheses; two in one literal.  Nothing in
+// `silent` is: a plain call, a `map`, an index, a field behind a `!` and a store into a narrow
+// integer (whose default answers a value that does not fit) may all still take the default.
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0 (the control has no such
+//   warning, so the @EXPECT_WARNING lines go unmatched).
+// CHANNEL: the @EXPECT_WARNING lines, and the values.
+// ARMED: LOFT_LEAK_CHECK=1.
+// HOLDS: the values on both builds — the warning changes no answer.
+// @EXPECT_WARNING: Redundant null coalescing — an absent value has already stopped or left before it, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — an absent value has already stopped or left before it, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — an absent value has already stopped or left before it, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — an absent value has already stopped or left before it, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — an absent value has already stopped or left before it, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+// @EXPECT_WARNING: Redundant null coalescing — a value that is written out is always there, so the default is never used
+
+struct P { n: integer, t: text = "a" }
+enum Sh { Pin { w: integer }, Dot }
+struct H { v: vector<integer>, p: P }
+
+fn f(n: integer) -> integer? { if n > 0 { n } else { null } }
+fn fp(n: integer) -> P? { if n > 0 { P { n: n } } else { null } }
+fn fv(n: integer) -> vector<integer>? { if n > 0 { [n] } else { null } }
+fn plain(n: integer) -> P { P { n: n } }
+fn dbl(n: integer) -> integer { n * 2 }
+
+fn left(x: integer?) -> integer { (x ?? return 8) ?? 4 }
+
+fn warned(x: integer?, p: P) -> text {
+  a = f(1)! ?? 5;
+  b = x! ?? 4;
+  c = (fp(2)! ?? P { n: 9 }).n;
+  d = len(fv(3)! ?? [7, 8]);
+  e = P { n: 1 } ?? P { n: 2 };
+  s = Pin { w: 6 } ?? Sh.Dot;
+  g = P { n: 4, ..p } ?? p;
+  h = [1, 2] ?? [3];
+  i = len([for k in 0..3 { k }] ?? [3]);
+  j = len(([1, 2, 3, 4]) ?? [3]);
+  m = H { v: [1] ?? [2, 3], p: P { n: 5 } ?? P { n: 6 } };
+  w = if s is Pin { w } { w } else { 0 };
+  "{a} {b} {c} {d} {e.n} {w} {g.n}{g.t} {len(h)} {i} {j} {len(m.v)} {m.p.n}"
+}
+
+fn silent(v: vector<integer>, big: integer) -> text {
+  a = (plain(1) ?? P { n: 2 }).n;
+  b = len(v.map(dbl) ?? [3]);
+  c = fp(1)!.n ?? 5;
+  d = fv(1)![3] ?? 5;
+  e: u8 = f(big)! ?? 4;
+  g = f(0) ?? 6;
+  "{a} {b} {c} {d} {e} {g}"
+}
+
+fn main() {
+  r = "{left(null)} {left(3)} {warned(7, P { n: 1, t: "z" })}";
+  assert(r == "8 3 1 7 2 1 1 6 4z 2 3 4 1 5", "warned: {r}");
+  q = "{silent([1, 2], 9)}";
+  assert(q == "1 2 1 5 9 6", "silent: {q}");
+}

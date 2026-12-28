@@ -1595,6 +1595,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A text read first into a local bind's destination keeps its own type (`parse_var`'s `into`
   // arm); any other read — a `text?` local's too — borrows the variable (`depending`).
   is_text = t is TyText;
+  // `@FR-N-Store`, `@FR-N-Shape` — a `text?` local held in the caller's return buffer is a plain
+  // `&text` by its slot; a read of it is still a `text?`.
+  if vars.vars[v]!.nullable_buffer {
+    t = match t { TyRefVar { inner: nbi } => ir::TyRefVar { inner: ir::TyOptional { inner: el_types::base(nbi) } }, _ => t };
+  }
   // A local a guard proved present reads as its base (`narrowed_non_null`), and a `&` parameter
   // or link `&τ?` as `&τ` (`@FR-N-Guard`, `proven_present`: the `&` records the route, the proof
   // is about the value).

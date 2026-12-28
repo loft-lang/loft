@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// EVERY OPERAND OF A TEXT `+` RUNS, LEFT TO RIGHT, WHATEVER THE ONE BEFORE IT HOLDS
+// (`@FR-E-Left`): a null operand makes the sum null (`@FR-E-NullArg`) and leaves no later operand
+// out, as `integer? + f()` and `r += f()` have it.  `log` holds the digit of each call in the order
+// it ran, so an operand left out, run twice or run out of order each read differently.
+//
+// @falsified-at: ba163d5d2 — interpret exit 1 -> 0, native-c exit 1 -> 0.
+// CHANNEL: the values.
+// ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// HOLDS: the rows whose left operand is present, on both builds.
+
+struct Log { n: integer }
+struct R { t: text? }
+
+fn some(l: &Log, k: integer) -> text { l.n = l.n * 10 + k; "s{k}" }
+fn none(l: &Log, k: integer) -> text? { l.n = l.n * 10 + k; null }
+fn number(l: &Log, k: integer) -> integer { l.n = l.n * 10 + k; k }
+fn letter(l: &Log, k: integer) -> character { l.n = l.n * 10 + k; 'c' }
+
+fn answered(a: text?, l: &Log) -> text? { a + some(l, 1) + "{number(l, 2)}" }
+fn returned(a: text?, l: &Log) -> text? { return a + some(l, 1) + some(l, 2); }
+fn arm(a: text?, l: &Log, b: boolean) -> text? { if b { a + some(l, 1) } else { some(l, 2) + a } }
+
+fn main() {
+  l = Log { n: 0 };
+  a: text? = null;
+  x = a + some(l, 1) + some(l, 2);
+  assert(x == null && l.n == 12, "a null local first: {x} {l.n}");
+  l.n = 0; x = none(l, 1) + some(l, 2) + none(l, 3);
+  assert(x == null && l.n == 123, "a null call first: {x} {l.n}");
+  l.n = 0; x = some(l, 1) + none(l, 2) + some(l, 3);
+  assert(x == null && l.n == 123, "a null call in the middle: {x} {l.n}");
+  l.n = 0; x = a + letter(l, 1) + "{number(l, 2)}";
+  assert(x == null && l.n == 12, "a character and a hole: {x} {l.n}");
+  r = R { t: null };
+  l.n = 0; x = r.t + some(l, 4);
+  assert(x == null && l.n == 4, "a null field first: {x} {l.n}");
+  v: vector<text?> = ["v", null];
+  l.n = 0; x = v[1] + some(l, 5); y = v[0] + some(l, 6);
+  assert(x == null && y == "vs6" && l.n == 56, "an element first: {x} {y} {l.n}");
+  l.n = 0; a = a + some(l, 7);
+  assert(a == null && l.n == 7, "a local built from itself: {a} {l.n}");
+  l.n = 0; assert((a + some(l, 8)) == null && l.n == 8, "in a test: {l.n}");
+  l.n = 0; z = (a + some(l, 9)) ?? "d";
+  assert(z == "d" && l.n == 9, "before a default: {z} {l.n}");
+
+  l.n = 0; assert(answered(null, l) == null && l.n == 12, "a tail: {l.n}");
+  l.n = 0; assert(answered("a", l) == "as12" && l.n == 12, "a tail that is present: {l.n}");
+  l.n = 0; assert(returned(null, l) == null && l.n == 12, "a return: {l.n}");
+  l.n = 0; assert(returned("a", l) == "as1s2" && l.n == 12, "a return that is present: {l.n}");
+  l.n = 0; assert(arm(null, l, true) == null && l.n == 1, "an arm: {l.n}");
+  l.n = 0; assert(arm(null, l, false) == null && l.n == 2, "the other arm: {l.n}");
+  e: text? = "";
+  l.n = 0; assert((e + some(l, 3)) == "s3" && l.n == 3, "an empty text is no null: {l.n}");
+}

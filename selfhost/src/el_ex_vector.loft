@@ -3079,24 +3079,16 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first, appending0: appending);
   }
-  // A nullable text on the left PROPAGATES (`text? + …`, @PLN25): the concatenation is built
-  // into a fresh work text off the left where it is present, and is the null text where it is
-  // not.  A local is read twice; any other left operand is bound first (`_nlhs_N`).
+  // A nullable text on the left PROPAGATES (`text? + …`, @PLN25): the append carries a null text
+  // on (`@FR-E-NullArg`), so the answer is `text?`.  It is one more operand: every other one is
+  // still evaluated, left to right (`@FR-E-Left`).
   if a.tp is TyOptional && el_types::base(a.tp) is TyText {
     parts: vector<Ex> = [];
     for n in rights {
       parts += [el_ex_assign::expression(e, vars, n)];
     }
-    plain = ir::TyText { dep: [] };
-    if el_ir::unspan(a.code) is NdVar {
-      cat = append_text(e, vars, ex(a.code, plain), parts);
-      return ex(el_ir::v_if(el::cl(e, "OpConvBoolFromText", [a.code]), cat.code, el::cl(e, "OpConvTextFromNull", [])), ir::TyOptional { inner: cat.tp });
-    }
-    tmp = el_vars::create_unique(vars, "_nlhs", a.tp);
-    held = ir::NdVar { n: tmp };
-    cat = append_text(e, vars, ex(held, plain), parts);
-    opt = ir::TyOptional { inner: cat.tp };
-    return ex(el_ir::v_block([el_ir::v_set(tmp, a.code), el_ir::v_if(el::cl(e, "OpConvBoolFromText", [held]), cat.code, el::cl(e, "OpConvTextFromNull", []))], opt, "nullable_concat"), opt);
+    cat = append_text(e, vars, a, parts);
+    return ex(cat.code, ir::TyOptional { inner: cat.tp });
   }
   // A character on the left JOINS a text or a character (`'a' + "bc"` is "abc", `'a' + 'b'` "ab"):
   // the text is built from an empty start, the character its first operand (`OpAppendText(w, "")`,
@@ -3516,7 +3508,14 @@ pub fn field_view_bind(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) 
 // (`append_concat_operand`), the block answering the work text and typed as text that depends on
 // it.  The work text is made once every operand is read, as the Rust makes it at the run's end.
 pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>) -> Ex {
-  w = el_vars::work_text(vars);
+  // `@FR-E-NullArg` — a null operand makes the whole null, so the text built from one that may be
+  // null may itself be absent: typed so, no later operand is written over the null
+  // (`@FR-R-FormatAppend`).
+  absent = el_types::link_nullable(first.tp);
+  for y in parts {
+    absent = absent || el_types::link_nullable(y.tp);
+  }
+  w = el_vars::work_text_of(vars, absent);
   // A work text the first pass promoted to the hidden `&text` buffer is written through it.
   stack = el_vars::tp(vars, w) is TyRefVar;
   ops: vector<ir::Node> = [el::cl(e, if stack { "OpClearStackText" } else { "OpClearText" }, [ir::NdVar { n: w }])];
