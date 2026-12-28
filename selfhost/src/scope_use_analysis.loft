@@ -317,10 +317,23 @@ fn opaque(n: ir::Node) -> boolean {
   if n is NdCallRef || n is NdFnRef || n is NdFnRefDnr || n is NdYield || n is NdParallel {
     return true;
   }
-  for c in scope_fn::children(n) {
-    if opaque(c) {
-      return true;
-    }
+  match n {
+    NdSpan { inner: sub } => { if opaque(sub) { return true; } },
+    NdCall { args: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if opaque(kid) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if opaque(kid) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if opaque(kid) { return true; } },
+    NdSet { inner: sub } => { if opaque(sub) { return true; } },
+    NdReturn { inner: sub } => { if opaque(sub) { return true; } },
+    NdDrop { inner: sub } => { if opaque(sub) { return true; } },
+    NdYield { inner: sub } => { if opaque(sub) { return true; } },
+    NdTuplePut { inner: sub } => { if opaque(sub) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if opaque(when) { return true; } if opaque(yes) { return true; } if opaque(no) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if opaque(made) { return true; } if opaque(walked) { return true; } if opaque(start) { return true; } },
+    _ => {}
   }
   false
 }
@@ -337,8 +350,23 @@ fn handed_vars(b: ir::Bundle, n: ir::Node, out: vector<boolean>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(n) {
-    handed_vars(b, c, out);
+  match n {
+    NdSpan { inner: sub } => { handed_vars(b, sub, out); },
+    NdCall { args: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { handed_vars(b, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { handed_vars(b, kid, out); },
+    NdInsert { items: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdTuple { items: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { handed_vars(b, kid, out); },
+    NdSet { inner: sub } => { handed_vars(b, sub, out); },
+    NdReturn { inner: sub } => { handed_vars(b, sub, out); },
+    NdDrop { inner: sub } => { handed_vars(b, sub, out); },
+    NdYield { inner: sub } => { handed_vars(b, sub, out); },
+    NdTuplePut { inner: sub } => { handed_vars(b, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { handed_vars(b, when, out); handed_vars(b, yes, out); handed_vars(b, no, out); },
+    NdIter { create: made, next: walked, init: start } => { handed_vars(b, made, out); handed_vars(b, walked, out); handed_vars(b, start, out); },
+    _ => {}
   }
 }
 

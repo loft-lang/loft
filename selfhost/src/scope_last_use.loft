@@ -190,10 +190,23 @@ fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
   if is_alloc_of(node, store, db) {
     return true;
   }
-  for c in scope_fn::children(node) {
-    if contains_alloc(c, store, db) {
-      return true;
-    }
+  match node {
+    NdSpan { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdCall { args: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if contains_alloc(kid, store, db) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if contains_alloc(kid, store, db) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if contains_alloc(kid, store, db) { return true; } },
+    NdSet { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdReturn { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdDrop { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdYield { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdTuplePut { inner: sub } => { if contains_alloc(sub, store, db) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if contains_alloc(when, store, db) { return true; } if contains_alloc(yes, store, db) { return true; } if contains_alloc(no, store, db) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if contains_alloc(made, store, db) { return true; } if contains_alloc(walked, store, db) { return true; } if contains_alloc(start, store, db) { return true; } },
+    _ => {}
   }
   false
 }
@@ -201,9 +214,10 @@ fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
 // The allocation is reached from the body
 // outside every `if`, loop and fork.
 fn contains_alloc_unconditional(node: ir::Node, store: integer, db: integer) -> boolean {
-  match scope_fn::unspan(node) {
+  match node { NdSpan { inner } => { return contains_alloc_unconditional(inner, store, db); }, _ => {} }
+  match node {
     NdCall { args } => {
-      if is_alloc_of(scope_fn::unspan(node), store, db) {
+      if is_alloc_of(node, store, db) {
         return true;
       }
       for a in args {
@@ -367,10 +381,23 @@ fn bound_to_a_captured_local(code: ir::Node, f: ir::Function, st: integer) -> bo
     },
     _ => {}
   }
-  for c in scope_fn::children(code) {
-    if bound_to_a_captured_local(c, f, st) {
-      return true;
-    }
+  match code {
+    NdSpan { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdCall { args: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if bound_to_a_captured_local(kid, f, st) { return true; } },
+    NdSet { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdReturn { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdDrop { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdYield { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdTuplePut { inner: sub } => { if bound_to_a_captured_local(sub, f, st) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if bound_to_a_captured_local(when, f, st) { return true; } if bound_to_a_captured_local(yes, f, st) { return true; } if bound_to_a_captured_local(no, f, st) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if bound_to_a_captured_local(made, f, st) { return true; } if bound_to_a_captured_local(walked, f, st) { return true; } if bound_to_a_captured_local(start, f, st) { return true; } },
+    _ => {}
   }
   false
 }

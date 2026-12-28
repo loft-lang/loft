@@ -724,10 +724,23 @@ fn binds_argument(b: ir::Bundle, f: ir::Function, n: ir::Node, t: integer) -> bo
     },
     _ => {}
   }
-  for c in binds::children(n) {
-    if binds_argument(b, f, c, t) {
-      return true;
-    }
+  match n {
+    NdSpan { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdCall { args } => for kid in args { if binds_argument(b, f, kid, t) { return true; } },
+    NdCallRef { args } => for kid in args { if binds_argument(b, f, kid, t) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if binds_argument(b, f, kid, t) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if binds_argument(b, f, kid, t) { return true; } },
+    NdInsert { items } => for kid in items { if binds_argument(b, f, kid, t) { return true; } },
+    NdTuple { items } => for kid in items { if binds_argument(b, f, kid, t) { return true; } },
+    NdParallel { arms } => for kid in arms { if binds_argument(b, f, kid, t) { return true; } },
+    NdSet { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdReturn { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdDrop { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdYield { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdTuplePut { inner } => { if binds_argument(b, f, inner, t) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if binds_argument(b, f, when, t) { return true; } if binds_argument(b, f, yes, t) { return true; } if binds_argument(b, f, no, t) { return true; } },
+    NdIter { create, next, init } => { if binds_argument(b, f, create, t) { return true; } if binds_argument(b, f, next, t) { return true; } if binds_argument(b, f, init, t) { return true; } },
+    _ => {}
   }
   false
 }

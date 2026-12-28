@@ -248,19 +248,6 @@ fn rewrite(b: ir::Bundle, cs: Callees, logs: vector<integer>, log_on: integer, v
   ir::NdIf { cond: ir::NdCall { def_nr: log_on, args: [ir::NdInt { n: sev }, args[1]!] }, t: v2, f: ir::NdNull }
 }
 
-fn has_log(n: ir::Node, logs: vector<integer>) -> boolean {
-  d = ir_pass_tree::call_def(n);
-  if d >= 0 && logs.contains(d) {
-    return true;
-  }
-  for c in scope_fn::children(n) {
-    if has_log(c, logs) {
-      return true;
-    }
-  }
-  false
-}
-
 // Every quiet log call tests the level first; answers
 // how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
@@ -275,7 +262,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   total = 0;
   cs = Callees { done: false, quiet: [] };
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || !has_log(d.code[0]!, logs) {
+    if !ir_pass_tree::has_body(d) || !scope_fn::calls_any(d.code[0]!, logs) {
       continue;
     }
     d_nr = d#index;

@@ -1946,8 +1946,23 @@ fn walk_pre_arm_loop(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, strip
     },
     _ => {}
   }
-  for c in scope_fn::children(node) {
-    walk_pre_arm_loop(s, b, c, stripped, f);
+  match node {
+    NdSpan { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdCall { args: kids } => for kid in kids { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdCallRef { args: kids } => for kid in kids { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdInsert { items: kids } => for kid in kids { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdTuple { items: kids } => for kid in kids { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdParallel { arms: kids } => for kid in kids { walk_pre_arm_loop(s, b, kid, stripped, f); },
+    NdSet { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdReturn { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdDrop { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdYield { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdTuplePut { inner: sub } => { walk_pre_arm_loop(s, b, sub, stripped, f); },
+    NdIf { cond: when, t: yes, f: no } => { walk_pre_arm_loop(s, b, when, stripped, f); walk_pre_arm_loop(s, b, yes, stripped, f); walk_pre_arm_loop(s, b, no, stripped, f); },
+    NdIter { create: made, next: walked, init: start } => { walk_pre_arm_loop(s, b, made, stripped, f); walk_pre_arm_loop(s, b, walked, stripped, f); walk_pre_arm_loop(s, b, start, stripped, f); },
+    _ => {}
   }
 }
 
@@ -2195,8 +2210,8 @@ fn captures_built_in_value(s: scope_scan::Scopes, value: ir::Node) -> vector<int
 }
 
 fn captures_walk(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { captures_walk(s, inner, out); return; }, _ => {} }
+  match n {
     NdCall { def_nr, args } => if def_nr == s.ops.set_dbref && len(args) >= 3 {
       rec = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
       c = match scope_fn::unspan(args[2]!) { NdVar { n: x } => x, _ => -1 };
@@ -2206,8 +2221,22 @@ fn captures_walk(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    captures_walk(s, c, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { captures_walk(s, kid, out); },
+    NdCallRef { args: kids } => for kid in kids { captures_walk(s, kid, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { captures_walk(s, kid, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { captures_walk(s, kid, out); },
+    NdInsert { items: kids } => for kid in kids { captures_walk(s, kid, out); },
+    NdTuple { items: kids } => for kid in kids { captures_walk(s, kid, out); },
+    NdParallel { arms: kids } => for kid in kids { captures_walk(s, kid, out); },
+    NdSet { inner: sub } => { captures_walk(s, sub, out); },
+    NdReturn { inner: sub } => { captures_walk(s, sub, out); },
+    NdDrop { inner: sub } => { captures_walk(s, sub, out); },
+    NdYield { inner: sub } => { captures_walk(s, sub, out); },
+    NdTuplePut { inner: sub } => { captures_walk(s, sub, out); },
+    NdIf { cond: when, t: yes, f: no } => { captures_walk(s, when, out); captures_walk(s, yes, out); captures_walk(s, no, out); },
+    NdIter { create: made, next: walked, init: start } => { captures_walk(s, made, out); captures_walk(s, walked, out); captures_walk(s, start, out); },
+    _ => {}
   }
 }
 

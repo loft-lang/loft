@@ -3,6 +3,7 @@
 lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
 lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
 lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
+lib/loft_ir/src/borrow_reach.loft	port only: which variables a chain of borrows can reach, asked before a dear fact of each
 lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
 lib/loft_ir/src/loft_ir.loft	port only: the package entry
 lib/loft_opt/src/loft_opt.loft	port only: the package entry

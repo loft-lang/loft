@@ -216,15 +216,27 @@ pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vect
 }
 
 fn returns_in_a_loop(n: ir::Node, in_loop: boolean) -> boolean {
-  u = scope_fn::unspan(n);
-  if in_loop && u is NdReturn {
+  match n { NdSpan { inner } => { return returns_in_a_loop(inner, in_loop); }, _ => {} }
+  if in_loop && n is NdReturn {
     return true;
   }
-  inner = in_loop || u is NdLoop;
-  for c in scope_fn::children(u) {
-    if returns_in_a_loop(c, inner) {
-      return true;
-    }
+  inner = in_loop || n is NdLoop;
+  match n {
+    NdCall { args: kids } => for kid in kids { if returns_in_a_loop(kid, inner) { return true; } },
+    NdCallRef { args: kids } => for kid in kids { if returns_in_a_loop(kid, inner) { return true; } },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { if returns_in_a_loop(kid, inner) { return true; } },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { if returns_in_a_loop(kid, inner) { return true; } },
+    NdInsert { items: kids } => for kid in kids { if returns_in_a_loop(kid, inner) { return true; } },
+    NdTuple { items: kids } => for kid in kids { if returns_in_a_loop(kid, inner) { return true; } },
+    NdParallel { arms: kids } => for kid in kids { if returns_in_a_loop(kid, inner) { return true; } },
+    NdSet { inner: sub } => { if returns_in_a_loop(sub, inner) { return true; } },
+    NdReturn { inner: sub } => { if returns_in_a_loop(sub, inner) { return true; } },
+    NdDrop { inner: sub } => { if returns_in_a_loop(sub, inner) { return true; } },
+    NdYield { inner: sub } => { if returns_in_a_loop(sub, inner) { return true; } },
+    NdTuplePut { inner: sub } => { if returns_in_a_loop(sub, inner) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if returns_in_a_loop(when, inner) { return true; } if returns_in_a_loop(yes, inner) { return true; } if returns_in_a_loop(no, inner) { return true; } },
+    NdIter { create: made, next: walked, init: start } => { if returns_in_a_loop(made, inner) { return true; } if returns_in_a_loop(walked, inner) { return true; } if returns_in_a_loop(start, inner) { return true; } },
+    _ => {}
   }
   false
 }

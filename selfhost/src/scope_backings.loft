@@ -42,15 +42,27 @@ pub fn construction_work_ref(rhs: ir::Node, f: ir::Function) -> integer {
 
 // A `return` anywhere in `n` that answers something other than the variable `returned`.
 fn other_return(n: ir::Node, returned: integer) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { return other_return(inner, returned); }, _ => {} }
+  match n {
     NdReturn { inner } => if !(match scope_fn::unspan(inner) { NdVar { n: x } => x == returned, _ => false }) { return true; },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    if other_return(c, returned) {
-      return true;
-    }
+  match n {
+    NdCall { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdCallRef { args } => for kid in args { if other_return(kid, returned) { return true; } },
+    NdBlock { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdLoop { block } => for kid in block[0]!.operators { if other_return(kid, returned) { return true; } },
+    NdInsert { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdTuple { items } => for kid in items { if other_return(kid, returned) { return true; } },
+    NdParallel { arms } => for kid in arms { if other_return(kid, returned) { return true; } },
+    NdSet { inner } => { if other_return(inner, returned) { return true; } },
+    NdReturn { inner } => { if other_return(inner, returned) { return true; } },
+    NdDrop { inner } => { if other_return(inner, returned) { return true; } },
+    NdYield { inner } => { if other_return(inner, returned) { return true; } },
+    NdTuplePut { inner } => { if other_return(inner, returned) { return true; } },
+    NdIf { cond: when, t: yes, f: no } => { if other_return(when, returned) { return true; } if other_return(yes, returned) { return true; } if other_return(no, returned) { return true; } },
+    NdIter { create, next, init } => { if other_return(create, returned) { return true; } if other_return(next, returned) { return true; } if other_return(init, returned) { return true; } },
+    _ => {}
   }
   false
 }
@@ -440,8 +452,8 @@ pub fn snapshot_backings(code: ir::Node, f: ir::Function, get_field: integer, ap
 // `code.walk`, pre-order: a snapshot is bound to its backing (`sources`), filled from a local
 // (`waiting`, by that local), and taken by the next literal bound to the local.
 fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vector: integer, sources: vector<scope_scan::VarList>, waiting: vector<scope_scan::VarList>, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { snapshots_walk(inner, f, get_field, append_vector, sources, waiting, out); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => {
       bv = literal_backing_of(inner, f, get_field);
       if bv >= 0 {
@@ -470,8 +482,22 @@ fn snapshots_walk(n: ir::Node, f: ir::Function, get_field: integer, append_vecto
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    snapshots_walk(c, f, get_field, append_vector, sources, waiting, out);
+  match n {
+    NdCall { args: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdCallRef { args: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdInsert { items: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdTuple { items: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdParallel { arms: kids } => for kid in kids { snapshots_walk(kid, f, get_field, append_vector, sources, waiting, out); },
+    NdSet { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdReturn { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdDrop { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdYield { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdTuplePut { inner: sub } => { snapshots_walk(sub, f, get_field, append_vector, sources, waiting, out); },
+    NdIf { cond: when, t: yes, f: no } => { snapshots_walk(when, f, get_field, append_vector, sources, waiting, out); snapshots_walk(yes, f, get_field, append_vector, sources, waiting, out); snapshots_walk(no, f, get_field, append_vector, sources, waiting, out); },
+    NdIter { create: made, next: walked, init: start } => { snapshots_walk(made, f, get_field, append_vector, sources, waiting, out); snapshots_walk(walked, f, get_field, append_vector, sources, waiting, out); snapshots_walk(start, f, get_field, append_vector, sources, waiting, out); },
+    _ => {}
   }
 }
 
@@ -485,8 +511,8 @@ pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_scan
 
 // `code.walk` over every `Set(v, rhs)`, pre-order, for the two censuses above.
 fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: boolean, out: vector<scope_scan::VarList>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { backings_walk(inner, f, get_field, literal, out); return; }, _ => {} }
+  match n {
     NdSet { var, inner } => {
       bv = if literal { literal_backing_of(inner, f, get_field) } else { producer_of(inner, f) };
       if bv >= 0 {
@@ -495,8 +521,22 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
     },
     _ => {}
   }
-  for c in scope_fn::children(u) {
-    backings_walk(c, f, get_field, literal, out);
+  match n {
+    NdCall { args } => for kid in args { backings_walk(kid, f, get_field, literal, out); },
+    NdCallRef { args } => for kid in args { backings_walk(kid, f, get_field, literal, out); },
+    NdBlock { block } => for kid in block[0]!.operators { backings_walk(kid, f, get_field, literal, out); },
+    NdLoop { block } => for kid in block[0]!.operators { backings_walk(kid, f, get_field, literal, out); },
+    NdInsert { items } => for kid in items { backings_walk(kid, f, get_field, literal, out); },
+    NdTuple { items } => for kid in items { backings_walk(kid, f, get_field, literal, out); },
+    NdParallel { arms } => for kid in arms { backings_walk(kid, f, get_field, literal, out); },
+    NdSet { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdReturn { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdDrop { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdYield { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdTuplePut { inner } => { backings_walk(inner, f, get_field, literal, out); },
+    NdIf { cond: when, t: yes, f: no } => { backings_walk(when, f, get_field, literal, out); backings_walk(yes, f, get_field, literal, out); backings_walk(no, f, get_field, literal, out); },
+    NdIter { create, next, init } => { backings_walk(create, f, get_field, literal, out); backings_walk(next, f, get_field, literal, out); backings_walk(init, f, get_field, literal, out); },
+    _ => {}
   }
 }
 

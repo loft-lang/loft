@@ -512,8 +512,8 @@ pub fn lending_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector
 }
 
 fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
+  match n { NdSpan { inner } => { lending_walk(b, f, inner, set_ref, out); return; }, _ => {} }
+  match n {
     NdCall { def_nr: d, args } => if d == set_ref && len(args) > 2 {
       w = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
       q = match scope_fn::unspan(args[2]!) { NdVar { n: v } => v, _ => -1 };
@@ -528,8 +528,22 @@ fn lending_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_ref: integer, o
     },
     _ => {}
   }
-  for k in scope_fn::children(u) {
-    lending_walk(b, f, k, set_ref, out);
+  match n {
+    NdCall { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdCallRef { args } => for kid in args { lending_walk(b, f, kid, set_ref, out); },
+    NdBlock { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdLoop { block } => for kid in block[0]!.operators { lending_walk(b, f, kid, set_ref, out); },
+    NdInsert { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdTuple { items } => for kid in items { lending_walk(b, f, kid, set_ref, out); },
+    NdParallel { arms } => for kid in arms { lending_walk(b, f, kid, set_ref, out); },
+    NdSet { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdReturn { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdDrop { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdYield { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdTuplePut { inner } => { lending_walk(b, f, inner, set_ref, out); },
+    NdIf { cond: when, t: yes, f: no } => { lending_walk(b, f, when, set_ref, out); lending_walk(b, f, yes, set_ref, out); lending_walk(b, f, no, set_ref, out); },
+    NdIter { create, next, init } => { lending_walk(b, f, create, set_ref, out); lending_walk(b, f, next, set_ref, out); lending_walk(b, f, init, set_ref, out); },
+    _ => {}
   }
 }
 
