@@ -353,9 +353,9 @@ pub fn emit_bodies(b: ir::Bundle) -> cgen::Unit {
     names += [b.data.definitions[cb.d]!.name];
   }
   entries += lookup_c(names);
-  whole = "{cgen::RUNTIME_END}{written}{entries}";
-  kept = cgen_tidy::drop_unnamed(whole, cgen::RUNTIME_END);
-  fragment = kept[cgen::RUNTIME_END.size()..kept.size()];
+  whole = "{cgen_tidy::RUNTIME_END}{written}{entries}";
+  kept = cgen_tidy::drop_unnamed(whole, cgen_tidy::RUNTIME_END);
+  fragment = kept[cgen_tidy::RUNTIME_END.size()..kept.size()];
   for cb in carried {
     f = b.data.definitions[cb.d]!.position.file;
     at = f.rfind("/default/") ?? -1;

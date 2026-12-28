@@ -12,9 +12,9 @@
 // `loft.lock` and a loft source go in only where the program itself names them, and what the app is signed
 // with never does.
 
-use cgen;
+use cgen_tidy;
 use lil_manifest;
-use lil_test_run;
+use lil_stage_wire;
 
 pub struct Carried {
   // By its path from the program, with `/`.
@@ -127,14 +127,14 @@ pub fn asked_for(dir: text, asked: const vector<text>, wrong: &text) -> vector<C
 // read from.  They stay on the machine that builds.
 fn signing_files(dir: text) -> vector<text> {
   out: vector<text> = [];
-  root = lil_test_run::find_pkg_root(lil_test_run::canonical_path("{dir}/loft.toml"));
+  root = lil_stage_wire::find_pkg_root(lil_stage_wire::canonical_path("{dir}/loft.toml"));
   if root == "" {
     return out;
   }
   for f in lil_manifest::table(file("{root}/loft.toml").content() ?? "", "android") {
     named = if f.name == "keystore" { f.value } else if (f.name == "ks_pass" || f.name == "key_pass") && f.value.starts_with("file:") { f.value[5..f.value.size()] } else { "" };
     if named != "" {
-      out += [lil_test_run::canonical_path(if named.starts_with("/") || named.contains(":") { named } else { "{root}/{named}" })];
+      out += [lil_stage_wire::canonical_path(if named.starts_with("/") || named.contains(":") { named } else { "{root}/{named}" })];
     }
   }
   out
@@ -145,7 +145,7 @@ pub fn refused_to_sign(dir: text, asked_by: text, files: const vector<Carried>) 
   kept = signing_files(dir);
   if len(kept) > 0 {
     for f in files {
-      if kept.contains(lil_test_run::canonical_path(f.path)) {
+      if kept.contains(lil_stage_wire::canonical_path(f.path)) {
         return "{asked_by}: `{f.rel}` cannot be packed: `[android]` in loft.toml names it to sign the app, and what is packed can be read by everyone who has the app or the page";
       }
     }
@@ -173,8 +173,8 @@ fn in_a_name(b: integer) -> boolean { b >= 48 && b <= 57 || b >= 65 && b <= 90 |
 // time: each is a `loft_lit(cx, "…", n)` behind the runtime's own text.  A string of the runtime is none of
 // them, nor is the source file a fault, a log line or an `assert` names.
 pub fn program_texts(whole: text) -> vector<text> {
-  runtime = whole.find(cgen::RUNTIME_END);
-  c = if runtime == null { whole } else { whole[runtime! + cgen::RUNTIME_END.size()..whole.size()] };
+  runtime = whole.find(cgen_tidy::RUNTIME_END);
+  c = if runtime == null { whole } else { whole[runtime! + cgen_tidy::RUNTIME_END.size()..whole.size()] };
   out: vector<text> = [];
   // The function of every call the text stands in, outermost first.
   calls: vector<text> = [];
@@ -300,7 +300,7 @@ pub fn named_by(dir: text, c: text) -> vector<Carried> {
   every = files_under(dir);
   kept = signing_files(dir);
   if len(kept) > 0 {
-    every = [for f in every if !kept.contains(lil_test_run::canonical_path("{dir}/{f}")) { f }];
+    every = [for f in every if !kept.contains(lil_stage_wire::canonical_path("{dir}/{f}")) { f }];
   }
   out: vector<Carried> = [];
   read: vector<text> = [];

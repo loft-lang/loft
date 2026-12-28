@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The name of the standard library's image (`lil_library_image`, @I73): the same sources and program
+// The name of the standard library's image (`lil_image_name`, @I73): the same sources and program
 // give the same name, an edit, an added or a renamed file, another program and the other width each
 // give another.
 //
 // CHANNEL: the assertions — the names.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_syntax/src --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src --lib lib/loft_bgen/src --lib lib/loft_vm/src
-use lil_library_image;
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+use lil_image_name;
 
 fn library(name: text) -> text {
   d = "{temp_dir() ?? "."}/loft-image-{name}-{now()}-{ticks()}";
@@ -18,7 +18,7 @@ fn library(name: text) -> text {
   d
 }
 
-fn named(d: text) -> text { lil_library_image::path("/c", "{d}/default", "{d}/loft", false) }
+fn named(d: text) -> text { lil_image_name::path("/c", "{d}/default", "{d}/loft", false) }
 
 #test
 fn test_the_same_is_the_same() {
@@ -31,7 +31,7 @@ fn test_the_same_is_the_same() {
 #test
 fn test_each_difference_is_another_name() {
   d = library("other");
-  seen = [named(d), lil_library_image::path("/c", "{d}/default", "{d}/loft", true)];
+  seen = [named(d), lil_image_name::path("/c", "{d}/default", "{d}/loft", true)];
   // (The same size, so only the content tells.)
   _ = file("{d}/default/02_images.loft").write("fn c() {{}}\n");
   seen += [named(d)];

@@ -370,7 +370,7 @@ that leaves the bundle, names an added or a shadowing standard library and asks 
 where the manifest is from (`selfhost/tests/verify_self_test.loft`).
 
 The kept image of the standard library is named by the content of its sources and by the program
-(`lil_library_image`), so an edited `default/` is read.
+(`lil_image_name`), so an edited `default/` is read.
 
 `--migrate-long` changes code only (`selfhost/tests/migrate_long_test.loft`).  A string's `{ … }`
 hole is code to it; the Rust leaves the hole as it is and changes a string inside one.
