@@ -28,6 +28,11 @@ working directory, writing `kept.TXT` made a second file on Linux, and would hav
 first on Windows.  It answers `FileResult.Other` and says which name is there, as it already did for
 a name with a directory in front.  Use the name as it is spelled.
 
+**`place! += e` stops the program where the place is absent.**  Reading `r.n!` always did; a compound
+assignment through it went on from the type's default, so `r.n! += 1` on an absent `n` gave 1.  It halts
+with "r.n is null" now, for a number, a text, an element, a collection and a record, and `n! += 1` on a
+local, which was refused, means the same.  Write `r.n? += 1` to start from the default (#3236).
+
 **A number in a JSON text that the field's `limit` excludes does not fit.**  With
 `p: integer limit(0, 100)`, the text `{"p": 200}` gave a record that held 200, a value the program
 itself cannot store there.  The field now takes its default, and `#errors` names it, as a number too
@@ -729,6 +734,21 @@ now.
 
 ### New
 
+**`move(from, to, over: true)` replaces an existing file in one step.**  `move` refuses a destination that
+exists, so a program that saves had to delete the old file first, and a stop between the two left none.
+With `over: true` the new file takes the place of the old one by the rename of the operating system.
+Without it nothing changes, and a directory is never replaced (#3237).
+
+**A function whose last parameters have a default fits a function type that leaves them out.**  With
+`fn mv(a: integer, b: integer, over: boolean = false) -> integer`, the name `mv` may be handed to a
+parameter, a field, a variable or an answer written `fn(integer, integer) -> integer`; each call fills
+the default.  Adding such a parameter to a function no longer breaks the places that hand it on (#3242).
+
+**A call through a variable fills the defaults of the function it holds.**  With `f = move;`, `f(a, b)`
+answers what `move(a, b)` does; it was refused for a missing argument.  A lambda with a default counts as
+well.  Where the variable may hold functions whose defaults differ, the call says so and the argument has
+to be written (#3240).
+
 **`char_slice` warns about a byte offset.**  `s.char_slice(0, s.find("w")!)` took one character
 too many for every accented letter before the `w`: `find`, `rfind`, `size` and a text loop's
 `#index` and `#after` answer a place in bytes, and `char_slice` counts characters.  Slice up to
@@ -866,6 +886,12 @@ Euler's number.  The same text as a program was accepted, and now the library is
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
+
+**A command that only looks leaves your project as it was.**  `loft --check`, `loft check`,
+`loft layout check`, `loft introspect`, `--native-emit` and the other commands that do not run a
+program wrote `loft.lock` where it was missing or incomplete, and some of them an empty
+`.loft/log.txt`.  They now write nothing there.  Running a program and `loft test` still record the
+versions they used.
 
 **A name at a stop is the stopped function's.**  In the prompt's debugger, a name that both the
 session and the stopped function have answered the session's value, and so did a trace point.

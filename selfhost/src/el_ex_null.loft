@@ -1352,6 +1352,49 @@ fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
   null
 }
 
+// `done`, a compound assignment to a place, behind the halt of `present`, the read of that place
+// through `!` (`postfix`'s "ncr" block): the place is tested where it stands, through the `__place_N`
+// that `done` binds first where its addressing calls something, so it is addressed once.
+pub fn halts_before(e: el::El, vars: el_vars::Vars, present: Ex, done: ir::Node) -> ir::Node {
+  read = match present.code { NdBlock { block } => if block[0].name == "ncr" { block[0].operators } else { [] }, _ => [] };
+  if len(read) < 2 {
+    return done;
+  }
+  test = read[len(read) - 2]!;
+  parts: vector<ir::Node> = match done { NdInsert { items } => items, _ => [done] };
+  bound = 0;
+  place = -1;
+  for p in parts {
+    pv = match el_ir::unspan(p) { NdSet { var } => var, _ => -1 };
+    if pv < 0 || !el_vars::label(vars, pv).contains("_place_") { break; }
+    place = pv;
+    bound += 1;
+  }
+  match read[0]! {
+    NdSet { var: held, inner: at } => {
+      where = at;
+      if place >= 0 && (struct_ref(e, el_types::base(present.tp)) >= 0 || el_types::struct_enum_def(el_types::base(present.tp)) >= 0) {
+        // (A record's `__place_N` is the record, any other value's the holder it is read from.)
+        where = ir::NdVar { n: place };
+      } else {
+        match el_ir::unspan(at) {
+          NdCall { def_nr, args } => if place >= 0 && len(args) > 0 {
+            where = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: place }] + args[1..] };
+          },
+          _ => {}
+        }
+      }
+      if el_ex_into::any_user_call(e, [where]) {
+        el::refuse(e, "a compound assignment through a `!` on a place whose addressing calls something");
+        return done;
+      }
+      test = el_ir::replace_subtree(test, ir::NdVar { n: held }, where);
+    },
+    _ => {}
+  }
+  ir::NdInsert { items: parts[..bound] + [test] + parts[bound..] }
+}
+
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):
 // `x?` is `x ?? <the type's default>` — the default of the SUBJECT's type (`@FR-N-Default`,
 // @PLN116), not of the type the chain the `?` continues is read against

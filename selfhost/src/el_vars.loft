@@ -191,7 +191,10 @@ pub struct FnSources {
   pub named: vector<integer> = [],
   pub binds: integer = 0,
   pub plain: boolean = false,
-  pub unnamed: boolean = false
+  pub unnamed: boolean = false,
+  // The functions named or built, and whether the text does not say one: a call's answer, an element.
+  pub made: vector<integer> = [],
+  pub opaque: boolean = false
 }
 
 // A plain write of local `nr`: how often the local was read by then, and the token after it.
@@ -604,6 +607,11 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
+  pub present_place: integer = -1,
+  // The place the last scalar `place op= e` read and wrote, as read, and its type.
+  pub compound_place: ir::Node = ir::NdNull,
+  pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the

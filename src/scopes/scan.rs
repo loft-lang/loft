@@ -451,6 +451,17 @@ impl Scopes<'_> {
                 }
                 Value::Null
             }
+            // `@FR-L-Null` — a local whose type is `null` has one value and so no place in the frame:
+            // a read of it is that value.  Read as a variable it asked for a slot that is not there,
+            // which stopped the compiler at `y = null; y;`.
+            Value::Var(ov) if matches!(function.tp(*ov), Type::Null) => Value::Null,
+            // And a bind of one keeps nothing: a branch or a block it is bound from is only run.
+            Value::Set(ov, value)
+                if matches!(function.tp(*ov), Type::Null)
+                    && matches!(value.unspan(), Value::If(..) | Value::Block(_)) =>
+            {
+                self.scan(&Value::Drop(value.clone()), function, data)
+            }
             Value::Var(ov) => Value::Var(*self.var_mapping.get(ov).unwrap_or(ov)),
             // @FR-B-View with @FR-Col-Group — a write through a group-member binding is spelled
             // against the origin field so it reaches the group's siblings; where the binding is

@@ -22,7 +22,7 @@ fn program(std: ir::Bundle, path: text) -> lil_layout_base::Program? {
   entry = lil_test_run::canonical_path(path);
   placed = per_file::empty_placed_state();
   rc = 0;
-  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc);
+  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc, true);
   if b == null {
     return null;
   }

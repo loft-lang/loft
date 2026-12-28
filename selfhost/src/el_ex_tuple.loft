@@ -112,7 +112,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A member's declared `fn(…)` type is the expected type a `|x|` member reads its parameter
     // types from (LOFT_LITERALS.md § Closures).
-    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
+    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && (e.p.nodes[n] is SLambda || e.p.nodes[n] is SName) {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
     }
@@ -833,7 +833,7 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
   if op == "=" {
     vars.expect_node = rhs;
     vars.expect = mt;
-    if el_types::base(mt) is TyFunction && e.p.nodes[rhs] is SLambda {
+    if el_types::base(mt) is TyFunction && (e.p.nodes[rhs] is SLambda || e.p.nodes[rhs] is SName) {
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(mt);
     }
@@ -982,6 +982,13 @@ pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer,
   }
   e.late_call_joins += [el::LateCallJoin { ctx: e.context, v: v, callee: e.last_forward_call, line: el::pos_at(e, at).line }];
   e.last_forward_call = "";
+}
+
+// The `__tuple<…>` record that `answered` is, where it is the one that holds the tuple `t`; else -1.
+pub fn boxed_as(e: el::El, answered: ir::TypeT, t: ir::TypeT) -> integer {
+  elems = match el_types::base(t) { TyTuple { elems: te } => te, _ => { return -1; } };
+  d = match el_types::base(answered) { TyReference { n } => n, _ => -1 };
+  if d >= 0 && starts_with(el::def(e, d).name, "__tuple<") && el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == d { d } else { -1 }
 }
 
 pub fn read_stored_tuple_var(e: el::El, vars: el_vars::Vars, tmp: integer, td: integer, elems: vector<ir::TypeT>) -> ir::Node? {

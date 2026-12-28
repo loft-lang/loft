@@ -315,7 +315,7 @@ fn upsert_local_bind(env: vector<BindRow>, v: integer, rhs: ir::Node) -> vector<
   out
 }
 
-fn is_narrow_get_op(name: text) -> boolean {
+pub fn is_narrow_get_op(name: text) -> boolean {
   name == "OpGetByte" || name == "OpGetShort" || name == "OpGetUShort" || name == "OpGetUInt" || name == "OpGetSByte"
 }
 

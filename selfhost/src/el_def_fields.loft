@@ -875,6 +875,44 @@ pub fn reads_field(e: el::El, n: integer) -> boolean {
   false
 }
 
+// `default_replayable_in_place`: a tuple's member (`b: integer = a.0`) names its parameter in a form a
+// call site cannot replay, so a default reading one is a function of its own (`@FR-F-Default`).
+pub fn reads_tuple_member(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    STupleGet { index: _ } => { return true; },
+    SMember { name: fname, call } => { if !call && fname != "" && is_numeric(fname[0..1]) { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if reads_tuple_member(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does default `n` call one of `names`, a parameter that holds a function (`b: integer = g(3)`)?  A
+// call through a variable of the function's frame cannot be replayed at the call site.
+pub fn calls_parameter(e: el::El, n: integer, names: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f: callee } => {
+      if callee != null {
+        match e.p.nodes[callee!] {
+          SName { name: cn, member: cm } => { if cm == "" && names.contains(cn) { return true; } },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_parameter(e, c, names) {
+      return true;
+    }
+  }
+  false
+}
+
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },
@@ -1032,7 +1070,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = field_table(e);
   match el_types::base(ft) {
     TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },
-    TyFunction { } => if e.p.nodes[init] is SLambda {
+    TyFunction { } => if e.p.nodes[init] is SLambda || e.p.nodes[init] is SName {
       vars.lambda_node = init;
       vars.lambda_hint = el_types::base(ft);
     },
@@ -1177,7 +1215,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   base_vars = len(vars.vars);
   // A lambda default is typed by its parameter's function type, as the same lambda passed as
   // the argument is (`@FR-F-Default`).
-  if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
+  if el_types::base(pt) is TyFunction && (e.p.nodes[init] is SLambda || e.p.nodes[init] is SName) {
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }

@@ -1,0 +1,211 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `f = move; f(a, b)` — the defaults of the function a VARIABLE holds (`@FR-F-Default-Held`,
+// loft#3240).  A variable knows a default where every function its body assigns to it has that same
+// default there.  The call fills it as a direct call does; whether the variable can hold anything else
+// is asked once its body has been read, so an assignment further down counts too.  Part of the parser
+// (`@I58`).
+use el_ex_base::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_call;
+use el_held_args;
+use scope_fn;
+
+fn capture_named(e: el::El, name: text) -> integer {
+  for c in e.captures {
+    if c.name == name && el_types::base(c.tp) is TyFunction {
+      return c#index;
+    }
+  }
+  -1
+}
+
+// The functions fn local `v`, called `name`, may hold by its assignments so far; empty where one of
+// them, a parameter, a written type or a local bound some other way says nothing.  -1 for `v` is a
+// capture the function being read relays.
+pub fn held_functions(e: el::El, vars: el_vars::Vars, v: integer, name: text) -> vector<integer> {
+  none: vector<integer> = [];
+  held: vector<integer> = [];
+  cap = capture_named(e, name);
+  if cap < 0 && v < 0 {
+    return none;
+  }
+  if cap >= 0 {
+    if len(e.captures[cap]!.made) == 0 {
+      return none;
+    }
+    held += e.captures[cap]!.made;
+  }
+  seen: vector<integer> = [];
+  work: vector<integer> = if v < 0 { [] } else { [v] };
+  #ends "each local is followed once, and its sources are added only then"
+  while len(work) > 0 {
+    d = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if seen.contains(d) {
+      continue;
+    }
+    seen += [d];
+    dcap = capture_named(e, el_vars::name_of(vars, d));
+    if vars.vars[d]!.argument && dcap < 0 || vars.annotated.contains(d) {
+      return none;
+    }
+    at = -1;
+    for g in vars.fn_sources {
+      if g.v == d {
+        at = g#index;
+      }
+    }
+    if at < 0 && dcap < 0 || at >= 0 && vars.fn_sources[at]!.opaque {
+      return none;
+    }
+    if at >= 0 {
+      held += vars.fn_sources[at]!.made;
+      work += vars.fn_sources[at]!.named;
+    }
+    if dcap >= 0 && d != v {
+      if len(e.captures[dcap]!.made) == 0 {
+        return none;
+      }
+      held += e.captures[dcap]!.made;
+    }
+  }
+  once: vector<integer> = [];
+  for h in held {
+    if !once.contains(h) {
+      once += [h];
+    }
+  }
+  once
+}
+
+// `held_functions` of the body being read.  A lambda that writes its capture says nothing: the write
+// goes to its record, not to a local.
+fn held_here(e: el::El, vars: el_vars::Vars, v: integer, name: text) -> vector<integer> {
+  for w in e.written_fn_captures {
+    if w.frame == e.context && w.name == name {
+      return [];
+    }
+  }
+  held_functions(e, vars, v, name)
+}
+
+// `name = …` where `name` is a fn local the lambda being read captured.
+pub fn note_captured_fn_write(e: el::El, name: text) {
+  if !e.first_pass && capture_named(e, name) >= 0 {
+    e.written_fn_captures += [el::CaptureWrite { frame: e.context, name: name }];
+  }
+}
+
+// Does function `d` have a default for each of its parameters `from..till`?
+fn knows(e: el::El, d: integer, from: integer, till: integer) -> boolean {
+  attributes = el::def(e, d).attributes;
+  if till > len(attributes) {
+    return false;
+  }
+  for a in from..till {
+    if el_ir::is_null(attributes[a]!.value[0] ?? ir::NdNull) && !((attributes[a]!.typedef[0] ?? ir::TyVoid) is TyOptional) {
+      return false;
+    }
+  }
+  true
+}
+
+// The arguments of a call through fn local `v` with the ones it left out filled in, `given` of the
+// `params` written; empty where it left none out or `v` knows no default for one.
+pub fn fill(e: el::El, vars: el_vars::Vars, v: integer, name: text, params: integer, given: vector<Ex>, at: integer) -> vector<Ex> {
+  none: vector<Ex> = [];
+  written = len(given);
+  if written >= params {
+    return none;
+  }
+  held = held_functions(e, vars, v, name);
+  if len(held) == 0 || len([for d in held if !knows(e, d, written, params) { 1 }]) > 0 {
+    return none;
+  }
+  code = [for g in given { g.code }];
+  read = el_held_args::reads(code);
+  types = [for g in given { g.tp }];
+  for a in written..params {
+    x = el_ex_call::omitted_argument(e, vars, held[0]!, a, params, code, types, read);
+    if x == null {
+      return none;
+    }
+    code += [x!.code];
+    types += [x!.tp];
+  }
+  if !e.first_pass {
+    e.held_defaults += [el::HeldDefault { frame: e.context, v: v, name: name, given: held[0]!, from: written, till: params, at: at }];
+  }
+  [for c in code { ex(c, types[c#index]!) }]
+}
+
+// The body of the function being read is read: every call in it that was given a default is held
+// against all its variable may hold.  A captured variable's is asked again at the end of the body
+// around the lambda (`hand_out`).
+pub fn check(e: el::El, vars: el_vars::Vars, body: ir::Node) {
+  if e.first_pass || len(e.held_defaults) == 0 {
+    return;
+  }
+  note_linked(e, vars, body);
+  kept: vector<el::HeldDefault> = [];
+  for call in e.held_defaults {
+    if call.frame != e.context {
+      kept += [call];
+      continue;
+    }
+    held = held_here(e, vars, call.v, call.name);
+    if len(held) > 0 && len([for d in held if !same_defaults(e, d, call) { 1 }]) == 0 {
+      if capture_named(e, call.name) >= 0 {
+        kept += [call];
+      }
+      continue;
+    }
+    el::diag_error(e, call.at, "'{call.name}' may hold functions with different defaults for argument {call.from + 1} — write the argument");
+  }
+  e.held_defaults = kept;
+}
+
+fn same_defaults(e: el::El, d: integer, call: el::HeldDefault) -> boolean {
+  mine = el::def(e, d).attributes;
+  given = el::def(e, call.given).attributes;
+  for a in call.from..call.till {
+    if a >= len(mine) || (mine[a]!.value[0] ?? ir::NdNull) != (given[a]!.value[0] ?? ir::NdNull) {
+      return false;
+    }
+  }
+  true
+}
+
+// A variable handed on by `&` holds what the other side wrote.
+fn note_linked(e: el::El, vars: el_vars::Vars, n: ir::Node) {
+  match n {
+    NdCall { def_nr, args } => if def_nr >= 0 && len(args) == 1 && el::def(e, def_nr).name == "OpCreateStack" {
+      match args[0]! {
+        NdVar { n: v } => if v < len(vars.vars) && el_types::base(el_vars::tp(vars, v)) is TyFunction {
+          vars.fn_sources += [el_vars::FnSources { v: v, opaque: true }];
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    note_linked(e, vars, c);
+  }
+}
+
+// Lambda `d` is read, and `vars` is the table of the function around it, `outer`, which may assign the
+// variable of a captured call further down.
+pub fn hand_out(e: el::El, vars: el_vars::Vars, d: integer, outer: integer) {
+  for i in 0..len(e.held_defaults) {
+    if e.held_defaults[i]!.frame == d {
+      e.held_defaults[i]!.frame = outer;
+      e.held_defaults[i]!.v = el_vars::program_var(vars, e.held_defaults[i]!.name);
+    }
+  }
+}

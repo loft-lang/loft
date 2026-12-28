@@ -1379,12 +1379,24 @@ pub struct Deps {
 /// Like the dep list it is not part of a function type's SHAPE — [`Type::is_equal`] ignores it —
 /// and the one question it answers, whether a function may stand where another signature is
 /// expected, is asked in one direction by [`ConstParams::stands_for`].
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct ConstParams {
     bits: u32,
     ret_ref: bool,
     ret_const: bool,
+    /// The type was read off a sibling arm or element rather than written or held
+    /// (`@FR-F-Default-Fit`).  A mark on the expectation alone: two types that differ in it
+    /// are the same type.
+    of_sibling: bool,
 }
+
+impl PartialEq for ConstParams {
+    fn eq(&self, other: &Self) -> bool {
+        self.encode_i64() == other.encode_i64()
+    }
+}
+
+impl Eq for ConstParams {}
 
 impl std::fmt::Debug for ConstParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1398,6 +1410,7 @@ impl ConstParams {
         bits: 0,
         ret_ref: false,
         ret_const: false,
+        of_sibling: false,
     };
     /// A function type spells `const` on its first `LIMIT` parameters only.
     pub const LIMIT: usize = 32;
@@ -1416,6 +1429,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1425,6 +1439,7 @@ impl ConstParams {
             bits,
             ret_ref: false,
             ret_const: false,
+            of_sibling: false,
         }
     }
 
@@ -1453,6 +1468,18 @@ impl ConstParams {
         self.ret_const
     }
 
+    /// The same type, as a sibling arm or element says it (`@FR-F-Default-Fit`).
+    #[must_use]
+    pub fn from_sibling(mut self) -> Self {
+        self.of_sibling = true;
+        self
+    }
+
+    #[must_use]
+    pub fn is_from_sibling(self) -> bool {
+        self.of_sibling
+    }
+
     /// Clear parameter `const` flags while preserving return `ret_ref` / `ret_const`.
     #[must_use]
     pub fn without_param_consts(mut self) -> Self {
@@ -1475,6 +1502,7 @@ impl ConstParams {
             bits: u as u32,
             ret_ref: (u & (1u64 << 32)) != 0,
             ret_const: (u & (1u64 << 33)) != 0,
+            of_sibling: false,
         }
     }
 
@@ -1506,6 +1534,7 @@ impl ConstParams {
             bits: self.bits & other.bits,
             ret_ref: self.ret_ref && other.ret_ref,
             ret_const: self.ret_const || other.ret_const,
+            of_sibling: false,
         }
     }
 }
@@ -18295,6 +18324,41 @@ impl Data {
     #[must_use]
     pub fn type_name_str(&self, tp: &Type) -> String {
         self.type_name_with(tp, false)
+    }
+
+    /// `@FR-F-Default-Fit` — the cure a refusal appends when a function value stands where a
+    /// function type naming only its first parameters is written: the small function that calls
+    /// it.  Empty for any other pair.
+    #[must_use]
+    pub fn fewer_parameters_cure(&self, from: &Type, to: &Type) -> String {
+        let (Type::Function(have, ret, ..), Type::Function(want, want_ret, ..)) =
+            (from.base(), to.base())
+        else {
+            return String::new();
+        };
+        if have.len() <= want.len()
+            || !ret.is_equal(want_ret)
+            || !have.iter().zip(want).all(|(h, w)| h.is_equal(w))
+        {
+            return String::new();
+        }
+        let params: Vec<String> = want
+            .iter()
+            .zip('a'..='z')
+            .map(|(t, n)| format!("{n}: {}", self.written_type_name(t)))
+            .collect();
+        let answers = if matches!(**want_ret, Type::Void) {
+            String::new()
+        } else {
+            format!(" -> {}", self.written_type_name(want_ret))
+        };
+        format!(
+            " — it has {} parameters and {} are given: write a function that calls it, \
+             `fn({}){answers} {{ … }}`",
+            have.len(),
+            want.len(),
+            params.join(", ")
+        )
     }
 
     /// A type as its author can write it back into the source — the spelling a refusal's

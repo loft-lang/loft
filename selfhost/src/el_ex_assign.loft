@@ -6,7 +6,9 @@
 // `el_ex_closure` (a lambda and the closure record it captures into), `el_ex_tuple` (tuple
 // literals, member reads and copies), `el_ex_name` (a name, a type or a size as a value) and
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
+use el_fitted_functions;
 use el_fn_sources;
+use el_held_defaults;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -2101,6 +2103,12 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
   if op == "=" {
+    match e.p.nodes[target] {
+      SName { name: cwn, member: cwm } => if cwm == "" {
+        el_held_defaults::note_captured_fn_write(e, cwn);
+      },
+      _ => {}
+    }
     fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
     if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
       r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
@@ -2424,6 +2432,23 @@ fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) 
 }
 
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
+  // `@FR-E-Asgn-Discharge`: `place! op= e` says the value is there — `place!` is read first, as Rust
+  // parses it, and its halt runs ahead of the assignment to the place itself.  A plain `=` through a
+  // variable's `!` reads nothing.
+  if rhs != null && var_override < 0 {
+    match e.p.nodes[target_in] {
+      SPostfix { at: bat, op: bop, e: bin } => if bop == "!" && bin != null && (op != "=" || e.p.nodes[bin!] is SName) {
+        if op == "=" { return assignment_inner(e, vars, at, fixed, op, bin!, rhs); }
+        present = el_ex_null::postfix(e, vars, bat, "!", bin!);
+        outer_present = vars.present_place;
+        vars.present_place = bin!;
+        done = assignment_inner(e, vars, at, fixed, op, bin!, rhs);
+        vars.present_place = outer_present;
+        return if e.first_pass { done } else { ex(el_ex_null::halts_before(e, vars, present, done.code), done.tp) };
+      },
+      _ => {}
+    }
+  }
   target = target_in;
   via_link = -1;
   v = -1;
@@ -2536,11 +2561,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             target = din!;
           } else {
             _ = el_vars::create_unique(vars, "_ncc", count_type(e));
-            dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
+            vars.compound_place = ir::NdNull;
+            // (A field of a record reached through a call is bound once, as the plain write below
+            // binds it.)
+            dsub = match e.p.nodes[din!] {
+              SMember { e: dme, call: dmc } => if !e.first_pass && !dmc && dme != null && (el_ex_bind::runs_a_call(e, dme!) || el_ex_bind::unwraps(e, dme!)) { dme! } else { -1 },
+              _ => -1
+            };
+            dw = if dsub >= 0 { el_ex_bind::place_through_discharge(e, vars, op, din!, dsub, rhs!) } else { el_ex_place::place_assignment(e, vars, op, din!, rhs!) };
             if op == "=" || e.first_pass {
               return dw;
             }
-            dseeded = el_ex_bind::discharge_seeded(e, dw.code);
+            dseeded = el_ex_bind::discharge_seeded(e, vars, dw.code);
             if dseeded == null {
               el::refuse(e, "a compound assignment through a `?` discharge of this element");
               return ex(ir::NdNull, ir::TyVoid);
@@ -3709,7 +3741,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
   vars.expect_node = rhs!;
-  vars.expect = el_vars::tp(vars, v);
+  vars.expect = el_fitted_functions::assignment_expects(vars, v);
   outer_bind = vars.bind_rhs;
   vars.bind_rhs = op == "=";
   outer_target = vars.assign_target;

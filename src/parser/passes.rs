@@ -1807,14 +1807,15 @@ impl Parser {
                     || label.starts_with("__par_linked_w_")
                     || label.starts_with("__par_narrow_w_"));
             // The ninth: a function VALUE's twin (`Parser::fn_value_def`) — of an out-of-line
-            // place return (`__pv_<fn>`), or the value body of a borrowing return (`__vb_<fn>`).
+            // place return (`__pv_<fn>`), the value body of a borrowing return (`__vb_<fn>`), or the
+            // small function that leaves parameters to their defaults (`__fit<n>_<fn>`).
             // Pass-2-only by design: whether the callee hands back a child's slot, or borrows a
             // parameter, is decided where its body is parsed, which pass 1 may not have reached
             // at the value's site.  Name-keyed, idempotent, at the end.
             let lazy_place_value_twin = matches!(dt, DefType::Function)
                 && matches!(
                     self.data.def(d as u32).synthetic(),
-                    Some("place_value_twin" | "value_body")
+                    Some("place_value_twin" | "value_body" | "fitted_function")
                 );
             // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
             // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive

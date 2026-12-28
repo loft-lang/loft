@@ -1959,6 +1959,9 @@ impl Parser {
             // record it holds is a run-time fact.
             fn_lambdas.insert(name.clone(), outer_vars.fn_lambda_of(v).unwrap_or(u32::MAX));
         }
+        let held = self.held_by_captures(&ctx, outer_vars);
+        let saved_held = std::mem::replace(&mut self.capture_held, held);
+        self.capture_held_saved.push(saved_held);
         let saved_fn = std::mem::replace(&mut self.capture_fn_lambda, fn_lambdas);
         self.capture_fn_lambda_saved.push(saved_fn);
         (
@@ -2241,6 +2244,7 @@ that variable, field or element by its own name"
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+            self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2390,6 +2394,7 @@ that variable, field or element by its own name"
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
@@ -2450,6 +2455,7 @@ that variable, field or element by its own name"
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+        self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -2785,6 +2791,7 @@ that variable, field or element by its own name"
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+            self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
             self.capture_owner = outer_owner;
             self.captured_names = outer_captured;
             return Type::Unknown(0);
@@ -2944,6 +2951,7 @@ that variable, field or element by its own name"
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.hand_out_held_defaults(d_nr, outer_context, &outer_vars);
         self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(
@@ -3004,6 +3012,7 @@ that variable, field or element by its own name"
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
+        self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
         self.capture_owner = outer_owner;
         // The enclosing table is back, so a captured name can finally be asked what it is
         // bound to out here (@C115).
@@ -8511,7 +8520,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             if Self::seeds_lambda_hint(in_t)
                 || (self.data.width32() && matches!(in_t.base(), Type::Integer(s) if s.is_wide()))
             {
-                self.expected = in_t.base().clone();
+                self.expected = if declared {
+                    in_t.base().clone()
+                } else {
+                    self.sibling_function(in_t.base())
+                };
             } else if let Some(instance) = self.literal_context(in_t) {
                 // loft#2731 — a generic literal as an element builds the declared element's
                 // instance (`xs: vector<Idx<Tag>> = [Idx { n: 1 }]`).

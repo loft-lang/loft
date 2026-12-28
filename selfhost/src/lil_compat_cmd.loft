@@ -26,7 +26,7 @@ fn read_side(std: ir::Bundle, path: text) -> lil_compat::Side {
   entry = lil_test_run::canonical_path(path);
   placed = per_file::empty_placed_state();
   rc = 0;
-  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc);
+  b = lil_test_run::compile_for_cli(std, entry, [entry.dir()], "", true, false, placed, false, rc, true);
   if b == null {
     out.problem = "{path} did not parse cleanly";
     return out;

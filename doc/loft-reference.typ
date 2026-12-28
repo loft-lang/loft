@@ -9416,10 +9416,10 @@ pub fn delete(path: text) -> FileResult fs#update
 Use to remove a file after processing or as a cleanup step. Returns FileResult.Ok on success, FileResult.NotFound when the file did not exist, and FileResult.Other for a refused path.  A path outside the project is deleted like any other; withhold the `fs` capability in a `\[sandbox\]` profile to prevent that.
 
 ```rust
-pub fn move(from: text, to: text) -> FileResult fs#update
+pub fn move(from: text, to: text, over: boolean = false) -> FileResult fs#update
 ```
 
-Use to rename or relocate a file.  The destination must not already exist (FileResult.Other if it does), and a missing source is FileResult.NotFound. Neither path is confined to the project directory.
+Use to rename or relocate a file.  An existing destination is refused with FileResult.Other; `over: true` puts the file in its place in one step instead, so a reader finds the old contents or the new ones and never a missing file.  A directory is not replaced and replaces nothing.  A missing source is FileResult.NotFound, and a move that fails leaves the destination as it was. Neither path is confined to the project directory.
 
 ```rust
 pub fn mkdir(path: text) -> FileResult fs#update
