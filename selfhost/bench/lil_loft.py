@@ -25,25 +25,24 @@ DISPATCH_FN_RE = re.compile(r'!strcmp\(\s*loft_only\s*,\s*"([^"]+)"\s*\)')
 SANDBOX_TOML_RE = re.compile(r"^\s*\[\s*sandbox\b", re.M)
 
 
-_TARGET_ONLY_ENV = (
-    "LOFT_HEADERS",
-    "LOFT_WRITE_HEADERS",
-    "LOFT_CHECK_HEADERS",
-    "LOFT_LONE_MEMBER",
-    "LOFT_UNIT_USE",
-    "LOFT_C_LINK_SEED",
-    "LOFT_C_UNITS",
-    "LOFT_TRACE_HEADERS",
-    "LOFT_SOURCE_ROOTS",
-    "LOFT_PER_FILE",
-    "LOFT_SHIP",
-    "LOFT_INLINE_OPEN_LAMBDAS",
-    "LOFT_WIDTH",
-    "LOFT_WIDE_LEDGER",
-    "LOFT_NO_CACHE",
-    "LOFT_HOME",
-    "LOFT_FIX_LINES",
-)
+_TOOL_BUILD_ENV = {
+    "LOFT_HOST_BIN",
+    "LOFT_STDLIB_UNIT_DIR",
+    "LOFT_NATIVE_CACHE_DIR",
+    "LOFT_CC",
+    "LOFT_TIMEOUT",
+    "LOFT_C_UNITS_JOBS",
+    *scratch.NOT_THE_COMPILERS,
+}
+
+
+def _is_tool_build_env_key(k):
+    return (
+        not k.startswith("LOFT_")
+        or k in _TOOL_BUILD_ENV
+        or k.startswith("LOFT_LIL_")
+        or k.startswith("LOFT_TOOLS_")
+    )
 
 
 def _check_no_backslash_paths(paths):
@@ -57,7 +56,7 @@ def _check_no_backslash_paths(paths):
 def _find_tools():
     loft_host = os.environ.get("LOFT_HOST_BIN") or os.path.join(ROOT, "target", "release", "loft")
     env = scratch.shared_native_env(ROOT, loft_host, dict(os.environ))
-    tool_env = {k: v for k, v in env.items() if k not in _TARGET_ONLY_ENV}
+    tool_env = {k: v for k, v in env.items() if _is_tool_build_env_key(k)}
     runner = os.environ.get("LOFT_LIL_RUNNER")
     cgen = os.environ.get("LOFT_LIL_CGEN")
     std = os.environ.get("LOFT_LIL_STD_STORE")
@@ -138,6 +137,408 @@ def _has_sandbox_policy(file_path, cli_project):
     return False
 
 
+def _is_special_spec(spec):
+    path_part = spec.split("::", 1)[0]
+    if not os.path.isfile(path_part):
+        return False
+    try:
+        src = open(path_part, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return False
+    return (
+        lil_check._has_companions(path_part)
+        or lil_check.FRESH_PROCESS_RE.search(src) is not None
+        or lil_check.ARMED_FAIL_RE.search(src) is not None
+        or lil_check.ARMED_LINE_RE.search(src) is not None
+    )
+
+
+def _worst_exit(a, b):
+    rank = {0: 0, 101: 6, 3: 5, 4: 4, 124: 3, 2: 2}
+    return b if rank.get(b, 1 if b else 0) > rank.get(a, 1 if a else 0) else a
+
+
+def _run_one_special_interpret(runner, std, base_env, spec, cli_libs, cli_project, no_warn, deny_warn, timeout, tmp, idx):
+    path_part, sel_part = (spec.split("::", 1) + [""])[:2]
+    sel_names = [s.strip() for s in sel_part.split(",") if s.strip()]
+    src = open(path_part, encoding="utf-8", errors="replace").read()
+    ignore_file, ignore_fns, fail_file, fail_fns, user_args, _ = lil_check._parse_test_meta(src)
+    sb = _has_sandbox_policy(path_part, cli_project)
+    if ignore_file:
+        return 0, 0, 1, 0, sb, f"  ok    {path_part}  (0 fns, 1 ignored)"
+
+    exp_stdout, log_conf_p, exp_log = lil_check._companions_for(path_part)
+    base_cenv = lil_check._base_cell_env_for(src, base_env)
+    base_cenv["LOFT_LIL_STD_STORE"] = std
+    if not no_warn:
+        base_cenv.pop("LOFT_NO_WARNINGS", None)
+    else:
+        base_cenv["LOFT_NO_WARNINGS"] = "1"
+    if deny_warn:
+        base_cenv["LOFT_DENY_WARNINGS"] = "1"
+
+    file_libs = list(cli_libs)
+    for d in lil_check.elab_gate.lib_dirs(src, path_part):
+        if d not in file_libs:
+            file_libs.append(d)
+    lib_flags = [a for lb in file_libs for a in ("--lib", lb)]
+    proj_flags = ["--project", cli_project] if cli_project else []
+    is_prog = (
+        (exp_stdout is not None or log_conf_p is not None or exp_log is not None)
+        and not sel_names
+        and not any(ln.strip() == "#test" for ln in src.splitlines())
+        and not fail_file
+        and not fail_fns
+    )
+    has_cwd = lil_check.CWD_DIRECTIVE_RE.search(src) is not None
+    abs_file = os.path.abspath(path_part)
+    exec_cwd = os.getcwd() if has_cwd else (os.path.dirname(abs_file) or ".")
+
+    runs = [r for r in lil_check._parse_armed_runs(src) if not r["ship"]] or lil_check._parse_armed_runs("")
+    first_stdout = None
+    file_pass = 0
+    report_line = ""
+    for r_idx, arun in enumerate(runs):
+        job_tmp = tempfile.mkdtemp(prefix=f"sp-i-{idx}-{r_idx}-", dir=tmp)
+        try:
+            cenv = lil_check._apply_armed_run({**base_cenv, "TMPDIR": job_tmp}, arun)
+            deny = deny_warn or cenv.get("LOFT_DENY_WARNINGS") in ("1", "true")
+            staged_conf, log_txt = lil_check._stage_log_conf(log_conf_p, job_tmp)
+            if staged_conf:
+                cenv["LOFT_LOG_CONF"] = staged_conf
+            if is_prog and not deny:
+                rc_r, out_r, err_r = lil_check._proc(
+                    [runner, "--pure", *lib_flags, *proj_flags, std, abs_file, *user_args],
+                    cenv, timeout, cwd=exec_cwd,
+                )
+                got_out = lil_check.STORE_REPORT_RE.sub("", out_r)
+                run_pass = 1
+                if r_idx == 0:
+                    if out_r:
+                        sys.stdout.write(out_r)
+                    report_line = f"  ok    {path_part}  (1 fn: main)"
+            else:
+                wflags = []
+                if deny:
+                    wflags.append("--deny-warnings")
+                elif no_warn and not cenv.get("LOFT_LINT_STRICT_INDEX"):
+                    wflags.append("--no-warnings")
+                rc_r, out_r, err_r = lil_check._proc(
+                    [runner, "test", *wflags, *lib_flags, *proj_flags, spec],
+                    cenv, timeout,
+                )
+                got_out = lil_check._strip_test_noise(out_r)
+                m_ok = re.search(r"^\s*ok\s+\S+\s+\((\d+)\s+fns?", out_r, re.M)
+                run_pass = int(m_ok.group(1)) if m_ok else 1
+                if r_idx == 0:
+                    kept = [ln for ln in out_r.splitlines() if not ln.startswith("test result:") and not ln.startswith("coverage:") and not ln.startswith("  ") or ln.startswith("  ok ") or ln.startswith("  FAIL ")]
+                    report_line = "\n".join(kept).rstrip() or f"  ok    {path_part}  ({run_pass} fn)"
+            if rc_r != 0:
+                if err_r.strip():
+                    print(err_r.rstrip(), file=sys.stderr)
+                return 0, 1, 0, rc_r, sb, f"  FAIL  {path_part}  —  armed run {r_idx + 1} exit {rc_r}"
+            if cenv.get("LOFT_DOUBLE_FREE") and lil_check.DOUBLE_FREE_RE.search(out_r + err_r):
+                return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  double-free detected"
+            if exp_stdout is not None and got_out != exp_stdout:
+                return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  stdout mismatch against .stdout"
+            if exp_stdout is None and not fail_file and not fail_fns and not ignore_fns:
+                if first_stdout is None:
+                    first_stdout = got_out
+                elif got_out != first_stdout:
+                    return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  armed run {r_idx + 1} stdout differed from run 1"
+            if not lil_check._check_log_records(log_txt, exp_log):
+                return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  log records mismatch against .log.expected"
+            if r_idx == 0:
+                file_pass = run_pass
+        finally:
+            shutil.rmtree(job_tmp, ignore_errors=True)
+
+    for f_idx, afail in enumerate(lil_check._parse_armed_fails(src)):
+        if afail["ship"]:
+            continue
+        job_tmp = tempfile.mkdtemp(prefix=f"sp-if-{idx}-{f_idx}-", dir=tmp)
+        try:
+            fenv = lil_check._apply_armed_run({**base_cenv, "TMPDIR": job_tmp}, afail)
+            fdeny = deny_warn or fenv.get("LOFT_DENY_WARNINGS") in ("1", "true")
+            wflags = ["--deny-warnings"] if fdeny else []
+            rc_f, out_f, err_f = lil_check._proc(
+                [runner, "test", *wflags, *lib_flags, *proj_flags, spec],
+                fenv, timeout,
+            )
+            combined = f"{out_f}\n{err_f}"
+            if rc_f == 0:
+                return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} unexpectedly passed"
+            if afail["expected"] and afail["expected"] not in combined:
+                return 0, 1, 0, 1, sb, f"  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} missing {afail['expected']!r}"
+        finally:
+            shutil.rmtree(job_tmp, ignore_errors=True)
+
+    if file_pass == 0:
+        file_pass = 1
+        report_line = f"  ok    {path_part}  (1 fn)"
+    return file_pass, 0, 0, 0, sb, report_line
+
+
+def _run_interpret_tests(runner, std, base_env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout):
+    if not specs:
+        print("loft: no test files found", file=sys.stderr)
+        return 1
+    run_env = dict(base_env, LOFT_LIL_STD_STORE=std)
+    if not no_warn:
+        run_env.pop("LOFT_NO_WARNINGS", None)
+    base_flags = ["test"]
+    if no_warn:
+        base_flags.append("--no-warnings")
+    if deny_warn:
+        base_flags.append("--deny-warnings")
+    for lb in cli_libs:
+        base_flags.extend(["--lib", lb])
+    if cli_project:
+        base_flags.extend(["--project", cli_project])
+
+    if not any(_is_special_spec(sp) for sp in specs):
+        p = subprocess.run([runner, *base_flags, *specs], env=run_env, timeout=timeout)
+        return p.returncode
+
+    total_pass = 0
+    total_fail = 0
+    files_failed = 0
+    worst_rc = 0
+    sb_seen = False
+    sb_files = 0
+    tmp = scratch.run_dir("loft-lil-interp-test-")
+    try:
+        plain_chunk = []
+
+        def _flush_plain():
+            nonlocal total_pass, total_fail, files_failed, worst_rc, sb_seen, sb_files
+            if not plain_chunk:
+                return
+            chunk = list(plain_chunk)
+            plain_chunk.clear()
+            for sp in chunk:
+                p0 = sp.split("::", 1)[0]
+                if _has_sandbox_policy(p0, cli_project):
+                    sb_seen = True
+                    sb_files += 1
+            rc_c, out_c, err_c = lil_check._proc([runner, *base_flags, *chunk], run_env, timeout)
+            for ln in out_c.splitlines():
+                if ln.startswith("test result:"):
+                    m_ok = re.search(r"test result: ok\.\s+(\d+)\s+passed", ln)
+                    m_fl = re.search(r"test result: FAILED\.\s+(\d+)\s+failed;\s+(\d+)\s+passed", ln)
+                    if m_ok:
+                        total_pass += int(m_ok.group(1))
+                    elif m_fl:
+                        total_fail += int(m_fl.group(1))
+                        total_pass += int(m_fl.group(2))
+                    continue
+                print(ln)
+            if err_c.strip():
+                print(err_c.rstrip(), file=sys.stderr)
+            if rc_c != 0:
+                files_failed += max(1, sum(1 for ln in out_c.splitlines() if ln.startswith("  FAIL  ") and "::" not in ln))
+                worst_rc = _worst_exit(worst_rc, rc_c)
+
+        for idx, sp in enumerate(specs):
+            if _is_special_spec(sp):
+                _flush_plain()
+                fp, ff, _fi, rc_s, sb, rline = _run_one_special_interpret(
+                    runner, std, base_env, sp, cli_libs, cli_project, no_warn, deny_warn, timeout, tmp, idx,
+                )
+                if sb:
+                    sb_seen = True
+                    sb_files += 1
+                if rline:
+                    print(rline)
+                total_pass += fp
+                total_fail += ff
+                if ff > 0 or rc_s != 0:
+                    files_failed += 1
+                    worst_rc = _worst_exit(worst_rc, rc_s or 1)
+            else:
+                plain_chunk.append(sp)
+        _flush_plain()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    if sb_files > 0:
+        adm_note = f"; admission checked on {sb_files} file{'' if sb_files == 1 else 's'}"
+    elif sb_seen:
+        adm_note = "; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)"
+    else:
+        adm_note = "; no [sandbox] policy — admission not exercised"
+    fword = "file" if len(specs) == 1 else "files"
+    scope = f"[ran on the interpreter only — native not exercised: loft test --native{adm_note}]"
+    if files_failed == 0 and total_fail == 0:
+        print(f"\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}")
+        return 0
+    tot = total_pass + total_fail
+    print(f"\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}")
+    if len(specs) == 1 and worst_rc >= 2:
+        return worst_rc
+    return _worst_exit(worst_rc, 1)
+
+
+def _run_one_native_config(runner, cgen, std, cenv, spec, path_part, sel_names, src, cli_libs, cli_project, no_warn, deny_warn, timeout, tmp, tag, *, exp_stdout=None, log_conf_p=None, exp_log=None, quiet=False):
+    ignore_file, ignore_fns, fail_file, fail_fns, user_args, _ = lil_check._parse_test_meta(src)
+    st_path = os.path.join(tmp, f"p_{tag}.store")
+    c_path = os.path.join(tmp, f"p_{tag}.c")
+    deny = deny_warn or cenv.get("LOFT_DENY_WARNINGS") in ("1", "true")
+    is_ship = bool(cenv.get("LOFT_SHIP"))
+    eflags = []
+    for lb in cli_libs:
+        eflags.extend(["--lib", lb])
+    if cli_project:
+        eflags.extend(["--project", cli_project])
+    if deny:
+        eflags.append("--deny-warnings")
+    elif no_warn and not cenv.get("LOFT_LINT_STRICT_INDEX"):
+        eflags.append("--no-warnings")
+    if is_ship:
+        eflags.append("--ship")
+
+    rc_e, out_e, err_e = lil_check._proc(
+        [runner, "--emit-image", *eflags, st_path, spec, std], cenv, timeout
+    )
+    if rc_e != 0:
+        return rc_e, 0, 1, 0, 0, "", f"{out_e}\n{err_e}", [f"  FAIL  {path_part}  —  compile exit {rc_e}"]
+
+    if not os.path.exists(st_path):
+        m_cnt = re.search(r"\((\d+)\s+fns?", out_e)
+        cnt = int(m_cnt.group(1)) if m_cnt else 1
+        return 0, cnt, 0, 0, 0, "", out_e, [out_e.rstrip()] if (out_e.strip() and not quiet) else []
+
+    peeled_credited = []
+    out_lines = []
+    for ln in out_e.splitlines():
+        if not quiet:
+            out_lines.append(ln)
+        m_peel = re.match(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", ln)
+        if m_peel:
+            peeled_credited.append(m_peel.group(1))
+
+    if fail_file:
+        return 0, 0, 0, 0, 1, "", "", out_lines
+
+    is_prog = (
+        lil_check.SCRIPT_ANN.search(src) is not None
+        or (user_args and not sel_names)
+        or ((exp_stdout is not None or log_conf_p is not None or exp_log is not None) and not sel_names and not any(ln.strip() == "#test" for ln in src.splitlines()) and not fail_fns)
+    )
+    has_cwd = lil_check.CWD_DIRECTIVE_RE.search(src) is not None
+    abs_file = os.path.abspath(path_part)
+    exec_cwd = os.getcwd() if has_cwd else (os.path.dirname(abs_file) or ".")
+    staged_conf, log_txt = lil_check._stage_log_conf(log_conf_p, tmp)
+    exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(abs_file)}
+    if staged_conf:
+        exec_env["LOFT_LOG_CONF"] = staged_conf
+
+    cgen_cmd = [cgen]
+    if is_ship:
+        cgen_cmd.append("--ship")
+    cgen_cmd.extend([st_path, c_path, lil_check.RUNTIME_DIR])
+    if not is_prog:
+        cgen_cmd.append("--tests")
+        for sn in sel_names:
+            cgen_cmd.extend(["--fn", sn])
+    rc_c, _, err_c = lil_check._proc(cgen_cmd, cenv, timeout)
+    if rc_c != 0 or not os.path.exists(c_path):
+        err_txt = err_c.strip()
+        if "no test functions" in err_txt and peeled_credited:
+            plural = "" if len(peeled_credited) == 1 else "s"
+            out_lines.append(f"  ok    {path_part}  ({len(peeled_credited)} fn{plural}: {', '.join(peeled_credited)})")
+            return 0, len(peeled_credited), 0, 0, 0, "", "", out_lines
+        return rc_c or 3, 0, 1, 0, 0, "", err_txt, [*out_lines, f"  FAIL  {path_part}  —  cgen exit {rc_c}"]
+
+    file_libs = list(cli_libs)
+    for d in lil_check.elab_gate.lib_dirs(src, path_part):
+        if d not in file_libs:
+            file_libs.append(d)
+    shims = lil_check._pkg_shim_sos(path_part, file_libs)
+    cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
+    rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(
+        ROOT, c_path, lil_check.RUNTIME_DIR, cenv, timeout, libs=cc_libs
+    )
+    if rc_cc != 0 or not bin_path:
+        return rc_cc or 1, 0, 1, 0, 0, "", err_cc, [*out_lines, f"  FAIL  {path_part}  —  cc exit {rc_cc}"]
+
+    check_leak = bool(cenv.get("LOFT_NATIVE_LEAK_CHECK") or cenv.get("LOFT_LEAK_CHECK"))
+    check_df = bool(cenv.get("LOFT_DOUBLE_FREE"))
+
+    if is_prog:
+        rc_x, out_x, err_x = lil_check._proc([bin_path, *user_args], exec_env, timeout, cwd=exec_cwd)
+        got_out = lil_check.STORE_REPORT_RE.sub("", out_x)
+        combined = f"{out_x}\n{err_x}"
+        if not quiet and out_x:
+            sys.stdout.write(out_x)
+        if rc_x != 0:
+            return rc_x, 0, 1, 0, 0, got_out, combined, [*out_lines, f"  FAIL  {path_part}::main  —  exit {rc_x}", f"  FAIL  {path_part}  (1 failed, 0 passed)"]
+        if check_df and lil_check.DOUBLE_FREE_RE.search(combined):
+            return 1, 0, 1, 0, 0, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  double-free detected"]
+        if check_leak and "stores not freed at program exit" in err_x:
+            return 1, 0, 1, 0, 0, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  store leak detected"]
+        if exp_stdout is not None and got_out != exp_stdout:
+            return 1, 0, 1, 0, 0, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  stdout mismatch against .stdout"]
+        if not lil_check._check_log_records(log_txt, exp_log):
+            return 1, 0, 1, 0, 0, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  log records mismatch against .log.expected"]
+        out_lines.append(f"  ok    {path_part}  (1 fn: main)")
+        return 0, 1, 0, 0, 0, got_out, combined, out_lines
+
+    c_src = open(c_path, encoding="utf-8", errors="replace").read()
+    emitted_fns = []
+    for fn in DISPATCH_FN_RE.findall(c_src):
+        if fn not in emitted_fns:
+            emitted_fns.append(fn)
+    if sel_names:
+        emitted_fns = [fn for fn in emitted_fns if fn in sel_names]
+
+    file_pass = len(peeled_credited)
+    file_fail = 0
+    file_ign = 0
+    file_skip = 0
+    passed_names = list(peeled_credited)
+    fail_lines = []
+    outs = []
+    errs = []
+    for fn in emitted_fns:
+        if fn in peeled_credited:
+            continue
+        if fn in ignore_fns:
+            file_ign += 1
+            continue
+        if fn in fail_fns:
+            file_skip += 1
+            continue
+        given = () if not user_args or lil_check._takes_nothing(path_part, fn) else user_args
+        rc_x, out_x, err_x = lil_check._proc([bin_path, fn, *given], exec_env, timeout, cwd=exec_cwd)
+        outs.append(lil_check.STORE_REPORT_RE.sub("", out_x))
+        errs.append(f"{out_x}\n{err_x}")
+        if rc_x != 0 or (check_df and lil_check.DOUBLE_FREE_RE.search(out_x + err_x)):
+            file_fail += 1
+            msg = (err_x.strip() or out_x.strip() or f"exit {rc_x}").splitlines()[-1]
+            fail_lines.append(f"  FAIL  {path_part}::{fn}  —  {msg}")
+        elif check_leak and "stores not freed at program exit" in err_x:
+            file_fail += 1
+            fail_lines.append(f"  FAIL  {path_part}::{fn}  —  store leak")
+        else:
+            file_pass += 1
+            passed_names.append(fn)
+
+    got_out = "".join(outs)
+    combined = "\n".join(errs)
+    if file_fail == 0:
+        if exp_stdout is not None and got_out != exp_stdout:
+            return 1, file_pass, 1, file_ign, file_skip, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  stdout mismatch against .stdout"]
+        if not lil_check._check_log_records(log_txt, exp_log):
+            return 1, file_pass, 1, file_ign, file_skip, got_out, combined, [*out_lines, f"  FAIL  {path_part}  —  log records mismatch against .log.expected"]
+        plural = "" if file_pass == 1 else "s"
+        ign_s = f", {file_ign} ignored" if file_ign > 0 else ""
+        lst = f": {', '.join(passed_names)}" if passed_names else ""
+        out_lines.append(f"  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})")
+        return 0, file_pass, 0, file_ign, file_skip, got_out, combined, out_lines
+    return 1, file_pass, file_fail, file_ign, file_skip, got_out, combined, [*out_lines, *fail_lines, f"  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)"]
+
+
 def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout):
     if not specs:
         print("loft: no test files found", file=sys.stderr)
@@ -147,6 +548,7 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
     total_ign = 0
     total_skipped = 0
     files_failed = 0
+    worst_rc = 0
     sb_seen = False
     sb_files = 0
     tmp = scratch.run_dir("loft-lil-native-test-")
@@ -161,7 +563,7 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
                 print(f"stopped: cannot read {path_part}", file=sys.stderr)
                 return 2
             src = open(path_part, encoding="utf-8", errors="replace").read()
-            ignore_file, ignore_fns, fail_file, fail_fns, user_args, _ = lil_check._parse_test_meta(src)
+            ignore_file, ignore_fns, fail_file, fail_fns, _, _ = lil_check._parse_test_meta(src)
             if _has_sandbox_policy(path_part, cli_project):
                 sb_seen = True
                 sb_files += 1
@@ -170,159 +572,93 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
                 if len(specs) == 1:
                     print(f"  ok    {path_part}  (0 fns, 1 ignored)")
                 continue
-            cenv = lil_check._cell_env_for(src, base_env)
+
+            exp_stdout, log_conf_p, exp_log = lil_check._companions_for(path_part)
+            base_cenv = lil_check._base_cell_env_for(src, base_env)
             if not no_warn:
-                cenv.pop("LOFT_NO_WARNINGS", None)
+                base_cenv.pop("LOFT_NO_WARNINGS", None)
             else:
-                cenv["LOFT_NO_WARNINGS"] = "1"
+                base_cenv["LOFT_NO_WARNINGS"] = "1"
             if deny_warn:
-                cenv["LOFT_DENY_WARNINGS"] = "1"
+                base_cenv["LOFT_DENY_WARNINGS"] = "1"
 
-            st_path = os.path.join(tmp, f"p_{idx}.store")
-            c_path = os.path.join(tmp, f"p_{idx}.c")
-            eflags = []
-            for lb in cli_libs:
-                eflags.extend(["--lib", lb])
-            if cli_project:
-                eflags.extend(["--project", cli_project])
-            if no_warn:
-                eflags.append("--no-warnings")
-            if deny_warn:
-                eflags.append("--deny-warnings")
-
-            rc_e, out_e, err_e = lil_check._proc(
-                [runner, "--emit-image", *eflags, st_path, spec, std], cenv, timeout
-            )
-            if rc_e != 0:
-                if out_e.strip():
-                    print(out_e.rstrip())
-                if err_e.strip():
-                    print(err_e.rstrip(), file=sys.stderr)
-                files_failed += 1
-                total_fail += 1
-                if len(specs) == 1 and rc_e >= 2:
-                    return rc_e
-                continue
-
-            if not os.path.exists(st_path):
-                # Pure compile-time diagnostic test: all expected errors/warnings verified by run_front.
-                if out_e.strip():
-                    print(out_e.rstrip())
-                m_cnt = re.search(r"\((\d+)\s+fns?", out_e)
-                total_pass += int(m_cnt.group(1)) if m_cnt else 1
-                continue
-
-            # Print any peeled expectation lines emitted during `--emit-image`.
-            peeled_credited = []
-            for ln in out_e.splitlines():
-                print(ln)
-                m_peel = re.match(r"^\s*ok\s+\S+::([A-Za-z0-9_]+)\s+\(expected error", ln)
-                if m_peel:
-                    peeled_credited.append(m_peel.group(1))
-
-            if fail_file:
-                total_skipped += 1
-                if len(specs) == 1:
-                    print(f"  ok    {path_part}  (0 fns)")
-                continue
-
-            is_script = lil_check.SCRIPT_ANN.search(src) is not None
-            has_cwd = lil_check.CWD_DIRECTIVE_RE.search(src) is not None
-            abs_file = os.path.abspath(path_part)
-            exec_cwd = os.getcwd() if has_cwd else (os.path.dirname(abs_file) or ".")
-            exec_env = {**cenv, "LOFT_SOURCE_DIR": os.path.dirname(abs_file)}
-
-            cgen_cmd = [cgen, st_path, c_path, lil_check.RUNTIME_DIR]
-            if not is_script and not (user_args and not sel_names):
-                cgen_cmd.append("--tests")
-                for sn in sel_names:
-                    cgen_cmd.extend(["--fn", sn])
-            rc_c, _, err_c = lil_check._proc(cgen_cmd, cenv, timeout)
-            if rc_c != 0 or not os.path.exists(c_path):
-                err_txt = err_c.strip()
-                if "no test functions" in err_txt and peeled_credited:
-                    total_pass += len(peeled_credited)
-                    plural = "" if len(peeled_credited) == 1 else "s"
-                    print(f"  ok    {path_part}  ({len(peeled_credited)} fn{plural}: {', '.join(peeled_credited)})")
-                    continue
-                if err_txt:
-                    print(err_txt, file=sys.stderr)
-                print(f"  FAIL  {path_part}  —  cgen exit {rc_c}")
-                files_failed += 1
-                total_fail += 1
-                continue
-
-            rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(
-                ROOT, c_path, lil_check.RUNTIME_DIR, cenv, timeout
-            )
-            if rc_cc != 0 or not bin_path:
-                if err_cc.strip():
-                    print(err_cc.rstrip(), file=sys.stderr)
-                print(f"  FAIL  {path_part}  —  cc exit {rc_cc}")
-                files_failed += 1
-                total_fail += 1
-                continue
-
-            if is_script or (user_args and "--tests" not in cgen_cmd):
-                rc_x, out_x, err_x = lil_check._proc([bin_path, *user_args], exec_env, timeout, cwd=exec_cwd)
-                if out_x:
-                    sys.stdout.write(out_x)
-                if rc_x == 0:
-                    total_pass += 1
-                    print(f"  ok    {path_part}  (1 fn: main)")
-                else:
-                    if err_x.strip():
-                        print(err_x.rstrip(), file=sys.stderr)
-                    print(f"  FAIL  {path_part}::main  —  exit {rc_x}")
-                    print(f"  FAIL  {path_part}  (1 failed, 0 passed)")
-                    total_fail += 1
+            runs = lil_check._parse_armed_runs(src)
+            first_stdout = None
+            file_failed = False
+            first_lines = []
+            fp0 = fi0 = fs0 = 0
+            for r_idx, arun in enumerate(runs):
+                cenv = lil_check._apply_armed_run(base_cenv, arun)
+                rc_r, fp, ff, fi, fs, got_out, err_txt, lines = _run_one_native_config(
+                    runner, cgen, std, cenv, spec, path_part, sel_names, src,
+                    cli_libs, cli_project, no_warn, deny_warn, timeout, tmp,
+                    f"{idx}_r{r_idx}", exp_stdout=exp_stdout, log_conf_p=log_conf_p,
+                    exp_log=exp_log, quiet=(r_idx > 0),
+                )
+                if rc_r != 0 or ff > 0:
+                    if err_txt.strip():
+                        print(err_txt.rstrip(), file=sys.stderr)
+                    for ln in lines:
+                        print(ln)
+                    file_failed = True
                     files_failed += 1
+                    total_fail += max(1, ff)
+                    worst_rc = _worst_exit(worst_rc, rc_r or 1)
+                    if len(specs) == 1 and rc_r >= 2:
+                        return rc_r
+                    break
+                if exp_stdout is None and not fail_file and not fail_fns and not ignore_fns:
+                    if first_stdout is None:
+                        first_stdout = got_out
+                    elif got_out != first_stdout:
+                        print(f"  FAIL  {path_part}  —  armed run {r_idx + 1} stdout differed from run 1")
+                        file_failed = True
+                        files_failed += 1
+                        total_fail += 1
+                        worst_rc = _worst_exit(worst_rc, 1)
+                        break
+                if r_idx == 0:
+                    first_lines = lines
+                    fp0, fi0, fs0 = fp, fi, fs
+
+            if file_failed:
                 continue
 
-            c_src = open(c_path, encoding="utf-8", errors="replace").read()
-            emitted_fns = []
-            for fn in DISPATCH_FN_RE.findall(c_src):
-                if fn not in emitted_fns:
-                    emitted_fns.append(fn)
-            if sel_names:
-                emitted_fns = [fn for fn in emitted_fns if fn in sel_names]
+            for f_idx, afail in enumerate(lil_check._parse_armed_fails(src)):
+                if afail["interp_only"]:
+                    continue
+                fenv = lil_check._apply_armed_run(base_cenv, afail)
+                rc_f, _fp, ff, _fi, _fs, _go, combined_f, _lines = _run_one_native_config(
+                    runner, cgen, std, fenv, spec, path_part, sel_names, src,
+                    cli_libs, cli_project, no_warn, deny_warn, timeout, tmp,
+                    f"{idx}_f{f_idx}", quiet=True,
+                )
+                if rc_f == 0 and ff == 0:
+                    print(f"  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} unexpectedly passed")
+                    file_failed = True
+                    files_failed += 1
+                    total_fail += 1
+                    worst_rc = _worst_exit(worst_rc, 1)
+                    break
+                if afail["expected"] and afail["expected"] not in combined_f:
+                    print(f"  FAIL  {path_part}  —  @ARMED_FAIL {f_idx + 1} missing {afail['expected']!r}")
+                    file_failed = True
+                    files_failed += 1
+                    total_fail += 1
+                    worst_rc = _worst_exit(worst_rc, 1)
+                    break
 
-            file_pass = len(peeled_credited)
-            file_fail = 0
-            file_ign = 0
-            passed_names = list(peeled_credited)
-            fail_lines = []
-            for fn in emitted_fns:
-                if fn in peeled_credited:
-                    continue
-                if fn in ignore_fns:
-                    file_ign += 1
-                    continue
-                if fn in fail_fns:
-                    total_skipped += 1
-                    continue
-                rc_x, out_x, err_x = lil_check._proc([bin_path, fn], exec_env, timeout, cwd=exec_cwd)
-                if rc_x == 0:
-                    file_pass += 1
-                    passed_names.append(fn)
-                else:
-                    file_fail += 1
-                    msg = (err_x.strip() or out_x.strip() or f"exit {rc_x}").splitlines()[-1]
-                    fail_lines.append(f"  FAIL  {path_part}::{fn}  —  {msg}")
+            if file_failed:
+                continue
 
-            total_pass += file_pass
-            total_fail += file_fail
-            total_ign += file_ign
-            if file_fail == 0:
-                plural = "" if file_pass == 1 else "s"
-                ign_s = f", {file_ign} ignored" if file_ign > 0 else ""
-                lst = f": {', '.join(passed_names)}" if passed_names else ""
-                print(f"  ok    {path_part}  ({file_pass} fn{plural}{ign_s}{lst})")
+            if fail_file and len(specs) == 1 and not first_lines:
+                print(f"  ok    {path_part}  (0 fns)")
             else:
-                files_failed += 1
-                for fl in fail_lines:
-                    print(fl)
-                print(f"  FAIL  {path_part}  ({file_fail} failed, {file_pass} passed)")
+                for ln in first_lines:
+                    print(ln)
+            total_pass += fp0
+            total_ign += fi0
+            total_skipped += fs0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -712,24 +1048,9 @@ def main(argv=None):
 
         if not _check_no_backslash_paths([cli_project, *cli_libs, *targets]):
             return 2
-        if not native_mode:
-            run_env = dict(env, LOFT_LIL_STD_STORE=std)
-            if not no_warn:
-                run_env.pop("LOFT_NO_WARNINGS", None)
-            fwd = ["test"]
-            if no_warn:
-                fwd.append("--no-warnings")
-            if deny_warn:
-                fwd.append("--deny-warnings")
-            for lb in cli_libs:
-                fwd.extend(["--lib", lb])
-            if cli_project:
-                fwd.extend(["--project", cli_project])
-            fwd.extend(_collect_specs(targets))
-            p = subprocess.run([runner, *fwd], env=run_env, timeout=timeout)
-            return p.returncode
-
         specs = _collect_specs(targets)
+        if not native_mode:
+            return _run_interpret_tests(runner, std, env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout)
         return _run_native_tests(runner, cgen, std, env, specs, cli_libs, cli_project, no_warn, deny_warn, timeout)
 
     # Non-test execution (`loft [--interpret | --native | --native-c | --ship] [--lib <dir>]... <file.loft> [args...]`)

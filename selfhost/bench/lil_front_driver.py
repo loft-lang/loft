@@ -31,8 +31,19 @@ def _raise_stack():
 
 
 _TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT", "LOFT_MEMORY_LIMIT")
-# These ask for the program's stores; a compiling stage would report the ones it held itself.
-_TARGET_LEAK_CHECKS = ("LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK")
+# These ask for the program's stores or log file; a compiling stage would report or write into them itself.
+_TARGET_VM_ONLY = (
+    "LOFT_LEAK_CHECK",
+    "LOFT_NATIVE_LEAK_CHECK",
+    "LOFT_STRICT_STORES",
+    "LOFT_POISON",
+    "LOFT_POISON_CLAIM",
+    "LOFT_HEADROOM_VERIFY",
+    "LOFT_TEXT_TIMELINE",
+    "LOFT_LOG_CONF",
+    "LOFT_KEYED_VERIFY",
+    "LOFT_DOUBLE_FREE",
+)
 
 
 def _stage_env(for_vm=False):
@@ -42,7 +53,7 @@ def _stage_env(for_vm=False):
         if for_vm and v is not None:
             env["LOFT_CRT_" + k[5:]] = v
     if not for_vm:
-        for k in _TARGET_LEAK_CHECKS:
+        for k in _TARGET_VM_ONLY:
             env.pop(k, None)
     return env
 

@@ -31,13 +31,12 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Part | Why here |
 |---|---|---|
-| 1 | [10](#part-10--messages-the-port-does-not-give) | a user sees other help than with Rust |
-| 2 | [3](#part-3--the-test-runner-does-what-the-rust-wrappers-do) | 31 Rust tests wait on it |
-| 3 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
-| 4 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
+| 1 | [10](#part-10--messages-the-port-does-not-give) | row 8 (`loft#3023`) is claimed elsewhere |
+| 2 | [1](#part-1--the-same-c-as-rust-byte-for-byte) | a condition of the switch (S2) |
+| 3 | [11](#part-11--the-register-of-known-gaps-is-true) | the list of gaps names some that are closed |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
-the ledger of the tests inside `src/`.  Parts 0, 2, 4 and 9 are done but for what they name.
+the ledger of the tests inside `src/`.  Parts 0, 2, 3, 4 and 9 are done but for what they name.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -115,13 +114,22 @@ the C compiler, and a stage that a signal ends says so.
 
 ## Part 3 — The test runner does what the Rust wrappers do
 
-[runner-handoff.md](runner-handoff.md) has the seven features and the 31 Rust tests that wait on
-them.  Feature 1 is there but for the switches its table still names, and two of the three
-programs of feature 4 assert their answers.  Next: 3 (one file run several ways, the `--ship` tier
-among them), 2 (a leak of a text buffer), 5, 6 and 7.
+Done.  All seven features of [runner-handoff.md](runner-handoff.md) run in `selfhost/bench/lil_check.py`,
+`selfhost/bench/lil_loft.py test` (`--interpret` and `--native`), and the pure-Loft CLI runner
+(`selfhost/src/lil_test_armed.loft`), and every closed row of
+[test-ledger-closed.tsv](test-ledger-closed.tsv) is verified to pass on both halves of the port and to
+fail when its defect is planted:
 
-**Done when** the equivalent of a row fails on a build with its defect.  Mark the row in
-[test-ledger-closed.tsv](test-ledger-closed.tsv).
+- `@ARMED` multi-run (`default`, switches, `!VAR` unsets, and `--ship`), `@ARMED_FAIL` (`--interpret-only`,
+  `--ship`, expected diagnostic/fault text), `@FRESH_PROCESS`, `.stdout`, `.log.conf` (isolated from the
+  compiling stages in `lil_front_driver.py`), and `.log.expected` companions.
+- Frame headroom (`LOFT_HEADROOM_VERIFY=1`), strict index lints (`LOFT_LINT_STRICT_INDEX=1` and default-on
+  `text-index-char-bound` with `LOFT_NO_STRICT_INDEX_TEXT=1`), keyed fast-path disables, and the
+  interpreter text-buffer leak guard (`LOFT_TEXT_TIMELINE=fail` / `LOFT_LEAK_CHECK=1`, verified red under
+  `LOFT_NO_LOOP_TEXT_HOME=1`).
+- `store_lifetime_1523.rs::the_container_witness_is_load_bearing` moves to `leaves`: `cd135c9466`
+  (`loft#3133`, `@FR-O-Owner`) kept a `??` default literal's `_vec_N` as a view of `__vdb_N`, retiring the
+  last emission site where `LOFT_NO_DISPLACED_WITNESS` freed a container's own store.
 
 ## Part 4 — Programs the port accepts or answers wrong
 

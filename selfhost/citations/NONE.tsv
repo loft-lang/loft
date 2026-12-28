@@ -28,6 +28,7 @@ selfhost/src/lil_project.loft	port only: the unified self-hosted CLI project, ca
 selfhost/src/lil_registry.loft	port only: the unified self-hosted CLI package, lockfile, self-verification, and registry subcommands
 selfhost/src/lil_targets.loft	port only: the unified self-hosted CLI WebAssembly, HTML, ESP-IDF, and Android cross-target builders
 selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/lil_test_armed.loft	port only: armed multi-run, must-fail, fresh-process, and companion runner for the unified self-hosted CLI
 selfhost/src/run_image.loft	port only: run-image setup for the loft runner
 src/android.rs	host
 src/app_files.rs	host

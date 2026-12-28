@@ -122,3 +122,101 @@ fn test_part10_diagnostic_codes_and_registry_hints() {
   clean: process::Command = "rm -rf {process::path(tmp)}";
   _ = clean.run();
 }
+
+fn run_lil_test_cmd(driver: text, extra_py: text, native_mode: boolean, target_file: text) -> text {
+  py_plain = "import os, subprocess, sys; [os.environ.pop(k, None) for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS')]; ";
+  py_run = "{py_plain}{extra_py}sys.exit(subprocess.call(sys.argv[1:]))";
+  c: process::Command = if native_mode {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools test --native {process::path(target_file)}"
+  } else {
+    "python3 -c {py_run} python3 {process::path(driver)} --local-tools test {process::path(target_file)}"
+  };
+  r = c.run(timeout: 120000);
+  "{r.code}\n{r.stdout}\n{r.stderr}"
+}
+
+#test
+fn test_part3_runner_armed_companions_and_must_fail() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? \"/tmp\"}/loft-p3-{now()}-{ticks()}";
+  _ = mkdir_all(tmp);
+
+  // 1. Multi-run @ARMED + --ship + .stdout + .log.conf + .log.expected + @ARMED_FAIL + @FRESH_PROCESS pass
+  _ = file("{tmp}/ok_case.loft").write(
+    "// @FRESH_PROCESS\n" +
+    "// @ARMED: LOFT_P3_VAR=alpha\n" +
+    "// @ARMED: --ship LOFT_P3_VAR=alpha\n" +
+    "// @ARMED_FAIL: !LOFT_P3_VAR -- expected alpha\n" +
+    "fn main() {{\n" +
+    "  v = env_variable(\"LOFT_P3_VAR\") ?? \"missing\";\n" +
+    "  assert(v == \"alpha\", \"expected alpha\");\n" +
+    "  log_info(\"skip info\");\n" +
+    "  log_warn(\"kept warn {{v}}\");\n" +
+    "  println(\"got={{v}}\");\n" +
+    "}}\n"
+  );
+  _ = file("{tmp}/ok_case.stdout").write("got=alpha\n");
+  _ = file("{tmp}/ok_case.log.conf").write("[log]\nfile = log.txt\nlevel = warn\n");
+  _ = file("{tmp}/ok_case.log.expected").write("WARN   ok_case.loft:9  kept warn alpha\n");
+  gi = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  gn = run_lil_test_cmd(driver, "", true, "{tmp}/ok_case.loft");
+  assert(gi.starts_with("0\n"), "expected interpret ok_case pass: {gi}");
+  assert(gn.starts_with("0\n"), "expected native ok_case pass: {gn}");
+
+  // 2. .stdout mismatch fails
+  _ = file("{tmp}/ok_case.stdout").write("got=beta\n");
+  bad_out = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  assert(!bad_out.starts_with("0\n") && bad_out.contains("stdout mismatch"), "expected stdout mismatch fail: {bad_out}");
+  _ = file("{tmp}/ok_case.stdout").write("got=alpha\n");
+
+  // 3. .log.expected mismatch fails
+  _ = file("{tmp}/ok_case.log.expected").write("WARN   ok_case.loft:9  wrong record\n");
+  bad_log = run_lil_test_cmd(driver, "", false, "{tmp}/ok_case.loft");
+  assert(!bad_log.starts_with("0\n") && bad_log.contains("log records mismatch"), "expected log mismatch fail: {bad_log}");
+
+  // 4. @ARMED_FAIL control that unexpectedly exits 0 fails the run
+  _ = file("{tmp}/vacuous_fail.loft").write("// @ARMED_FAIL: LOFT_P3_VAR=ok -- must fail\nfn main() {{ assert(true, \"ok\"); }}\n");
+  bad_af = run_lil_test_cmd(driver, "", false, "{tmp}/vacuous_fail.loft");
+  assert(!bad_af.starts_with("0\n") && bad_af.contains("@ARMED_FAIL 1 unexpectedly passed"), "expected vacuous @ARMED_FAIL fail: {bad_af}");
+
+  // 5. @ARMED: LOFT_DENY_WARNINGS=1 fails on an unclaimed warning
+  _ = file("{tmp}/deny_warn.loft").write("// @ARMED: LOFT_DENY_WARNINGS=1\nfn main() {{ unused_x = 1; }}\n");
+  bad_dw = run_lil_test_cmd(driver, "", false, "{tmp}/deny_warn.loft");
+  assert(!bad_dw.starts_with("0\n"), "expected LOFT_DENY_WARNINGS=1 to fail on unused var: {bad_dw}");
+
+  // 6. Multi-run cross-run stdout divergence fails when no .stdout companion is present
+  _ = file("{tmp}/diverge.loft").write(
+    "// @ARMED: LOFT_P3_VAR=one\n" +
+    "// @ARMED: LOFT_P3_VAR=two\n" +
+    "fn main() {{ println(env_variable(\"LOFT_P3_VAR\") ?? \"\"); }}\n"
+  );
+  bad_div = run_lil_test_cmd(driver, "", false, "{tmp}/diverge.loft");
+  assert(!bad_div.starts_with("0\n") && bad_div.contains("stdout differed from run 1"), "expected multi-run divergence fail: {bad_div}");
+
+  // 7. Real text-buffer leak under LOFT_NO_LOOP_TEXT_HOME=1 is caught by the runner leak guard
+  _ = file("{tmp}/text_leak.loft").write(
+    "// @ARMED: LOFT_TEXT_TIMELINE=fail\n" +
+    "fn leak_on_early_return() -> integer {{\n" +
+    "  for i in 0..4 {{\n" +
+    "    if i == 2 {{ return i; }}\n" +
+    "    _ = len({{ s = \"buf_{{i}}\"; s }});\n" +
+    "  }}\n" +
+    "  0\n" +
+    "}}\n" +
+    "fn main() {{ assert(leak_on_early_return() == 2, \"2\"); }}\n"
+  );
+  ok_tl = run_lil_test_cmd(driver, "", false, "{tmp}/text_leak.loft");
+  bad_tl = run_lil_test_cmd(driver, "os.environ['LOFT_NO_LOOP_TEXT_HOME']='1'; ", false, "{tmp}/text_leak.loft");
+  assert(ok_tl.starts_with("0\n"), "expected clean text_leak pass: {ok_tl}");
+  assert(!bad_tl.starts_with("0\n") && bad_tl.contains("text buffer"), "expected text-buffer leak failure: {bad_tl}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}

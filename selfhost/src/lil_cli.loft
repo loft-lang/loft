@@ -25,6 +25,7 @@ use lower;
 use run;
 use lil_test;
 use lil_test_run;
+use lil_test_armed;
 use lil_c_driver;
 use lil_fmt;
 use lil_fix;
@@ -1017,7 +1018,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     eff_timeout = if timeout_secs > 0 { timeout_secs } else { 300 };
     tier = if production { lil_c_driver::TIER_PRODUCTION } else if native_debug { lil_c_driver::TIER_DEBUG } else { lil_c_driver::TIER_CHECK };
     leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
-    host_rc = if native_mode {
+    host_rc = if lil_test_armed::needs_armed_runner([tests_dir]) {
+      lil_test_armed::run_cli_tests(std!, [tests_dir], rt_dir, tier, native_mode, lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, eff_timeout)
+    } else if native_mode {
       lil_c_driver::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout)
     } else {
       lil_test_run::run_pure_batch_from_std(std!, [tests_dir], lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, true)
