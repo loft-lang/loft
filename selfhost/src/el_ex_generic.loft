@@ -1426,7 +1426,34 @@ fn owning_bind(vars: el_vars::Vars, v: integer, replace: ir::Node, first: boolea
 // (`views_kept_store`)?
 pub fn is_view_return_leaf(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   u = el_ir::unspan(v);
-  el_ex_record_answers::views_kept_store(e, vars, u) || (!(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0)
+  el_ex_record_answers::views_kept_store(e, vars, u) || views_argument(vars, u) || (!(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0)
+}
+
+// `@FR-F-Ret`, `@FR-B-View` — is `u` a local that views a store of the caller's: the element of a
+// loop over a parameter (`for e in v { return e; }`)?  A `T?` parameter is read whole.
+fn views_argument(vars: el_vars::Vars, u: ir::Node) -> boolean {
+  x = match u { NdVar { n } => n, _ => -1 };
+  if x < 0 || x >= len(vars.vars) || vars.vars[x]!.argument {
+    return false;
+  }
+  seen: vector<integer> = [x];
+  at = 0;
+  #decreases len(vars.vars) - at
+  while at < len(seen) {
+    y = seen[at]!;
+    at += 1;
+    for d in el_types::deps(el_vars::tp(vars, y)) {
+      if d < 0 || d >= len(vars.vars) || seen.contains(d) {
+        continue;
+      }
+      if !vars.vars[d]!.argument {
+        seen += [d];
+      } else if !starts_with(el_vars::label(vars, d), "__") {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 pub fn has_view_return_leaf(e: el::El, vars: el_vars::Vars, node: ir::Node, tail: boolean) -> boolean {

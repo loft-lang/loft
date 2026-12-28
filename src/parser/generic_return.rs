@@ -1431,8 +1431,38 @@ impl Parser {
     /// store the call minted.  Any other bare variable is the copies' above to take.
     fn is_view_leaf(&self, v: &Value) -> bool {
         self.views_kept_store(v)
+            || self.views_argument(v)
             || (!matches!(v.unspan(), Value::Var(_))
                 && crate::use_analysis::projection_container_var(&self.data, v).is_some())
+    }
+
+    /// `@FR-F-Ret`, `@FR-B-View` — is `v` a local that views a store of the caller's: the element
+    /// of a loop over a parameter (`for e in v { return e; }`)?  A `T?` parameter is read whole.
+    fn views_argument(&self, v: &Value) -> bool {
+        let Value::Var(x) = v.unspan() else {
+            return false;
+        };
+        if *x >= self.vars.count() || self.vars.is_argument(*x) {
+            return false;
+        }
+        let mut seen = vec![*x];
+        let mut at = 0;
+        while let Some(&y) = seen.get(at) {
+            at += 1;
+            for d in self.vars.tp(y).depend() {
+                if d >= self.vars.count() || seen.contains(&d) {
+                    continue;
+                }
+                if self.vars.is_argument(d) {
+                    if !self.vars.label(d).starts_with("__") {
+                        return true;
+                    }
+                } else {
+                    seen.push(d);
+                }
+            }
+        }
+        false
     }
 
     /// The visible parameters `node` answers as they are, each once: the leaves

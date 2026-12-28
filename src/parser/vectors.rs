@@ -11296,20 +11296,27 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         ops.push(self.cl("OpClearVector", &[Value::Var(o)]));
         let elem_tp = self.append_elem_tp(&elm);
         ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
-        ops.push(Value::Var(o));
-        let copy = v_block(
-            ops,
-            Type::Vector(Box::new(elm), Deps::frame1(o)),
-            "yield_copy",
-        );
-        // An absent vector stays absent: appended, it would become the empty one.
-        *val = if matches!(tp, Type::Optional(_))
+        // An absent vector stays absent: appended, it would become the empty one.  The copy ends
+        // in its local on either path, where `yield_handed_temps` reads what is handed over.
+        if matches!(tp, Type::Optional(_))
             && let Some(is_null) = self.null_test(val.clone(), tp, false)
         {
-            v_if(is_null, self.null_value(tp), copy)
-        } else {
-            copy
-        };
+            let absent = v_set(o, self.null_value(tp));
+            ops = vec![
+                absent,
+                v_if(
+                    is_null,
+                    Value::Null,
+                    v_block(ops, Type::Void, "yield_copy_fill"),
+                ),
+            ];
+        }
+        ops.push(Value::Var(o));
+        *val = v_block(
+            ops,
+            tp.with_deps(&Deps::frame1(o)),
+            "yield_copy",
+        );
     }
 
     /// The tuple half of [`Self::yield_owned_value`].

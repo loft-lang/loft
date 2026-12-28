@@ -1267,6 +1267,27 @@ impl Parser {
         )
     }
 
+    /// `@FR-T-Chk-Vec` — the cure a refusal appends where a list whose elements are always there
+    /// is given for one whose elements may be absent: a `null` written through the second name
+    /// would stand in the first.
+    fn present_list_cure(&self, from: &Type, to: &Type) -> String {
+        let (Type::Vector(have, _), Type::Vector(want, _)) = (from.base(), to.base()) else {
+            return String::new();
+        };
+        if have.is_unknown()
+            || have.peel_optional().1
+            || self.data.is_nullable_wrapper(have)
+            || !(want.peel_optional().1 || self.data.is_nullable_wrapper(want))
+        {
+            return String::new();
+        }
+        let list = to.base().source_name(&self.data);
+        format!(
+            " — a `null` stored through the one would stand in the other: declare the list \
+             `{list}`, or fill such a list with `[for x in list {{ x }}]`"
+        )
+    }
+
     /// `@FR-Op-EnumNum` — a plain enum bound to a local declared as a number, refused with the
     /// cure.
     pub(crate) fn refuse_enum_as_number(
@@ -2909,11 +2930,12 @@ impl Parser {
             );
         } else {
             let cure = self.enum_number_cure(test_type, should);
+            let list_cure = self.present_list_cure(test_type, should);
             diagnostic_at!(
                 self.lexer,
                 pos,
                 Level::Error,
-                "expected {want}, got {have} on {context}{cure}"
+                "expected {want}, got {have} on {context}{cure}{list_cure}"
             );
         }
     }

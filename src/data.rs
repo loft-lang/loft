@@ -3367,6 +3367,13 @@ impl Type {
                     .collect();
                 format!("{}<{}>", data.def(d.instance_of).name, args.join(", "))
             }
+            // `__nullable<R>` is how a list or a field stores the `R?` the author wrote.
+            Type::Enum(t, _, _) | Type::Reference(t, _)
+                if source
+                    && let Some(payload) = data.nullable_payload_struct(*t) =>
+            {
+                format!("{}?", Type::Reference(payload, Deps::none()).render(data, true))
+            }
             // A `__tuple<…>` RECORD is how `(T-Ref-Rep)` stores the tuple a record-backed `&(…)`
             // names; the author wrote the TUPLE, so a message shows `(integer, text)` and not the
             // compiler's record.  The key keeps the def name.
