@@ -6,6 +6,8 @@
 // A call hands a lambda one buffer, and only a local of the result's own shape may be it.
 //
 // ARMED: LOFT_LEAK_CHECK=1, LOFT_POISON=1.
+// @falsified-at: 4f46e552e — interpret exit 101 -> 0, native-c exit 101 -> 0: a lambda whose
+//   tail names two lists stopped the compiler.
 struct Box { v: vector<integer> }
 struct R { a: integer }
 struct Rb { r: R, t: text, w: vector<text>, rs: vector<R> }
