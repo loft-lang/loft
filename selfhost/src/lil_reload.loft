@@ -3,7 +3,7 @@
 // @F56 — live code reload (patch a running program)
 // @I78 — Live-reload dispatch
 
-// Live reload in the interpreter (`LOFT_LIVE_RELOAD=1`, `src/live_reload.rs`): a function that is saved
+// Live reload in the interpreter (`LOFT_LIVE_RELOAD=1`): a function that is saved
 // again while its program runs takes the place of the old one at its next call.
 //
 // The program is compiled again from what it was started with, the new body added at the end of its file as
@@ -205,7 +205,7 @@ fn read(h: Host, img: ir::RunImage, s: state::State, ctx: fill_run::StepCtx) -> 
   true
 }
 
-// ── The debug channel (`src/live_dispatch.rs`, `@C170`) ──
+// ── The debug channel (`@C170`) ──
 
 // The commands that came answered; those that ask about the program as it stands wait until it does.
 fn answer(h: Host, b: ir::Bundle, s: state::State) {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN204 — the entry of a program that is an ESP-IDF app (`--native-esp`).
+// @I68 — the entry of a program that is an ESP-IDF app (`--native-esp`).
 
 // Its first line, before which the command puts the board's runtime (`loft_esp.h`): that is the
 // runtime's, which the writer's last pass over what the program names must not read.

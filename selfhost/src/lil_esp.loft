@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I68 @PLN204 — `--native-esp`: a loft program as an ESP-IDF app for the Tanmatsu (TANMATSU.md § A loft program
+// @I68 — `--native-esp`: a loft program as an ESP-IDF app for the Tanmatsu (TANMATSU.md § A loft program
 // as an app).  The project holds the program's C, the C of the libraries it uses, the files it opens packed
 // as a read-only file system, the Tanmatsu's partition table and a configuration tuned for speed.  `idf.py
 // build` makes `build/application.bin`, which the launcher installs.
