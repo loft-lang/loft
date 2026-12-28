@@ -187,7 +187,7 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   }
   // A nullable parameter with no default is left out as its type's null.
   if el_ir::is_null(dv) && pt is TyOptional {
-    return ex(el_convert::convert(e, vars, ir::NdNull, ir::TyNull, pt, false) ?? ir::NdNull, pt);
+    return ex(el_convert::null_of(e, el_types::base(pt)) ?? ir::NdNull, pt);
   }
   el_held_args::hold(e, vars, callee, dv, given, types, r);
   for r_nr in len(r.seen)..len(given) {

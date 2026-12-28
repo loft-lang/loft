@@ -1682,15 +1682,15 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
       return ex(ir::NdNull, ir::TyVoid);
     }
-    fc = el_convert::convert(e, vars, fx.code, fx.tp, ft, false);
-    if fc == null {
+    // (`convert` answers for plain scalars alone: a function value fits its slot or it does not.)
+    if !(fx.tp is TyFunction) || !el_types::is_equal(e, el_types::without_deps(fx.tp), el_types::without_deps(ft)) || (!e.first_pass && !el_types::fn_stands_for(fx.tp, ft)) {
       refuse_known(e, fx.tp, "a value of another type written to a captured local: {type_kind(fx.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     ftmp = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
     el_vars::in_use(vars, e.closure_var, true);
     fset = el::cl(e, "OpSetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }, ir::NdFnRefDnr { n: ftmp }]);
-    return ex(el_ir::v_block([el_ir::v_set(ftmp, fc!), fset], ir::TyVoid, "fn_ref_slot_set"), ir::TyVoid);
+    return ex(el_ir::v_block([el_ir::v_set(ftmp, fx.code), fset], ir::TyVoid, "fn_ref_slot_set"), ir::TyVoid);
   }
   if !el_convert::plain_scalar(el_types::base(ft)) {
     return null;

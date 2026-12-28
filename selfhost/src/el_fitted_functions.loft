@@ -92,6 +92,7 @@ pub fn fitted_function(e: el::El, d: integer, named: integer) -> integer {
   for i in 0..named {
     names += ["p{i}"];
     e.p.nodes += [SName { at: e.at, name: "p{i}", member: "", via: "", made: false }];
+    e.p.nodes += [SArg { at: e.at, name: "", e: len(e.p.nodes) - 1 }];
     args += [len(e.p.nodes) - 1];
   }
   callee = "__fitted_{d}";

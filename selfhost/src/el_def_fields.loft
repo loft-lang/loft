@@ -891,6 +891,28 @@ pub fn reads_tuple_member(e: el::El, n: integer) -> boolean {
   false
 }
 
+// Does default `n` call one of `names`, a parameter that holds a function (`b: integer = g(3)`)?  A
+// call through a variable of the function's frame cannot be replayed at the call site.
+pub fn calls_parameter(e: el::El, n: integer, names: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f: callee } => {
+      if callee != null {
+        match e.p.nodes[callee!] {
+          SName { name: cn, member: cm } => { if cm == "" && names.contains(cn) { return true; } },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_parameter(e, c, names) {
+      return true;
+    }
+  }
+  false
+}
+
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },

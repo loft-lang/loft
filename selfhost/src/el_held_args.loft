@@ -13,6 +13,7 @@ use el_types;
 use el_ex_null;
 use el_ex_literal;
 use el_ex_if;
+use el_ex_tuple;
 use scope_fn;
 use scope_pure;
 use binds;
@@ -34,7 +35,20 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
   }
   for k in 0..len(given) {
     t = types[k] ?? ir::TyUnknown { n: 0 };
-    if r.held.contains(k) || t is TyUnknown || t is TyNever || el::def(e, callee).attributes[k]!.typedef[0] is TyRefVar || !binds::reads_var(default, k) {
+    // A default that hands a `&` parameter on (`a: integer = cnt(c)`) hands the caller's place on:
+    // a local of the caller's is linked there as it is in the call itself.
+    if el::def(e, callee).attributes[k]!.typedef[0] is TyRefVar {
+      match el_ir::unspan(given[k]!) {
+        NdVar { n: v } => {
+          if !(el_vars::tp(vars, v) is TyRefVar) && binds::reads_var(default, k) {
+            r.seen[k] = el::cl(e, "OpCreateStack", [ir::NdVar { n: v }]);
+          }
+        },
+        _ => {}
+      }
+      continue;
+    }
+    if r.held.contains(k) || t is TyUnknown || t is TyNever || !binds::reads_var(default, k) {
       continue;
     }
     if is_var(given[k]!) {
@@ -44,6 +58,17 @@ pub fn hold(e: el::El, vars: el_vars::Vars, callee: integer, default: ir::Node, 
       }
     } else if same_again(e, given[k]!) || el_ex_literal::is_empty_literal(given[k]!) {
       continue;
+    }
+    // A call's tuple still in its record is read out of it first, and read there again.
+    pt = el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid;
+    td = el_ex_tuple::boxed_as(e, t, pt);
+    if td >= 0 && !is_var(given[k]!) {
+      whole = el_ex_tuple::unbox_tuple_dbref(e, vars, given[k]!, td, match el_types::base(pt) { TyTuple { elems } => elems, _ => [] });
+      if whole != null {
+        given[k] = whole!.code;
+        types[k] = whole!.tp;
+        t = whole!.tp;
+      }
     }
     h = held_argument(e, vars, given[k]!, t);
     given[k] = h[0]!;
