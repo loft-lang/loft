@@ -2300,10 +2300,14 @@ pub fn bind_tail_call(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integ
 // `RetPromotion::Bind` at a site whose call nobody had settled when the first pass read it
 // (`@FR-O-Borrow-Final`): the call answers a view of its arguments, so its answer is copied into the
 // buffer, the sentinel standing where a `-> S?` callee answers nothing.  The answer of such a callee
-// is read once into `__ret_root_N` (`bind_return_source`).  Null where `x` is no such call.
-pub fn unsettled_call_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir::TypeT, result: ir::TypeT) -> ir::Node? {
-  rb = el_vars::var(vars, "__retbuf", el_vars::Made);
-  ba = attr_nr(el::def(e, e.context), "__retbuf");
+// is read once into `__ret_root_N` (`bind_return_source`).  With `may_alias`, an earlier exit filled
+// the buffer, and the answer may be that record: it is copied only from another store.  Null where
+// `x` is no such call.
+pub fn unsettled_call_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir::TypeT, result: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
+  named = el_vars::var(vars, "__retbuf", el_vars::Made);
+  // (An earlier `return` of a call renames the buffer onto that call's work ref.)
+  rb = if attr_nr(el::def(e, e.context), "__retbuf") >= 0 { named } else { return_buffer(e, vars) };
+  ba = if rb >= 0 { attr_nr(el::def(e, e.context), el_vars::name_of(vars, rb)) } else { -1 };
   if !e.ret_site_unsettled || rb < 0 || ba < 0 {
     return null;
   }
@@ -2338,7 +2342,8 @@ pub fn unsettled_call_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir
     return copy;
   }
   el_vars::set_defined(vars, root);
-  tested = el_ir::v_if(el::cl(e, "OpRefIsNull", [src]), el::cl(e, "OpNullRefSentinel", []), copy);
+  placed = if may_alias { el_ir::v_if(el::cl(e, "OpDistinctStore", [src, b]), copy, b) } else { copy };
+  tested = el_ir::v_if(el::cl(e, "OpRefIsNull", [src]), el::cl(e, "OpNullRefSentinel", []), placed);
   el_ir::v_block([el_ir::v_set(root, x), tested], owned, "return_source")
 }
 
@@ -2349,7 +2354,9 @@ pub fn unsettled_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
     return null;
   }
   last = el_ir::last(bl.operators);
-  answer = unsettled_call_answer(e, vars, el_ir::unspan(last), vars.tail_tp[0] ?? ir::TyVoid, result);
+  ubuf = return_buffer(e, vars);
+  filled = ubuf >= 0 && el_vars::label(vars, ubuf) != "__retbuf" && len([for uop in bl.operators if el_ir::sets_var(uop, ubuf) { 1 }]) > 0;
+  answer = unsettled_call_answer(e, vars, el_ir::unspan(last), vars.tail_tp[0] ?? ir::TyVoid, result, may_alias: filled);
   if answer == null {
     return null;
   }

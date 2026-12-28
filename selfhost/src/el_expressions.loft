@@ -1891,7 +1891,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     p1buf = el_ex_return::return_buffer(e, vars);
     if p1buf >= 0 && !mat_tail {
-      p1bound = el_ex_return::bind_tail_call(e, vars, code, p1buf);
+      p1bound = el_ex_return::unsettled_tail(e, vars, code, result) ?? el_ex_return::bind_tail_call(e, vars, code, p1buf);
       if p1bound != null {
         code = p1bound!;
       } else {
@@ -1928,7 +1928,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         // A tail call is handed the buffer an earlier exit renamed (`RetPromotion::Bind`).
         buf = el_ex_return::return_buffer(e, vars);
-        bound = if buf >= 0 { el_ex_return::bind_tail_call(e, vars, ir::NdBlock { block: [bl] }, buf) } else { null };
+        bound = if buf >= 0 { el_ex_return::unsettled_tail(e, vars, ir::NdBlock { block: [bl] }, result) ?? el_ex_return::bind_tail_call(e, vars, ir::NdBlock { block: [bl] }, buf) } else { null };
         if bound != null {
           match bound! {
             NdBlock { block: bb } => { bl = bb[0]; },
