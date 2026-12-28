@@ -205,6 +205,11 @@ fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to: ir
   ir::NdInsert { items: prefix + [el_ir::replace_subtree(code, to, fixed)] }
 }
 
+// Is `n` a field of the lambda's own closure record, read by handle (`OpGetDbRef(__closure, pos)`)?
+fn closure_field(e: el::El, n: ir::Node) -> boolean {
+  e.closure_var >= 0 && calls(e, n, "OpGetDbRef") && match n { NdCall { args } => el_ir::unspan(args[0] ?? ir::NdNull) == ir::NdVar { n: e.closure_var }, _ => false }
+}
+
 pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   kept_read = ex(ir::NdNull, vars.read_target);
   kept_place_hint = vars.enum_hint;
@@ -1070,9 +1075,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   unqualify_literal(e, rhs);
   // (…a FIELD declared `E?` alike: Rust writes the literal into the inline field as it does into
   // a dense one — the `?` is the field's tag 0, which the ordinal overwrites.  Not where the `?`
-  // is the receiver's, a nullable pointer or local.)
+  // is the receiver's, a nullable pointer or local.  A shared capture's handle, `OpGetDbRef(__closure,
+  // pos)`, names a record that is there.)
   lit_recv = match el_ir::unspan(p.code) { NdCall { args: lra } => el_ir::unspan(lra[0] ?? ir::NdNull), _ => ir::NdNull };
-  lit_field_opt = p.tp is TyOptional && !calls(e, lit_recv, "OpGetDbRef") && !calls(e, lit_recv, "OpGetVector") && !calls(e, lit_recv, "OpVectorRef") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
+  lit_field_opt = p.tp is TyOptional && (!calls(e, lit_recv, "OpGetDbRef") || closure_field(e, lit_recv)) && !calls(e, lit_recv, "OpGetVector") && !calls(e, lit_recv, "OpVectorRef") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
   if op == "=" && lit_sed >= 0 && (!(p.tp is TyOptional) || lit_field_opt) && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_literal::variant_literal(e, rhs) {
     lfs: vector<integer> = [];
     lvd = -1;

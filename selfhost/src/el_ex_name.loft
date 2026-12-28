@@ -1525,7 +1525,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
         // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
         // the capture is as nullable as the variable it names.
-        if !(cr.tp is TyOptional) && c.tp is TyOptional && el_ex_closure::record_type(e, c.tp) {
+        if !(cr.tp is TyOptional) && c.tp is TyOptional && (el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp))) {
           cr.tp = ir::TyOptional { inner: cr.tp };
         }
         if cr.tp is TyOptional {
