@@ -2342,11 +2342,15 @@ impl Parser {
                 // __ref_1 instead.
                 //
                 // A `vector<T>?` is delivered here where it is a view of a parameter — the
-                // parameter itself or a member of it (`return w`, `return t.xs`); every other
-                // nullable value has its own delivery at the end of the body
-                // (`deliver_mid_vector_returns`).
+                // parameter itself or a member of it (`return w`, `return t.xs`) — or a member read
+                // through a local (`r = mk(); return r.ys`), whose record this frame frees before
+                // the caller reads the answer (`@FR-F-Ret`).  Every other nullable value has its
+                // own delivery at the end of the body (`deliver_mid_vector_returns`).
                 if let Type::Vector(elm_tp, dep) = t.base()
-                    && (!matches!(t, Type::Optional(_)) || self.views_a_parameter(&v))
+                    && (!matches!(t, Type::Optional(_))
+                        || self.views_a_parameter(&v)
+                        || (matches!(v.unspan(), Value::Call(..) | Value::TupleGet(..))
+                            && self.return_projects_into_local(&v)))
                 {
                     let ref1_var = self.vars.var(VarName::made("__ref_1"));
                     // `__ref_1` is the promoted-local name after ref_return renames

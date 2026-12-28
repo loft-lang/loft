@@ -854,6 +854,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A nullable list returned out of a local record keeps its own values.**  A function answering
+`vector<T>?` that ended early in `return r.ys;`, with `r` a record of its own and `ys: vector<T>?`,
+handed out a view into the record it had just released; the next record the caller made could take
+its place, and the list then showed that record's values, with nothing said.  The same held for
+`return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
+argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
+(loft#3262).
+
 **A compiled program under `#cwd` finds its working directory.**  `exists(".")` and `is_dir(".")`
 answered false there and `file(".").files()` listed nothing, for `./` and `a/..` too, with nothing
 said.  Listing `/` handed out `//bin` where the interpreter gives `/bin`.
