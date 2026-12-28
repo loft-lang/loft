@@ -1539,6 +1539,24 @@ impl Parser {
         Self::resolve_type_var_in(data, template_tp, tv_nr, concrete_tp, true)
     }
 
+    /// What `T` is where the element of a template's `vector<T?>` meets an element of type
+    /// `concrete_tp`: that type without its `?`, however the element spells it.
+    fn element_binding_of(data: &Data, concrete_tp: &Type) -> Type {
+        if let Some(payload) = data.nullable_struct_payload(concrete_tp)
+            && data.is_nullable_wrapper(concrete_tp)
+        {
+            return Type::Reference(payload, crate::data::Deps::none());
+        }
+        match concrete_tp.base() {
+            Type::Null | Type::Void | Type::Never => Type::Unknown(0),
+            Type::Reference(c, _) if data.element_holder_var(*c).is_some() => Type::Reference(
+                data.element_holder_var(*c).unwrap_or(*c),
+                crate::data::Deps::none(),
+            ),
+            other => other.without_deps(),
+        }
+    }
+
     /// [`Parser::resolve_type_var`], told whether `concrete_tp` is a VALUE's type (a call's
     /// argument, a field value) or a part of one (an element, a member), where the storage
     /// spelling of a nullable record is the type's own: an instance's `vector<T?>` must name
@@ -1622,21 +1640,7 @@ impl Parser {
             },
             // The element of a `vector<T?>` binds `T` to what the argument's element may lack.
             Type::Reference(d, _) if data.element_holder_var(*d) == Some(tv_nr) => {
-                if let Some(payload) = data.nullable_struct_payload(concrete_tp)
-                    && data.is_nullable_wrapper(concrete_tp)
-                {
-                    return Type::Reference(payload, crate::data::Deps::none());
-                }
-                match concrete_tp.base() {
-                    Type::Null | Type::Void | Type::Never => Type::Unknown(0),
-                    Type::Reference(c, _) if data.element_holder_var(*c).is_some() => {
-                        Type::Reference(
-                            data.element_holder_var(*c).unwrap_or(*c),
-                            crate::data::Deps::none(),
-                        )
-                    }
-                    other => other.without_deps(),
-                }
+                Self::element_binding_of(data, concrete_tp)
             }
             // A `T?` template against an argument that is not spelled `Optional`.
             // @PLN25 gives `τ?` and `τ` one runtime layout and `Type::optional`

@@ -1168,13 +1168,13 @@ impl Parser {
 
     /// The variable [`Self::materialise_owned_call`] bound the call to.
     fn home_of(owned: &Value) -> Option<u16> {
-        match owned {
-            Value::Block(bl) => match bl.operators.last() {
-                Some(Value::Var(w)) => Some(*w),
-                _ => None,
-            },
-            _ => None,
-        }
+        let Value::Block(bl) = owned.unspan() else {
+            return None;
+        };
+        let Value::Var(w) = bl.operators.last()?.unspan() else {
+            return None;
+        };
+        Some(*w)
     }
 
     /// The name of the block [`Self::materialise_owned_call`] builds, `{ buf = call; buf }`.
@@ -1342,6 +1342,37 @@ impl Parser {
                 ))
     }
 
+    /// Whether the collection `operand` answers is absent.
+    fn collection_null_test(&mut self, operand: Value, tp: &Type) -> Value {
+        // A heap-owning collection TEMP (a call result) consumed by the null test
+        // would be orphaned — `OpVectorIsNull` reads the sentinel and discards the
+        // store — so capture it in a work-ref for scopes.rs to free.  A `Var` already
+        // owns its store, and an operand whose type declares a BORROW (a field read,
+        // `optional(vector(…, deps { items: [0] }))`) is not ours to free at all:
+        // freeing it took the holder's storage with it and the next read of the same
+        // field dereferenced poison (loft#920).
+        let borrows = !tp.depend().is_empty();
+        let w = if matches!(operand.unspan(), Value::Var(_))
+            || borrows
+            || self.views_a_holder(&operand)
+        {
+            u16::MAX
+        } else {
+            self.vars.work_refs(tp, &mut self.lexer)
+        };
+        if w == u16::MAX {
+            self.collection_is_null(&operand)
+        } else {
+            self.vars.mark_inline_ref(w);
+            let test = self.collection_is_null(&Value::Var(w));
+            crate::data::v_block(
+                vec![crate::data::v_set(w, operand), test],
+                Type::Boolean,
+                "vec-null-workref",
+            )
+        }
+    }
+
     pub(crate) fn null_test(&mut self, operand: Value, tp: &Type, negate: bool) -> Option<Value> {
         if self.is_type_var_operand(tp) {
             // `@FR-G-Mono` — a type variable has no null of its own: each instance asks this
@@ -1363,33 +1394,7 @@ impl Parser {
             tp = inner;
         }
         let is_null = if Self::is_collection_type(tp.base()) {
-            // A heap-owning collection TEMP (a call result) consumed by the null test
-            // would be orphaned — `OpVectorIsNull` reads the sentinel and discards the
-            // store — so capture it in a work-ref for scopes.rs to free.  A `Var` already
-            // owns its store, and an operand whose type declares a BORROW (a field read,
-            // `optional(vector(…, deps { items: [0] }))`) is not ours to free at all:
-            // freeing it took the holder's storage with it and the next read of the same
-            // field dereferenced poison (loft#920).
-            let borrows = !tp.depend().is_empty();
-            let w = if matches!(operand.unspan(), Value::Var(_))
-                || borrows
-                || self.views_a_holder(&operand)
-            {
-                u16::MAX
-            } else {
-                self.vars.work_refs(tp, &mut self.lexer)
-            };
-            if w == u16::MAX {
-                self.collection_is_null(&operand)
-            } else {
-                self.vars.mark_inline_ref(w);
-                let test = self.collection_is_null(&Value::Var(w));
-                crate::data::v_block(
-                    vec![crate::data::v_set(w, operand), test],
-                    Type::Boolean,
-                    "vec-null-workref",
-                )
-            }
+            self.collection_null_test(operand, tp)
         } else if matches!(tp.base(), Type::Float | Type::Single) {
             // `valid` is is-NON-null, so the two answers are the other way round here.
             let mut valid = operand;

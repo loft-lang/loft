@@ -413,6 +413,76 @@ impl Parser {
             .map(|(_, bound)| bound)
     }
 
+    /// The triplet `(elm, container, value)` written for a nullable `element` of an instance
+    /// ([`Self::nullable_element_binding`]): the element made at its own row and size, its value
+    /// left to `nullable_element_write`.
+    fn nullable_element_triplet(
+        (elm_var, container, src_value): (u16, &Value, &Value),
+        element: &Type,
+        out: &mut Vec<Value>,
+        vars: &mut crate::variables::Function,
+        data: &Data,
+        database: &mut Stores,
+    ) {
+        let new_record_d = data.def_nr("OpNewRecord");
+        let finish_record_d = data.def_nr("OpFinishRecord");
+        let pre_alloc_d = data.def_nr("OpPreAllocVector");
+        if matches!(element.base(), Type::Reference(..)) {
+            if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
+                && a.first().map(Value::unspan) == Some(container.unspan()))
+            {
+                out.pop();
+            }
+            out.push(v_block(
+                vec![container.clone(), src_value.clone(), Value::Int(1)],
+                element.clone(),
+                Self::TV_ELEM_SET,
+            ));
+            return;
+        }
+        let content = data
+            .vector_element_type(element, database)
+            .unwrap_or_else(|| database.db_type(element, data));
+        let vec_tp = Value::Int(i32::from(database.vector(content)));
+        let whole = Value::Int(i32::from(u16::MAX));
+        vars.set_type(
+            elm_var,
+            element.with_deps(
+                &crate::use_analysis::place_root(container, data)
+                    .map_or_else(Deps::none, Deps::frame1),
+            ),
+        );
+        if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
+            && a.first().map(Value::unspan) == Some(container.unspan()))
+        {
+            out.pop();
+            out.push(Value::Call(
+                pre_alloc_d,
+                vec![
+                    container.clone(),
+                    Value::Int(1),
+                    Value::Int(i32::from(database.size(content))),
+                ],
+            ));
+        }
+        out.push(Value::Set(
+            elm_var,
+            Box::new(Value::Call(
+                new_record_d,
+                vec![container.clone(), vec_tp.clone(), whole.clone()],
+            )),
+        ));
+        out.push(v_block(
+            vec![Value::Var(elm_var), src_value.clone(), Value::Int(1)],
+            element.clone(),
+            Self::TV_ELEM_SET,
+        ));
+        out.push(Value::Call(
+            finish_record_d,
+            vec![container.clone(), Value::Var(elm_var), vec_tp, whole],
+        ));
+    }
+
     /// P241 fix (2026-05-11) — slice 2: integer-only.  Walks a Block's
     /// post-substitution operator list looking for the parametric
     /// vector-element-write triplet emitted by
@@ -544,61 +614,14 @@ impl Parser {
                 .as_ref()
                 .and_then(|(_, _, _, tp)| Self::nullable_element_binding(*tp, bindings, data));
             if let (Some((elm_var, container, src_value, _)), Some(element)) = (&matched, tagged) {
-                if matches!(element.base(), Type::Reference(..)) {
-                    if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
-                        && a.first().map(Value::unspan) == Some(container.unspan()))
-                    {
-                        out.pop();
-                    }
-                    out.push(v_block(
-                        vec![container.clone(), src_value.clone(), Value::Int(1)],
-                        element.clone(),
-                        Self::TV_ELEM_SET,
-                    ));
-                    buf.drain(0..3);
-                    continue;
-                }
-                let content = data
-                    .vector_element_type(element, database)
-                    .unwrap_or_else(|| database.db_type(element, data));
-                let vec_tp = Value::Int(i32::from(database.vector(content)));
-                let whole = Value::Int(i32::from(u16::MAX));
-                vars.set_type(
-                    *elm_var,
-                    element.with_deps(
-                        &crate::use_analysis::place_root(container, data)
-                            .map_or_else(Deps::none, Deps::frame1),
-                    ),
+                Self::nullable_element_triplet(
+                    (*elm_var, container, src_value),
+                    element,
+                    &mut out,
+                    vars,
+                    data,
+                    database,
                 );
-                if matches!(out.last(), Some(Value::Call(op, a)) if *op == pre_alloc_d
-                    && a.first().map(Value::unspan) == Some(container.unspan()))
-                {
-                    out.pop();
-                    out.push(Value::Call(
-                        pre_alloc_d,
-                        vec![
-                            container.clone(),
-                            Value::Int(1),
-                            Value::Int(i32::from(database.size(content))),
-                        ],
-                    ));
-                }
-                out.push(Value::Set(
-                    *elm_var,
-                    Box::new(Value::Call(
-                        new_record_d,
-                        vec![container.clone(), vec_tp.clone(), whole.clone()],
-                    )),
-                ));
-                out.push(v_block(
-                    vec![Value::Var(*elm_var), src_value.clone(), Value::Int(1)],
-                    element.clone(),
-                    Self::TV_ELEM_SET,
-                ));
-                out.push(Value::Call(
-                    finish_record_d,
-                    vec![container.clone(), Value::Var(*elm_var), vec_tp, whole],
-                ));
                 buf.drain(0..3);
                 continue;
             }

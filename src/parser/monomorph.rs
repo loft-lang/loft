@@ -273,6 +273,42 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
     }
 
+    /// The stale and fresh rows of the lists over a type variable that no variable holds: what a
+    /// call answers (`"{two(x)}"`), and the inner lists of a nested one (`"{vv[0]}"`).
+    fn unnamed_vector_rows(
+        &mut self,
+        d_nr: u32,
+        bindings: &[(u32, Type)],
+        tmpl_vars: &Function,
+    ) -> Vec<(i32, i32)> {
+        let mut unnamed: Vec<Type> = Vec::new();
+        let template = self.data.instance_key_target(d_nr);
+        if template != u32::MAX {
+            self.data.def(template).code.walk(&mut |v| match v {
+                Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
+                    Self::vector_parts(self.data.def(*d).returned(), &mut unnamed);
+                }
+                Value::Block(bl) | Value::Loop(bl) => Self::vector_parts(&bl.result, &mut unnamed),
+                _ => {}
+            });
+        }
+        for v in 0..tmpl_vars.count() {
+            Self::vector_parts(tmpl_vars.tp(v), &mut unnamed);
+        }
+        let mut rows = Vec::new();
+        for tp in unnamed {
+            if bindings
+                .iter()
+                .any(|(h, _)| self.data.type_mentions(&tp, *h))
+            {
+                let stale = i32::from(self.get_type(&tp));
+                let fresh = i32::from(self.get_type(&Self::substitute_all(tp, bindings)));
+                rows.push((stale, fresh));
+            }
+        }
+        rows
+    }
+
     /// `@FR-G-Mono` — re-point every TYPE ROW this monomorph inherited from the template.
     ///
     /// A schema id is a `const u16` ARGUMENT (`OpDatabase(v, db_tp)`,
@@ -363,31 +399,8 @@ impl Parser {
             let fresh = i32::from(self.get_type(&Self::substitute_all(tmpl_tp, bindings)));
             note(&mut rows, stale, fresh);
         }
-        // A value no variable holds has a row too: what a call answers (`"{two(x)}"`), and the
-        // inner lists of a nested one (`"{vv[0]}"`).
-        let mut unnamed: Vec<Type> = Vec::new();
-        let template = self.data.instance_key_target(d_nr);
-        if template != u32::MAX {
-            self.data.def(template).code.walk(&mut |v| match v {
-                Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
-                    Self::vector_parts(self.data.def(*d).returned(), &mut unnamed);
-                }
-                Value::Block(bl) | Value::Loop(bl) => Self::vector_parts(&bl.result, &mut unnamed),
-                _ => {}
-            });
-        }
-        for v in 0..tmpl_vars.count() {
-            Self::vector_parts(tmpl_vars.tp(v), &mut unnamed);
-        }
-        for tp in unnamed {
-            if bindings
-                .iter()
-                .any(|(h, _)| self.data.type_mentions(&tp, *h))
-            {
-                let stale = i32::from(self.get_type(&tp));
-                let fresh = i32::from(self.get_type(&Self::substitute_all(tp, bindings)));
-                note(&mut rows, stale, fresh);
-            }
+        for (stale, fresh) in self.unnamed_vector_rows(d_nr, bindings, tmpl_vars) {
+            note(&mut rows, stale, fresh);
         }
         // @PLN165 D5 — the rows of the open instances this monomorph closes: none may survive
         // the rewrite below, or the instance would build a fieldless record where its twin
