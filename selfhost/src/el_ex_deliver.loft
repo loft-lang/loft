@@ -1834,12 +1834,7 @@ fn cursor_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, resu
   }
   b = ir::NdVar { n: rb };
   own_tp = el_types::with_deps(bare, [rb]);
-  fwd = el_vars::create_unique(vars, "fwd_elm", bare);
-  el_vars::set_defined(vars, fwd);
-  el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
-  fv = ir::NdVar { n: fwd };
-  filled = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: row }]), b], own_tp, "borrow_tail_copy_104");
-  bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, filled)], own_tp, "borrow_tail_copy_104");
+  bl.operators[-1] = el_ex_base::view_tail(e, b, tail, row, own_tp);
   bl.result = [ir::TyOptional { inner: el_types::with_deps(bare, el_types::deps(result)) }];
   // (The answer is the buffer's alone: a copy borrows nothing of the record the cursor lies in.)
   ret = el::def(e, e.context).returned[0] ?? result;
@@ -1895,12 +1890,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     if troot >= 0 && orec >= 0 && !e.first_pass {
       ob = ir::NdVar { n: rb };
       oown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-      fwd = el_vars::create_unique(vars, "fwd_elm", el_types::without_deps(el_types::base(result)));
-      el_vars::set_defined(vars, fwd);
-      el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
-      fv = ir::NdVar { n: fwd };
-      oinner = el_ir::v_block([el::cl(e, "OpClearVector", [ob]), el::cl(e, "OpAppendVector", [ob, fv, ir::NdInt { n: orec }]), ob], oown, "borrow_tail_copy_104");
-      bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, otail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, oinner)], oown, "borrow_tail_copy_104");
+      bl.operators[-1] = el_ex_base::view_tail(e, ob, otail, orec, oown);
       bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [troot]) }];
       oba = attr_nr(el::def(e, e.context), "__retbuf");
       oret = el::def(e, e.context).returned[0];
@@ -2601,17 +2591,9 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   b = ir::NdVar { n: rb };
   if param {
     own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-    copy_in = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, tail, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
-    // A NULLABLE answer is copied where present (loft30-gate e2652f44a): the view held in a
-    // skip-free `_fwd_elm_N`, answered as it is where null.
-    if result is TyOptional {
-      fwd = el_vars::create_unique(vars, "fwd_elm", el_types::without_deps(el_types::base(result)));
-      el_vars::set_defined(vars, fwd);
-      el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
-      fv = ir::NdVar { n: fwd };
-      inner = el_ir::v_block([el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, fv, ir::NdInt { n: rec }]), b], own, "borrow_tail_copy_104");
-      copy_in = el_ir::v_block([el_ir::v_set(fwd, tail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, inner)], own, "borrow_tail_copy_104");
-    }
+    // (A NULLABLE answer hands its absence over in the buffer, `@FR-L-Null`: the absent value
+    // itself still names the store it lies in, which a caller that owns the answer would release.)
+    copy_in = el_ex_base::view_tail(e, b, tail, rec, own);
     bl.operators[-1] = copy_in;
     if result is TyOptional && !((bl.result[0] ?? ir::TyVoid) is TyOptional) {
       bl.result = [ir::TyOptional { inner: bl.result[0] ?? ir::TyVoid }];

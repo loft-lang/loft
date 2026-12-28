@@ -1069,7 +1069,7 @@ pub fn projects_from_choice(b: ir::Bundle, value: ir::Node) -> boolean {
 // checked and counts either way.
 pub fn choice_projection(b: ir::Bundle, value: ir::Node, nullable_reads: boolean) -> boolean {
   root = projected_source(b, value, nullable_reads);
-  root != null && is_value_choice(root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
+  root != null && is_value_choice(b, root!) && env_variable("LOFT_NO_CHOICE_PLACE") == null
 }
 
 // What the projections of `value` are read out of: the first node below them that is none.  Null
@@ -1127,18 +1127,26 @@ pub fn borrowing_unwrap(node: ir::Node) -> ir::Node? {
 }
 
 // An `if`, or a value block that ends in one (a `??`, a `match`).  Statements spliced in front of
-// it are not the value: the scan writes the null of a literal arm's temporary there
-// (`LOFT_NO_SPLICED_CHOICE=1`).
+// it are not the value: the scan writes the null of a literal arm's temporary there.  Nor is a
+// release after it, of a temporary the choice's own operands took (`f(mk()) ?? d`).
+// `LOFT_NO_SPLICED_CHOICE=1` reads the last statement whatever it is.
 #recursive "the tail of a block"
-fn is_value_choice(node: ir::Node) -> boolean {
+fn is_value_choice(b: ir::Bundle, node: ir::Node) -> boolean {
   match unspan_node(node) {
     NdIf { cond: _ } => true,
     NdInsert { items } => {
-      len(items) > 0 && is_value_choice(items[len(items) - 1]!) && env_variable("LOFT_NO_SPLICED_CHOICE") == null
+      len(items) > 0 && is_value_choice(b, items[len(items) - 1]!) && env_variable("LOFT_NO_SPLICED_CHOICE") == null
     },
     NdBlock { block } => {
       ops = block[0]!.operators;
-      len(ops) > 0 && is_value_choice(ops[len(ops) - 1]!)
+      at = len(ops) - 1;
+      if env_variable("LOFT_NO_SPLICED_CHOICE") == null {
+        #decreases at + 1
+        while at >= 0 && own::is_release_statement(b, ops[at]!) {
+          at -= 1;
+        }
+      }
+      at >= 0 && is_value_choice(b, ops[at]!)
     },
     _ => false
   }

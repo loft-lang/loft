@@ -860,8 +860,6 @@ impl Parser {
         let Some(last) = l.last_mut() else {
             return false;
         };
-        let rec_tp = self.append_elem_tp(&elm_ty);
-        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
         // Append the borrowed tail value DIRECTLY into the buffer — no `__fwd`
         // local.  This function is only the BORROWED-arg case (the tail views a
         // visible param: a whole-arg vector, a struct-field of an arg), so `orig`
@@ -872,47 +870,21 @@ impl Parser {
         // explicit `return <borrow>` path in `parse_return`, which appends inline
         // and frees nothing.
         let orig = std::mem::replace(last, Value::Null);
-        // loft#2585 — a NULLABLE answer (`-> vector<T>? { v[i] }`, `{ s.v }` of an `s: S?`)
-        // copies only where the value is present; an absent one stays absent (`(L-Null)`),
-        // since the copy of an absent vector is an empty vector.  The element is read once
-        // into a local that only views it (skip_free: P462's over-free was such a local's free
-        // of the borrowed source).
-        let guarded = self.data.def(self.context).returned().peel_optional().1;
+        // loft#2585 — a NULLABLE answer (`-> vector<T>? { v[i] }`, `{ s.v }` of an `s: S?`) hands
+        // its absence over in the buffer (`@FR-L-Null`): the absent element itself still names the
+        // store it lies in, which a caller that owns the answer would release.
+        // `LOFT_NO_ABSENT_VIEW_COPY=1` answers that element.
+        let absent = (matches!(self.data.def(self.context).returned(), Type::Optional(_))
+            && crate::env_once!(std::env::var_os("LOFT_NO_ABSENT_VIEW_COPY").is_some()))
+        .then(|| orig.clone());
+        let mut ops = self.copy_view_into(buf_var, orig, &elm_ty);
+        ops.push(Value::Var(buf_var));
         let buf_tp = Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var));
-        if guarded {
-            let fwd = self.create_unique(
-                "fwd_elm",
-                &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
-            );
-            self.vars.set_skip_free(fwd);
-            let append = self.cl(
-                "OpAppendVector",
-                &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
-            );
-            let copy = crate::data::v_block(
-                vec![clear, append, Value::Var(buf_var)],
-                buf_tp.clone(),
-                "borrow_tail_copy_104",
-            );
-            let absent = self.cl("OpVectorIsNull", &[Value::Var(fwd)]);
-            *last = crate::data::v_block(
-                vec![
-                    crate::data::v_set(fwd, orig),
-                    crate::data::v_if(absent, Value::Var(fwd), copy),
-                ],
-                buf_tp,
-                "borrow_tail_copy_104",
-            );
-        } else {
-            let append = self.cl(
-                "OpAppendVector",
-                &[Value::Var(buf_var), orig, Value::Int(rec_tp)],
-            );
-            *last = crate::data::v_block(
-                vec![clear, append, Value::Var(buf_var)],
-                buf_tp,
-                "borrow_tail_copy_104",
-            );
+        *last = crate::data::v_block(ops, buf_tp, "borrow_tail_copy_104");
+        if let Some(view) = absent {
+            let is_null = self.cl("OpVectorIsNull", std::slice::from_ref(&view));
+            let copied = std::mem::replace(last, Value::Null);
+            *last = crate::data::v_if(is_null, view, copied);
         }
         // Every return delivers once the function is buffer-bound — the sibling of the
         // forwarder leg's delivery (loft#2443).

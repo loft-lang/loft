@@ -856,7 +856,7 @@ fn tuple_member_copy_fits(e: el::El, ops: vector<ir::Node>, tp: ir::TypeT) -> bo
         nm = el::def(e, def_nr).name;
         if nm == "OpCopyRecord" {
           fits = fits || (tb is TyReference) || match tb { TyEnum { is_ref } => is_ref, _ => false };
-        } else if nm == "OpAppendVector" {
+        } else if nm == "OpAppendVector" || nm == "OpReplaceVector" {
           fits = fits || (tb is TyVector);
         } else if nm == "OpReplaceKeyed" {
           fits = fits || (keyed_kind(tb) && !(tb is TyVector));
