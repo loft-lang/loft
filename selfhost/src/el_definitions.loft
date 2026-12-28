@@ -1694,10 +1694,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             if inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter {
               el_ex_literal::vector_of(e, inner);
             }
-            // (A vector over a type variable the PROGRAM mints has its definitions made here as
-            // well, under the placeholder's registered name; the library's own exist already.)
-            own_var = match inner { TyReference { n: ivn } => el_types::type_var(e, inner) >= 0 && el::def(e, ivn).source != el::STD_SOURCE, _ => false };
-            if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && (len(e.type_vars) == 0 || own_var) && el_schema::wrapper_def_of(e, inner, nm) < 0 {
+            // (A vector over a type variable, or over a type built on one, has its definitions made
+            // here as well, under the placeholder's registered name; those over a variable of the
+            // library's own exist already.)
+            library_var = match inner { TyReference { n: ivn } => el_types::type_var(e, inner) >= 0 && el::def(e, ivn).source == el::STD_SOURCE, _ => false };
+            if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && !library_var && el_schema::wrapper_def_of(e, inner, nm) < 0 {
               el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true);
             }
           },

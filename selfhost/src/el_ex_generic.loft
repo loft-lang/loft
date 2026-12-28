@@ -985,7 +985,7 @@ pub fn instantiate_closure_record(e: el::El, vars: el_vars::Vars, rec: integer, 
     cv = el_vars::var(vars, a.name, el_vars::Written);
     // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would bind to the
     // bare `T`: the vector itself is what the instance captures.
-    f_tp = if cv >= 0 && !el_definitions::mentions_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, el_drop::shared_vector(e, rec, a.name) ?? (a.typedef[0] ?? ir::TyVoid), hs, bounds) };
+    f_tp = if cv >= 0 && !el_types::names_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, el_drop::shared_vector(e, rec, a.name) ?? (a.typedef[0] ?? ir::TyVoid), hs, bounds) };
     stored = el_ex_closure::closure_attr_type(e, f_tp);
     ca = el::attribute(a.name, stored);
     ca.value_const = a.value_const;
