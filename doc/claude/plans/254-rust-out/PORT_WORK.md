@@ -182,6 +182,13 @@ Left: `lil_middle` copies a node's children at each level of such a chain
 `({ c = w[i]; c })!` on an absent element stops with `{ c = w[i]; c } is null` in Rust and with
 `a value is null` in the port: a `!` on a block names the block's text.
 
+The emitted C differs in the release of a closure that another closure captured and a choice hands
+out: 135 lines, with the same answer.  `lam-cap-new_outer-s2_outer`: `outer` captures `s1`,
+`s2 = if p { fn(x: integer) -> integer { len(b.label) + x } } else { outer };`, then
+`if early > 0 { return s2; }` and `outer` as the answer.  Both test
+whether the arm's temporary holds the first closure's store: Rust ahead of the releases, beside
+the same test for the other closures, the port after them, so the temporaries shift too.
+
 Done as well: outside its file a library's `type Handle = integer` is no number (@C140,
 `selfhost/src/abstract_alias.loft`, with its test).
 
