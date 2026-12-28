@@ -165,6 +165,12 @@ def commands(work, prog, tools, std, t):
             [*chain, ("cgen", [tools["cgen"], closed, c, os.path.join(ROOT, "src", "c")])])
 
 
+def first_error(out, err):
+    """The first line with which loft in loft says why its answer differs, or nothing."""
+    told = [x.strip() for x in f"{err}\n{out}".splitlines() if re.match(r"\s*(error\b|FAIL\b|panicked)", x, re.I)]
+    return re.sub(r"\s+", " ", next((x for x in told if not x.startswith("FAIL")), (told or [""])[0]))[:300]
+
+
 def said(text):
     lines = [x.strip() for x in text.splitlines() if x.strip()]
     told = [x for x in lines if re.search(r"error|refused|stopped|cannot|panick", x)]
@@ -201,7 +207,7 @@ def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
             if code < 0 or (code != 0 and (not last or work == "c")):
                 return rows, f"{step} " + (f"ended on signal {-code}" if code < 0 else f"failed: {said(err)}")
         if work != "c" and answer(work, code, chain_out) != want:
-            wrong = "another answer than the Rust loft"
+            wrong = ": ".join(filter(None, ("another answer than the Rust loft", first_error(chain_out, err))))
     return rows, wrong
 
 
@@ -241,7 +247,12 @@ def report(rows, wrong, missing, builds, base):
         for c in (rust, loft):
             cells += [giga(c[0]), f"{c[1] / 1000:.1f}", f"{c[2] / 1024:.0f}"] if c else ["–"] * 3
         line = f"| {key[0]} | `{key[1]}` | " + " | ".join(cells) + " | "
-        line += "not compared |" if loft is None else (f"{times(ratio(loft, rust))} |" if LAST[key[0]] in {r["step"] for r in mine} else "not finished |")
+        if loft is None:
+            line += "not compared |"
+        elif LAST[key[0]] not in {r["step"] for r in mine}:
+            line += "not finished |"
+        else:
+            line += "another answer |" if key in wrong else f"{times(ratio(loft, rust))} |"
         if base:
             line += f" {times(ratio(cost(before, lambda s: s != 'rust'), cost(before, lambda s: s == 'rust')))} |"
         out.append(line)
@@ -371,7 +382,7 @@ def main():
     if o.out:
         os.makedirs(o.out, exist_ok=True)
         with open(os.path.join(o.out, "ship.tsv"), "w", encoding="utf-8") as f:
-            f.write("\n".join(["\t".join(COLS)] + ["\t".join(str(r[c]) for c in COLS) for r in rows]) + "\n")
+            f.write("\n".join(["\t".join(COLS)] + ["\t".join(str(r[c]) for c in COLS) for r in rows if (r["work"], r["program"]) not in wrong]) + "\n")
         with open(os.path.join(o.out, "report.md"), "w", encoding="utf-8") as f:
             f.write(text)
     print(text)
