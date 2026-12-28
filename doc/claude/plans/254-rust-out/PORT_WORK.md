@@ -37,7 +37,6 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 |---|---|---|
 | first | A red of the joined version: `src/c/loft_text.h` names a plain `int64_t` on 7 lines, 6 are allowed (`loft_net_prof_mono_us`; `tests/width32.rs`): use `loft_word` | the check counts what is 64 bits in a 32-bit build |
 | 3 | [The C writer's time](#3-the-c-writers-time) | a slow port is a fault of its own; pieces 1 and 2 may be done first, on their own |
-| 9 | [A link into a nullable slot](#9-a-link-stored-into-a-nullable-slot) | loft#3338: the Rust half writes a wrong tag |
 | 10 | loft#3380 and loft#3381, one set: the port refuses a function that answers a list proved present with `!`, and takes `{ p }` after `is Leaf` for a branch | the port judges a program otherwise than Rust does |
 
 `cloud-no-rust` has Parts 5 to 8: the package tool, the sandbox, the C runtime and the safeguards, with
