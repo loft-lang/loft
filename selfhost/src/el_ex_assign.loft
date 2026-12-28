@@ -4394,7 +4394,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
-  // a text field or element, the variable kind for a text local's slot.
+  // (A link to a nullable text, `&text?`, is a text link too, however its type is spelled: loft#3311.)
   // (A link to a nullable text local, `&text?`, is a text link of the variable kind too.)
   if x.tp is TyRefVar && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
     // A copy of a store-kind link (`OpVarRef(t)`) is the store kind too.

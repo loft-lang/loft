@@ -123,7 +123,7 @@ fn frame_step(e: el::El, op: ir::Node) -> boolean {
 
 // `staging_takes_every_call` and `stage_append_fields`: the steps `ops` of an append with every
 // scalar and text value that is no constant taken into a work reference ahead of the first
-// element, in source order.  Null where that leaves a call, or a read of `root`, among the
+// element, in source order (`@FR-E-Left`).  Null where that leaves a call, or a read of `root`, among the
 // elements — a record or a list value makes one: such a list is built apart.
 pub fn stage_values(e: el::El, vars: el_vars::Vars, root: integer, elm: integer, ops: vector<ir::Node>) -> vector<ir::Node>? {
   for op in ops {

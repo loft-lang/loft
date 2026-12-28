@@ -3509,7 +3509,7 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
 
 // `Parser::append_concat_operand`: a text appends as it is; any other value renders through its
 // format op (`append_data`), and on the second pass a null operand makes the concatenation null
-// (`@FR-E-NullArg`): the rendering is guarded by the operand's null test, and the whole step by
+// (`@FR-E-NullArg`, loft#3310): the rendering is guarded by the operand's null test, and the whole step by
 // the accumulator still being present.  An operand that is not a variable or a literal is bound
 // first in the Rust, which is refused by name here.
 // `text_append_ops`: the appends `place += x` makes on the work text `w` that holds what the place

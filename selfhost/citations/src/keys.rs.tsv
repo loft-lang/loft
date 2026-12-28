@@ -3,19 +3,18 @@ port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_arm_binds.loft
-registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C127	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-H-RefSet	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_ex_into::stage_reference`), and cites the rule there.
 registered	@C155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-Op-Const	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_definitions::const_operand`), and cites the rule there.
 registered	@C80	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C86	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C97	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-B-Scope	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Group	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Order-Sign	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
+registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-E-Asgn-Compound	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-E-Eq-Key	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
+registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPERAND_HEAP_COPY where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
 registered	@FR-E-NullArg	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Report	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Truthy	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -23,16 +22,21 @@ registered	@FR-E-Uncomp-NN	Cited on a `LOFT_*` switch's function, which the port
 registered	@FR-E-Uncomp-Seen	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-F-ParamRef	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-G-Assoc	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place.loft
 registered	@FR-H-Copy-Refuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Drop	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
 registered	@FR-H-Index	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-RefSet	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_ex_into::stage_reference`), and cites the rule there.
 registered	@FR-H-RootExtent	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Spent	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-SwapIn	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-SwapRebind	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-H-TextAppend	The switch of the rewrite; the port reads it where it decides the append.	selfhost/src/scope_text_append.loft
 registered	@FR-H-Write-Else	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-I-Narrow-Opt	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-L-CapKeep	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the switch's rewrite is ported (`scope_capture_builds`), so this file owes no citation for it.
 registered	@FR-L-CapRebind	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-L-CapScalar	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-M-Once	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -42,9 +46,12 @@ registered	@FR-N-Domain	Cited on a `LOFT_*` switch's function, which the port do
 registered	@FR-N-Parse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-N-Prop	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-N-Store	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_REBIND_VIEW_BASE` where it joins	selfhost/src/scope_phase.loft
 registered	@FR-O-Buffer	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-O-Oracle	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-Op-Const	Cited on a `LOFT_*` switch's function, which the port does not have: the port reads the switch where the rule is ported (`el_definitions::const_operand`), and cites the rule there.
 registered	@FR-Op-Conv	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the rule is enforced, not in a switch table	selfhost/src/el_ex_base.loft
 registered	@FR-R-AppendTwin	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-Base	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-BoundAppend	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -82,6 +89,7 @@ registered	@FR-R-VecCopy	Cited on a `LOFT_*` switch's function, which the port d
 registered	@FR-R-ZeroCount	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-S-Digest	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-S-Pair	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-T-Cons	cited on a switch; the port reads it where it copies the member	selfhost/src/el_ex_tuple.loft
 registered	@P355	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@P378	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN107	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -94,12 +102,14 @@ registered	@PLN139	Cited on a `LOFT_*` switch's function, which the port does no
 registered	@PLN153	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN163	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@PLN206	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN217	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN219	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@PLN226	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@PLN233	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN236	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
 registered	@PLN54	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN85	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN90	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -151,6 +161,25 @@ registered	loft#2859	Cited on a `LOFT_*` switch's function, which the port does 
 registered	loft#2877	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#2883	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#2884	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
+registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
+registered	loft#2977	the port reads each switch where the bind is split or released, not in a switch table	selfhost/src/scope_backings.loft
+registered	loft#2978	the port reads LOFT_NO_BUILT_RETURN_FIRST where the return is delivered, not in a switch table	selfhost/src/el_ex_return.loft
+registered	loft#2979	the port reads each switch where the arm is judged or the rename taken back, not in a switch table	selfhost/src/scope_branches.loft
+registered	loft#2983	the port reads the switch where the bind is taken apart, not in a switch table	selfhost/src/scope_capture_binds.loft
+registered	loft#2992	the port reads the switch where the members are bound, not in a switch table	selfhost/src/scope_tuple_binds.loft
+registered	loft#2993	the port reads the switch where the snapshot is named, not in a switch table	selfhost/src/scope_backings.loft
+registered	loft#3004	the port writes the release where the statement is converted, not behind a switch table	selfhost/src/scope_drops.loft
+registered	loft#3006	the port reads the switch where the answer is lifted or bound, not in a switch table	lib/loft_ir/src/own.loft
+registered	loft#3008	the loft lint reads the source syntax, where a `!` and a call are seen through by one walk, so it has no switch	selfhost/src/post_scope_lints.loft
+registered	loft#3013	the port reads the switch where the write and the hand-off are decided, not in a switch table	selfhost/src/el_ex_assign_link.loft
+registered	loft#3014	the port reads the switch where the source is staged, not in a switch table	selfhost/src/el_ex_place.loft
+registered	loft#3040	the port reads the switch where the local is split, not in a switch table	selfhost/src/scope_loop_names.loft
+registered	loft#3079	the port reads both switches where the closure records are classed, not in a switch table	selfhost/src/scope_closure_keep.loft
+registered	loft#3134	the switches alone; the port reads each at the site that carries the cure	selfhost/src/scope_unnamed_vectors.loft
+registered	loft#3137	the port reads the switch where the local is declared, not in a switch table	selfhost/src/scope_capture_span.loft
+registered	loft#3185	the switch `LOFT_NO_LENT_ANSWER_COPY` alone; the port reads it at the three sites that carry the cure
 registered	loft#710	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#827	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	loft#848	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -178,31 +207,3 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/scripts/06-function.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
-registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPERAND_HEAP_COPY where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
-registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the rule is enforced, not in a switch table	selfhost/src/el_ex_base.loft
-registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
-registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the switch's rewrite is ported (`scope_capture_builds`), so this file owes no citation for it.
-registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
-registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
-registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_REBIND_VIEW_BASE` where it joins	selfhost/src/scope_phase.loft
-registered	loft#2977	the port reads each switch where the bind is split or released, not in a switch table	selfhost/src/scope_backings.loft
-registered	loft#2978	the port reads LOFT_NO_BUILT_RETURN_FIRST where the return is delivered, not in a switch table	selfhost/src/el_ex_return.loft
-registered	loft#2979	the port reads each switch where the arm is judged or the rename taken back, not in a switch table	selfhost/src/scope_branches.loft
-registered	loft#2983	the port reads the switch where the bind is taken apart, not in a switch table	selfhost/src/scope_capture_binds.loft
-registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone
-registered	loft#2992	the port reads the switch where the members are bound, not in a switch table	selfhost/src/scope_tuple_binds.loft
-registered	loft#2993	the port reads the switch where the snapshot is named, not in a switch table	selfhost/src/scope_backings.loft
-registered	loft#3008	the loft lint reads the source syntax, where a `!` and a call are seen through by one walk, so it has no switch	selfhost/src/post_scope_lints.loft
-registered	loft#3006	the port reads the switch where the answer is lifted or bound, not in a switch table	lib/loft_ir/src/own.loft
-registered	loft#3004	the port writes the release where the statement is converted, not behind a switch table	selfhost/src/scope_drops.loft
-registered	loft#3013	the port reads the switch where the write and the hand-off are decided, not in a switch table	selfhost/src/el_ex_assign_link.loft
-registered	loft#3014	the port reads the switch where the source is staged, not in a switch table	selfhost/src/el_ex_place.loft
-registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place.loft
-registered	loft#3040	the port reads the switch where the local is split, not in a switch table	selfhost/src/scope_loop_names.loft
-registered	@FR-T-Cons	cited on a switch; the port reads it where it copies the member	selfhost/src/el_ex_tuple.loft
-registered	loft#3079	the port reads both switches where the closure records are classed, not in a switch table	selfhost/src/scope_closure_keep.loft
-registered	loft#3137	the port reads the switch where the local is declared, not in a switch table	selfhost/src/scope_capture_span.loft
-registered	loft#3134	the switches alone; the port reads each at the site that carries the cure	selfhost/src/scope_unnamed_vectors.loft
-registered	loft#3185	the switch `LOFT_NO_LENT_ANSWER_COPY` alone; the port reads it at the three sites that carry the cure
