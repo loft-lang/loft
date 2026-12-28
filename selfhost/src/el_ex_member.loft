@@ -1363,7 +1363,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       back: vector<ir::Node> = [call];
       for ca in el::def(e, crd).attributes {
         cat = ca.typedef[0] ?? ir::TyVoid;
-        if match cat { TyReference { dep: cdp } => len(cdp) > 0, _ => false } {
+        // Nor a captured function name (`@FR-L-CapOnce`): its closure is the one the variable
+        // holds, and given back to it, it had two owners.
+        if el_types::base(cat) is TyFunction || match cat { TyReference { dep: cdp } => len(cdp) > 0, _ => false } {
           continue;
         }
         ov = el_vars::var(vars, ca.name);

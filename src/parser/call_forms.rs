@@ -1766,10 +1766,12 @@ impl Parser {
                     // only the interpreter.  Only genuine by-VALUE
                     // captures (inline-bytes encoding, empty deps) need
                     // the write-back to observe their mutations.
-                    if matches!(
-                        self.data.attr_type(closure_rec_d, aid),
-                        Type::Reference(_, ref deps) if !deps.is_empty()
-                    ) {
+                    // Nor a captured function name (`@FR-L-CapOnce`): its closure is the one the
+                    // variable holds, and given back to it, it had two owners.
+                    let held = self.data.attr_type(closure_rec_d, aid);
+                    if matches!(held.base(), Type::Function(..))
+                        || matches!(held, Type::Reference(_, ref deps) if !deps.is_empty())
+                    {
                         continue;
                     }
                     // The binding may be no variable of THIS scope at all: the lambda being
