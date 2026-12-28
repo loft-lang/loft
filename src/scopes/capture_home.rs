@@ -190,7 +190,7 @@ fn shared_captures(code: &Value, vars: &Function, data: &Data) -> Vec<(u16, u32,
         return Vec::new();
     }
     let mut held = Held::default();
-    held.walk(code, 0, vars, data);
+    held.walk(code, 0, data);
     held.captures.retain(|c| held.hosts.contains_key(&c.record));
     let mut shared: Vec<(u16, u32)> = Vec::new();
     for c in &held.captures {
@@ -259,7 +259,7 @@ struct Held {
 }
 
 impl Held {
-    fn walk(&mut self, n: &Value, line: u32, vars: &Function, data: &Data) {
+    fn walk(&mut self, n: &Value, line: u32, data: &Data) {
         let n = n.unspan();
         match n {
             Value::Set(to, rhs) => match rhs.unspan() {
@@ -301,7 +301,7 @@ impl Held {
             if let Value::Line(l) = c.unspan() {
                 line = *l;
             }
-            self.walk(c, line, vars, data);
+            self.walk(c, line, data);
         });
     }
 
@@ -374,28 +374,28 @@ impl Places {
 }
 
 fn statements(n: &Value) -> Option<&Vec<Value>> {
-    match n {
+    match n.unspan() {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),
         Value::Insert(ops) => Some(ops),
         _ => None,
     }
 }
 
-/// Declare each local of `lifts` ahead of statement `at` of list `list`, both as [`Places`]
+/// Declare each local of `early` ahead of statement `at` of list `list`, both as [`Places`]
 /// numbers them.
-fn declare(n: &mut Value, lifts: &[(usize, usize, u16)], lists: &mut usize) {
+fn declare(n: &mut Value, early: &[(usize, usize, u16)], lists: &mut usize) {
     let n = n.unspan_mut();
     let own = statements(n).is_some().then(|| {
         *lists += 1;
         *lists
     });
-    n.for_each_child_mut(&mut |c| declare(c, lifts, lists));
+    n.for_each_child_mut(&mut |c| declare(c, early, lists));
     let ops = match n {
         Value::Block(b) | Value::Loop(b) => &mut b.operators,
         Value::Insert(ops) => ops,
         _ => return,
     };
-    for &(_, at, x) in lifts.iter().filter(|l| Some(l.0) == own) {
+    for &(_, at, x) in early.iter().filter(|e| Some(e.0) == own) {
         ops.insert(at, v_set(x, Value::Null));
     }
 }
