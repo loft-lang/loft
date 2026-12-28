@@ -736,6 +736,15 @@ pub fn constant_condition_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CONSTANT_CONDITION"))
 }
 
+/// `LOFT_TAIL_CALL_IN_NAMED_BUFFER=1` — a tail self-call is written into a text buffer that is
+/// the author's own local directly again, where the jump cannot find it
+/// (`scopes::insert_free::text_return_buffer_for`, `(R-TailSelf)`).
+#[must_use]
+pub fn tail_call_in_named_buffer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_TAIL_CALL_IN_NAMED_BUFFER"))
+}
+
 /// `tail-call-not-jumped` (`(R-TailSelf)`, @C155): a self-call in tail position that stays an
 /// ordinary call.  **Default ON**; `LOFT_NO_TAIL_WARN` silences the warning for one run and
 /// leaves the jump itself alone — `LOFT_NO_TAIL_SELF` is the switch that turns the jump off.

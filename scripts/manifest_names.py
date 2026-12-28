@@ -73,8 +73,8 @@ def asked():
     box = _body(read("src", "sandbox.rs"), "pub fn parse_sandbox_config(")
     out += [("sandbox", "*", "src/sandbox.rs")]
     out += [("profile.*", n, "src/sandbox.rs") for n in re.findall(r'"([a-z_]+)" =>', box)]
-    box = _body(read("selfhost", "src", "sandbox.loft"), "pub fn parse_sandbox_config(")
-    out += [("profile.*", n, "selfhost/src/sandbox.loft") for n in re.findall(r'\bk == "([a-z_]+)"', box)]
+    box = _body(read("selfhost", "src", "sandbox_policy.loft"), "pub fn parse_sandbox_config(")
+    out += [("profile.*", n, "selfhost/src/sandbox_policy.loft") for n in re.findall(r'\bk == "([a-z_]+)"', box)]
     for f in sorted(glob.glob(os.path.join(ROOT, "selfhost", "src", "*.loft"))):
         out += [(s, n, os.path.relpath(f, ROOT)) for s, n in
                 re.findall(r'toml_raw\([^;]*?"\[([a-z.]+)\]", \w+, "([\w-]+)"\)', read(f))]

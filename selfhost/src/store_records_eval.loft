@@ -7,11 +7,9 @@
 // tuple member tracking, user call arguments, `shapes_shadow`, and return summaries.
 
 use ir;
+use type_hooks;
 use own;
 use binds;
-use opt_names;
-use opt_lease;
-use opt_vr_leaves;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -742,12 +740,12 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       }
       def = hd!;
       if !any_drop_hook_of(r.b)
-          || !opt_vr_leaves::owns_droppable(r.b, tp)
-          || opt_names::drop_cascade_nr(r.b, def) < 0 {
+          || !type_hooks::owns_droppable(r.b, tp)
+          || type_hooks::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
-      own_lease = opt_lease::copy_cascade_nr(r.b, def) >= 0
-        || opt_lease::copy_hook_nr(r.b, def) >= 0;
+      own_lease = type_hooks::copy_cascade_nr(r.b, def) >= 0
+        || type_hooks::copy_hook_nr(r.b, def) >= 0;
       u_val = binds::unspan_node(val);
       match u_val {
         NdVar { n: src } => {
@@ -2686,6 +2684,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       capture_answer(r, value.pts);
       value_answer(r, value.pts);
       buffer_answer(r);
+      parameter_answer(r, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);
@@ -3001,7 +3000,7 @@ fn move_held(r: Run, st: State, val: ir::Node, answer: Val, copy: Val) {
 // copies a fn field's closure record with the slots it holds, so the copy's store holds what the
 // source's store holds for a callee's answer (`held_by_answer`) as well (loft#2879).
 fn share_closure_captures(r: Run, st: State, tp: ir::TypeT, source: Val, copy: Val) {
-  if env_on("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES") || !opt_vr_leaves::holds_closure_field(r.b, tp) {
+  if env_on("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES") || !type_hooks::holds_closure_field(r.b, tp) {
     return;
   }
   held: vector<Pt> = [];

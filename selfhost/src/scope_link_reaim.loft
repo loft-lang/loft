@@ -10,11 +10,11 @@
 // text field or element.
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_args;
 use binds;
 use own;
-use opt_vr_leaves;
 
 pub const BLOCK_STRIDE = 100000;
 
@@ -1358,7 +1358,7 @@ pub fn follows_move(b: ir::Bundle, f: ir::Function, e: integer, rhs: ir::Node, c
   if takes == null {
     return KEEP_NONE;
   }
-  if kept_keep >= 0 && !opt_vr_leaves::owns_droppable(b, kept_tp) {
+  if kept_keep >= 0 && !type_hooks::owns_droppable(b, kept_tp) {
     return kept_keep;
   }
   j = takes!;

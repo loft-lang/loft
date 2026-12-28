@@ -9,6 +9,7 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use scope_fn;
 use scope_scan;
 use scope_backings;
@@ -18,7 +19,6 @@ use scope_closure_keep;
 use ir_pass_tree;
 use scope_drops;
 use own;
-use opt_names;
 use store_records_unbuilt;
 
 struct Slot {
@@ -622,7 +622,7 @@ fn release_unless_named(b: ir::Bundle, vars: vector<ir::Variable>, s: Slot, c: i
   // then copies the record it displaces to run ITS hooks (`scope_drops`), and that copy must
   // find the slot empty.
   hooks = store_records_unbuilt::release_cascade_nr(b, vars[c]!.type_def[0] ?? ir::TyVoid);
-  if hooks != opt_names::NONE {
+  if hooks != type_hooks::NONE {
     clear: vector<ir::Node> = [ir::NdVar { n: s.record }, ir::NdInt { n: s.off }, ir::NdCall { def_nr: rb.op_null_sentinel, args: [] }];
     test = ir::NdInsert { items: [ir::NdCall { def_nr: hooks, args: [old] }, test, ir::NdCall { def_nr: rb.op_set_dbref, args: clear }] };
   }

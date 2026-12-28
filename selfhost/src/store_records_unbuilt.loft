@@ -15,14 +15,10 @@
 // Part of the scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use own;
 use binds;
 use scope_fn;
-use ir_buffer_guards;
-use opt_lease;
-use opt_names;
-use opt_vr_layout;
-use opt_vr_leaves;
 use store_records_types::*;
 use store_records_state::*;
 
@@ -61,7 +57,7 @@ pub fn hooked_buffer(b: ir::Bundle, d_nr: integer) -> integer {
         return -1;
       }
       heap = own::heap_def_nr(tp);
-      if heap == null || opt_names::drop_cascade_nr(b, heap!) == opt_names::NONE {
+      if heap == null || type_hooks::drop_cascade_nr(b, heap!) == type_hooks::NONE {
         return -1;
       }
       return vr#index;
@@ -161,7 +157,7 @@ pub fn hook_on_unbuilt(r: Run, d: integer, v: integer, unless: vector<integer>, 
 pub fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
   def = own::heap_def_nr(tp);
   if def != null {
-    return opt_names::drop_cascade_nr(b, def!);
+    return type_hooks::drop_cascade_nr(b, def!);
   }
   match binds::base(tp) {
     TyVector { inner, dep: _ } => {
@@ -170,15 +166,15 @@ pub fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
         if d.def_type == 6 {
           match d.returned[0] ?? ir::TyVoid {
             TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
-              return opt_names::drop_cascade_nr(b, d#index);
+              return type_hooks::drop_cascade_nr(b, d#index);
             },
             _ => {}
           }
         }
       }
-      opt_names::NONE
+      type_hooks::NONE
     },
-    _ => opt_names::NONE,
+    _ => type_hooks::NONE,
   }
 }
 
@@ -192,7 +188,7 @@ pub fn is_guarded_hook(r: Run, cond: ir::Node, hook: ir::Node, other: ir::Node) 
     _ => null
   };
   run_on = match binds::unspan_node(hook) {
-    NdCall { def_nr, args } => if opt_vr_layout::is_drop_function(r.b.data.definitions[def_nr]!) { first_var(args, 0) } else { null },
+    NdCall { def_nr, args } => if type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) { first_var(args, 0) } else { null },
     _ => null
   };
   tested != null && run_on != null && tested! == run_on!
@@ -224,7 +220,7 @@ fn droppable_par_rows(r: Run, n: ir::Node, row: integer, rows: vector<integer>) 
   f = r.b.data.definitions[r.d_nr]!.variables;
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => {
-      if scope_fn::owns_par_row(f, v, inner, row) && release_cascade_nr(r.b, scope_fn::tp(f, v)) != opt_names::NONE && !scope_fn::has(rows, v) {
+      if scope_fn::owns_par_row(f, v, inner, row) && release_cascade_nr(r.b, scope_fn::tp(f, v)) != type_hooks::NONE && !scope_fn::has(rows, v) {
         rows += [v];
       }
     },
@@ -247,7 +243,7 @@ fn released_or_handed_on(r: Run, n: ir::Node, out: vector<integer>) {
     },
     NdCall { def_nr, args } => {
       nm = r.b.data.definitions[def_nr]!.name;
-      moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || opt_vr_layout::is_drop_function(r.b.data.definitions[def_nr]!) {
+      moves = if nm == "OpCopyRecord" || nm == "OpCoroutineAdopt" || type_hooks::is_drop_function(r.b.data.definitions[def_nr]!) {
         0
       } else if nm == "OpAppendVector" || nm == "OpAdoptVector" {
         1
@@ -306,7 +302,7 @@ pub fn buffer_refilled(r: Run, d: integer, args: vector<ir::Node>, answer: vecto
     return;
   }
   tp = def.attributes[a!]!.typedef[0] ?? ir::TyVoid;
-  if !(binds::base(tp) is TyVector) || release_cascade_nr(r.b, tp) == opt_names::NONE {
+  if !(binds::base(tp) is TyVector) || release_cascade_nr(r.b, tp) == type_hooks::NONE {
     return;
   }
   b = first_var(args, a!);
@@ -427,13 +423,13 @@ fn has_hook_outside(b: ir::Bundle, d: integer, place: integer) -> boolean {
   #ends "each type is entered once: seen marks it"
   while at != place && !iset_has(seen, at) {
     seen = iset_add(seen, at);
-    if opt_lease::drop_hook_nr(b, at) != opt_names::NONE {
+    if type_hooks::drop_hook_nr(b, at) != type_hooks::NONE {
       return true;
     }
     hooked: vector<integer> = [];
     for a in b.data.definitions[at]!.attributes {
       tp = a.typedef[0] ?? ir::TyVoid;
-      if opt_vr_leaves::owns_droppable(b, tp) {
+      if type_hooks::owns_droppable(b, tp) {
         hooked += [record_type_of(tp)];
       }
     }
@@ -471,7 +467,7 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
     _ => -1
   };
-  if record < 0 || release_cascade_nr(r.b, tp) == opt_names::NONE || ir::def_label(r.b.data.definitions[record]!).starts_with("__closure_") {
+  if record < 0 || release_cascade_nr(r.b, tp) == type_hooks::NONE || ir::def_label(r.b.data.definitions[record]!).starts_with("__closure_") {
     return;
   }
   for p in st.placed {
@@ -492,11 +488,11 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
 // for its hook, or the hook never runs (loft#3004).  A variable that names nothing has nothing to set
 // aside, so one path that does is enough.  `LOFT_RECORDS_NO_WRITTEN_OVER=1` turns it off.
 pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
-  if !elements_owed_on(r.b) || opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!) {
+  if !elements_owed_on(r.b) || type_hooks::is_drop_function(r.b.data.definitions[r.d_nr]!) {
     return;
   }
   from = if len(args) > 0 { link_var(r, args[0]!) } else { -1 };
-  if from >= 0 && (d == r.ops.copy_record || opt_vr_layout::is_drop_function(r.b.data.definitions[d]!)) {
+  if from >= 0 && (d == r.ops.copy_record || type_hooks::is_drop_function(r.b.data.definitions[d]!)) {
     st.set_aside = iset_add(st.set_aside, from);
   }
   if d != r.ops.copy_record || len(args) < 2 {
@@ -516,7 +512,7 @@ pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
     TyRefVar { inner } => {
       record = match binds::base(inner) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
-      if record && release_cascade_nr(r.b, inner) != opt_names::NONE {
+      if record && release_cascade_nr(r.b, inner) != type_hooks::NONE {
         add_finding(r, "hook-lost", UMAX, "a value is written over the one `{var_name(r, q)}` names, which was not set aside: the drop hook of the one it replaces never runs");
       }
     },
@@ -546,7 +542,7 @@ pub fn hooked_vector_buffer(b: ir::Bundle, d_nr: integer) -> integer {
   for vr in def.variables.variables {
     if vr.name == name {
       tp = vr.type_def[0] ?? ir::TyVoid;
-      return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != opt_names::NONE { vr#index } else { -1 };
+      return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != type_hooks::NONE { vr#index } else { -1 };
     }
   }
   -1
@@ -632,7 +628,7 @@ pub fn read_emptied(r: Run, op: ir::Node, next: ir::Node, st: State) {
         for p in pts_inter(known.pts, into) {
           if p.kind != PT_NULL && p.kind != PT_UNKNOWN { shared = true; }
         }
-        if shared && ir_buffer_guards::reads_var(from, known.v) {
+        if shared && scope_fn::names_local(from, known.v) {
           add_finding(r, "read-emptied", UMAX, "`{var_name(r, target)}` is emptied for an answer whose build reads it: it is read empty");
           return;
         }

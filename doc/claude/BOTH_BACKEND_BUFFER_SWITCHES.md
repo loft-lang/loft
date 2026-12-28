@@ -245,6 +245,10 @@ recursion written as a loop, and the way to see the `MAX_CALL_DEPTH` cliff it re
 **`LOFT_TAIL_JUMP_SKIPS_BLOCK=1`** leaves off that jump what the block around the call releases
 after it writes the result, so each pass leaks it (the bisect step for a recursion that answers a
 text and grows);
+**`LOFT_TAIL_CALL_IN_NAMED_BUFFER=1`** writes a tail self-call's text straight into the author's own
+local that a `return` made the result's buffer, where the jump cannot tell it from a written bind,
+so the call stays one (the bisect step for a wrong text out of a recursion that also returns a
+local);
 **`LOFT_TRACE_INLINE_LEAF=1`** names every inlined call, every declined leaf
 and every reduction, per function.
 

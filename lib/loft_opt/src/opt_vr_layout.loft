@@ -8,6 +8,7 @@
 // parameter candidates.
 
 use ir;
+use type_hooks;
 use loop_shape;
 use cgen_types;
 use el_ir;
@@ -790,10 +791,6 @@ fn copy_hook_nr(b: ir::Bundle, td: integer) -> integer {
   -1
 }
 
-pub fn is_drop_function(d: ir::Definition) -> boolean {
-  d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept"))
-}
-
 fn has_yield(n: ir::Node) -> boolean {
   if n is NdYield {
     return true;
@@ -836,7 +833,7 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
       continue;
     }
     body_ops: vector<ir::Node> = match loop_shape::unspan(def.code[0]!) { NdBlock { block } => block[0]!.operators, _ => continue };
-    if has_yield(def.code[0]!) || is_drop_function(def) {
+    if has_yield(def.code[0]!) || type_hooks::is_drop_function(def) {
       continue;
     }
     rebound_done = false;

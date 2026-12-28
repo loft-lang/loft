@@ -18,9 +18,9 @@
 
 use binds;
 use ir;
+use type_hooks;
 use ir_fill_loop;
 use ir_pass_tree;
-use opt_vr_leaves;
 use scope_args;
 use scope_arm_binds;
 use scope_capture_binds;
@@ -69,7 +69,7 @@ pub fn own_backing_per_copy(b: ir::Bundle, vw: scope_view_walk::VWCache, d_nr: i
 
 // A droppable vector is not asked: its elements stay their container's, whose hook runs for them.
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
-  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::is_captured(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyVector && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, c: Copies) -> ir::Node {

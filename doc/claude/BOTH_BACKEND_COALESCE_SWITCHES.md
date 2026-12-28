@@ -52,8 +52,8 @@ identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to nul
 of itself (`cur = cur.next`: by default a null test decides), of a declared parameter
 (`s = c[5]`) and of a local no value of `x` flows into (`x = o.f`; both by default a plain
 release) — `scopes/scan_set.rs`.
-**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement as no choice
-(`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
+**`LOFT_NO_SPLICED_CHOICE=1`** reads a choice behind a spliced statement, or before the release of
+an operand's temporary (`(f(mk()) ?? d).r`), as no choice (`use_analysis::is_value_choice`), so a record read out of `e?[0]` or `(e ?? [S { .. }])[0]` views
 the list it came from after `e` is written, and its store is released twice
 (`loft-suite/rules/heap/H-FreeTwice/a-part-of-a-defaulted-list-outlives-the-list.loft`).
 **`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
@@ -208,6 +208,13 @@ writes it, so `return <call>` binds the answer to a local the scope frees and co
 again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
+
+**An absent list handed back is null in the buffer (`@FR-L-Null`, `@FR-O-Buffer`, default-ON,
+parse time, both backends).**  A tail that views a list of a parameter (`{ e }`, `{ v[i] }` for a
+result `vector<T>?`) is copied with its absence by `OpReplaceVector`.  **`LOFT_NO_ABSENT_VIEW_COPY=1`**
+answers the absent element itself, which still names the list it lies in: a caller through a
+function value releases that list.  Guard
+`loft-suite/rules/layout/L-Null/an-absent-element-handed-back-names-no-store.loft`.
 
 **An explicit record return through a fn-ref parameter is copied into the buffer
 (`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value

@@ -110,15 +110,43 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
 // `resolve_hot_helpers`: the helper markers resolved — `static inline` / `LOFT_HOT_INLINE` for a
 // candidate a hinted twin reaches (`hot_helpers`), `static` for every other.
 fn resolve_hot(code: text, candidates: vector<integer>, hot: vector<boolean>) -> text {
-  out = code;
-  for d in candidates {
-    if hot[d] ?? false {
-      out = out.replace("static /*loft_hot:{d}*/", "static inline").replace("static /*loft_hot_body:{d}*/", "LOFT_HOT_INLINE");
-    } else {
-      out = out.replace("static /*loft_hot:{d}*/", "static").replace("static /*loft_hot_body:{d}*/", "static");
-    }
+  if len(candidates) == 0 {
+    return code;
   }
-  out
+  candidate: vector<boolean> = [];
+  for d in candidates {
+    for _ in len(candidate)..d + 1 {
+      candidate += [false];
+    }
+    candidate[d] = true;
+  }
+  [for l in code.split('\n') { if l.find(HOT_MARKER) == null { l } else { resolve_hot_line(l, candidate, hot) } }].join("\n")
+}
+
+// What both helper markers start with; `:<d>*/` or `_body:<d>*/` follows.
+HOT_MARKER = "static /*loft_hot";
+
+// `resolve_hot`, over one line: a marker never spans two.
+fn resolve_hot_line(line: text, candidate: vector<boolean>, hot: vector<boolean>) -> text {
+  out = "";
+  rest = line;
+  for _ in 0..line.size() {
+    at = rest.find(HOT_MARKER) ?? break;
+    after = rest[at + HOT_MARKER.size()..rest.size()];
+    body = after.starts_with("_body:");
+    from = if body { 6 } else { 1 };
+    ends = after.find("*/") ?? break;
+    d = after[from..ends] as integer ?? -1;
+    if d < 0 || !(candidate[d] ?? false) {
+      out += rest[0..at + HOT_MARKER.size()];
+      rest = after;
+      continue;
+    }
+    out += rest[0..at];
+    out += if !(hot[d] ?? false) { "static" } else if body { "LOFT_HOT_INLINE" } else { "static inline" };
+    rest = after[ends + 2..after.size()];
+  }
+  out + rest
 }
 
 // `Cx::hot_helpers`: the candidates that run inside a loop calling an `__inv` twin — called in
@@ -390,12 +418,11 @@ fn reflect_named() -> text {
 }
 
 // What `emit_unit_for` gathers: the bodies' declarations (`gen_decls`), the wrappers'
-// (`protos`), the bodies (`gen_bodies`) and the wrappers (`bodies`), in writing order.
+// (`protos`), the bodies (`gen_bodies`) and the wrappers (`bodies`), in writing order and in
+// parts (`Cx::gen_bodies`).
 struct Pieces {
-  decls: text,
-  protos: text,
-  fr_bodies: text,
-  bodies: text,
+  protos: vector<text>,
+  bodies: vector<text>,
 }
 
 // `proto_of`: a prototype's parameter list, each parameter named by its place (`a<i>`) and the
@@ -496,9 +523,9 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     if pwhy != "" {
       return "{x.b.data.definitions[t.d]!.name}: {pwhy}";
     }
-    p.protos += "{sig};\n";
+    p.protos += ["{sig};\n"];
     if x.split_units {
-      p.bodies += "\n{cgen_units::split_fn()}{x.b.data.definitions[t.d]!.position.file}*/\n{cgen_units::split_placed()}{sig};\n{cgen_units::split_fn_end()}\n";
+      p.bodies += ["\n{cgen_units::split_fn()}{x.b.data.definitions[t.d]!.position.file}*/\n{cgen_units::split_placed()}{sig};\n{cgen_units::split_fn_end()}\n"];
     }
     return "";
   }
@@ -517,27 +544,30 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     if cb.refused != "" {
       return "{x.b.data.definitions[t.d]!.name}: {cb.refused}";
     }
-    p.protos += "{cb.storage} {cb.ret} {cb.name}({proto_list(cb.list)});\n";
+    p.protos += ["{cb.storage} {cb.ret} {cb.name}({proto_list(cb.list)});\n"];
     cbody = "{cb.storage} {cb.ret} {cb.name}({cb.list}) {{\n{cb.text}}}\n";
-    p.bodies += if sfile != null { wrap_split_fn(sfile, cbody) } else { "\n{cbody}" };
+    p.bodies += [if sfile != null { wrap_split_fn(sfile, cbody) } else { "\n{cbody}" }];
     return "";
   }
-  helpers_from = x.gen_bodies.size();
+  helpers_from = len(x.gen_bodies);
   wr = cgen_fn::write_function(x, t);
   if wr.refused != "" {
     return "{x.b.data.definitions[t.d]!.name}: {wr.refused}";
   }
-  if sfile != null {
-    x.gen_bodies = cgen_units::mark_helpers(x.gen_bodies, helpers_from, sfile!);
+  if sfile != null && len(x.gen_bodies) > helpers_from {
+    helpers = x.gen_bodies[helpers_from..len(x.gen_bodies)].join("");
+    for i in helpers_from..len(x.gen_bodies) {
+      x.gen_bodies[i] = if i == helpers_from { cgen_units::mark_helpers(helpers, sfile!) } else { "" };
+    }
   }
   // A generator is its creator, with no frame of its own (`write_gen`): the frame struct and
   // its prototypes among the bodies' declarations, the resume and the release among them.
   if wr.generator {
-    x.gen_decls += wr.gen_decls;
-    x.gen_bodies += if sfile != null { wrap_split_fn(sfile, wr.gen_bodies) } else { wr.gen_bodies };
-    p.protos += "static loft_ref {wr.name}({proto_list(wr.list)});\n";
+    x.gen_decls += [wr.gen_decls];
+    x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.gen_bodies) } else { wr.gen_bodies }];
+    p.protos += ["static loft_ref {wr.name}({proto_list(wr.list)});\n"];
     gbody = "static loft_ref {wr.name}({wr.list}) {{\n{wr.text}}}\n";
-    p.bodies += if sfile != null { wrap_split_fn(sfile, gbody) } else { "\n{gbody}" };
+    p.bodies += [if sfile != null { wrap_split_fn(sfile, gbody) } else { "\n{gbody}" }];
     return "";
   }
   if wr.storage.starts_with("static /*loft_hot:") {
@@ -546,13 +576,13 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
   storage = if wr.split || cgen::on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) };
-  x.gen_decls += "{storage} {wr.ret} {wr.name}__fr({wr.list});\n";
-  p.protos += "{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n";
-  x.gen_bodies += if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" };
+  x.gen_decls += ["{storage} {wr.ret} {wr.name}__fr({wr.list});\n"];
+  p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
+  x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
   dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
   wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
-  p.bodies += if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" };
+  p.bodies += [if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" }];
   ""
 }
 
@@ -739,20 +769,20 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   }
   reached = opt_names::reachable_functions_placed(b, st, roots);
   candidates: vector<integer> = [];
-  pieces = Pieces { decls: "", protos: "", fr_bodies: "", bodies: "" };
+  pieces = Pieces { protos: [], bodies: [] };
   // `@FR-R-DecodeView`: both clauses' plans before the first body, and the structure clause's
   // positional twins.  A twin this writer cannot write takes the clause away from the unit,
   // and everything it wrote with it.
   cgen_decode_view::plans(x);
   if len(x.ps.roots) > 0 {
-    marks_decls = x.gen_decls.size();
-    marks_bodies = x.gen_bodies.size();
+    marks_decls = len(x.gen_decls);
+    marks_bodies = len(x.gen_bodies);
     ps_protos = "";
     ps_bodies = "";
     ps_why = cgen_decode_structure::functions(x, ps_protos, ps_bodies);
     if ps_why == "" {
-      pieces.protos = ps_protos;
-      pieces.bodies = ps_bodies;
+      pieces.protos = [ps_protos];
+      pieces.bodies = [ps_bodies];
     } else {
       cgen_decode_structure::declined(x, -1, ps_why);
       x.gen_decls = x.gen_decls[0..marks_decls];
@@ -797,10 +827,11 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
     }
     dispatch = cgen_fnval::dispatch_code(x, wfns);
   }
-  decls = x.gen_decls;
-  protos = pieces.protos;
-  fr_bodies = x.gen_bodies;
-  bodies = pieces.bodies;
+  decls = x.gen_decls.join("");
+  protos = pieces.protos.join("");
+  fr_bodies = x.gen_bodies.join("");
+  bodies = pieces.bodies.join("");
+  tr_bodies = x.tr.bodies.join("");
   // `unit_defines`, after the bodies.
   defs = defines(x, b, reached, max_depth, why);
   if why != "" {
@@ -820,14 +851,14 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
       answers_fn = true;
     }
   }
-  if answers_fn || x.seed.drops || fr_bodies.find("loft_drop_closure") != null || bodies.find("loft_drop_closure") != null || dispatch.code.find("loft_drop_closure") != null || x.tr.bodies.find("loft_drop_closure") != null {
+  if answers_fn || x.seed.drops || fr_bodies.find("loft_drop_closure") != null || bodies.find("loft_drop_closure") != null || dispatch.code.find("loft_drop_closure") != null || tr_bodies.find("loft_drop_closure") != null {
     drops = cgen_fnval::drop_code(x, wfns);
   }
   // The dispatchers name their signatures' shapes: a tuple among them is numbered there.
   dispatch.code = resolve_tuples(x, dispatch.code);
   // `@FR-R-Transient`'s structs before the unit's types (a tuple may point at one), its twins'
   // prototypes after them.
-  typedefs = cgen_transient::typedefs(x) + cgen_tables::typedefs(x, names) + x.tr.protos;
+  typedefs = cgen_transient::typedefs(x) + cgen_tables::typedefs(x, names) + x.tr.protos.join("");
   // The parse table after the type tables it names (`parse_table`, `main_vector_test`).
   if x.split_units || cgen_parse::parses(x) || reaches(b, reached, "n_parse_errors_of") {
     if x.split_units && cgen_parse::parses(x) {
@@ -902,7 +933,7 @@ pub fn assemble_roots_placed(b: ir::Bundle, st: per_file::PlacedState, split: bo
   }
   hot = hot_helpers(x, candidates);
   res_fr = resolve_hot(fr_bodies, candidates, hot);
-  res_tr = x.tr.bodies;
+  res_tr = tr_bodies;
   if x.split_units && x.per_file {
     res_fr = cgen_units::parts_as_copies(res_fr);
     res_tr = cgen_units::parts_as_copies(res_tr);

@@ -11,6 +11,7 @@
 // read.
 
 use ir;
+use type_hooks;
 use own;
 use scope_fn;
 use scope_scan;
@@ -18,9 +19,7 @@ use scope_args;
 use scope_backings;
 use scope_drops;
 use scope_witness;
-use opt_names;
 use opt_lease;
-use opt_vr_leaves;
 use scope_join_rewrite;
 use scope_handles;
 
@@ -57,7 +56,7 @@ pub fn copy_carries_drop(b: ir::Bundle, f: ir::Function, v: integer, src_tp: ir:
   if d == null || sd == null {
     return false;
   }
-  own::copies_as(b, d!, sd!) && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE
+  own::copies_as(b, d!, sd!) && type_hooks::drop_cascade_nr(b, d!) != type_hooks::NONE
 }
 
 // The `(destination, source)` pairs of whole-value
@@ -379,7 +378,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
       src = -1;
       if def_nr == s.ops.copy_record && len(args) >= 3 {
         h = copy_record_handoff(s, b, args, f);
-        if h >= 0 && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, h)) {
+        if h >= 0 && type_hooks::owns_droppable(b, scope_fn::tp(f, h)) {
           src = h;
         }
       } else {

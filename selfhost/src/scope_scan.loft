@@ -11,6 +11,7 @@
 // and the function is reported `unscoped: <fn>: <the first refusal>`.
 
 use ir;
+use type_hooks;
 use scope_copy_events;
 use ir_pass_tree;
 use scope_variants;
@@ -27,7 +28,6 @@ use scope_inline_returns;
 use scope_free_vars;
 use scope_get_free_vars;
 use scope_tuple_members;
-use opt_names;
 use opt_vr_disturb;
 use scope_drops;
 use scope_witness;
@@ -120,7 +120,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
 fn vec_cascades(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 6 && opt_names::drop_cascade_nr(b, d#index) != opt_names::NONE {
+    if d.def_type == 6 && type_hooks::drop_cascade_nr(b, d#index) != type_hooks::NONE {
       out += [d#index];
     }
   }
@@ -138,7 +138,7 @@ fn drop_hooks(b: ir::Bundle) -> vector<boolean> {
 fn any_closure_drop(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
     r = d.closure_record;
-    if r >= 0 && r < len(b.data.definitions) && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
+    if r >= 0 && r < len(b.data.definitions) && type_hooks::drop_cascade_nr(b, r) != type_hooks::NONE {
       return true;
     }
   }
@@ -1347,7 +1347,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       // adopts that store.  `LOFT_NO_DELIVERED_FIRST_ADOPT=1` hoists it again.
       delivered = len(env_variable("LOFT_NO_DELIVERED_FIRST_ADOPT")) == 0 && scope_backings::delivered_work_ref(b, inner, f) >= 0;
       bound_t: vector<integer> = [];
-      bound_ncc_temps(inner, bound_t);
+      bound_ncc_temps(b, inner, bound_t);
       // A first bind inside a nested block owns its `??`'s stores there; at the function's own
       // scope the head already is (loft#2743).
       owner_v = if first && s.scope > 1 { mapped(s, ov) } else { 65535 };
@@ -2461,14 +2461,14 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
 
 // Collects the temps of the `??` blocks `val` answers with: through `if` arms, a block's tail and
 // each `??`'s own arms.
-fn bound_ncc_temps(val: ir::Node, out: vector<integer>) {
+fn bound_ncc_temps(b: ir::Bundle, val: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f } => {
-      bound_ncc_temps(t, out);
-      bound_ncc_temps(f, out);
+      bound_ncc_temps(b, t, out);
+      bound_ncc_temps(b, f, out);
     },
     NdInsert { items } => if len(items) > 0 {
-      bound_ncc_temps(items[len(items) - 1]!, out);
+      bound_ncc_temps(b, items[len(items) - 1]!, out);
     },
     NdBlock { block } => {
       bl = block[0]!;
@@ -2479,8 +2479,15 @@ fn bound_ncc_temps(val: ir::Node, out: vector<integer>) {
         }
       }
       if len(bl.operators) > 0 {
-        bound_ncc_temps(bl.operators[len(bl.operators) - 1]!, out);
+        bound_ncc_temps(b, bl.operators[len(bl.operators) - 1]!, out);
       }
+    },
+    // `@FR-B-Scope` — a field of a `??` (`o = (f() ?? d).r`) lies in the store its temp or its
+    // default's holder keeps, so the binding receives that `??` as a whole value's does.  Read off
+    // the local's borrows instead, a later bind of the same local took the holder from the list,
+    // and the holder died with its branch (loft#3276).
+    NdCall { def_nr: op, args } => if len(args) > 0 && own::is_projection_op(b, op) {
+      bound_ncc_temps(b, args[0]!, out);
     },
     _ => {}
   }

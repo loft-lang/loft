@@ -13,8 +13,8 @@
 // scope and lifetime tracker (`@I60`).
 
 use ir;
+use type_hooks;
 use ir_pass_tree;
-use opt_vr_leaves;
 use scope_fn;
 use scope_loop_names;
 
@@ -280,5 +280,5 @@ fn is_fn(s: Span, v: integer) -> boolean {
 // is the function's.
 fn owns_a_store(s: Span, v: integer) -> boolean {
   tp = scope_fn::tp(s.f, v);
-  !(scope_fn::base(tp) is TyVector) || opt_vr_leaves::owns_droppable(s.b, tp)
+  !(scope_fn::base(tp) is TyVector) || type_hooks::owns_droppable(s.b, tp)
 }
