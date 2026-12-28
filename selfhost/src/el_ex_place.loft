@@ -4706,7 +4706,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   errs_before = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);
   e.at = if rhs_first > 0 { rhs_first } else { e.p.nodes[rhs!].at };
   e.nstore_what = if (declared! is TyTuple) && !(x.tp is TyOptional) { "this tuple" } else { "the local `{name}`" };
-  c = if pre != null { pre } else { stored(e, vars, x, declared!) };
+  // A tuple local with a heap member bound whole under a declaration of other members is the tuple
+  // of its members first, each heap member an owned copy (`tuple_whole_bind_copy`); each is
+  // converted where it stands then.
+  whole_src = if e.first_pass || !el_convert::changes_representation(e, x.tp, declared!) { -1 } else { match el_ir::unspan(x.code) { NdVar { n: wsn } => wsn, _ => -1 } };
+  whole_el: vector<ir::TypeT> = if whole_src >= 0 { match x.tp { TyTuple { elems: wse } => wse, _ => [] } } else { [] };
+  whole = if len([for wm in whole_el if !is_scalar(el_types::base(wm)) { 1 }]) > 0 { el_ex_tuple::tuple_whole_bind_copy(e, vars, whole_src, whole_el) } else { null };
+  if whole != null {
+    x = whole!;
+  }
+  c = if pre != null { pre } else if whole != null { null } else { stored(e, vars, x, declared!) };
   e.nstore_what = prev_what;
   e.at = prev_at;
   vars.assign_seam = false;

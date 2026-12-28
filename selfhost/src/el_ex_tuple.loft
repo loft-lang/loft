@@ -1139,6 +1139,11 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
             if e.first_pass {
               return ex(tail, plain_t);
             }
+            // (Members that change representation are converted through a held tuple, `convert`.)
+            if el_convert::changes_representation(e, t, result) {
+              cv = el_convert::convert_admitting(e, vars, tail, t, result);
+              return if cv == null { null } else { ex(cv!, plain_t) };
+            }
             src_es = [for ua in el::def(e, utd).attributes { ua.typedef[0] ?? ir::TyVoid }];
             ub = unbox_tuple_dbref(e, vars, tail, utd, src_es, keep_elem_deps: true);
             if ub != null {
@@ -2851,6 +2856,34 @@ pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::T
     return x;
   }
   ub!
+}
+
+// port: fn unbox_stored_tuple_tail
+// loft#1742: a stored tuple (`__tuple<text,integer>`) answered where a tuple with a wider member is
+// declared (`__tuple<text,float>`) is read into a `_tret_N` tuple first, whose members the build
+// into the declared record converts (`@FR-C-Num`).  `x` as it is for any other pair.  Asked by both
+// return sites, the tail of a body and a `return` statement.
+pub fn unbox_stored_tail(e: el::El, vars: el_vars::Vars, x: Ex, result: ir::TypeT) -> Ex {
+  rtd = match result { TyReference { n } => n, _ => -1 };
+  if e.first_pass || rtd < 0 || !(x.tp is TyReference) || !el_convert::changes_representation(e, x.tp, result) {
+    return x;
+  }
+  declared = [for ra in el::def(e, rtd).attributes { ra.typedef[0] ?? ir::TyVoid }];
+  std = match x.tp { TyReference { n: sn } => sn, _ => -1 };
+  for sa in el::def(e, std).attributes {
+    sm = sa.typedef[0] ?? ir::TyVoid;
+    dm = declared[sa#index] ?? ir::TyVoid;
+    if !el_types::is_equal(e, el_types::without_deps(sm), el_types::without_deps(dm)) && !el_convert::member_changes(e, sm, dm) {
+      return x;
+    }
+  }
+  ub = unbox_for_declared(e, vars, x, ir::TyTuple { elems: declared });
+  if !(ub.tp is TyTuple) {
+    return x;
+  }
+  tmp = el_vars::create_unique(vars, "_tret", ub.tp);
+  el_vars::set_var_type(vars, tmp, ub.tp);
+  ex(el_ir::v_block([el_ir::v_set(tmp, ub.code), ir::NdVar { n: tmp }], ub.tp, "tuple_return_unbox"), ub.tp)
 }
 
 // A tuple literal rebound into a local a `&` parameter links (`w = (5, Fireball { … })`): read

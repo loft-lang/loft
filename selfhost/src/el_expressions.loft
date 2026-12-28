@@ -124,7 +124,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.  A tuple match's arm is its bindings ahead of the arm's answer.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "tuple_return_unbox" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc" || ab.name == "tuple_match" || ab.name == "tuple_binding" || ab.name == "match_arm" || ab.name == "tuple_convert" || ab.name == "ref_tuple_call") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -836,6 +836,21 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (Minted on the second pass alone, after the body's own work refs — only when the tail
     // itself yields a tuple; an explicit `return (…)` was already boxed by `return_expr`.)
     already_boxed = tail_is_boxed_tuple_return(code) || el_ex_copy::halt_tail(e, body_tail(code));
+    if !(b.tp is TyNever) && !already_boxed {
+      match code {
+        NdBlock { block: tbs } => {
+          tbl = tbs[0]!;
+          if len(tbl.operators) > 0 {
+            tub = el_ex_tuple::unbox_stored_tail(e, vars, ex(tbl.operators[-1]!, b.tp), ir::TyReference { n: btd, dep: [] });
+            if tub.tp is TyTuple {
+              tbl.operators[-1] = tub.code;
+              code = ir::NdBlock { block: [tbl] };
+            }
+          }
+        },
+        _ => {}
+      }
+    }
     bw = if e.first_pass || (b.tp is TyNever) || already_boxed { -1 } else { el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] }) };
     match code {
       NdBlock { block } => {

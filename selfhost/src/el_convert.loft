@@ -14,6 +14,7 @@ use el_types;
 use el_vars;
 use el_ex_base;
 use el_ex_call;
+use el_ex_closure;
 use el_ex_tuple;
 use scope_fn;
 
@@ -2289,6 +2290,15 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
             return ir::NdTuple { items: conv_items };
           },
           _ => {}
+        }
+      }
+      // `convert`'s tuple arm over a value that is no literal, one whose members change
+      // representation on the way: held once and rebuilt from its members (`tuple_convert`).  A
+      // stored tuple (`__tuple<…>`) is read out at its OWN members first.
+      if !e.first_pass && !(src is TyOptional) && changes_representation(e, src, should) {
+        held = el_ex_tuple::unbox_for_declared(e, vars, el_ex_base::ex(code, src), should);
+        if held.tp is TyTuple {
+          return el_ex_closure::tuple_declared(e, vars, held, want);
         }
       }
     },

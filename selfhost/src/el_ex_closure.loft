@@ -2767,9 +2767,11 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     return null;
   }
   lit = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
+  rebuilt = !e.first_pass && len(lit) != len(want) && el_convert::changes_representation(e, x.tp, ir::TyTuple { elems: want });
   // A heap member of a tuple LITERAL is its declared type where it stands: `null` beside a
   // nullable record the reference sentinel, a value of the declared base (a call's record, a
-  // vector built in its own store) as it is.  Through a held tuple (`tuple_member_move`), and
+  // vector built in its own store) as it is.  A held tuple rebuilt from its members copies it
+  // (`tuple_member_owned_copy`).  Through any other held tuple (`tuple_member_move`), and
   // a keyed member a literal must be built as (`__kvb_N`), it is not carried.
   for w in want {
     wb = el_types::base(w);
@@ -2779,7 +2781,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
         TyTuple { elems: sub_w0 } => (el_types::base(hv) is TyTuple) && !(w is TyOptional),
         _ => false
       };
-      ok = nested_ok || (len(lit) == len(want) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      ok = nested_ok || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && wb is TyReference) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }
@@ -2848,6 +2850,15 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     e.nstore_what = prev_tw;
     if c == null {
       return null;
+    }
+    // The member is READ out of the held tuple, so its type names it: a heap member takes the
+    // copy a hand-written `(t.0, …)` gets (`tuple_member_owned_copy`).
+    if held >= 0 && nested_sub == null && !(ht is TyNull) {
+      oc = el_ex_tuple::member_owned_copy(e, vars, held, c!, el_types::with_deps(w, [held]));
+      if oc == null {
+        return null;
+      }
+      c = oc!.code;
     }
     out += [c!];
   }

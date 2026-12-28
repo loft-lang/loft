@@ -1244,6 +1244,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     if e.first_pass {
       return ex(ir::NdReturn { inner: rv0.code }, ir::TyNever);
     }
+    rv0 = el_ex_tuple::unbox_stored_tail(e, vars, rv0, ir::TyReference { n: rbtd, dep: [] });
     rbw = el_vars::work_ref(vars, ir::TyReference { n: rbtd, dep: [] });
     rnt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(rv0.code), rbw, rbtd);
     if rnt != null {
