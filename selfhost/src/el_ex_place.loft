@@ -4461,9 +4461,11 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
   if v >= 0 && el_types::base(declared!) is TyFunction {
+    el_fn_sources::note_assign_closure(e, vars, "=", v, rhs);
     el_fn_sources::note_value(e, vars, v, x.code);
+  } else {
+    el_fn_sources::note_closure(vars, v);
   }
-  el_fn_sources::note_closure(vars, v);
   if vars.last_closure_w >= 0 && v >= 0 {
     vars.clos_fn += [v];
     vars.clos_w += [vars.last_closure_w];

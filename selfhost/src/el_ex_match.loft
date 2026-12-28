@@ -268,7 +268,7 @@ fn check_arm_separators(e: el::El, arms: vector<integer>) {
       "the arms of a `match` are separated by a comma — write `,` after this arm"
     };
     if said != "" {
-      el::diag_past(e, diagnostics::DG_ERROR, "", next, said);
+      el::diag_past(e, diagnostics::DG_ERROR, "", el::after_node(e, body), said);
     }
   }
 }

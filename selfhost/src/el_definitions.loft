@@ -2212,6 +2212,39 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
         e.b.data.definitions[rec].attributes += [o];
       }
     }
+    // `@FR-L-CapOwn`: if a captured fn-ref local was rebound to another closure later in
+    // `parent` (after an inner lambda's record had provisionally typed `<name>__clos` to the
+    // first lambda's record on pass 1), widen `<name>__clos` to `__fn_record` so `_OpDropAll`
+    // dispatches dynamically through the stored `d_nr`.
+    n_attrs = len(el::def(e, rec).attributes);
+    for c_nr in 0..n_attrs {
+      cname = el::def(e, rec).attributes[c_nr]!.name;
+      if !cname.ends_with("__clos") {
+        continue;
+      }
+      base = cname[0..len(cname) - 6];
+      if el_ex_base::attr_nr(el::def(e, rec), base) < 0 {
+        continue;
+      }
+      v_nr = el_vars::var(vars, base);
+      if v_nr < 0 {
+        continue;
+      }
+      held_d = -1;
+      for cb in vars.closure_bound {
+        if cb == v_nr {
+          held_d = vars.closure_bound_d[cb#index] ?? -1;
+        }
+      }
+      if held_d < 0 {
+        fr = el::made_nr(e, "__fn_record");
+        if fr < 0 {
+          fr = el::add_made_def(e, "__fn_record", ir::Position { ..el::def(e, rec).position }, el::DT_STRUCT);
+          e.b.data.definitions[fr].returned = [ir::TyReference { n: fr, dep: [] }];
+        }
+        e.b.data.definitions[rec].attributes[c_nr].typedef = [ir::TyReference { n: fr, dep: [el_types::MARKER] }];
+      }
+    }
   }
 }
 

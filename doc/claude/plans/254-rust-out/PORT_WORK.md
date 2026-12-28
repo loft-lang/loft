@@ -75,10 +75,10 @@ lifetime leaks, and seventeen refusals or diagnostic mismatches — all cured wi
 
 | Order | What | Smallest program |
 |---|---|---|
-| 1 | Items 14, 13, 1 and 11 there | named there |
 | 2 | A value is held (`LOFT_HOLD`) in the one and has a hold of its own (`loft_vh`) in the other | `rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft` |
 | 3 | Rust makes one `__ncc`, `__vdb` and `_tupcopy` more | `rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft` |
 | 4 | The routines that show a record stand in another order, and with them every number | `rules/types/N-Store/2949-a-nullable-record-put-in-a-dense-place-or-a-keyed-collection-is-reported.loft` |
+| 5 | A name used again in a later scope with another type has its number in another order (`for y in z { … }`, then `y = R { … }`), and one program's type names lack `vector` | `rules/concurrency/C-Arms/an-arm-reads-what-is-around-it-and-keeps-copies-of-its-own.loft` |
 
 Rows 2 to 4 come from a sample of 24 programs on `980a09f3b5`: of the 20 that both write, 14 are the same
 and 6 differ, in 15 of 694 functions.  Before row 2, run the comparison over the corpus in its shards

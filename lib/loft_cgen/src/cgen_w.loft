@@ -248,6 +248,13 @@ pub struct PsClosure {
 // field, the shapes the enclosing tag-tested arms computed (each value and the local holding its
 // shape), how deep in walk closures the writer is, the statement being written as itself, and
 // the closures written so far.
+pub struct PsIndexedWalk {
+  vv: integer,
+  at: integer,
+  vtp: integer,
+  cname: text,
+}
+
 pub struct PsBody {
   mode: integer,
   d: integer,
@@ -255,6 +262,7 @@ pub struct PsBody {
   vtp: integer,
   shape_x: vector<ir::Node>,
   shape_s: vector<text>,
+  indexed_walks: vector<PsIndexedWalk>,
   walk: integer,
   bypass: boolean,
   closures: vector<PsClosure>,
@@ -266,7 +274,7 @@ pub const PS_WALK = 2;
 pub const PS_CONSUMER = 3;
 
 pub fn no_ps() -> PsBody {
-  PsBody { mode: PS_NONE, d: -1, off: 0, vtp: 0, shape_x: [], shape_s: [], walk: 0, bypass: false, closures: [] }
+  PsBody { mode: PS_NONE, d: -1, off: 0, vtp: 0, shape_x: [], shape_s: [], indexed_walks: [], walk: 0, bypass: false, closures: [] }
 }
 
 // One function's writer (`FnWriter`): what it has written and where a fault reports.

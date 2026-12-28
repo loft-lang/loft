@@ -220,3 +220,71 @@ fn test_part3_runner_armed_companions_and_must_fail() {
   clean: process::Command = "rm -rf {process::path(tmp)}";
   _ = clean.run();
 }
+
+#test
+fn test_part1_item14_diagnostic_places_and_never_read() {
+  root = if exists("../../selfhost/bench/lil_loft.py") {
+    "../.."
+  } else if exists("../selfhost/bench/lil_loft.py") {
+    ".."
+  } else {
+    "."
+  };
+  driver = "{root}/selfhost/bench/lil_loft.py";
+  tmp = "{temp_dir() ?? "."}/loft_p1_item14_{now()}_{ticks()}";
+  mk: process::Command = "mkdir -p {process::path(tmp)}";
+  _ = mk.run();
+
+  _ = file("{tmp}/places.loft").write(
+    "fn set_off(f: File) {{ f#offset = 6; }}\n" +
+    "fn loop_words() {{\n" +
+    "  for x in [1, 2, 3] {{ x#count = 7; }}\n" +
+    "  for y in [1, 2, 3] {{ y#first = false; }}\n" +
+    "}}\n" +
+    "fn match_sep(n: integer) -> integer {{\n" +
+    "  match n {{\n" +
+    "    1 => 10\n" +
+    "    _ => 20\n" +
+    "  }}\n" +
+    "}}\n" +
+    "fn main() {{\n" +
+    "  f = file(\"no_such.bin\");\n" +
+    "  set_off(f);\n" +
+    "  loop_words();\n" +
+    "  _ = match_sep(1);\n" +
+    "}}\n"
+  );
+  out_err = run_lil_check(driver, "", "", "{tmp}/places.loft");
+  assert(out_err.contains("places.loft:1:36"), "expected f#offset write at 1:36: {out_err}");
+  assert(out_err.contains("places.loft:3:35"), "expected x#count write at 3:35: {out_err}");
+  assert(out_err.contains("places.loft:4:33"), "expected y#first write at 4:33: {out_err}");
+  assert(out_err.contains("places.loft:8:12"), "expected match comma at 8:12: {out_err}");
+  assert(!out_err.contains("never-read"), "expected no spurious never-read warning: {out_err}");
+
+  _ = file("{tmp}/places_p2.loft").write(
+    "fn div_def(a: integer, b: integer?) -> integer? {{ a / b? }}\n" +
+    "fn read_bad(f: File) -> integer? {{ f#read(4) as integer }}\n" +
+    "fn main() {{\n" +
+    "  f = file(\"no_such.bin\");\n" +
+    "  _ = div_def(1, 1);\n" +
+    "  _ = read_bad(f);\n" +
+    "}}\n"
+  );
+  out_p2 = run_lil_check(driver, "", "", "{tmp}/places_p2.loft");
+  assert(out_p2.contains("places_p2.loft:1:59"), "expected default-as-divisor at 1:59: {out_p2}");
+  assert(out_p2.contains("places_p2.loft:2:58"), "expected read-size-not-type-size at 2:58: {out_p2}");
+  assert(!out_p2.contains("never-read"), "expected no spurious never-read warning on places_p2: {out_p2}");
+
+  _ = file("{tmp}/slice_warn.loft").write(
+    "fn main() {{\n" +
+    "  s = \"éab\";\n" +
+    "  println(\"{{for d in s {{ s.char_slice(0, d#index) }}}}\");\n" +
+    "}}\n"
+  );
+  out_warn = run_lil_check(driver, "", "", "{tmp}/slice_warn.loft");
+  assert(out_warn.contains("char-slice-byte-bound") && out_warn.contains("slice_warn.loft:3:52"), "expected char-slice-byte-bound at 3:52: {out_warn}");
+  assert(!out_warn.contains("never-read"), "expected loop var d read via d#index not to warn never-read: {out_warn}");
+
+  clean: process::Command = "rm -rf {process::path(tmp)}";
+  _ = clean.run();
+}

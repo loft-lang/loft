@@ -217,7 +217,7 @@ pub fn refuse_defaulted_divisor(e: el::El, op: text, l: integer, r: integer, sig
   quotient = if known { "({left} {div} {right})?" } else { "(a {div} b)?" };
   cure = if len(op) == 1 { quotient } else if known { "{left} = {quotient}" } else { "a = {quotient}" };
   who = if known { "`{owner}`" } else { "the divisor" };
-  el::diag_error_coded(e, "default-as-divisor", el::past_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
+  el::diag_past(e, diagnostics::DG_ERROR, "default-as-divisor", el::after_node(e, r), "the `?` belongs to {who}, and its default of 0 cannot be a divisor; write `{cure}`");
   diagnostics::fix_last(e.diags, "give the answer the default — `{cure}`", "0 is the right answer when {who} is missing or 0", "null coalescing · @F2");
 }
 
