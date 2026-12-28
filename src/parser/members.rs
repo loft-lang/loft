@@ -1558,9 +1558,14 @@ impl Parser {
                     Value::Int(inner_kt),
                 ],
             );
-            // The store of a call's answer goes with the copy, its hooks to the place.
+            // The store of a call's answer goes with the copy; one with a hook keeps the owner that
+            // runs it.
             #[cfg(not(feature = "wasm"))]
-            let free = if self.call_gives_away_its_store(&val_code) {
+            let free = if self.call_gives_away_its_store(&val_code)
+                && !self.data.type_owns_droppable_anywhere(&Type::Reference(
+                    tuple_d_nr,
+                    crate::data::Deps::none(),
+                )) {
                 i32::from(crate::keys::COPY_FREE_SOURCE)
             } else {
                 0

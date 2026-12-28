@@ -10678,7 +10678,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// The record of `td` a tuple value `v` is only read out of, member by member: written to a
     /// place of the same shape it is one record copy, or none where the call that answers it
     /// builds in the place (`@FR-T-Record`).  `None` where a member is a copy already, and for a
-    /// droppable read off a place, which keeps it.
+    /// tuple with a droppable member, whose hook runs once however the record is copied.
     pub(crate) fn record_of_unbox<'a>(&self, v: &'a Value, td: u32) -> Option<&'a Value> {
         let Value::Block(b) = v.unspan() else {
             return None;
@@ -10692,17 +10692,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let Value::Set(cursor, record) = head.unspan() else {
             return None;
         };
-        let Type::Reference(d, of) = self.vars.tp(*cursor) else {
+        let Type::Reference(d, _) = self.vars.tp(*cursor) else {
             return None;
         };
         let read_only = !members
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "tuple_member_copy"));
         (*d == td
             && read_only
-            && (of.is_empty()
-                || !self
-                    .data
-                    .type_owns_droppable_anywhere(&Type::Reference(td, Deps::none()))))
+            && !self
+                .data
+                .type_owns_droppable_anywhere(&Type::Reference(td, Deps::none())))
         .then_some(&**record)
     }
 
