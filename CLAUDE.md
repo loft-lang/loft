@@ -241,6 +241,9 @@ src/main.rs            CLI; loads default/ then user file
    "switch branch"). "fix X" / "push" / "retry" are not such asks; a prior ask doesn't carry
    over, and "the work looks finished" is not one either — the owner decides when an arc is
    stable. If a protected branch blocks a commit, surface it and ask.
+   ⚠ **A PR is cut from `integration-ready`** (owner), once that holds the regression cures and the
+   number of cures the owner named; extra fixes may go on top before the push, and are named.  Never
+   from a branch gathered beside it.
    ⚠ **A merge never waits:** once a PR is open, arm `gh pr merge --auto --squash`.  A
    `loft-libs-*` change is a branch + PR + auto-merge with no ask (their `main` needs a PR);
    publish only from the merged `main`.
