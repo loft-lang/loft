@@ -132,10 +132,12 @@ impl Parser {
         from_manifest.or_else(|| crate::file_access::file_stem(path))
     }
 
-    /// The questions a parse keeps until every body is final: the match guards, the writes a right
-    /// side makes into the place it is added to, and the writes into a key.
+    /// The questions a parse keeps until every body is final: the match guards, the closures a `par`
+    /// body runs, the writes a right side makes into the place it is added to, and the writes into a
+    /// key.
     fn check_final_bodies(&mut self) {
         self.check_match_guards();
+        self.check_par_bodies();
         self.check_compound_writes();
         self.check_key_writes();
     }

@@ -274,6 +274,16 @@ pub struct CarrierArg {
   pub at: ir::Position
 }
 
+// `@FR-C-ParInput` — the body of one `par` loop that runs a closure: every name of a place its
+// workers read, and the refusal a write of each gets.
+pub struct ParBodyCheck {
+  pub def_nr: integer,
+  pub body: ir::Node,
+  pub names: vector<integer>,
+  pub refusals: vector<text>,
+  pub at: integer
+}
+
 pub struct GuardCheck {
   pub def_nr: integer,
   pub root: integer,
@@ -759,6 +769,7 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub par_body_checks: vector<ParBodyCheck> = [],
   pub open_assigns: vector<OpenAssign> = [],
   pub compound_checks: vector<CompoundCheck> = [],
   pub key_write_checks: vector<KeyWriteCheck> = [],

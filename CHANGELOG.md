@@ -65,6 +65,11 @@ list: `copy = [for y in b.d.xs { y }]; walk(copy, b)`.  Adding to the list, writ
 binding a link are allowed as before.  In one function, a loop over `b.d.xs` whose body writes in one of these ways
 now finishes the list it started with (#3323).
 
+**The body of a `par` loop writes nothing its workers read, through a closure either.**  A body that
+changed the list it loops over, or a value handed to the worker, was refused.  One that called a closure
+doing the same was not, and no worker saw the change.  It is refused now, also where the closure is a
+field, or is handed to a function the body calls.  Change a copy, or make the change after the loop (#3131).
+
 **An `operator drop` runs earlier for a value reached through a `??`.**  In `if c { w = (may(k) ?? mk(7)).r; … }` the
 value that `w` is a field of ran its hook when the function ended.  It now runs at the block's `}`, where `w`
 ends, and for `for x in (may(k) ?? mk(7)).l { … }` once the walk is done.  Each hook still runs once.  To keep
@@ -1158,6 +1163,10 @@ of one outer collection in closures ended a compiled program with a crash (#3337
 
 **Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
 when two of them did (#3230).
+
+**A closure that calls a closure it captured leaves it as it was.**  After such a call as a statement of
+its own, the captured function was written back over itself and ended with the call: the next use answered
+nothing or stopped the program (#3332).
 
 **A package's native tests run again after a file of its dependency changed.**  Where a file of the package names a
 module of the dependency by its bare name, `loft --native` said "Library 'x' not found" after a new declaration in that
