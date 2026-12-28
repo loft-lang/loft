@@ -348,8 +348,8 @@ pub(crate) const VAR_JOIN_MOVED: u32 = 87;
 /// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
 pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 88;
 /// `@FR-N-Shape` — a `text?` local promoted to the return buffer
-/// (`Function::is_nullable_text_buffer`), whose type no longer says that it may be absent: both
-/// C writers read it (loft#3310).
+/// (`Function::is_nullable_text_buffer`): it may be absent though its type is a plain `text`.
+/// Both C writers read it (loft#3310).
 pub(crate) const VAR_NULLABLE_BUFFER: u32 = 89;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in

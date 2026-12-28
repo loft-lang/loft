@@ -4541,7 +4541,7 @@ impl Function {
     }
 
     /// Can `var_nr` hold an absent value: a `τ?`, a link to one, or the return buffer a `text?`
-    /// local became, whose type no longer says so (`Function::mark_nullable_text_buffer`)?
+    /// local is held in, whose own type is a plain `text` (`Function::mark_nullable_text_buffer`)?
     #[must_use]
     pub fn may_be_absent(&self, var_nr: u16) -> bool {
         self.tp(var_nr).link_nullable() || self.is_nullable_text_buffer(var_nr)
