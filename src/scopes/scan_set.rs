@@ -3704,6 +3704,14 @@ impl Scopes<'_> {
                 if at_bind {
                     self.moved_buffer = Some((ov, av));
                 }
+            } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
+                && arm_builds_literal(unspanned, av, function)
+            {
+                // loft#3293 — the same move out of an ARM's literal, where the bind stays one
+                // choice: the buffer of an arm that did not run holds nothing, so each is reset.
+                if at_bind && !self.moved_temps.contains(&(ov, av)) {
+                    self.moved_temps.push((ov, av));
+                }
             } else {
                 let buffers = self.witness_buffer.entry(v).or_default();
                 if !buffers.contains(&av) {
@@ -3716,6 +3724,21 @@ impl Scopes<'_> {
                 function.mark_buffer_witnessed(v);
             }
         }
+    }
+}
+
+/// Does an arm of the choice `value` end in a literal built in the work-ref `av`?
+fn arm_builds_literal(value: &Value, av: u16, function: &Function) -> bool {
+    match value.unspan() {
+        Value::If(_, t, f) => {
+            arm_builds_literal(t, av, function) || arm_builds_literal(f, av, function)
+        }
+        n if construction_work_ref(n, function) == Some(av) => true,
+        Value::Block(b) if b.name != "ncc" => b
+            .operators
+            .last()
+            .is_some_and(|tail| arm_builds_literal(tail, av, function)),
+        _ => false,
     }
 }
 

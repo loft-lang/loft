@@ -1407,6 +1407,52 @@ pub(crate) fn construction_temps_in(node: &Value, vars: &Function) -> HashMap<u1
     out
 }
 
+/// Is `rhs` an owning bind of the local `v` (`literal_moves_in`): does `v` have a store of its own
+/// after it, on every path?
+fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
+    match rhs.unspan() {
+        Value::Null => true,
+        Value::Var(x) => *x == v,
+        Value::Call(d, _) => {
+            let def = data.def(*d);
+            def.name == "OpNullRefSentinel"
+                || (def.name.starts_with("n_")
+                    && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
+        }
+        // loft#3293 — a choice owns where every arm of it does: each arm's store is the
+        // local's, and an arm's literal is moved out of its buffer as one bound directly is.
+        Value::If(_, t, f) => {
+            literal_owning_bind(t, v, vars, data) && literal_owning_bind(f, v, vars, data)
+        }
+        Value::Block(b)
+            if b.name != "ncc"
+                && matches!(
+                    b.operators.last().map(Value::unspan),
+                    Some(Value::If(..) | Value::Call(..) | Value::Block(_) | Value::Null)
+                ) =>
+        {
+            b.operators
+                .last()
+                .is_some_and(|tail| literal_owning_bind(tail, v, vars, data))
+        }
+        Value::Block(_) | Value::Insert(_) => {
+            super::backings::construction_work_ref(rhs, vars).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// The local that every arm of `n` binds with its last statement, else `None`.
+fn bound_by_every_arm(n: &Value) -> Option<u16> {
+    match n.unspan() {
+        Value::Set(v, _) => Some(*v),
+        Value::Block(b) => bound_by_every_arm(b.operators.last()?),
+        Value::Insert(ops) => bound_by_every_arm(ops.last()?),
+        Value::If(_, t, f) => bound_by_every_arm(t).filter(|v| bound_by_every_arm(f) == Some(*v)),
+        _ => None,
+    }
+}
+
 /// loft#2594, `@FR-B-Copy` — the record locals a scope MOVES a literal's store into: bound two
 /// or more times in their first binding (loft#2688: a bind after that binding's block ended is
 /// another binding, `(B-Scope)`) (not counting the nulls that lead a single bind), every bind an owning one —
@@ -1416,8 +1462,8 @@ pub(crate) fn construction_temps_in(node: &Value, vars: &Function) -> HashMap<u1
 /// to null behind it: the local is an ordinary owner, each rebind frees what it displaces, and
 /// no pairing with the buffer (its exit compare, its displacement veto, its self-read lift) is
 /// made.  A local with another kind of bind — a projection (`k = h.u`, a view, `@FR-B-View`),
-/// a `??` chain, a branch — keeps the pairing, as does a local bound once, which keeps the
-/// buffer's store reuse across passes.  Decided before the scan because the scan's own type
+/// a `??` chain, a branch with such an arm — keeps the pairing, as does a local bound once, which
+/// keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
 /// Only a local that can qualify — not an argument, not compiler-made, of a record or
@@ -1429,22 +1475,6 @@ fn literal_moves_in(
     data: &Data,
     null_led_first: &HashSet<u16>,
 ) -> (HashSet<u16>, HashSet<u16>) {
-    fn owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
-        match rhs.unspan() {
-            Value::Null => true,
-            Value::Var(x) => *x == v,
-            Value::Call(d, _) => {
-                let def = data.def(*d);
-                def.name == "OpNullRefSentinel"
-                    || (def.name.starts_with("n_")
-                        && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
-            }
-            Value::Block(_) | Value::Insert(_) => {
-                super::backings::construction_work_ref(rhs, vars).is_some()
-            }
-            _ => false,
-        }
-    }
     /// The walk's state: the blocks around the node (`path`, each by the order it was entered),
     /// the next block's number, and per local the binds of its FIRST binding — the block path of
     /// its first bind, how many binds lie inside that block, and whether all of the local's
@@ -1463,7 +1493,7 @@ fn literal_moves_in(
         if let Value::Set(v, rhs) = n.unspan()
             && (w.candidate)(*v)
         {
-            let owning = owning_bind(rhs, *v, vars, data);
+            let owning = literal_owning_bind(rhs, *v, vars, data);
             let path = w.path.clone();
             let e = w.binds.entry(*v).or_insert((path, 0, true));
             // loft#2688, `(B-Scope)` — a bind outside the block of the local's first bind starts
@@ -1482,12 +1512,28 @@ fn literal_moves_in(
         {
             w.linked.insert(*v);
         }
+        // loft#3293 — a bind every arm of an `if` makes (`rewrite_written_out`) is ONE bind, of
+        // the block around the `if`: a later one there rebinds the local, whichever arm ran.
+        let every_arm = match n.unspan() {
+            Value::If(..) => bound_by_every_arm(n).filter(|&v| (w.candidate)(v)),
+            _ => None,
+        };
+        if let Some(v) = every_arm {
+            let path = w.path.clone();
+            w.binds.entry(v).or_insert((path, 0, true));
+        }
         let block = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
         if block {
             w.path.push(w.next);
             w.next += 1;
         }
         n.for_each_child(&mut |c| walk(c, vars, data, w));
+        if let Some(v) = every_arm
+            && let Some(e) = w.binds.get_mut(&v)
+            && (w.path.starts_with(&e.0) || !crate::keys::move_per_binding())
+        {
+            e.1 -= 1;
+        }
         if block {
             w.path.pop();
         }

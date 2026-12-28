@@ -882,6 +882,9 @@ value, `fn(e: vector<integer>?) -> vector<integer>? { e }` made its caller relea
 **A generic generator over a list whose elements may be absent hands over copies.**  `for x in l { yield x; }`
 in an `each<T>`, over a `vector<vector<integer>?>`, handed over the list's own element, and the program
 stopped with "a store was freed twice".  An absent element arrives as `null` (#3298).
+**In a loop, a nullable local owns the record that an arm of its `if` builds.**  With `x: R? = if c { R { id: 1 } }
+else { find(2) }`, binding `x` that way a second time stopped with "a store was freed twice".  Where the record has an
+`operator drop`, the loop kept the memory of the replaced record on every pass (#3293).
 
 **The interpreter calls a function through a captured `&fn(…)` parameter.**  A closure over such a
 parameter ended the program without a word, or crashed it; compiled, it was right (#3270).
