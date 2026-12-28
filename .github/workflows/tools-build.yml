@@ -140,19 +140,6 @@ jobs:
           python3 scripts/lil_tools_fetch.py --loft "$PWD/target/release/loft"
           python3 selfhost/bench/lil_check.py --loft "$PWD/target/release/loft" --jobs 2 tests/scripts/01-integers.loft
 
-  port-command:
-    # @windows-exempt: a type check, whose answer is the same on every platform
-    name: the command of loft in loft type-checks
-    needs: loft
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-      - name: Get loft
-        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
-      - name: Read all its files as one program
-        run: python3 scripts/pr_checks.py port-command
-
   suite:
     # @windows-exempt: one platform's reading of the rules, as the PR gate's language suite is
     name: language suite (${{ matrix.shard }}/4)
@@ -237,7 +224,7 @@ jobs:
   ready:
     # @windows-exempt: moves a branch; what it stands for are the Linux builds above
     name: integration-ready
-    needs: [loft, tools, state, port-command, suite, programs]
+    needs: [loft, tools, state, suite, programs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

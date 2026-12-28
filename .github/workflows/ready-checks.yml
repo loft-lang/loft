@@ -330,6 +330,18 @@ jobs:
         if: always()
         run: python3 scripts/pass_tests.py guards --loft "$PWD/target/release/loft"
 
+  port-command:
+    # @windows-exempt: a type check, whose answer is the same on every platform
+    name: the command of loft in loft type-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get loft
+        run: python3 scripts/lil_tools_publish.py --get-loft target/release/loft
+      - name: Read all its files as one program
+        run: python3 scripts/pr_checks.py port-command
+
   documents:
     # @windows-exempt: reads the tree's text, the same on every platform
     name: documents and catalogues
