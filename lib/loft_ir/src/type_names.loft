@@ -4,6 +4,7 @@
 // The name a type is registered under: of any type as the definition table keys it, and of a
 // tuple's record, whose members say which library their types are of (`@FR-G-Key`).  Asked by the
 // bytecode and C writers and by the store-record checker, so it stands apart from all three.
+// @I64 — the analyses every backend asks.
 
 use ir;
 use binds;

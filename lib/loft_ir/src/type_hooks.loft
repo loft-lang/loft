@@ -4,6 +4,7 @@
 // The hooks of a type: which function runs when a value of it is dropped or copied, and whether
 // anything inside a value has one (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).  The
 // scope pass, the store-record checker and the optimiser ask it, so it needs none of them.
+// Part of the scope & lifetime tracker (`@I60`).
 
 use ir;
 use own;
