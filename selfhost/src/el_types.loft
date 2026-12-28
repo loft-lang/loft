@@ -2618,7 +2618,11 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
       }
       t
     },
-    TyOptional { inner } => ir::TyOptional { inner: close_open(e, inner, bindings) },
+    // (`T?` at a nullable binding stays one `?`, `@FR-N-Idem`.)
+    TyOptional { inner } => {
+      closed = close_open(e, inner, bindings);
+      if (closed is TyOptional) { closed } else { ir::TyOptional { inner: closed } }
+    },
     TyRefVar { inner } => ir::TyRefVar { inner: close_open(e, inner, bindings) },
     TyRewritten { inner } => ir::TyRewritten { inner: close_open(e, inner, bindings) },
     // (A variable bound to `S?` is `S?` wherever a value of it stands, and tagged where a list holds it.)

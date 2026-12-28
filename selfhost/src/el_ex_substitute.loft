@@ -560,7 +560,7 @@ fn names_a_holder(e: el::El, bounds: vector<ir::TypeT>, holders: vector<integer>
 // alone — it does not walk a bound it brought in, and after `substitute` it would swap them back.
 pub fn bind_holders(e: el::El, t: ir::TypeT, holders: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
   r = t;
-  if len(holders) < 2 || !names_a_holder(e, bounds, holders) {
+  if !names_a_holder(e, bounds, holders) {
     for h in holders {
       r = substitute(r, h, bounds[h#index] ?? ir::TyVoid);
     }
