@@ -1465,18 +1465,19 @@ impl Parser {
         // opaque too and is NOT covered here — the parser cannot see that, and the same free
         // reaches it.
         //
-        // A VECTOR answer is the exception, and owned: every function made a value answers its
-        // vector in the buffer this call hands it (`@PLN239` P4 S7 — a lambda copies its tail,
-        // a value body or a lambda whose answer may borrow forwards and copies,
-        // `variants::vector_forwarder`), so `u` owns that buffer and its scope exit frees it in
-        // the iteration, where the borrow reading held one store per call to the frame's return
-        // (loft#2922).  A place return (`-> &…`) answers a place, not a buffer, and stays here.
+        // A RECORD or a VECTOR answer is the exception, and owned: every function made a value
+        // answers it in a store of the caller's (`variants::value_call_answers_owned`,
+        // `@PLN239` P4 S7 — a value body or a lambda copies an exit that answered a parameter,
+        // `variants::fill_value_bodies`, `variants::vector_forwarder`), so `u` owns it and its
+        // scope exit frees it in the iteration.  Read as a borrow, a vector was held to the
+        // frame's return (loft#2922), and a record reached through a block or a `!`
+        // (`[for x in v { f(x) }]`, `y = { f(x) }`) had no owner at all (loft#3362).  A place
+        // return (`-> &…`) answers a place, and a keyed collection may be an argument's own:
+        // both stay here.
         if self.vars.is_argument(v_nr)
             && crate::data::is_dbref(ret_type.base())
             && ret_type.depend().is_empty()
-            && !(matches!(ret_type.base(), Type::Vector(..))
-                && !param_consts.ret_ref()
-                && !crate::parser::vector_value_body_off())
+            && !crate::variants::value_call_answers_owned(&slot_tp)
         {
             let borrows: Vec<u16> = list
                 .iter()

@@ -3843,13 +3843,14 @@ pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
 
 /// The value `f()!` checks and answers, `{ w = f(); if absent(w) { … }; w }`, where its
 /// block hands it on instead of owning it (`Parser::hand_over_discharged`, loft#3252): as an
-/// arm it is `f()`.  `None` for a block that answers a variable or a store it keeps.
+/// arm it is `f()`.  `None` for a block that answers a variable or a store it keeps, and for a
+/// record: only a keyed collection is handed on, the temp of a record's `!` still owns it.
 #[must_use]
 pub fn discharged_value(bl: &crate::data::Block) -> Option<&Value> {
     let Some(Value::Var(tail)) = bl.operators.last().map(Value::unspan) else {
         return None;
     };
-    if bl.name != "ncr" || bl.result.depend().contains(tail) {
+    if bl.name != "ncr" || bl.result.depend().contains(tail) || !crate::data::is_keyed(&bl.result) {
         return None;
     }
     // (An argument of the call lifted out of it stands before the assignment.)

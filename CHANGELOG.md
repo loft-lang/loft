@@ -1259,6 +1259,9 @@ both sides were null (#3232).
 `c = if stop { x.t } else { wrap(c) }`, where `c` could later borrow from another place too, the
 call built its answer over its own argument, and the result was wrong without a message (#3247).
 
+**`[for x in v { f(x) }]` with `f` a function parameter no longer leaves a record behind per element.**
+Neither do `y = { f(x) }` and `f(x)!`.  A long loop stopped with "store table exhausted" (#3362).
+
 **`(a() ?? b()) ?? c()` no longer frees its record twice.**  Bound to a name, a `??` chain in
 brackets with one more default after it, and a default after a value that is always there
 (`f()! ?? d`, `S { … } ?? d`), released the record twice or left one behind (#3248).
