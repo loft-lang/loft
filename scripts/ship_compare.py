@@ -5,7 +5,7 @@
 
     scripts/ship_compare.py --loft target/release/loft [--tools DIR] [--out DIR] [--base TABLE.tsv]
     scripts/ship_compare.py --list             the programs (`selfhost/compare/ship-programs.tsv`)
-    scripts/ship_compare.py --build TOOL --tools DIR     build one tool into DIR/TOOL, and keep what it cost
+    scripts/ship_compare.py --build TOOL --tools DIR     build one tool into DIR/TOOL
     scripts/ship_compare.py --key TOOL                   what names that build: the digest of its inputs
 
 The bar: loft in loft, optimised, does not have to be quicker than the Rust loft, and it must not
@@ -17,7 +17,8 @@ Each program goes through the Rust loft as one process, and through `lil_elab`, 
 ratio is of the whole chain; the steps of loft in loft stand apart beside it.
 
 Without `--tools` each tool is built here with `--ship`, or taken from the cache.  `--tools DIR`
-takes what `--build` left there.  A tool that is not there could not be built: the programs that
+takes what `--build` left there: `DIR/<tool>/<tool>`, whose function names `perf` can read, and
+`about.json` with its commit, the digest of its inputs and what the build cost.  A tool that is not there could not be built: the programs that
 need it are told as not compared, with the reason `--build` kept, and the others are compared.
 
 The first column that counts is instructions, in 10^9: they are the same in every run.  Where the
@@ -30,6 +31,7 @@ answer differs, a step fails, or there is no table.
 """
 import argparse
 import ctypes
+import json
 import os
 import platform
 import re
@@ -83,13 +85,14 @@ def _raise_stack():
 
 
 def once(cmd, env, cwd, timeout):
-    """One process: `(exit, instructions or None, processor ms, peak KiB, what it printed, what it said)`."""
+    """One process: `(exit or None for one that was ended at `timeout`, instructions or None, processor ms, peak KiB, what it printed, what it said)`."""
     fd = counter()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, cwd=cwd,
                              preexec_fn=_raise_stack)
         try:
-            timer = threading.Timer(timeout, p.kill)
+            ended = threading.Event()
+            timer = threading.Timer(timeout, lambda: (ended.set(), p.kill()))
             timer.start()
             _, status, use = os.wait4(p.pid, 0)
         finally:
@@ -103,7 +106,7 @@ def once(cmd, env, cwd, timeout):
     if fd is not None:
         count = struct.unpack("Q", os.read(fd, 8))[0]
         os.close(fd)
-    return p.returncode, count or None, round((use.ru_utime + use.ru_stime) * 1000), use.ru_maxrss, *texts
+    return None if ended.is_set() else p.returncode, count or None, round((use.ru_utime + use.ru_stime) * 1000), use.ru_maxrss, *texts
 
 
 # A step above this many processor ms runs once: the noise is small beside it.
@@ -116,7 +119,7 @@ def measured(cmd, env, cwd, timeout, runs, warm):
     if warm:
         once(cmd, env, cwd, timeout)
     best = once(cmd, env, cwd, timeout)
-    for _ in range(runs - 1 if best[1] is None and best[0] >= 0 and best[2] < LONG else 0):
+    for _ in range(runs - 1 if best[1] is None and best[0] is not None and best[0] >= 0 and best[2] < LONG else 0):
         again = once(cmd, env, cwd, timeout)
         if again[2] < best[2]:
             best = again
@@ -182,6 +185,8 @@ def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
             rows.append(dict(zip(COLS, (work, prog, step, got[1] or "", got[2], got[3]))))
             return got
         code, *_, out, err = one("rust", rust, env)
+        if code is None:
+            return rows, f"the Rust loft was ended after {timeout} s"
         want = answer(work, code, out)
         if work == "c" and code != 0:
             return rows, f"the Rust loft writes no C: {said(err)}"
@@ -190,6 +195,8 @@ def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
         for step, cmd in chain:
             code, *_, chain_out, err = one(step, cmd, loft_env)
             last = step == LAST[work]
+            if code is None:
+                return rows, f"{step} was ended after {timeout} s"
             if code < 0 or (code != 0 and (not last or work == "c")):
                 return rows, f"{step} " + (f"ended on signal {-code}" if code < 0 else f"failed: {said(err)}")
         if work != "c" and answer(work, code, chain_out) != want:
@@ -268,38 +275,45 @@ def tool_env(loft):
     return {**scratch.shared_native_env(ROOT, loft, dict(os.environ)), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
 
 
+def digest(tool, loft, env):
+    """What names the build of `tool`: the digest of everything it is built from."""
+    src, tenv, opts = scratch.tool_spec(ROOT, tool, env)
+    return scratch.tool_digest(ROOT, loft, src, tenv, **opts)
+
+
 def build(tool, loft, top):
-    """Build `tool` into `top/<tool>`, with what that cost, or why it failed, in `about.txt`."""
+    """Build `tool` into `top/<tool>`, with an `about.json` beside it: its commit, the digest of
+    its inputs, what the build cost and, when there is no tool, why.  `SHIP_COMMIT` names the commit
+    where the checkout is a merge GitHub made for the run, which no branch holds."""
     there = os.path.join(top, tool)
     os.makedirs(there, exist_ok=True)
     env, began = tool_env(loft), time.monotonic()
+    about = {"tool": tool, "commit": (os.environ.get("SHIP_COMMIT") or scratch._git_commit(ROOT))[:10], "digest": digest(tool, loft, env)}
     try:
-        exe = scratch.build_tool(ROOT, loft, tool, env)
-        shutil.copy2(exe, os.path.join(there, tool))
-        said_of = ""
+        shutil.copy2(scratch.build_tool(ROOT, loft, tool, env), os.path.join(there, tool))
     except (SystemExit, subprocess.SubprocessError) as e:
-        said_of = f"not built: {said(str(e))}; "
+        about["not built"] = said(str(e))
     use = resource.getrusage(resource.RUSAGE_CHILDREN)
-    said_of += (f"{time.monotonic() - began:.0f} s, {use.ru_utime + use.ru_stime:.0f} s of processor time, "
-                f"{use.ru_maxrss / 1024:.0f} MB in its largest process")
-    with open(os.path.join(there, "about.txt"), "w", encoding="utf-8") as f:
-        f.write(said_of + "\n")
-    print(f"{tool}: {said_of}")
+    about["cost"] = (f"{time.monotonic() - began:.0f} s, {use.ru_utime + use.ru_stime:.0f} s of processor time, "
+                     f"{use.ru_maxrss / 1024:.0f} MB in its largest process")
+    with open(os.path.join(there, "about.json"), "w", encoding="utf-8") as f:
+        json.dump(about, f, indent=1)
+    print("\n".join(f"{k}: {v}" for k, v in about.items()))
 
 
 def handed(top):
     """`(tools, missing, builds)` of the directory `--build` filled, each by the tool's name."""
     tools, missing, builds = {}, {}, {}
     for t in TOOLS:
-        exe, about = (os.path.join(top, t, n) for n in (t, "about.txt"))
-        text = ""
-        if os.path.isfile(about):
-            with open(about, encoding="utf-8") as f:
-                text = f.read().strip()
+        exe, note = (os.path.join(top, t, n) for n in (t, "about.json"))
+        about = {}
+        if os.path.isfile(note):
+            with open(note, encoding="utf-8") as f:
+                about = json.load(f)
         if os.path.isfile(exe):
-            tools[t], builds[t] = os.path.abspath(exe), text or "–"
+            tools[t], builds[t] = os.path.abspath(exe), f"{about['cost']} ({about['commit']})" if about else "–"
         else:
-            missing[t] = text or "its build did not finish"
+            missing[t] = f"{about['not built']}; {about['cost']}" if about else "its build did not finish"
     return tools, missing, builds
 
 
@@ -311,7 +325,7 @@ def main():
     ap.add_argument("--key", choices=TOOLS, help="print the digest of this tool's inputs")
     ap.add_argument("--base", metavar="TABLE", help="the table of an earlier run, to tell the change")
     ap.add_argument("--runs", type=int, default=3, help="runs of a step where instructions are not counted")
-    ap.add_argument("--timeout", type=int, default=600, help="seconds for one step")
+    ap.add_argument("--timeout", type=int, default=1800, help="seconds after which a step that hangs is ended")
     ap.add_argument("--only", metavar="TEXT", help="the programs whose name holds this")
     ap.add_argument("--out", metavar="DIR", help="keep ship.tsv and report.md here")
     ap.add_argument("--list", action="store_true")
@@ -323,8 +337,7 @@ def main():
     loft = os.path.abspath(o.loft)
     env = tool_env(loft)
     if o.key:
-        src, tenv, opts = scratch.tool_spec(ROOT, o.key, env)
-        print(scratch.tool_digest(ROOT, loft, src, tenv, **opts))
+        print(digest(o.key, loft, env))
         return 0
     if o.build:
         if not o.tools:

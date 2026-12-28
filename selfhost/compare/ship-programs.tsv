@@ -12,3 +12,4 @@ c	bench/17_consumer_moros_dryopea/bench.loft	middle: the most lines in bench/
 c	bench/12_drawing/bench.loft	middle: floats and nested calls
 tests	selfhost/tests/registry_cache_test.loft	small to compile, long to run
 tests	selfhost/tests/scope_check_test.loft	large: most of the loft-written compiler, compiled
+tests	selfhost/tests/store_records_test.loft	large: the store records of the same compiler

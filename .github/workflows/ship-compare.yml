@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: ship-compare-${{ github.ref }}
@@ -102,6 +101,8 @@ jobs:
           key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
       - name: Build ${{ matrix.tool }}
         if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          SHIP_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           # A compile that outgrows the machine ends here with a message, not with the runner.
           ulimit -v 15000000
@@ -118,9 +119,11 @@ jobs:
           key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
       - uses: actions/upload-artifact@v4
         with:
+          # The tool that is timed, with its function names, for `perf` on another machine:
+          # `about.json` beside it has its commit and the digest of its inputs.
           name: ship-tool-${{ matrix.tool }}
           path: ship
-          retention-days: 3
+          retention-days: 14
 
   compare:
     # @windows-exempt: runs the Linux programs built above
@@ -129,9 +132,10 @@ jobs:
     # A build that failed or ran out of its time is told in the table.
     if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read   # the table of an earlier run
     steps:
       - uses: actions/checkout@v5
         with:
@@ -148,6 +152,7 @@ jobs:
       - name: The table of the base branch, where a run there left one
         env:
           BASE: ${{ github.base_ref || github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ship-compare.yml --branch "$BASE" \
             --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=
@@ -159,7 +164,7 @@ jobs:
       - name: Compare
         run: |
           chmod +x target/release/loft
-          find ship -type f ! -name about.txt -exec chmod +x {} +
+          find ship -type f ! -name about.json -exec chmod +x {} +
           grep -m1 'model name' /proc/cpuinfo
           base=(); [ ! -f base/ship.tsv ] || base=(--base base/ship.tsv)
           python3 scripts/ship_compare.py --loft target/release/loft --tools ship "${base[@]}" --out ship-compare
@@ -172,3 +177,4 @@ jobs:
           name: ship-compare
           path: ship-compare
           if-no-files-found: ignore
+          retention-days: 14

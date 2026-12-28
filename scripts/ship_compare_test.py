@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """What `scripts/ship_compare.py` calls the same answer, and what its table says."""
+import json
 import os
 import sys
 import tempfile
@@ -73,15 +74,15 @@ class Table(unittest.TestCase):
 class Handed(unittest.TestCase):
     def test_a_tool_without_a_build_is_missing_with_its_reason(self):
         with tempfile.TemporaryDirectory() as top:
-            for t, about, there in (("lil_vm", "9 s", True), ("cgen", "not built: out of memory; 5 s", False)):
+            for t, about in (("lil_vm", {"commit": "a1", "cost": "9 s"}), ("cgen", {"commit": "a1", "cost": "5 s", "not built": "out of memory"})):
                 os.mkdir(os.path.join(top, t))
-                with open(os.path.join(top, t, "about.txt"), "w", encoding="utf-8") as f:
-                    f.write(about + "\n")
-                if there:
+                with open(os.path.join(top, t, "about.json"), "w", encoding="utf-8") as f:
+                    json.dump({"tool": t, **about}, f)
+                if "not built" not in about:
                     open(os.path.join(top, t, t), "w", encoding="utf-8").close()
             tools, missing, builds = s.handed(top)
-        self.assertEqual((list(tools), builds), (["lil_vm"], {"lil_vm": "9 s"}))
-        self.assertEqual(missing["cgen"], "not built: out of memory; 5 s")
+        self.assertEqual((list(tools), builds), (["lil_vm"], {"lil_vm": "9 s (a1)"}))
+        self.assertEqual(missing["cgen"], "out of memory; 5 s")
         self.assertEqual(missing["lil_elab"], "its build did not finish")
 
 

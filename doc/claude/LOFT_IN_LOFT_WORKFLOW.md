@@ -253,6 +253,16 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 The second table has the steps, so a high ratio is looked for there first.  A program that only
 compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
 
+The run keeps the tools it timed, function names included, so `perf` can name what is slow in one:
+
+```bash
+gh run download <run id> -R loft-lang/loft -p 'ship-tool-*' -D /tmp/ship-tools
+chmod +x /tmp/ship-tools/*/lil_vm/lil_vm    # beside it, about.json: its commit and inputs
+```
+
+They answer as the tools of the checks do, and are another build of them: never put one where a
+check looks for its own.
+
 Here it needs room for whole builds, which take many minutes and gigabytes each:
 
 ```bash
