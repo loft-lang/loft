@@ -521,7 +521,9 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
   match p {
     TyVector { inner: pi } => {
       match a {
-        TyVector { inner: ai } => bind_type_vars(e, pi, ai, b, false),
+        // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
+        // that names the list's element is `S?`; inside a template the element is a holder.
+        TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
         _ => { b.ok = false; }
       }
     },
@@ -887,8 +889,8 @@ pub fn is_template_lambda(e: el::El, d: integer) -> boolean {
 }
 
 pub fn remap_instance_vector_wrapper(e: el::El, g: integer, wd: integer, h: integer, bound: ir::TypeT, vbinds: vector<el_types::TypeBinding>, wrap_rows: &vector<integer>) -> integer {
-  welem = el_types::without_deps(match el_types::base(substitute_var(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
-  welem = el_types::close_open(e, welem, vbinds);
+  wclosed = el_types::close_open(e, substitute_var(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound), vbinds);
+  welem = el_types::without_deps(match el_types::base(wclosed) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
   if !e.first_pass {
     el_types::refuse_closure_carrying_collection(e, welem, e.at);
   }

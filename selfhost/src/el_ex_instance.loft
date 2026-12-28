@@ -424,7 +424,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
-  for bt in b!.types {
+  for vt in b!.types {
+    bt = el_types::list_element(e, vt);
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
@@ -1008,7 +1009,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if rows_known && el_ex_instance_rewrite::writes_carried(e, bound) {
     hp = el::def(e, h).parent;
     if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
-      ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
+      ar = el_ex_vector::append_row(e, el_types::list_element(e, el_types::without_deps(bound)));
       if ar >= 0 {
         _ = el_schema::vector_type(e, ar);
       }
@@ -1022,7 +1023,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   code = el_ex_instance_rewrite::instance_preallocs(e, pv, code);
   f = el_vars::stored(pv);
   if rows_known && stale_row != fresh_row {
-    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row);
+    // (The rows an operation on a LIST names are the element's: the tagged form of a record that
+    // may be absent, `@FR-L-Null-Tag`.)
+    held_d = match el_types::list_element(e, el_types::without_deps(bound)) { TyEnum { n: hln, is_ref: hlr } => if hlr && !(bound is TyEnum) { hln } else { -1 }, _ => -1 };
+    code = el_ex_instance_rewrite::retarget_rows(e, code, stale_row, fresh_row, in_list: if held_d >= 0 { el::def(e, held_d).known_type } else { -1 });
   }
   for wk in wrap_rows {
     if wk#index % 2 == 0 && wk != (wrap_rows[wk#index + 1] ?? wk) {

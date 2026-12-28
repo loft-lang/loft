@@ -2416,7 +2416,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       if cse != null && name != "reduce" && el_types::peel_link(x.tp) is TyIterator {
         hint_nr = find_fn(e, name, x.tp);
       } else if cse != null {
-        hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
+        hint_nr = find_fn(e, name, ir::TyVector { inner: el_types::list_element(e, cse!), dep: [] });
       }
     }
     if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {

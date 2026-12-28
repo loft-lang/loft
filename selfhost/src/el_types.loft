@@ -1964,6 +1964,13 @@ pub fn nullable_record_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
   ir::TyVoid
 }
 
+// `@FR-L-Null-Tag` — the element a list stores a value of type `t` in, `t`'s borrow kept: the tagged
+// form of a record that may be absent, the holder of a template's `T?`, `t` itself for every other.
+pub fn list_element(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  stored = nullable_record_element(e, t);
+  if stored is TyVoid { t } else { with_deps(stored, deps(t)) }
+}
+
 // `Parser::element_value_type`: the type of the VALUE an element of type `t` holds: `S?` for one
 // stored tagged, `T?` for a template's (`element_type`), `t` itself for every other.
 pub fn element_value_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
@@ -2614,7 +2621,8 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
     TyOptional { inner } => ir::TyOptional { inner: close_open(e, inner, bindings) },
     TyRefVar { inner } => ir::TyRefVar { inner: close_open(e, inner, bindings) },
     TyRewritten { inner } => ir::TyRewritten { inner: close_open(e, inner, bindings) },
-    TyVector { inner, dep } => ir::TyVector { inner: close_open(e, inner, bindings), dep: dep },
+    // (A variable bound to `S?` is `S?` wherever a value of it stands, and tagged where a list holds it.)
+    TyVector { inner, dep } => ir::TyVector { inner: list_element(e, close_open(e, inner, bindings)), dep: dep },
     TyIterator { step, inner } => ir::TyIterator { step: close_open(e, step, bindings), inner: close_open(e, inner, bindings) },
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { close_open(e, m, bindings) }] },
     TyFunction { args, result, dep, consts } => ir::TyFunction { args: [for a in args { close_open(e, a, bindings) }], result: close_open(e, result, bindings), dep: dep, consts: consts },

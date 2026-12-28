@@ -2979,6 +2979,8 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
   named = match el_ir::unspan(value) {
     NdBlock { block: nb } => if nb[0].name == "ncc" {
       len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+    } else if el_vars::tested_name(vars, nb[0]!, holders) {
+      true
     } else {
       captured_arms(e, value, holders);
       len(holders) > 0
