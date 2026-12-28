@@ -5191,13 +5191,32 @@ use #count instead"
                 return None;
             }
         }
-        let var = self.create_var(crate::variables::VarName::written(&name), in_type);
+        let source_tp = self.viewing_its_holder(expr, in_type.clone());
+        let var = self.create_var(crate::variables::VarName::written(&name), &source_tp);
         if !self.first_pass {
-            self.vars.set_type(var, in_type.clone());
+            self.vars.set_type(var, source_tp);
         }
         self.vars.defined(var);
         *in_type = in_type.without_deps().depending(var);
         Some(v_set(var, std::mem::replace(expr, Value::Var(var))))
+    }
+
+    /// The type of the local that names `value`, of type `tp`.  A field read out of what a `!` or a
+    /// `??` holds (`maybe(1)!.l`) is in that record's store, and its type names no holder: the
+    /// holder is read off the value, or the local would free the store beside it (`@FR-B-View`,
+    /// `@FR-H-FreeTwice`).
+    fn viewing_its_holder(&self, value: &Value, tp: Type) -> Type {
+        let projection = matches!(value.unspan(), Value::Call(d, _)
+            if crate::use_analysis::is_projection_op(&self.data, *d));
+        if !projection || !tp.depend().is_empty() {
+            return tp;
+        }
+        let mut roots = Vec::new();
+        crate::scopes::projection_roots(value, &self.data, true, &mut roots);
+        if roots.is_empty() {
+            return tp;
+        }
+        tp.with_deps(&crate::data::Deps::frame(roots))
     }
 
     /// `@FR-H-Drop` for the source of a slice, `data` of type `tp`, that no local names:
@@ -5248,6 +5267,7 @@ use #count instead"
             value = (**call).clone();
             self.vars.set_type(container, tp.without_deps());
         }
+        tp = self.viewing_its_holder(&value, tp);
         let at = *self.lexer.pos();
         let var = self
             .vars

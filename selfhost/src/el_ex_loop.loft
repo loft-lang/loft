@@ -592,9 +592,10 @@ fn name_loop_source(e: el::El, vars: el_vars::Vars, id: text, x: Ex) -> ir::Node
       return null;
     }
   }
-  v = el_vars::add_variable(vars, "{id}#source", x.tp, el_vars::Written);
+  source_t = el_ex_vector::viewing_its_holder(e, x.code, x.tp);
+  v = el_vars::add_variable(vars, "{id}#source", source_t, el_vars::Written);
   if !e.first_pass {
-    el_vars::set_var_type(vars, v, x.tp);
+    el_vars::set_var_type(vars, v, source_t);
   }
   el_vars::set_defined(vars, v);
   el_ir::v_set(v, x.code)
