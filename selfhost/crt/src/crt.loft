@@ -3454,6 +3454,21 @@ pub fn real_path(path: text) -> text {
   text_from_byte_range(buf, 0, c_real_path(path, path.size(), buf))
 }
 
+fn c_private_temp(out: vector<u8>) -> integer;
+#c "loft_crt_private_temp" "int64_t(char*)"
+
+// This user's own directory under the temporary directory, which no other user can write in.
+pub fn private_temp() -> text {
+  buf = room(4096);
+  text_from_byte_range(buf, 0, c_private_temp(buf))
+}
+
+fn c_takes_files(path: text, plen: integer) -> integer;
+#c "loft_crt_takes_files" "int64_t(const char*, int64_t)"
+
+// May this user put a file in the directory `path`?
+pub fn takes_files(path: text) -> boolean { c_takes_files(path, path.size()) != 0 }
+
 fn c_touch(path: text, plen: integer);
 #c "loft_crt_touch" "void(const char*, int64_t)"
 

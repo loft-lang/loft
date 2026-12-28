@@ -39,7 +39,7 @@ pub(crate) struct Prepared {
     /// How many library files' front ends this build ran.
     pub(crate) front_ends: usize,
     /// The program's per-file lock ([`hold_state`]), released when this is dropped.
-    _lock: Option<loft::timeout::LockFile>,
+    _lock: loft::timeout::LockFile,
 }
 
 /// Hold the per-file state of the program at `state` for this build: its headers, units and
@@ -48,12 +48,14 @@ pub(crate) struct Prepared {
 /// turns.  The second then finds every file fresh and only links.  A deadline-armed run waits
 /// within its budget ([`loft::timeout::lock_within_budget`]) and fails saying so.  The lock
 /// file lies beside the state, which a cold build removes.  `None` where the lock file cannot
-/// be made: the build goes on as the one build there.
+/// be made: this user cannot write there.
 fn hold_state(state: &Path) -> Result<Option<loft::timeout::LockFile>, Stop> {
     let Some(parent) = state.parent() else {
         return Ok(None);
     };
-    let _ = fa::create_dir_all(parent);
+    if fa::create_dir_all(parent).is_err() {
+        return Ok(None);
+    }
     let stem = fa::file_name(state).unwrap_or_default();
     let Ok(f) = fa::open_lock_file(parent.join(format!("{stem}.lock"))) else {
         return Ok(None);
@@ -217,15 +219,25 @@ fn has_unit(units: &Path, lib: &Lib) -> bool {
     fa::metadata(unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
 }
 
-/// The state directory of program `abs_file`.
-fn state_dir(abs_file: &str) -> PathBuf {
-    let p = Path::new(abs_file);
-    let stem = fa::file_stem(p).unwrap_or_else(|| "program".to_string());
-    p.parent()
-        .unwrap_or(Path::new("."))
-        .join(".loft")
-        .join("per-file")
-        .join(stem)
+/// The state directory of program `abs_file` and its lock, held: the first of the program's
+/// build directories where the lock, the headers and the units can all be written.
+fn held_state(abs_file: &str) -> Result<(PathBuf, loft::timeout::LockFile), Stop> {
+    let stem = fa::file_stem(Path::new(abs_file)).unwrap_or_else(|| "program".to_string());
+    let states = crate::native_utils::build_dirs(abs_file).map(|d| d.join("per-file").join(&stem));
+    for state in &states {
+        // The lock first: a cold build that holds it clears what lies below.
+        if let Some(lock) = hold_state(state)?
+            && ["", "hdr", "units"]
+                .iter()
+                .all(|d| crate::native_utils::takes_files(&state.join(d)))
+        {
+            return Ok((state.clone(), lock));
+        }
+    }
+    Err(Stop::Failed(format!(
+        "loft: no directory to build {abs_file} in: tried {}",
+        states.map(|s| s.display().to_string()).join(", ")
+    )))
 }
 
 impl Prepared {
@@ -325,13 +337,9 @@ pub(crate) fn prepare(
     lib_flags: &[String],
     std_dir: &str,
 ) -> Result<Prepared, Stop> {
-    let state = state_dir(abs_file);
-    let lock = hold_state(&state)?;
+    let (state, lock) = held_state(abs_file)?;
     let hdr = state.join("hdr");
     let units = state.join("units");
-    for d in [&hdr, &units] {
-        fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-    }
     let mut prepared = Prepared {
         roots: format!("{}\n{std_dir}", loft::source_name::program_dir(abs_file)),
         state: state.clone(),

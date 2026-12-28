@@ -6187,6 +6187,35 @@ int64_t loft_crt_windows(void) {
 #endif
 }
 
+/* `platform::private_temp_dir` into `out` (4096 bytes): its length. */
+int64_t loft_crt_private_temp(char *out) {
+    loft_text t = loft_private_temp_dir(&loft_main_cx);
+    size_t n = t.len < 4096 ? t.len : 0;
+    memcpy(out, t.p, n);
+    loft_text_free(&loft_main_cx, &t);
+    return (int64_t) n;
+}
+
+/* May this user put a file in the directory `path`?  Tried with one that is gone again, since a mode
+ * says nothing of a read-only file system; and quietly, since the caller has another place to ask of. */
+int64_t loft_crt_takes_files(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+    char pb[4096 + 64];
+#if defined(_WIN32)
+    snprintf(pb, sizeof pb, "%.*s/.try-%lu", (int) plen, path, (unsigned long) GetCurrentProcessId());
+    HANDLE h = CreateFileA(pb, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+#else
+    snprintf(pb, sizeof pb, "%.*s/.try-%ld", (int) plen, path, (long) getpid());
+    int fd = open(pb, O_WRONLY | O_CREAT, 0600);
+    if (fd < 0) return 0;
+    close(fd);
+    unlink(pb);
+#endif
+    return 1;
+}
+
 /* `tighten_cache_binary`: a kept file is its owner's alone. */
 int64_t loft_crt_close_file(const char *path, int64_t plen) {
     if (!path || plen <= 0 || plen >= 4096) return 0;

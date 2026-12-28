@@ -50,6 +50,48 @@ pub(crate) fn loft_artifact_dir(script_path: &str) -> std::path::PathBuf {
     loft_dir
 }
 
+/// The directories a build of the program `abs_file` may keep its work in for the next one, the
+/// first that takes a file being the one to use ([`takes_files`]): `.loft` beside the program,
+/// then a directory of the program's own in this user's loft cache, then one in their private
+/// temporary directory.  A program an administrator installed lies where the user cannot write.
+pub(crate) fn build_dirs(abs_file: &str) -> [std::path::PathBuf; 3] {
+    let dir = std::path::Path::new(abs_file)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let key = loft::platform::owner_hash(&crate::file_access::portable(dir));
+    // A relative cache directory (`XDG_CACHE_HOME=`) is made whole: the program is started by the
+    // path of its binary, from another directory.
+    let cache = loft::cache::cache_base_dir();
+    let cache = std::path::absolute(&cache).unwrap_or(cache);
+    [
+        dir.join(".loft"),
+        cache.join("programs").join(&key),
+        loft::platform::private_temp_dir()
+            .join("programs")
+            .join(&key),
+    ]
+}
+
+/// Is `dir` there, or can it be made, and may this user put a file in it?
+pub(crate) fn takes_files(dir: &std::path::Path) -> bool {
+    let probe = dir.join(format!(".try-{}", crate::file_access::scratch_tag()));
+    let taken = crate::file_access::create_dir_all(dir).is_ok()
+        && crate::file_access::write(&probe, b"").is_ok();
+    let _ = crate::file_access::remove_file(&probe);
+    taken
+}
+
+/// Where the program `abs_file` keeps its compiled binaries and unit objects.
+pub(crate) fn binary_cache_dir(abs_file: &str) -> std::path::PathBuf {
+    let caches = build_dirs(abs_file).map(|d| d.join("cache"));
+    if crate::c_driver::shared_cache().is_some() {
+        // The build keeps its binaries there; a directory here would stay empty.
+        return caches[0].clone();
+    }
+    let usable = caches.iter().find(|d| takes_files(d));
+    usable.unwrap_or(&caches[0]).clone()
+}
+
 /// Return the default output path for a compiled artifact beside `script_path`.
 /// `ext` is the file extension without leading dot (e.g. `"wasm"`, `"rs"`).
 pub(crate) fn default_artifact_path(script_path: &str, ext: &str) -> std::path::PathBuf {
