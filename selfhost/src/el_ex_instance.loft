@@ -1037,7 +1037,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   before_pf_wt = len(pfv.work_texts);
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
+  before_pf_ref = len(pfv.work_refs);
   code = el_ex_for::resolve_pending_fields(e, pfv, code, h, bound);
+  walk_refs = [for wfr in pfv.work_refs[before_pf_ref..len(pfv.work_refs)] { wfr }];
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
   code = stage_text_self_reads(e, pfv, code, tmpl.variables);
   if len(pfv.work_texts) > before_pf_wt {
@@ -1050,6 +1052,22 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         }
         pfbl.operators = pfheads + pfbl.operators;
         ir::NdBlock { block: [pfbl] }
+      },
+      _ => code
+    };
+  }
+  // The records an unrolled `#fields` walk builds are set null at the body's head, as the
+  // function parse declares its own (`set_call_refs`).
+  if len(walk_refs) > 0 {
+    code = match code {
+      NdBlock { block: wfb } => {
+        wfbl = wfb[0]!;
+        for wr in walk_refs {
+          if !pfv.vars[wr]!.argument && !pfv.inline_refs.contains(wr) {
+            wfbl.operators = [el_ir::v_set(wr, ir::NdNull)] + wfbl.operators;
+          }
+        }
+        ir::NdBlock { block: [wfbl] }
       },
       _ => code
     };

@@ -691,7 +691,8 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
                   for vi in before..len(vars.vars) {
                     vars.vars[vi].uses = 0;
                   }
-                  return el_ir::respan(n, unrolled);
+                  // (The unrolled walk stands inside the block that deferred it.)
+                  return el_ir::respan(n, el_ir::v_block([unrolled], ir::TyVoid, "field_iter"));
                 }
                 if !e.first_pass {
                   sv_f = match el_ir::unspan(args[3]!) { NdVar { n: svn } => svn, _ => -1 };
