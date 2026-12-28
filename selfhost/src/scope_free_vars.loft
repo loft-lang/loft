@@ -30,6 +30,8 @@ use scope_alias_partition;
 use scope_backings;
 use scope_store_flow;
 use scope_return_field;
+use scope_buffers;
+use ir_tail_frame;
 
 // The return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -1683,14 +1685,22 @@ fn collect_reads(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// -1 for none.
+// -1 for none.  (`@FR-R-TailSelf`: a tail self-call is not written into a buffer that is the
+// author's own local — a written bind of the call lowers to the same — but staged.
+// `LOFT_TAIL_CALL_IN_NAMED_BUFFER=1` writes it directly.)
 pub fn text_return_buffer_for(b: ir::Bundle, expr: ir::Node, f: ir::Function, d_nr: integer) -> integer {
   read: vector<integer> = [];
   collect_reads(expr, read);
+  jumps = false;
+  if scope_fn::has(b.tail_self_admitted, d_nr) && (env_variable("LOFT_TAIL_CALL_IN_NAMED_BUFFER") ?? "") == "" {
+    for c in scope_buffers::tail_calls(expr) {
+      match c { NdCall { def_nr } => if def_nr == d_nr { jumps = true; }, _ => {} }
+    }
+  }
   for a in b.data.definitions[d_nr]!.attributes {
     if is_text_buffer_attr(a) {
       v = var_named(f, a.name);
-      if v >= 0 && !scope_fn::has(read, v) {
+      if v >= 0 && !scope_fn::has(read, v) && !(jumps && !ir_tail_frame::is_delivery_place(v, f)) {
         return v;
       }
     }

@@ -148,7 +148,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
     return "";
   }
   record = match bound { TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
-  // A nullable binding is carried for a plain scalar (`integer?`), text, record, or enum.
+  // A nullable binding is carried for a plain scalar (`integer?`), text, record, enum, vector or tuple.
   nullable_ok = match bound { TyOptional { inner } => el_ex_generic::scalar_type(inner) || inner is TyText || struct_ref(e, inner) >= 0 || el_types::struct_enum_def(inner) >= 0 || match inner { TyEnum { n: _, is_ref: _ } => true, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false }, _ => false };
   // A plain enum is a byte, a scalar like any other; a struct enum is the record its variants
   // share, bound as a record is.
