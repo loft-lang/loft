@@ -2107,6 +2107,10 @@ pub fn vector_type(e: el::El, content: integer) -> integer {
     return t;
   }
   num = len(e.b.types);
+  // `mint_trace`: a row made, not one found, so the question costs nothing where nothing is made.
+  if len(env_variable("LOFT_TRACE_MINT")) > 0 {
+    eprintln("[mint] vector \"{name}\" MINT={num} len={num}");
+  }
   e.b.types += [ir::DbType {
     name: name,
     parts: [ir::PtVector { content: content }],

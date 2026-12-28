@@ -725,7 +725,9 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
     bound = bounds[hv#index] ?? ir::TyVoid;
     hp = el::def(e, hv).parent;
     associated = hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE;
-    known = el::def(e, hv).known_type != el::NO_TYPE && el_ex_instance_rewrite::writes_carried(e, bound);
+    // (A bound type that is a type variable itself — a template calling another — is a record's
+    // placeholder, whose row is made as a record's is.)
+    known = el::def(e, hv).known_type != el::NO_TYPE && (el_ex_instance_rewrite::writes_carried(e, bound) || (bound is TyReference && el_types::type_var(e, bound) >= 0));
     if known && !associated && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
       ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
       if ar >= 0 && ar != el::NO_TYPE {
