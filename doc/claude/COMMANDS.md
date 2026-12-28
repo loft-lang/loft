@@ -304,6 +304,8 @@ make work                                # the open issues that are PICK-UP work
                                          #   exit 2, never an empty list — ISSUE_TRACKING.md.
                                          #   This checkout's own claims with no fix pushed are
                                          #   listed below it: they come FIRST
+scripts/issue_rules.py [--issue N]       # the open issues per formal rule and chapter; with N the
+                                         #   set to look at before curing N — ISSUE_TRACKING.md
 make disk-headroom                       # ROOM FOR A GATE: every gate runs this first; by hand
                                          #   when a build says `No space left on device`.  This
                                          #   checkout's scratch only, never a sibling's live run
