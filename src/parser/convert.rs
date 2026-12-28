@@ -195,11 +195,13 @@ impl Parser {
     /// a carrier where the other links directly.  Counted together, the return buffer behind it
     /// was `__ref_1` on one pass and `__ref_3` on the other.
     fn link_carrier(&mut self, tp: &Type) -> u16 {
-        if self
-            .data
-            .def(self.context)
-            .label()
-            .starts_with("n___lambda_")
+        // A constant of the file is read outside every definition.
+        if self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .label()
+                .starts_with("n___lambda_")
         {
             self.vars.work_refs_p2(tp, &mut self.lexer)
         } else {

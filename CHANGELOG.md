@@ -1079,6 +1079,13 @@ of one outer collection in closures ended a compiled program with a crash (#3337
 **Two arms of a `parallel { }` block may walk one `hash` at the same time.**  A compiled program crashed
 when two of them did (#3230).
 
+**A package's native tests run again after a file of its dependency changed.**  Where a file of the package names a
+module of the dependency by its bare name, `loft --native` said "Library 'x' not found" after a new declaration in that
+module, until `.loft` was removed (#3326).
+
+**A place in a constant handed to a `&` parameter is refused with a message.**  In a constant of a file,
+`K = take(T.right)` stopped the compiler with an internal error.  (#3333)
+
 **The debugger says when the program failed.**  A program that failed an `assert`, panicked or read
 past the end of a list after a breakpoint was reported as "run finished".  `loft debug` now prints
 the message and where it was raised, `--rpc` sends it with its `terminated` event, and an editor shows

@@ -4002,13 +4002,15 @@ impl Parser {
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "Library '{id}' not found — {unmet}"
+                                    "Library '{id}' {} {unmet}",
+                                    crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             } else {
                                 diagnostic!(
                                     self.lexer,
                                     Level::Error,
-                                    "Library '{id}' not found — searched lib/, lib_dirs, and sibling packages"
+                                    "Library '{id}' {} searched lib/, lib_dirs, and sibling packages",
+                                    crate::per_file::LIBRARY_NOT_FOUND
                                 );
                             }
                         }

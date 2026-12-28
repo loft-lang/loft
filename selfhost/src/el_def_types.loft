@@ -211,7 +211,9 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if x.tp is TyText && len([for wv in 0..len(vars.vars) if el_ir::reads_var(x.code, wv) { wv }]) > 1 {
     slot = true;
   }
-  if !plain || slot {
+  // (A value with a slot is refused on the second pass, as Rust refuses it: the program's other errors are
+  // found there too.)
+  if !plain || (slot && !e.first_pass) {
     el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
   }

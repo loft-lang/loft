@@ -732,6 +732,24 @@ fn run_job_batch(state: text, main_dir: text, std_dir: text, roots: text, lib_di
   outcomes
 }
 
+// Empty the state: every header and unit is the whole build's to write again.
+fn start_over(state: text) -> JobOutcome {
+  remove_dir_contents(state);
+  _ = mkdir_all("{state}/hdr");
+  _ = mkdir_all("{state}/units");
+  JobOutcome { status: 0, msg: "" }
+}
+
+// Whether a job stopped at a `use` that found no file (`per_file::misses_library`): a file may name a
+// module of another package that is loaded by the time the program reads it, and the job reads the file
+// by itself.  Only a whole build can say whether the module is there.
+fn misses_library(why: text) -> boolean {
+  for l in why.split('\n') {
+    if l.starts_with("error: Library '") && l.contains("not found —") { return true; }
+  }
+  false
+}
+
 fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std_dir: text, state_out: &text) -> JobOutcome {
   state = state_dir(abs_file);
   state_out = state;
@@ -758,10 +776,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
     }
   }
   if !exists("{state}/main.uses") || sig_mismatch || recorded_looks(state) != looked_in(hdr_dir, lib_dirs) {
-    remove_dir_contents(state);
-    _ = mkdir_all(hdr_dir);
-    _ = mkdir_all(units_dir);
-    return JobOutcome { status: 0, msg: "" };
+    return start_over(state);
   }
   libs = [for l in libs if exists(l.path) { l }];
   forget_unknown_headers(hdr_dir, libs);
@@ -831,7 +846,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
           whole += [Job { group: jb.group, members: groups[jb.group]!.items, lone: false }];
           continue;
         }
-        return res;
+        return if misses_library(res.msg) { start_over(state) } else { res };
       }
       if jb.lone {
         mi = jb.members[0]!;
@@ -851,7 +866,7 @@ fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std
       }
       for res_w in run_job_batch(state, main_dir, std_dir, roots, lib_dirs, libs, whole) {
         if res_w.status != 0 {
-          return res_w;
+          return if misses_library(res_w.msg) { start_over(state) } else { res_w };
         }
       }
     }
