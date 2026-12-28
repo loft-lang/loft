@@ -667,6 +667,7 @@ int64_t loft_crt_heap_peak(int64_t *out, int64_t n) {
 }
 
 /* What a signal asked of the profiler: 1 a report, 128 + the signal a report and the end. */
+#include <signal.h>
 static volatile sig_atomic_t loft_crt_asked = 0;
 
 #ifndef _WIN32
