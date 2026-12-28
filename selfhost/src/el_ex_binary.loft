@@ -138,7 +138,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
       _ => {}
     }
   }
-  b = el_ex_assign::expression(e, vars, r);
+  b = slot_literal(e, vars, op, a.tp, r) ?? el_ex_assign::expression(e, vars, r);
   el_ex_vector::check_known_operand(e, vars, b, r);
   refuse_defaulted_divisor(e, op, l, r, at, a.tp, b.tp);
   vars.enum_hint = keep_hint;
@@ -1125,6 +1125,22 @@ fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: i
   side = if lo && ro { "both operands" } else if lo { "the left operand" } else { "the right operand" };
   nm = el_convert::source_type_name(e, if lo { lt } else { rt });
   el::diag_past(e, diagnostics::DG_WARNING, "ordering-of-a-nullable", at, "{side} of this `{op}` may be null (`{nm}`), and a null orders below every value, so the test answers for a missing value as for the lowest one");
+}
+
+// A record literal compared with an inline `S?` slot (`e.f == P { … }`) is read in the slot's
+// type, so it is built as the slot's `Some` record and read through its tag as the slot is.
+// Null for any other pair of operands.
+fn slot_literal(e: el::El, vars: el_vars::Vars, op: text, lt: ir::TypeT, r: integer) -> Ex? {
+  syn = if op == "==" || op == "!=" { match lt { TyEnum { n } => if el_ex_base::is_nullable_wrapper(e, lt) { n } else { -1 }, _ => -1 } } else { -1 };
+  if syn < 0 || !el_ex_into::literal_of(e, r, el_ex_into::nullable_payload(e, syn)) {
+    return null;
+  }
+  some = el_ex_into::nullable_some_literal(e, vars, syn, r);
+  if some == null {
+    return null;
+  }
+  tp = match some! { NdBlock { block } => block[0].result[0] ?? lt, _ => el_types::without_deps(lt) };
+  ex(some!, tp)
 }
 
 fn is_comparison(op: text) -> boolean {
