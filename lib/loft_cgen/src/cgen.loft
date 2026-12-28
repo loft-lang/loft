@@ -439,9 +439,14 @@ pub fn type_ident(x: Cx, tp: integer) -> text {
 // Does the unit that writes function `site` see `target`'s body (`Cx::body_seen`)?  Always, but in
 // a split build, whose units are compiled apart: there only a callee of the same file.  A twin or
 // a rewrite that reads what the callee's body does is taken only where this holds, so a unit's
-// text never depends on another file's bodies (`@PLN249` B8).
+// text never depends on another file's bodies (`@PLN249` B8).  A function each unit holds a copy
+// of (`cgen_unit::copied`), such as a generic's instance, stands in units that have no body of its
+// own file's functions: it sees only the bodies copied along with it.
 pub fn body_seen(x: Cx, site: integer, target: integer) -> boolean {
-  !x.split_units || x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file
+  if !x.split_units {
+    return true;
+  }
+  x.b.data.definitions[site]!.position.file == x.b.data.definitions[target]!.position.file && (!cgen_unit::copied(x, site) || cgen_unit::copied(x, target))
 }
 
 // `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the

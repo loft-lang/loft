@@ -443,6 +443,11 @@ fn split_file(x: Cx, d: integer) -> text? {
   def.position.file
 }
 
+// Does each unit that calls `d` hold a copy of it (`split_file` answers `SPLIT_COPY`)?
+pub fn copied(x: Cx, d: integer) -> boolean {
+  split_file(x, d) == cgen_units::SPLIT_COPY
+}
+
 fn wrap_split_fn(file: text?, body: text) -> text {
   if file == null {
     return body;
