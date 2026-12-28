@@ -1051,7 +1051,7 @@ impl Stores {
         let (kind, got) = match value {
             Parsed::Null => ("JNull", "JNull"),
             Parsed::Bool(_) => ("JBool", "JBool"),
-            Parsed::Number(_) => ("JNumber", "JNumber"),
+            Parsed::Number(_) | Parsed::Digits(..) => ("JNumber", "JNumber"),
             Parsed::Int(_) => ("JNumber", "JInteger"),
             Parsed::Str(_) | Parsed::Ident(_) => ("JString", "JString"),
             Parsed::Array(_) => ("JArray", "JArray"),
@@ -2813,7 +2813,11 @@ impl ShowDb<'_> {
                 let num_tp = self.stores.name("JNumber");
                 let val_pos = u32::from(self.stores.position(num_tp, "value")) + self.pos;
                 let n = store.get_float(self.rec, val_pos);
-                if n.is_finite() {
+                let at = u32::from(self.stores.position(num_tp, "digits")) + self.pos;
+                let digits = store.get_u32_raw(self.rec, at);
+                if digits != 0 && crate::json::digits_of(store.get_str(digits), n) {
+                    s.push_str(store.get_str(digits));
+                } else if n.is_finite() {
                     write!(s, "{n}").unwrap();
                 } else {
                     s.push_str("null");

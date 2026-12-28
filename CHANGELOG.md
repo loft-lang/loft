@@ -27,6 +27,12 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
+`12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
+digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
+`as_long()` answers null when no `integer` holds the number, where it answered the largest one.
+`{v}`, which shows the variant and its fields, shows one field more, `digits` (loft#3359).
+
 **A built page carries only the files the program names.**  A page (`--html`), an Android app and an ESP
 app took `loft.toml` along with every program, and the program's source when it logged a line or held an
 `assert`; a file that `loft.toml` names could follow.  They now go in only when the program names them itself,

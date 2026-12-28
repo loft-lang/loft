@@ -2817,7 +2817,14 @@ pub(crate) fn dbref_to_parsed(stores: &Stores, src: &DbRef) -> crate::json::Pars
             let num_tp = stores.name("JNumber");
             let val_pos = u32::from(stores.position(num_tp, "value"));
             let n = stores.store(src).get_float(src.rec, src.pos + val_pos);
-            crate::json::Parsed::Number(n)
+            match jnumber_digits(stores, src, n) {
+                // Digits that would be read as a `JInteger` say no more than the number does.
+                Some(d) if d.parse::<i64>().is_ok_and(|i| i != i64::MIN) => {
+                    crate::json::Parsed::Number(n)
+                }
+                Some(d) => crate::json::Parsed::Digits(n, d.to_owned()),
+                None => crate::json::Parsed::Number(n),
+            }
         }
         JV_DISCR_INT => {
             let int_tp = stores.name("JInteger");
@@ -2886,6 +2893,33 @@ pub(crate) fn dbref_to_parsed(stores: &Stores, src: &DbRef) -> crate::json::Pars
     }
 }
 
+/// The digits the `JNumber` at `v`, whose value is `n`, keeps (`@FR-N-Json`).
+fn jnumber_digits<'a>(stores: &'a Stores, v: &DbRef, n: f64) -> Option<&'a str> {
+    let at = u32::from(stores.position(stores.name("JNumber"), "digits"));
+    let rec = stores.store(v).get_u32_raw(v.rec, v.pos + at);
+    if rec == 0 {
+        return None;
+    }
+    let digits = stores.store(v).get_str(rec);
+    crate::json::digits_of(digits, n).then_some(digits)
+}
+
+/// A `JNumber` at `slot`: its value, and the document's own spelling where the value says less.
+fn put_jnumber(stores: &mut Stores, slot: &DbRef, n: f64, digits: &str) {
+    let num_tp = stores.name("JNumber");
+    let val_pos = u32::from(stores.position(num_tp, "value")) + slot.pos;
+    let digits_pos = u32::from(stores.position(num_tp, "digits")) + slot.pos;
+    let sm = stores.store_mut(slot);
+    let kept = if digits.is_empty() {
+        0
+    } else {
+        sm.set_str(digits)
+    };
+    sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_NUMBER);
+    sm.set_float(slot.rec, val_pos, n);
+    sm.set_u32_raw(slot.rec, digits_pos, kept);
+}
+
 pub(crate) fn materialise_primitive_into(
     stores: &mut Stores,
     slot: &DbRef,
@@ -2904,12 +2938,11 @@ pub(crate) fn materialise_primitive_into(
             sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_BOOL);
             sm.set_byte(slot.rec, val_pos, 0, i32::from(*b));
         }
-        crate::json::Parsed::Number(n) => {
-            let num_tp = stores.name("JNumber");
-            let val_pos = u32::from(stores.position(num_tp, "value")) + slot.pos;
-            let sm = stores.store_mut(slot);
-            sm.set_byte(slot.rec, slot.pos, 0, JV_DISCR_NUMBER);
-            sm.set_float(slot.rec, val_pos, *n);
+        crate::json::Parsed::Number(n) => put_jnumber(stores, slot, *n, ""),
+        crate::json::Parsed::Digits(n, digits) => put_jnumber(stores, slot, *n, digits),
+        // The least `integer` is the null: the number that lies there is held by its digits.
+        crate::json::Parsed::Int(i64::MIN) => {
+            put_jnumber(stores, slot, i64::MIN as f64, &i64::MIN.to_string());
         }
         // Integer-shaped numbers materialise as `JInteger`, holding
         // the exact i64; `as_long`/`as_integer` read it without f64 rounding.
@@ -3033,21 +3066,12 @@ pub fn json_parse_into_stores(stores: &mut Stores, raw: &str) -> DbRef {
             store_mut.set_byte(result.rec, value_pos, 0, i32::from(b));
             stores.last_json_errors.clear();
         }
-        Ok(crate::json::Parsed::Number(n)) => {
-            let num_tp = stores.name("JNumber");
-            let value_pos = u32::from(stores.position(num_tp, "value")) + pos;
-            let store_mut = stores.store_mut(&result);
-            store_mut.set_byte(result.rec, pos, 0, JV_DISCR_NUMBER);
-            store_mut.set_float(result.rec, value_pos, n);
-            stores.last_json_errors.clear();
-        }
-        // Integer-shaped top-level number → `JInteger` (exact i64).
-        Ok(crate::json::Parsed::Int(n)) => {
-            let int_tp = stores.name("JInteger");
-            let value_pos = u32::from(stores.position(int_tp, "value")) + pos;
-            let store_mut = stores.store_mut(&result);
-            store_mut.set_byte(result.rec, pos, 0, JV_DISCR_INT);
-            store_mut.set_int(result.rec, value_pos, n);
+        Ok(
+            n @ (crate::json::Parsed::Number(_)
+            | crate::json::Parsed::Digits(..)
+            | crate::json::Parsed::Int(_)),
+        ) => {
+            materialise_primitive_into(stores, &result, &n);
             stores.last_json_errors.clear();
         }
         // `Ident` is only emitted under `Dialect::Lenient`; the
@@ -3226,7 +3250,8 @@ fn n_as_number(stores: &mut Stores, stack: &mut DbRef) {
 fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
     let v = stores.get::<DbRef>(stack);
     let discr = stores.store(&v).get_byte(v.rec, v.pos, 0);
-    // `JInteger` reads its exact i64; `JNumber` truncates; anything else answers `i64::MIN`.
+    // `JInteger` reads its exact i64; `JNumber` truncates, by its digits where it has them;
+    // anything else, and a number outside `integer`, answers `i64::MIN`.
     let n = if discr == JV_DISCR_INT {
         let int_tp = stores.name("JInteger");
         let value_pos = u32::from(stores.position(int_tp, "value")) + v.pos;
@@ -3234,7 +3259,13 @@ fn n_as_long(stores: &mut Stores, stack: &mut DbRef) {
     } else if discr == JV_DISCR_NUMBER {
         let num_tp = stores.name("JNumber");
         let value_pos = u32::from(stores.position(num_tp, "value")) + v.pos;
-        stores.store(&v).get_float(v.rec, value_pos).trunc() as i64
+        let n = stores.store(&v).get_float(v.rec, value_pos);
+        match jnumber_digits(stores, &v, n) {
+            Some(d) => crate::json::whole_of(d).unwrap_or(i64::MIN),
+            // 2^63 and up, and anything that is no number, is no `integer`.
+            None if n.trunc().abs() < -(i64::MIN as f64) => n.trunc() as i64,
+            None => i64::MIN,
+        }
     } else {
         i64::MIN
     };
@@ -3469,11 +3500,7 @@ fn n_json_number(stores: &mut Stores, stack: &mut DbRef) {
     let result = jv_alloc(stores);
     let pos = result.pos;
     if n.is_finite() {
-        let num_tp = stores.name("JNumber");
-        let value_pos = u32::from(stores.position(num_tp, "value")) + pos;
-        let store_mut = stores.store_mut(&result);
-        store_mut.set_byte(result.rec, pos, 0, JV_DISCR_NUMBER);
-        store_mut.set_float(result.rec, value_pos, n);
+        put_jnumber(stores, &result, n, "");
         stores.last_json_errors.clear();
     } else {
         stores
@@ -3823,7 +3850,9 @@ fn json_to_text_at(stores: &Stores, v: &DbRef, pretty: bool, depth: usize) -> St
             let num_tp = stores.name("JNumber");
             let value_pos = u32::from(stores.position(num_tp, "value")) + v.pos;
             let n = stores.store(v).get_float(v.rec, value_pos);
-            if n.is_finite() {
+            if let Some(d) = jnumber_digits(stores, v, n) {
+                d.to_owned()
+            } else if n.is_finite() {
                 format!("{n}")
             } else {
                 "null".to_string()
