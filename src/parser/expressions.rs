@@ -10951,7 +10951,7 @@ use a separate collection or add after the loop"
     /// ([`Self::addressing_has_effects`]) becomes an integer temp, set in source order, and the
     /// chain reads the temp.  `None` when an effect stands anywhere else — the chain's root, a
     /// keyed lookup's key — which only the element binding of `@PLN102 F2` keeps to one run.
-    fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
+    pub(crate) fn lift_index_temps(&mut self, chain: &mut Value) -> Option<Vec<Value>> {
         self.lift_index_temps_where(chain, &|p, index| p.addressing_has_effects(index))
     }
 
