@@ -3294,9 +3294,10 @@ void loft_crt_ptype_fields(int64_t tp, int64_t n) {
     r->fields = f;
 }
 
-/* Field `i` of record row `tp`, as the C backend's `parse_field` writes it. */
+/* Field `i` of record row `tp`, as the C backend's `parse_field` writes it; `nulls` holds whether
+ * it may be null, and above that bit its `elem_null`. */
 void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, int64_t content, int64_t pos,
-                         int64_t nullable, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
+                         int64_t nulls, int64_t skip, int64_t type_tag, int64_t dkind, int64_t di, const double *dnum,
                          int64_t ndnum, const char *ds, int64_t dslen, int64_t target, const int64_t *range, int64_t nrange) {
     loft_cx *cx = &loft_main_cx;
     if (tp < 0 || (uint32_t) tp >= loft_crt_nptypes || !loft_crt_ptypes[tp].fields) return;
@@ -3304,7 +3305,8 @@ void loft_crt_pfield_set(int64_t tp, int64_t i, const char *name, int64_t nlen, 
     f->name = loft_crt_cstr(cx, name, nlen);
     f->content = (uint16_t) content;
     f->pos = (uint16_t) pos;
-    f->nullable = (uint8_t) nullable;
+    f->nullable = (uint8_t) (nulls & 1);
+    f->elem_null = (uint8_t) (nulls >> 1);
     f->skip = (uint8_t) skip;
     f->type_tag = (uint8_t) type_tag;
     f->dkind = (uint8_t) dkind;

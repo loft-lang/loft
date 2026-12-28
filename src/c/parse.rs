@@ -411,7 +411,7 @@ impl Cx<'_> {
             )
         });
         format!(
-            "{{ {}, {}, {}, {}, {}, {}, {dkind}{computed}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range} }}",
+            "{{ {}, {}, {}, {}, {}, {}, {dkind}{computed}, {}, UINT64_C({dbits:#x}), {}, {}{group}, {target}, {range}, {} }}",
             c_string(&f.name),
             f.content,
             f.position,
@@ -422,7 +422,8 @@ impl Cx<'_> {
             u8::from(f.name == "type" && f.position == 0),
             c_int64(di),
             c_string(&ds),
-            ds.len()
+            ds.len(),
+            f.elem_null
         )
     }
 }

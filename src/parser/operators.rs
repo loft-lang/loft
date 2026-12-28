@@ -6772,12 +6772,21 @@ impl Parser {
                 if self.data.def_type(*d_nr) == crate::data::DefType::Struct =>
             {
                 let d_nr = *d_nr;
-                let name = self.data.def(d_nr).name().to_string();
+                // An instance of a generic record (`Bx<integer>`) has no name that is one word.
+                let name = match self.data.def(d_nr).name() {
+                    n if n.contains('<') => "Record".to_string(),
+                    n => n.to_string(),
+                };
                 let saved = std::mem::replace(&mut self.cur_type_vars, vec![(name.clone(), d_nr)]);
                 let (v, t) = self.subparse_default(&format!("{name} {{}}"), tp);
                 self.cur_type_vars = saved;
                 if !self.first_pass && !matches!(t.base(), Type::Reference(r, _) if *r == d_nr) {
                     return None;
+                }
+                // `Bx<T>` in a template: its fields' defaults are the instance's to build, as the
+                // type variable's own is above.
+                if self.data.mentions_type_var(tp) {
+                    return Some((v_block(vec![v], tp.clone(), Self::TV_DEFAULT_BLOCK), t));
                 }
                 Some((v, t))
             }

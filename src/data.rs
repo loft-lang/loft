@@ -10816,6 +10816,12 @@ impl Data {
             {
                 self.constant_default(&args[0]).map(|(v, neg)| (v, !neg))
             }
+            // `= 'z'`: a character literal is its code, converted.
+            Value::Call(d_nr, args)
+                if args.len() == 1 && self.def(*d_nr).name == "OpConvCharacterFromInt" =>
+            {
+                self.constant_default(&args[0])
+            }
             // A default lowered into a function of its own, because the enum is declared further
             // down or the field narrows it (`u8? = 3`), is as constant as its body.
             Value::Call(d_nr, _) if self.def(*d_nr).label().starts_with("n___dflt_") => {

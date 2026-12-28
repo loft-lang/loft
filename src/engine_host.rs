@@ -2706,6 +2706,15 @@ pub(crate) fn rebuild_parts(
     (&mut ctl.rebuild, ctl.world_layout.as_deref())
 }
 
+/// Read the world the previous build sent as JSON into `w`, in place.  A value that does not fit
+/// this build's types leaves its field at the default and is named.
+fn world_from_json(stores: &mut Stores, w: &DbRef, kt: u16, json: &str) {
+    if let Some(misfits) = stores.parse(json, kt, w) {
+        eprintln!("loft-swap: this build cannot hold part of the world: {misfits}");
+    }
+    stores.parse_unfilled = None;
+}
+
 /// `swap_world(w)` — name the world record: registers it as the snapshot
 /// root for future swaps, and — when THIS process is a swap target
 /// (`LOFT_RESUME`) — restores the previous build's world INTO it, in
@@ -2759,8 +2768,7 @@ fn swap_world_impl(stores: &mut Stores, w: DbRef) -> bool {
         eprintln!("loft-swap: LOFT_RESUME set but {snap_path} unreadable; starting fresh");
         return false;
     };
-    let jv = crate::native::json_parse_into_stores(stores, &json);
-    crate::native::populate_struct_from_jsonvalue(stores, &w, kt, &jv);
+    world_from_json(stores, &w, kt, &json);
     eprintln!("loft-swap: world restored from {snap_path}");
     true
 }
@@ -2771,7 +2779,7 @@ fn swap_world_impl(stores: &mut Stores, w: DbRef) -> bool {
 /// image with its layout sidecar (`Stores::write_store_snapshot`), which the next build loads
 /// through the converter: hashes, sorted collections and references survive, and a changed
 /// struct converts.  A world that shares its store with something else goes over as JSON,
-/// whose reader keeps the scalars, texts, vectors and inline structs.  `LOFT_NO_SWAP_IMAGE=1`
+/// read back by field name.  `LOFT_NO_SWAP_IMAGE=1`
 /// sends every world as JSON: the first bisect step for a swap that loses or misreads data.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_world_snapshot(
@@ -3073,8 +3081,7 @@ pub mod browser {
                 )
             }
             Some(json) => {
-                let jv = crate::native::json_parse_into_stores(stores, &json);
-                crate::native::populate_struct_from_jsonvalue(stores, &w, kt, &jv);
+                super::world_from_json(stores, &w, kt, &json);
                 true
             }
             None => false,
