@@ -1006,7 +1006,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     tvv = el_vars::load(f);
     before_wt = len(tvv.work_texts);
     before_vr = len(tvv.vars);
-    amp_before = amp_holders([code]);
+    // (A record's holder keeps its null: only another type's was taken off the link.)
+    amp_before = [for ah in amp_holders([code]) if !el_types::is_heap_record(el_types::base(el_vars::tp(tvv, ah))) { ah }];
     code = lower_tv_blocks(e, tvv, code, bound, stale_row, h: h, ctx_d: d, ahs: all_hs, abounds: all_bounds);
     code = without_unwrapped_holders(code, amp_before);
     new_refs: vector<integer> = [];
