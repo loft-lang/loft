@@ -86,10 +86,73 @@ pub fn local_uses_ok(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::Val
   no_inside: vector<boolean> = if phantom { [] } else { [for _ in sz { false }] };
   edges: vector<integer> = [];
   edges_done = false;
-  local_uses_ok_in(b, c, vr, body, sz, v, served, offs, phantom, phantom_objects, no_inside, moot, edges, edges_done)
+  local_uses_ok_in(b, c, vr, body, sz, v, served, offs, phantom, phantom_objects, no_inside, moot, mentions_of(body, nv), edges, edges_done)
 }
 
-fn local_uses_ok_in(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, edges: &vector<integer>, edges_done: &boolean) -> boolean {
+// Where a body names each variable, by node number: `first[v]` is the first read of `v`, and
+// `next[num]` the read after the one at `num` of the same variable; -1 none.  A walk about one
+// variable passes over every subtree without a read of it.
+struct Mentions {
+  first: vector<integer>,
+  next: vector<integer>,
+}
+
+fn mentions_of(body: ir::Node, nv: integer) -> Mentions {
+  named: vector<integer> = [];
+  mo_walk(body, named);
+  out = Mentions { first: [for _ in 0..nv { -1 }], next: [for _ in named { -1 }] };
+  for i in rev(0..len(named)) {
+    v = named[i]!;
+    if v >= 0 && v < nv {
+      out.next[i] = out.first[v]!;
+      out.first[v] = i;
+    }
+  }
+  out
+}
+
+// Per node, in `sizes`' order, the variable it reads; -1 for any other node.
+fn mo_walk(n: ir::Node, named: vector<integer>) {
+  match n {
+    NdSpan { pos: _, inner } => {
+      mo_walk(inner, named);
+      return;
+    },
+    NdVar { n: v } => {
+      named += [v];
+      return;
+    },
+    _ => {},
+  }
+  named += [-1];
+  match n {
+    NdCall { def_nr: _, args } => for k in args { mo_walk(k, named); },
+    NdCallRef { var: _, args } => for k in args { mo_walk(k, named); },
+    NdBlock { block } => for k in block[0]!.operators { mo_walk(k, named); },
+    NdLoop { block } => for k in block[0]!.operators { mo_walk(k, named); },
+    NdInsert { items } => for k in items { mo_walk(k, named); },
+    NdTuple { items } => for k in items { mo_walk(k, named); },
+    NdParallel { arms } => for k in arms { mo_walk(k, named); },
+    NdSet { var: _, inner } => mo_walk(inner, named),
+    NdReturn { inner } => mo_walk(inner, named),
+    NdDrop { inner } => mo_walk(inner, named),
+    NdYield { inner } => mo_walk(inner, named),
+    NdTuplePut { var: _, idx: _, inner } => mo_walk(inner, named),
+    NdIf { cond, t, f } => {
+      mo_walk(cond, named);
+      mo_walk(t, named);
+      mo_walk(f, named);
+    },
+    NdIter { create, next, init } => {
+      mo_walk(create, named);
+      mo_walk(next, named);
+      mo_walk(init, named);
+    },
+    _ => {},
+  }
+}
+
+fn local_uses_ok_in(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, named: Mentions, edges: &vector<integer>, edges_done: &boolean) -> boolean {
   key = opt_vr_shape::at(c.locals, v);
   nullable = opt_vr_layout::is_nullable_layout(key);
   def = &b.data.definitions[c.d]!;
@@ -112,7 +175,8 @@ fn local_uses_ok_in(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::Valu
   };
   mentions = 0;
   accounted = 0;
-  lu_walk(b, c, vr, body, 0, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+  at_m = named.first[v]!;
+  lu_walk(b, c, vr, body, 0, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, named.next, at_m, mentions, accounted);
   mentions == accounted
 }
 
@@ -161,19 +225,24 @@ fn lu_call(b: ir::Bundle, c: opt_vr_shape::Ctx, def_nr: integer, args: vector<ir
   }
 }
 
-fn lu_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, mentions: &integer, accounted: &integer) {
+fn lu_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, m_next: vector<integer>, at_m: &integer, mentions: &integer, accounted: &integer) {
   match n {
     NdSpan { pos: _, inner } => {
-      lu_walk(b, c, vr, inner, num, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, inner, num, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
       return;
     },
     _ => {},
+  }
+  // Nothing below a node that does not name `v` counts for it, and a body holds many such.
+  if at_m < 0 || at_m >= num + sz[num]! {
+    return;
   }
   inside = inside_obj[num]!;
   match n {
     NdVar { n: w } => {
       if w == v {
         mentions += 1;
+        at_m = m_next[num]!;
         if inside || served[num]! {
           accounted += 1;
         }
@@ -194,31 +263,43 @@ fn lu_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords,
   }
   cn = num + 1;
   match n {
-    NdCall { def_nr: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdCallRef { var: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdBlock { block } => for k in block[0]!.operators { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdLoop { block } => for k in block[0]!.operators { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdInsert { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdTuple { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdParallel { arms } => for k in arms { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted); cn += sz[cn]!; },
-    NdSet { var: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdReturn { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdDrop { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdYield { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
-    NdTuplePut { var: _, idx: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted),
+    NdCall { def_nr: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted); cn += sz[cn]!; },
+    NdCallRef { var: _, args } => for k in args { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted); cn += sz[cn]!; },
+    NdBlock { block } => for k in block[0]!.operators {
+      past = cn + sz[cn]!;
+      if at_m >= 0 && at_m < past {
+        lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
+      }
+      cn = past;
+    },
+    NdLoop { block } => for k in block[0]!.operators {
+      past = cn + sz[cn]!;
+      if at_m >= 0 && at_m < past {
+        lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
+      }
+      cn = past;
+    },
+    NdInsert { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted); cn += sz[cn]!; },
+    NdTuple { items } => for k in items { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted); cn += sz[cn]!; },
+    NdParallel { arms } => for k in arms { lu_walk(b, c, vr, k, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted); cn += sz[cn]!; },
+    NdSet { var: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted),
+    NdReturn { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted),
+    NdDrop { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted),
+    NdYield { inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted),
+    NdTuplePut { var: _, idx: _, inner } => lu_walk(b, c, vr, inner, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted),
     NdIf { cond, t, f } => {
-      lu_walk(b, c, vr, cond, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, cond, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(b, c, vr, t, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, t, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(b, c, vr, f, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, f, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
     },
     NdIter { create, next, init } => {
-      lu_walk(b, c, vr, create, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, create, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(b, c, vr, next, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, next, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
       cn += sz[cn]!;
-      lu_walk(b, c, vr, init, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
+      lu_walk(b, c, vr, init, cn, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, m_next, at_m, mentions, accounted);
     },
     _ => {},
   }
@@ -232,12 +313,8 @@ fn present(b: ir::Bundle, c: opt_vr_shape::Ctx, v: integer, state: &integer) -> 
   state == 2
 }
 
-fn ctx_binds(ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer, binds: opt_vr_shape::Binds) -> opt_vr_shape::Ctx {
-  opt_vr_shape::Ctx { ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: binds }
-}
-
 fn ctx(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer) -> opt_vr_shape::Ctx {
-  ctx_binds(ops, d, vr, admitted, sp, locals, own_d, opt_vr_shape::binds_of_body(b, d))
+  opt_vr_shape::Ctx { ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: opt_vr_shape::Binds { later: true } }
 }
 
 // `value_locals_in`: which locals of `d` hold a value-returned record, per variable its layout
@@ -255,20 +332,24 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
     return locals;
   }
   rb = opt_vr_shape::own_retbuf(b, own_d);
-  sz = opt_vr_shape::sizes(body);
-  binds0 = opt_vr_shape::binds_of_body(b, d);
-  dropped = opt_vr_leaves::dropped_reads(body, sz);
-  no_inside: vector<boolean> = [for _ in sz { false }];
-  not_drop: vector<boolean> = [for x in def.variables.variables { !type_hooks::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
+  // One context for the whole question: a round gives it its locals.
+  cx = opt_vr_shape::Ctx { ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: opt_vr_shape::Binds { later: true } };
+  // What the PRUNE rounds read of the body, made when a first candidate needs it.
+  sz: vector<integer> = [];
+  dropped: vector<boolean> = [];
+  no_inside: vector<boolean> = [];
+  named = Mentions { };
   edges: vector<integer> = [];
   edges_done = false;
+  // Per variable whether its type owns a drop hook, asked when it matters: 0 unasked, 1 no, 2 yes.
+  hooked: vector<integer> = [];
   for _ in 0..nv + 1 {
     // GROW.
     cands: vector<integer> = [for _ in 0..nv { -1 }];
     count = 0;
     for _ in 0..nv + 1 {
-      with = joined(locals, cands);
-      shapes = opt_vr_shape::bind_shapes(b, ctx_binds(ops, d, vr, admitted, sp, with, own_d, binds0));
+      cx.locals = joined(locals, cands);
+      shapes = opt_vr_shape::bind_shapes(b, cx);
       grown = [for x in cands { x }];
       gcount = 0;
       for s in shapes {
@@ -288,15 +369,25 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
       cands = grown;
       count = gcount;
     }
+    if count == 0 {
+      return locals;
+    }
+    if len(sz) == 0 {
+      sz = opt_vr_shape::sizes(body);
+      dropped = opt_vr_leaves::dropped_reads(body, sz);
+      no_inside = [for _ in sz { false }];
+      named = mentions_of(body, nv);
+      hooked = [for _ in 0..nv { 0 }];
+    }
     // PRUNE.
     for _ in 0..nv + 1 {
       with = joined(locals, cands);
-      cx = ctx_binds(ops, d, vr, admitted, sp, with, own_d, binds0);
+      cx.locals = with;
       shapes = opt_vr_shape::bind_shapes(b, cx);
       leaves = opt_vr_leaves::collect_leaves(b, body, sz, with, own_d >= 0);
       served = [for r in leaves.reads { r || dropped[r#index]! }];
       built = opt_vr_leaves::converted_build_refs(body, sz, leaves.objects, nv);
-      moot: vector<boolean> = [for w in 0..nv { not_drop[w]! && (opt_vr_shape::at(cx.locals, w) >= 0 || built[w]!) }];
+      moot: vector<boolean> = [for w in 0..nv { (with[w]! >= 0 || built[w]!) && !has_hook(b, def.variables, w, hooked) }];
       kept: vector<integer> = [for _ in 0..nv { -1 }];
       kcount = 0;
       ccount = 0;
@@ -310,7 +401,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
         if dk < 0 {
           continue;
         }
-        if local_uses_ok_in(b, cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, no_inside, moot, edges, edges_done) {
+        if local_uses_ok_in(b, cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, no_inside, moot, named, edges, edges_done) {
           kept[vi] = dk;
           kcount += 1;
         }
@@ -332,6 +423,14 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
     }
   }
   locals
+}
+
+// `type_hooks::owns_droppable` of variable `w`'s type, kept in `hooked`.
+fn has_hook(b: ir::Bundle, f: ir::Function, w: integer, hooked: vector<integer>) -> boolean {
+  if hooked[w]! == 0 {
+    hooked[w] = if type_hooks::owns_droppable(b, f.variables[w]!.type_def[0] ?? ir::TyVoid) { 2 } else { 1 };
+  }
+  hooked[w]! == 2
 }
 
 fn joined(locals: vector<integer>, cands: vector<integer>) -> vector<integer> {

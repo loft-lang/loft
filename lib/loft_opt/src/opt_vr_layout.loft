@@ -222,7 +222,11 @@ pub fn param_vars(b: ir::Bundle, vr: ValueRecords, d: integer) -> vector<integer
 // `fnref_value`: the record whose tuple a call through fn-ref variable `v` of `d` answers, when
 // every arm of its dispatch is admitted with that record; -1 for the buffer road.
 pub fn fnref_value(vr: ValueRecords, fns: vector<integer>, d: integer, v: integer) -> integer {
-  for s in vr.sites {
+  fnref_value_at(vr.sites, fns, d, v)
+}
+
+pub fn fnref_value_at(sites: vector<VSite>, fns: vector<integer>, d: integer, v: integer) -> integer {
+  for s in sites {
     if s.caller == d && s.v == v {
       if s.rec < 0 || len(s.arms) == 0 {
         return -1;

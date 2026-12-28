@@ -42,6 +42,8 @@ pub struct Ctx {
 pub struct Binds {
   pub v: vector<integer>,
   pub rhs: vector<ir::Node>,
+  // Not collected yet: `local_surely_present` does that when it is first asked.
+  pub later: boolean,
 }
 
 pub fn binds_of_body(b: ir::Bundle, d: integer) -> Binds {
@@ -245,7 +247,8 @@ pub fn is_null_record(b: ir::Bundle, d: integer) -> boolean {
 
 // `is_null_sentinel`: `OpNullRefSentinel()`.
 pub fn is_null_sentinel(b: ir::Bundle, v: ir::Node) -> boolean {
-  match loop_shape::unspan(v) {
+  match v {
+    NdSpan { pos: _, inner } => is_null_sentinel(b, inner),
     NdCall { def_nr, args } => len(args) == 0 && is_null_record(b, def_nr),
     _ => false,
   }
@@ -342,8 +345,8 @@ pub fn join_layout(a: integer, b: integer) -> integer {
 // `value_shape`: the layout key `node`'s result positions carry, -1 when it is no value shape.
 #long "inherited"
 pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
-  u = loop_shape::unspan(node);
-  match u {
+  match node {
+    NdSpan { pos: _, inner } => value_shape(b, c, inner),
     NdCall { def_nr, args } => {
       if len(args) == 0 && is_null_record(b, def_nr) {
         if c.own < 0 {
@@ -354,7 +357,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
       }
       at(c.admitted, def_nr)
     },
-    NdCallRef { var, args: _ } => opt_vr_layout::fnref_value(fnref_vr(c), c.admitted, c.d, var),
+    NdCallRef { var, args: _ } => opt_vr_layout::fnref_value_at(c.sites, c.admitted, c.d, var),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" {
@@ -386,7 +389,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
       if result_void(bl) || len(bl.operators) == 0 {
         return -1;
       }
-      value_shape(b, c, last_op(bl.operators))
+      value_shape(b, c, bl.operators[len(bl.operators) - 1]!)
     },
     NdIf { cond: _, t, f } => {
       a = value_shape(b, c, t);
@@ -406,7 +409,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
       }
       key
     },
-    NdInsert { items } => if len(items) == 0 { -1 } else { value_shape(b, c, last_op(items)) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { value_shape(b, c, items[len(items) - 1]!) },
     NdReturn { inner } => value_shape(b, c, inner),
     NdVar { n } => {
       lk = at(c.locals, n);
@@ -457,13 +460,6 @@ fn rebind_orig(b: ir::Bundle, c: Ctx, v: integer) -> boolean {
   binds::rebind_orig(b.data.definitions[c.d]!.variables, v) != null
 }
 
-// The value-record answer `fnref_value` reads: the sites alone.
-fn fnref_vr(c: Ctx) -> opt_vr_layout::ValueRecords {
-  r = opt_vr_layout::no_records();
-  r.sites = c.sites;
-  r
-}
-
 // `fits`: does `node` stand for layout `key` — carry it, or carry the dense layout of a nullable
 // `key`'s record and widen to it?
 pub fn fits(b: ir::Bundle, c: Ctx, node: ir::Node, key: integer) -> boolean {
@@ -474,8 +470,8 @@ pub fn fits(b: ir::Bundle, c: Ctx, node: ir::Node, key: integer) -> boolean {
 // `widens`: can every leaf under `node` that stands where a nullable tuple is expected deliver
 // one without inventing its presence?
 pub fn widens(b: ir::Bundle, c: Ctx, node: ir::Node) -> boolean {
-  u = loop_shape::unspan(node);
-  match u {
+  match node {
+    NdSpan { pos: _, inner } => widens(b, c, inner),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" {
@@ -485,11 +481,11 @@ pub fn widens(b: ir::Bundle, c: Ctx, node: ir::Node) -> boolean {
         return widens(b, c, mv_return_source(b, bl));
       }
       if !result_void(bl) {
-        return len(bl.operators) == 0 || widens(b, c, last_op(bl.operators));
+        return len(bl.operators) == 0 || widens(b, c, bl.operators[len(bl.operators) - 1]!);
       }
       true
     },
-    NdInsert { items } => len(items) == 0 || widens(b, c, last_op(items)),
+    NdInsert { items } => len(items) == 0 || widens(b, c, items[len(items) - 1]!),
     NdReturn { inner } => widens(b, c, inner),
     NdIf { cond: _, t, f } => widens(b, c, t) && widens(b, c, f),
     NdVar { n } => {
@@ -511,8 +507,8 @@ pub fn widens(b: ir::Bundle, c: Ctx, node: ir::Node) -> boolean {
 // `surely_present`: is the dense tuple `node` evaluates to built here, or answered by a function
 // whose every result is?
 pub fn surely_present(b: ir::Bundle, c: Ctx, node: ir::Node, seen: vector<integer>) -> boolean {
-  u = loop_shape::unspan(node);
-  match u {
+  match node {
+    NdSpan { pos: _, inner } => surely_present(b, c, inner, seen),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" {
@@ -522,11 +518,11 @@ pub fn surely_present(b: ir::Bundle, c: Ctx, node: ir::Node, seen: vector<intege
         return surely_present(b, c, mv_return_source(b, bl), seen);
       }
       if !result_void(bl) {
-        return len(bl.operators) > 0 && surely_present(b, c, last_op(bl.operators), seen);
+        return len(bl.operators) > 0 && surely_present(b, c, bl.operators[len(bl.operators) - 1]!, seen);
       }
       false
     },
-    NdInsert { items } => len(items) > 0 && surely_present(b, c, last_op(items), seen),
+    NdInsert { items } => len(items) > 0 && surely_present(b, c, items[len(items) - 1]!, seen),
     NdReturn { inner } => surely_present(b, c, inner, seen),
     NdIf { cond: _, t, f } => surely_present(b, c, t, seen) && surely_present(b, c, f, seen),
     NdCall { def_nr, args: _ } => c.sp[def_nr] ?? false,
@@ -544,6 +540,12 @@ pub fn local_surely_present(b: ir::Bundle, c: Ctx, v: integer, seen: vector<inte
   seen += [v];
   if is_argument(b, c, v) && own_retbuf(b, c.own) != v {
     return false;
+  }
+  if c.binds.later {
+    c.binds.later = false;
+    if len(b.data.definitions[c.d]!.code) > 0 {
+      collect_binds(b.data.definitions[c.d]!.code[0]!, c.binds);
+    }
   }
   binds = 0;
   present = true;
