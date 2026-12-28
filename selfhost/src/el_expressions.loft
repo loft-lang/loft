@@ -2901,7 +2901,7 @@ fn join_answers_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node, tp: ir::Typ
     return false;
   }
   for v in leaf_locals(vars, join) + el_types::deps(tp) {
-    if v >= 0 && v < len(vars.vars) && (!vars.vars[v]!.argument || hidden_param(e, vars, v)) && !el_vars::is_compiler_generated(vars, v) {
+    if v >= 0 && v < len(vars.vars) && (!vars.vars[v]!.argument || hidden_param(e, vars, v)) && !starts_with(el_vars::label(vars, v), "__") {
       return true;
     }
   }
