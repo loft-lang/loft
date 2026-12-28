@@ -861,11 +861,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // loft#1071, `enum_slot_view`: an `E?` slot — a struct-enum field, or a variable viewing a
-    // `vector<E?>` element — handed to an `E` or `E?` parameter is a record pointer that cannot
+    // `vector<E?>` element — handed to an `E?` parameter is a record pointer that cannot
     // hold the handle's null, so absence arrives as the reference null.  Read through
     // `enum_slot_read`, which names a holder that is no place: `f(mk(i).code)` calls `mk` once
-    // (`@FR-E-Once`).
-    if !e.first_pass && at is TyOptional && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
+    // (`@FR-E-Once`).  An `E` parameter takes the slot as it lies, and its body reads the word.
+    if !e.first_pass && at is TyOptional && pt is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
         if !(pt is TyOptional) {
