@@ -1509,7 +1509,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // (…and a first-pass struct temporary — a literal at a record parameter, which Rust's
           // first pass decides nothing for, `gb(Box { items: v })` — declines the rename too.)
           rcdef = el::def(e, rcd);
-          rheap = len([for rdp in el_types::deps(el_types::base(rcdef.returned[0] ?? ir::TyVoid)) if rdp >= 0 && rdp < len(rcdef.attributes) && !rcdef.attributes[rdp]!.hidden { 1 }]) > 0 || len([for rta in rca if rta#index < len(el::def(e, rcd).attributes) && !el::def(e, rcd).attributes[rta#index]!.hidden && !is_scalar(el_types::base(el::def(e, rcd).attributes[rta#index]!.typedef[0] ?? ir::TyVoid)) && !(el_types::base(el::def(e, rcd).attributes[rta#index]!.typedef[0] ?? ir::TyVoid) is TyText) && !(el_ir::unspan(rta) is NdVar) { 1 }]) > 0;
+          rheap = len([for rdp in el_types::deps(el_types::base(rcdef.returned[0] ?? ir::TyVoid)) if rdp >= 0 && rdp < len(rcdef.attributes) && !rcdef.attributes[rdp]!.hidden { 1 }]) > 0 || len([for rta in rca if rta#index < len(el::def(e, rcd).attributes) && !el::def(e, rcd).attributes[rta#index]!.hidden && may_be_viewed(el_types::base(el::def(e, rcd).attributes[rta#index]!.typedef[0] ?? ir::TyVoid)) && !(el_ir::unspan(rta) is NdVar) { 1 }]) > 0;
           if rw >= 0 && !rheap && !el_walk::native_here(e, rcd) && !el_ex_text_return::forwards_foreign_store(e, rcd, 0) && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
             rename_onto(e, vars, rb, rw);
           } else if rw >= 0 && rheap && !el_walk::native_here(e, rcd) && !el_ex_text_return::forwards_foreign_store(e, rcd, 0) && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) {
@@ -3400,6 +3400,13 @@ fn peel_tail_call(n0: ir::Node) -> ir::Node {
   }
 }
 
+// Is `t`, a parameter's type, one a vector answer may be a view into: a record, a vector or a
+// struct enum?  (`tail_call_borrows_temp_subject`; a keyed collection, a tuple and a function
+// handed to the call leave its buffer free to be the caller's.)
+fn may_be_viewed(t: ir::TypeT) -> boolean {
+  match t { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false }
+}
+
 // The hidden buffer of a tail call (through blocks and returns) answering a dense vector, one of
 // whose visible record, vector or struct-enum arguments is no plain variable; else -1.
 pub fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
@@ -3415,7 +3422,7 @@ pub fn temp_subject_any(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer 
       }
       for a in args {
         at = cd.attributes[a#index];
-        if at != null && !at!.hidden && match at!.typedef[0] ?? ir::TyVoid { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false } && !(el_ir::unspan(a) is NdVar) {
+        if at != null && !at!.hidden && may_be_viewed(at!.typedef[0] ?? ir::TyVoid) && !(el_ir::unspan(a) is NdVar) {
           return hr[0]!;
         }
       }
