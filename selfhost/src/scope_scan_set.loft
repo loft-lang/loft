@@ -219,6 +219,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // loft#316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
   // REassignment.
   was_in_scope = scope_scan::in_scope(s, v);
+  lifts_in_scope = [for wl in scope_scan::list_of(s.lift_viewers, v) if scope_scan::in_scope(s, wl) { wl }];
   // Read before the retirement below clears it: a generator handle moved into a container
   // (loft#1585) is the container's, and its rebind must not free it.
   handle_moved = scope_fn::has(s.drop_transferred, v);
@@ -1075,6 +1076,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       fr = ir::NdIf { cond: distinct(s, v, l), t: fr, f: scope_fn::v_set(v, ir::NdNull) };
     }
     transition_free = fr;
+  }
+  // `@FR-H-Read` — the let-go may read a lift that the value computed after it writes for the first
+  // time (`r = if c { make(1) ?? return … }`), a slot nothing has written: such a lift, in no
+  // scope yet, is null from its scope's head.
+  if transition_free != null && env_variable("LOFT_NO_LET_GO_ENTRY_INIT") == null {
+    for ul in lifts {
+      if !scope_fn::has(lifts_in_scope, ul) {
+        s.entry_inits += [ul];
+      }
+    }
   }
   // loft#316 — the ownership-transition free runs FIRST, declining while `v` names a frame
   // temporary's store (`view_temps`).
