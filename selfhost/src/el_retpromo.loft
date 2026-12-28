@@ -1579,12 +1579,47 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 fn syn_defined_by_projection(e: el::El, vars: el_vars::Vars, n: integer, name: text) -> boolean {
   av = first_bind(e, n, name);
-  av >= 0 && syn_projects_local(e, vars, av)
+  (av >= 0 && syn_projects_local(e, vars, av)) || bound_deeper(e, n, name)
 }
 
-// The value of the first `=` that binds the local `name` under `n`, or -1.  It alone can leave a
-// vector local viewing what it reads: a later `w = m.xs` clears `w` and appends the elements, so
-// Rust's IR holds no bind for `var_defined_by_projection` to read there.
+// Is the local `name` bound anywhere under `n` to a part of a part (`w = make().a.xs`,
+// `w = make().rows[0]!.xs`)?  Its holder is itself read in place, so the bind stays a view of it
+// wherever it stands.
+fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return false;
+  }
+  av = assigns(e, n, name, ["="]);
+  if av >= 0 {
+    outer = part_of(e, av);
+    if outer >= 0 && part_of(e, outer) >= 0 {
+      return true;
+    }
+  }
+  for c in el_length::children(e, n) {
+    if bound_deeper(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// What a field or element read is a part of, read past a parenthesis and a discharge; -1 for any
+// other expression.
+fn part_of(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SMember { e: me, call } => if call { -1 } else { me ?? -1 },
+    SIndex { e: ie, range } => if range { -1 } else { ie ?? -1 },
+    SParen { e: pe } => if pe == null { -1 } else { part_of(e, pe!) },
+    SPostfix { op, e: qe } => if (op == "!" || op == "?") && qe != null { part_of(e, qe!) } else { -1 },
+    _ => -1
+  }
+}
+
+// The value of the first `=` that binds the local `name` under `n`, or -1.  Of the binds
+// to a part of a local it alone can leave a vector local viewing what it reads: a later
+// `w = m.xs` clears `w` and appends the elements, so Rust's IR holds no bind for
+// `var_defined_by_projection` to read there.
 pub fn first_bind(e: el::El, n: integer, name: text) -> integer {
   if n < 0 || e.p.nodes[n] is SLambda {
     return -1;
