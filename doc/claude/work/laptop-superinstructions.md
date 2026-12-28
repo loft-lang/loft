@@ -12,7 +12,7 @@ How to work, offer and claim: [README.md](README.md).
 | 6 | **#3351, #3352, #3350**: three faults of a default that is calculated.  One set; the rules settle them | as the issues say |
 | 7 | **#3348**: an append counts items that it has already added | as the issue says |
 | 8 | **#3367**: a text sum with a nullable operand after the first is typed `text`.  Take it with #3368 if one place cures both | as the issue says |
-| 9 | **#3385, decided by the owner** (P7-Q5, P7-Q6): a `match` over a boolean or a tuple has every value or a catch-all, and a variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
+| 9 | **#3385, decided by the owner** (P7-Q5, P7-Q6): every `match` has an arm for each value or a catch-all: a boolean, a tuple, and one number or text too.  A variable takes what its position can still have | as the issue says; `(M-Total)` and the two rows of p7-questions changed |
 
 ## The answers of row 3
 
